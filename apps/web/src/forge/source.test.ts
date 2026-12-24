@@ -131,9 +131,7 @@ test.each(Object.keys(requests) as (Read | Write)[])(
         fake.replyTo(method, { outcome: "error", code, message: "Wait" });
         expect(await refused).toEqual(
           failed(
-            code === "unknown_method"
-              ? "This server cannot show the forge yet. Update the server."
-              : "Wait",
+            code === "unknown_method" ? "The server is too old to show the forge." : "Wait",
             code,
           ),
         );

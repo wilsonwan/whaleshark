@@ -451,7 +451,7 @@ test.each([
   [{ state: "offline" }, /^Not connected to .+\.$/],
   [
     { state: "error", code: "unknown_method", message: "<b>x</b>" },
-    /^Update the server to show visuals\.$/,
+    /^The server is too old to show visuals\.$/,
   ],
   [
     { state: "error", code: "not_found", message: "<b>x</b>" },

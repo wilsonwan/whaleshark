@@ -16,6 +16,7 @@ import {
 } from "../sessions";
 import { Button } from "../ui/Button";
 import { Select, type SelectItem } from "../ui/Select";
+import { UpdateAfter } from "../connection";
 
 type DefaultsListener = (
   source: SessionSource,
@@ -86,7 +87,7 @@ export function useBases(project: string | null, view: "settings" | "new-session
 export function basesFailure(failure: Failure) {
   if (failure.code === "not_a_repository")
     return "This project does not use Git. Sessions work in its folder.";
-  if (failure.code === "unknown_method") return "Update the server to use worktrees.";
+  if (failure.code === "unknown_method") return "The server is too old for worktrees.";
   return failure.message;
 }
 
@@ -98,6 +99,7 @@ export function BasesStatus({ failure, reload }: { failure: Failure | null; relo
           <span tabIndex={0}>
             <PathText text={basesFailure(failure)} />
           </span>
+          <UpdateAfter failure={failure} updated={reload} />
           {failure.code !== "not_a_repository" && <Button onClick={reload}>Try again</Button>}
         </>
       ) : (

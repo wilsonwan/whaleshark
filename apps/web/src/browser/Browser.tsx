@@ -1,7 +1,7 @@
 import { Pane } from "./Pane";
 import { List } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useDesktop } from "../connection";
+import { useDesktop, UpdateHere } from "../connection";
 import { useMachines, useMachinesStore } from "../machines/context";
 import { useConnection, type Session, splitId } from "../sessions";
 import { Button } from "../ui/Button";
@@ -301,6 +301,7 @@ function Forwards({
           {reason}
         </p>
       )}
+      {reason === reasons.update && <UpdateHere machine={target.machine} />}
       {limit && <p role="status">{limit}</p>}
       {!dialog && failure}
       <ul ref={rows} className="flex flex-col gap-2">

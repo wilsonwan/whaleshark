@@ -1,0 +1,535 @@
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import type { ChildProcess } from "node:child_process";
+import { settingsEntityId } from "@whaleshark/protocol";
+import { serverReleaseFileName } from "@whaleshark/server-release";
+import { FakeSocket } from "../fake-socket";
+import { ServerConnection } from "../server-connection";
+import type { CarrierDeps } from "../ssh/carrier";
+import { MachineRegistry } from "../ssh/machines";
+import { MachineStore } from "../ssh/store";
+import { entry, FakeChild, temporaryFolder } from "../ssh/test-support";
+import { Setup } from "./actions";
+import { LeftVersion } from "./left-version";
+import { Output, prefix, type localScript } from "./run";
+import { probeScript, updateCodes } from "./scripts";
+import { ServerUpdates } from "./updates";
+
+const advance = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+const idle = { busy: false };
+
+/** What a computer keeps between the visits of all apps. */
+class Computer {
+  current: string;
+  update = "none";
+  result = "none";
+  canTake = true;
+  reachable = true;
+  handed: { by: string; now: boolean; version: string }[] = [];
+  staged = 0;
+  asked: string[] = [];
+
+  constructor(version: string) {
+    this.current = version;
+  }
+
+  tell(state: string) {
+    this.update = this.update.replace(/ (wait|download|install|check|undo) /, ` ${state} `);
+  }
+
+  end(result: string) {
+    this.update = "none";
+    this.result = result;
+  }
+
+  answer(script: string): { code: number; text: string } {
+    if (!this.reachable) return { code: 1, text: "" };
+    if (script === probeScript) return { code: 0, text: this.#facts() };
+    const value = (name: string) => new RegExp(`^${name}='?([^'\n]*)'?$`, "m").exec(script)?.[1];
+    const by = value("by");
+    if (by) return this.#take(by, value("now") === "yes", value("replaces")!, value("version")!);
+    if (!script.includes(`"$id" = '${this.update.split(" ")[0]}'`) && !script.includes("$stage"))
+      return { code: updateCodes.changed, text: "CHANGED\n" };
+    if (script.includes("HURRIED")) {
+      this.asked.push("hurry");
+      this.tell("install");
+      return { code: 0, text: "HURRIED\n" };
+    }
+    if (script.includes("CANCELLED")) {
+      this.asked.push("cancel");
+      this.end(`cancelled ${this.update.split(" ")[3]}`);
+      return { code: 0, text: "CANCELLED\n" };
+    }
+    if (script.includes("STEP download")) {
+      this.staged += 1;
+      return { code: 0, text: "STEP download\nSTAGED /staged\n" };
+    }
+    this.current = "2.0.0";
+    return { code: 0, text: "" };
+  }
+
+  #take(by: string, now: boolean, replaces: string, version: string) {
+    const there = this.update.split(" ")[0];
+    if (there !== replaces) return { code: updateCodes.changed, text: "CHANGED\n" };
+    if (!this.canTake) return { code: updateCodes.notTaken, text: "" };
+    this.handed.push({ by, now, version });
+    const id = String(this.handed.length).padStart(12, "a");
+    this.update = `${id} ${by} wait ${version}`;
+    return { code: 0, text: "HANDED\n" };
+  }
+
+  #facts() {
+    return `os=Linux
+arch=x86_64
+libc=glibc 2.28
+systemd=yes
+linger=yes
+fetch=curl
+packages=apt
+tools=sha256sum tar gzip
+free=900000
+current=${this.current}
+service=yes
+update=${this.update}
+result=${this.result}
+`;
+  }
+}
+
+/** One app that knows one computer, over SSH or as its own. */
+async function app(
+  computer: Computer,
+  { carries = "2.0.0", own = false }: { carries?: string; own?: boolean } = {},
+) {
+  const { path: home, remove } = await temporaryFolder();
+  const id = own ? "local" : entry.id;
+  const sockets: FakeSocket[] = [];
+  const store = new MachineStore(home);
+  store.write({ machines: own ? [] : [entry] });
+  const connection = (machine: string) =>
+    new ServerConnection({
+      machine,
+      app: { name: "app", version: carries },
+      socket: "fake",
+      random: () => 0,
+      openCarrier: (events) => {
+        const socket = new FakeSocket(events);
+        if (machine === id) sockets.push(socket);
+        return {
+          write: (bytes) => socket.write(bytes),
+          unsentBytes: () => 0,
+          close: () => {
+            socket.closed = true;
+          },
+        };
+      },
+    });
+  const registry = new MachineRegistry({
+    store,
+    local: connection("local"),
+    gate: { refresh: async () => ({ ok: true }) },
+    connect: (machine) => connection(machine.id),
+    describe: async () => ({ error: "unused" }),
+  });
+  const deps = {
+    entry: () => entry,
+    log: () => {},
+    transport: {
+      explainSetup: () => undefined,
+      open: async () => ({
+        ok: true,
+        start: () => {
+          const child = new FakeChild();
+          child.stdin.end = (script: string) => {
+            const { code, text } = computer.answer(script.slice(prefix.length, -1));
+            void Promise.resolve().then(() => {
+              child.out(`WHALESHARK-SETUP\n${text}`);
+              child.end(code);
+            });
+            return 0;
+          };
+          return child as unknown as ChildProcess;
+        },
+      }),
+    },
+  } as unknown as CarrierDeps;
+  const file = { size: 1, sha256: "a".repeat(64) };
+  const install = vi.fn(async () => {
+    computer.current = carries;
+    return { ok: true as const };
+  });
+  const left = new LeftVersion(home);
+  const setup = new Setup({
+    home,
+    env: { HOME: home },
+    registry,
+    commands: { get: () => (work) => work(deps, true) },
+    local: own ? { version: carries, folder: "/release", install } : undefined,
+    localScript: (async (_local, script, run) => {
+      const { code, text } = computer.answer(script);
+      const output = new Output(run);
+      output.push(Buffer.from(text));
+      return { code, output };
+    }) as typeof localScript,
+    release: {
+      version: carries,
+      files: {
+        "linux-x64": { ...file, name: serverReleaseFileName(carries, "x64") },
+        "linux-arm64": { ...file, name: serverReleaseFileName(carries, "arm64") },
+      },
+    },
+    left,
+  });
+  const updates = new ServerUpdates({ registry, setup, left });
+  registry.start();
+  const work = { state: "idle", seq: 1 };
+  const answered = new WeakSet<object>();
+  let activity: { busy: boolean } | undefined = idle;
+  let setting: boolean | undefined;
+  const entities = () => [
+    {
+      kind: "session" as const,
+      id: "session",
+      seq: work.seq,
+      data: {
+        agent: "fake",
+        project: "p",
+        title: "Paint the fence",
+        state: work.state,
+        created: 1,
+        lastActivity: 1,
+      },
+    },
+    {
+      kind: "settings" as const,
+      id: settingsEntityId,
+      seq: work.seq,
+      data: {
+        defaultPermissionMode: "ask",
+        defaultProjectTrust: "ask",
+        ...(setting !== undefined && { updateByItself: setting }),
+      },
+    },
+  ];
+  /** Lets the time pass, while the server there answers what it is asked. */
+  async function pass(ms = 0) {
+    for (let rest = ms; ; rest -= 1000) {
+      for (let round = 0; round < 12; round++) {
+        await advance();
+        for (const request of sockets.at(-1)!.requests()) {
+          if (answered.has(request)) continue;
+          answered.add(request);
+          const { id: of, method } = request;
+          const socket = sockets.at(-1)!;
+          if (method === "server.activity")
+            socket.send(
+              activity
+                ? { type: "reply", id: of, result: activity }
+                : { type: "reply", id: of, error: { code: "unknown_method", message: "too old" } },
+            );
+          else if (method === "directory.subscribe")
+            socket.send({
+              type: "reply",
+              id: of,
+              result: { epoch: "e", seq: work.seq, reset: true, entities: entities() },
+            } as never);
+        }
+      }
+      if (rest <= 0) return;
+      await advance(Math.min(rest, 1000));
+    }
+  }
+  return {
+    id,
+    updates,
+    registry,
+    install,
+    left,
+    pass,
+    stage: () => registry.list().find((machine) => machine.id === id)?.update,
+    press: (...args: unknown[]) => updates.invoke("update", id, ...args),
+    does: (state: "idle" | "working") => {
+      work.state = state;
+      work.seq += 1;
+      sockets.at(-1)!.send({
+        type: "event",
+        name: "directory.changed",
+        data: { epoch: "e", previous: work.seq - 1, seq: work.seq, entities: entities() },
+      } as never);
+    },
+    /** The server there answers, as the version that is installed or another. */
+    async answers({
+      version = computer.current,
+      byItself,
+      tells = idle,
+      protocol,
+    }: {
+      version?: string;
+      byItself?: boolean;
+      tells?: { busy: boolean } | "nothing";
+      protocol?: number;
+    } = {}) {
+      setting = byItself;
+      activity = tells === "nothing" ? undefined : tells;
+      sockets.at(-1)!.hello(protocol, version);
+      await pass();
+    },
+    drop: () => {
+      sockets.at(-1)!.end();
+      return advance();
+    },
+    async reconnects() {
+      const before = sockets.length;
+      while (sockets.length === before) await advance(500);
+    },
+    close: async () => {
+      updates.close();
+      registry.close();
+      await remove();
+    },
+  };
+}
+type App = Awaited<ReturnType<typeof app>>;
+
+const open: App[] = [];
+async function opened(...args: Parameters<typeof app>) {
+  const one = await app(...args);
+  open.push(one);
+  return one;
+}
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(async () => {
+  vi.useRealTimers();
+  for (const one of open.splice(0)) await one.close();
+});
+
+const byPerson = { by: "person", now: false, version: "2.0.0" };
+const alone = { by: "itself", now: false, version: "2.0.0" };
+
+test("one press leaves the update to the computer, and the new server ends it", async () => {
+  const computer = new Computer("1.0.0");
+  const one = await opened(computer);
+  await one.answers();
+  expect(one.stage()).toEqual({ state: "older", asks: false });
+  const pressed = one.press();
+  await one.pass();
+  expect((await pressed).ok).toBe(true);
+  expect(computer.handed).toEqual([byPerson]);
+  expect(one.stage()).toEqual({ state: "waiting", busy: false, keepOpen: false });
+  computer.tell("install");
+  await one.pass(65_000);
+  expect(one.stage()).toEqual({ state: "updating", keepOpen: false });
+  await one.drop();
+  await one.reconnects();
+  computer.current = "2.0.0";
+  computer.end("done 2.0.0");
+  await one.answers();
+  expect(one.stage()).toBeUndefined();
+});
+
+test("a page is told last what is true when the server goes away to update", async () => {
+  const computer = new Computer("1.0.0");
+  const one = await opened(computer);
+  await one.answers();
+  void one.press();
+  await one.pass();
+  const told = vi.fn();
+  one.registry.machines.onChange(told);
+  await one.drop();
+  expect(one.stage()).toEqual({ state: "updating", keepOpen: false });
+  expect(told.mock.lastCall?.[0]).toEqual(one.registry.list());
+});
+
+test("while something runs there it waits, and can be hurried or cancelled", async () => {
+  const computer = new Computer("1.0.0");
+  const one = await opened(computer);
+  await one.answers({ tells: { busy: true } });
+  one.does("working");
+  void one.press();
+  await one.pass();
+  expect(one.stage()).toEqual({ state: "waiting", busy: true, keepOpen: false });
+  expect(await stops(one)).toEqual({ ok: true, busy: true });
+  void one.updates.invoke("cancelUpdate", one.id);
+  await one.pass();
+  expect(computer.asked).toEqual(["cancel"]);
+  expect(one.stage()).toEqual({ state: "older", asks: false });
+  void one.press();
+  await one.pass();
+  void one.updates.invoke("hurryUpdate", one.id);
+  await one.pass();
+  expect(computer.asked).toEqual(["cancel", "hurry"]);
+  expect(one.stage()).toEqual({ state: "updating", keepOpen: false });
+});
+
+async function stops(one: App) {
+  const reply = one.updates.invoke("updateStops", one.id);
+  await one.pass();
+  return reply;
+}
+
+test("work that begins while it waits is told on the row", async () => {
+  const computer = new Computer("1.0.0");
+  const one = await opened(computer);
+  await one.answers();
+  void one.press();
+  await one.pass();
+  one.does("working");
+  await one.pass();
+  expect(one.stage()).toEqual({ state: "waiting", busy: true, keepOpen: false });
+});
+
+test("an update that was left there shows in an app that opens later", async () => {
+  const computer = new Computer("1.0.0");
+  computer.update = "aaaaaaaaaaaa person wait 2.0.0";
+  const one = await opened(computer);
+  await one.answers();
+  expect(one.stage()).toEqual({ state: "waiting", busy: false, keepOpen: false });
+  expect(computer.handed).toEqual([]);
+});
+
+test("a server that did not start is told with a way to try again", async () => {
+  const computer = new Computer("1.0.0");
+  computer.result = "failed 2.0.0 The new server did not start.";
+  const one = await opened(computer);
+  await one.answers({ byItself: true });
+  await one.pass(120_000);
+  expect(computer.handed).toEqual([]);
+  expect(one.stage()).toEqual({
+    state: "failed",
+    problem: "The new server did not start.",
+    asks: false,
+  });
+  void one.press();
+  await one.pass();
+  expect(computer.handed).toEqual([byPerson]);
+});
+
+test("with the setting on, it is left there without a press, and only once", async () => {
+  const computer = new Computer("1.0.0");
+  const one = await opened(computer);
+  await one.answers({ byItself: true });
+  await one.pass(130_000);
+  expect(computer.handed).toEqual([alone]);
+  expect(one.stage()).toEqual({ state: "waiting", busy: false, keepOpen: false });
+});
+
+test.each([
+  ["the setting is off", "1.0.0", "none", false],
+  ["the server has no such setting", "1.0.0", "none", undefined],
+  ["the server is of another channel", "1.0.0-nightly.20261223.1", "none", true],
+  ["the server was built by a person", "1.0.0+mine", "none", true],
+  ["the version failed there", "1.0.0", "failed 2.0.0 It did not start.", true],
+  ["a person went back from the version", "1.0.0", "undone 2.0.0", true],
+  ["a person cancelled the version", "1.0.0", "cancelled 2.0.0", true],
+  ["the server is newer than the app", "3.0.0", "none", true],
+])("it does not begin by itself when %s", async (_why, version, result, byItself) => {
+  const computer = new Computer(version);
+  computer.result = result;
+  const one = await opened(computer);
+  await one.answers({ byItself });
+  await one.pass(130_000);
+  expect(computer.handed).toEqual([]);
+  expect(one.stage()?.state).toBe(
+    version === "3.0.0" ? undefined : result.startsWith("failed") ? "failed" : "older",
+  );
+});
+
+test("an older app leaves a newer server and a newer update alone", async () => {
+  const computer = new Computer("1.0.0");
+  const newer = await opened(computer, { carries: "2.0.0" });
+  await newer.answers({ byItself: true });
+  await newer.pass();
+  const older = await opened(computer, { carries: "1.5.0" });
+  await older.answers({ byItself: true });
+  await older.pass(130_000);
+  void older.press();
+  await older.pass();
+  expect(computer.handed).toEqual([alone]);
+  expect(older.stage()).toEqual({ state: "waiting", busy: false, keepOpen: false });
+});
+
+test("a newer app replaces the update that an older one left by itself", async () => {
+  const computer = new Computer("1.0.0");
+  const older = await opened(computer, { carries: "1.5.0" });
+  await older.answers({ byItself: true });
+  await older.pass();
+  const newer = await opened(computer, { carries: "2.0.0" });
+  await newer.answers({ byItself: true });
+  await newer.pass();
+  expect(computer.handed).toEqual([{ ...alone, version: "1.5.0" }, alone]);
+});
+
+test("two apps that press at once make one update", async () => {
+  const computer = new Computer("1.0.0");
+  const [one, two] = [await opened(computer), await opened(computer)];
+  await one.answers();
+  await two.answers();
+  void one.press();
+  void two.press();
+  await one.pass();
+  await two.pass();
+  expect(computer.handed).toHaveLength(1);
+  expect(one.stage()?.state).toBe("waiting");
+  expect(two.stage()?.state).toBe("waiting");
+});
+
+test("a computer that cannot do it alone is updated from here, and says to stay", async () => {
+  const computer = new Computer("1.0.0");
+  computer.canTake = false;
+  const one = await opened(computer);
+  await one.answers();
+  one.does("working");
+  void one.press();
+  await one.pass();
+  expect(computer.staged).toBe(1);
+  expect(one.stage()).toEqual({ state: "waiting", busy: true, keepOpen: true });
+  one.does("idle");
+  await one.pass(61_000);
+  expect(computer.current).toBe("2.0.0");
+});
+
+test("a server that is too old to talk to asks first, and is then updated at once", async () => {
+  const computer = new Computer("1.0.0");
+  const one = await opened(computer);
+  await one.answers({ protocol: 0 });
+  expect(one.stage()).toEqual({ state: "older", asks: true });
+  void one.press("now");
+  await one.pass();
+  expect(computer.handed).toEqual([{ ...byPerson, now: true }]);
+});
+
+test("this computer follows its app without a word about it in its settings", async () => {
+  const computer = new Computer("1.0.0");
+  const one = await opened(computer, { own: true });
+  await one.answers();
+  await one.pass();
+  expect(computer.handed).toEqual([alone]);
+});
+
+test.each(["off", "without activity", "left"] as const)(
+  "this computer keeps its server when it is %s",
+  async (why) => {
+    const computer = new Computer("1.0.0");
+    const one = await opened(computer, { own: true });
+    if (why === "left") one.left.leave("2.0.0");
+    await one.answers({
+      ...(why === "off" && { byItself: false }),
+      ...(why === "without activity" && { tells: "nothing" as const }),
+    });
+    await one.pass(130_000);
+    expect(computer.handed).toEqual([]);
+    expect(one.stage()).toEqual({ state: "older", asks: false });
+  },
+);
+
+test.each([
+  ["update", "later"],
+  ["update", "now", "now"],
+  ["hurryUpdate", "now"],
+])("%s refuses what it does not know", async (action, ...args) => {
+  const one = await opened(new Computer("1.0.0"));
+  await one.answers();
+  expect((await one.updates.invoke(action, one.id, ...args)).ok).toBe(false);
+  expect((await one.updates.invoke(action, "ffffffffffff")).ok).toBe(false);
+});

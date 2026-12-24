@@ -38,6 +38,7 @@ import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Setup } from "./setup/actions";
 import { LeftVersion } from "./setup/left-version";
+import { ServerUpdates } from "./setup/updates";
 import { carriedRelease, carriedServer, installer } from "./carried-server";
 import { desktopEntry } from "./desktop-entry";
 import { instanceFor, startInstance } from "./instance";
@@ -345,6 +346,7 @@ const forwards = new Forwards({
     browserChanged?.(revision);
   },
 });
+const left = new LeftVersion(app.getPath("userData"));
 const setup = new Setup({
   home,
   env: process.env,
@@ -352,9 +354,11 @@ const setup = new Setup({
   commands,
   release,
   linux,
-  local: carried && install ? { version: carried.version, install } : undefined,
-  left: new LeftVersion(app.getPath("userData")),
+  local:
+    carried && install ? { version: carried.version, folder: carried.folder, install } : undefined,
+  left,
 });
+const serverUpdates = new ServerUpdates({ registry, setup, left });
 const helper = platform.sshMultiplexing
   ? join(__dirname, "askpass.cjs")
   : join(app.isPackaged ? process.resourcesPath : __dirname, "whaleshark-askpass.exe");
@@ -365,6 +369,7 @@ app.on("will-quit", () => {
   panes?.close();
   updater?.stop();
   forwards.close();
+  serverUpdates.close();
   registry.close();
   links.close();
   linuxPhones?.close();
@@ -517,7 +522,7 @@ async function openWindow() {
       },
     }),
   );
-  installSetupBridge(ipcMain, window, setup);
+  installSetupBridge(ipcMain, window, setup, serverUpdates);
   if (platform.name === "windows")
     installMicrophoneBridge(
       ipcMain,

@@ -101,7 +101,7 @@ test("failures keep codes, cap messages by code point and reject a stale reply",
   f.reply(result({ terminals: [] }, 2));
   f.reply({ outcome: "failure", reason: "timeout" });
   expect(await a).toMatchObject({
-    failure: { message: "This server cannot run terminals yet. Update the server." },
+    failure: { message: "The server is too old to run terminals." },
   });
   expect(await b).toMatchObject({
     failure: { code: "terminals_unavailable", message: "🐋".repeat(2000) },
@@ -228,7 +228,7 @@ test("a desktop without data frames refuses attachment before enabling input", a
   const attachment = f.port.attach(t.id, vi.fn());
   expect(f.waiting()).toEqual([]);
   expect(await attachment.reply).toMatchObject({
-    failure: { message: "This server cannot run terminals yet. Update the server." },
+    failure: { message: "The server is too old to run terminals." },
   });
   await attachment.detach();
   expect(f.waiting()).toEqual([]);

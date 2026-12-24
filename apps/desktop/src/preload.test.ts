@@ -231,14 +231,15 @@ test("setup keeps the named machine, arguments and a removable progress listener
     "probe",
     "install",
     "update",
-    "follow",
     "rollbackPreview",
     "rollback",
     "enableLinger",
+    "hurryUpdate",
     "cancelUpdate",
+    "updateStops",
     "cancelInstall",
   ]) {
-    const args = action === "update" ? [id, "now", true] : [id];
+    const args = action === "update" ? [id, "now"] : [id];
     expect(await setup[action]!(...args)).toBe("answer");
     expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(setupChannels.action, action, ...args);
   }

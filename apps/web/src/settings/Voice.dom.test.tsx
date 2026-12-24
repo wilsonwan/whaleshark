@@ -331,7 +331,7 @@ describe("Dictation page", () => {
   describe("the heading", () => {
     const lines: Record<UnavailableReason, string> = {
       "not-connected": "Not connected",
-      "no-dictation": "This server has no dictation. Update it to use dictation.",
+      "no-dictation": "The server is too old for dictation.",
       subscribing: "Reading dictation…",
       unreadable: "Dictation could not be read. The app asks again shortly.",
     };
@@ -429,7 +429,7 @@ describe("Dictation page", () => {
       expect(options.map((option) => option.textContent)).toEqual([
         "workstation This computer",
         "build-linux",
-        "vps-euNeeds a newer server",
+        "vps-euThe server is too old",
         "The computer of the session",
       ]);
       expect(options[2]!.getAttribute("aria-disabled")).toBe("true");

@@ -472,7 +472,7 @@ describe("Worktrees", () => {
         }),
       });
       await open("worktrees");
-      expect(screen.getAllByText(/Update the server on .* to change this setting/)).toHaveLength(4);
+      expect(screen.getAllByText(/The server on .* is too old for this setting/)).toHaveLength(4);
       expect(screen.queryByRole("textbox", { name: "Suggest worktrees not used for" })).toBeNull();
       expect(sweep().hasAttribute("data-disabled")).toBe(true);
       expect(input("Branch name prefix").disabled).toBe(true);

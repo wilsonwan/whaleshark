@@ -337,6 +337,8 @@ export interface HandOver {
   now: boolean;
   /** The id of the update that this one replaces, as the last probe gave it. */
   replaces?: string;
+  /** The folder of the release on that computer, which is copied instead of a download. */
+  bundle?: string;
 }
 
 const updateRun = `state() { printf '%s' "$1" > "$job/state.new" && mv -f "$job/state.new" "$job/state"; }
@@ -400,7 +402,7 @@ export function handOverScript(
   release: ServerRelease,
   arch: BundleArch,
   run: string,
-  { by, now, replaces = "none" }: HandOver,
+  { by, now, replaces = "none", bundle }: HandOver,
 ) {
   const { stage: stageScript } = scripts(release, arch, run, undefined, true);
   if (!/^([a-f0-9]{12}|none)$/.test(replaces)) throw new SetupError("Invalid update.");
@@ -418,11 +420,19 @@ replaces='${replaces}'
     handOver(
       quoted(stageScript + "\n"),
       quoted(common + values + updateFiles + folders + job + updateRun + "\n"),
+      bundle,
     )
   );
 }
 
-const handOver = (stageScript: string, runScript: string) => `newVersion=$version
+const copied = (from: string) => `mkdir "$stage" && ln -sT "$$" "$stage/.active" &&
+  cp -R -- ${quoted(from)} "$stage/unpack" && mv -T "$stage/unpack" "$bundle" && rm -- "$stage/.active" || {
+  rm -rf -- "$stage"
+  fail 'The server could not be copied. The disk may be full.'
+}
+`;
+
+const handOver = (stageScript: string, runScript: string, bundle?: string) => `newVersion=$version
 newBy=$by
 fail() { echo "$1" >&2; rm -rf -- "$made"; exit ${updateCodes.notTaken}; }
 made=
@@ -451,7 +461,7 @@ printf '%s' ${stageScript} > "$job/stage.sh" && {
   printf '%s' ${runScript}
 } > "$job/run.sh" || fail 'The disk is full.'
 case "$job" in *[\\"\\\\]*) fail 'The program folder has a name that systemd cannot use.' ;; esac
-path=$(printf '%s' "$job/run.sh" | sed 's/%/%%/g; s/[$]/$$/g')
+${bundle === undefined ? "" : copied(bundle)}path=$(printf '%s' "$job/run.sh" | sed 's/%/%%/g; s/[$]/$$/g')
 begin() {
   ln -sT ".update-$run" "$job/link" && mv -fT "$job/link" "$link" || return 1
   mkdir -p "$config/systemd/user" || return 1
@@ -477,7 +487,7 @@ handed() { [ ! -d "$job" ] || { [ -e "$unitFile" ] && [ "$(readlink "$link")" = 
 begin && handed || { sleep 1; begin && handed; } || {
   systemctl --user stop "$unit" 2>/dev/null
   rm -f -- "$unitFile" "$link"
-  fail 'The service manager there did not take the update.'
+${bundle === undefined ? "" : '  rm -rf -- "$stage"\n'}  fail 'The service manager there did not take the update.'
 }
 if [ -n "$old" ]; then rm -rf -- "$old" "$program/.stage-\${old##*/.update-}"; fi
 echo HANDED`;
@@ -505,26 +515,3 @@ echo CANCELLED`;
 
 /** Lets the update `id` go on without waiting until nothing runs there. */
 export const hurryUpdateScript = (id: string) => known(id) + `: > "$job/now" && echo HURRIED`;
-
-/**
- * Prints the lines `update=` and `result=` of a probe, and again after each change, until no
- * update is left. Starts the service of an update that waits for one. An empty line now and then
- * ends it when nobody reads any more.
- */
-export const watchUpdateScript =
-  common +
-  updateFiles +
-  `last=
-checked=0
-while :; do
-  running && goesOn=yes || goesOn=no
-  shown=$(report)
-  if [ "$shown" != "$last" ]; then printf '%s\\n' "$shown" || exit 0; last=$shown; fi
-  [ "$goesOn" = yes ] || exit 0
-  if [ "$checked" = 0 ]; then
-    echo
-    systemctl --user is-active --quiet "$unit" || systemctl --user start "$unit" 2>/dev/null
-  fi
-  checked=$(((checked+1)%30))
-  sleep 1
-done`;

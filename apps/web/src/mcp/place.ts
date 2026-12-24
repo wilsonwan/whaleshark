@@ -35,6 +35,8 @@ export interface HubPlace {
   members: readonly Computer[];
   /** Why the MCP servers of the hub cannot be changed here, in a sentence. */
   problem?: string;
+  /** The computer whose server is too old, when that is the problem. */
+  outdated?: string;
   here?: Here;
   nameOf: (computer: string) => string;
   change: HubComputers["changeMcp"];
@@ -59,12 +61,13 @@ export function useHubPlace(machine: string, name: string): HubPlace | undefined
   const directory = rows?.find((row) => row.id === connection)?.mcp;
   const isHub = id === used;
   const hubName = isHub ? inSentence(name) : nameOf(used);
+  const outdated = state && [used, id].find((computer) => !picture.withMcp.has(computer));
   const problem = !state
     ? `This app is not connected to ${hubName}, which is the hub. Connect to it to change the MCP servers there.`
     : !picture.withMcp.has(used)
-      ? `Update the server on ${hubName} to run MCP servers on the hub.`
+      ? `The server on ${hubName} is too old to run MCP servers on the hub.`
       : !picture.withMcp.has(id)
-        ? `Update the server on ${inSentence(name)} to use the MCP servers of the hub.`
+        ? `The server on ${inSentence(name)} is too old to use the MCP servers of the hub.`
         : undefined;
   return {
     computer: { id, name: inSentence(name) },
@@ -81,6 +84,7 @@ export function useHubPlace(machine: string, name: string): HubPlace | undefined
       name: nameOf(computer),
     })),
     ...(problem !== undefined && { problem }),
+    ...(outdated !== undefined && { outdated }),
     ...(own.mcpHere && { here: own.mcpHere }),
     nameOf,
     change: hub.changeMcp,

@@ -420,15 +420,14 @@ test("only the main frame can change a machine or receive progress", async () =>
   const invoke = vi.fn(async () => ({ ok: true as const }));
   const setupPart = {
     jobs: vi.fn(() => []),
-    invoke,
     progress: (_value: import("./setup/actions").Progress) => {},
   };
-  installSetupBridge(ipc, window, setupPart);
+  installSetupBridge(ipc, window, setupPart, { invoke });
   expect(send(setupChannels.jobs, { ...own, senderFrame: {} })).toBeUndefined();
   expect(send(setupChannels.jobs, own, "extra")).toBeUndefined();
   expect(send(setupChannels.jobs, own)).toEqual([]);
   expect(setupPart.jobs).toHaveBeenCalledOnce();
-  const args = ["update", entry.id, "now", true];
+  const args = ["update", entry.id, "now"];
   expect(send(setupChannels.action, { ...own, senderFrame: {} }, ...args)).toBeUndefined();
   expect(await send(setupChannels.action, own, ...args)).toEqual({ ok: true });
   expect(invoke).toHaveBeenCalledExactlyOnceWith(...args);

@@ -30,6 +30,7 @@ import {
   useFollowedClones,
 } from "./followed-clones";
 import { useOffersRepositories } from "./new-folder";
+import { TooOld } from "../connection";
 
 const phases = {
   connecting: "Connecting",
@@ -92,7 +93,11 @@ export function CloneNotice() {
   if (source.forMachine && !ready(connection))
     return <p role="status">Disconnected. Clone information may be out of date.</p>;
   if (failure?.code === "unknown_method")
-    return <p role="alert">Update the server on {machine} to use cloning.</p>;
+    return (
+      <div role="alert">
+        <TooOld updated={source.retryClones}>The server on {machine} is too old to clone.</TooOld>
+      </div>
+    );
   if (failure)
     return (
       <div role="alert" className="wrap-anywhere">

@@ -31,7 +31,7 @@ export interface TerminalPort {
 export type TerminalSource = (machine: string, connection: number, session: string) => TerminalPort;
 
 const numbers = new WeakMap<DesktopServer, number>();
-const updateServer = "This server cannot run terminals yet. Update the server.";
+const updateServer = "The server is too old to run terminals.";
 function reserve(server: DesktopServer) {
   const transfer = (numbers.get(server) ?? maxUploadTransfer) + 1;
   if (transfer > maxTransfer) throw new Error("No more terminal transfers in this window.");

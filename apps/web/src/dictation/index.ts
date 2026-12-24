@@ -1,4 +1,10 @@
-export { dictationMessage, dictationShortcut, downloadPercent, formatSize } from "./display";
+export {
+  dictationMessage,
+  dictationShortcut,
+  downloadPercent,
+  formatSize,
+  unavailableLines,
+} from "./display";
 export {
   accuracy,
   type ModelOrder,
@@ -22,6 +28,7 @@ export { registerDictation, toggleDictation } from "./shortcut";
 export {
   type DictationSource,
   type MachineDictation,
+  type UnavailableReason,
   useDictationOf,
   useDictationSource,
 } from "./source";

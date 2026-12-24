@@ -114,7 +114,7 @@ describe("settings window", () => {
     const pages = await screen.findByRole("navigation", { name: "Settings pages" });
     const search = within(pages).getByRole("searchbox", { name: "Search settings" });
     for (const [query, title] of [
-      ["version", "About"],
+      ["check for updates", "About"],
       ["project trust", "Projects"],
       ["pair phone", "Connections"],
       ["transcription", "Dictation"],

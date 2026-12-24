@@ -385,15 +385,7 @@ internal constructor(
             if (!job.isActive || !permitted(target)) refuse(LOST)
             val attempt = machine.currentAttach
             if (attempt != null && !target.sameTarget(attempt.target)) refuse(LOST)
-            if (
-                attempt == null &&
-                    machine.state.value.let {
-                        it is MachineState.Connected ||
-                            it is MachineState.Incompatible ||
-                            it is MachineState.NotInstalled
-                    }
-            )
-                refuse(LOST)
+            if (attempt == null && machine.isUnverified) refuse(LOST)
         }
 
         private suspend fun <T> open(

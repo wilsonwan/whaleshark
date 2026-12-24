@@ -92,6 +92,9 @@ If it says **This build of the app carries no server release**,
 If you see **The server stops when you log out**, press **Keep it running**. The server then keeps
 running when you are away.
 
+Later the app also keeps that server new. See
+[Updates of the server](connect-your-phone.md#updates-of-the-server).
+
 ## From outside your home
 
 The address above works only on your own network. [Tailscale](https://tailscale.com/download) is the

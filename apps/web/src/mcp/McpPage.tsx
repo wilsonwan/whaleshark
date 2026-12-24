@@ -22,6 +22,7 @@ import { useHubPlace, useServersBefore, type HubAdd } from "./place";
 import { Review, Text } from "./Review";
 import { stale, uncertain, unsupported, type Action, type Target } from "./source";
 import { ToHub } from "./ToHub";
+import { TooOld } from "../connection";
 
 export function McpPage() {
   const source = useSource();
@@ -42,13 +43,21 @@ export function McpPage() {
   );
 }
 
+function OldServer({ name, id }: { name: string; id: string }) {
+  return (
+    <TooOld machine={id}>
+      The server on {inSentence(name)} is too old to give its agents extra tools.
+    </TooOld>
+  );
+}
+
 function Machine({ name, id }: { name: string; id: string }) {
   const source = useSource();
   const state = useSourceState();
   const connection = useConnection();
   const machines = useMachinesStore();
   if (connection.source === "server") {
-    if (connection.tooOld) return <p>Update the server on {inSentence(name)}.</p>;
+    if (connection.tooOld) return <OldServer name={name} id={id} />;
     if (connection.state.state !== "connected" || !connection.live) {
       const loading =
         connection.state.state === "connecting" || connection.state.state === "connected";
@@ -74,7 +83,7 @@ function Machine({ name, id }: { name: string; id: string }) {
     }
   }
   if (!state) return <p>Loading servers…</p>;
-  if (!state.mcp || !source.changeMcp) return <p>Update the server on {inSentence(name)}.</p>;
+  if (!state.mcp || !source.changeMcp) return <OldServer name={name} id={id} />;
   return (
     <Servers
       key={

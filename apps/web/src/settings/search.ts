@@ -117,6 +117,7 @@ export const settingsItems: readonly SettingsItem[] = [
     terms:
       "model API title writer connection kind address check OpenAI-compatible Anthropic OpenRouter local",
   },
+  { page: "sessions", name: "Update by itself", terms: "server automatic newer version" },
   { page: "sessions", name: "Keep awake while an agent works", terms: "sleep suspend power" },
   { page: "agent-tools", name: "Levels deep", terms: "subagent maximum nesting depth" },
   { page: "agent-tools", name: "At once, in a session", terms: "subagent maximum running limit" },

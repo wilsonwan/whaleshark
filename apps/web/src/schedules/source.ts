@@ -16,9 +16,9 @@ type Summary = Extract<Entity, { kind: "schedule" }>;
 export type Row = Omit<Summary, "data"> & { data: Exclude<Summary["data"], { removed: true }> };
 /** An automation as last read. `waiting` says that an older server holds back its script. */
 export type Detail = Schedule & { waiting: boolean };
-export const updateAdvice = "Update the server on this connection to use automations.";
+export const updateAdvice = "The server on this connection is too old for automations.";
 export const oldScriptAdvice =
-  "The script does not run yet. Whaleshark on this computer is older and waits for an approval that this app no longer asks for. Update it there, then turn this on.";
+  "The script does not run yet. The server is older and waits for an approval that this app no longer asks for. Update the server, then turn this on.";
 export const uncertain =
   "The connection was lost or timed out. The change may have gone through. Check before trying again.";
 export class ScheduleError extends Error {

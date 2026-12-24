@@ -3,12 +3,15 @@ import {
   keepAwake,
   promptSuggestions,
   snoozeUntilLimit,
+  updateByItself,
 } from "./machine-settings";
 import { DefaultPermissionMode } from "./MachineSetting";
 import { NewSessionAgentSetting } from "./NewSessionAgent";
 import { SwitchSetting } from "./SettingRows";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 import { TitleWriterSetting } from "./TitleWriter";
+
+export const updatesByItself = "When this app has a newer server and nothing runs on the computer";
 
 export function SessionsPage() {
   return (
@@ -32,6 +35,13 @@ export function SessionsPage() {
       </SettingsGroup>
       <SettingsGroup title="Titles and branch names">
         <TitleWriterSetting />
+      </SettingsGroup>
+      <SettingsGroup title="Updates">
+        <SwitchSetting
+          setting={updateByItself}
+          name="Update by itself"
+          description={updatesByItself}
+        />
       </SettingsGroup>
       <SettingsGroup title="Power">
         <SwitchSetting

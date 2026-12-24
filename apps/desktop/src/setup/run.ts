@@ -25,6 +25,7 @@ export const deadlines = {
   enableLinger: 20000,
   enableSystemd: 60000,
   tools: 600000,
+  handOver: 180000,
 };
 export type Step =
   | Exclude<keyof typeof deadlines, "stage">
@@ -343,11 +344,26 @@ export async function runRemote(deps: CarrierDeps, live: boolean, run: RemoteRun
   );
 }
 
-export function localRollback(local: Local, run: Run & { action: "rollback" | "rollbackPreview" }) {
-  const dir = join(programDir(local), "current");
+function cleaned(local: Local) {
   const env = { ...local.env };
   delete env.NODE_OPTIONS;
   delete env.ELECTRON_RUN_AS_NODE;
+  return env;
+}
+
+export function localScript(local: Local, script: string, run: Run) {
+  return collect(run, () =>
+    spawn("/bin/sh", ["-c", script], {
+      cwd: local.home,
+      env: cleaned(local),
+      stdio: ["ignore", "pipe", "pipe"],
+    }),
+  );
+}
+
+export function localRollback(local: Local, run: Run & { action: "rollback" | "rollbackPreview" }) {
+  const dir = join(programDir(local), "current");
+  const env = cleaned(local);
   return collect(run, () =>
     spawn(
       join(dir, "node"),

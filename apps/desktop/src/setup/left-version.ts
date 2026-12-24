@@ -4,7 +4,7 @@ import { isRecord } from "../record";
 import { atomicWrite } from "../update/store";
 import { version } from "./probe";
 
-/** The version that the server of this computer does not take by itself: it failed, or was undone. */
+/** The version that the server of this computer does not take by itself. */
 export class LeftVersion {
   #path: string;
   #left?: string;

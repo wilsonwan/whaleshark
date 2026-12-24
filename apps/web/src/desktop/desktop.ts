@@ -310,10 +310,6 @@ export interface RollbackPreview {
 export type SetupReply = ({ ok: true; message?: string } | { ok: false; message: string }) & {
   report?: SetupReport;
   preview?: RollbackPreview;
-  /** An update that the app began by itself failed, and can be tried again. */
-  again?: true;
-  /** What went wrong, for someone who looks further than the message. */
-  details?: string;
 };
 export const stepNames = {
   probe: "Checking the computer",
@@ -333,15 +329,12 @@ export const stepNames = {
 export type Progress = {
   machine: string;
   step: keyof typeof stepNames;
-  waiting?: boolean;
   /** Set for each step of an install on another computer. */
   installing?: boolean;
   /** The install has not begun to change that computer. */
   cancellable?: boolean;
   /** What the check before an install found. */
   report?: SetupReport;
-  /** The app began this by itself. */
-  automatic?: boolean;
 };
 export interface DesktopSetup {
   jobs(): Promise<Progress[]>;
@@ -349,13 +342,16 @@ export interface DesktopSetup {
   probe(machine: string, automatic?: "background"): Promise<SetupReply>;
   /** On another computer, a service that is there already is left alone without `replace`. */
   install(machine: string, replace?: "replace"): Promise<SetupReply>;
-  update(machine: string, when: "now" | "idle", confirmedAnyway?: boolean): Promise<SetupReply>;
   /**
-    Updates the server of this computer to the version of the app, once nothing goes on there. Does
-    nothing when that is not to be done by itself. `again` also tries a version that failed.
+    Updates the server there, or lets it wait for the work there with `now` left out. How that goes
+    is told by `MachineSummary.update`.
   */
-  follow(machine: string, again?: "again"): Promise<SetupReply>;
+  update(machine: string, now?: "now"): Promise<SetupReply>;
+  /** Lets a waiting update go on at once. */
+  hurryUpdate(machine: string): Promise<SetupReply>;
   cancelUpdate(machine: string): Promise<SetupReply>;
+  /** Whether an update would stop something there now. Undefined when nobody can tell. */
+  updateStops(machine: string): Promise<boolean | undefined>;
   cancelInstall(machine: string): Promise<SetupReply>;
   rollbackPreview(machine: string): Promise<SetupReply>;
   rollback(machine: string): Promise<SetupReply>;
@@ -383,7 +379,7 @@ function validProgress(value: unknown): value is Progress {
     /^(local|[a-f0-9]{12})$/.test(event.machine) &&
     typeof event.step === "string" &&
     Object.hasOwn(stepNames, event.step) &&
-    [event.waiting, event.installing, event.cancellable, event.automatic].every(
+    [event.installing, event.cancellable].every(
       (flag) => flag === undefined || typeof flag === "boolean",
     ) &&
     (event.report === undefined || validReport(event.report))
@@ -400,8 +396,9 @@ function readSetup(value: unknown): DesktopSetup | undefined {
       "probe",
       "install",
       "update",
-      "follow",
+      "hurryUpdate",
       "cancelUpdate",
+      "updateStops",
       "cancelInstall",
       "rollbackPreview",
       "rollback",
@@ -415,7 +412,7 @@ function readSetup(value: unknown): DesktopSetup | undefined {
   const call = async (
     action: Exclude<keyof DesktopSetup, "onProgress" | "jobs">,
     args: unknown[],
-  ): Promise<SetupReply> => {
+  ): Promise<SetupReply & { busy?: boolean }> => {
     try {
       const reply = record(await Reflect.apply(raw[action], raw, args));
       if (
@@ -424,8 +421,7 @@ function readSetup(value: unknown): DesktopSetup | undefined {
         ((reply.ok === false || reply.message !== undefined) && !textField(reply.message)) ||
         (reply.report !== undefined && !validReport(reply.report)) ||
         (reply.preview !== undefined && !validPreview(reply.preview)) ||
-        (reply.again !== undefined && reply.again !== true) ||
-        (reply.details !== undefined && !textField(reply.details)) ||
+        (reply.busy !== undefined && typeof reply.busy !== "boolean") ||
         (reply.ok && action === "probe" && !reply.report) ||
         (reply.ok && action === "rollbackPreview" && !reply.preview)
       )
@@ -448,8 +444,9 @@ function readSetup(value: unknown): DesktopSetup | undefined {
     probe: (...args) => call("probe", args),
     install: (...args) => call("install", args),
     update: (...args) => call("update", args),
-    follow: (...args) => call("follow", args),
+    hurryUpdate: (...args) => call("hurryUpdate", args),
     cancelUpdate: (...args) => call("cancelUpdate", args),
+    updateStops: async (...args) => (await call("updateStops", args)).busy,
     cancelInstall: (...args) => call("cancelInstall", args),
     rollbackPreview: (...args) => call("rollbackPreview", args),
     rollback: (...args) => call("rollback", args),

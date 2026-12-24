@@ -26,6 +26,7 @@ import {
 import { connectionId } from "./usage";
 import { append, request, type Page } from "./report-requests";
 import type { Query, Report } from "./report";
+import { UpdateHere } from "../connection";
 
 const metrics = savedSettings["usage.figures"].values.map((value) => ({ value, label: value }));
 const periods = [
@@ -45,7 +46,7 @@ interface Machine {
 interface Snapshot {
   reports: Report[];
   readings: Reading[];
-  errors: string[];
+  errors: { text: string; outdated?: string }[];
   pending: boolean;
   dates: number[];
   by: Query["by"];
@@ -113,7 +114,11 @@ function useDashboard(
               if (result.ok)
                 for (const entry of result.value.agents)
                   next.readings.push({ entry, name, machine: id });
-              else next.errors.push(name + " · " + result.failure.message);
+              else
+                next.errors.push({
+                  text: name + " · " + result.failure.message,
+                  ...(result.failure.code === "unknown_method" && { outdated: id }),
+                });
               finish();
             });
         } else {
@@ -123,14 +128,18 @@ function useDashboard(
                 if (!live) return;
                 const part = append(page, params, result);
                 const report = part.report;
-                if (part.error) next.errors.push(name + " · " + part.error);
+                if (part.error)
+                  next.errors.push({
+                    text: name + " · " + part.error,
+                    ...(part.unsupported && { outdated: id }),
+                  });
                 else if (report) {
                   if (!report.scanning && report.next !== null && report.rows.length < 2000) {
                     load(part, { ...params, offset: report.next });
                     return;
                   }
                   if (!report.scanning && (report.next !== null || part.truncated))
-                    next.errors.push(name + " · Breakdown truncated");
+                    next.errors.push({ text: name + " · Breakdown truncated" });
                   next.reports.push(report);
                 }
                 finish();
@@ -188,10 +197,13 @@ function Panel({
   const stale = !limits && !data.pending && data.period !== periodOf(days, agent);
   return (
     <>
-      {data.errors.map((error, i) => (
-        <p role="alert" key={i} className="text-small text-error">
-          {error}
-        </p>
+      {data.errors.map(({ text, outdated }, i) => (
+        <div key={i} className="flex flex-wrap items-center gap-3 text-small">
+          <p role="alert" className="text-error">
+            {text}
+          </p>
+          {outdated !== undefined && <UpdateHere machine={outdated} />}
+        </div>
       ))}
       {!filled && (
         <Status quiet={waiting || scanning}>

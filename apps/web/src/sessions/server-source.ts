@@ -1555,7 +1555,8 @@ export function createServerSource(
         return lost();
       if (reply.outcome === "error") {
         if (reply.code === "not_found") return failed("This project is no longer available.");
-        if (reply.code === "unknown_method") return failed("Update the server on this connection.");
+        if (reply.code === "unknown_method")
+          return failed("The server on this connection is too old for this.", "unknown_method");
         return failed("Request refused. The entries may be too large.");
       }
       if (reply.connection !== on) return lost();

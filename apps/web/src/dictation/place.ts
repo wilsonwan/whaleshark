@@ -211,6 +211,8 @@ export type SpeechTarget =
       message: string;
       /** Connects the connection named. */
       connect?: () => void;
+      /** The computer whose server is too old for it. */
+      outdated?: string;
       /** Whether the person chose this place, so that another can be chosen. */
       chosen: boolean;
     };
@@ -281,7 +283,12 @@ function reachMachine(
         connect: () => connect(machine.id),
       };
     if (status.reason === "no-dictation")
-      return { ok: false, chosen, message: `${machine.name} has no dictation. Update its server.` };
+      return {
+        ok: false,
+        chosen,
+        message: `The server on ${machine.name} is too old for dictation.`,
+        outdated: machine.id,
+      };
     return { ok: false, chosen, message: unavailableLines[status.reason] };
   }
   const engines = !!status.engines;
@@ -289,7 +296,8 @@ function reachMachine(
     return {
       ok: false,
       chosen,
-      message: `Update the server on ${machine.name} to dictate there for other connections.`,
+      message: `The server on ${machine.name} is too old to dictate there for other connections.`,
+      outdated: machine.id,
     };
   return {
     ok: true,

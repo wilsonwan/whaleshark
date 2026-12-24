@@ -17,6 +17,8 @@ import { plainText } from "./paths";
 import { diagnostic, githubAddress, offerPublish, publishAvailability } from "./publish";
 import { useGitSource, type GitRepository, type LinkedPullRequest } from "./source";
 import type { GitSnapshot, GitStore } from "./store";
+import { UpdateHere } from "../connection";
+import { oldForPullRequests } from "./server-source";
 
 export interface PullRequestProps {
   store: GitStore;
@@ -333,6 +335,7 @@ export function PullRequestSection({
           <p className="whitespace-pre-wrap text-error">
             {signIn ? `GitHub is not signed in on ${computer}.` : error}
           </p>
+          {error === oldForPullRequests && <UpdateHere updated={retry} />}
           <div className="flex flex-wrap gap-2">
             {signIn && <GitHubSignInButton signIn={signIn} onSignedIn={retry} />}
             <Button onClick={retry} disabled={!moment.connected}>

@@ -217,11 +217,11 @@ test("asks before it uses a way that another device switched on", async () => {
   expect(computers[1]!.of("hub.reach")).not.toContainEqual({ hub: idOf(1), on: false });
 });
 
-test("a hub with an earlier version says to update it", async () => {
+test("a hub with an earlier version says that it is too old", async () => {
   const { user, page, computers } = await openHub(["Shelf", "Desk"]);
   await user.click(page.getByRole("button", { name: "Choose Shelf" }));
   await act(async () => computers[0]!.connect([hubFeature, otherComputersFeature]));
   const reach = page.getByRole("switch", { name: "Reach my computers through the hub" });
   expect(reach.getAttribute("aria-disabled")).toBe("true");
-  expect(page.getByText("Update the server on the hub first")).toBeTruthy();
+  expect(page.getByText("The server on the hub is too old for this")).toBeTruthy();
 });

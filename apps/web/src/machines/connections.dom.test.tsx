@@ -626,9 +626,8 @@ describe("a client that keeps its own list of connections", () => {
       <SetupDialog
         name="Box"
         sshMultiplexing={false}
-        action="update"
+        action="install"
         local={false}
-        exception={false}
         info={{ current: "1.0.0", version: "2.0.0" }}
         close={close}
         choose={choose}

@@ -1,7 +1,7 @@
 import { Layers } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { reportRanges, type ReportRange } from "@whaleshark/protocol";
-import { ServerSetup } from "../connection";
+import { UpdateHere } from "../connection";
 import { ConnectionIcon } from "../machines";
 import { useMinuteClock } from "../sessions";
 import {
@@ -83,9 +83,7 @@ function Quiet({ reading: { target, standing, failure } }: { reading: Reading })
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-small text-muted">
       <p className="wrap-anywhere">{line}</p>
-      {standing === "too_old" && target.connection.source === "server" && (
-        <ServerSetup state={target.connection.state} row brief />
-      )}
+      {standing === "too_old" && <UpdateHere machine={target.machine} />}
     </div>
   );
 }

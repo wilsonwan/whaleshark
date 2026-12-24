@@ -27,6 +27,7 @@ import { useSelectAction } from "../ui/useSelectAction";
 import { sessionDraft } from "../composer/drafts";
 import { chosenModel, descriptionLimit, nameLimit, findModel, keptLevel } from "./choices";
 import { registerAgentPicker } from "./picker";
+import { UpdateAfter } from "../connection";
 
 function options(list: AgentList, session: Session, known: Agent | null) {
   const items: SelectItem<string>[] =
@@ -71,7 +72,7 @@ const uncertain =
 
 function failureMessage(failure: Failure, machine: string) {
   if (failure.code === errorCode.unknownMethod)
-    return `The server on ${inSentence(machine)} cannot switch agents. Update the server.`;
+    return `The server on ${inSentence(machine)} is too old to switch agents.`;
   if (
     !failure.code &&
     (failure.message === appFailures.timeout ||
@@ -88,7 +89,7 @@ interface Choice {
   from: string;
   to: Agent;
   pending?: boolean;
-  failure?: string;
+  failure?: { message: string; code?: string };
 }
 
 function AncestorReference({ id }: { id: string }) {
@@ -174,7 +175,8 @@ export function AgentPicker({ session }: { session: Session }) {
       choice.to.name !== target.name ||
       list.status === "failed")
   ) {
-    if (choice.failure) setNotice({ source, agent: session.agent, message: choice.failure });
+    if (choice.failure)
+      setNotice({ source, agent: session.agent, message: choice.failure.message });
     setChoice(undefined);
   }
 
@@ -198,7 +200,13 @@ export function AgentPicker({ session }: { session: Session }) {
     setChoice((active) => {
       if (active !== request) return active;
       if (outcome.ok) return undefined;
-      return { ...choice, failure: failureMessage(outcome.failure, machine) };
+      return {
+        ...choice,
+        failure: {
+          message: failureMessage(outcome.failure, machine),
+          ...(outcome.failure.code !== undefined && { code: outcome.failure.code }),
+        },
+      };
     });
   }
 
@@ -303,9 +311,12 @@ export function AgentPicker({ session }: { session: Session }) {
           </p>
         )}
         {choice?.failure && (
-          <p role="alert" className="text-error wrap-anywhere">
-            <Revealed controls text={choice.failure} />
-          </p>
+          <>
+            <p role="alert" className="text-error wrap-anywhere">
+              <Revealed controls text={choice.failure.message} />
+            </p>
+            <UpdateAfter failure={choice.failure} machine={session.machine} />
+          </>
         )}
       </Dialog>
     </div>

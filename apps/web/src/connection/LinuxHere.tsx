@@ -3,7 +3,7 @@ import { localMachine, type ServerState, useBackground, useLinux } from "../desk
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Select } from "../ui/Select";
-import { useDesktop } from "./ServerSetup";
+import { useDesktop } from "./setup-context";
 import { SetUpLinux } from "./SetUpLinux";
 
 /** What a person can expect of a server whose Linux stops with the app. */

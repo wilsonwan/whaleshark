@@ -8,7 +8,6 @@ import {
   shortcutModeLabels,
   shortcutModeLines,
   shortcutModes,
-  unavailableLines,
 } from "../dictation/display";
 import { Select, type SelectItem } from "../ui/SearchSelect";
 import {
@@ -35,6 +34,8 @@ import { openSettings } from "../shell/overlays";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 import { computerOf } from "../machines";
 import { useSavedSetting } from "../saved-settings/store";
+import { UnavailableDictation } from "./UnavailableDictation";
+import { UpdateHere } from "../connection";
 
 const deviceLabels: Record<DictationDevice, string> = { auto: "Auto", gpu: "GPU", cpu: "CPU" };
 const deviceOptions = dictationDevices.map((device) => ({
@@ -105,9 +106,9 @@ function ConnectionDictation({
               <SpeechRows places={places} />
             </SettingsGroup>
           )}
-          <p role="status" className="text-muted">
-            {unavailableLines[dictation.reason]}
-          </p>
+          {places.machines.length > 1 && dictation.reason === "no-dictation" ? null : (
+            <UnavailableDictation reason={dictation.reason} />
+          )}
           <OptionsGroup />
         </>
       )}
@@ -266,9 +267,10 @@ function DictationControls({
             <span className="block whitespace-normal">
               The model that writes titles puts words from your word list right. It gets the text
               you dictate, and costs a little usage.
-              {state.cleanUp === undefined && " Update the server to use this."}
+              {state.cleanUp === undefined && " The server is too old for this."}
             </span>
           }
+          note={state.cleanUp === undefined ? <UpdateHere /> : undefined}
           control={(id) => (
             <Switch
               aria-labelledby={id}

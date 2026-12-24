@@ -125,9 +125,7 @@ describe("the connection notice", () => {
       });
     });
     const area = within(notice());
-    expect(
-      area.getByText("The server on this computer is too old for this app. Update the server."),
-    ).toBeTruthy();
+    expect(area.getByText("The server on this computer is too old for this app.")).toBeTruthy();
     expect(area.getByText("Server version 0.0.1")).toBeTruthy();
   });
 
@@ -144,7 +142,7 @@ describe("the connection notice", () => {
 
   test("tells which side to update when the protocols differ", async () => {
     for (const [serverProtocol, appProtocol, advice] of [
-      [1, 2, "Update the server"],
+      [1, 2, "The server is too old for this app"],
       [2, 1, "Update this app"],
     ] as const) {
       const { fake, user, unmount } = await noticeOnServer(

@@ -7,11 +7,21 @@ export {
   ServerSetup,
   SetupMessage,
   SetupProvider,
-  useDesktop,
   useInstallFailed,
   useInstallStep,
   useSetupRows,
 } from "./ServerSetup";
+export { useDesktop } from "./setup-context";
+export {
+  TooOld,
+  UpdateAfter,
+  UpdateAll,
+  UpdateButton,
+  UpdateHere,
+  UpdateOf,
+  UpdateState,
+  useUpdateStage,
+} from "./ServerUpdate";
 export {
   allSummary,
   awakeProblemText,

@@ -27,6 +27,7 @@ import {
   type Schedules,
 } from "./source";
 import { TemplateGrid, TemplateItems } from "./Templates";
+import { TooOld } from "../connection";
 
 type AutomationsView = Extract<View, { kind: "schedules" }>;
 
@@ -283,7 +284,7 @@ function Automations({ store, view }: { store: Schedules; view: AutomationsView 
         )}
       </Header>
       {outdated ? (
-        <p className="px-4 py-2">{updateAdvice}</p>
+        <TooOld className="px-4 py-2">{updateAdvice}</TooOld>
       ) : failed ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 px-4 py-2">
           Could not load automations.

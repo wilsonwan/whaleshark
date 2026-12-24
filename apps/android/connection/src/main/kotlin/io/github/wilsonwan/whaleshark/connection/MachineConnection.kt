@@ -201,6 +201,14 @@ internal constructor(
         if (visibility.value.visible != value) visibility.value = AppVisibility(value)
     }
 
+    /**
+     * True while the computer behind [state] answered without a verified target. False while a
+     * verified one ends, when [currentAttach] is already null but [state] still tells of it.
+     */
+    @Volatile
+    var isUnverified = false
+        private set
+
     /** Compare by reference at launch. Equal state fields can come from different attempts. */
     val currentAttach: VerifiedAttach?
         get() = evidence?.takeIf {
@@ -297,6 +305,11 @@ internal constructor(
             is MachineState.Incompatible -> lead.need(false)
             else -> {}
         }
+        isUnverified =
+            target == null &&
+                (state is MachineState.Connected ||
+                    state is MachineState.Incompatible ||
+                    state is MachineState.NotInstalled)
         evidence = target?.let { VerifiedAttach(state, it) }
         mutableState.value = state
         mutableAttaches.value = evidence

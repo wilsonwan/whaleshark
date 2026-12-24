@@ -190,7 +190,7 @@ describe("failures", () => {
       ok: false,
       failure: { code: errorCode.unknownMethod, message: noGitSupport },
     });
-    expect(noGitSupport).toBe("This server has no Git support yet. Update the server.");
+    expect(noGitSupport).toBe("The server is too old to work with Git.");
   });
 
   test.each(["not_connected", "connection_lost", "timeout", "invalid"] as const)(
@@ -346,7 +346,7 @@ describe("pull requests", () => {
         ok: false,
         failure: {
           code: "unknown_method",
-          message: "This server cannot publish pull requests yet. Update the server.",
+          message: "The server is too old to publish pull requests.",
         },
       });
     const publish = source.publish("s1", fields);

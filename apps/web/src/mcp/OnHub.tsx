@@ -11,6 +11,7 @@ import { Switch } from "../ui/Switch";
 import { hubRows, useHubChange, type HubPlace, type HubRow } from "./place";
 import { Text } from "./Review";
 import type { Directory } from "./source";
+import { UpdateOf } from "../connection";
 
 const listed = (names: readonly string[]) => new Intl.ListFormat("en-GB").format(names);
 
@@ -306,13 +307,20 @@ export function HubServers({
   agents: readonly Agent[];
 }) {
   const rows = hubRows(place, directory);
-  const { here, problem } = place;
+  const { here, problem, outdated } = place;
   const message = problem ?? here?.message;
   return (
     <SettingsGroup
       title="On the hub"
       caption={`Run on ${place.hub.name}`}
-      note={message ? <p className="text-small wrap-anywhere">{message}</p> : undefined}
+      note={
+        message ? (
+          <div className="flex flex-col gap-1.5 text-small wrap-anywhere">
+            <p>{message}</p>
+            {outdated === undefined ? null : <UpdateOf computer={outdated} />}
+          </div>
+        ) : undefined
+      }
     >
       {rows.length ? (
         rows.map((row) => (

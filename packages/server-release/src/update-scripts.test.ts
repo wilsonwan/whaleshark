@@ -1,4 +1,4 @@
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -23,7 +23,6 @@ import {
   probeScript,
   SetupError,
   updateCodes,
-  watchUpdateScript,
   type HandOver,
 } from "./setup.ts";
 
@@ -217,45 +216,6 @@ describe.skipIf(process.platform !== "linux")("on the computer", () => {
     expect(run(hurryUpdateScript(first))).toMatchObject({ status: 0, stdout: "HURRIED\n" });
     expect(existsSync(join(job(first), "now"))).toBe(true);
   });
-
-  test("watching tells each change and ends with the update", async () => {
-    script("sleep", 'exec /bin/sleep "$@"');
-    handOver(first);
-    const child = spawn("sh", ["-s"], { env: environment() });
-    let output = "";
-    child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
-    const ended = new Promise((resolve) => child.on("close", resolve));
-    child.stdin.end(watchUpdateScript);
-    await expect.poll(() => output, { timeout: 10_000 }).toContain("person download");
-    writeFileSync(join(job(first), "state"), "wait");
-    await expect.poll(() => output, { timeout: 10_000 }).toContain("person wait");
-    writeFileSync(join(program(), ".update-result"), `done ${version} \n`);
-    rmSync(join(program(), ".update"));
-    expect(await ended).toBe(0);
-    expect(output).toContain(`update=none\nresult=done ${version}`);
-  });
-
-  test.each([1, 2, 3, 4, 5, 6])(
-    "watching tells the end of an update that ends at look %i",
-    (look) => {
-      handOver(first);
-      script(
-        "readlink",
-        `echo look >> "${home}/looks"
-if [ "$(wc -l < "${home}/looks")" = ${look} ]; then
-  echo 'done ${version} ' > "$XDG_DATA_HOME/whaleshark/server/.update-result"
-  rm -f "$XDG_DATA_HOME/whaleshark/server/.update"
-fi
-exec /usr/bin/readlink "$@"`,
-      );
-      const { status, stdout } = run(watchUpdateScript);
-      expect(status).toBe(0);
-      expect(stdout.trimEnd().split("\n").slice(-2)).toEqual([
-        "update=none",
-        `result=done ${version}`,
-      ]);
-    },
-  );
 });
 
 test("the scripts take only checked values", () => {

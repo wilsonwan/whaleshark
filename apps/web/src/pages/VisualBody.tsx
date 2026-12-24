@@ -6,11 +6,15 @@ import { useConnection } from "../sessions";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import type { Place, Visual, Visuals } from "./visuals";
+import { UpdateHere } from "../connection";
 
 export const removedMessage = "This visual was removed to make room.";
 export const elsewhereMessage = "Visuals show in the desktop app and on the phone.";
 
-function useNotice({ status, removed }: Visual): { text: string; again?: boolean } | null {
+function useNotice({
+  status,
+  removed,
+}: Visual): { text: string; again?: boolean; old?: boolean } | null {
   const connection = useConnection();
   const machine = useNoticeMachine(connection.source === "server" ? connection.state : undefined);
   if (removed) return { text: removedMessage };
@@ -32,7 +36,8 @@ function useNotice({ status, removed }: Visual): { text: string; again?: boolean
       return { text: "This visual did not load.", again: true };
     case "error":
       if (status.code === "page_removed") return { text: removedMessage };
-      if (status.code === "unknown_method") return { text: "Update the server to show visuals." };
+      if (status.code === "unknown_method")
+        return { text: "The server is too old to show visuals.", old: true };
       return { text: "This visual did not load.", again: true };
   }
 }
@@ -68,6 +73,7 @@ export function VisualBody({
       >
         <TriangleAlert aria-hidden className="size-4 shrink-0 stroke-[1.75]" />
         <span className="min-w-0 flex-1">{notice.text}</span>
+        {notice.old && <UpdateHere updated={() => visuals.load(visual)} />}
         {notice.again && <Button onClick={() => visuals.load(visual)}>Try again</Button>}
       </div>
     );

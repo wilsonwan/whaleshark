@@ -20,7 +20,8 @@ Start with the check in the app. It tries each step and says which one fails.
 | **The check was cut off**                                | The connection ended during the check              | Press **Check again**                                                                                  |
 | **This build of the app carries no server release**      | You built this app yourself                        | [Install the server by hand](../CONTRIBUTING.md#install-the-server-from-a-checkout)                    |
 | **Not supported**                                        | The server cannot run there                        | Read the reason. See [What you need](../README.md#what-you-need)                                       |
-| **This app and the server cannot work together**         | One of them is too old                             | Update the one it names                                                                                |
+| **This app and the server cannot work together**         | One of them is too old                             | Press **Update**, or update this app if it says so                                                     |
+| **The update did not work**                              | The old server still runs there                    | Read the reason under the name of the computer, then press **Try again**                               |
 | **The server stops when you log out**                    | Linux ends your programs when you leave            | Press **Keep it running**                                                                              |
 
 On Windows, the server runs in Linux on the same computer:

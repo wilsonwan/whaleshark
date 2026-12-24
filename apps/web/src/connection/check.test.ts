@@ -125,7 +125,7 @@ test("each state says which step fails and what to do", () => {
       },
       name,
     ).versions,
-  ).toMatchObject({ outcome: "failed", advice: "Update the server." });
+  ).toMatchObject({ outcome: "failed", advice: "Update the server there." });
   expect(attemptResults(failedState, { kind: "local", name: "desk" })).toEqual({
     running: expect.objectContaining({ outcome: "failed" }),
   });

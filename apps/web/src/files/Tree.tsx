@@ -8,6 +8,7 @@ import { Tooltip } from "../ui/Tooltip";
 import { fileSize } from "./document";
 import type { FileEntry } from "./source";
 import type { FilesStore } from "./store";
+import { UpdateAfter } from "../connection";
 
 function describe(entry: FileEntry) {
   switch (entry.kind) {
@@ -56,6 +57,7 @@ function visible(store: FilesStore) {
           <div>
             {plainText(folder.failure.message)}{" "}
             <Button onClick={() => void store.list(path)}>Try again</Button>
+            <UpdateAfter failure={folder.failure} updated={() => void store.list(path)} />
           </div>
         ) : null}
         {list?.ignored === "unknown" ? <p>Ignored files could not be marked</p> : null}

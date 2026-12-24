@@ -11,6 +11,7 @@ import { PublishForm } from "./PublishForm";
 import { PullRequestSection, PullRequestUpdates } from "./PullRequestSection";
 import { useGitConnection, useGitSource, type GitRepository } from "./source";
 import type { GitSnapshot, GitStore } from "./store";
+import { UpdateAfter } from "../connection";
 
 /** What the tab knows of the session's folder. `repository` is null while it is not read. */
 export interface GitScene {
@@ -68,6 +69,7 @@ export function MainPullRequest({
       {connected && status.kind === "failed" ? (
         <div className="flex flex-col items-start gap-2 px-3 py-2">
           <p className="text-error">{status.failure.message}</p>
+          <UpdateAfter failure={status.failure} updated={store.retry} />
           <Button onClick={store.retry}>Try again</Button>
         </div>
       ) : null}

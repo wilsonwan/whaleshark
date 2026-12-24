@@ -318,6 +318,16 @@ describe("the chosen machine", () => {
     expect(t.count(id(1))).toBe(1);
   });
 
+  test("the newest list is told last when a listener changes it", () => {
+    const t = setup({ entries: [machine(1)] });
+    const update = { state: "updating", keepOpen: false } as const;
+    t.machines.onChange(() => t.registry.setUpdate(id(1), update));
+    const told = vi.fn();
+    t.machines.onChange((list) => told(list.find((row) => row.id === id(1))?.update));
+    t.machines.choose(id(1));
+    expect(told).toHaveBeenLastCalledWith(update);
+  });
+
   test("choosing is remembered in the file, and an unknown id changes nothing", () => {
     const t = setup({ entries: [machine(1)] });
     t.machines.choose(id(1));

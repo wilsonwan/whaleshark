@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { PairingCode } from "@whaleshark/protocol";
-import { useDesktop } from "../connection";
+import { useDesktop, UpdateHere } from "../connection";
 import {
   pressYes,
   useBackground,
@@ -383,10 +383,8 @@ function OldServer({ name, onClose }: { name: string; onClose: () => void }) {
         </Button>
       }
     >
-      <p>
-        The server on {name} is too old to let a phone in. Update it on the Connections page, then
-        try again.
-      </p>
+      <p>The server on {name} is too old to let a phone in.</p>
+      <UpdateHere />
     </Dialog>
   );
 }
@@ -408,10 +406,10 @@ export function PhoneDialog({
   const phones = windows?.phones;
   const [agreement, setAgreement] = useState<DoorAgreement>();
   const agreed = !phones || agreement !== undefined;
-  const [old] = useState(() => {
-    const status = source.status();
-    return status.status === "unavailable" && status.reason === "old-server";
-  });
+  const status = useSyncExternalStore(source.subscribe, source.status, source.status);
+  const isOld = status.status === "unavailable" && status.reason === "old-server";
+  const [old, setOld] = useState(isOld);
+  if (old && status.status === "available") setOld(false);
   useEffect(() => {
     if (old || !agreed) return;
     const made = source.pair({
