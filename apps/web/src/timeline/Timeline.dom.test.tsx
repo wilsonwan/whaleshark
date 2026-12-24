@@ -61,6 +61,7 @@ import type {
   ToolStatus,
 } from "./model";
 import { checkName, type FileCall, readerRows, turnNames, withRequest } from "./reader";
+import { rowsOf } from "./rows-on-page";
 import { pathInside, SessionFolderProvider } from "./session-folder";
 import { restoreRealTimers } from "../test/timers";
 
@@ -1818,6 +1819,10 @@ describe("the timeline in the app", () => {
                 ends[index]!() - tops[index]!(),
               ),
           );
+      vi.spyOn(
+        region.querySelector<HTMLElement>("[data-rows]")!,
+        "getBoundingClientRect",
+      ).mockImplementation(() => new DOMRect(0, -region.scrollTop, 700, ends[2]!()));
       region.scrollTop = 2500;
       fireEvent.scroll(region);
       fireEvent.wheel(region, { deltaY: -100 });
@@ -2059,7 +2064,7 @@ describe("the timeline in the app", () => {
   });
 
   /**
-  A small layout for jsdom, which has none: the column's children stack from the top, an item
+  A small layout for jsdom, which has none: the rows of the column stack from the top, an item
   100px high and any other row 20px.
 */
   function fakeLayout(region: HTMLElement, clientHeight: number) {
@@ -2068,9 +2073,9 @@ describe("the timeline in the app", () => {
     const tops = () => {
       const found = new Map<Element, number>();
       let y = 0;
-      for (const child of column().children) {
-        found.set(child, y);
-        y += height(child);
+      for (const row of rowsOf(column())) {
+        found.set(row, y);
+        y += height(row);
       }
       return { found, total: y };
     };
@@ -2093,6 +2098,11 @@ describe("the timeline in the app", () => {
     ) {
       if (this === region) return rect(0, clientHeight);
       const { found } = tops();
+      if (this.hasAttribute("data-rows")) {
+        const from = found.get(this.firstElementChild!)!;
+        const last = this.lastElementChild!;
+        return rect(from - top, found.get(last)! + height(last) - from);
+      }
       if (found.has(this)) return rect(found.get(this)! - top, height(this));
       if (this.hasAttribute("data-body")) {
         const entry = this.closest("[data-seq]")!;
