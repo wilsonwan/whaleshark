@@ -377,6 +377,7 @@ type TurnInput =
       accepted?: () => void;
       origin?: QueuedEntry["origin"];
       report?: string;
+      key?: string;
       text: string;
       attachments: readonly StoredAttachment[];
     }
@@ -519,6 +520,8 @@ interface Live {
   closeAfterTurn: string | undefined;
   takesOnlyItems: boolean;
   queue: QueuedEntry[];
+  /** The ids of messages that were taken off the queue since the server started. */
+  unqueued: Set<string>;
   unwrittenContext?: { figure: SessionContext; timer: unknown };
   hold?: SessionHold & { timer: unknown; adapterGeneration: number };
   secrets: GivenSecrets;
@@ -1433,6 +1436,7 @@ export class Sessions implements ToolSessions {
     if ((schedule || job || watch) && this.scheduleTarget(params.session).archivedAt !== null)
       throw new MethodError(errorCode.sessionArchived, "the session is archived");
     const live = this.#get(params.session);
+    if (params.key !== undefined && this.#hasMessage(live, params.key)) return {};
     this.#refuseSource(live);
     const source = activeSender(params);
     const waiting =
@@ -1508,6 +1512,7 @@ export class Sessions implements ToolSessions {
           attachments,
           origin,
           report: source?.push?.id,
+          key: params.key,
           ...scheduledInput(schedule),
           ...(watch && { watch, automatic: "watch", automaticId: watch.number }),
           ...(job && { automatic: "job-ended", automaticId: job.id, accepted: job.accepted }),
@@ -1545,7 +1550,7 @@ export class Sessions implements ToolSessions {
     }
     this.#checkRoom(live);
     const entry: QueuedEntry = {
-      id: randomUUID(),
+      id: params.key ?? randomUUID(),
       kind,
       at: now,
       origin,
@@ -1575,6 +1580,15 @@ export class Sessions implements ToolSessions {
     if (kind === "steer" && live.turn)
       this.#handSteer(live, live.turn, entry.id, text, attachments);
     return {};
+  }
+
+  /** A message keeps its id from the queue to the timeline, and its key is that id. */
+  #hasMessage(live: Live, key: string): boolean {
+    return (
+      live.queue.some(({ id }) => id === key) ||
+      live.unqueued.has(key) ||
+      this.#store.itemKind(live.record.id, key) !== undefined
+    );
   }
 
   queue(params: ParsedParams<"sessions.queue">): Result<"sessions.queue"> {
@@ -1609,6 +1623,7 @@ export class Sessions implements ToolSessions {
       if (entry.watch) this.#releaseWatch(live, entry.id);
       this.#options.attachments.returnEntry(live.record.id, entry.id, this.#clock.now());
     });
+    live.unqueued.add(entry.id);
     this.#changeQueue(live);
     this.#put(live);
     this.#options.log(`Removed the queued message ${entry.id} from session ${live.record.id}`);
@@ -2335,6 +2350,7 @@ export class Sessions implements ToolSessions {
       closeAfterTurn: undefined,
       takesOnlyItems: false,
       queue: [],
+      unqueued: new Set(),
       secrets,
       pageCalls: new Map(),
     };
@@ -4283,7 +4299,13 @@ export class Sessions implements ToolSessions {
         } else {
           if (!entry && !input.origin) this.#resetWatch(live);
           live.timeline.withSender(input.origin?.session ?? null, () =>
-            live.timeline.addUser(input.text, now, input.attachments.map(publicAttachment), turn),
+            live.timeline.addUser(
+              input.text,
+              now,
+              input.attachments.map(publicAttachment),
+              turn,
+              entry ?? input.key,
+            ),
           );
         }
       }
@@ -4511,7 +4533,7 @@ export class Sessions implements ToolSessions {
       this.pages.told(live.turn?.told.get(entry.id));
       this.#options.attachments.send(ids(attachments), now);
       live.timeline.addNow(
-        randomUUID(),
+        entry.id,
         userContent(text, attachments.map(publicAttachment), entry.origin?.session),
         now,
       );

@@ -13,7 +13,7 @@ import {
   largeMessageText,
   largeOutputText,
 } from "./fake-scripts.ts";
-import { parseProcessStat } from "./agent-records.ts";
+import { parseProcessStat } from "./process-stat.ts";
 import { latestVersion, migrations } from "./migrations.ts";
 import { maxRawLogBytes } from "./raw-log.ts";
 import { pagerItems, strayPidFile } from "./test-adapters.ts";

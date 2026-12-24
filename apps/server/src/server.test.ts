@@ -133,6 +133,18 @@ describe("a running server", () => {
 });
 
 describe("data folder", () => {
+  test("a list of unfinished clones that cannot be read is logged, left alone and does not stop the server", async () => {
+    const dataDir = join(root, "locked-clones");
+    mkdirSync(dataDir, { mode: 0o700 });
+    const clones = join(dataDir, "clones.json");
+    writeFileSync(clones, "[]", { mode: 0o000 });
+    const server = await startListening(dataDir);
+    expect(server.stderr()).toMatch(/^Could not clean up after unfinished clones: .*EACCES/m);
+    await stop(server);
+    chmodSync(clones, 0o600);
+    expect(readFileSync(clones, "utf8")).toBe("[]");
+  });
+
   test("a relative path to a symbolic link is used by its real path, a folder open to others becomes 0700, and a second server on it exits with code 3 and leaves the socket working", async () => {
     const target = join(root, "target");
     mkdirSync(target);

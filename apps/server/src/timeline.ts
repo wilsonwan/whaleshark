@@ -225,10 +225,13 @@ export class Timeline {
     now: number,
     attachments: readonly Attachment[] = [],
     turn?: Extract<ItemContent, { kind: "user" }>["turn"],
+    id?: string,
   ): void {
     const content = userContent(text, attachments, this.#sender);
     if (turn && content.kind === "user") content.turn = turn;
-    this.#write([this.#version(this.#entry(undefined, content, now), now)]);
+    const entry = this.#entry(undefined, content, now);
+    if (id !== undefined) entry.id = id;
+    this.#write([this.#version(entry, now)]);
   }
 
   /**

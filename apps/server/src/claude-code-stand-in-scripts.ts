@@ -1521,6 +1521,7 @@ export const standInScripts: Record<string, StandInScript> = {
 
   async malformed(player) {
     await player.writeLine("this line is not JSON {");
+    await player.writeLine("null");
     await player.write({ type: "banana", uuid: player.uuid() });
     await player.write({
       type: "assistant",

@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import {
   chmodSync,
   fstatSync,
+  fsyncSync,
   readSync,
+  renameSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
@@ -20,7 +22,13 @@ import { privateFile, Secrets } from "./secrets.ts";
 
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
-  return { ...fs, fstatSync: vi.fn(fs.fstatSync), readSync: vi.fn(fs.readSync) };
+  return {
+    ...fs,
+    fstatSync: vi.fn(fs.fstatSync),
+    fsyncSync: vi.fn(fs.fsyncSync),
+    readSync: vi.fn(fs.readSync),
+    renameSync: vi.fn(fs.renameSync),
+  };
 });
 
 let dataDir: string;
@@ -66,6 +74,17 @@ test.each([0, 0o777])("private folders and atomic replacements under umask %i", 
   } finally {
     process.umask(previous);
   }
+});
+
+test("a value is on the disk before it takes the place of the old one", () => {
+  save();
+  vi.mocked(fsyncSync).mockClear();
+  vi.mocked(renameSync).mockClear();
+  save();
+  expect(fsyncSync).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(fsyncSync).mock.invocationCallOrder[0]).toBeLessThan(
+    vi.mocked(renameSync).mock.invocationCallOrder[0]!,
+  );
 });
 
 test("permissions and ownership are required on reads and writes", () => {
