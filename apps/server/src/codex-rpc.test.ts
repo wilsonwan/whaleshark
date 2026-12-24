@@ -5,6 +5,7 @@ import {
   CodexEndedError,
   CodexRpc,
   CodexSilentError,
+  maxPendingRequests,
   maxUnreadBytes,
   unknownErrorText,
 } from "./codex-rpc.ts";
@@ -173,6 +174,24 @@ describe("the time limit of a request", () => {
     expect((error as Error).message).toContain("turn/start");
     rpc.push('{"id":1,"result":{}}\n');
     expect(drops).toEqual(["a response from Codex to a request never sent"]);
+  });
+});
+
+describe("the requests left unanswered", () => {
+  test("at most 16 are open, and the 17th is refused without being sent", async () => {
+    const { rpc, written } = setup();
+    expect(maxPendingRequests).toBe(16);
+    const open = Array.from({ length: maxPendingRequests }, () => rpc.request("a", {}, 1000));
+    expect(written).toHaveLength(16);
+    const refused = await failure(rpc.request("b", {}, 1000));
+    expect(refused).toBeInstanceOf(CodexSilentError);
+    expect(written).toHaveLength(16);
+    rpc.push('{"id":1,"result":"x"}\n');
+    expect(await open[0]).toBe("x");
+    const next = rpc.request("c", {}, 1000);
+    expect(written).toHaveLength(17);
+    rpc.end();
+    await Promise.all([next, ...open.slice(1)].map(failure));
   });
 });
 

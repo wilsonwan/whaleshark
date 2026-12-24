@@ -124,6 +124,11 @@ describe("a file that was updated", () => {
     ]);
   });
 
+  test("a diff with nothing in it is readable and has no hunks", () => {
+    const { result } = read(update(""));
+    expect(result).toMatchObject({ readable: true, change: { hunks: [] } });
+  });
+
   test.each([
     ["a line of no kind in a hunk", "@@ -1,2 +1,2 @@\n a\n?b\n"],
     ["a hunk shorter than its header says", "@@ -1,5 +1,5 @@\n a\n b\n"],

@@ -520,6 +520,20 @@ test("a shorter end keeps the rebuilt text and the suffix after it", () => {
   });
 });
 
+test("rejects a patch with an invalid line inside the hunk", () => {
+  const { start, send, lastTool, logs } = run();
+  start("edit", { path: "a" });
+  send("tool.success", {
+    ...call,
+    content,
+    metadata: {
+      files: [{ file: "a", status: "modified", patch: "@@ -1 +1 @@\n-old\ninvalid\n+new\n" }],
+    },
+  });
+  expect(lastTool()).toMatchObject({ changes: [{ hunks: [] }] });
+  expect(logs).toEqual(["Whaleshark could not read a diff from OpenCode."]);
+});
+
 test("a new delta matching the snapshot is kept when it arrived after paging", () => {
   const { send, turn, events } = run();
   turn.rebuild([snapshot([{ type: "text", text: "abc" }], { created: 1 })]);

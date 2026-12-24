@@ -400,6 +400,21 @@ test("the first name can follow a paired spawn, a closure can precede it, and re
   expect(h.latest().content).toMatchObject({ status: "stopped", result: "… …", resultCut: false });
 });
 
+test.each(["closeAgent"])("%s alone neither starts nor ends a run", (tool) => {
+  const h = setup();
+  h.spawn("worker");
+  h.call("other", ["unrelated"], { tool });
+  h.call("operation", ["worker"], {
+    tool,
+    agentsStates: { worker: { status: "shutdown", message: "private" } },
+  });
+  expect(h.revisions()).toMatchObject([{ content: { status: "running", result: null } }]);
+  expect(h.events.filter((e) => e.type === "item-added" && e.content.kind === "tool")).toHaveLength(
+    2,
+  );
+  expect(JSON.stringify(h.events)).not.toContain("private");
+});
+
 function snapshot(message: string, tool = "wait") {
   return { tool, agentsStates: { worker: { status: "completed", message } } };
 }
@@ -421,6 +436,18 @@ test("ordinary collaboration tools exclude errors, unrelated reports and thread 
   h.call("read", ["worker"], snapshot("worker told parent about sibling"));
   expect(h.latest().content.result).toBe("… told … about …");
   expect(JSON.stringify(h.events)).not.toMatch(/private|unrelated|worker|parent|sibling/u);
+});
+
+test.each(["sendInput"])("%s keeps its receiver from start to completion", (tool) => {
+  const h = setup();
+  h.spawn("worker");
+  h.call("operation", ["worker"], { tool }, "parent", "turn", true);
+  h.end("worker");
+  h.call("operation", ["worker"], snapshot("report", tool));
+  expect(h.latest().content.result).toBe("report");
+  expect(
+    h.events.filter((e) => e.type === "item-changed" && e.content.kind === "tool"),
+  ).toHaveLength(1);
 });
 
 test("an early completion keeps its parent report until the delayed spawn", () => {
