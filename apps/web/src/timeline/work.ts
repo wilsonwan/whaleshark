@@ -185,8 +185,11 @@ export interface Activity {
   subject: string;
   /** How many other steps run beside it. */
   others: number;
-  /** When it started, in milliseconds since the epoch, moved on by the time it waited. */
-  start: number;
+  /**
+   * When the step started, in milliseconds since the epoch, moved on by the time it waited. Absent
+   * while the agent thinks.
+   */
+  start?: number;
 }
 
 /** The step that runs now and is not in `waiting`, or null when none does. */
@@ -207,7 +210,7 @@ export function activityOf(
   const last = steps.at(-1);
   const item = last && itemsOf(last).at(-1);
   return item?.kind === "thinking" && item.streaming
-    ? { verb: "Thinking", subject: "", others: 0, start: item.time }
+    ? { verb: "Thinking", subject: "", others: 0 }
     : null;
 }
 

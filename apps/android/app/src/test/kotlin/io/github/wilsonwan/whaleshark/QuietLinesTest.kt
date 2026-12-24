@@ -103,7 +103,12 @@ class QuietLinesTest : ConversationFixture() {
                     put("workingSince", System.currentTimeMillis() - 150_000)
                 }
             )
-            publish("s", command(2, "running"))
+            publish(
+                "s",
+                JsonObject(
+                    command(2, "running") + ("time" to JsonPrimitive(System.currentTimeMillis()))
+                ),
+            )
         }
         settle()
         await(hasTestTag("working"))

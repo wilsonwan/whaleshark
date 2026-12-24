@@ -442,6 +442,7 @@ internal fun Conversation(
                                 Working(
                                     step?.title ?: working?.words ?: "Working",
                                     session.workingSince ?: working?.since ?: session.lastActivity,
+                                    working?.stepSince,
                                     endsWithPath = step?.endsWithPath == true,
                                 )
                             },

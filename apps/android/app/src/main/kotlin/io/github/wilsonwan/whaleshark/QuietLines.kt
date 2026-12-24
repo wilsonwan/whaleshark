@@ -14,6 +14,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -177,6 +178,31 @@ internal fun elapsed(ms: Long): String {
     }
 }
 
+/** The clock of the server, in milliseconds since the epoch, as far as the phone knows it. */
+internal val LocalServerNow = compositionLocalOf<() -> Long> { System::currentTimeMillis }
+
+/** How long the step from [since] on has run. Nothing before it is long. */
+@Composable
+internal fun LongStepTime(since: Long, color: Color) {
+    val now = LocalServerNow.current
+    val passed by secondsPassed(now, since)
+    if (passed >= LONG_STEP) Text(elapsed(passed), color = color, maxLines = 1, style = quietText)
+}
+
+@Composable
+private fun secondsPassed(now: () -> Long, since: Long, stepSince: Long? = null): State<Long> {
+    fun passed(): Long {
+        val time = now()
+        return stepSince?.let { time - it }?.takeIf { it >= LONG_STEP } ?: (time - since)
+    }
+    return produceState(passed(), now, since, stepSince) {
+        while (true) {
+            value = passed()
+            delay(1000)
+        }
+    }
+}
+
 private const val SHIMMER_TIME = 1100
 private const val SHIMMER_STEP = 33
 private val shimmering =
@@ -189,19 +215,13 @@ private val linePulse = pulse(900, LinearOutSlowInEasing)
 @Composable
 internal fun WorkingLine(
     working: Working,
-    now: () -> Long = System::currentTimeMillis,
+    now: () -> Long = LocalServerNow.current,
     open: (() -> Unit)?,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val dot = LocalWhalesharkColors.current[ColorTokens.statusWorking]
     val light = MaterialTheme.colorScheme.surfaceBright
-    val passed by
-        produceState(now() - working.since, working.since) {
-            while (true) {
-                value = now() - working.since
-                delay(1000)
-            }
-        }
+    val passed by secondsPassed(now, working.since, working.stepSince)
     val pulse = rememberMovement(linePulse)
     val shimmer = rememberMovement(shimmering)
     Row(

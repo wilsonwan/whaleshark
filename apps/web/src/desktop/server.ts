@@ -39,6 +39,8 @@ export type MachineState = (
       server: ServerApp;
       protocol: number;
       features: string[];
+      /** How far the server's clock is ahead of this computer's, in milliseconds. */
+      clockAhead?: number;
       /** Set once this connection dropped something this app cannot read, as from a newer server. */
       dropped?: true;
       /** The computer did not answer at its address, so the hub leads to it. */
@@ -192,6 +194,7 @@ export function readState(value: unknown): MachineState | undefined {
         server,
         protocol: state.protocol,
         features: [...features],
+        ...(isInteger(state.clockAhead) ? { clockAhead: state.clockAhead } : {}),
         ...(state.dropped === true ? { dropped: true as const } : {}),
         ...(state.throughHub === true ? { throughHub: true as const } : {}),
         socket,
