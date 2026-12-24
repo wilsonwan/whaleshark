@@ -2,8 +2,10 @@ import {
   DevicePictures,
   encodeDataFrame,
   encodeDeviceAnswer,
+  encodeDeviceInput,
   errorCode,
   type Device,
+  type DeviceInput,
   type DevicePicture,
   type Message,
 } from "@whaleshark/protocol";
@@ -32,8 +34,13 @@ const picture = (time: number, isFull = false): DevicePicture => ({
 class FakePlatform implements DevicePlatform {
   watchers = 0;
   changed: Parameters<DevicePlatform["watch"]>[0] = () => {};
-  readonly videos: { quality: VideoQuality; sink: VideoSink; renewed: number; stopped: boolean }[] =
-    [];
+  readonly videos: {
+    quality: VideoQuality;
+    sink: VideoSink;
+    renewed: number;
+    stopped: boolean;
+    done: DeviceInput[];
+  }[] = [];
   image: Uint8Array | undefined;
 
   watch(changed: Parameters<DevicePlatform["watch"]>[0]) {
@@ -46,9 +53,13 @@ class FakePlatform implements DevicePlatform {
   }
 
   video(_device: string, quality: VideoQuality, sink: VideoSink) {
-    const video = { quality, sink, renewed: 0, stopped: false };
+    const video = { quality, sink, renewed: 0, stopped: false, done: [] as DeviceInput[] };
     this.videos.push(video);
-    return { renew: () => video.renewed++, stop: () => (video.stopped = true) };
+    return {
+      renew: () => video.renewed++,
+      stop: () => (video.stopped = true),
+      act: (input: DeviceInput) => video.done.push(input),
+    };
   }
 
   picture() {
@@ -93,6 +104,8 @@ function setup() {
       },
       answer: (transfer: number, answer: Parameters<typeof encodeDeviceAnswer>[0]) =>
         made.connection.receive(encodeDataFrame(transfer, encodeDeviceAnswer(answer))),
+      act: (transfer: number, input: DeviceInput) =>
+        made.connection.receive(encodeDataFrame(transfer, encodeDeviceInput(input))),
     };
   };
   return { platform, clock, logs, devices, connect };
@@ -148,6 +161,35 @@ describe("the devices of a server", () => {
     second.connection.closed();
     expect(platform.running).toHaveLength(0);
     expect([platform.watchers, clock.pending]).toEqual([0, 0]);
+  });
+
+  test("take what people do, keep their fingers apart, and leave none down", async () => {
+    const { platform, connect } = setup();
+    const [first, second] = [connect(), connect()];
+    await first.call("devices.attach", attach);
+    await second.call("devices.attach", attach);
+    const { done } = platform.videos[0]!;
+    const touch = (phase: "down" | "move" | "up") =>
+      ({ type: "touch", phase, finger: 0, x: 1, y: 0 }) as const;
+    first.act(7, touch("move"));
+    expect(done).toEqual([]);
+    first.act(7, touch("down"));
+    second.act(7, touch("down"));
+    second.act(7, touch("up"));
+    first.act(7, { type: "key", key: "back" });
+    const [one, two, up, key] = done as Extract<DeviceInput, { type: "touch" }>[];
+    expect([one, two, up, key].map((each) => each && "phase" in each && each.phase)).toEqual([
+      "down",
+      "down",
+      "up",
+      false,
+    ]);
+    expect(two!.finger).toBe(up!.finger);
+    expect(one!.finger).not.toBe(two!.finger);
+    await first.call("devices.detach", { transfer: 7 });
+    expect(done.slice(4)).toEqual([{ ...one, phase: "cancel" }]);
+    first.act(7, touch("down"));
+    expect(done).toHaveLength(5);
   });
 
   test("refuse what is not there, does not run yet, or is shown too often", async () => {
@@ -227,7 +269,18 @@ describe("the devices of a server", () => {
     await tenPictures(5_000, 90);
     expect(platform.running.map(({ quality }) => quality)).toEqual(["high"]);
     await tenPictures(5_600, 100);
-    expect(platform.running.map(({ quality }) => quality)).toEqual(["low"]);
+    const qualities = () => platform.running.map(({ quality }) => quality);
+    expect(qualities()).toEqual(["low"]);
+
+    const again = async () => {
+      await first.call("devices.detach", { transfer: 7 });
+      await second.call("devices.detach", { transfer: 7 });
+      await first.call("devices.attach", attach);
+      return qualities();
+    };
+    expect(await again()).toEqual(["low"]);
+    clock.advance(6 * 60_000);
+    expect(await again()).toEqual(["high"]);
   });
 
   test("start a video that ended again, and go over to single images when that does not help", async () => {

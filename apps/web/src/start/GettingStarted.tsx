@@ -13,6 +13,8 @@ import { memoryFor, selectTarget } from "../new-session/memory";
 import { useSavedSetting } from "../saved-settings";
 import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions";
 import { AgentCards } from "../agents";
+import { ReadyPage } from "../computer-ready";
+import { addedIsShown, lacksLinux, useAddedComputer } from "../machines";
 import { useOverlays } from "../shell";
 import { Button } from "../ui/Button";
 import { DialogFrame } from "../ui/Dialog";
@@ -38,8 +40,8 @@ export function GettingStarted({ gitFor }: { gitFor?: GitFor }) {
   const view = currentView(useHistory());
   const title = useRef<HTMLHeadingElement>(null);
   const started = useRef(false);
-  const { settings, palette, cleanup } = useOverlays();
-  const waits = settings !== null || palette || cleanup !== null;
+  const { settings, palette, cleanup, ready } = useOverlays();
+  const waits = settings !== null || palette || cleanup !== null || ready !== null;
   return (
     <DialogFrame
       aria-label="Getting started"
@@ -81,8 +83,7 @@ function Place(props: SheetProps) {
   const [settingUp, setSettingUp] = useState(false);
   if (setup && !settingUp) setSettingUp(true);
   const others = machines.filter((machine) => machine.kind === "ssh");
-  const here = machines.find((machine) => machine.id === localMachine)?.state;
-  const noLinux = here?.state === "not-installed" && here.reason === "no-linux";
+  const noLinux = lacksLinux(machines);
   const stays = settingUp && others.length > 0;
   const client = localServer === false || (noLinux && !stays && others.length > 0);
   const machine = client ? others[0]?.id : localMachine;
@@ -90,7 +91,7 @@ function Place(props: SheetProps) {
   return (
     <SourceProvider source={source}>
       <GitHubSignInHost>
-        <Sheet
+        <Content
           key={stays ? "stays" : "usual"}
           {...props}
           client={client}
@@ -110,6 +111,37 @@ function useStanding(): ServerStanding {
   return state.state === "connecting" && !state.starting ? "checking" : "stopped";
 }
 
+/** For a computer that was added, its page takes the place of the steps, unless all were asked for. */
+function Content(props: SheetProps & { client: boolean; noLinux: boolean; machine?: string }) {
+  const { all, client, machine, title, onStart } = props;
+  const isRunning = useStanding() === "running";
+  const isJustAdded = useAddedComputer()?.machine === machine;
+  const [showsAll] = useState(all);
+  if (!client || machine === undefined || !isRunning || (showsAll && !isJustAdded))
+    return <Sheet {...props} machine={machine} />;
+  return (
+    <ReadyPage
+      machine={machine}
+      from="start"
+      title={title}
+      onDone={() => {
+        addedIsShown();
+        onStart();
+        leaveToNewSession(machine);
+      }}
+    />
+  );
+}
+
+/** Finishes Getting started and opens a new session. */
+function leaveToNewSession(machine: string | undefined, project?: string) {
+  finishGettingStarted();
+  if (machine && project !== undefined) selectTarget(machine, project);
+  closeStart();
+  showView({ kind: "new" });
+  queueMicrotask(() => focusComposer(newSessionKey));
+}
+
 function Sheet({
   all: allAtFirst,
   gitFor,
@@ -125,7 +157,10 @@ function Sheet({
   const running = standing === "running" && (!client || machine !== undefined);
   const [all] = useState(allAtFirst);
   const [withComputer] = useState(all || !running);
-  const steps = stepIds.filter((step) => withComputer || step !== "computer");
+  const isOnlyComputer = client && !all;
+  const steps = isOnlyComputer
+    ? stepIds.filter((step) => step === "computer")
+    : stepIds.filter((step) => withComputer || step !== "computer");
   const [position, setPosition] = useSavedSetting("gettingStarted.step");
   const agents = useStartAgent(machine ?? localMachine);
   const projects = (state?.projects ?? []).filter(
@@ -220,11 +255,7 @@ function Sheet({
 
   function start(project: string | undefined) {
     onStart();
-    finishGettingStarted();
-    if (machine && project !== undefined) selectTarget(machine, project);
-    closeStart();
-    showView({ kind: "new" });
-    queueMicrotask(() => focusComposer(newSessionKey));
+    leaveToNewSession(machine, project);
   }
 
   function body(): { title: string; sentence: string; content: ReactNode } {
@@ -338,13 +369,15 @@ function Sheet({
   return (
     <div data-start-step={step} className="@container flex min-h-0 flex-1 flex-col">
       <header className="flex flex-col gap-5 px-6 pt-5 pb-4">
-        <StepBar
-          steps={steps}
-          current={step}
-          isDone={isDone}
-          canOpen={canOpen}
-          onOpen={(next) => open(next)}
-        />
+        {!isOnlyComputer && (
+          <StepBar
+            steps={steps}
+            current={step}
+            isDone={isDone}
+            canOpen={canOpen}
+            onOpen={(next) => open(next)}
+          />
+        )}
         <div className="flex flex-col gap-1">
           <h2 id={titleId} ref={title} tabIndex={-1} className="text-heading outline-none">
             {heading}
@@ -366,7 +399,7 @@ function Sheet({
         )}
       </div>
       <footer className="flex flex-col gap-2 px-6 pt-3 pb-5">
-        {blocked && (
+        {blocked && !isOnlyComputer && (
           <p id={`${titleId}-hint`} className="text-right text-small text-muted">
             {blocked}
           </p>
@@ -388,15 +421,17 @@ function Sheet({
             </span>
           </div>
           {at > 0 && <Button onClick={() => open(steps[at - 1]!)}>Back</Button>}
-          <Button
-            variant="primary"
-            disabled={blocked !== null || addingFolders}
-            focusableWhenDisabled
-            aria-describedby={blocked ? `${titleId}-hint` : undefined}
-            onClick={forward}
-          >
-            {last ? startLabel(ticked.length) : skips ? "Skip" : "Continue"}
-          </Button>
+          {!isOnlyComputer && (
+            <Button
+              variant="primary"
+              disabled={blocked !== null || addingFolders}
+              focusableWhenDisabled
+              aria-describedby={blocked ? `${titleId}-hint` : undefined}
+              onClick={forward}
+            >
+              {last ? startLabel(ticked.length) : skips ? "Skip" : "Continue"}
+            </Button>
+          )}
         </div>
       </footer>
     </div>

@@ -1,12 +1,15 @@
 export { PageHeader } from "./PageHeader";
 export {
+  type AddProjectFrom,
   closeAddProject,
+  closeComputerReady,
   closeFirstTalk,
   closeOverlaysTo,
   closeSettings,
   focusAfterClose,
   getOverlays,
   openAddProject,
+  openComputerReady,
   openFirstTalk,
   openProjectSettings,
   openSettings,

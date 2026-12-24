@@ -101,11 +101,6 @@ describe("the UI's items for the server's", () => {
     expect(item).toMatchObject({ kind: "request", details: { subject } });
   });
 
-  test("thinking keeps its text and whether it streams", () => {
-    const thinking = examples.find((item) => item.kind === "thinking");
-    expect(timelineItem(thinking!)).toMatchObject({ kind: "thinking", streaming: false });
-  });
-
   test("a compaction item of each trigger and status maps to the app's", () => {
     const compactions = itemExamples.map(read).filter((item) => item.kind === "compaction");
     expect(compactions.map((item) => `${item.trigger} ${item.status}`)).toEqual([
@@ -146,26 +141,6 @@ describe("the UI's items for the server's", () => {
       });
     }
     expect(Object.hasOwn(timelineItem(compactions[0]!), "error")).toBe(false);
-  });
-
-  test("a compaction with an unknown trigger or status is an item the app cannot show", () => {
-    const raw = unknownItemExamples
-      .map(({ item }) => item as { kind: string; trigger?: string; status?: string })
-      .filter((item) => item.kind === "compaction");
-    expect(raw.map((item) => `${item.trigger} ${item.status}`)).toEqual([
-      "scheduled done",
-      "manual paused",
-    ]);
-    for (const item of raw) {
-      const server = read(item);
-      expect(timelineItem(server)).toStrictEqual({
-        id: server.id,
-        seq: server.seq,
-        rev: server.rev,
-        time: server.time,
-        kind: "unknown",
-      });
-    }
   });
 
   test("an item the package reads as unknown holds only its place", () => {

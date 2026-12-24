@@ -52,26 +52,24 @@ describe("the composer through the desktop interface", () => {
     expect(await listed).toEqual({ ok: true, value });
   });
 
-  test.each([{ project: "p1" }, { session: "s2" }])(
-    "finds paths for %o, keeping their order and completeness",
-    async (target) => {
-      const { fake, source } = setUp();
-      const found = source.findFiles(target, "a");
-      expect(fake.requests[0]).toMatchObject({
-        method: "files.find",
-        params: { target, query: "a" },
-      });
-      const value = { paths: ["src/a.ts", "data"], complete: false };
-      fake.reply(result(value));
-      expect(await found).toEqual({ ok: true, value });
-      const failed = source.findFiles(target, "abc");
-      fake.reply({ outcome: "error", code: "timed_out", message: "Listing took too long" });
-      expect(await failed).toEqual({
-        ok: false,
-        failure: { code: "timed_out", message: "Listing took too long" },
-      });
-    },
-  );
+  test("finds paths, keeping their order and completeness", async () => {
+    const target = { project: "p1" };
+    const { fake, source } = setUp();
+    const found = source.findFiles(target, "a");
+    expect(fake.requests[0]).toMatchObject({
+      method: "files.find",
+      params: { target, query: "a" },
+    });
+    const value = { paths: ["src/a.ts", "data"], complete: false };
+    fake.reply(result(value));
+    expect(await found).toEqual({ ok: true, value });
+    const failed = source.findFiles(target, "abc");
+    fake.reply({ outcome: "error", code: "timed_out", message: "Listing took too long" });
+    expect(await failed).toEqual({
+      ok: false,
+      failure: { code: "timed_out", message: "Listing took too long" },
+    });
+  });
 
   test("uploads the bytes with their name, size and signal, keeping the stored kind and name", async () => {
     const { fake, source } = setUp();

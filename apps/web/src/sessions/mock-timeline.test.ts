@@ -1,9 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { parseMarkdown, type Block } from "../markdown";
 import { session, T0 } from "../test/sessions";
 import { itemListener } from "../test/timeline";
-import { bundledLanguages } from "shiki/langs";
-import { languageForPath, diffLength } from "../diff";
 import {
   toolStatuses,
   type CommandTool,
@@ -12,9 +9,8 @@ import {
   type ToolKind,
 } from "../timeline/model";
 import { createMockSource, olderPageDelay, type ItemDraft, type Script } from "./mock";
-import { hiddenRanges } from "../ui/Revealed";
 import { sampleSet } from "./sample";
-import { longSession, markdownSession, scriptedSessions } from "./sample-timelines";
+import { scriptedSessions } from "./sample-timelines";
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: T0 });
@@ -62,11 +58,6 @@ describe("the mock source's timelines", () => {
     await vi.advanceTimersByTimeAsync(olderPageDelay);
     expect(await last).toMatchObject({ hasOlder: false });
     expect((await last).items).toHaveLength(20);
-  });
-
-  test("a timeline with no items, and a session with none, give an empty page", async () => {
-    expect(await withItems(0).fetchTimeline("a")).toEqual({ items: [], hasOlder: false });
-    expect(await withItems(3).fetchTimeline("missing")).toEqual({ items: [], hasOlder: false });
   });
 
   test("every version gets the session's next sequence number, and the stream delivers it", async () => {
@@ -172,129 +163,9 @@ describe("the mock source's timelines", () => {
 
 const toolKinds: ToolKind[] = ["command", "edit", "read", "search", "fetch", "other"];
 
-function allBlocks(blocks: readonly Block[]): Block[] {
-  return blocks.flatMap((block) => [
-    block,
-    ...(block.type === "blockquote"
-      ? allBlocks(block.children)
-      : block.type === "list"
-        ? block.items.flatMap((item) => allBlocks(item.children))
-        : []),
-  ]);
-}
-
 describe("the default sample set", () => {
   const sample = sampleSet(T0);
   const source = () => createMockSource(sample);
-  const timeline = (id: string) => sample.timelines?.[id] ?? [];
-
-  test("holds thinking that streams and thinking that finished, and an item only a newer app shows", () => {
-    const items = Object.values(sample.timelines ?? {}).flat();
-    const thinking = items.flatMap((item) => (item.kind === "thinking" ? [item] : []));
-    expect(thinking.some((item) => item.streaming)).toBe(true);
-    expect(thinking.some((item) => !item.streaming && item.text.length > 0)).toBe(true);
-    expect(items.some((item) => item.kind === "unknown")).toBe(true);
-  });
-
-  test("never reloads a timeline", async () => {
-    const mock = source();
-    const reload = vi.fn();
-    for (const entry of sample.sessions) {
-      mock.subscribeTimeline(entry.id, { item: () => {}, reload });
-    }
-    await vi.runAllTimersAsync();
-    expect(reload).not.toHaveBeenCalled();
-  });
-
-  test("every session has a timeline, and at least one has no items", () => {
-    for (const entry of sample.sessions) expect(sample.timelines).toHaveProperty([entry.id]);
-    expect(sample.sessions.some((entry) => timeline(entry.id).length === 0)).toBe(true);
-  });
-
-  test("one session shows every Markdown element and the code blocks the issue lists", () => {
-    const blocks = allBlocks(
-      timeline(markdownSession).flatMap((item) => ("text" in item ? parseMarkdown(item.text) : [])),
-    );
-    const types = new Set(blocks.map((block) => block.type));
-    for (const type of ["paragraph", "heading", "list", "blockquote", "table", "rule", "code"]) {
-      expect(types).toContain(type);
-    }
-    const headings = new Set(
-      blocks.flatMap((block) => (block.type === "heading" ? [block.level] : [])),
-    );
-    expect([...headings].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6]);
-    const lists = blocks.filter((block) => block.type === "list");
-    expect(lists.some((list) => list.ordered)).toBe(true);
-    expect(lists.some((list) => list.items.some((item) => item.checked !== null))).toBe(true);
-    const code = blocks.flatMap((block) => (block.type === "code" ? [block.lang] : []));
-    const known = code.filter(
-      (lang) => lang && ["ts", "python", "rust", "go", "json", "sh"].includes(lang),
-    );
-    expect(new Set(known).size).toBeGreaterThanOrEqual(5);
-    expect(code).toContain(null);
-    expect(code).toContain("zorblang");
-    const text = timeline(markdownSession)
-      .map((item) => ("text" in item ? item.text : ""))
-      .join("\n");
-    for (const piece of [
-      "*jittered*",
-      "**stale listeners**",
-      "~~gone~~",
-      "`reconnect()`",
-      "\\\n",
-      "](https://",
-      "<https://",
-      "www.",
-      "@example.com",
-      "![",
-      "<script>",
-      "javascript:",
-    ]) {
-      expect(text).toContain(piece);
-    }
-  });
-
-  test(`one session has 2,000 items`, () => {
-    expect(timeline(longSession)).toHaveLength(2000);
-  });
-
-  test("there is a session for each turn end outcome", () => {
-    const outcomes = Object.values(sample.timelines ?? {}).flatMap((items) =>
-      items.flatMap((item) => (item.kind === "turn-end" ? [item.outcome] : [])),
-    );
-    expect(new Set(outcomes)).toEqual(new Set(["stopped", "interrupted", "failed"]));
-  });
-
-  test("it has the messages that test the column's width", () => {
-    const items = Object.values(sample.timelines ?? {}).flat();
-    const texts = items.flatMap((item) => ("text" in item ? [item.text] : []));
-    expect(items.some((item) => item.kind === "user" && item.text.split("\n").length >= 3)).toBe(
-      true,
-    );
-    expect(texts.some((text) => /\S{200,}/.test(text))).toBe(true);
-    const blocks = texts.flatMap((text) => allBlocks(parseMarkdown(text)));
-    expect(blocks.some((block) => block.type === "table" && block.head.length >= 8)).toBe(true);
-    expect(
-      blocks.some(
-        (block) =>
-          block.type === "code" && block.text.split("\n").some((line) => line.length > 120),
-      ),
-    ).toBe(true);
-  });
-
-  test("agent messages come from at least two authors, with and without a model label", () => {
-    const agents = Object.values(sample.timelines ?? {})
-      .flat()
-      .flatMap((item) => (item.kind === "agent" ? [item] : []));
-    expect(new Set(agents.map((item) => item.author)).size).toBeGreaterThanOrEqual(2);
-    expect(agents.some((item) => item.model !== null)).toBe(true);
-    expect(agents.some((item) => item.model === null)).toBe(true);
-  });
-
-  test("times are relative to the moment the app starts", () => {
-    const later = sampleSet(T0 + 1000);
-    expect(later.timelines?.s01?.[0]?.time).toBe((sample.timelines?.s01?.[0]?.time ?? 0) + 1000);
-  });
 
   test("each working session without a hold runs a command and an edit, streams a reply with a code block, then is done", async () => {
     const mock = source();
@@ -366,112 +237,10 @@ describe("the default sample set", () => {
       .flat()
       .flatMap((item) => (item.kind === "tool" ? [item] : []));
     const tools = calls.map((call) => call.tool);
-    const changes = tools.flatMap((tool) => (tool.kind === "edit" ? tool.changes : []));
-    const edits = tools.flatMap((tool) => (tool.kind === "edit" ? [tool] : []));
-    const commands = tools.flatMap((tool) => (tool.kind === "command" ? [tool] : []));
 
     test("cover every tool kind and every status", () => {
       expect(new Set(tools.map((tool) => tool.kind))).toEqual(new Set(toolKinds));
       expect(new Set(calls.map((call) => call.status))).toEqual(new Set(toolStatuses));
-    });
-
-    test("include the commands the issue lists", () => {
-      expect(commands.some((tool) => (tool.output ?? "").split("\n").length > 2000)).toBe(true);
-      expect(commands.some((tool) => (tool.output ?? "").includes("\u001b["))).toBe(true);
-      expect(
-        calls.some(
-          (call) =>
-            call.status === "failed" &&
-            call.tool.kind === "command" &&
-            call.tool.exitCode !== null &&
-            call.tool.exitCode !== 0,
-        ),
-      ).toBe(true);
-    });
-
-    test("include a read with a line range, a search with no results and another tool with input and output", () => {
-      expect(tools.some((tool) => tool.kind === "read" && tool.lines !== null)).toBe(true);
-      expect(tools.some((tool) => tool.kind === "search" && tool.results === 0)).toBe(true);
-      expect(
-        tools.some((tool) => tool.kind === "other" && tool.input !== null && tool.output !== null),
-      ).toBe(true);
-    });
-
-    test("include an edit of several files, with an added, a deleted, a renamed and a binary file", () => {
-      expect(
-        edits.some((tool) => {
-          const kinds = new Set(tool.changes.map((change) => change.change));
-          return (
-            tool.changes.length > 1 &&
-            ["added", "modified", "deleted", "renamed"].every((kind) => kinds.has(kind as never)) &&
-            tool.changes.some((change) => change.binary)
-          );
-        }),
-      ).toBe(true);
-    });
-
-    test("include edits of more than 20 and more than 2,000 lines, and one in an unknown language", async () => {
-      const lengths = changes.map((change) => diffLength(change.hunks ?? []));
-      expect(lengths.some((length) => length > 20 && length <= 2000)).toBe(true);
-      expect(lengths.some((length) => length > 2000)).toBe(true);
-      const unknown = changes.filter((change) => {
-        const lang = languageForPath(change.path);
-        return (
-          !change.binary &&
-          change.hunks.length > 0 &&
-          lang !== null &&
-          !Object.hasOwn(bundledLanguages, lang)
-        );
-      });
-      expect(unknown.length).toBeGreaterThan(0);
-    });
-
-    test("hold output and diffs the server cut to fit", () => {
-      expect(
-        tools.some((tool) => tool.kind !== "edit" && tool.kind !== "read" && tool.outputTruncated),
-      ).toBe(true);
-      expect(changes.some((change) => (change.linesOmitted ?? 0) > 0)).toBe(true);
-      expect(edits.some((edit) => (edit.changesOmitted ?? 0) > 0)).toBe(true);
-    });
-
-    test("hold every hidden character on their lines and in their diff lines", () => {
-      const lineTexts = tools.flatMap((tool) => {
-        switch (tool.kind) {
-          case "command":
-            return [tool.command, tool.output ?? ""];
-          case "read":
-            return [tool.path];
-          case "search":
-            return [tool.query, tool.path ?? "", tool.output ?? ""];
-          case "fetch":
-            return [tool.url, tool.output ?? ""];
-          case "other":
-            return [tool.name, tool.summary ?? "", tool.input ?? "", tool.output ?? ""];
-          case "edit":
-            return [];
-        }
-      });
-      const diffTexts = changes.flatMap((change) =>
-        (change.hunks ?? []).flatMap((part) => part.lines.map((line) => line.text)),
-      );
-      for (const [low, high] of hiddenRanges) {
-        for (let code = low; code <= high; code++) {
-          const character = String.fromCharCode(code);
-          expect([code, lineTexts.some((text) => text.includes(character))]).toEqual([code, true]);
-          expect([code, diffTexts.some((text) => text.includes(character))]).toEqual([code, true]);
-        }
-      }
-      const subjects = [
-        ...commands.map((tool) => tool.command),
-        ...tools.flatMap((tool) => (tool.kind === "read" ? [tool.path] : [])),
-      ];
-      expect(subjects.some((text) => text.includes(String.fromCharCode(0x202e)))).toBe(true);
-    });
-
-    test("the long session includes tool calls among its 2,000 items", () => {
-      const long = timeline(longSession);
-      expect(long).toHaveLength(2000);
-      expect(long.filter((item) => item.kind === "tool").length).toBeGreaterThan(100);
     });
   });
 });

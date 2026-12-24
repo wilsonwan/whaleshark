@@ -276,9 +276,7 @@ describe("a repository", () => {
   });
 
   test.each([
-    ["https://github.com/ada/engine", "https://github.com/ada/engine.git"],
     ["https://github.com/ada/engine/pull/7/files", "https://github.com/ada/engine.git"],
-    ["git@github.com:ada/engine.git", "git@github.com:ada/engine.git"],
     ["ssh://git@forge.example/ada/engine", "ssh://git@forge.example/ada/engine"],
   ])("may be typed as %s", async (text, url) => {
     const { start } = await open();

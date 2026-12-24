@@ -30,8 +30,11 @@ export type SettingsPage =
   | "agents"
   | "diagnostics";
 
-/** Where the Add project dialog was opened from. After Getting started, it returns there. */
-export type AddProjectFrom = "projects" | "elsewhere" | "start";
+/**
+  Where the Add project dialog was opened from. After Getting started and the page of a computer that
+  was added, it returns there.
+*/
+export type AddProjectFrom = "projects" | "elsewhere" | "start" | "ready";
 
 export interface Overlays {
   cleanup: CleanupTarget | null;
@@ -52,6 +55,8 @@ export interface Overlays {
   wordList?: { machine: string; project: string | null; route: string | undefined };
   /** Where the Add project dialog was opened from, or null when it is closed. */
   addProject: AddProjectFrom | null;
+  /** The computer that was added and is ready now, or null when its page is closed. */
+  ready: string | null;
   /** What a first dictation or voice conversation still needs, or null when it is not asked for. */
   firstTalk: FirstTalk | null;
   /** A project the Projects page brings into view once it lists it. */
@@ -69,6 +74,7 @@ const closed: Overlays = {
   fileMode: false,
   settings: null,
   addProject: null,
+  ready: null,
   firstTalk: null,
   reveal: null,
   focusAddProject: false,
@@ -115,6 +121,7 @@ export function overlayOpen() {
     current.palette ||
     current.settings !== null ||
     current.addProject !== null ||
+    current.ready !== null ||
     current.firstTalk !== null
   );
 }
@@ -224,11 +231,23 @@ export function openAddProject(
 
 export function closeAddProject() {
   if (current.addProject === null) return;
-  publish(
-    current.addProject === "projects"
-      ? { ...closed, settings: "projects", focusAddProject: true, addMachine: current.addMachine }
-      : closed,
-  );
+  const { addProject, addMachine } = current;
+  if (addProject === "projects")
+    publish({ ...closed, settings: "projects", focusAddProject: true, addMachine });
+  else publish({ ...closed, ready: addProject === "ready" ? (addMachine ?? null) : null });
+}
+
+/** Shows that a computer is ready, in place of any other layer. */
+export function openComputerReady(machine: string) {
+  if (!overlayOpen()) {
+    returnFocus = focused();
+    focusNext = null;
+  }
+  publish({ ...closed, ready: machine });
+}
+
+export function closeComputerReady() {
+  if (current.ready !== null) publish(closed);
 }
 
 /** Opens the Projects page of the settings and brings the project's row into view. */

@@ -69,9 +69,21 @@ function notedTarget(target: FocusTarget | undefined) {
   return typeof target === "object" ? noted(() => target.current) : target;
 }
 
-/** The dialog's title, which also names it. */
-export function DialogTitle({ className, children }: { className?: string; children: ReactNode }) {
-  return <BaseDialog.Title className={className}>{children}</BaseDialog.Title>;
+/** The dialog's title, which also names it. With `ref` it can take the focus. */
+export function DialogTitle({
+  ref,
+  className,
+  children,
+}: {
+  ref?: Ref<HTMLHeadingElement>;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <BaseDialog.Title ref={ref} tabIndex={ref ? -1 : undefined} className={className}>
+      {children}
+    </BaseDialog.Title>
+  );
 }
 
 export function DialogCloseButton() {

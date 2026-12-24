@@ -6,12 +6,16 @@ import {
 } from "./machine-settings";
 import { SelectSetting } from "./SettingRows";
 
-export function DefaultPermissionMode() {
+export function DefaultPermissionMode({
+  description = "What a new session may do without asking",
+}: {
+  description?: string | null;
+}) {
   return (
     <SelectSetting
       setting={defaultPermissionMode}
       name="Permissions"
-      description="What a new session may do without asking"
+      description={description}
       items={modeItems}
     />
   );

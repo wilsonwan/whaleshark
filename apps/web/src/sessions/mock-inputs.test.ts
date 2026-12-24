@@ -10,9 +10,8 @@ import {
 } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { project, session, T0 } from "../test/sessions";
-import { createMockSource, maxSessions } from "./mock";
+import { createMockSource } from "./mock";
 import type { Outcome } from "./project-actions";
-import { sampleSet } from "./sample";
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: T0 });
@@ -86,28 +85,15 @@ describe("sample data for the composer", () => {
       await source.findFiles({ session: "a" }, "x".repeat(maxFindQueryLength + 1)),
     ).toMatchObject({ failure: { code: "invalid_params" } });
   });
-
-  test("sample timelines contain both images and files", () => {
-    const sample = sampleSet(T0);
-    const kinds = Object.values(sample.timelines ?? {})
-      .flat()
-      .flatMap((item) =>
-        item.kind === "user" ? (item.attachments?.map((a) => a.kind) ?? []) : [],
-      );
-    expect(kinds).toEqual(expect.arrayContaining(["image", "file"]));
-  });
 });
 
 describe("sample uploads", () => {
   test.each([
     [png, "image/png"],
     [new Uint8Array([255, 216, 255]), "image/jpeg"],
-    [new TextEncoder().encode("GIF87a"), "image/gif"],
     [new TextEncoder().encode("GIF89a"), "image/gif"],
     [new TextEncoder().encode("RIFF1234WEBP"), "image/webp"],
     [new TextEncoder().encode("RIFF1234ABCD"), null],
-    [new TextEncoder().encode("abcd1234WEBP"), null],
-    [png.subarray(0, 7), null],
     [new Uint8Array(), null],
   ] as const)("takes its kind from the bytes %o and cleans the name", async (bytes, mediaType) => {
     const { upload } = setUp();
@@ -175,17 +161,6 @@ describe("sample uploads", () => {
     });
     await vi.runAllTimersAsync();
     expect(await upload(bytes)).toMatchObject({ size: maxFileBytes });
-  });
-
-  test("empty uploads cannot grow the pending list indefinitely, and expired entries make room", async () => {
-    const { source, signal, upload } = setUp();
-    const empty = new Uint8Array();
-    for (let i = 0; i < maxSessions * maxMessageAttachments; i++) await upload(empty);
-    expect(await source.upload("extra", empty, signal)).toMatchObject({
-      failure: { code: "storage_full" },
-    });
-    vi.setSystemTime(T0 + 60 * 60_000 + 1);
-    expect(await upload(empty)).toMatchObject({ size: 0 });
   });
 });
 

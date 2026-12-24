@@ -33,13 +33,15 @@ export interface SmokeOptions {
   machineName: () => string | undefined;
   clientVersion?: string;
   label: string;
+  /** What a window that the page opens for itself can reach and must not. */
+  ownWindowProblem: () => Promise<string | undefined>;
   fail: (reason: string) => void;
   pass: () => void;
 }
 
 export function installSmokeChecks(
   window: BrowserWindow,
-  { project, machineName, clientVersion, label, fail, pass }: SmokeOptions,
+  { project, machineName, clientVersion, label, ownWindowProblem, fail, pass }: SmokeOptions,
 ) {
   session.defaultSession.webRequest.onBeforeRequest((details, respond) => {
     if (isLocalRequest(details.url)) respond({});
@@ -98,17 +100,22 @@ export function installSmokeChecks(
       })()`)
         .then(
           (version: unknown) =>
-            version === clientVersion ? pass() : fail("Unexpected Windows bridge"),
+            version === clientVersion ? checkOwnWindow() : fail("Unexpected Windows bridge"),
           () => fail("Could not read the Windows bridge"),
         );
       return;
     }
     void window.webContents.executeJavaScript("window.whaleshark.notifications.supported()").then(
       (answer: unknown) =>
-        typeof answer === "boolean" ? pass() : fail("No notification support answer"),
+        typeof answer === "boolean" ? checkOwnWindow() : fail("No notification support answer"),
       () => fail("Could not check the notifications interface"),
     );
   });
+  const checkOwnWindow = () =>
+    ownWindowProblem().then(
+      (problem) => (problem === undefined ? pass() : fail(problem)),
+      () => fail("Could not check a window that the page opens"),
+    );
   const contents = window.webContents;
   contents.once("dom-ready", () => contents.focus());
   contents.on("preload-error", (_event, path, error) =>

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type EventData, type Terminal } from "@whaleshark/protocol";
-import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { terminalsLogName, terminalsSocketName } from "../terminals/host-protocol.ts";
 import { Terminals } from "../terminals/terminals.ts";
 import { writeTestShell } from "../terminals/test-shell.ts";
@@ -17,13 +17,12 @@ import { TokenStore } from "./tokens.ts";
 vi.setConfig({ testTimeout: 30_000 });
 
 const catalogue = catalogueOf(firstTools());
-const session = "one";
 const size = { cols: 80, rows: 24 };
 const unused = (): never => {
   throw new Error("Unexpected call");
 };
 
-async function setup(clock = systemSessionClock) {
+async function startTerminals(clock = systemSessionClock) {
   const root = mkdtempSync(join(tmpdir(), "ws-tools-"));
   const dataDir = join(root, "data");
   mkdirSync(dataDir, { mode: 0o700 });
@@ -35,19 +34,6 @@ async function setup(clock = systemSessionClock) {
   };
   const host = startHost(dataDir, env);
   const ended = () => host.exitCode !== null || host.signalCode !== null;
-  onTestFinished(async () => {
-    if (!ended()) host.kill("SIGCONT");
-    if (!ended()) host.kill();
-    await until(ended, "the test host to exit");
-    rmSync(root, { recursive: true, force: true });
-  });
-  const log = join(dataDir, terminalsLogName);
-  await until(
-    () =>
-      existsSync(log) &&
-      readFileSync(log, "utf8").includes(`Started the terminal host, pid ${host.pid}`),
-    "the test host to listen",
-  );
   const terminals = new Terminals({
     dataDir,
     clock,
@@ -57,9 +43,33 @@ async function setup(clock = systemSessionClock) {
     shell: () => env.SHELL,
     launch: unused,
   });
-  onTestFinished(() => terminals.stop());
-  await terminals.settled();
+  const close = async () => {
+    terminals.stop();
+    if (!ended()) host.kill("SIGCONT");
+    if (!ended()) host.kill();
+    await until(ended, "the test host to exit");
+    rmSync(root, { recursive: true, force: true });
+  };
+  const log = join(dataDir, terminalsLogName);
+  try {
+    await until(
+      () =>
+        existsSync(log) &&
+        readFileSync(log, "utf8").includes(`Started the terminal host, pid ${host.pid}`),
+      "the test host to listen",
+    );
+    await terminals.settled();
+  } catch (error) {
+    await close();
+    throw error;
+  }
+  return { host, dataDir, terminals, clock, close };
+}
 
+type Started = Awaited<ReturnType<typeof startTerminals>>;
+
+function toolsOf(started: Started, session: string) {
+  const { terminals, clock } = started;
   const logs: string[] = [];
   const loads: string[] = [];
   const calls = new ToolCalls({
@@ -106,12 +116,33 @@ async function setup(clock = systemSessionClock) {
     expect(reply.outcome).toBe("matched");
     return reply;
   }
-  return { host, dataDir, terminals, logs, loads, call, result, create, send, wait, read, printed };
+  return { ...started, session, logs, loads, call, result, create, send, wait, read, printed };
 }
 
-describe("terminal tools", () => {
+async function setup(clock?: TestClock) {
+  const started = await startTerminals(clock);
+  onTestFinished(started.close);
+  return toolsOf(started, "one");
+}
+
+describe("terminal tools on one host", () => {
+  let shared: Started;
+  let sessions = 0;
+  beforeAll(async () => {
+    shared = await startTerminals();
+  });
+  afterAll(() => shared.close());
+
+  function sharedSetup() {
+    const tools = toolsOf(shared, `session-${++sessions}`);
+    onTestFinished(async () => {
+      for (const { id } of shared.terminals.list()) await shared.terminals.close(id);
+    });
+    return tools;
+  }
+
   test("find_tools loads all five on demand, with strict inputs and permission flags", async () => {
-    const { call, loads } = await setup();
+    const { call, loads } = sharedSetup();
     const names = [
       "terminal_list",
       "terminal_create",
@@ -179,7 +210,7 @@ describe("terminal tools", () => {
   });
 
   test("only the token's session is visible, including terminals the user started", async () => {
-    const { terminals, call, logs, result, send, wait, read, printed } = await setup();
+    const { terminals, session, call, logs, result, send, wait, read, printed } = sharedSetup();
     const { id } = await terminals.create({ session }, size, "user");
     await printed(id, "ws$ ");
     const other = await terminals.create({ session: "two" }, size, "user");
@@ -226,7 +257,7 @@ describe("terminal tools", () => {
         });
         expect(logs).toHaveLength(count + 1);
         expect(logs.at(-1)).toMatch(
-          new RegExp(`^Tool call in session one: ${name}, error in \\d+ ms: not_found$`),
+          new RegExp(`^Tool call in session ${session}: ${name}, error in \\d+ ms: not_found$`),
         );
       }
     }
@@ -234,7 +265,7 @@ describe("terminal tools", () => {
   });
 
   test("creates at both size limits and reuses only the oldest exited agent terminal at eight", async () => {
-    const { terminals, create, call, send, wait, result } = await setup();
+    const { terminals, session, create, call, send, wait, result } = sharedSetup();
     const user = await terminals.create({ session }, size, "user");
     const first = await create();
     expect(first).toMatchObject({ cols: 120, rows: 30, startedBy: "agent", state: "running" });
@@ -272,7 +303,7 @@ describe("terminal tools", () => {
   });
 
   test("lists eight exited terminals with the longest four-byte titles within 8 KiB", async () => {
-    const { create, send, wait, result } = await setup();
+    const { create, send, wait, result } = sharedSetup();
     const title = "🐋".repeat(200);
     for (let i = 0; i < 8; i++) {
       const { id } = await create({ cols: 400, rows: 200 });
@@ -287,7 +318,7 @@ describe("terminal tools", () => {
   });
 
   test("counts sent characters, including supplementary characters, at the limit", async () => {
-    const { create, send, call, logs } = await setup();
+    const { session, create, send, call, logs } = sharedSetup();
     const { id: terminal } = await create();
     const text = "🐋".repeat(16_384);
     expect(await send(terminal, text)).toBeGreaterThanOrEqual(0);
@@ -296,13 +327,15 @@ describe("terminal tools", () => {
         error: invalidInputText([{ path: ["text"] }]),
       });
       expect(logs.at(-1)).toMatch(
-        /^Tool call in session one: terminal_send, refused in \d+ ms: invalid_params$/,
+        new RegExp(
+          `^Tool call in session ${session}: terminal_send, refused in \\d+ ms: invalid_params$`,
+        ),
       );
     }
   });
 
   test("reads the screen without escapes or trailing spaces, back to the thousandth line", async () => {
-    const { create, printed, read, send } = await setup();
+    const { create, printed, read, send } = sharedSetup();
     const { id } = await create();
     await printed(id, "red   \nws$ ", await send(id, "colors"));
     expect(await read(id, { lines: 2 })).toMatchObject({
@@ -331,7 +364,7 @@ describe("terminal tools", () => {
   });
 
   test("pages through omitted lines and cuts one oversized line on a Unicode boundary", async () => {
-    const { create, printed, send, read, wait } = await setup();
+    const { create, printed, send, read, wait } = sharedSetup();
     const { id } = await create({ cols: 400 });
     const row = '"é\\'.repeat(120);
     await printed(id, "ws$ ");
@@ -360,7 +393,7 @@ describe("terminal tools", () => {
   });
 
   test("waits across output chunks, excludes earlier text and rejects future offsets", async () => {
-    const { create, printed, call, send, wait } = await setup();
+    const { create, printed, call, send, wait } = sharedSetup();
     const { id } = await create();
     const after = await send(id, "split");
     await printed(id, "frag", after);
@@ -368,21 +401,20 @@ describe("terminal tools", () => {
     await send(id, "\u0004", false);
     const found = await matched;
     expect(found.text).toContain("fragment");
-    expect(await wait(id, { for: "text", text: "Fragment", after, timeoutMs: 100 })).toMatchObject({
-      outcome: "timed_out",
-    });
-    expect(await wait(id, { for: "text", text: "fragment", timeoutMs: 100 })).toMatchObject({
-      outcome: "timed_out",
-    });
+    const unmatched = [
+      { text: "Fragment", after },
+      { text: "fragment" },
+      { text: "fragment", after: found.offset, lines: 0 },
+    ];
     expect(
-      await wait(id, {
-        for: "text",
-        text: "fragment",
-        after: found.offset,
-        timeoutMs: 100,
-        lines: 0,
-      }),
-    ).toMatchObject({ outcome: "timed_out", text: "" });
+      await Promise.all(
+        unmatched.map((args) => wait(id, { for: "text", timeoutMs: 100, ...args })),
+      ),
+    ).toMatchObject([
+      { outcome: "timed_out" },
+      { outcome: "timed_out" },
+      { outcome: "timed_out", text: "" },
+    ]);
     expect(await wait(id, { for: "quiet", after, quietMs: 200, timeoutMs: 60_000 })).toMatchObject({
       outcome: "quiet",
     });
@@ -392,7 +424,7 @@ describe("terminal tools", () => {
   });
 
   test("continuous output times out with the latest screen, then Ctrl+C stops it", async () => {
-    const { create, send, wait, printed, call } = await setup();
+    const { create, send, wait, printed, call } = sharedSetup();
     const { id } = await create();
     const after = await send(id, "flood");
     await printed(id, "yyyyy", after);
@@ -408,7 +440,9 @@ describe("terminal tools", () => {
       error: expect.stringMatching(/^terminal_exited:/),
     });
   });
+});
 
+describe("terminal tools on a host of their own", () => {
   test("a cancelled create that times out before the host resumes leaves no shell there", async () => {
     const clock = new TestClock();
     const { host, terminals, dataDir, create, call, printed } = await setup(clock);

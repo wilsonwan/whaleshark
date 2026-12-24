@@ -22,7 +22,7 @@ import { dropMissingDrafts, followDrafts, machineOf } from "./composer/drafts";
 import { SetupProvider } from "./connection";
 import { startupDesktop, type Desktop } from "./desktop/desktop";
 import { dropMissingCommitDrafts } from "./git/drafts";
-import { DeviceProvider } from "./devices";
+import { DeviceProvider, DeviceWindow, moveDevicesOut } from "./devices";
 import { FilesProvider, type FilesSource } from "./files";
 import { GitProvider, type GitSource } from "./git/source";
 import {
@@ -49,16 +49,18 @@ import { PhonesAfterUpdate } from "./phones";
 import { CommandPalette } from "./palette/CommandPalette";
 import { useNewMachine } from "./new-session/memory";
 import { abandonStart } from "./new-session/start";
+import { ComputerReady } from "./computer-ready";
 import { BringingFollower, CloneFollower, UnusedProjectSettings } from "./projects";
 import { AddProjectDialog } from "./projects/AddProjectDialog";
 import { setCommandSource } from "./sessions/current";
 import { ownScope, useScopeChoice } from "./settings/scope";
 import { SettingsWindow } from "./settings/SettingsWindow";
 import { ReadAloudProvider, deviceSpeech, createPlayer, webAudioOutput } from "./read-aloud";
-import { useLinuxSetupGate, useStartGate } from "./start";
+import { finishGettingStarted, useLinuxSetupGate, useStartGate } from "./start";
 import { CleanupOverlay } from "./worktrees/CleanupDialog";
 import { useOverlays } from "./shell/overlays";
 import { CrashBoundary } from "./shell/CrashBoundary";
+import { showToolsTab } from "./shell";
 import { Shell } from "./shell/Shell";
 import { TooltipProvider } from "./ui/Tooltip";
 
@@ -219,6 +221,7 @@ function AppContent({
       background?.onClosed(() => {
         void finishOngoing();
         readAloud.player.stop();
+        moveDevicesOut(null);
       }),
     [background, readAloud],
   );
@@ -277,6 +280,12 @@ function AppContent({
                               </TerminalProvider>
                             </FilesProvider>
                           </SourceProvider>
+                          <DeviceWindow
+                            devicesOf={(machine) =>
+                              (workspace?.tools.get(machine) ?? workspace?.fallback)?.devices
+                            }
+                            showTab={() => showToolsTab("device")}
+                          />
                           <CommandPalette />
                           <SourceProvider source={source.forMachine?.(target) ?? source}>
                             <CleanupOverlay />
@@ -287,6 +296,7 @@ function AppContent({
                             </Voice>
                           </SourceProvider>
                           <AddProjectDialog />
+                          <ComputerReady onFirst={finishGettingStarted} />
                           <OfferedPrompt />
                           <CloneFollower />
                           <BringingFollower />

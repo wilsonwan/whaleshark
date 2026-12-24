@@ -21,13 +21,16 @@ export const gradleTasks = {
   "tests-1": [appTests, "-Pwhaleshark.appTestPart=1"],
   "tests-2": [appTests, "-Pwhaleshark.appTestPart=2"],
   "tests-3": [appTests, "-Pwhaleshark.appTestPart=3"],
-  lint: [
+  parts: [
     "check",
-    "assembleDebug",
-    ":app:downloadTestAndReleaseLibraries",
+    "--exclude-task",
+    "lint",
+    "--exclude-task",
+    "ktfmtCheck",
     "--exclude-task",
     appTests,
   ],
+  lint: ["lint", "ktfmtCheck", "assembleDebug", ":app:downloadTestAndReleaseLibraries"],
 } as const;
 export type AndroidJob = keyof typeof gradleTasks;
 

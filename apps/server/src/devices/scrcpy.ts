@@ -4,7 +4,8 @@ import type { Socket } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
 import type { Adb } from "./adb.ts";
 import type { Video, VideoQuality, VideoSink } from "./platform.ts";
-import { renewMessage, ScrcpyStream } from "./scrcpy-stream.ts";
+import { controlMessage, renewMessage } from "./scrcpy-control.ts";
+import { ScrcpyStream, type ScreenSize } from "./scrcpy-stream.ts";
 import { videoProgram } from "./video-program.ts";
 
 const settings: Record<VideoQuality, { size: number; bitsPerSecond: number; pictures: number }> = {
@@ -43,9 +44,28 @@ export function startCommand(run: string, quality: VideoQuality): string {
   ].join(" ");
 }
 
+/**
+ * Holds the screen sideways, and lets the device decide again the second time. The sensor of an
+ * emulator always says upright, and undoes scrcpy's own way to turn.
+ */
+export const turnCommand = [
+  'if [ "$(settings get system accelerometer_rotation)$(settings get system user_rotation)" = 01 ]',
+  "then settings put system user_rotation 0; settings put system accelerometer_rotation 1",
+  "else settings put system accelerometer_rotation 0; settings put system user_rotation 1",
+  "fi",
+].join("; ");
+
+/** What went wrong in our words, as the device's own words may hold what is on its screen. */
+export function problemOf(printed: string): string {
+  if (!printed.includes("ERROR:")) return "The video of the device ended";
+  return /encoder|codec/i.test(printed)
+    ? "The device could not encode its screen"
+    : "The program on the device failed";
+}
+
 /** Runs scrcpy's server on the device, and passes on the video that it sends. */
 export function scrcpyVideo(
-  adb: Pick<Adb, "device" | "push">,
+  adb: Pick<Adb, "device" | "push" | "run">,
   program: string,
   serial: string,
   quality: VideoQuality,
@@ -53,7 +73,14 @@ export function scrcpyVideo(
 ): Video {
   const run = randomInt(0x7fff_ffff).toString(16).padStart(8, "0");
   const sockets = new Set<Socket>();
-  const stream = new ScrcpyStream(sink);
+  let size: ScreenSize | undefined;
+  const stream = new ScrcpyStream({
+    size: (next) => {
+      size = next;
+      sink.size(next);
+    },
+    picture: (picture) => sink.picture(picture),
+  });
   let control: Socket | undefined;
   let isDone = false;
   let printed = "";
@@ -72,7 +99,7 @@ export function scrcpyVideo(
     sockets.add(socket);
     return socket;
   };
-  const problem = () => /ERROR: (.*)/.exec(printed)?.[1] ?? "The video of the device ended";
+  const problem = () => problemOf(printed);
 
   /** Nothing listens on the device until the program is up. */
   async function connect(): Promise<Socket> {
@@ -110,5 +137,12 @@ export function scrcpyVideo(
   }
   start().catch((error: unknown) => end((error as Error).message));
 
-  return { stop, renew: () => control?.write(renewMessage) };
+  return {
+    stop,
+    renew: () => control?.write(renewMessage),
+    act: (input) => {
+      if (input.type === "rotate") adb.run(serial, turnCommand).catch(() => {});
+      else if (size) control?.write(controlMessage(input, size));
+    },
+  };
 }

@@ -11,7 +11,7 @@ import type { JoinResult } from "../machines";
 import { ownKept, readSavedSetting } from "../saved-settings";
 import { createWorkspace, openSettings, renderApp } from "../test/app";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
-import { connectedState, fakeServer } from "../test/server";
+import { connectedState, fakeServer, machine } from "../test/server";
 import { AccessCards } from "./AccessCards";
 import type { AccessCard } from "./answering";
 import { OtherComputersProvider } from "./context";
@@ -99,6 +99,23 @@ test("Connect with access asks nothing", async () => {
   await user.click(within(await group()).getByRole("button", { name: "Connect" }));
   await waitFor(() => expect(join).toHaveBeenCalledExactlyOnceWith(kiln, "try"));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Connect to Kiln" })).toBeNull());
+});
+
+test("a computer that is connected this way shows its page when it is ready", async () => {
+  const id = "00000000000a";
+  const { user, machines, join } = await openConnections([kiln], [{ state: "joined", id }]);
+  await user.click(within(await group()).getByRole("button", { name: "Connect" }));
+  await waitFor(() => expect(join).toHaveBeenCalled());
+  await act(async () =>
+    machines.set([
+      localSummary(connectedState(1, "1.0.0", [otherComputersFeature])),
+      sshSummary(id, "Kiln", undefined, { state: connectedState(1, "1.0.0", [], id) }),
+    ]),
+  );
+  const directory = { epoch: "e", seq: 1, reset: true, entities: [machine("Kiln", 1)] };
+  await waitFor(() => expect(machines.fake(id).waiting()).toContain("directory.subscribe"));
+  await act(async () => machines.fake(id).subscribed(1, directory));
+  expect(await screen.findByRole("dialog", { name: "Kiln is ready" })).toBeTruthy();
 });
 
 test("a row shows its first address, and opens to all of them", async () => {

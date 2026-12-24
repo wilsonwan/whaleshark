@@ -10,6 +10,7 @@ import type { Hello } from "./messages.ts";
 import { skillsFeature } from "./commands.ts";
 import { fileNamesFeature } from "./files.ts";
 import { conversationSearchFeature } from "./session-search.ts";
+import { deviceInputFeature } from "./device-input.ts";
 import { devicesFeature } from "./devices.ts";
 import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
@@ -79,6 +80,7 @@ export const supportedFeatures: readonly string[] = [
   queueEditsFeature,
   queueActionsFeature,
   devicesFeature,
+  deviceInputFeature,
   fileNamesFeature,
   messageKeysFeature,
   goOnFeature,
@@ -157,6 +159,7 @@ export const androidAppName = "whaleshark-android";
  * capabilities have `sideChat`.
  * `terminal-read`: it gives the lines of a terminal as text with `terminals.read`.
  * `devices`: it lists emulators and shows their screens with the `devices.*` methods.
+ * `device-input`: it takes touches, keys and text for a device that it shows.
  * `file-names`: it says which files the names in a text mean with `files.locate`.
  * `project-places`: it says where projects may come from with `projects.places`, looks up one
  * repository with `forge.repository`, has the setting `projectsFolder`, and asks about trust only
@@ -216,6 +219,7 @@ export const serverFeatures: readonly string[] = [
   sideChatsFeature,
   terminalReadFeature,
   devicesFeature,
+  deviceInputFeature,
   fileNamesFeature,
   goOnFeature,
   projectPlacesFeature,

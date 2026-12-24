@@ -8,7 +8,7 @@ const syncBytes = 64 * 1024;
 
 /** adb's server does not run, or nothing answers for it. */
 export class AdbUnreachable extends Error {}
-/** adb's server, or the device behind it, refused what was asked. */
+/** adb's server, or the device behind it, refused what was asked. Never holds the device's own words. */
 export class AdbRefused extends Error {}
 
 /** Reads exactly `size` bytes. What came after them stays in the socket. Rejects when it ends first. */
@@ -50,7 +50,9 @@ async function ask(socket: Socket, service: string): Promise<void> {
   socket.write(Buffer.concat([Buffer.from(text.length.toString(16).padStart(4, "0")), text]));
   const status = (await readExactly(socket, 4)).toString("latin1");
   if (status === "OKAY") return;
-  throw new AdbRefused(status === "FAIL" ? await readText(socket) : "adb answered something else");
+  throw new AdbRefused(
+    status === "FAIL" ? "adb or the device refused" : "adb answered something else",
+  );
 }
 
 /** Speaks to adb's server directly, so that no other version of adb ever restarts it. */

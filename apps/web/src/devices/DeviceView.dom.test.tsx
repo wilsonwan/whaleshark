@@ -1,5 +1,6 @@
 import {
   decodeDeviceAnswer,
+  decodeDeviceInput,
   encodeDevicePicture,
   encodeDeviceSize,
   type Device,
@@ -9,9 +10,11 @@ import {
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { showView } from "../history";
+import { moveDevicesOut } from "./moved-out";
 import type { Desktop } from "../desktop";
 import { fakeMachines, localSummary } from "../test/machines";
 import { createWorkspace, renderApp, resetToolTabs } from "../test/app";
+import { agentWith } from "../test/agents";
 import { connectedState, fakeServer, flush, machine, result, sessionEntity } from "../test/server";
 
 const pixel: Device = {
@@ -28,11 +31,15 @@ const drawImage = vi.fn();
 beforeEach(() => {
   localStorage.clear();
   resetToolTabs();
+  moveDevicesOut(null);
   drawImage.mockClear();
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as never);
   vi.stubGlobal("createImageBitmap", async () => ({ width: 1080, height: 2400, close() {} }));
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 async function start(features = ["devices"]) {
   const state = connectedState(1, "0.0.0", features);
@@ -172,6 +179,26 @@ test("a screen that cannot be shown says so, and can be tried again", async () =
   expect((await at.attached()).transfer).toBe(transfer - 1);
 });
 
+test("a stream that breaks too often is closed before the screen says so", async () => {
+  const at = await start();
+  await openTab(at.user);
+  await at.list({ tools: "ready", devices: [pixel] });
+  const transfers: number[] = [];
+  const torn = Uint8Array.of(3, 1);
+  while (!screen.queryByText("The screen cannot be shown")) {
+    expect(transfers.length).toBeLessThan(10);
+    const { transfer } = await at.attached();
+    transfers.push(transfer);
+    await at.frames(transfer, torn);
+  }
+  expect(at.requests("devices.detach").map(({ params }) => params)).toEqual(
+    transfers.map((transfer) => ({ transfer })),
+  );
+  const answers = at.fake.sendData.mock.calls.length;
+  await at.frames(transfers.at(-1)!, torn);
+  expect(at.fake.sendData).toHaveBeenCalledTimes(answers);
+});
+
 test("a computer without Android tools, and one whose tools do not answer, say so", async () => {
   const at = await start();
   await openTab(at.user);
@@ -179,4 +206,152 @@ test("a computer without Android tools, and one whose tools do not answer, say s
   screen.getByText("There are no Android tools on this computer yet");
   await at.changed({ tools: "failed", devices: [] });
   screen.getByText("The Android tools on this computer do not answer");
+});
+
+class QuickDecoder {
+  state = "unconfigured";
+  decodeQueueSize = 0;
+  readonly #output: (frame: object) => void;
+  constructor({ output }: { output: (frame: object) => void }) {
+    this.#output = output;
+  }
+  configure() {
+    this.state = "configured";
+  }
+  decode() {
+    this.#output({ displayWidth: 576, displayHeight: 1280, close() {} });
+  }
+  close() {
+    this.state = "closed";
+  }
+}
+
+const videoFrames = encodeDevicePicture(
+  {
+    isFull: true,
+    isImage: false,
+    time: 1,
+    bytes: Uint8Array.of(0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x29, 9, 0, 0, 1, 0x65, 1),
+  },
+  1_000,
+);
+
+test("Back, Home, turning and the keyboard reach the device while its video shows", async () => {
+  vi.stubGlobal("VideoDecoder", QuickDecoder);
+  vi.stubGlobal("EncodedVideoChunk", class {});
+  const at = await start(["devices", "device-input"]);
+  await openTab(at.user);
+  await at.list({ tools: "ready", devices: [pixel] });
+  const { transfer, quality } = await at.attached();
+  expect(quality).toBe("high");
+  const back = screen.getByRole<HTMLButtonElement>("button", { name: "Back" });
+  expect(back.disabled).toBe(true);
+  expect(screen.queryByRole("textbox", { name: "Type on Pixel 9" })).toBeNull();
+  await at.frames(transfer, encodeDeviceSize(576, 1280), ...videoFrames);
+  at.fake.sendData.mockClear();
+  await at.user.click(back);
+  await at.user.click(screen.getByRole("button", { name: "Home" }));
+  await at.user.click(screen.getByRole("button", { name: "Turn the device" }));
+  await at.user.type(screen.getByRole("textbox", { name: "Type on Pixel 9" }), "a{Enter}");
+  expect(at.fake.sendData.mock.calls.map(([to, bytes]) => [to, decodeDeviceInput(bytes)])).toEqual([
+    [transfer, { type: "key", key: "back" }],
+    [transfer, { type: "key", key: "home" }],
+    [transfer, { type: "rotate" }],
+    [transfer, { type: "text", text: "a" }],
+    [transfer, { type: "key", key: "enter" }],
+  ]);
+});
+
+test("a server that takes no input has no buttons for it", async () => {
+  const at = await start();
+  await openTab(at.user);
+  await at.list({ tools: "ready", devices: [pixel] });
+  await at.attached();
+  screen.getByRole("img", { name: "Screen of Pixel 9" });
+  expect(screen.queryByRole("button", { name: "Turn the device" })).toBeNull();
+});
+
+test("a picture of the screen goes into the message, and one that does not come says so", async () => {
+  const at = await start();
+  const agents = [agentWith("fake", { images: true })];
+  await act(async () => {
+    while (at.fake.waiting().includes("agents.list")) {
+      at.fake.replyTo("agents.list", result({ agents }));
+      await flush();
+    }
+  });
+  at.fake.upload.mockReturnValue(new Promise(() => {}));
+  await openTab(at.user);
+  await at.list({ tools: "ready", devices: [pixel] });
+  await at.attached();
+  const camera = await screen.findByRole("button", { name: "Add a picture to your message" });
+  await at.user.click(camera);
+  const taken = at.requests("devices.attach").at(-1)!.params as Params<"devices.attach">;
+  expect(taken.quality).toBe("still");
+  const image = { isFull: true, isImage: true, time: 1, bytes: new Uint8Array(20).fill(7) };
+  await at.frames(taken.transfer, encodeDeviceSize(1080, 2400), ...encodeDevicePicture(image, 99));
+  await screen.findByRole("group", { name: /^Screen of Pixel 9.png, 20 bytes/ });
+  expect(at.requests("devices.detach").map(({ params }) => params)).toEqual([
+    { transfer: taken.transfer },
+  ]);
+
+  await at.user.click(camera);
+  const refused = at.requests("devices.attach").at(-1)!.params as Params<"devices.attach">;
+  await act(async () => {
+    at.fake.emit({
+      kind: "event",
+      connection: 1,
+      name: "devices.ended",
+      data: { transfer: refused.transfer, reason: "failed" },
+    });
+    await flush();
+  });
+  screen.getByText("The picture of the device did not come.");
+});
+
+/** A frame stands in for the second window, as it too has a document of its own. */
+function secondWindow() {
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  const own = frame.contentWindow!;
+  const page = own.document;
+  const close = vi.fn(() => void own.dispatchEvent(new Event("pagehide")));
+  own.close = close;
+  const open = vi.spyOn(window, "open").mockReturnValue(own);
+  return { page, own, close, open, inside: within(page.body) };
+}
+
+async function movedOut() {
+  const second = secondWindow();
+  const at = await start(["devices", "device-input"]);
+  await openTab(at.user);
+  await at.list({ tools: "ready", devices: [pixel] });
+  const { transfer } = await at.attached();
+  await at.user.click(screen.getByRole("button", { name: "Open in a window of its own" }));
+  expect(at.requests("devices.detach").map(({ params }) => params)).toEqual([{ transfer }]);
+  await at.list({ tools: "ready", devices: [pixel] });
+  second.inside.getByRole("img", { name: "Screen of Pixel 9" });
+  expect(screen.queryByRole("img", { name: "Screen of Pixel 9" })).toBeNull();
+  return { ...at, ...second };
+}
+
+test("the device moves into a window of its own and back beside the conversation", async () => {
+  const at = await movedOut();
+  expect(at.open.mock.calls[0]![0]).toBe("about:blank");
+  expect(at.page.title).toBe("Device · Whaleshark");
+  expect(at.page.documentElement.dataset.mode).toBe(document.documentElement.dataset.mode);
+  await act(async () => showView({ kind: "new" }));
+  expect(at.close).not.toHaveBeenCalled();
+  await at.user.click(at.inside.getByRole("button", { name: "Back beside the conversation" }));
+  expect(at.close).toHaveBeenCalledOnce();
+  await at.list({ tools: "ready", devices: [pixel] });
+  await screen.findByRole("img", { name: "Screen of Pixel 9" });
+});
+
+test("closing the window ends the view, and the tab says where the device is until then", async () => {
+  const at = await movedOut();
+  await openTab(at.user);
+  screen.getByText("The device has a window of its own");
+  await act(async () => at.own.dispatchEvent(new Event("pagehide")));
+  expect(screen.queryByText("The device has a window of its own")).toBeNull();
+  expect(at.requests("devices.detach")).toHaveLength(2);
 });

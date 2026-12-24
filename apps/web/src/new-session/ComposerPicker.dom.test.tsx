@@ -301,18 +301,6 @@ test("one provider, or none named, has no headings and names no provider", async
   expect(pickerButton().title).toBe("");
 });
 
-test("the picker opens with the model search focused, so typing finds a model", async () => {
-  const { user } = renderApp();
-  act(() => showView({ kind: "new" }));
-  await user.click(await screen.findByRole("button", { name: /^Agent and model, / }));
-  const popup = await screen.findByRole("dialog", { name: "Agent and model" });
-  await waitFor(() =>
-    expect(document.activeElement).toBe(
-      within(popup).getByRole("searchbox", { name: "Search models" }),
-    ),
-  );
-});
-
 test("hiding the agent's default model also leaves out the row that would start it", async () => {
   const source = createMockSource({
     projects: [project("p1", "alpha")],

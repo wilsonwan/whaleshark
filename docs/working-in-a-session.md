@@ -265,18 +265,24 @@ when you close it. If the phone asks for it, update **Android System WebView** i
 The page comes through the connection that the app already has. **Allow port forwarding** in the
 settings of the computer turns this off.
 
-## See an Android emulator on the desktop
+## Use an Android emulator on the desktop
 
-When an Android emulator runs on the computer of the session, you can watch it beside the
+When an Android emulator runs on the computer of the session, you can see and use it beside the
 conversation, also when that computer is somewhere else.
 
 1. Open the tools pane and choose **Device**. If one emulator runs, you see its screen at once.
    Otherwise choose one from the list.
-2. Press the name above the screen to see the list again.
+2. Click and drag on the screen as you would with a finger, and turn the wheel to scroll. After a
+   click your keyboard types on the device, until you click somewhere else. Escape goes back.
+3. Above the screen are **Back**, **Home** and **Turn the device**. Press the last again to turn it
+   back. The camera adds a picture of the screen to your message.
+4. Press the name above the screen to see the list again.
+5. Choose **Open in a window of its own** to put the device beside other programs. It stays there
+   when you go to another session. **Back beside the conversation** brings it back.
 
-You can look for now, but not touch. Whaleshark finds the emulators of the Android SDK on that computer
-and does not start them itself. On a slow connection, or when the computer is very busy, the picture
-becomes smaller so that it stays in time. Nothing is sent while nobody looks.
+Whaleshark finds the emulators of the Android SDK on that computer and does not start them itself. On
+a slow connection, or when the computer is very busy, the picture becomes smaller so that it stays in
+time. Nothing is sent while nobody looks.
 
 ## Worktrees
 

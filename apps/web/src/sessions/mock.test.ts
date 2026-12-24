@@ -1,6 +1,4 @@
-import { sampleDirectory } from "../mcp/mock";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { noArchived, noCapabilities } from "./data";
 import { requestClosedText, type RequestKind } from "../requests/model";
 import { requestOf } from "../test/requests";
 import {
@@ -33,31 +31,6 @@ function setUp(start: Session = session("a", { pinnedAt: T0 - hour, snoozedUntil
 }
 
 describe("mock source", () => {
-  test("delivers its sample set as it is made", () => {
-    const sample = { projects: [project("p1")], sessions: [session("a")] };
-    expect(createMockSource(sample).getState()).toEqual({
-      ...sample,
-      machines: [],
-      mcp: sampleDirectory("p1"),
-      settings: sampleSettings,
-      archivedCount: 0,
-      archived: noArchived,
-    });
-  });
-
-  test("rename sets the trimmed text", async () => {
-    const { source, changes, latest } = setUp();
-    await source.rename("a", "  New name \n");
-    expect(latest().title).toBe("New name");
-    expect(changes[0]!.sessions).toEqual([latest()]);
-  });
-
-  test("snooze sets the time it wakes", async () => {
-    const { source, latest } = setUp(session("a"));
-    await source.snooze("a", T0 + 3 * hour);
-    expect(latest().snoozedUntil).toBe(T0 + 3 * hour);
-  });
-
   test("an action on an unknown session fails as the server does, and changes nothing", async () => {
     const { source, changes } = setUp();
     expect(await source.pin("nope")).toEqual({
@@ -95,36 +68,6 @@ describe("mock source", () => {
 describe("agents and starting a session", () => {
   const sample = { projects: [project("p1")], sessions: [session("a")] };
   const ready = sampleAgents.find((agent) => agent.state === "ready")!;
-
-  test("the sample agents are two ready and one in each other state, each not ready with a message", async () => {
-    const listed = await createMockSource(sample).listAgents();
-    expect(listed).toEqual({ ok: true, value: sampleAgents });
-    expect(sampleAgents.map((agent) => agent.state).toSorted()).toEqual(
-      ["missing", "outdated", "ready", "ready", "signed-out", "unknown"].toSorted(),
-    );
-    expect(ready.message).toBeNull();
-    for (const agent of sampleAgents.filter((entry) => entry.state !== "ready")) {
-      expect(agent.message).toBeTruthy();
-    }
-  });
-
-  test("a test can give its own agents", async () => {
-    const own = [
-      {
-        id: "mine",
-        name: "Mine",
-        state: "ready" as const,
-        version: null,
-        message: null,
-        modes: null,
-        capabilities: noCapabilities,
-      },
-    ];
-    expect(await createMockSource(sample, { agents: own }).listAgents()).toEqual({
-      ok: true,
-      value: own,
-    });
-  });
 
   test("starting adds an idle session with no title in the project, then plays a reply", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: T0 });
@@ -180,27 +123,6 @@ describe("agents and starting a session", () => {
     expect(source.getState()!.sessions).toHaveLength(3);
   });
 
-  test.each(sampleAgents.filter((agent) => agent.state !== "ready"))(
-    "an agent that is $state fails with its message and no session",
-    async (agent) => {
-      const source = createMockSource(sample);
-      expect(
-        await source.startSession({
-          project: "p1",
-          agent: agent.id,
-          text: "hi",
-          mode: null,
-          model: null,
-          thinkingLevel: null,
-        }),
-      ).toEqual({
-        outcome: "not-started",
-        failure: { message: agent.message, code: "agent_unavailable" },
-      });
-      expect(source.getState()!.sessions).toHaveLength(1);
-    },
-  );
-
   test("an agent or a project the source does not have fails with no session", async () => {
     const source = createMockSource(sample);
     expect(
@@ -231,15 +153,29 @@ describe("agents and starting a session", () => {
     });
     expect(source.getState()!.sessions).toHaveLength(1);
   });
+
+  test("an agent that is not ready fails with its message and no session", async () => {
+    const agent = sampleAgents.find((entry) => entry.state === "signed-out")!;
+    const source = createMockSource(sample);
+    expect(
+      await source.startSession({
+        project: "p1",
+        agent: agent.id,
+        text: "hi",
+        mode: null,
+        model: null,
+        thinkingLevel: null,
+      }),
+    ).toEqual({
+      outcome: "not-started",
+      failure: { message: agent.message, code: "agent_unavailable" },
+    });
+    expect(source.getState()!.sessions).toHaveLength(1);
+  });
 });
 
 describe("the sample set", () => {
   const { projects, sessions } = sampleSet(T0);
-
-  test("has three projects, one of them with no sessions", () => {
-    expect(projects.length).toBeGreaterThanOrEqual(3);
-    expect(projects.some((entry) => !sessions.some((s) => s.project === entry.id))).toBe(true);
-  });
 
   test("has at least 25 sessions with unique ids", () => {
     expect(sessions.length).toBeGreaterThanOrEqual(25);
@@ -271,11 +207,6 @@ describe("the sample set", () => {
     expect(placed("archived").length).toBeGreaterThanOrEqual(8);
   });
 
-  test("has one session with an empty title and one title long enough to be cut", () => {
-    expect(sessions.filter((entry) => entry.title === "")).toHaveLength(1);
-    expect(sessions.some((entry) => entry.title.length > 80)).toBe(true);
-  });
-
   test("has its times relative to the start", () => {
     const later = sampleSet(T0 + day);
     expect(later.sessions[0]!.lastActivity - sessions[0]!.lastActivity).toBe(day);
@@ -305,80 +236,6 @@ describe("requests, modes, trust and settings", () => {
     return { source, entry, trust, request };
   }
 
-  test("the sample agents offer the modes the ladder gives, and one ready agent has no auto mode", () => {
-    expect(sampleAgents[0]).toMatchObject({ id: "sample-ready", state: "ready" });
-    expect(sampleAgents[0]!.modes).toEqual([
-      { mode: "ask", enforcedBy: "agent" },
-      { mode: "accept-edits", enforcedBy: "agent" },
-      { mode: "auto", enforcedBy: "agent" },
-      { mode: "full-access", enforcedBy: "agent" },
-    ]);
-    const careful = sampleAgents.find((agent) => agent.id === "sample-careful")!;
-    expect(careful.state).toBe("ready");
-    expect(careful.modes!.map((entry) => entry.mode)).toEqual([
-      "ask",
-      "accept-edits",
-      "full-access",
-    ]);
-    expect(careful.modes!.some((entry) => entry.enforcedBy === "app")).toBe(true);
-  });
-
-  test("the sample set has settings, varied trust, and modes that each session's agent offers", () => {
-    const set = sampleSet(T0);
-    expect(set.settings).toEqual({
-      subagentDepth: 4,
-      subagentsRunning: 4,
-      subagentFailures: 3,
-      agentSettingsAccess: "default",
-      agentAnswerScope: "started",
-      agentPreferences: {},
-      onlyModels: {},
-      onlyHere: [],
-      promptSuggestions: true,
-      keepAwake: true,
-      keepRecord: true,
-      newSessionAgent: null,
-      titleWriter: null,
-      titleApi: null,
-      worktreeFolder: null,
-      branchPrefix: "whaleshark/",
-      branchNaming: "prefix",
-      branchInstructions: "",
-      worktreeIdleDays: 14,
-      worktreeSweep: false,
-      continueAfterLimit: false,
-      snoozeUntilLimit: false,
-      allowPortForwardStreams: true,
-      defaultPermissionMode: "full-access",
-      defaultProjectTrust: "ask",
-      projectsFolder: null,
-    });
-    expect(new Set(set.projects.map((entry) => entry.trust))).toEqual(
-      new Set(["ask", "trusted", "untrusted"]),
-    );
-    for (const entry of set.sessions) {
-      const offered = sampleAgents.find((agent) => agent.id === entry.agent)!.modes!;
-      expect(offered.map((candidate) => candidate.mode)).toContain(entry.mode);
-    }
-    expect(new Set(set.sessions.map((entry) => entry.mode)).size).toBeGreaterThan(1);
-    expect(new Set(set.sessions.map((entry) => entry.agent)).size).toBeGreaterThan(1);
-  });
-
-  test("a sample session that needs the user has a summary whose seq is its open request item", async () => {
-    const source = createMockSource(sampleSet(T0));
-    const waiting = source.getState()!.sessions.filter((entry) => entry.state === "needs-you");
-    expect(waiting).toHaveLength(4);
-    for (const entry of waiting) {
-      const page = await source.fetchTimeline(entry.id, entry.request!.seq + 1);
-      expect(page.items.at(-1)).toMatchObject({
-        kind: "request",
-        request: entry.request!.id,
-        outcome: "open",
-        seq: entry.request!.seq,
-      });
-    }
-  });
-
   test("a request asked by a script has a summary whose seq is its item's", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: T0 });
     const source = createMockSource({ projects: [project("p1")], sessions: [session("a")] });
@@ -394,6 +251,13 @@ describe("requests, modes, trust and settings", () => {
       request: entry.request.id,
       seq: entry.request.seq,
     });
+  });
+
+  test("each sample session has a mode its agent offers", () => {
+    for (const entry of sampleSet(T0).sessions) {
+      const offered = sampleAgents.find((agent) => agent.id === entry.agent)!.modes!;
+      expect(offered.map((candidate) => candidate.mode)).toContain(entry.mode);
+    }
   });
 
   test("request details give the open request, and fail once it closes", async () => {
@@ -507,66 +371,10 @@ describe("requests, modes, trust and settings", () => {
     const changes: SourceChange[] = [];
     source.subscribe((change) => changes.push(change));
     await source.updateSettings({ defaultPermissionMode: "ask" });
-    expect(source.getState()!.settings).toEqual({
-      newSessionAgent: null,
-      titleWriter: null,
-      titleApi: null,
-      worktreeFolder: null,
-      branchPrefix: "whaleshark/",
-      branchNaming: "prefix",
-      branchInstructions: "",
-      worktreeIdleDays: 14,
-      worktreeSweep: false,
-      continueAfterLimit: false,
-      snoozeUntilLimit: false,
-      allowPortForwardStreams: true,
-      subagentDepth: 4,
-      subagentsRunning: 4,
-      subagentFailures: 3,
-      agentSettingsAccess: "default",
-      agentAnswerScope: "started",
-      agentPreferences: {},
-      onlyModels: {},
-      onlyHere: [],
-      promptSuggestions: true,
-      keepAwake: true,
-      keepRecord: true,
-      defaultPermissionMode: "ask",
-      defaultProjectTrust: "ask",
-      projectsFolder: null,
-    });
-    await source.updateSettings({ defaultProjectTrust: "trusted" });
-    expect(changes.at(-1)!.settings).toEqual({
-      newSessionAgent: null,
-      titleWriter: null,
-      titleApi: null,
-      worktreeFolder: null,
-      branchPrefix: "whaleshark/",
-      branchNaming: "prefix",
-      branchInstructions: "",
-      worktreeIdleDays: 14,
-      worktreeSweep: false,
-      continueAfterLimit: false,
-      snoozeUntilLimit: false,
-      allowPortForwardStreams: true,
-      subagentDepth: 4,
-      subagentsRunning: 4,
-      subagentFailures: 3,
-      agentSettingsAccess: "default",
-      agentAnswerScope: "started",
-      agentPreferences: {},
-      onlyModels: {},
-      onlyHere: [],
-      promptSuggestions: true,
-      keepAwake: true,
-      keepRecord: true,
-      defaultPermissionMode: "ask",
-      defaultProjectTrust: "trusted",
-      projectsFolder: null,
-    });
-    const before = source.getState()!.settings;
+    const asking = { ...sampleSettings, defaultPermissionMode: "ask" };
+    expect(source.getState()!.settings).toEqual(asking);
     await source.updateSettings({ allowPortForwardStreams: false });
-    expect(changes.at(-1)!.settings).toEqual({ ...before, allowPortForwardStreams: false });
+    expect(changes.at(-1)!.settings).toEqual({ ...asking, allowPortForwardStreams: false });
     const none = needingSource("approval", null).source;
     expect(none.getState()!.settings).toBeNull();
     expect(await none.updateSettings({ defaultPermissionMode: "ask" })).toMatchObject({

@@ -578,10 +578,6 @@ async function checkWordList() {
   );
 }
 
-function machineRow(root: ParentNode, name: string): HTMLElement | null {
-  return root.querySelector<HTMLElement>(`[role="group"][aria-label="${name}"]`);
-}
-
 const filterCommand = "Show sessions from ";
 
 function offeredFilters(root: ParentNode): HTMLElement[] {
@@ -709,19 +705,14 @@ async function checkMachines(channel: SmokeChannel, packaged: boolean) {
   );
   buttonWithText(dialog()!, "Save")!.click();
   await until(() => dialog() === null, "the connection dialog to close");
-  await until(
-    () => !!machineRow(document, overSsh)?.textContent?.includes("Connected"),
-    `the row of ${overSsh} to say Connected`,
-    turnTimeoutMs,
-  );
+  const ready = () => dialogTitled(document, `${overSsh} is ready`);
+  await until(() => ready() !== null, `the page that says that ${overSsh} is ready`, turnTimeoutMs);
+  buttonWithText(ready()!, "Done")!.click();
+  await until(() => ready() === null, "the page of the added computer to close");
   await until(
     () => copies(here, overSsh),
     "the directory of the machine reached over SSH beside the one of this computer",
   );
-  dialogTitled(document, "Connections")!
-    .querySelector<HTMLButtonElement>('button[aria-label="Close"]')!
-    .click();
-  await until(() => dialogTitled(document, "Connections") === null, "the settings window to close");
   await filterSessions([here, overSsh], overSsh);
   await until(() => directoryShown() && copies(overSsh), `the directory of ${overSsh} alone`);
   addProjectButton(document)!.click();

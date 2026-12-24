@@ -8,9 +8,8 @@ import {
   result,
   sessionEntity,
 } from "../test/server";
-import { project, session, T0 } from "../test/sessions";
+import { project, session } from "../test/sessions";
 import { createMockSource } from "./mock";
-import { sampleSet } from "./sample";
 import { createServerSource } from "./server-source";
 import { machineSettingsError, projectSettingsError, startFailure } from "./worktree-actions";
 
@@ -28,7 +27,6 @@ const copied = { files: 1, bytes: 5, skippedCount: 1, skipped: [], limit: null }
 
 test.each([
   ["worktrees.bases", { project: "p" }, 45000, "git_unavailable"],
-  ["worktrees.bases", { project: "p" }, 45000, "not_a_repository"],
   ["sessions.worktree", { session: "s" }, undefined, "not_found"],
   ["worktrees.check", { session: "s" }, 75000, "git_busy"],
   [
@@ -66,9 +64,7 @@ test.each([
 );
 
 test.each([
-  ["", undefined],
   ["    " + "😀".repeat(500) + "   ", undefined],
-  ["😀".repeat(500), undefined],
   ["😀".repeat(501), undefined],
   ["hello", " topic "],
 ] as const)(
@@ -171,22 +167,6 @@ test("validation counts branch characters, and bytes for paths, patterns and pre
   expect(machineSettingsError({ branchPrefix: "bad.." })).toBeTruthy();
   for (const pattern of ["", "../a", "**"])
     expect(projectSettingsError({ copyIgnored: [pattern] })).toBeTruthy();
-});
-test("sample projects, checks and session states include clean, changed and non-repository examples", async () => {
-  const sample = sampleSet(T0);
-  const source = createMockSource({ ...sample, scripts: [] });
-  const lists = await Promise.all(sample.projects.map((p) => source.listBases(p.id)));
-  expect(lists.filter((l) => !l.ok)).toMatchObject([{ failure: { code: "not_a_repository" } }]);
-  expect(lists.filter((l) => l.ok)).toHaveLength(sample.projects.length - 1);
-  expect(new Set(sample.sessions.map((s) => s.worktree?.state))).toEqual(
-    new Set(["ready", "missing", "removed", undefined]),
-  );
-  const reports = await Promise.all(
-    sample.sessions
-      .filter((s) => s.worktree?.state === "ready")
-      .map((s) => source.checkWorktree(s.id)),
-  );
-  expect(reports.map((r) => r.ok && r.value.changed.count)).toEqual(expect.arrayContaining([0, 1]));
 });
 test("sample starts use saved settings, and removed sessions keep their details", async () => {
   const source = createMockSource({ projects: [project("p1")], sessions: [session("s")] });

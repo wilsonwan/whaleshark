@@ -77,7 +77,9 @@ export function sameClone(job: Clone, serverChooses: boolean): CloneInput {
 
 /** Closes the Add project dialog and leads to the project, chosen for the next session. */
 export function goToProject(project: string, source: SessionSource) {
-  if (getOverlays().addProject !== "start") return openSession(project, source.machineId);
+  const { addProject } = getOverlays();
+  if (addProject !== "start" && addProject !== "ready")
+    return openSession(project, source.machineId);
   selectTarget(source.machineId ?? newMachine(), project);
   closeAddProject();
 }
