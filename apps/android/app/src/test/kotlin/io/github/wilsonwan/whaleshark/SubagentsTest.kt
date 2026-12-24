@@ -75,10 +75,11 @@ class SubagentsTest {
             )
         val list = subagentList("top", directory.subagents("top"), runs)
         assertEquals(listOf("asks", "held", "i1", "done", "i3", "i2"), list.map { it.key })
-        assertEquals("1 subagent needs you", list.goingOn())
-        assertEquals("2 subagents running", list.drop(1).goingOn())
-        assertEquals("1 subagent running", list.drop(2).goingOn())
-        assertNull(list.drop(3).goingOn())
+        fun words(from: Int) = pillWords(backgroundRows(emptyList(), list.drop(from)) { it.key })
+        assertEquals(PillWords("1 needs you", asks = true), words(0))
+        assertEquals(PillWords("2 running", asks = false), words(1))
+        assertEquals(PillWords("1 running", asks = false), words(2))
+        assertNull(words(3))
     }
 
     @Test

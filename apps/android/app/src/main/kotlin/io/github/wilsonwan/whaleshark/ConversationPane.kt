@@ -236,6 +236,18 @@ private fun ConversationBody(
         if (sessions == null || book == null) null
         else subagentsShown(directory, id, sessions, book, connection, agent?.stopSubagent == true)
     var subagentsView by remember { mutableStateOf<SubagentsView?>(null) }
+    val background =
+        if (sessions == null || row == null || subagents == null) null
+        else
+            rememberBackground(
+                sessions,
+                id,
+                row.session.background.orEmpty(),
+                subagents,
+                connection,
+            ) {
+                openPage?.invoke(BROWSER)
+            }
     val links = sessions?.links
     val keepsSeveral = links?.supported == true
     val linkBook =
@@ -421,11 +433,6 @@ private fun ConversationBody(
                     openSession(parent.id)
                 }
             }
-        subagents?.list?.goingOn()?.let { words ->
-            SlimLine(words, "Show", "show-subagents", LineIcons.bot) {
-                subagentsView = SubagentsView()
-            }
-        }
         subagentsView?.let { view ->
             if (subagents != null)
                 SubagentsSheet(
@@ -438,6 +445,15 @@ private fun ConversationBody(
                 ) {
                     subagentsView = null
                 }
+        }
+        background?.let {
+            BackgroundSheet(it) { subagent ->
+                when (subagent) {
+                    is Subagent.Child -> openSession(subagent.key)
+                    is Subagent.Task ->
+                        subagentsView = SubagentsView(chosen = subagent.key, direct = true)
+                }
+            }
         }
         if (target != null && agent != null && controls != null)
             ContextSheet(controls, target.connection, agent, target.row.session)
@@ -463,6 +479,7 @@ private fun ConversationBody(
             connected,
             sessions,
             showLoading = selected && summary == null,
+            background = background?.takeIf { row?.session?.archivedAt == null },
             subagents =
                 remember(sessions?.agents?.cached, titles) {
                     SubagentLinks(
@@ -615,46 +632,53 @@ private fun ColumnScope.ConversationHistory(
     connected: Boolean,
     sessions: MachineSessions?,
     showLoading: Boolean,
+    background: BackgroundShown?,
     subagents: SubagentLinks,
 ) {
     val store = sessions?.timeline?.collectAsState()?.value?.takeIf { it.session == id }
-    Column(Modifier.weight(1f)) {
-        if (row == null) {
-            val archives = sessions?.archives
-            when {
-                archives?.missing == id ->
-                    Quiet(LineIcons.circleAlert, "This session is no longer on $machine.")
-                archives?.lookupFailure != null -> {
-                    Quiet(LineIcons.circleAlert, archives.lookupFailure.orEmpty())
-                    Action(
-                        "Try again",
-                        "retry-session",
-                        enabled = connected,
-                        icon = LineIcons.refreshCw,
-                        modifier = Modifier.align(Alignment.CenterHorizontally),
-                        onClick = archives::retryLookup,
-                    )
-                }
-                connected && showLoading -> Quiet(LineIcons.clock, "Loading session…")
-            }
-        } else if (sessions != null) {
-            if (store != null)
-                key(store) {
-                    Conversation(
-                        store,
-                        row.session,
-                        row.agentName(sessions.agents),
-                        connected,
-                        directory.cursor?.epoch,
-                        sessions.visuals?.takeIf { it.store === store },
-                        sessions,
-                        showLoading,
-                        subagents,
-                    ) {
-                        sessions.reopen(store)
+    val pill = background?.pill
+    Box(Modifier.weight(1f)) {
+        Column(Modifier.fillMaxSize()) {
+            if (row == null) {
+                val archives = sessions?.archives
+                when {
+                    archives?.missing == id ->
+                        Quiet(LineIcons.circleAlert, "This session is no longer on $machine.")
+                    archives?.lookupFailure != null -> {
+                        Quiet(LineIcons.circleAlert, archives.lookupFailure.orEmpty())
+                        Action(
+                            "Try again",
+                            "retry-session",
+                            enabled = connected,
+                            icon = LineIcons.refreshCw,
+                            modifier = Modifier.align(Alignment.CenterHorizontally),
+                            onClick = archives::retryLookup,
+                        )
                     }
+                    connected && showLoading -> Quiet(LineIcons.clock, "Loading session…")
                 }
-            else if (connected && showLoading) LoadingConversation()
+            } else if (sessions != null) {
+                if (store != null)
+                    key(store) {
+                        Conversation(
+                            store,
+                            row.session,
+                            row.agentName(sessions.agents),
+                            connected,
+                            directory.cursor?.epoch,
+                            sessions.visuals?.takeIf { it.store === store },
+                            sessions,
+                            showLoading,
+                            subagents,
+                            if (pill == null) 0.dp else backgroundPillRoom,
+                        ) {
+                            sessions.reopen(store)
+                        }
+                    }
+                else if (connected && showLoading) LoadingConversation()
+            }
         }
+        if (pill != null)
+            BackgroundPill(pill, Modifier.align(Alignment.BottomCenter)) { background.open() }
     }
 }

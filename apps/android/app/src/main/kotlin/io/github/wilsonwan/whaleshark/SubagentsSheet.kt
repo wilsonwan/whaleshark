@@ -279,7 +279,7 @@ private fun SubagentRow(
 }
 
 @Composable
-private fun StateIcon(state: SubagentState) {
+internal fun StateIcon(state: SubagentState) {
     val colors = LocalWhalesharkColors.current
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val (icon, tint) =
