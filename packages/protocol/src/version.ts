@@ -74,6 +74,7 @@ export const supportedFeatures: readonly string[] = [
   queueEditsFeature,
   queueActionsFeature,
   fileNamesFeature,
+  messageKeysFeature,
 ];
 
 /**

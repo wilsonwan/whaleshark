@@ -129,6 +129,7 @@ describe("hello and states", () => {
         "queue-edits",
         "queue-actions",
         "file-names",
+        "message-keys",
         "portForwardStreams",
         "phoneDoor",
         "hub-reach",

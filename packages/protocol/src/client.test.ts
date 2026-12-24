@@ -110,6 +110,7 @@ describe("client connection", () => {
           "queue-edits",
           "queue-actions",
           "file-names",
+          "message-keys",
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

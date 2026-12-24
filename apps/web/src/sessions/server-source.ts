@@ -43,6 +43,7 @@ import {
   sessionsStopSubagentParamsSchema,
   settingsEntityId,
   type AppWork,
+  messageKeysFeature,
 } from "@whaleshark/protocol";
 import type {
   DesktopServer,
@@ -80,6 +81,7 @@ import type {
   TimelineListener,
 } from "./data";
 import { noArchived, noCapabilities } from "./data";
+import { hasFeature } from "./ready";
 import type { SearchInside } from "./conversation-search";
 import type { PlanStep, Project, Session, SessionState } from "./model";
 import {
@@ -1504,7 +1506,7 @@ export function createServerSource(
       ? failed(leftQueueText, errorCode.notFound)
       : outcome;
 
-  const send: SessionSource["send"] = async (session, text, delivery, attachments, again) => {
+  const send: SessionSource["send"] = async (session, text, delivery, attachments, again, key) => {
     const sending = measuring.start("app_send", session);
     const reply = await ask(
       "sessions.send",
@@ -1514,6 +1516,7 @@ export function createServerSource(
         ...(delivery !== "start" && { delivery }),
         ...(attachments?.length && { attachments }),
         ...(again && { again }),
+        ...(key && { key }),
       },
       sending && { trace: sending.trace },
     );
@@ -1535,6 +1538,7 @@ export function createServerSource(
     project,
     agent,
     text,
+    key,
     attachments,
     mode,
     model,
@@ -1591,7 +1595,8 @@ export function createServerSource(
         },
       };
     }
-    const sent = await send(session, text, "start", attachments);
+    const taken = key && hasFeature(status, messageKeysFeature) ? key : undefined;
+    const sent = await send(session, text, "start", attachments, undefined, taken);
     return sent.ok
       ? { outcome: "started", ...created }
       : { outcome: "not-sent", ...created, failure: sent.failure };

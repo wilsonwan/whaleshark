@@ -1,5 +1,8 @@
+import type { Attachment } from "@whaleshark/protocol";
 import {
   linkIssue,
+  mayHaveArrived,
+  newKey,
   type SessionSource,
   type StartOutcome,
   type StartRequest,
@@ -81,15 +84,23 @@ export function abandonStart() {
   if (getMemory().starting) remember({ starting: false });
 }
 
+type KeepTried = (
+  place: { machine: string; session: string },
+  message: { key: string; at: number; text: string; files: Attachment[]; project: string },
+  source: SessionSource,
+) => void;
+
 /**
   Starts a session from the New session view. Null when a start is already on its way. The view
   stays starting, with its text, until the source lists the new session, which is then opened
   if the New session view is still shown. A session the source removes before listing it ends
-  the start with the text kept and `goneText` on the failure line.
+  the start with the text kept and `goneText` on the failure line. A first message whose answer got
+  lost goes to `keepTried`.
 */
 export async function startNewSession(
   source: SessionSource,
   request: StartRequest,
+  keepTried: KeepTried,
 ): Promise<StartOutcome | null> {
   if (getMemory().starting) return null;
   const mine = ++attempt;
@@ -98,13 +109,15 @@ export async function startNewSession(
   const draft = draftFor(newSessionKey, machine);
   const { issue, from } = draft.read();
   const files = readyFiles(draft.read().chips);
+  const key = newKey();
+  const at = Date.now();
   remember({ starting: true, creating: !!request.worktree });
   let outcome: StartOutcome;
   try {
     outcome = await source.startSession(
       from?.project === request.project
-        ? { ...request, from: { kind: from.kind, number: from.number } }
-        : request,
+        ? { ...request, key, from: { kind: from.kind, number: from.number } }
+        : { ...request, key },
     );
   } catch (error) {
     if (mine === attempt) remember({ starting: false });
@@ -123,7 +136,13 @@ export async function startNewSession(
     draft.update({ failure: outcome.failure.message });
     return outcome;
   }
-  const failure = outcome.outcome === "not-sent" ? outcome.failure : null;
+  const refused = outcome.outcome === "not-sent" ? outcome.failure : null;
+  const lost = refused !== null && mayHaveArrived(refused);
+  const failure = lost ? null : refused;
+  if (lost) {
+    const place = { machine, session: outcome.session };
+    keepTried(place, { key, at, text: request.text, files, project: request.project }, source);
+  }
   if (failure !== null) draft.update({ failure: failure.message, chips: uploaded(files, failure) });
   const id = outcome.session;
   if (issue?.project === request.project) linkIssue(request.project, id, issue.number);

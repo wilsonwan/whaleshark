@@ -33,7 +33,7 @@ import { restoreRealTimers } from "../test/timers";
 import { needing, openItem, project, session } from "../test/sessions";
 import { agentItem, userItem } from "../test/timeline";
 import { hoverForTooltip } from "../test/tooltip";
-import { getDraft } from "./drafts";
+import { getDraft, unsavedText } from "./drafts";
 import { focusComposer, registerComposer, resetComposerFocus } from "./focus";
 import { fullTextLimit, rowTextLimit } from "./WaitingRow";
 import { waitingLine } from "./WaitingMessages";
@@ -504,6 +504,35 @@ describe("the queue", () => {
     await waitFor(() => expect(field().value).toBe("One more"));
     expect(rows()).toHaveLength(2);
     expect(screen.getByText(/no longer waiting/)).toBeTruthy();
+  });
+
+  test("opening another session keeps an unsaved change in the box, and one being saved only when it is refused", async () => {
+    const { user, source } = startQueue(three(), "working");
+    await openQueue();
+    const leaveWith = async (more: string) => {
+      await user.click(rowButton(rows()[0]!, "Edit")!);
+      await user.type(editor(), more);
+      await openSession("b");
+      expect(field().value).toBe("");
+    };
+    await leaveWith(" more");
+    await openSession("a");
+    expect(field().value).toBe("One more");
+    expect(screen.getByText(unsavedText)).toBeTruthy();
+    expect(source.editQueued).not.toHaveBeenCalled();
+    await user.clear(field());
+
+    for (const [outcome, kept] of [
+      [ok(undefined), ""],
+      [failure("Too late."), "One again"],
+    ] as const) {
+      const saved = deferred<Outcome<void>>();
+      source.editQueued.mockReturnValueOnce(saved.promise);
+      await leaveWith(" again{Enter}");
+      await act(async () => saved.resolve(outcome));
+      await openSession("a");
+      expect(field().value).toBe(kept);
+    }
   });
 
   test("a removed message says so in its own place, and Undo puts it back there", async () => {

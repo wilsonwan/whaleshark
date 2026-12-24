@@ -72,6 +72,7 @@ export {
   entryPath,
   expiredAttachmentText,
   failed,
+  mayHaveArrived,
   type Failure,
   type FolderEntry,
   type FolderListing,
@@ -80,6 +81,7 @@ export {
 } from "./project-actions";
 export { linkedPullColor, pullRequestIcons, pullRequestLook } from "./pull-request-look";
 export { hasFeature, ready } from "./ready";
+export { newKey } from "./message-key";
 export { matchingSessions, type SessionMatch } from "./search";
 export { timelineItem } from "./server-items";
 export { families, type Families, runningBelow, sessionTitle } from "./subagents";

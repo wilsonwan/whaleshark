@@ -395,6 +395,8 @@ export interface StartRequest {
   agent: string;
   /** The first message, already trimmed. */
   text: string;
+  /** The first message's own key, as in `SessionSource.send`. */
+  key?: string;
   attachments?: string[];
   /** Null to let the source choose, as for an agent that offers no modes. */
   mode: PermissionMode | null;
@@ -559,6 +561,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     attachments?: string[],
     /** Whether it is an earlier message, whose attachments go along again. */
     again?: boolean,
+    /** Only for a server with `message-keys`: the same key again adds nothing. */
+    key?: string,
   ) => Promise<Outcome<void>>;
   /** The session's queue, oldest first. */
   queue: (session: string) => Promise<Outcome<readonly QueueEntry[]>>;

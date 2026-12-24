@@ -46,6 +46,15 @@ export const appFailures = {
   invalid: "The app could not read the server's answer",
 } as const;
 
+const uncertain: readonly string[] = [
+  appFailures.timeout,
+  appFailures.connection_lost,
+  appFailures.invalid,
+];
+
+/** Whether the message may have arrived all the same. */
+export const mayHaveArrived = ({ message }: Failure) => uncertain.includes(message);
+
 export const queueFullText = "The queue is full. Wait for a reply, or remove a queued message.";
 export const alreadySentText = "That message was already sent to the agent.";
 export const leftQueueText = "That message is no longer waiting.";

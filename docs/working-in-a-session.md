@@ -9,8 +9,11 @@ Press **New session**, choose a project, write what you want, and press **Send**
 should be and what must stay as it is.
 
 - Press Shift+Enter for a new line.
-- A message you did not send stays in the box, also after you close the app. You can write while the
-  computer is not connected, and press **Send** when it is back.
+- A message you did not send stays in the box, also after you close the app.
+- When the computer is not connected, "Waiting for connection" stands above the box. On the desktop you
+  can still write and send. The message waits on your device and goes out once by itself when the
+  computer is back, also after you close the app. Until then you can change or remove it. Files can be
+  attached only while the computer is connected.
 - Type `@` to name a file, or `/` for a command of the agent.
 - Press **+**, then **Attach files or images** to add a picture or a file.
 - Press **Dictate** to speak instead of type. The first time, you download a speech model. On the
