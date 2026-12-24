@@ -2,6 +2,7 @@ import {
   newFolderFeature,
   projectPlacesFeature,
   gitHubRepositoriesFeature,
+  settingsEntityId,
   sharedProjectsFeature,
   type Entity,
   type MethodName,
@@ -83,11 +84,11 @@ function start({ client = false, fresh = false } = {}) {
         await flush();
       }),
     );
-  const connects = async () => {
+  const connects = async (entities: Entity[] = []) => {
     await act(async () =>
       machines.set([...own, sshSummary(forgeId, "office", undefined, { state: there })]),
     );
-    await listed(office, "office");
+    await listed(office, "office", entities);
   };
   const add = async () => {
     await user.type(await screen.findByRole("textbox", { name: "Host" }), "office.example");
@@ -207,6 +208,31 @@ test("the first computer of an app without a server of its own gets the page too
   await add();
   await connects();
   expect((await page()).getByRole("heading", { name: "office is ready" })).toBeTruthy();
+});
+
+test("the first computer shows how much agents may do there, and changes it for that computer", async () => {
+  const { add, connects, office, user } = start({ client: true });
+  await add();
+  await connects([
+    {
+      kind: "settings",
+      id: settingsEntityId,
+      seq: 1,
+      data: { defaultPermissionMode: "full-access" },
+    } as unknown as Entity,
+  ]);
+  const permissions = (await page()).getByRole("combobox", { name: "Permissions" });
+  await waitFor(() => expect(permissions.textContent).toContain("Full access"));
+  await user.click(permissions);
+  await user.click(await screen.findByRole("option", { name: /^Ask/ }));
+  await waitFor(() =>
+    expect(asked(office, "settings.update")).toEqual([{ defaultPermissionMode: "ask" }]),
+  );
+});
+
+test("a later computer says nothing about permissions", async () => {
+  const { page } = await addOffice();
+  expect(page.queryByText("Permissions")).toBeNull();
 });
 
 test("a first start with a new connection shows the page once, in place of Getting started", async () => {

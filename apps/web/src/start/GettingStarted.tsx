@@ -14,7 +14,7 @@ import { useSavedSetting } from "../saved-settings";
 import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions";
 import { AgentCards } from "../agents";
 import { ReadyPage } from "../computer-ready";
-import { addedIsShown, useAddedComputer } from "../machines";
+import { addedIsShown, lacksLinux, useAddedComputer } from "../machines";
 import { useOverlays } from "../shell";
 import { Button } from "../ui/Button";
 import { DialogFrame } from "../ui/Dialog";
@@ -83,8 +83,7 @@ function Place(props: SheetProps) {
   const [settingUp, setSettingUp] = useState(false);
   if (setup && !settingUp) setSettingUp(true);
   const others = machines.filter((machine) => machine.kind === "ssh");
-  const here = machines.find((machine) => machine.id === localMachine)?.state;
-  const noLinux = here?.state === "not-installed" && here.reason === "no-linux";
+  const noLinux = lacksLinux(machines);
   const stays = settingUp && others.length > 0;
   const client = localServer === false || (noLinux && !stays && others.length > 0);
   const machine = client ? others[0]?.id : localMachine;

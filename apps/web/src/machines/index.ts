@@ -10,6 +10,7 @@ export {
   sessionComputer,
 } from "./computer";
 export { MachinesProvider, useMachines, useMachinesStore } from "./context";
+export { isFirstOfClient, lacksLinux } from "./client";
 export { sshAddress } from "./distinct";
 export type {
   DesktopMachines,
