@@ -96,7 +96,7 @@ class ServerUpdate(
         pressed: Boolean,
     ): UpdateStage {
         val carried = carried ?: return UpdateStage.None
-        val older = state.running()?.let { it < carried } == true || state.tooOld()
+        val older = state.updatesTo(carried, ready?.facts)
         val gone = state !is MachineState.Connected && !state.tooOld()
         val update = ready?.facts?.update
         val result = ready?.facts?.result

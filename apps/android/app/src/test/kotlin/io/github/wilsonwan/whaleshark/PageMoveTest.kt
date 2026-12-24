@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.ExitTransition
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -55,5 +56,21 @@ class PageMoveTest {
         val motion = PageMotion()
         motion.start("FORGE", "BOTS", forward = true)
         for (state in EnterExitState.entries) assertEquals(0f, motion.shift(state), 0f)
+    }
+
+    @Test
+    fun aPageUnderAFingerMovesAsAWhole() {
+        val motion = PageMotion()
+        val left = motion.follow("page/settings", "home", rightEdge = false)
+        assertNotEquals(ExitTransition.None, left.initialContentExit)
+        for (state in EnterExitState.entries) assertEquals(0f, motion.shift(state), 0f)
+        motion.start("page/settings", "home", forward = false)
+        assertEquals(1f, motion.shift(EnterExitState.PostExit), 0f)
+    }
+
+    @Test
+    fun aSessionUnderAFingerStillCutsToAnotherSession() {
+        val cut = PageMotion().follow("session/m1/s1", "session/m2/s2", rightEdge = false)
+        assertEquals(ExitTransition.None, cut.initialContentExit)
     }
 }

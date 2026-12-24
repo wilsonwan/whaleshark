@@ -377,14 +377,10 @@ class GettingStartedShellTest : ShellFixture() {
     fun notificationsCanWaitWithoutBeingAskedForAgain() = runTest {
         notifications(off)
         connected(FakeMachine.project())
-        compose.runOnIdle { app.watch.updateSetup { copy(shown = false) } }
         compose.runOnIdle { app.start.step = StartStep.NOTIFICATIONS }
         settle()
-        tag("finish-setup").assertDoesNotExist()
         tag("start-done").assertTextEquals("Not now").performClick()
         settle()
-        assertTrue(app.watch.setup!!.shown)
-        tag("finish-setup").assertDoesNotExist()
         awaitTag("home")
     }
 

@@ -516,7 +516,6 @@ class WatchServiceTest : ShellFixture() {
                 fresh.watch.settingsLoaded && fresh.shell.machines.value != null
             }
             assertEquals(1, fresh.shell.machines.value!!.size)
-            assertTrue(fresh.watch.setup!!.shown)
             assertFalse(fresh.watch.explain.value)
             shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
             fresh.watch.refresh()

@@ -180,7 +180,6 @@ internal class StartNotices(
     val samsung: Boolean,
     val ask: () -> Unit,
     val allowBackground: () -> Unit,
-    val done: () -> Unit,
 )
 
 @Composable
@@ -387,10 +386,6 @@ internal fun GettingStarted(
                 machine?.sessions?.let { CloneNotices(it, connection) }
             }
         StartStep.NOTIFICATIONS -> {
-            fun finish() {
-                notices?.done?.invoke()
-                setting.finish()
-            }
             val asks = notices != null && !notices.allowed && notices.askable
             val background = notices != null && notices.allowed && !notices.background
             StepPage(
@@ -419,10 +414,10 @@ internal fun GettingStarted(
                             MainAction("Allow background use", "start-background") {
                                 notices.allowBackground()
                             }
-                        else -> MainAction("Start", "start-done", onClick = ::finish)
+                        else -> MainAction("Start", "start-done", onClick = setting::finish)
                     }
                 },
-                { if (asks || background) QuietAction("Not now", "start-done", ::finish) },
+                { if (asks || background) QuietAction("Not now", "start-done", setting::finish) },
                 later = false,
             )
         }

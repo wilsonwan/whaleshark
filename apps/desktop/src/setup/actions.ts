@@ -112,7 +112,7 @@ type Request = {
   /** Hands an update over that does not wait until nothing runs there. */
   now?: boolean;
 };
-type Seen = Pick<Facts, "update" | "result">;
+type Seen = Pick<Facts, "update" | "result" | "current">;
 type Waiting = "cancel" | "now" | "elapsed";
 interface Job {
   target: Target;
@@ -506,6 +506,7 @@ export class Setup {
       this.#seen.set(signal, {
         update: { id: run, by, state: "download", version: carried },
         result: facts.result,
+        current: facts.current,
       });
       await this.#look(job, "background").catch(() => {});
       return { ok: true };

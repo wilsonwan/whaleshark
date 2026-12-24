@@ -141,12 +141,19 @@ internal fun MachineState?.running() =
         else -> null
     }
 
+private fun Probe.isNewerThan(carried: ServerVersion, state: MachineState?) =
+    listOfNotNull(current, state.running()).any { it > carried }
+
+/** Whether the server there is older, and this app carries one that can take its place. */
+internal fun MachineState?.updatesTo(carried: ServerVersion, there: Probe?) =
+    there?.isNewerThan(carried, this) != true &&
+        (running()?.let { it < carried } == true || tooOld())
+
 internal fun Probe.status(state: MachineState?, carried: ServerVersion?): Status? =
     when {
         unsupported != null -> Status.UNSUPPORTED
         state is MachineState.Incompatible && state.protocol > PROTOCOL_MAJOR -> Status.NEWER
-        carried != null && listOfNotNull(current, state.running()).any { it > carried } ->
-            Status.NEWER
+        carried != null && isNewerThan(carried, state) -> Status.NEWER
         missing != null -> Status.MISSING_TOOLS
         state.tooOld() -> Status.OLDER
         current == null -> Status.NOT_INSTALLED
@@ -155,10 +162,25 @@ internal fun Probe.status(state: MachineState?, carried: ServerVersion?): Status
         else -> Status.CURRENT
     }
 
-internal fun Probe.message(status: Status?, name: String) =
+internal fun Probe.message(
+    status: Status?,
+    name: String,
+    state: MachineState?,
+    carried: ServerVersion?,
+) =
     when (status) {
         Status.UNSUPPORTED -> "Not supported. $unsupported"
-        Status.NEWER -> "The server on $name is newer than this app. Update this app."
+        Status.NEWER -> {
+            val running = state.running()
+            when {
+                state.tooOld() -> "This app has no newer server for $name. Update this app."
+                state is MachineState.Connected &&
+                    running != null &&
+                    carried != null &&
+                    running <= carried -> null
+                else -> "The server on $name is newer than this app. Update this app."
+            }
+        }
         Status.MISSING_TOOLS -> "Missing tools. $missing"
         Status.NOT_INSTALLED -> "Not installed"
         Status.OLDER -> "Older"

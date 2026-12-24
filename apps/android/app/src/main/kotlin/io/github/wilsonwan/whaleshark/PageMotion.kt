@@ -4,10 +4,12 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -47,6 +49,7 @@ internal fun moveBetween(from: Any, to: Any): Move {
 internal class PageMotion {
     private var move by mutableStateOf(Move.CUT)
     private var forward by mutableStateOf(true)
+    private var held by mutableStateOf(false)
 
     val millis
         get() = if (forward) PAGE_IN else PAGE_OUT
@@ -57,6 +60,7 @@ internal class PageMotion {
     fun start(from: Any, to: Any, forward: Boolean): ContentTransform {
         move = moveBetween(from, to)
         this.forward = forward
+        held = false
         return when {
             move == Move.CUT -> EnterTransition.None togetherWith ExitTransition.None
             forward -> fadeIn(tween(PAGE_IN)) togetherWith fadeOut(tween(1, delayMillis = PAGE_IN))
@@ -64,8 +68,21 @@ internal class PageMotion {
         }
     }
 
+    /** The page goes back under a finger that can stop anywhere, so it moves out as a whole. */
+    fun follow(from: Any, to: Any, rightEdge: Boolean): ContentTransform {
+        move = moveBetween(from, to)
+        forward = false
+        held = true
+        return EnterTransition.None togetherWith
+            if (move == Move.CUT) ExitTransition.None
+            else
+                slideOutHorizontally(tween(PAGE_OUT, easing = LinearEasing)) { width ->
+                    if (rightEdge) -width else width
+                }
+    }
+
     fun shift(state: EnterExitState): Float {
-        if (move != Move.SLIDE) return 0f
+        if (move != Move.SLIDE || held) return 0f
         val side = if (forward) 1f else -1f
         return when (state) {
             EnterExitState.PreEnter -> side
