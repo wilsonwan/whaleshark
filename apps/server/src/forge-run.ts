@@ -28,6 +28,37 @@ const doesNotStart = "GitHub's tool, gh, does not start on the computer with the
 const signedOut =
   "GitHub is not signed in on the computer with the server. Sign in to it in Whaleshark.";
 
+/** GitHub could not be reached, or answered that it has a problem of its own. */
+export class GitHubAway extends MethodError {
+  /** Whether a change may have reached GitHub all the same. */
+  readonly reached: boolean;
+
+  constructor(message: string, reached: boolean) {
+    super(errorCode.forgeFailed, message);
+    this.reached = reached;
+  }
+}
+
+// gh prints the error of Go's HTTP client, such as
+// Get "https://api.github.com/user": dial tcp 192.0.2.1:443: connect: network is unreachable
+const clientErrorPattern =
+  /^(?:Get|Post|Patch|Put|Delete) "https:\/\/api\.github\.com\/[^"]*": (.*)$/m;
+
+function away(http: string | undefined, stderr: string) {
+  if (/^gh: HTTP 5\d\d$/m.test(stderr))
+    return new GitHubAway(
+      `GitHub has a problem of its own (HTTP ${http}). Try again in a few minutes.`,
+      true,
+    );
+  const cause = http === undefined ? clientErrorPattern.exec(stderr)?.[1] : undefined;
+  if (cause === undefined) return undefined;
+  const reason = redact(cause.slice(cause.lastIndexOf(": ") + 1).trim());
+  return new GitHubAway(
+    `The computer with the server cannot reach GitHub: ${reason}. Check its internet connection, then try again.`,
+    !/^(?:proxyconnect tcp|dial tcp)\b/.test(cause),
+  );
+}
+
 /** GitHub refused the sign-in that its tool still keeps. */
 export class GitHubSignInRefused extends MethodError {
   constructor() {
@@ -788,6 +819,9 @@ function apiReply(
     if (http === "410") throw new MethodError(errorCode.notFound, missingMessage(operation));
     throw badLog();
   }
+  const absent = message ? undefined : away(http, stderr);
+  if (absent && !absent.reached) refusedChange();
+  if (absent) throw absent;
   const error = diagnostic(
     (mutation || http === "422" || graphError) && message ? message : stderr,
     folders,

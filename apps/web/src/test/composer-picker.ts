@@ -52,6 +52,7 @@ export const modelRows = () =>
 export async function chooseModel(user: User, name: string | RegExp) {
   const dialog = await openPicker(user);
   await user.click(await dialog.findByRole("button", { name }));
+  await waitFor(() => expectGone(popup.name));
 }
 
 export const effortSlider = () => screen.queryByRole("slider", { name: "Effort" });

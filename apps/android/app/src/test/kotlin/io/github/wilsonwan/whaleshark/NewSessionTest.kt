@@ -899,4 +899,35 @@ class NewSessionTest {
         assertEquals(ModelChoice(), machine.choices().choice)
         assertFalse(machine.newSession.unavailable)
     }
+
+    @Test
+    fun theFirstSessionInAProjectTakesTheModelThePersonUsedLast() = runTest {
+        fun started(id: String, created: Int, vararg more: Pair<String, JsonElement>) =
+            FakeMachine.session(id, "old").let { entry ->
+                val data =
+                    entry.getValue("data").jsonObject + ("created" to JsonPrimitive(created)) + more
+                JsonObject(entry + ("data" to JsonObject(data)))
+            }
+        val two = "agent" to JsonPrimitive("two")
+        val entries =
+            listOf(
+                projectEntry("old", "Old"),
+                projectEntry("new", "New"),
+                started("s1", 1, two, "model" to JsonPrimitive("b")),
+                started("s2", 2, two, "startedBy" to JsonPrimitive("s1")),
+            )
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                entries,
+                agents = catalogue(capable("one", "models"), capable("two", "models")),
+            )
+        fake.models["one"] = fullList
+        fake.models["two"] = fullList
+        fake.connect()
+        val machine = owner(fake)
+        machine.newSession.chooseProject("new")
+        assertEquals("two", machine.choices().agent?.id)
+        assertEquals(ModelChoice("b"), machine.choices().choice)
+    }
 }

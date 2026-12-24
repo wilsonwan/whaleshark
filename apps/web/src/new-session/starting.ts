@@ -78,12 +78,14 @@ export function useModelsOf(
 
 /**
   What a new session starts with: what was picked while its agent is listed, then what is set while
-  it is listed, and at last the first agent that can run with its own default.
+  it is listed, then what was used last while its agent can run, and at last the first agent that
+  can run with its own default.
 */
 export function startingChoice(
   agents: readonly Agent[],
   picked: PickedModel | undefined,
   { choice, problem }: Pick<Preset, "choice" | "problem">,
+  used: AgentChoice | null = null,
 ): AgentChoice | null {
   const listed = (id: string) => agents.some((entry) => entry.id === id);
   if (picked && listed(picked.agent)) {
@@ -92,6 +94,7 @@ export function startingChoice(
   }
   const usable = problem === null || problem === "cannot-run";
   if (choice && usable && listed(choice.agent)) return choice;
+  if (used && agents.some((entry) => entry.id === used.agent && canRun(entry))) return used;
   const id = automaticAgent(agents);
   return id === null ? null : { agent: id, model: null, level: null, fast: false };
 }

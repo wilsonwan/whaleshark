@@ -65,6 +65,7 @@ function SessionTerminals({
       request?.key === id && request.connection === connection && !archived
         ? request.create
         : undefined;
+    if (document.activeElement?.matches("[data-terminal-input]")) requestFocus();
     const stop =
       connection === null
         ? undefined

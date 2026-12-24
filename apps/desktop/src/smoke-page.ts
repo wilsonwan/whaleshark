@@ -696,13 +696,15 @@ async function checkMachines(channel: SmokeChannel, packaged: boolean) {
     turnTimeoutMs,
   );
   await until(
-    () => directoryShown() && copies(overSsh),
-    "the directory of the machine reached over SSH",
+    () => copies(here, overSsh),
+    "the directory of the machine reached over SSH beside the one of this computer",
   );
   dialogTitled(document, "Connections")!
     .querySelector<HTMLButtonElement>('button[aria-label="Close"]')!
     .click();
   await until(() => dialogTitled(document, "Connections") === null, "the settings window to close");
+  await filterSessions([here, overSsh], overSsh);
+  await until(() => directoryShown() && copies(overSsh), `the directory of ${overSsh} alone`);
   addProjectButton(document)!.click();
   const add = () => dialogTitled(document, "Add project");
   await until(() => {
@@ -835,9 +837,14 @@ async function chooseMode(view: View, label: string) {
 }
 
 async function chooseModel(view: View, model: string, level: string) {
+  const models = await openPopup(() => agentPicker(document, view), agentPickerLabel);
+  await until(() => choiceIn(models, model) !== null, `the model ${model}`);
+  choiceIn(models, model)!.click();
+  await until(
+    () => popup(document, agentPickerLabel) === null,
+    `${agentPickerLabel} to close on the choice of ${model}`,
+  );
   const picker = await openPopup(() => agentPicker(document, view), agentPickerLabel);
-  await until(() => choiceIn(picker, model) !== null, `the model ${model}`);
-  choiceIn(picker, model)!.click();
   const effort = () => picker.querySelector<HTMLInputElement>('input[aria-label="Effort"]');
   const chosen = () => effort()?.getAttribute("aria-valuetext") ?? "";
   await until(() => effort()?.disabled === false, `the effort of ${model}`);

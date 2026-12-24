@@ -6364,9 +6364,10 @@ const gitStatus = {
             unstaged: "modified",
             submodule: true,
           },
+          { kind: "untracked", path: ".env", submodule: false, leftOut: true },
           { kind: "untracked", path: "docs/setup.md", submodule: false },
         ],
-        counts: { conflicted: 0, staged: 2, unstaged: 3, untracked: 1 },
+        counts: { conflicted: 0, staged: 2, unstaged: 3, untracked: 2 },
       }),
     },
     {
