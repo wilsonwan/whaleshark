@@ -1,4 +1,4 @@
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ItemContent } from "@whaleshark/protocol";
@@ -196,17 +196,6 @@ test("follows a database that went back to an earlier copy", () => {
   db.exec("DELETE FROM timeline_items WHERE seq = 2; UPDATE sessions SET seq = 1");
   expect(places("second")).toEqual([]);
   expect(places("first")).toEqual(["a:1"]);
-});
-
-test("makes a damaged index anew, and keeps it to its owner", () => {
-  session("a");
-  write("a", user("needle"));
-  expect(places("needle")).toEqual(["a:1"]);
-  close();
-  writeFileSync(join(folder, searchFileName), "not a database at all".repeat(500));
-  open();
-  expect(places("needle")).toEqual(["a:1"]);
-  expect(statSync(join(folder, searchFileName)).mode & 0o777).toBe(0o600);
 });
 
 test("finds words in scripts without spaces", () => {

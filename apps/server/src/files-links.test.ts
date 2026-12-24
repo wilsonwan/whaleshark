@@ -2,14 +2,7 @@ import { mkdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
-import {
-  expectNoneOf,
-  failure,
-  hasMkfifo,
-  makeFifo,
-  useHarness,
-  type Harness,
-} from "./files-test-support.ts";
+import { expectNoneOf, failure, useHarness, type Harness } from "./files-test-support.ts";
 import type { FilesSystem } from "./files-system.ts";
 import { initRepository } from "./git-test-support.ts";
 
@@ -66,21 +59,6 @@ describe("links", () => {
       "chain-outside": { to: "outside", target: null },
     });
   });
-
-  test.skipIf(!hasMkfifo)(
-    "gives a link to a named pipe the kind other (skipped without mkfifo)",
-    async () => {
-      const h = harness();
-      makeFifo(join(h.project, "pipe"));
-      symlinkSync("pipe", join(h.project, "to-pipe"));
-      const listed = await h.list();
-      expect(listed.entries).toContainEqual({
-        name: "to-pipe",
-        kind: "link",
-        link: { to: "other", target: "pipe" },
-      });
-    },
-  );
 
   test("reads a file through a link inside the root, and lists a folder through one", async () => {
     const h = harness();

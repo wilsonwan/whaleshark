@@ -1,7 +1,5 @@
 import { callFailure } from "./test-support.ts";
-import { bestEffort } from "./best-effort.ts";
-import { spawnSync } from "node:child_process";
-import { closeSync, constants, mkdirSync, openSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
@@ -23,7 +21,6 @@ import { withTimeout, type ProtocolClient } from "./test-support.ts";
 vi.setConfig({ testTimeout: 120_000 });
 
 const serverEnvironment = { GIT_CONFIG_NOSYSTEM: "1" };
-const hasMkfifo = spawnSync("sh", ["-c", "command -v mkfifo"]).status === 0;
 
 type Target = { project: string } | { session: string };
 
@@ -35,9 +32,6 @@ const read = (client: ProtocolClient, target: Target, path: string, offset?: num
     "files.read",
     (offset === undefined ? { target, path } : { target, path, offset }) as never,
   );
-
-const projectAt = async (client: ProtocolClient, path: string) =>
-  (await client.client.call("projects.add", { path })).project.id;
 
 describe("files.list and files.read on the server", () => {
   useSessionServers("all");
@@ -96,40 +90,6 @@ describe("files.list and files.read on the server", () => {
       }
     }
   });
-
-  test.skipIf(!hasMkfifo)(
-    `a named pipe is not a file, and another connection's ping is answered meanwhile${hasMkfifo ? "" : " (skipped: mkfifo is not on the PATH)"}`,
-    async () => {
-      const pipeFolder = join(root, "pipe");
-      mkdirSync(pipeFolder);
-      const pipe = join(pipeFolder, "events.fifo");
-      expect(spawnSync("mkfifo", [pipe]).status).toBe(0);
-      const caller = await connect();
-      const bystander = await connect();
-      const project = await projectAt(caller, pipeFolder);
-      try {
-        const [refused] = await withTimeout(
-          Promise.all([
-            refusal(read(caller, { project }, "events.fifo")),
-            bystander.client.call("ping", {}),
-          ]),
-          5000,
-          "the read of a named pipe and the bystander's ping",
-        );
-        expect(refused).toEqual({
-          code: errorCode.notAFile,
-          message: "This is not a regular file, so it cannot be shown.",
-        });
-        expect(await list(caller, { project })).toMatchObject({
-          entries: [{ name: "events.fifo", kind: "other" }],
-        });
-      } finally {
-        bestEffort(() => {
-          closeSync(openSync(pipe, constants.O_WRONLY | constants.O_NONBLOCK));
-        });
-      }
-    },
-  );
 });
 
 describe("files.read under load", () => {

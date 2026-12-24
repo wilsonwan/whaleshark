@@ -22,7 +22,7 @@ import { MethodError } from "./method-error.ts";
 import type { SessionClock } from "./timeline.ts";
 
 export const maxRunningFileCalls = 8;
-export const maxWaitingFileCalls = 64;
+const maxWaitingFileCalls = 64;
 
 export interface FilesOptions {
   dataDir: string;

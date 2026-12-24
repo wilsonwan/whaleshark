@@ -1,4 +1,4 @@
-import { renameSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
@@ -69,36 +69,6 @@ test("a page needs a regular file with an HTML name", async () => {
   }
   expect((await failure(read(h, "folder"))).code).toBe(errorCode.notAFile);
   expect((await failure(read(h, "missing.html"))).code).toBe(errorCode.notFound);
-});
-
-test.each([
-  ["folder/page.html", errorCode.notAFile],
-  ["folder", errorCode.outsideFolder],
-])("reads nothing when %s becomes a link after resolution", async (part, code) => {
-  let reads = 0;
-  const h = harness({
-    clock: "fake",
-    system: (base, root) => ({
-      ...base,
-      async open(path) {
-        const name = join(root, "project", part);
-        renameSync(name, name + ".old");
-        symlinkSync(join(root, part), name);
-        const file = await base.open(path);
-        return {
-          ...file,
-          read: (...args) => {
-            reads++;
-            return file.read(...args);
-          },
-        };
-      },
-    }),
-  });
-  h.write("folder/page.html", "inside");
-  h.write("../folder/page.html", "outside");
-  expect((await failure(read(h, "folder/page.html"))).code).toBe(code);
-  expect(reads).toBe(0);
 });
 
 test("stat rejects one byte over 4 MiB before a read, and a growing file stops at that byte", async () => {

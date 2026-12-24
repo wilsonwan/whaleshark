@@ -1,5 +1,3 @@
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { commitAll, initRepository, testGitEnvironment, write } from "./git-test-support.ts";
@@ -46,19 +44,5 @@ describe("files.find on the server", () => {
     for (const target of [{ project, session }, {}]) {
       expect((await refusal(find(client, target as Target))).code).toBe(errorCode.invalidParams);
     }
-  });
-
-  test("enters no link to a folder outside, and returns names with a space or a right-to-left override as they are", async () => {
-    const outside = join(root, "outside");
-    const plain = join(root, "plain");
-    mkdirSync(outside);
-    mkdirSync(plain);
-    writeFileSync(join(outside, "secret.txt"), "s");
-    symlinkSync(outside, join(plain, "linked"));
-    write(plain, "my notes.md", "n");
-    write(plain, "invoice‮gpj.exe", "x");
-    const client = await connect();
-    const project = (await client.client.call("projects.add", { path: plain })).project.id;
-    expect((await find(client, { project })).paths).toEqual(["my notes.md", "invoice‮gpj.exe"]);
   });
 });

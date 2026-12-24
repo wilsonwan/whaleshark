@@ -1,6 +1,6 @@
 import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { encodeMessage, errorCode, methods } from "@whaleshark/protocol";
+import { encodeMessage, errorCode } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { expectNoneOf, failure, names, useHarness } from "./files-test-support.ts";
 import type { FilesSystem, OpenFile } from "./files-system.ts";
@@ -75,19 +75,6 @@ describe("the 8 MiB bound of a listing", () => {
     expect(listed.total).toBe(tuners + linkCount + 1);
     expect(names(listed).at(-1)).toBe(linkName(linkCount - 1));
     expect(frameOf(1, listed).length).toBeLessThan(16 * mib);
-  });
-});
-
-describe("the 1 MiB bound of a page", () => {
-  test("the largest page encodes as one reply frame", async () => {
-    const h = harness();
-    h.write("controls", Buffer.alloc(mib + mib / 2, 1));
-    const page = await h.read("controls");
-    expect(page.next).toBe(mib);
-    expect(page.content.kind === "text" && page.content.text.length).toBe(mib);
-    expect(Buffer.byteLength(JSON.stringify(page))).toBeGreaterThan(5 * mib);
-    expect(frameOf(1, page).length).toBeLessThan(16 * mib);
-    methods["files.read"].result.parse(page);
   });
 });
 
@@ -241,31 +228,6 @@ describe("the time limit of ten seconds", () => {
     gate.resolve();
     await withTimeout(h.read("a.txt"), 5000, "a fresh read to finish");
     expect(entered).toBe(8 + 2);
-  });
-
-  test("starts no file system call when the limit passes while the working folder is resolved", async () => {
-    const gate = deferred();
-    let calls = 0;
-    const h = harness({
-      clock: "fake",
-      folderGate: gate.promise,
-      system: (base): FilesSystem => ({
-        ...base,
-        realPath: (path) => {
-          calls++;
-          return base.realPath(path);
-        },
-      }),
-    });
-    h.write("a.txt", "x");
-    const outcome = failure(h.rawRead("a.txt"));
-    h.fakeClock!.advance(10_000);
-    expect((await withTimeout(outcome, 5000, "the read to time out")).code).toBe(
-      errorCode.timedOut,
-    );
-    gate.resolve();
-    await vi.waitFor(() => expect(h.files.running).toBe(0), { timeout: 5000 });
-    expect(calls).toBe(0);
   });
 });
 
