@@ -21,9 +21,8 @@ export interface UpdateResult {
   problem: string;
 }
 
-/** Reads the value of a probe's `update` line: null for `none`, undefined when it makes no sense. */
-export function parseRunningUpdate(value: string): RunningUpdate | null | undefined {
-  if (value === "none") return null;
+/** Reads the value of a probe's `update` line: null for `none` and for what this app does not know. */
+export function parseRunningUpdate(value: string): RunningUpdate | null {
   const [id = "", by, state, version = "", ...rest] = value.split(" ");
   const known = updateStates.find((one) => one === state);
   if (
@@ -33,15 +32,14 @@ export function parseRunningUpdate(value: string): RunningUpdate | null | undefi
     !parseVersion(version) ||
     rest.length > 0
   )
-    return undefined;
+    return null;
   return { id, by, state: known, version };
 }
 
-/** Reads the value of a probe's `result` line: null for `none`, undefined when it makes no sense. */
-export function parseUpdateResult(value: string): UpdateResult | null | undefined {
-  if (value === "none") return null;
+/** Reads the value of a probe's `result` line: null for `none` and for what this app does not know. */
+export function parseUpdateResult(value: string): UpdateResult | null {
   const [outcome, version = "", ...problem] = value.split(" ");
   const known = updateOutcomes.find((one) => one === outcome);
-  if (known === undefined || !parseVersion(version)) return undefined;
+  if (known === undefined || !parseVersion(version)) return null;
   return { outcome: known, version, problem: problem.join(" ").trim() };
 }

@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, join } from "node:path";
-import { isSystemError } from "../exit.ts";
+import { isSystemError, osReason } from "../exit.ts";
 import { programDir, ServiceManager, unitDir, type ServiceContext } from "../service.ts";
 import { compareVersions, parseVersion } from "../bundle/version.ts";
 
@@ -44,8 +44,13 @@ function there(path: string): boolean {
 
 function replace(path: string, content: string): void {
   const partial = `${path}.${process.pid}.tmp`;
-  writeFileSync(partial, content, { mode: 0o600 });
-  renameSync(partial, path);
+  try {
+    writeFileSync(partial, content, { mode: 0o600 });
+    renameSync(partial, path);
+  } catch (error) {
+    rmSync(partial, { force: true });
+    throw error;
+  }
 }
 
 /** The job in a folder that a hand-over made. Throws an Error when it is not one. */
@@ -133,18 +138,26 @@ export class JobFiles {
   }
 }
 
-/** The result stays after its update is gone, for the apps to read. */
+/**
+ * The result stays after its update is gone, for the apps to read. One that cannot be written is
+ * only told to `log`, because what it is about has already happened.
+ */
 export function writeResult(
   context: ServiceContext,
   outcome: UpdateOutcome,
   version: string,
+  log: (line: string) => void,
   problem = "",
 ): void {
   const line = problem
     .replace(/[^\x21-\x7e]+/g, " ")
     .trim()
     .slice(0, 400);
-  replace(join(programDir(context), resultName), `${outcome} ${version} ${line}\n`);
+  try {
+    replace(join(programDir(context), resultName), `${outcome} ${version} ${line}\n`);
+  } catch (error) {
+    log(`The result of the update could not be written: ${osReason(error)}`);
+  }
 }
 
 export function readResult(

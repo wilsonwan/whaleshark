@@ -24,7 +24,7 @@ test("reads an update and its result as the scripts print them", () => {
   });
 });
 
-test("reads nothing else", () => {
+test("reads what it does not know as none", () => {
   for (const value of [
     "",
     `${id} person wait`,
@@ -34,7 +34,7 @@ test("reads nothing else", () => {
     `${id} person wait 2`,
     `${id}c person wait 2.0.0`,
   ])
-    expect(parseRunningUpdate(value)).toBeUndefined();
-  for (const value of ["", "failed", "failed x", "later 2.0.0"])
-    expect(parseUpdateResult(value)).toBeUndefined();
+    expect(parseRunningUpdate(value)).toBeNull();
+  for (const value of ["", "failed", "failed x", "fail", "failed 2.0", "later 2.0.0"])
+    expect(parseUpdateResult(value)).toBeNull();
 });

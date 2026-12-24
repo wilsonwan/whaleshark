@@ -41,6 +41,7 @@ let removeRoot: () => Promise<void>;
 let fake: FakeService;
 let server: Server;
 let clock: number;
+let log: string[];
 /** Versions whose server never starts. */
 let broken: string[];
 
@@ -52,6 +53,7 @@ beforeEach(async () => {
   ({ path: root, remove: removeRoot } = await temporaryFolder());
   fake = setUpFakeService(root);
   clock = 0;
+  log = [];
   broken = [];
   installBundle(fake.context, makeBundle(join(root, "first"), { version: from, database: 1 }));
   server = await listenFakeServer(join(root, "s"), 1, () =>
@@ -97,7 +99,7 @@ function update(looks: (Work | (() => Work))[], version = to) {
       clock += ms;
       return Promise.resolve();
     },
-    log: () => {},
+    log: (line) => log.push(line),
   };
   return runUpdate(parts).then(() => looked);
 }
@@ -118,6 +120,15 @@ test("an idle server is updated at once and only the result stays", async () => 
   expect(result()).toEqual({ outcome: "done", version: to, problem: "" });
   expectNothingLeft();
   expect(fake.takeCalls()).toContain(`systemctl --user disable ${updateUnitName}`);
+});
+
+test("a result that cannot be written is logged, and the update still leaves nothing", async () => {
+  handOver();
+  mkdirSync(join(program(), ".update-result", "taken"), { recursive: true });
+  const logged = await update([idle]).then(() => log);
+  expect(installed()).toBe(to);
+  expect(logged.at(-1)).toMatch(/^The result of the update could not be written: /);
+  expectNothingLeft();
 });
 
 test("a busy server is updated once nothing ran for a quiet minute", async () => {

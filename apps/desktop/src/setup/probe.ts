@@ -121,8 +121,9 @@ export function parseProbe({ output, code }: Result): Facts {
         "result",
       ].includes(key) ||
       fields.has(key) ||
-      Buffer.byteLength(value) > (key === "result" ? 512 : 256) ||
-      /[\p{Cc}\uFFFD]/u.test(value)
+      (key !== "update" &&
+        key !== "result" &&
+        (Buffer.byteLength(value) > 256 || /[\p{Cc}\uFFFD]/u.test(value)))
     )
       throw new SetupError(malformed);
     fields.set(key, value);
@@ -142,8 +143,8 @@ export function parseProbe({ output, code }: Result): Facts {
     current = read("current"),
     service = read("service"),
     free = read("free"),
-    update = parseRunningUpdate(read("update")),
-    result = parseUpdateResult(read("result"));
+    update = fields.get("update"),
+    result = fields.get("result");
   const tools = fields.get("tools")?.split(" ").filter(Boolean);
   if (
     (current !== "none" && !version(current)) ||
@@ -174,8 +175,8 @@ export function parseProbe({ output, code }: Result): Facts {
     versions,
     free: Number(free),
     service: service === "yes",
-    update,
-    result,
+    update: parseRunningUpdate(update),
+    result: parseUpdateResult(result),
   };
 }
 

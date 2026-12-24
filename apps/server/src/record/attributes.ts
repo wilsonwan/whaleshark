@@ -95,6 +95,7 @@ export const appNames = [
   "whaleshark-app",
   "whaleshark-hold",
   "whaleshark-pair",
+  "whaleshark-update",
 ] as const;
 
 const systemErrors = [

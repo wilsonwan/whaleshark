@@ -76,7 +76,7 @@ export async function runUpdate(parts: UpdateParts): Promise<void> {
   if (end === "dropped") log(`Dropped the update to ${job.version}`);
   else {
     log(`The update to ${job.version}: ${end.outcome}. ${end.problem ?? ""}`.trimEnd());
-    writeResult(context, end.outcome, job.version, end.problem);
+    writeResult(context, end.outcome, job.version, log, end.problem);
   }
   removeUpdate(context, job.dir);
 }

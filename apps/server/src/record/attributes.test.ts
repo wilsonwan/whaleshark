@@ -72,6 +72,11 @@ test("ids, numbers and versions keep only their own shape", () => {
   });
 });
 
+test("the server's own updater is known by its name", () => {
+  const app = { "whaleshark.app": "whaleshark-update" };
+  expect(checkAttributes(app, String)).toEqual(app);
+});
+
 test("the sets hold every agent, method and table there is", () => {
   expect(agentNames).toEqual(expect.arrayContaining(agents.map(({ id }) => id)));
   expect(attributes["whaleshark.method"].of).toEqual(Object.keys(methods));

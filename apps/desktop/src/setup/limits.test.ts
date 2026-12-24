@@ -76,9 +76,6 @@ test.each([
   "fetch=bad",
   "packages=bad",
   "packages=toString",
-  "update=0123456789ab person",
-  "result=later 2.0.0",
-  "result=failed 2.0.0 " + "a".repeat(500),
 ])("malformed %s", (field) => {
   const key = field.split("=")[0]!;
   const record = new RegExp("^" + key + "=.*", "m");
@@ -97,6 +94,20 @@ test("tells an update that the computer took over and how the last one ended", (
     update: { id: "0123456789ab", by: "itself", state: "wait", version: "2.0.0" },
     result: { outcome: "failed", version: "1.9.0", problem: "It did not start." },
   });
+});
+test.each([
+  "update=0123456789ab person later 2.0.0",
+  "update=0123456789ab person wa",
+  "update=",
+  "result=later 2.0.0",
+  "result=failed 2.",
+  "result=failed 2.0.0 \u0000" + "a".repeat(500),
+])("an update that a later version tells in its own way counts as none: %s", (field) => {
+  const known = field.startsWith("update") ? /^update=.*/m : /^result=.*/m;
+  const facts = read(probe.replace(known, field));
+  expect(facts.current).toBe("1.2.3");
+  expect(facts.update).toBeNull();
+  if (!field.startsWith("result=failed 2.0.0 ")) expect(facts.result).toBeNull();
 });
 test("the limits are in bytes; an incomplete current is not an answer", () => {
   const padded = probe + "\n".repeat(65536 - Buffer.byteLength(probe));

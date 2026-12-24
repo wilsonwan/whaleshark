@@ -19,7 +19,10 @@ data class RunningUpdate(
     companion object {
         private val ids = Regex("[a-f0-9]{12}")
 
-        /** Reads the value of a probe's `update` line, or null when it makes no sense. */
+        /**
+         * Reads the value of a probe's `update` line: null for `none` and what this app does not
+         * know.
+         */
         fun parse(value: String): RunningUpdate? {
             val fields = value.split(" ")
             if (fields.size != 4 || !ids.matches(fields[0])) return null
@@ -56,7 +59,10 @@ data class UpdateResult(
     }
 
     companion object {
-        /** Reads the value of a probe's `result` line, or null when it makes no sense. */
+        /**
+         * Reads the value of a probe's `result` line: null for `none` and what this app does not
+         * know.
+         */
         fun parse(value: String): UpdateResult? {
             val fields = value.split(" ", limit = 3)
             val outcome = Outcome.entries.find { it.name.lowercase() == fields[0] } ?: return null

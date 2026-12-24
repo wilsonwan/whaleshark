@@ -55,11 +55,11 @@ running() {
 }
 report() {
   if running; then
-    state=$(cat "$job/state" 2>/dev/null) || state=download
+    state=$(head -n 1 "$job/state" 2>/dev/null) || state=download
     echo "update=$id $by \${state:-download} $version"
   else echo update=none
   fi
-  result=$(head -c 500 "$program/.update-result" 2>/dev/null) || result=
+  result=$(head -c 500 "$program/.update-result" 2>/dev/null | head -n 1) || result=
   echo "result=\${result:-none}"
 }
 `;

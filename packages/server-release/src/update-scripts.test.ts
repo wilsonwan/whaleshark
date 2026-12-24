@@ -140,6 +140,17 @@ describe.skipIf(process.platform !== "linux")("on the computer", () => {
     expect(existsSync(unitFile())).toBe(false);
   });
 
+  test("files that were cut off or hold more never break the lines of a probe", () => {
+    handOver(first);
+    writeFileSync(join(job(first), "state"), "wa");
+    writeFileSync(join(program(), ".update-result"), "failed 1.0.0 One\ntwo\nthree");
+    expect(lines()).toEqual([`update=${first} person wa ${version}`, "result=failed 1.0.0 One"]);
+    expect(run(probeScript).stdout).not.toContain("two");
+    writeFileSync(join(job(first), "state"), "");
+    writeFileSync(join(program(), ".update-result"), "");
+    expect(lines()).toEqual([`update=${first} person download ${version}`, "result=none"]);
+  });
+
   test("a download that fails is tried three times", () => {
     handOver(first);
     script("curl", `echo curl >> "${home}/calls"\necho 'curl: (6) No such host' >&2\nexit 6`);

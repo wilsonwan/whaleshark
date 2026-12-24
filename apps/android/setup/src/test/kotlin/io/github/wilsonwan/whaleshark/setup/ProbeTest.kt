@@ -46,7 +46,7 @@ class ProbeTest {
         for (line in FACTS.trimEnd().lines()) {
             assertNull(parse(FACTS.replace("$line\n", "")))
             assertNull(parse(FACTS + "$line\n"))
-            if (!line.startsWith("tools="))
+            if (!line.startsWith("tools=") && !line.endsWith("=none"))
                 assertNull(parse(FACTS.replace(line, line.substringBefore("=") + "=")))
         }
         for (bad in
@@ -67,13 +67,6 @@ class ProbeTest {
                 "linger=1",
                 "systemd=true",
                 "service=1",
-                "update=0123456789ab person wait",
-                "update=0123456789a person wait 2.0.0",
-                "update=0123456789ab person later 2.0.0",
-                "update=0123456789ab someone wait 2.0.0",
-                "result=failed",
-                "result=later 2.0.0",
-                "result=failed 2.0.0 " + "a".repeat(500),
                 "os=foo\u0000",
                 "arch=x\u0080",
                 "libc=\ufffd",
@@ -102,6 +95,30 @@ class ProbeTest {
         assertEquals(9007199254740991L, info.free)
         assertNull(info.current)
         assertNull(info.previous)
+    }
+
+    @Test
+    fun anUpdateThatALaterVersionTellsInItsOwnWayCountsAsNone() {
+        for (unknown in
+            listOf(
+                "update=0123456789ab person wait",
+                "update=0123456789a person wait 2.0.0",
+                "update=0123456789ab person later 2.0.0",
+                "update=0123456789ab someone wait 2.0.0",
+                "update=0123456789ab person wa",
+                "update=",
+                "result=failed",
+                "result=failed 2.",
+                "result=later 2.0.0",
+                "result=later 2.0.0 \u0000" + "a".repeat(500),
+            )) {
+            val key = unknown.substringBefore("=")
+            val info =
+                checkNotNull(parse(FACTS.replace("$key=none", unknown))) { "Malformed: $unknown" }
+            assertEquals("1.2.3", info.current?.text)
+            assertNull(info.update)
+            assertNull(info.result)
+        }
     }
 
     @Test

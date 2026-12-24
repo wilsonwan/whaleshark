@@ -311,7 +311,8 @@ async function apply(
     }
     return code;
   }
-  if (options.to === undefined) writeResult(context, "undone", plan.from);
+  if (options.to === undefined)
+    writeResult(context, "undone", plan.from, (line) => context.err(line));
   if (options.json) {
     context.out(
       JSON.stringify({
