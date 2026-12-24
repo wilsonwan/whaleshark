@@ -1,9 +1,11 @@
 import {
   encodeDeviceAnswer,
+  encodeDeviceInput,
   maxTransfer,
   maxUploadTransfer,
   type DeviceAnswer,
   type DeviceEnding,
+  type DeviceInput,
   type DeviceList,
   type DeviceQuality,
   type MethodName,
@@ -19,6 +21,7 @@ export type ScreenMessage = Uint8Array | { ended: DeviceEnding } | null;
 export interface ShownScreen {
   reply: Promise<Outcome<unknown>>;
   answer(answer: DeviceAnswer): void;
+  act(input: DeviceInput): void;
   close(): void;
 }
 
@@ -95,6 +98,7 @@ export function createDeviceServerSource(server: DesktopServer): DeviceSource {
         return {
           reply: call("devices.attach", { device, transfer, quality }),
           answer: (answer) => server.sendData?.(transfer, encodeDeviceAnswer(answer), connection),
+          act: (input) => server.sendData?.(transfer, encodeDeviceInput(input), connection),
           close() {
             stopData?.();
             stopEvents();

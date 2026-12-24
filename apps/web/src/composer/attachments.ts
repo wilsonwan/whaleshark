@@ -81,7 +81,7 @@ async function upload(
 export function addFiles(
   source: SessionSource,
   draft: Draft,
-  files: FileList,
+  files: Iterable<File>,
   capabilities: AgentCapabilities,
 ) {
   if (!capabilities.images && !capabilities.files) return "The agent does not take attachments.";
