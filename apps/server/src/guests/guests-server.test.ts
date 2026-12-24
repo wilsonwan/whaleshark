@@ -20,7 +20,7 @@ import {
   waitForSession,
 } from "../test-session-server.ts";
 import type { ProtocolClient } from "../test-support.ts";
-import { TestGuest } from "./test-guest.ts";
+import { answersOf, at, TestGuest } from "./test-guest.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 useSessionServers();
@@ -205,19 +205,6 @@ function one() {
 }
 for (let i = 0; i < 200; i++) one();
 `;
-
-/** How long a small question of the person takes, in milliseconds, sorted. */
-async function answersOf(client: ProtocolClient, ms: number): Promise<number[]> {
-  const times: number[] = [];
-  for (const end = performance.now() + ms; performance.now() < end;) {
-    const asked = performance.now();
-    await client.client.call("ping");
-    times.push(performance.now() - asked);
-    await sleep(5);
-  }
-  return times.sort((a, b) => a - b);
-}
-const at = (times: number[], share: number) => times[Math.floor((times.length - 1) * share)] ?? 0;
 
 test("a flood of guests does not slow the server for the person", async () => {
   const server = await start("guests");

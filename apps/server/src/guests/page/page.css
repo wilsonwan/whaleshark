@@ -43,6 +43,7 @@ h1 {
 
 header,
 main > *,
+#away,
 form,
 footer {
   width: 100%;
@@ -215,6 +216,12 @@ footer {
   font-size: 13px;
 }
 
+#away {
+  padding-block: 8px;
+  color: var(--wait);
+  font-size: 13px;
+}
+
 button {
   min-height: 32px;
   border: 0;
@@ -299,6 +306,7 @@ footer {
 
   header,
   main > *,
+  #away,
   form,
   footer {
     padding-inline: 18px;

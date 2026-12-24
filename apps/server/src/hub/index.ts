@@ -9,6 +9,8 @@ import {
   type Notification,
 } from "@whaleshark/protocol";
 import type { Directory } from "../directory.ts";
+import type { HubForGuests } from "../guests/index.ts";
+import type { GuestNotice } from "../guests/own-copy.ts";
 import { MethodError } from "../method-error.ts";
 import type { Handlers } from "../methods.ts";
 import type { PhonesOptions } from "../phones/phones.ts";
@@ -65,6 +67,15 @@ export interface HubOptions {
   deliver?: typeof deliver;
 }
 
+/** The part of the server that shares sessions with guests, as far as the hub has to ask it. */
+export interface GuestSide {
+  /** What to tell of the link of this hub that uses a loan of another computer, once. */
+  noticeOf: (computer: string, loan: string) => GuestNotice | undefined;
+  computerRemoved: (computer: string) => void;
+  hubChanged: () => void;
+  joined: () => void;
+}
+
 /**
  * The hub collects the notices of a person's computers for their phones. This computer is the hub
  * or hands its notices to it, as its copy of the setting that names the hub says.
@@ -76,8 +87,8 @@ export class Hub {
   readonly #member: Member;
   readonly #keeper: Keeper;
   readonly #followers = new Set<(state: HubState) => void>();
-  readonly #chosenListeners = new Set<() => void>();
   #hub: string | null = null;
+  #guests: GuestSide | undefined;
   #shares: McpShares | undefined;
   #counter: McpCounter | undefined;
   #here: McpHere | undefined;
@@ -105,7 +116,9 @@ export class Hub {
         this.#counter?.remove(computer);
         this.#shares?.forget(computer);
         this.#reach?.desk.remove(computer);
+        this.#guests?.computerRemoved(computer);
       },
+      guestNotice: (computer, loan) => this.#guests?.noticeOf(computer, loan),
     });
     this.#member = new Member({
       db,
@@ -123,7 +136,7 @@ export class Hub {
       if (this.#chosen() === this.#hub) return;
       this.#use();
       this.#changed();
-      for (const listener of this.#chosenListeners) listener();
+      this.#guests?.hubChanged();
     });
   }
 
@@ -273,9 +286,26 @@ export class Hub {
     return this.#keeper.isHub;
   }
 
-  /** Calls the listener each time another hub was chosen, or none. */
-  onChosen(listener: () => void): void {
-    this.#chosenListeners.add(listener);
+  /** What the guests need to know of the hub. */
+  get forGuests(): HubForGuests {
+    const keeper = this.#keeper;
+    const chosen = () => this.#hub;
+    return {
+      get id() {
+        return chosen();
+      },
+      get isHub() {
+        return keeper.isHub;
+      },
+      canBeJoined: this.#closed === undefined,
+      way: () => this.#member.way && { ...this.#member.way, folder: this.#member.folder },
+      computerOf: (line) => keeper.computerOf(line),
+      isMember: (computer) => keeper.isMember(computer),
+    };
+  }
+
+  useGuests(guests: GuestSide): void {
+    this.#guests = guests;
   }
 
   made(notice: Notification): void {
@@ -336,6 +366,7 @@ export class Hub {
       this.#member.join(params);
       this.#here?.joined();
       this.#reach?.here.startOver();
+      this.#guests?.joined();
       return {};
     },
     "hub.remove": (params) => {

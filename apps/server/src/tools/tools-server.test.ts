@@ -405,13 +405,26 @@ describe("the checks", () => {
     });
     expect(JSON.stringify([tools, found])).not.toMatch(/guest/i);
     const params = { session, name: "Kim", scope: "all" };
-    for (const name of ["guests.make", "guests_make", "guests.switch", "make_guest_link"])
+    for (const name of [
+      "guests.make",
+      "guests_make",
+      "guests.switch",
+      "make_guest_link",
+      "guests.lend",
+      "guests_lend",
+      "guests.takeBack",
+    ])
       await expect(mcp.callTool({ name, arguments: params })).rejects.toThrow("Unknown tool");
     const direct = await send(port, {
       headers: { ...json(token), "mcp-session-id": sessionId },
       body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "guests.make", params }),
     });
     expect(direct.body).toContain('"code":-32601');
+    const lent = await send(port, {
+      headers: { ...json(token), "mcp-session-id": sessionId },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 8, method: "guests.lend", params }),
+    });
+    expect(lent.body).toContain('"code":-32601');
     const written = await mcp.callTool({
       name: "settings_read",
       arguments: { names: ["guests"] },

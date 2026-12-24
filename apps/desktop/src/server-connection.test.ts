@@ -119,6 +119,7 @@ describe("hello and states", () => {
         "record-receiver",
         "guests",
         "guest-notices",
+        "guest-loans",
         "portForwardStreams",
         "phoneDoor",
         "hub-reach",

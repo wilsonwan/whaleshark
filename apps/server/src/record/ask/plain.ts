@@ -42,6 +42,7 @@ const hubLines: Record<NonNullable<Attributes["whaleshark.hub.line"]>, string> =
   notices: "Handing notifications to the hub",
   reach: "The way through the hub",
   mcp: "Sharing MCP servers through the hub",
+  guests: "Lending sessions to the guests of the hub",
 };
 
 const connections: Readonly<Record<string, string>> = {

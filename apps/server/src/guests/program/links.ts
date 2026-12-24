@@ -21,10 +21,12 @@ export type Line =
       /** Whether `items` replace what the page holds. */
       fresh: boolean;
       older: boolean;
+      away: boolean;
       items: CopyItem[];
     }
   | { kind: "items"; rev: number; items: CopyItem[] }
   | { kind: "title"; title: string }
+  | { kind: "away"; away: boolean }
   | { kind: "ended" };
 
 export interface Stream {
@@ -52,16 +54,19 @@ function lastOf(items: readonly CopyItem[]): CopyItem[] {
 export class Link {
   readonly id: string;
   readonly secret: Buffer;
-  readonly copy: string;
+  copy: string;
   readonly until: number;
   readonly suggest: boolean;
   cookie: Buffer | null;
   title: string;
+  away: boolean;
   items: CopyItem[] = [];
   rev = 0;
   /** The first item the server still holds. */
   first = 0;
   readonly streams = new Set<Stream>();
+  /** Set while the items of another copy come in, of which the pages hear once they are whole. */
+  #isFilling = false;
   /** Set while the server is asked whether this browser is the first to open the link. */
   opening: ((ok: boolean) => void) | undefined;
   /** Set while the server is asked to take a suggestion. */
@@ -76,6 +81,21 @@ export class Link {
     this.title = order.title;
     this.suggest = order.suggest;
     this.copy = order.copy;
+    this.away = order.away;
+  }
+
+  /** Lets go of every item, and keeps the pages as they are until `restart`. */
+  startOver(copy: string): void {
+    this.copy = copy;
+    this.items = [];
+    this.rev = 0;
+    this.first = 0;
+    this.#isFilling = true;
+  }
+
+  restart(): void {
+    this.#isFilling = false;
+    this.tell(this.start(undefined, 0));
   }
 
   put(items: readonly CopyItem[], first: number): void {
@@ -88,7 +108,8 @@ export class Link {
     }
     const gone = this.items.findIndex(({ n }) => n >= first);
     if (gone !== 0) this.items.splice(0, gone === -1 ? this.items.length : gone);
-    if (items.length) this.tell({ kind: "items", rev: this.rev, items: [...items] });
+    if (items.length && !this.#isFilling)
+      this.tell({ kind: "items", rev: this.rev, items: [...items] });
   }
 
   tell(line: Line): void {
@@ -96,8 +117,8 @@ export class Link {
   }
 
   start(copy: string | undefined, rev: number): Line {
-    const { title, until, suggest } = this;
-    const base = { kind: "start" as const, copy: this.copy, rev: this.rev, title, until, suggest };
+    const { title, until, suggest, away, rev: now } = this;
+    const base = { kind: "start" as const, copy: this.copy, rev: now, title, until, suggest, away };
     if (copy === this.copy && rev <= this.rev) {
       const items = this.items.filter((item) => item.rev > rev);
       if (lastOf(items).length === items.length)

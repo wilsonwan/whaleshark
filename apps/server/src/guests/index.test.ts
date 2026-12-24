@@ -3,7 +3,6 @@ import {
   maxGuestLinks,
   type Guests as GuestsState,
   type SessionEntity,
-  type TimelineItem,
 } from "@whaleshark/protocol";
 import type { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -14,9 +13,11 @@ import type { Call } from "../methods.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
 import { Hider } from "./hide.ts";
-import { Guests, type GuestNotice } from "./index.ts";
+import { Guests } from "./index.ts";
+import type { GuestNotice } from "./own-copy.ts";
 import type { LinkOrder } from "./program/wire.ts";
 import { hashed } from "./test-guest.ts";
+import { PlayedSessions } from "./test-played-sessions.ts";
 import { playedLauncher, type PlayedLauncher, type PlayedProgram } from "./test-launcher.ts";
 
 const hourMs = 60 * 60_000;
@@ -31,35 +32,22 @@ let guests: Guests;
 let directory: Directory;
 let notices: GuestNotice[];
 let states: GuestsState[];
-let items: Map<string, TimelineItem[]>;
-let followers: Map<string, Set<(change: { items: TimelineItem[] }) => void>>;
+let played: PlayedSessions;
 let sharedOf: string[];
 
 beforeEach(() => {
   db = memoryDatabase();
   clock = new TestClock();
   isHub = true;
-  items = new Map();
+  played = new PlayedSessions();
   run();
 });
 afterEach(() => {
-  guests.stop();
+  void guests.stop();
   db.close();
 });
 
-const data = (changes: Partial<SessionEntity["data"]> = {}): SessionEntity["data"] => ({
-  agent: "fake",
-  project: "project",
-  title: "Fly the kite",
-  created: 1,
-  lastActivity: 1,
-  state: "done",
-  unread: false,
-  request: null,
-  ...changes,
-});
-const put = (id: string, changes: Partial<SessionEntity["data"]> = {}) =>
-  directory.put({ kind: "session", id, data: data(changes) });
+const put = (id: string, changes?: Partial<SessionEntity["data"]>) => played.put(id, changes);
 
 /** Starts the part of the server that knows the guests, on the database as it is. */
 function run() {
@@ -67,35 +55,14 @@ function run() {
   notices = [];
   states = [];
   sharedOf = [];
-  followers = new Map();
   directory = new Directory("epoch");
+  const sessions = played.start(directory, (id) => sharedOf.push(id));
   put(session);
   put(other, { title: "" });
-  const last = (id: string) => items.get(id)?.at(-1)?.seq ?? 0;
   guests = new Guests({
     db,
     directory,
-    sessions: {
-      check(id) {
-        if (!directory.get("session", id)) throw new MethodError(errorCode.notFound, "No session");
-      },
-      subscribe: (({ session: id }, follower) => {
-        const all = followers.get(id) ?? new Set();
-        followers.set(id, all.add(follower as never));
-        return {
-          result: {
-            epoch: "e",
-            seq: last(id),
-            reset: true,
-            older: false,
-            items: items.get(id) ?? [],
-          },
-          unsubscribe: () => all.delete(follower as never),
-        };
-      }) as ConstructorParameters<typeof Guests>[0]["sessions"]["subscribe"],
-      fetch: () => ({ items: [], older: false }),
-      sharedChanged: (id) => sharedOf.push(id),
-    },
+    sessions,
     around: () => ({ folders: ["/work/kite"], home: "/home/robin" }),
     hider: new Hider({
       clock,
@@ -107,7 +74,17 @@ function run() {
     clock,
     home: "/home/robin",
     log: () => {},
-    isHub: () => isHub,
+    dataDir: "/nowhere",
+    hub: {
+      id: null,
+      get isHub() {
+        return isHub;
+      },
+      canBeJoined: false,
+      way: () => undefined,
+      computerOf: () => undefined,
+      isMember: () => false,
+    },
     notify: (notice) => notices.push(notice),
   });
   guests.start();
@@ -128,24 +105,7 @@ const make = (more: object = {}) =>
 const program = () => launcher.programs.at(-1) as PlayedProgram;
 const settle = () => sleep(20);
 
-let seq = 0;
-function said(id: string, text: string): TimelineItem {
-  seq++;
-  const item = {
-    id: `i-${seq}`,
-    seq,
-    rev: seq,
-    time: 1,
-    kind: "agent",
-    author: "Otter",
-    model: null,
-    text,
-    streaming: false,
-  } as TimelineItem;
-  items.set(id, [...(items.get(id) ?? []), item]);
-  for (const follower of followers.get(id) ?? []) follower({ items: [item] });
-  return item;
-}
+const said = (id: string, text: string) => played.say(id, text);
 
 async function refused(act: () => unknown): Promise<[string, string]> {
   try {
@@ -234,7 +194,7 @@ test("a link from now on tells the program nothing from before, also after a res
   clock.advance(1000);
   await settle();
   expect(sent()).toEqual(["After"]);
-  guests.stop();
+  void guests.stop();
   run();
   await settle();
   expect(sent()).toEqual(["After"]);
@@ -283,11 +243,11 @@ test.each([
     on();
     const { link } = await make({ lasts });
     expect(link.until).toBe(clock.now() + ms);
-    guests.stop();
+    void guests.stop();
     clock.time = link.until - 1;
     run();
     expect(state().links).toHaveLength(1);
-    guests.stop();
+    void guests.stop();
     clock.time = link.until;
     run();
     expect(state().links).toEqual([]);
@@ -322,7 +282,7 @@ test("a stop reaches the program at once and outlasts a restart", async () => {
   expect((await refused(() => guests.handlers["guests.stop"]({ link: link.id }, call)))[0]).toBe(
     errorCode.notFound,
   );
-  guests.stop();
+  void guests.stop();
   run();
   expect(state()).toEqual({ on: true, links: [] });
   await settle();
@@ -339,7 +299,7 @@ test("a restart changes neither the end of a link nor who opened it", async () =
   const before = state().links;
   expect(before[0]?.openedAt).toBe(clock.now());
   clock.time += 5000;
-  guests.stop();
+  void guests.stop();
   run();
   await settle();
   expect(state().links).toEqual(before);
@@ -403,17 +363,17 @@ test("turning it off, moving the hub and archiving the session end the links", a
 test("a computer that stopped being the hub while the server was off has no links", async () => {
   on();
   await make();
-  guests.stop();
+  void guests.stop();
   isHub = false;
   run();
   isHub = true;
-  guests.stop();
+  void guests.stop();
   run();
   expect(state()).toEqual({ on: false, links: [] });
 });
 
 test("a computer that becomes the hub later hears of a title, an archive and a removal", async () => {
-  guests.stop();
+  void guests.stop();
   isHub = false;
   run();
   isHub = true;
@@ -471,7 +431,7 @@ test("a suggestion waits for the person, one at a time and twenty in an hour", a
   expect(await suggest("21")).toBe("limit");
   clock.time += hourMs + 1;
   expect(await suggest("Later")).toBe("taken");
-  expect(items.get(session)).toBeUndefined();
+  expect(played.items(session)).toEqual([]);
 });
 
 test("a suggestion on a link without the switch is dropped, whatever the program says", async () => {

@@ -390,6 +390,41 @@ test("another computer has nothing to say of the guests of the hub", async () =>
   expect(phone.notices()).toEqual([{ seq: 1, computer: lampId, notice: notice(2) }]);
 });
 
+test("another computer tells of a link to what it lent, once and in the words of the hub, and of nothing else about guests", async () => {
+  const { kiln, lines } = await hubWith(lampId, thirdId);
+  const words = { title: "A guest link was made for Kim", text: "For a day, for “Kites”" };
+  const waiting = new Set(["a"]);
+  kiln.hub.useGuests({
+    noticeOf: (computer, loan) =>
+      computer === lampId && waiting.delete(loan)
+        ? { guest: loan, cause: "guest-link", ...words }
+        : undefined,
+    computerRemoved: () => {},
+    hubChanged: () => {},
+    joined: () => {},
+  });
+  const phone = client(kiln.hub);
+  phone.call("hub.follow", {});
+  const { session: _session, ...about } = notice(1);
+  const told = { ...about, guest: "a", cause: "guest-link", request: null, title: "Made" };
+  phone.call("hub.take", { member: lines[1], notices: [told] });
+  phone.call("hub.take", {
+    member: lines[0],
+    notices: [
+      { ...told, id: "n7", guest: "b" },
+      { ...told, id: "n8", guest: ["a"] },
+      { ...told, id: "n9", cause: "guests-on" },
+      { id: "n10", guest: "a", ended: true },
+      { ...told, project: "Another", text: "Anything" },
+      ...Array.from({ length: 40 }, (_, n) => ({ ...told, id: `m${n}`, title: `Read this ${n}` })),
+    ],
+  });
+  const { id, at, guest, cause, request } = told;
+  expect(phone.notices()).toEqual([
+    { seq: 1, computer: lampId, notice: { id, at, guest, cause, request, ...words } },
+  ]);
+});
+
 test("the sender is the line, whatever a notice says", async () => {
   const { kiln, lines } = await hubWith(lampId, thirdId);
   const phone = client(kiln.hub);

@@ -939,6 +939,30 @@ export const migrations: readonly Migration[] = [
         ) STRICT, WITHOUT ROWID;`);
     },
   },
+  {
+    number: 47,
+    name: "lend sessions to the guests of the hub",
+    run(db) {
+      db.exec(`
+        ALTER TABLE guest_links ADD COLUMN computer TEXT;
+        ALTER TABLE guest_links ADD COLUMN loan TEXT;
+        ALTER TABLE guest_links ADD COLUMN away INTEGER;
+        ALTER TABLE guest_links ADD COLUMN told INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE guest_loans (
+          id TEXT PRIMARY KEY,
+          hub TEXT NOT NULL,
+          session TEXT NOT NULL,
+          name TEXT NOT NULL,
+          scope TEXT NOT NULL,
+          after INTEGER NOT NULL,
+          lasts TEXT NOT NULL,
+          made INTEGER NOT NULL,
+          until INTEGER NOT NULL,
+          used INTEGER NOT NULL,
+          over INTEGER NOT NULL
+        ) STRICT, WITHOUT ROWID;`);
+    },
+  },
 ];
 
 /**

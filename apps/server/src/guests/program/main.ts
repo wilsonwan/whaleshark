@@ -124,6 +124,18 @@ function follow(order: Order): void {
       link?.tell({ kind: "title", title: order.title });
       return;
     }
+    case "copy":
+      links.get(order.link)?.startOver(order.copy);
+      return;
+    case "copied":
+      links.get(order.link)?.restart();
+      return;
+    case "away": {
+      const link = links.get(order.link);
+      if (link) link.away = order.away;
+      link?.tell({ kind: "away", away: order.away });
+      return;
+    }
     case "items":
       links.get(order.link)?.put(order.items, order.first);
       return;
