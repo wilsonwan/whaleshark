@@ -147,6 +147,26 @@ test("logs quote and bound the session id and kind even when a sender throws", (
   ]);
 });
 
+test("a snoozed turn wakes for a follow-up, and a finish stands through work and a later hold", () => {
+  const { put, clock, snapshot, sent } = setup();
+  const snoozedUntil = clock.now() + 1;
+  put(session("working", { snoozedUntil }));
+  put(session("done"));
+  expect(sent).toEqual([]);
+  put(session("working"));
+  put(session("done"));
+  put(
+    session("working", {
+      hold: { reason: "test", until: snoozedUntil },
+      snoozedUntil: clock.now(),
+    }),
+  );
+  expect(snapshot().notifications).toEqual([sent[0]]);
+  put(session("done"));
+  expect(sent.map((n) => n.cause)).toEqual(["finished", "finished"]);
+  expect(snapshot().notifications).toEqual([sent[1]]);
+});
+
 test("all 101 are sent and only the oldest is dropped from the next snapshot", () => {
   const { put, snapshot, sent } = setup();
   for (let i = 0; i < 101; i++) {

@@ -36,6 +36,9 @@ test.each([
   ["idle", [none, none, needs, none, none, none]],
   ["working", [none, none, needs, finished, none, failed]],
   ["needs-you", [none, none, none, finished, none, failed]],
+  ["done", [none, none, needs, none, none, none]],
+  ["stopped", [none, none, needs, none, none, none]],
+  ["error", [none, none, needs, none, none, none]],
 ] as const)("from %s to each state", (from, expected) => {
   for (const [index, to] of states.entries()) {
     expect(notificationFor(session(from), session(to), now), to).toEqual(expected[index]);
@@ -45,6 +48,7 @@ test.each([
 const working = session("working");
 const waiting = session("needs-you");
 const done = session("done");
+const hold = { reason: "building", until: 900 };
 
 test.each([
   [
@@ -72,6 +76,7 @@ test.each([
   ["already read", working, session("error", { unread: false }), none],
   ["wakes now", session("working", { snoozedUntil: now }), done, finished],
   ["wakes after now", session("working", { snoozedUntil: now + 1 }), done, none],
+  ["a hold ends", session("working", { hold }), done, finished],
 ] as const)("%s", (_, before, after, expected) => {
   expect(notificationFor(before, after, now)).toEqual(expected);
 });
@@ -80,6 +85,7 @@ test.each([
   ["reading a finished session", done, session("done", { unread: false }), finished, "end"],
   ["archiving a session", done, session("done", { archivedAt: 0 }), finished, "end"],
   ["snoozing a session", done, session("done", { snoozedUntil: now + 1 }), finished, "end"],
+  ["a snooze expiring now", done, session("done", { snoozedUntil: now }), finished, none],
   ["starting another turn", done, working, finished, none],
   ["answering the request", waiting, working, needs, "end"],
   ["keeping the same request", waiting, waiting, needs, none],
