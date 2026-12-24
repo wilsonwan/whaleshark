@@ -1,4 +1,5 @@
 import type { Answer, QuestionAnswer, RequestDetails, RequestKind } from "@whaleshark/protocol";
+import type { RequestFiles } from "./files-together.ts";
 
 export const maxOpenRequests = 16;
 
@@ -50,6 +51,7 @@ interface OpenRequestBase {
   at: number;
   /** What is asked, for the session's line. */
   line: string;
+  files?: RequestFiles;
   form: AnswerForm;
 }
 
