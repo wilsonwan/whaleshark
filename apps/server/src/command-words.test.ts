@@ -1,8 +1,15 @@
 import { describe, expect, test } from "vite-plus/test";
 import { commandSentence } from "./command-words.ts";
 
-const say = (command: string) =>
-  commandSentence(command, (remote) => (remote === "origin" ? "GitHub" : undefined));
+const places: Record<string, string> = { origin: "GitHub", backup: "backup" };
+const say = (command: string) => commandSentence(command, (remote) => places[remote]);
+
+test.each(["", "--force ", "--delete "])(
+  "a push %sto a place in doubt has no sentence",
+  (option) => {
+    expect(say(`git push ${option}elsewhere main`)).toBeUndefined();
+  },
+);
 
 describe("a command every word of which is known", () => {
   test.each([

@@ -1,4 +1,4 @@
-/** Where a command pushes to, when it is known for certain. */
+/** Where a push to the remote goes. Undefined when that, or the branch there, is not certain. */
 export type PushTarget = (remote: string) => string | undefined;
 
 interface Word {
@@ -129,7 +129,8 @@ function push(words: readonly Word[], target: PushTarget) {
   const forces = has("-f", "--force", "--force-with-lease");
   const deletes = has("-d", "--delete");
   if (forces && deletes) return undefined;
-  const place = target(remote) ?? remote;
+  const place = target(remote);
+  if (!place) return undefined;
   const what = isBranch(branch) ? `the branch ${branch}` : branch;
   if (deletes) return `Delete ${what} on ${place}?`;
   return forces ? `Overwrite ${what} on ${place}?` : `Push ${what} to ${place}?`;

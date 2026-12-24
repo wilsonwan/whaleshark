@@ -46,7 +46,8 @@ describe("a request", () => {
     expect(asks({ kind: "tool", name: "mcp__tracker__create_issue", input: null })).toBe(
       "Use create_issue from tracker?",
     );
-    expect(runs("git push -u origin fix")).toBe("Push the branch fix to origin?");
+    expect(runs("npm install zod")).toBe("Install the package zod?");
+    expect(runs("git push -u origin fix")).toBe("Run this command? git push -u origin fix");
     const named = { kind: "command", command: "git push -u origin fix" } as const;
     expect(
       requestText(
