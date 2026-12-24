@@ -370,6 +370,24 @@ describe("the pool's total", () => {
     pool.stop();
   });
 
+  test("a stop says bye after a reply that has not gone out, and says nothing to a client that does not read", async () => {
+    const { pool, connect } = setupPool();
+    const [answered, stalled] = [await connect(), await connect()];
+    stalled.receive(ping(1));
+    await settle();
+    answered.receive(ping(2));
+    expect(answered.received.at(-1)).toMatchObject({ type: "hello" });
+    pool.stop();
+    expect(answered.received.slice(-2)).toMatchObject([
+      { type: "reply", id: 2 },
+      { type: "bye", reason: "stopping" },
+    ]);
+    expect(stalled.received.at(-1)).toMatchObject({ type: "reply", id: 1 });
+    expect([answered.destroyed, stalled.destroyed]).toEqual([true, true]);
+    await settle();
+    expect(pool.heldBytes).toBe(0);
+  });
+
   test("an event sent to many connections is held once, and goes when the last has sent it", async () => {
     const { pool, directory, logs, connect } = setupPool(128 * 1024);
     const sockets: PoolSocket[] = [];
@@ -673,5 +691,8 @@ test("pool shutdown drops queued stream work before flushing ordinary replies", 
   socket.receive(ping(11));
   pool.stop();
   expect(socket.streams).toEqual([]);
-  expect(socket.received.at(-1)).toMatchObject({ type: "reply", id: 11 });
+  expect(socket.received.slice(-2)).toMatchObject([
+    { type: "reply", id: 11 },
+    { type: "bye", reason: "stopping" },
+  ]);
 });

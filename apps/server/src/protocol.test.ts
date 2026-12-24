@@ -279,24 +279,31 @@ function rss(): number {
   return Number(/^VmRSS:\s+(\d+) kB/m.exec(status)?.[1]) * 1024;
 }
 
-async function pingWithoutReading(client: RawClient, ms: number): Promise<number> {
-  const until = Date.now() + ms;
-  let id = 0;
-  let stalled = false;
-  while (Date.now() < until) {
-    let fits = true;
-    for (let i = 0; i < 1000 && fits; i++) fits = client.socket.write(ping(++id));
-    if (fits) {
-      await new Promise((resolve) => setImmediate(resolve));
-      continue;
-    }
-    const drained = await Promise.race([
-      new Promise((resolve) => client.socket.once("drain", () => resolve(true))),
-      sleep(Math.max(0, Math.min(500, until - Date.now()))).then(() => false),
-    ]);
-    if (!drained) stalled = true;
+const roundsWithoutDrain = 100;
+let nextRound = 1_000_000;
+
+async function drainsWhileServed(client: RawClient, reader: RawClient): Promise<boolean> {
+  let drained = false;
+  const onDrain = () => (drained = true);
+  client.socket.once("drain", onDrain);
+  for (let round = 0; round < roundsWithoutDrain && !drained; round++) {
+    const id = nextRound++;
+    reader.write(ping(id));
+    await reader.reply(id, 20_000);
   }
-  expect(stalled).toBe(true);
+  client.socket.off("drain", onDrain);
+  return drained;
+}
+
+/**
+ * Pings until the server reads no more from the client, however slow the server is: it answers
+ * the reader many times over and still takes nothing. Returns the id of the last ping.
+ */
+async function pingUntilStalled(client: RawClient, reader: RawClient): Promise<number> {
+  let id = 0;
+  do {
+    while (client.socket.write(ping(++id)));
+  } while (await drainsWhileServed(client, reader));
   return id;
 }
 
@@ -306,11 +313,9 @@ describe("back-pressure", () => {
     const writer = await connect(false);
     writer.hello();
     const startRss = rss();
-    const sending = pingWithoutReading(writer, 1500);
-    await sleep(800);
+    const sent = await pingUntilStalled(writer, reader);
     reader.write(ping(2));
     expect(await reader.reply(2, 2000)).toEqual({ type: "reply", id: 2, result: {} });
-    const sent = await sending;
     expect(sent).toBeGreaterThan(10_000);
     expect(rss() - startRss).toBeLessThan(64 * 1024 * 1024);
 
@@ -414,7 +419,7 @@ describe("stopping", () => {
     );
     const stalled = await connect(false, path);
     stalled.hello();
-    await pingWithoutReading(stalled, 1000);
+    await pingUntilStalled(stalled, readers[0]!);
     stopping.child.kill("SIGTERM");
     const { code } = await withTimeout(stopping.exited, 10_000, "the server to exit");
     expect(code).toBe(0);
