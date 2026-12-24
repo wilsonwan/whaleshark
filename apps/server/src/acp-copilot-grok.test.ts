@@ -278,6 +278,21 @@ describe("GitHub Copilot CLI", () => {
     expect(run.raw.join("")).not.toContain('"outcome":"selected"');
   });
 
+  test("a message sent while an agent that failed to open closes is left for the next agent", async () => {
+    const run = await openWith(copilot, { program: program(), startScript: "trust-ask" });
+    const failed = failure(run, "copilot-ask");
+    await vi.waitFor(
+      () => expect(run.events.some((event) => event.type === "request")).toBe(true),
+      wait,
+    );
+    run.clock.advance(30_000);
+    expect(await failed).toBe(acpTexts.didNotAnswer(copilot.name));
+    expect(exits(run)).toEqual([]);
+    await run.session.startTurn("again", []);
+    await vi.waitFor(() => expect(exits(run)).toHaveLength(1), wait);
+    expect(sent(run, "session/prompt")).toEqual([]);
+  });
+
   test("Copilot closes if it refuses restoration from autopilot", async () => {
     const run = await openWith(copilot, { program: program(), startScript: "mode-refused" });
     await run.session.startTurn("mode-self autopilot", []);

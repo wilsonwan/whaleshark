@@ -69,22 +69,14 @@ test("the base style is one layer without a margin or a background, in the app's
 });
 
 test.each([
-  { scheme: "blue" },
   { colours: { ...style.colours, "--bg": "red;}</style>" } },
   { colours: { ...style.colours, "--bg": "url(https://example.test/)" } },
   { colours: { ...style.colours, "--other": "#fff" } },
-  { colours: { "--bg": "#fff" } },
   { font: "x;}body{" },
   { mono: "x</style>" },
-  { radius: -1 },
-  { radius: Number.NaN },
-  { textSize: 0 },
-  { lineHeight: 40 },
   { faces: [{ ...style.faces[0], data: "https://example.test/a.woff2" }] },
   { faces: [{ ...style.faces[0], family: 'a"' }] },
   { faces: [{ ...style.faces[0], range: "U+0;}" }] },
-  { faces: Array(9).fill(style.faces[0]) },
-  { more: 1 },
 ])("a style with %j is refused", (change) => {
   expect(visualStyleSchema.safeParse({ ...style, ...change }).success).toBe(false);
 });

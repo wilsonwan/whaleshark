@@ -28,6 +28,7 @@ import { useNotesUnread } from "./notes";
 import { guideLink } from "./guide";
 import { openPage, releases } from "./links";
 import { detailsText, issueLink, reportText } from "./report";
+import { forgetUnfinishedReport, keepUnfinishedReport, unfinishedReport } from "./unfinished";
 import { useFacts, versionLine, versionText } from "./facts";
 import { WhatsNew } from "./WhatsNew";
 import { openLogs } from "./logs";
@@ -178,15 +179,19 @@ function ShortcutsSheet() {
 }
 
 function ReportProblem() {
-  const [happened, setHappened] = useState("");
-  const [expected, setExpected] = useState("");
+  const [typed, setTyped] = useState(unfinishedReport);
   const [include, setInclude] = useState(true);
   const [showing, show] = useState(false);
   const [notice, setNotice] = useState("");
   const [missing, setMissing] = useState(false);
   const [facts, listers] = useFacts();
   const preview = useId();
+  const { happened, expected } = typed;
   const report = { happened, expected, facts: include ? facts : null };
+  function type(next: typeof typed) {
+    setTyped(next);
+    keepUnfinishedReport(next);
+  }
   async function copy(text: string) {
     try {
       await navigator.clipboard.writeText(text);
@@ -201,11 +206,9 @@ function ReportProblem() {
   }
   async function copyReport() {
     if (!ready()) return;
-    setNotice(
-      (await copy(reportText(report)))
-        ? "The report is on the clipboard."
-        : "Could not copy the report.",
-    );
+    const copied = await copy(reportText(report));
+    if (copied) forgetUnfinishedReport();
+    setNotice(copied ? "The report is on the clipboard." : "Could not copy the report.");
   }
   async function openIssue() {
     if (!ready()) return;
@@ -219,6 +222,7 @@ function ReportProblem() {
         ? "Part of the report is on the clipboard: paste it into the issue. The issue page is public."
         : "The issue page opened in your browser. It is public once you submit it.",
     );
+    forgetUnfinishedReport();
     openPage(url);
   }
   return (
@@ -249,7 +253,7 @@ function ReportProblem() {
           rows={4}
           className={cx(fieldLook, "px-3 py-2 font-normal")}
           value={happened}
-          onChange={(event) => setHappened(event.target.value)}
+          onChange={(event) => type({ happened: event.target.value, expected })}
         />
       </label>
       {missing && (
@@ -263,7 +267,7 @@ function ReportProblem() {
           rows={3}
           className={cx(fieldLook, "px-3 py-2 font-normal")}
           value={expected}
-          onChange={(event) => setExpected(event.target.value)}
+          onChange={(event) => type({ happened, expected: event.target.value })}
         />
       </label>
       <div className="flex flex-wrap items-center gap-3">

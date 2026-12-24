@@ -1,32 +1,22 @@
-import type { SessionLinks } from "@whaleshark/protocol";
+import { goOnFeature, type SessionLinks } from "@whaleshark/protocol";
 import { PageHeader } from "../shell";
 import { PicturesSession } from "../pictures";
 import { ReadingSession, ReadingFollower } from "../read-aloud";
 import { useCapabilities } from "../new-session";
 import { useModelList } from "../new-session/models";
 import { canHaveSideChat } from "../side-chat";
-import {
-  askInSideChat,
-  composerOf,
-  joinExcerpts,
-  machineOf,
-  Suggestion,
-  type Excerpt,
-} from "../composer";
-import { sessionDraft } from "../composer/drafts";
+import { askInSideChat, machineOf, useAsk, type Excerpt } from "../composer";
 import { joinRequests } from "./joined-requests";
 import { readerRows, turnNames, withRequest } from "./reader";
 import { ReaderItems, useReader } from "./ReaderControls";
 import { Jobs } from "./Jobs";
-import { EditCards } from "./EditCards";
 import { SendAgainProvider, sendAgain } from "./send-again";
 import { createMotion } from "./motion";
 import { SessionAgentProvider } from "./session-agent";
 import { SessionFolderProvider, useSessionFolder } from "./session-folder";
 import { useWaitingStepsOf, WaitingStepsProvider } from "./waiting";
-import { ArrowDown, LoaderCircle } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import {
-  Fragment,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -35,25 +25,39 @@ import {
   useReducer,
   useRef,
   useState,
+  type ReactNode,
   type Ref,
 } from "react";
 import { flushSync } from "react-dom";
-import { RequestCard, waitingTogether } from "../requests";
+import { waitingTogether } from "../requests";
 import { arrivedAt, useConnection, useShownPlace, useSource, type Session } from "../sessions";
 import { SubagentStopContext } from "./SubagentLine";
 import { distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
 import { WorkingIndicator } from "./Items";
-import { createRowKeeper, rowKey } from "./keep-rows";
-import { MessageList, MessageListItem } from "./MessageList";
+import { createRowKeeper } from "./keep-rows";
+import { MessageList, MessageListItem, ownMessages } from "./MessageList";
+import { WayButtons } from "./WayButtons";
 import { RequestButton } from "./RequestButton";
+import { SendingMessages, useSendingMessages } from "./SendingMessages";
 import { openedPulls, withPulls } from "./opened-pulls";
-import { OpenedPulls, PullsReader } from "./OpenedPulls";
-import { StepView, WorkView } from "./Rows";
+import { PullsReader } from "./OpenedPulls";
+import { createRowGrouper, type RowGroup } from "./row-groups";
+import { hasCard, RowGroupView } from "./RowGroupView";
 import { AskContext } from "./selection";
+import {
+  firstRow,
+  lastRow,
+  nextRow,
+  previousRow,
+  rowBelow,
+  rowsBetween,
+  rowsOf,
+} from "./rows-on-page";
 import { SelectionBar } from "./SelectionBar";
-import { groupWork, itemsOf, type StepRow, type TimelineRow } from "./work";
+import { groupWork, itemsOf, type StepRow } from "./work";
 import { useFeed, useSubagentStop } from "./use-feed";
+import type { TimelineItem } from "./model";
 
 const intentWindow = 250;
 const targetShownMs = 2000;
@@ -86,48 +90,26 @@ const isEntry = (child: Element | null | undefined): child is HTMLElement =>
 
 /** The entry at `child`, or else the first one after it. */
 function entryFrom(child: Element | null | undefined) {
-  while (child && !isEntry(child)) child = child.nextElementSibling;
+  while (child && !isEntry(child)) child = nextRow(child);
   return child;
 }
 
 function entryAt(column: HTMLElement | null, seq: number) {
-  let child = column?.lastElementChild;
-  while (child && child.getAttribute("data-seq") !== String(seq))
-    child = child.previousElementSibling;
+  let child = lastRow(column);
+  while (child && child.getAttribute("data-seq") !== String(seq)) child = previousRow(child);
   return isEntry(child) ? child : null;
 }
 
 /** The entry that shows the item at `seq`: its own, or else the last one that starts before it. */
 function seqShown(column: HTMLElement | null, seq: number) {
   let shown: number | undefined;
-  for (const child of column?.children ?? []) {
+  for (const child of rowsOf(column)) {
     if (!isEntry(child)) continue;
     const own = Number(child.dataset.seq);
     if (own > seq) return shown ?? own;
     shown = own;
   }
   return shown;
-}
-
-/** The first row that ends below `top`, a place on the screen. */
-function rowBelow(column: HTMLElement | null, top: number) {
-  const children = column?.children ?? [];
-  let low = 0;
-  let high = children.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if (children[middle]!.getBoundingClientRect().bottom <= top) low = middle + 1;
-    else high = middle;
-  }
-  return children[low];
-}
-
-function* rowsIn(column: HTMLElement, top: number, bottom: number) {
-  let row: Element | null | undefined = rowBelow(column, top);
-  while (row && row.getBoundingClientRect().top < bottom) {
-    yield row;
-    row = row.nextElementSibling;
-  }
 }
 
 const writingIn = (target: EventTarget | null) =>
@@ -155,7 +137,16 @@ export interface TimelineHandle {
   followEnd(): void;
 }
 
-export function Timeline({ session, handle }: { session: Session; handle?: Ref<TimelineHandle> }) {
+export function Timeline({
+  session,
+  handle,
+  beside,
+}: {
+  session: Session;
+  handle?: Ref<TimelineHandle>;
+  /** Stands over the end of the conversation. */
+  beside?: ReactNode;
+}) {
   const [messagesOpen, setMessagesOpen] = useState(false);
   const folder = useSessionFolder(session);
   const agent = useMemo(
@@ -169,34 +160,29 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   const reader = useReader(session.id);
   const source = useSource();
   const connection = useConnection();
-  const canAsk =
-    session.archivedAt === null &&
-    (!source.forMachine || connection.source !== "server" || connection.live);
-  const ask = useCallback(
-    (excerpt: Excerpt) => {
-      const field = composerOf(session.id);
-      if (!field || field.readOnly || field.disabled) return;
-      const draft = sessionDraft(source, session.id);
-      if (draft.read().taking || !canAsk) return;
-      draft.update({ excerpts: joinExcerpts(draft.read().excerpts, [excerpt]), failure: null });
-      document.getSelection()?.removeAllRanges();
-      field.focus();
-    },
-    [session.id, source, canAsk],
-  );
+  const ask = useAsk(session);
   const capabilities = useCapabilities(source, session.agent);
   const askAside =
-    canAsk && canHaveSideChat(session, capabilities)
+    ask && canHaveSideChat(session, capabilities)
       ? (excerpt: Excerpt) => askInSideChat(source, session, excerpt)
       : undefined;
+  const canGoOn =
+    connection.source === "sample" ||
+    (connection.state.state === "connected" && connection.state.features.includes(goOnFeature));
   const again = useMemo(
     () =>
       sendAgain(
         source,
-        { id: session.id, project: session.project, archivedAt: session.archivedAt },
+        {
+          id: session.id,
+          project: session.project,
+          archivedAt: session.archivedAt,
+          limitWait: session.limitWait,
+        },
         items,
+        canGoOn,
       ),
-    [source, session.id, session.project, session.archivedAt, items],
+    [source, session.id, session.project, session.archivedAt, session.limitWait, items, canGoOn],
   );
   const active = session.state === "working" || session.state === "needs-you";
   const { list: models } = useModelList(source, session.agent, false);
@@ -230,13 +216,15 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   );
   const pulls = useMemo(() => (session.links ? openedPulls(items) : []), [session.links, items]);
   const [links, setLinks] = useState<SessionLinks | null>(null);
-  const placed = useMemo(() => withPulls(shown, pulls), [shown, pulls]);
+  const [groupRows] = useState(createRowGrouper);
+  const groups = useMemo(() => groupRows(withPulls(shown, pulls)), [groupRows, shown, pulls]);
   const waiting = useWaitingStepsOf(items);
   const asking = rows.find((row) => row.kind === "request")?.item;
   const known =
     asking?.kind === "request" && asking.request === request?.id ? asking.details : undefined;
   const working = session.state === "working" || session.hold !== null;
-  const empty = loaded && rows.length === 0 && !view.loadingOlder;
+  const sending = useSendingMessages(session.id, machineOf(connection), items);
+  const empty = loaded && rows.length === 0 && !view.loadingOlder && sending.length === 0;
 
   const scroller = useRef<HTMLElement>(null);
   const reading = useMemo(
@@ -283,19 +271,46 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
 
   const leaveEnd = useCallback(() => follow({ kind: "user-away" }), [follow]);
 
-  const [motion] = useState(() => createMotion(rowsIn));
+  const [motion] = useState(() => createMotion(rowsBetween));
   /** Where an entry has its place on the screen, also while it still moves there. */
   const topOf = useCallback(
     (entry: HTMLElement) => bodyOf(entry).getBoundingClientRect().top - motion.offsetOf(entry),
     [motion],
   );
 
+  const own = useMemo(
+    () => ({
+      seqs: ownMessages(items).map((item) => item.seq),
+      notLoaded: view.timeline.hasOlder && !items.some((item) => item.kind === "user"),
+    }),
+    [items, view.timeline.hasOlder],
+  );
+  const ownRef = useRef(own);
+  useLayoutEffect(() => {
+    ownRef.current = own;
+  }, [own]);
+  const [ownAbove, setOwnAbove] = useState<number | "not-loaded" | null>(null);
   const recordAnchor = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
     const top = element.getBoundingClientRect().top;
-    const cut = entryFrom(rowBelow(content.current, top));
-    const next = entryFrom(cut?.nextElementSibling);
+    const row = rowBelow(content.current, top);
+    const cut = entryFrom(row);
+    const firstSeq = cut ? Number(cut.dataset.seq) : Infinity;
+    const { seqs, notLoaded } = ownRef.current;
+    const bottom = top + element.clientHeight;
+    const last = entryFrom(rowBelow(content.current, bottom));
+    const inView = (seq: number) =>
+      seq >= firstSeq &&
+      (!last ||
+        seq < Number(last.dataset.seq) ||
+        (seq === Number(last.dataset.seq) && topOf(last) < bottom));
+    setOwnAbove(
+      !row || seqs.some(inView)
+        ? null
+        : (seqs.find((seq) => seq < firstSeq) ?? (notLoaded ? "not-loaded" : null)),
+    );
+    const next = entryFrom(cut && nextRow(cut));
     // A visual that starts above the view may change its height, so what comes after it is kept.
     const first =
       cut &&
@@ -311,7 +326,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
 
   const loadIfNearTop = useCallback(() => {
     const element = scroller.current;
-    const oldest = entryFrom(content.current?.firstElementChild);
+    const oldest = entryFrom(firstRow(content.current));
     if (!element) return;
     if (!oldest) {
       if (items.length) loadOlder();
@@ -397,17 +412,20 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
 
   const sent = items.findLast((item) => item.kind === "user")?.seq;
   const sentBefore = useRef<number | null>(null);
+  const wasSending = useRef(false);
   useLayoutEffect(() => {
     const top = lastTop.current;
     settle();
-    if (!loaded) return;
+    const shownBefore = wasSending.current;
+    wasSending.current = sending.length > 0;
+    if (!loaded || shownBefore) return;
     const before = sentBefore.current;
     sentBefore.current = sent ?? 0;
     const element = scroller.current;
     const entry = sent !== undefined && entryAt(content.current, sent);
     if (before === null || !entry || sent! <= before || !following.current || !element) return;
     motion.rise(content.current, element.getBoundingClientRect(), entry, element.scrollTop - top);
-  }, [settle, rows, view.loadingOlder, working, loaded, sent, motion]);
+  }, [settle, rows, view.loadingOlder, working, loaded, sent, motion, sending.length]);
 
   useEffect(() => {
     const element = scroller.current;
@@ -559,6 +577,22 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     if (shownAt !== undefined) goTo(shownAt);
   });
 
+  const seekingFrom = useRef<number | null>(null);
+  const seekOwn = () => {
+    seekingFrom.current = view.timeline.from;
+    loadOlder();
+  };
+  useLayoutEffect(() => {
+    if (seekingFrom.current === null || view.loadingOlder) return;
+    if (own.notLoaded && view.timeline.from !== seekingFrom.current) {
+      seekOwn();
+      return;
+    }
+    seekingFrom.current = null;
+    const newestOwn = own.seqs[0];
+    if (newestOwn !== undefined) goTo(newestOwn);
+  });
+
   const jumpToLatest = () => {
     const element = scroller.current;
     follow({ kind: "jump" });
@@ -605,59 +639,37 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
 
   const look = { mode: reader.mode, reasoning: reader.reasoning, now };
 
-  function showRow(row: TimelineRow) {
-    switch (row.kind) {
-      case "request":
-        return (
-          request && (
-            <div key={`request:${request.id}:${row.seq}`} data-seq={row.seq} className="min-w-0">
-              <RequestCard session={session} request={request} known={known} waiting={together} />
-            </div>
-          )
-        );
-      case "changes":
-        return (
-          <EditCards
-            key={rowKey(row) + ":" + reader.mode}
-            edits={row.edits}
-            full={reader.mode === "Full"}
-          />
-        );
-      case "work":
-        return (
-          <WorkView
-            key={rowKey(row)}
-            row={row}
-            {...look}
-            working={session.state === "working" && !session.hold}
-            newest={row === shown.at(-1)}
-            since={since}
-            toggled={toggled}
-            onToggle={toggleWork}
-          />
-        );
-      case "pulls":
-        return <OpenedPulls key={rowKey(row)} session={session} row={row} links={links} />;
-      case "files":
-        return <StepView key={rowKey(row)} row={row} {...look} />;
-      case "entry":
-        return (
-          <Fragment key={rowKey(row)}>
-            <StepView row={row} {...look} target={row.item.seq === target} />
-            {row.item.id === lastWritten && (
-              <Suggestion
-                key={JSON.stringify([machine, session.id])}
-                session={session.id}
-                machine={machine}
-              />
-            )}
-          </Fragment>
-        );
-    }
+  const last = shown.at(-1) ?? null;
+  const cards = { session, links, known, waiting: together };
+  const holds = (group: RowGroup, match: (item: TimelineItem) => boolean) =>
+    group.rows.some((row) => row.kind === "entry" && match(row.item));
+
+  function showGroup(group: RowGroup) {
+    return (
+      <RowGroupView
+        key={group.key}
+        group={group}
+        {...look}
+        cards={hasCard(group) ? cards : null}
+        newest={last && group.rows.includes(last) ? last : null}
+        target={target !== null && holds(group, (item) => item.seq === target) ? target : null}
+        written={
+          lastWritten !== undefined && holds(group, (item) => item.id === lastWritten)
+            ? lastWritten
+            : null
+        }
+        session={session.id}
+        machine={machine}
+        working={session.state === "working" && !session.hold}
+        since={since}
+        toggled={toggled}
+        onToggle={toggleWork}
+      />
+    );
   }
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="group relative flex min-h-0 flex-1 flex-col">
       <PageHeader
         menu={
           <>
@@ -677,26 +689,13 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
         />
       </PageHeader>
       {pulls.length > 0 && <PullsReader session={session} onRead={setLinks} />}
-      {followingShown || endInView ? null : (
-        <button
-          type="button"
-          onClick={jumpToLatest}
-          title="Jump to latest"
-          aria-label="Jump to latest"
-          aria-description={dot ? "New activity below" : undefined}
-          className="timeline-jump floating-layer absolute top-2 right-4 z-10 flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-small whitespace-nowrap text-primary @min-[960px]:top-auto @min-[960px]:right-auto @min-[960px]:bottom-4 @min-[960px]:left-[calc(50%+366px)] @min-[1340px]:left-[calc(50%+446px)] hover:bg-hover active:bg-accent-soft motion-safe:active:scale-[0.97]"
-        >
-          <ArrowDown aria-hidden className="size-3.5 stroke-[1.75]" />
-          <span data-label>Jump to latest</span>
-          {dot ? (
-            <span
-              data-new
-              aria-hidden
-              className="absolute -top-0.5 right-1 size-2 rounded-full bg-accent ring-2 ring-elevated"
-            />
-          ) : null}
-        </button>
-      )}
+      <WayButtons
+        toMessage={
+          ownAbove === null ? null : () => (ownAbove === "not-loaded" ? seekOwn() : goTo(ownAbove))
+        }
+        toEnd={followingShown || endInView ? null : jumpToLatest}
+        fresh={dot}
+      />
       <section
         ref={scrollerRef}
         aria-label="Conversation"
@@ -716,7 +715,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
             key="column"
             ref={content}
             data-column
-            className="conversation-column mx-auto flex min-h-full w-full min-w-0 flex-col gap-[16px] overflow-y-clip px-[16px] pt-4 pb-6"
+            className="conversation-column mx-auto flex min-h-full w-full min-w-0 flex-col gap-[16px] overflow-y-clip px-[16px] pt-4 pb-6 group-has-data-background:pb-12"
           >
             {view.loadingOlder ? (
               <p className="flex items-center justify-center gap-1.5 text-small text-muted">
@@ -728,13 +727,13 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
               <SessionFolderProvider value={folder}>
                 <KeepInPlaceContext.Provider value={keepInPlace}>
                   <ScrollRootContext.Provider value={scrollRoot}>
-                    <AskContext.Provider value={canAsk ? ask : null}>
+                    <AskContext.Provider value={ask}>
                       <ReadingSession.Provider value={reading}>
                         <PicturesSession.Provider value={session.id}>
                           <SubagentStopContext.Provider value={stop}>
                             <SendAgainProvider value={again}>
                               <WaitingStepsProvider value={waiting}>
-                                {placed.map(showRow)}
+                                {groups.map(showGroup)}
                               </WaitingStepsProvider>
                             </SendAgainProvider>
                           </SubagentStopContext.Provider>
@@ -745,15 +744,17 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
                 </KeepInPlaceContext.Provider>
               </SessionFolderProvider>
             </SessionAgentProvider>
+            <SendingMessages messages={sending} />
             {indicator}
             <Jobs session={session.id} />
           </div>
         )}
       </section>
-      <SelectionBar root={scrollRoot} ask={canAsk ? ask : null} askAside={askAside} />
+      <SelectionBar root={scrollRoot} ask={ask} askAside={askAside} />
       {request && requestWay ? (
         <RequestButton session={session} details={known} way={requestWay} onClick={showRequest} />
       ) : null}
+      {beside}
       <ReadingFollower scroller={scroller} session={session.id} leaveEnd={leaveEnd} />
       <div aria-live="polite" className="sr-only">
         {said.map((entry) => (

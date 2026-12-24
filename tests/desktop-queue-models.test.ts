@@ -9,7 +9,11 @@ import {
   startTestServer,
   temporaryFolder,
 } from "../apps/server/src/test-support";
-import { alreadySentText, queueFullText } from "../apps/web/src/sessions/project-actions";
+import {
+  alreadySentText,
+  leftQueueText,
+  queueFullText,
+} from "../apps/web/src/sessions/project-actions";
 import type { Session } from "../apps/web/src/sessions/model";
 import type { TimelineItem } from "../apps/web/src/timeline/model";
 import { connectDesktop, live, until, type Desktop } from "./desktop-support";
@@ -198,7 +202,7 @@ describe("the queue, models and compaction through a real server", () => {
     expect((await followUps()).map((queued) => queued.text)).toEqual(["model"]);
     expect(await source.unqueue(session, removed.id)).toEqual({
       ok: false,
-      failure: { code: "not_found", message: alreadySentText },
+      failure: { code: "not_found", message: leftQueueText },
     });
 
     await until(() => said("Steered: left"), "the steered reply", wait);

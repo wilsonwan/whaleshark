@@ -19,7 +19,7 @@ import {
 } from "./variables.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
-import type { SessionClock } from "./timeline.ts";
+import { isWithin, type SessionClock } from "./timeline.ts";
 
 export const listModelsMs = 30_000;
 export const modelsCacheMs = 10 * 60_000;
@@ -137,7 +137,7 @@ export class AgentModels {
     const { clock } = this.#options;
     const kept = this.#kept.get(adapter.id);
     const oldest = refresh === "recent" ? recentModelsMs : modelsCacheMs;
-    if (kept && refresh !== "now" && clock.now() - kept.listed < oldest)
+    if (kept && refresh !== "now" && isWithin(clock, kept.listed, oldest))
       return Promise.resolve(kept.models);
     const running = this.#running.get(adapter.id);
     if (running) return running;

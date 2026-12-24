@@ -8,7 +8,7 @@ import {
   MessageSquare,
   Square,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { contextLevel, contextPercent, ContextMeter } from "../agent-line";
 import { useEditTotals } from "../changes";
 import { ConnectionIcon, useMachineName } from "../machines";
@@ -20,6 +20,8 @@ import {
   linkedItemIcons,
   projectName,
   type Session,
+  showDetails,
+  useAskedDetails,
   useLinkedItems,
   useOrigin,
   useSource,
@@ -115,11 +117,20 @@ function Changes({ totals }: { totals: { added: number; removed: number } | null
   );
 }
 
-function More({ all, onClick }: { all: number; onClick: () => void }) {
+function More({
+  all,
+  counted = true,
+  onClick,
+}: {
+  all: number;
+  /** Whether `all` is every one there is, and not only those found so far. */
+  counted?: boolean;
+  onClick: () => void;
+}) {
   if (all <= rowsShown) return null;
   return (
     <LineButton icon={<Ellipsis />} onClick={onClick}>
-      <span className="text-muted">{count(all - rowsShown)} more</span>
+      <span className="text-muted">{counted ? `${count(all - rowsShown)} more` : "More"}</span>
     </LineButton>
   );
 }
@@ -132,7 +143,7 @@ const subagentIcons: Record<SubagentState, (says: string) => ReactNode> = {
   stopped: () => <Square aria-hidden data-state="stopped" className="size-3!" />,
 };
 
-function Subagents({ entries }: { entries: readonly SubagentEntry[] }) {
+function Subagents({ entries, counted }: { entries: readonly SubagentEntry[]; counted: boolean }) {
   return (
     <>
       <SectionHeading level={3} className="px-2">
@@ -149,7 +160,7 @@ function Subagents({ entries }: { entries: readonly SubagentEntry[] }) {
           <bdi>{name}</bdi>
         </LineButton>
       ))}
-      <More all={entries.length} onClick={() => showToolsTab("subagents")} />
+      <More all={entries.length} counted={counted} onClick={() => showToolsTab("subagents")} />
     </>
   );
 }
@@ -234,7 +245,7 @@ function Content({ session, facts }: { session: Session; facts: ReturnType<typeo
       )}
       {subagents.length > 0 && (
         <Group>
-          <Subagents entries={subagents} />
+          <Subagents entries={subagents} counted={whole} />
         </Group>
       )}
       <Group>
@@ -261,6 +272,19 @@ export function SessionSummary({
   setWanted: (wanted: boolean) => void;
 }) {
   const [over, setOver] = useState(false);
+  const card = useRef<HTMLElement>(null);
+  const asked = useAskedDetails() === session.id;
+  useEffect(() => {
+    if (!asked) return;
+    showDetails(null);
+    if (!beside) setOver(true);
+    else if (wanted)
+      card.current?.animate?.(
+        [{ outline: "2px solid var(--accent)" }, { outline: "2px solid transparent" }],
+        900,
+      );
+    else setWanted(true);
+  }, [asked, beside, wanted, setWanted]);
   const facts = useFacts(session);
   const shown = beside && wanted;
   const low = [
@@ -305,6 +329,7 @@ export function SessionSummary({
       </PageHeader>
       {shown && (
         <aside
+          ref={card}
           aria-label={name}
           className="absolute top-2 right-4 z-10 max-h-[calc(100%-1.5rem)] w-66 overflow-y-auto rounded-card bg-fill p-1.5"
         >

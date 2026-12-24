@@ -1,13 +1,19 @@
 import { createContext, useContext } from "react";
 import type { Session, SessionSource } from "../sessions";
-import type { TimelineItem } from "./model";
+import { startsTurn, type TimelineItem } from "./model";
+
+export const goOnText = "Continue where you stopped.";
 
 export interface SendAgain {
   /** The turn end that the conversation ends with. */
   end: string;
   project: string;
-  /** Sends the turn's message again. Gives why it could not, or null. */
+  /** Carries on with the turn that failed. Gives why it could not, or null. */
   send: () => Promise<string | null>;
+  /** The session continues by itself when its usage limit resets. */
+  scheduled?: boolean;
+  /** Schedules that, or takes it back. Absent when the server cannot. */
+  goOn?: (on: boolean) => Promise<string | null>;
 }
 
 const SendAgainContext = createContext<SendAgain | null>(null);
@@ -18,32 +24,50 @@ export function useSendAgain() {
   return useContext(SendAgainContext);
 }
 
+const work = new Set<TimelineItem["kind"]>(["agent", "thinking", "tool", "subagent"]);
+
 /**
- * Null unless the conversation ends with a turn that failed because no one is signed in, or
- * because its project is not trusted.
+ * Null unless the conversation ends with a failed turn. A turn in which the agent did something, or
+ * that it began itself, is told to continue; any other gets its message again. Null too when the
+ * agent began itself a turn that failed for want of a sign-in or of the project's trust.
  */
 export function sendAgain(
-  source: Pick<SessionSource, "send">,
-  session: Pick<Session, "id" | "project" | "archivedAt">,
+  source: Pick<SessionSource, "send" | "goOn">,
+  session: Pick<Session, "id" | "project" | "archivedAt" | "limitWait">,
   items: readonly TimelineItem[],
+  canGoOn: boolean,
 ): SendAgain | null {
-  const end = items.at(-1);
-  if (session.archivedAt !== null || end?.kind !== "turn-end") return null;
-  if (end.outcome !== "failed" || !(end.signedOut ?? end.untrusted)) return null;
-  const message = items.findLast((item) => item.kind === "user");
-  if (!message) return null;
+  const end = items.findLast((item) => item.kind !== "notice" || startsTurn(item));
+  if (session.archivedAt !== null || end?.kind !== "turn-end" || end.outcome !== "failed")
+    return null;
+  const start = items.findLastIndex(startsTurn);
+  const first = items[start];
+  const message = first?.kind === "user" ? first : undefined;
+  const refused = end.signedOut !== undefined || end.untrusted === true;
+  const worked = (first && !message) || items.slice(start + 1).some(({ kind }) => work.has(kind));
+  if (!message && (refused || !worked)) return null;
+  const repeated = refused || !worked ? message : undefined;
   return {
     end: end.id,
     project: session.project,
+    scheduled: session.limitWait?.action === "continue",
+    ...(canGoOn && {
+      async goOn(on: boolean) {
+        const done = await source.goOn(session.id, on);
+        return done.ok ? null : done.failure.message;
+      },
+    }),
     async send() {
-      const sent = await source.send(
-        session.id,
-        message.text,
-        "start",
-        message.attachments?.map(({ id }) => id),
-        true,
-      );
-      return sent.ok ? null : sent.failure.message;
+      const done = repeated
+        ? await source.send(
+            session.id,
+            repeated.text,
+            "start",
+            repeated.attachments?.map(({ id }) => id),
+            true,
+          )
+        : await source.send(session.id, goOnText, "start");
+      return done.ok ? null : done.failure.message;
     },
   };
 }

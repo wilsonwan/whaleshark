@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.TERMINAL_READ
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -22,6 +23,17 @@ class ScriptedTerminals(private val machine: FakeMachine) {
 
     /** The size of the snapshot that the next attach announces. */
     var snapshot = 0
+
+    /** Lets the terminals be read as text, which then is [lines]. */
+    fun givesText(lines: List<String>, cut: Boolean = false) {
+        machine.features = machine.features + TERMINAL_READ
+        machine.answers("terminals.read") {
+            buildJsonObject {
+                put("lines", JsonArray(lines.map(::JsonPrimitive)))
+                put("cut", cut)
+            }
+        }
+    }
 
     fun offer() {
         machine.answers("terminals.list") {

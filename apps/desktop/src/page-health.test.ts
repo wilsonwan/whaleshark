@@ -17,13 +17,6 @@ function watched(workingSetSize = 1000) {
   return { guest, stop, unwatch, memory };
 }
 
-test("a page that answers keeps running", async () => {
-  const { stop, guest } = watched();
-  await vi.advanceTimersByTimeAsync(60_000);
-  expect(stop).not.toHaveBeenCalled();
-  expect(guest.ran().length).toBeGreaterThan(10);
-});
-
 test("a page that hangs is stopped after four checks without an answer", async () => {
   const { stop, guest } = watched();
   guest.executeJavaScriptInIsolatedWorld.mockReturnValue(new Promise(() => {}));

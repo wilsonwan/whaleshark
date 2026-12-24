@@ -8,7 +8,9 @@ const sameList = <Entry>(
 
 function sameRow(a: TimelineRow, b: TimelineRow): boolean {
   if (a.kind === "entry" && b.kind === "entry")
-    return a.item === b.item && a.tight === b.tight && a.divider === b.divider;
+    return (
+      a.item === b.item && a.tight === b.tight && a.divider === b.divider && a.closing === b.closing
+    );
   if (a.kind === "files" && b.kind === "files")
     return a.tight === b.tight && sameList(a.calls, b.calls);
   if (a.kind === "changes" && b.kind === "changes") return sameList(a.edits, b.edits);
@@ -41,17 +43,19 @@ export function rowKey(row: TimelineRow): string {
 
 /** Gives each row that is the same as in the list before as the same object. */
 export function createRowKeeper() {
-  let held: ReadonlyMap<string, TimelineRow> = new Map();
+  let held: readonly TimelineRow[] = [];
   return (rows: readonly TimelineRow[]): readonly TimelineRow[] => {
-    const next = new Map<string, TimelineRow>();
-    const kept = rows.map((row) => {
-      const key = rowKey(row);
-      const before = held.get(key);
-      const shown = before && sameRow(before, row) ? before : row;
-      next.set(key, shown);
-      return shown;
+    let byKey: ReadonlyMap<string, TimelineRow> | null = null;
+    const before = (row: TimelineRow, index: number) => {
+      const there = held[index];
+      if (there && (sameRow(there, row) || rowKey(there) === rowKey(row))) return there;
+      byKey ??= new Map(held.map((one) => [rowKey(one), one]));
+      return byKey.get(rowKey(row));
+    };
+    held = rows.map((row, index) => {
+      const one = before(row, index);
+      return one && sameRow(one, row) ? one : row;
     });
-    held = next;
-    return kept;
+    return held;
   };
 }

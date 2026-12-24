@@ -7,12 +7,14 @@ import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
 import { imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
+import { fileNamesFeature } from "./files.ts";
 import { conversationSearchFeature } from "./session-search.ts";
 import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
 import { sharedProjectsFeature } from "./shared-projects.ts";
 import { sideChatsFeature } from "./side-chats.ts";
+import { terminalReadFeature } from "./terminals.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
 import { speechRecommendationFeature } from "./speech-recommendation.ts";
 
@@ -27,9 +29,11 @@ export const newFolderFeature = "new-folder";
 export const gitFoldersFeature = "git-folders";
 export const queueEditsFeature = "queue-edits";
 export const sayInsteadFeature = "say-instead";
+export const goOnFeature = "go-on";
 export const messageKeysFeature = "message-keys";
 export const changedVariablesFeature = "changed-variables";
 export const changedSettingsFeature = "changed-settings";
+export const queueActionsFeature = "queue-actions";
 
 /**
  * The feature flags this version supports and announces in its hello. A feature is used on a
@@ -68,6 +72,11 @@ export const supportedFeatures: readonly string[] = [
   sayInsteadFeature,
   sharedProjectsFeature,
   sideChatsFeature,
+  queueEditsFeature,
+  queueActionsFeature,
+  fileNamesFeature,
+  messageKeysFeature,
+  goOnFeature,
 ];
 
 /**
@@ -117,9 +126,12 @@ export const androidAppName = "whaleshark-android";
  * `diagnostics`: it says what was slow or failed with `record.report`.
  * `queue-edits`: it changes a queued message in its place with `sessions.editQueued`.
  * `say-instead`: an answer that refuses an approval may carry what to do instead.
+ * `go-on`: `sessions.goOn` continues one session after its usage limit resets.
  * `message-keys`: `sessions.send` takes `key`, so that a message sent twice arrives once.
  * `changed-variables`: `projects.setVariables` takes `changed`, so that two apps can change
  * different variables at once. `changed-settings`: `settings.update` takes `changed` for its lists.
+ * `queue-actions`: it moves, sends and puts back queued messages with `sessions.moveQueued`,
+ * `sessions.sendQueued` and `sessions.restoreQueued`.
  * `record-receiver`: it can send its record to a receiver of the person, with the methods
  * `record.receiver`, `record.setReceiver`, `record.removeReceiver` and `record.testReceiver`.
  * `guests`: as the hub it lets a guest watch one session in a browser, with the `guests.*` methods.
@@ -135,6 +147,8 @@ export const androidAppName = "whaleshark-android";
  * and how their sessions start, and gets one from another computer with `projects.bring`.
  * `side-chats`: it keeps a chat beside a session, with the `sideChats.*` methods, for agents whose
  * capabilities have `sideChat`.
+ * `terminal-read`: it gives the lines of a terminal as text with `terminals.read`.
+ * `file-names`: it says which files the names in a text mean with `files.locate`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -174,6 +188,7 @@ export const serverFeatures: readonly string[] = [
   messageKeysFeature,
   changedVariablesFeature,
   changedSettingsFeature,
+  queueActionsFeature,
   recordReceiverFeature,
   guestsFeature,
   guestNoticesFeature,
@@ -184,6 +199,9 @@ export const serverFeatures: readonly string[] = [
   sayInsteadFeature,
   sharedProjectsFeature,
   sideChatsFeature,
+  terminalReadFeature,
+  fileNamesFeature,
+  goOnFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

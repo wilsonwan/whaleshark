@@ -9,7 +9,7 @@ export interface PopoverProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   side?: "top" | "bottom";
-  align?: "start" | "end";
+  align?: "start" | "center" | "end";
   size?: "small" | "large";
   children: ReactNode;
 }

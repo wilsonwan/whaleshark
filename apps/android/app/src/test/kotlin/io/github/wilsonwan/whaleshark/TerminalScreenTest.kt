@@ -14,6 +14,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.*
 import org.junit.Test
 
+private val shownLines =
+    listOf("$ pnpm dev", "starting", "", "Error: port in use", "  at server.ts", "")
 private const val FORGET = "\u0018\u001b[?1049l\u001bc\u001b[3J"
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -22,10 +24,12 @@ class TerminalScreenTest : ShellFixture() {
     private lateinit var terminals: ScriptedTerminals
 
     private suspend fun TestScope.enter(prepare: ScriptedTerminals.() -> Unit = {}) {
-        fake = openList()
+        fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
         terminals = ScriptedTerminals(fake)
         terminals.offer()
         terminals.prepare()
+        openList(fake)
         visit()
     }
 
@@ -75,7 +79,7 @@ class TerminalScreenTest : ShellFixture() {
         assertEquals(listOf("50"), fake.sent("terminals.resize", "cols"))
         assertEquals(listOf("30"), fake.sent("terminals.resize", "rows"))
         tag("terminal-screen").assertIsDisplayed()
-        tag("terminal-name").assertTextEquals("Terminal 1")
+        tag("terminal-place").assertTextContains("office", substring = true)
         print("t1", "hello")
         assertEquals(FORGET + "hello", drawing.printed.toString())
         assertControls()
@@ -88,7 +92,6 @@ class TerminalScreenTest : ShellFixture() {
             snapshot = 7
         }
         assertTrue(fake.params("terminals.create").isEmpty())
-        tag("terminal-name").assertTextEquals("Terminal 1 · vim")
         tag("key-Tab").assertIsNotEnabled()
         print("a", "ear")
         tag("key-Tab").assertIsNotEnabled()
@@ -106,6 +109,8 @@ class TerminalScreenTest : ShellFixture() {
         enter()
         tap("key-Control")
         tag("key-Control").assertIsOn()
+        tag("key-Left").assertDoesNotExist()
+        tap("key-All")
         tap("key-Left")
         tag("key-Control").assertIsOff()
         tap("key-Alt")
@@ -113,11 +118,115 @@ class TerminalScreenTest : ShellFixture() {
         tag("key-Pipe").performScrollTo().performClick()
         settle()
         assertEquals("ctrl+<LEFT>alt+/|", typed.joinToString(""))
-        for (key in listOf("Escape", "Minus", "Tilde", "Home", "End", "Page up", "Page down")) tag(
+        for (key in listOf("Escape", "Minus", "Tilde", "Line start", "Line end", "Page up")) tag(
                 "key-$key"
             )
             .performScrollTo()
             .assertHeightIsAtLeast(48.dp)
+        tap("key-All")
+        tag("key-Minus").assertDoesNotExist()
+    }
+
+    @Test
+    fun keysThatAreCommandsSayWhatTheyDo() = runTest {
+        enter()
+        tap("key-Stop")
+        settle()
+        assertEquals("ctrl+c", typed.joinToString(""))
+        tap("key-All")
+        tap("key-Alt")
+        tag("key-End input").performScrollTo().performClick()
+        settle()
+        assertEquals("ctrl+cctrl+d", typed.joinToString(""))
+        tag("key-Alt").assertIsOff()
+        tag("key-Control").assertIsOff()
+    }
+
+    @Test
+    fun theFirstAndTheLastLineTappedWaitInTheMessageBox() = runTest {
+        enter { givesText(shownLines) }
+        val hold = fake.hold("terminals.read")
+        choose("terminal-ask")
+        settle()
+        tag("terminal-lines-note").assertTextEquals("Loading…")
+        hold.complete(Unit)
+        settle()
+        assertEquals(listOf("t1"), fake.sent("terminals.read", "terminal"))
+        tag("terminal-lines-cut").assertDoesNotExist()
+        tag("terminal-lines-step").assertTextEquals("Tap the first line")
+        tap("terminal-line-4")
+        tag("terminal-lines-step").assertTextEquals("Now tap the last line")
+        tag("terminal-line-4").assertIsSelected()
+        compose.activity.onBackPressedDispatcher.let { compose.runOnUiThread(it::onBackPressed) }
+        settle()
+        tag("terminal-lines-step").assertTextEquals("Tap the first line")
+        tap("terminal-line-4")
+        tap("terminal-line-2")
+        settle()
+        tag("terminals").assertDoesNotExist()
+        tag("excerpt-0")
+            .assert(hasContentDescription("From Terminal 1: Error: port in use", substring = true))
+        assertTrue(typed.isEmpty())
+    }
+
+    @Test
+    fun linesThatDoNotComeSayWhyAndComeWithTheConnection() = runTest {
+        copy("mine")
+        enter { givesText(shownLines, cut = true) }
+        val hold = fake.hold("terminals.read")
+        choose("terminal-ask")
+        settle()
+        fake.drop()
+        settle()
+        tag("terminal-lines-note").assertTextEquals("Not connected to office.")
+        hold.complete(Unit)
+        fake.connect()
+        settle()
+        tag("terminal-lines-cut").performScrollTo().assertIsDisplayed()
+        fake.drop()
+        settle()
+        tag("terminal-line-3").assertExists()
+        assertEquals(
+            "mine",
+            compose.activity
+                .getSystemService(ClipboardManager::class.java)
+                .primaryClip!!
+                .getItemAt(0)
+                .text
+                .toString(),
+        )
+    }
+
+    @Test
+    fun anOlderServerOffersNoLines() = runTest {
+        enter()
+        tap("menu-Terminal")
+        tag("terminal-new").assertExists()
+        tag("terminal-ask").assertDoesNotExist()
+    }
+
+    @Test
+    fun aTerminalThatPrintedNothingSaysSo() = runTest {
+        enter { givesText(listOf("", " ")) }
+        choose("terminal-ask")
+        settle()
+        tag("terminal-lines-note").assertTextEquals("There are no lines to show.")
+    }
+
+    @Test
+    fun chosenLinesKeepTheirIndentAndLoseTheEmptyOnesAroundThem() {
+        val lines = listOf("", "Error  ", "", "  at server.ts", "", "end")
+        assertEquals("Error\n\n  at server.ts", lines.between(4, 0))
+        assertEquals("  at server.ts", lines.between(3, 3))
+        assertEquals("", lines.between(2, 2))
+    }
+
+    @Test
+    fun linesGoOutInAFenceThatNothingInThemCanClose() {
+        fun written(text: String) =
+            listOf(Excerpt(ExcerptKind.TERMINAL, "Terminal 1", text)).with("Why?")
+        assertEquals("From Terminal 1:\n\n```\n$ ls\n```\n\nWhy?", written("$ ls"))
+        assertEquals("From Terminal 1:\n\n`````\na ````\n`````\n\nWhy?", written("a ````"))
     }
 
     @Test
@@ -170,7 +279,6 @@ class TerminalScreenTest : ShellFixture() {
         settle()
         tag("terminal-note").assertTextContains("Not connected to office.", substring = true)
         tag("key-Tab").assertIsNotEnabled()
-        tag("terminal-new").assertIsNotEnabled()
         compose.runOnIdle { first.fits(TerminalSize(50, 27)) }
         fake.connect()
         settle()
@@ -181,6 +289,16 @@ class TerminalScreenTest : ShellFixture() {
         assertEquals(2, fake.params("terminals.attach").size)
         print("t1", "after")
         assertEquals(FORGET + "before" + FORGET + "after", first.printed.toString())
+    }
+
+    @Test
+    fun aNewTerminalNeedsTheConnection() = runTest {
+        enter { givesText(shownLines) }
+        fake.drop()
+        settle()
+        tap("menu-Terminal")
+        tag("terminal-new").assertIsNotEnabled()
+        tag("terminal-ask").assertIsNotEnabled()
     }
 
     @Test
@@ -232,7 +350,7 @@ class TerminalScreenTest : ShellFixture() {
         tap("terminal-b")
         settle()
         assertEquals(setOf("b"), terminals.attached.keys)
-        tap("terminal-new")
+        choose("terminal-new")
         settle()
         tag("terminal-t1").performScrollTo().assertIsSelected()
         choose("terminal-close")
@@ -260,7 +378,7 @@ class TerminalScreenTest : ShellFixture() {
 
     @Test
     fun whatAProgramPrintsOpensNothingWithoutAYes() = runTest {
-        enter { add("a", "Terminal 1", title = "safe\u202Eevil") }
+        enter { add("a", "Terminal 1") }
         copy("mine")
         print("a", "\u001b]52;c;eW91cnM=\u0007")
         assertEquals(
@@ -272,8 +390,6 @@ class TerminalScreenTest : ShellFixture() {
                 .text
                 .toString(),
         )
-        val name = tag("terminal-name").fetchSemanticsNode().config.toString()
-        assertFalse('\u202E' in name)
         compose.runOnIdle { drawing.acts.openLink("https://example.com/docs") }
         compose.waitForIdle()
         compose.onNodeWithText("https://example.com/docs").assertExists()
@@ -287,7 +403,7 @@ class TerminalScreenTest : ShellFixture() {
         visit()
         compose.onNodeWithText("The server is too old for terminals.").assertIsDisplayed()
         tag("terminal-start-again").assertDoesNotExist()
-        tag("terminal-new").assertIsNotEnabled()
+        settle()
         tap("back")
         settle()
         terminals = ScriptedTerminals(fake)

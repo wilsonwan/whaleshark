@@ -11,10 +11,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -104,8 +102,6 @@ private fun write(kept: Kept) = buildJsonObject {
     }
 }
     .toString()
-
-private fun JsonObject.text(name: String) = get(name)?.jsonPrimitive?.contentOrNull
 
 private fun read(text: String): Kept =
     try {

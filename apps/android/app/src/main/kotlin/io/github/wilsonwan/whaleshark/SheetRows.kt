@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
@@ -147,6 +148,7 @@ internal fun SheetRow(
     mark: String? = null,
     detail: String? = null,
     detailLines: Int = Int.MAX_VALUE,
+    height: Dp = rowHeight,
     icon: (@Composable () -> Unit)? = null,
     aside: (@Composable () -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
@@ -163,7 +165,7 @@ internal fun SheetRow(
             .modifier(base.fillMaxWidth(), source)
             .testTag(tag)
             .rowFill(plain, pressed || focused)
-            .heightIn(min = rowHeight)
+            .heightIn(min = height)
             .padding(if (plain) room.text else PaddingValues(horizontal = rowPadding))
             .padding(vertical = 8.dp)
             .alpha(if (touch.enabled) 1f else DISABLED_ALPHA),

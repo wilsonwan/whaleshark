@@ -5,6 +5,7 @@ import { connectedState, fakeServer } from "../test/server";
 import { project, session } from "../test/sessions";
 import { getMemory, resetNewSession } from "./memory";
 import { abandonStart, startNewSession } from "./start";
+import { keepTried } from "../composer";
 
 const request = {
   project: "p1",
@@ -45,8 +46,8 @@ function waitingFor(id: string) {
 test("a second start while one is on its way makes no request and gives null", async () => {
   const fake = fakeServer(connectedState(1));
   const source = createServerSource(fake.server);
-  const first = startNewSession(source, request);
-  const second = startNewSession(source, request);
+  const first = startNewSession(source, request, keepTried);
+  const second = startNewSession(source, request, keepTried);
   expect(fake.waiting().filter((method) => method === "sessions.start")).toHaveLength(1);
   expect(await second).toBeNull();
   abandonStart();
@@ -57,7 +58,7 @@ test("a second start while one is on its way makes no request and gives null", a
 
 test("stays starting, and listens, until the source lists the session", async () => {
   const { source, listeners } = waitingFor("late");
-  await startNewSession(source, request);
+  await startNewSession(source, request, keepTried);
   expect(getMemory().starting).toBe(true);
   expect(listeners()).toBe(1);
   source.put({ sessions: [session("late", { project: "p1" })] });
@@ -67,7 +68,7 @@ test("stays starting, and listens, until the source lists the session", async ()
 
 test("a session removed before it is listed ends the start and its listener", async () => {
   const { source, listeners } = waitingFor("late");
-  await startNewSession(source, request);
+  await startNewSession(source, request, keepTried);
   source.remove({ sessions: ["late"] });
   expect(getMemory().starting).toBe(false);
   expect(listeners()).toBe(0);
@@ -75,7 +76,7 @@ test("a session removed before it is listed ends the start and its listener", as
 
 test("abandoning ends the start and its listener, and ignores a later answer", async () => {
   const { source, listeners } = waitingFor("late");
-  await startNewSession(source, request);
+  await startNewSession(source, request, keepTried);
   abandonStart();
   expect(getMemory().starting).toBe(false);
   expect(listeners()).toBe(0);
@@ -84,7 +85,7 @@ test("abandoning ends the start and its listener, and ignores a later answer", a
   vi.spyOn(source, "startSession").mockReturnValue(
     new Promise((resolve) => (answer = () => resolve({ outcome: "started", session: "later" }))),
   );
-  const pending = startNewSession(source, request);
+  const pending = startNewSession(source, request, keepTried);
   abandonStart();
   answer();
   await pending;

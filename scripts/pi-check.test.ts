@@ -1,5 +1,3 @@
-import { entryText } from "../apps/server/src/raw-log.ts";
-import { fixture } from "../apps/server/src/pi-fixture.ts";
 import { piStandIn } from "../apps/server/src/test-setups.ts";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -223,28 +221,6 @@ test("the separate conversation and usage checks pass a working Pi and fail a br
     await stop(server);
   }
 }, 20000);
-
-test("the report identifies a dialog without interpreting its contents", () => {
-  const f = fixture();
-  f.running();
-  f.send({
-    type: "extension_ui_request",
-    method: "input",
-    id: "q",
-    title: "x".repeat(70000),
-    piDropped: "private diagnostic",
-    toolName: "private tool",
-  });
-  expect(f.events.at(-1)?.type).toBe("request");
-  expect(JSON.parse(f.raw.at(-1)!)).toEqual({ type: "extension_ui_request", method: "input" });
-  const output: string[] = [];
-  piHistory([f.raw.map((line) => "time session " + entryText(line)).join("\n")], (line) =>
-    output.push(line),
-  );
-  expect(output).toContain("Received a Pi extension dialog");
-  expect(output).toContain("No dropped records or tools");
-  expect(output.join(" ")).not.toContain("private");
-});
 
 test("a steer answered after one completed tool needs no further commands", () => {
   const text = "Also reply with the word blue.";

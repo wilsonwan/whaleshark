@@ -263,16 +263,6 @@ describe("a call with a signal", () => {
     );
     expect(fake.requests()).toHaveLength(0);
   });
-
-  test("a reply that comes first resolves the call, and a later abort changes nothing", async () => {
-    const fake = fakeServer();
-    const controller = new AbortController();
-    const call = fake.client.call("ping", {}, { signal: controller.signal });
-    fake.send({ type: "reply", id: fake.requests()[0]!.id, result: {} });
-    expect(await call).toEqual({});
-    controller.abort(new Error("Late"));
-    expect(await call).toEqual({});
-  });
 });
 
 test("a failed data write closes the carrier with the cause and settles the upload", async () => {

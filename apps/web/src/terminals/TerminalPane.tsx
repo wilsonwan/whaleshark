@@ -10,6 +10,7 @@ import {
 } from "react";
 import type { Terminal } from "@whaleshark/protocol";
 import { machineOf } from "../composer/drafts";
+import type { Excerpt } from "../composer";
 import { connectionSummary, UpdateAfter } from "../connection";
 import { plainText } from "../git/paths";
 import {
@@ -30,6 +31,9 @@ import { goneWorktree, goneWorktreeText } from "../worktrees/gone";
 import { exitText, terminalList } from "./list";
 
 const Screen = lazy(() => import("./Screen"));
+type Ask = ((excerpt: Excerpt) => void) | null;
+
+const emptyLook = "m-auto flex flex-col items-center gap-2 p-4 text-center text-muted";
 const hide = <IconButton label="Close bottom pane" icon={<X />} onClick={toggleTerminals} />;
 
 function useTyping(records: Terminal[]) {
@@ -51,7 +55,9 @@ function SessionTerminals({
   session,
   machine,
   id,
+  ask,
 }: {
+  ask: Ask;
   session: Session;
   machine: string;
   id: string;
@@ -85,7 +91,7 @@ function SessionTerminals({
   const {
     records,
     selected,
-
+    listed,
     listing,
     starting,
     confirmation,
@@ -152,7 +158,7 @@ function SessionTerminals({
         <span key={announcement.id}>{announcement.text}</span>
       </div>
       {!live ? (
-        <p className="sr-only" role="status">
+        <p className={selected ? "sr-only" : emptyLook} role="status">
           Not connected · {connectionSummary(status).text}
         </p>
       ) : (
@@ -204,8 +210,14 @@ function SessionTerminals({
             record={selected}
             port={live ? port : undefined}
             menu={menu}
+            ask={ask}
           />
         </Suspense>
+      ) : live && listed && !listing && !starting && !error && !startFailure ? (
+        <div className={emptyLook}>
+          <p>This session has no terminal.</p>
+          {archived ? null : <Button onClick={newTerminal}>Start a terminal</Button>}
+        </div>
       ) : null}
       {confirmation && live ? (
         <Dialog
@@ -230,14 +242,14 @@ function SessionTerminals({
   );
 }
 
-export function TerminalPane({ session }: { session: Session | null }) {
+export function TerminalPane({ session, ask }: { session: Session | null; ask: Ask }) {
   const machine = machineOf(useConnection());
   const sessions = useSourceState()?.sessions;
   if (!session)
     return (
       <>
         <div className="flex h-9 shrink-0 justify-end bg-fill px-2">{hide}</div>
-        <p className="sr-only">Open a session to use a terminal</p>
+        <p className={emptyLook}>Open a session to use a terminal</p>
       </>
     );
   const gone = goneWorktree(session, sessions);
@@ -245,9 +257,9 @@ export function TerminalPane({ session }: { session: Session | null }) {
     return (
       <>
         <div className="flex h-9 shrink-0 justify-end bg-fill px-2">{hide}</div>
-        <p className="m-auto p-4 text-muted">{goneWorktreeText[gone]}</p>
+        <p className={emptyLook}>{goneWorktreeText[gone]}</p>
       </>
     );
   const id = viewKey(machine, session.id);
-  return <SessionTerminals key={id} id={id} machine={machine} session={session} />;
+  return <SessionTerminals key={id} id={id} machine={machine} session={session} ask={ask} />;
 }

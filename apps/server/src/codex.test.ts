@@ -1153,7 +1153,7 @@ describe("open", () => {
       expect(await session.setModel(null, null)).toMatchObject({ outcome: "failed" });
     });
 
-    test("idle steers, answers and interrupts do nothing and never throw, and close can be called twice", async () => {
+    test("idle steers, answers and interrupts send nothing, start no second process and never throw, and close can be called twice", async () => {
       const h = harness();
       const { session, events } = await open(h);
       expect(() => session.steer("k", "more", [])).not.toThrow();
@@ -1161,9 +1161,19 @@ describe("open", () => {
         session.answer("k", { kind: "approval", choice: "allow" } as unknown as Answer),
       ).not.toThrow();
       expect(() => session.interrupt()).not.toThrow();
-      expect(h.received()).toEqual([]);
-      expect(h.noted("app-server")).toEqual([]);
       expect(events).toEqual([]);
+      await session.startTurn("first", []);
+      await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"), wait);
+      expect(h.received().map((message) => message.method)).toEqual([
+        "initialize",
+        "initialized",
+        "model/list",
+        "config/read",
+        "thread/start",
+        "skills/list",
+        "turn/start",
+      ]);
+      expect(h.noted("app-server")).toHaveLength(1);
       await session.close();
       await session.close();
     });

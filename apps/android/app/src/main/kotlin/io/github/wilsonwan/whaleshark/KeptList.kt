@@ -134,6 +134,10 @@ internal class KeptList(
     private val shown = MutableStateFlow(first)
     val snapshot = shown.asStateFlow()
 
+    /** This list in place of [directory] while the server sent none. */
+    fun until(directory: DirectorySnapshot) =
+        directory.takeIf { it.cursor != null } ?: shown.value ?: directory
+
     fun follow(scope: CoroutineScope, directory: DirectoryStore) {
         scope.launch {
             var written = shown.value

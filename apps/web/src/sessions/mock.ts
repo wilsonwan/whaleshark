@@ -97,11 +97,13 @@ import {
   repo,
   type FolderTree,
 } from "./mock-folders";
+import { moved, putBack, removedFrom, type Removed } from "./queue-order";
 import { mockUploads, sampleCommands, sampleMatches } from "./mock-inputs";
 import type { SearchInside } from "./conversation-search";
 import type { ContextFigure, Project, Session, SessionState } from "./model";
 import {
   alreadySentText,
+  leftQueueText,
   checkName,
   checkTitle,
   failed,
@@ -598,6 +600,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return { ...capabilities, audio: capabilities.audio || !!model?.audio };
   };
 
+  const taken = new Map<string, Removed>();
   const queueOf = (session: string): readonly QueueEntry[] => queues.get(session) ?? [];
 
   function withQueue(session: Session, entries: readonly QueueEntry[]): Session {
@@ -1040,6 +1043,16 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     });
   }
 
+  function goOn(id: string, on: boolean) {
+    return gated("go on", id, (entry) => {
+      const resetsAt = entry.limitWait?.resetsAt ?? null;
+      if (on && resetsAt === null)
+        return refusal("This session cannot go on by itself", errorCode.conflict);
+      if (!entry.limitWait) return done;
+      return change(entry, { limitWait: { resetsAt, action: on ? "continue" : "none" } });
+    });
+  }
+
   const groups = new Map<string, symbol>();
   function archive(id: string, archived: boolean) {
     return gated(archived ? "archive" : "unarchive", id, (entry) => {
@@ -1188,19 +1201,87 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     if (!found) return noSuchSession(session);
     const held = queueOf(session);
     const target = held.find((candidate) => candidate.id === entry);
-    if (!target) return refusal(alreadySentText, errorCode.notFound);
+    if (!target) return refusal(leftQueueText, errorCode.notFound);
     if (target.kind === "steer") return refusal(alreadySentText, errorCode.alreadySent);
     uploads.mark(target.attachments ?? [], "pending");
-    publish({
-      sessions: [
-        withQueue(
-          found,
-          held.filter((candidate) => candidate !== target),
-        ),
-      ],
-    });
+    taken.set(entry, removedFrom(held, target));
+    return setQueue(
+      found,
+      held.filter((candidate) => candidate !== target),
+    );
+  }
+
+  /** Runs `act` on a waiting message, unless the agent has it. */
+  function onWaiting(
+    session: string,
+    entry: string,
+    act: (
+      found: Session,
+      held: readonly QueueEntry[],
+      target: QueueEntry,
+    ) => Promise<Outcome<void>>,
+  ): Promise<Outcome<void>> {
+    const found = find(session);
+    if (!found) return noSuchSession(session);
+    const held = queueOf(session);
+    const target = held.find((candidate) => candidate.id === entry);
+    if (!target) return refusal(leftQueueText, errorCode.notFound);
+    if (target.kind === "steer") return refusal(alreadySentText, errorCode.alreadySent);
+    return act(found, held, target);
+  }
+
+  function setQueue(session: Session, entries: readonly QueueEntry[]) {
+    publish({ sessions: [withQueue(session, entries)] });
     return done;
   }
+
+  const editQueued: SessionSource["editQueued"] = (session, entry, text, ids) =>
+    onWaiting(session, entry, (found, held, target) => {
+      const attachments = (target.attachments ?? []).filter(({ id }) => ids.includes(id));
+      const { attachments: _all, ...rest } = target;
+      const changed = { ...rest, text, ...(attachments.length && { attachments }) };
+      return setQueue(
+        found,
+        held.map((candidate) => (candidate === target ? changed : candidate)),
+      );
+    });
+
+  const moveQueued: SessionSource["moveQueued"] = (session, entry, before) =>
+    onWaiting(session, entry, (found, held, target) =>
+      setQueue(found, moved(held, target, before)),
+    );
+
+  const sendQueued: SessionSource["sendQueued"] = (session, entry) =>
+    onWaiting(session, entry, (found, held, target) => {
+      if (agentRunning(found)) {
+        if (!capabilitiesOf(found).steer) return refusal(unsupportedText, errorCode.unsupported);
+        return setQueue(
+          found,
+          held.map((other) => (other === target ? { ...other, kind: "steer" as const } : other)),
+        );
+      }
+      uploads.mark(target.attachments ?? [], "sent");
+      beginTurn(
+        withQueue(
+          found,
+          held.filter((other) => other !== target),
+        ),
+        target.text,
+        { lastActivity: Date.now(), unread: false, snoozedUntil: null },
+        target.attachments,
+      );
+      return done;
+    });
+
+  const restoreQueued: SessionSource["restoreQueued"] = (session, entry) => {
+    const found = find(session);
+    if (!found) return noSuchSession(session);
+    const removed = taken.get(entry);
+    if (!removed) return refusal("The removed message can no longer be put back", "not_found");
+    taken.delete(entry);
+    uploads.mark(removed.entry.attachments ?? [], "queued");
+    return setQueue(found, putBack(queueOf(session), [removed]));
+  };
 
   function modelRefusal(
     agent: string,
@@ -1804,6 +1885,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     rename,
     snooze: (id, until) => snooze(id, until),
     wake: (id) => snooze(id, null),
+    goOn,
     archive: (id) => archive(id, true),
     unarchive: (id) => archive(id, false),
     markRead: (id) => gated("mark as read", id, (entry) => change(entry, { unread: false })),
@@ -1828,11 +1910,25 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     send,
     queue: readQueue,
     unqueue,
+    editQueued,
+    moveQueued,
+    sendQueued,
+    restoreQueued,
     listModels,
     switchAgent,
     setModel,
     compact,
     stop,
+    async stopBackground(session, id) {
+      const entry = find(session);
+      if (!entry) return noSuchSession(session);
+      const end = { at: Date.now(), how: "stopped" };
+      const background = entry.background?.map((one) =>
+        one.id === id && !one.end ? { ...one, canStop: false, end } : one,
+      );
+      return change(entry, { background });
+    },
+    listPorts: async () => ok([]),
     async stopSubagent(session, item) {
       if (!sessionsStopSubagentParamsSchema.safeParse({ session, item }).success)
         return failed("Invalid session or subagent item.", errorCode.invalidParams);

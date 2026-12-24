@@ -103,9 +103,11 @@ function makeDatabase(path: string, version: number, marker: string, wal = false
   if (wal) db.exec("PRAGMA journal_mode = WAL");
   db.exec(`PRAGMA application_id = ${applicationId}`);
   db.exec("CREATE TABLE marker (text TEXT)");
+  db.exec("BEGIN");
   for (let row = 0; row < 200; row++) {
     db.prepare("INSERT INTO marker VALUES (?)").run(row === 0 ? marker : "x".repeat(200));
   }
+  db.exec("COMMIT");
   db.exec(`PRAGMA user_version = ${version}`);
   db.close();
 }

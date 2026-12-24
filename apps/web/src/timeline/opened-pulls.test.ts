@@ -35,6 +35,15 @@ describe("the pull requests an agent opened", () => {
     ]);
   });
 
+  test("a turn that the agent began itself has its own card", () => {
+    const notice = { id: "n", seq: 3, rev: 3, time: 3, kind: "notice", text: "Ended" } as const;
+    const items = [userItem(1), create(2, 41), { ...notice, startsTurn: true } as const];
+    expect(numbers([...items, create(4, 42)])).toEqual([
+      [2, 41],
+      [4, 42],
+    ]);
+  });
+
   test("a call that failed, that only read or that reused one opened nothing", () => {
     const tool = (output: string): Tool => ({
       kind: "other",

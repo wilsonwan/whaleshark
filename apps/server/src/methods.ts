@@ -414,8 +414,12 @@ function serverHandlers(
     notify: (notice) => notifications.say(notice),
   });
   parts.onStop(() => hub.stop());
-  const notifications = notificationHandlers(parts.directory, sessionClock, parts.log, (notice) =>
-    hub.made(notice),
+  const notifications = notificationHandlers(
+    parts.directory,
+    sessionClock,
+    parts.log,
+    (notice) => hub.made(notice),
+    (session) => sessions.restsAfterOwnTurn(session),
   );
   const { sleepBlock } = options;
   const awake = sleepBlock && keepAwake(parts, sessionClock, settings, sleepBlock);
@@ -518,6 +522,7 @@ function serverHandlers(
     },
     limits,
     limitSettings: () => settings.values,
+    computerName: () => parts.machine.shown.name,
     titleWriter: () => settings.values.titleWriter,
     titleApi,
     writerChecks: checks,
@@ -1163,13 +1168,19 @@ function serverHandlers(
     "sessions.send": send,
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.stopSubagent": (params) => sessions.stopSubagent(params),
+    "sessions.stopBackground": (params) => sessions.stopBackground(params),
     "sessions.answer": (params) => sessions.answer(params),
     "sessions.queue": (params) => sessions.queue(params),
     "sessions.unqueue": (params) => sessions.unqueue(params),
     "sessions.editQueued": (params) => sessions.editQueued(params),
+    "sessions.moveQueued": (params) => sessions.moveQueued(params),
+    "sessions.sendQueued": (params) =>
+      sessions.inWorktree(params.session, () => sessions.sendQueued(params).pending ?? {}),
+    "sessions.restoreQueued": (params) => sessions.restoreQueued(params),
     "sessions.rename": (params) => sessions.rename(params),
     "sessions.pin": (params) => sessions.pin(params),
     "sessions.snooze": (params) => sessions.snooze(params),
+    "sessions.goOn": (params) => sessions.goOn(params),
     "sessions.archive": (params) => sessions.archive(params),
     "sessions.markRead": (params) => sessions.markRead(params),
     "sessions.markUnread": (params) => sessions.markUnread(params),
@@ -1324,10 +1335,12 @@ function serverHandlers(
     "ports.list": async ({ session }) => {
       const { path } = await gitTargets.workingFolder({ session });
       const agents = join(parts.dataDir, agentRecordsFolder);
-      return { ports: await listSessionPorts({ folder: path, agents }) };
+      const background = sessions.backgroundCommands(session);
+      return { ports: await listSessionPorts({ folder: path, agents, background }) };
     },
     ...recordHandlers(parts.dataDir, receiver),
     "files.find": (params) => files.find(params),
+    "files.locate": (params) => files.locate(params),
     "worktrees.bases": (params) => worktrees.bases(params),
     "sessions.moveToWorktree": (params) => sessionWorktrees.move(params),
     "sessions.worktree": (params) => sessionWorktrees.details(params),

@@ -39,10 +39,7 @@ export const mostSavedCharacters = 2_000_000;
 /** How much a draft grows, in UTF-16 code units, before the limits are checked again for it. */
 export const uncheckedGrowth = 4_000;
 
-const prefix = "whaleshark.draft.";
-const keyOf = ({ machine, session }: Place) => prefix + JSON.stringify([machine, session]);
-
-function placeOf(key: string): Place | undefined {
+function placeIn(prefix: string, key: string): Place | undefined {
   if (!key.startsWith(prefix)) return undefined;
   try {
     const parts: unknown = JSON.parse(key.slice(prefix.length));
@@ -56,6 +53,42 @@ function placeOf(key: string): Place | undefined {
   }
 }
 
+/** What this device keeps for each place under a prefix. Storage that fails throws. */
+export function placeStore(prefix: string) {
+  const keyOf = ({ machine, session }: Place) => prefix + JSON.stringify([machine, session]);
+  const keys = () =>
+    Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)).filter(
+      (key) => key?.startsWith(prefix),
+    ) as string[];
+  return {
+    keyOf,
+    keys,
+    read: (place: Place) => localStorage.getItem(keyOf(place)),
+    write(place: Place, raw: string | null) {
+      if (raw === null) localStorage.removeItem(keyOf(place));
+      else localStorage.setItem(keyOf(place), raw);
+    },
+    places: (): Place[] => {
+      try {
+        return keys().flatMap((key) => placeIn(prefix, key) ?? []);
+      } catch {
+        return [];
+      }
+    },
+    /** Calls `listener` when another window of the app changed or removed what is kept. */
+    watch: (listener: (place: Place) => void) => {
+      const onStorage = ({ key }: StorageEvent) => {
+        const place = key === null ? undefined : placeIn(prefix, key);
+        if (place) listener(place);
+      };
+      window.addEventListener("storage", onStorage);
+      return () => window.removeEventListener("storage", onStorage);
+    },
+  };
+}
+
+const drafts = placeStore("whaleshark.draft.");
+
 const record = (value: unknown) =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>) : undefined;
 const string = (value: unknown) => (typeof value === "string" ? value : undefined);
@@ -68,7 +101,7 @@ function itemOf(value: unknown) {
 }
 
 /** Older versions of the app saved one `quote`. */
-function excerptsOf({ quote, excerpts }: Record<string, unknown>): Excerpt[] {
+export function excerptsOf({ quote, excerpts }: Record<string, unknown>): Excerpt[] {
   if (typeof quote === "string")
     return [{ kind: "quote", source: "the conversation", text: quote }];
   return (Array.isArray(excerpts) ? (excerpts as unknown[]) : []).flatMap((row) => {
@@ -111,29 +144,18 @@ function parse(raw: string): SavedDraft | null {
 export function readDraft(place: Place): { raw: string | null; saved: SavedDraft | null } {
   let raw: string | null;
   try {
-    raw = localStorage.getItem(keyOf(place));
+    raw = drafts.read(place);
   } catch {
     raw = null;
   }
   return { raw, saved: raw === null ? null : parse(raw) };
 }
 
-function savedKeys() {
-  return Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)).filter(
-    (key) => key?.startsWith(prefix),
-  ) as string[];
-}
-
-export function savedPlaces(): Place[] {
-  try {
-    return savedKeys().flatMap((key) => placeOf(key) ?? []);
-  } catch {
-    return [];
-  }
-}
+export const savedPlaces = drafts.places;
 
 function dropOldest(kept: string) {
-  const others = savedKeys()
+  const others = drafts
+    .keys()
     .filter((key) => key !== kept)
     .map((key) => ({ key, at: parse(localStorage.getItem(key) ?? "")?.at ?? 0 }));
   const oldest = others.reduce<(typeof others)[number] | undefined>(
@@ -154,7 +176,7 @@ function keepWithinLimits(key: string, length: number, isNew: boolean) {
 }
 
 function overLimit() {
-  const keys = savedKeys();
+  const keys = drafts.keys();
   const size = keys.reduce((sum, key) => sum + (localStorage.getItem(key)?.length ?? 0), 0);
   return keys.length > mostSavedDrafts || size > mostSavedCharacters;
 }
@@ -165,10 +187,10 @@ function overLimit() {
  * the draft stays in memory only.
  */
 export function writeDraft(place: Place, draft: Omit<SavedDraft, "at" | "hidden"> | null) {
-  const key = keyOf(place);
+  const key = drafts.keyOf(place);
   try {
     if (!draft) {
-      localStorage.removeItem(key);
+      drafts.write(place, null);
       checkedLengths.delete(key);
       return null;
     }
@@ -200,11 +222,4 @@ export function writeDraft(place: Place, draft: Omit<SavedDraft, "at" | "hidden"
 }
 
 /** Calls `listener` when another window of the app saved or removed a draft. */
-export function watchDrafts(listener: (place: Place) => void) {
-  const onStorage = ({ key }: StorageEvent) => {
-    const place = key === null ? undefined : placeOf(key);
-    if (place) listener(place);
-  };
-  window.addEventListener("storage", onStorage);
-  return () => window.removeEventListener("storage", onStorage);
-}
+export const watchDrafts = drafts.watch;

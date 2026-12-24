@@ -67,6 +67,31 @@ test("a report opens a filled-in new issue only when Open on GitHub is chosen", 
   expect(url.searchParams.get("body")).toContain(details);
 });
 
+test("a report typed so far is still there when it is opened again, until it is copied or opened on GitHub", async () => {
+  const { user } = renderApp();
+  const reopen = async () => {
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click(button(/^Help/));
+    await user.click(await screen.findByRole("menuitem", { name: "Report a problem…" }));
+    await screen.findByRole("dialog", { name: "Report a problem" });
+  };
+  const typed = () =>
+    [/^What happened/, /^What you expected/].map(
+      (label) => screen.getByLabelText<HTMLTextAreaElement>(label).value,
+    );
+  await reopen();
+  await user.type(screen.getByLabelText("What happened"), "The list froze");
+  await user.type(screen.getByLabelText(/^What you expected/), "It moves");
+  await reopen();
+  expect(typed()).toEqual(["The list froze", "It moves"]);
+  await user.click(button("Copy report"));
+  await screen.findByText("The report is on the clipboard.");
+  expect(typed()).toEqual(["The list froze", "It moves"]);
+  await reopen();
+  expect(typed()).toEqual(["", ""]);
+});
+
 test("on a first install the help icon has no dot, and the help menu opens the logs folder, showing About with the reason when it fails", async () => {
   const open = vi.fn().mockResolvedValueOnce("").mockResolvedValueOnce("No such folder");
   const { user } = renderApp({ desktop: { app: { version: "1.2.3" }, logs: { open } } });

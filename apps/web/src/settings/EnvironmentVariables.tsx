@@ -26,7 +26,7 @@ const blank: Draft = { name: "", value: "", secret: false, editing: null };
 function draftError(draft: Draft, rows: readonly AgentVariable[]): string | null {
   if (!envNameSchema.safeParse(draft.name).success)
     return "A name starts with a letter or _ and holds only letters, digits and _.";
-  if (rows.some((row) => row.name === draft.name && row !== draft.editing))
+  if (rows.some((row) => row.name === draft.name && row.name !== draft.editing?.name))
     return `${draft.name} is already set.`;
   if (!draft.secret)
     return plainValueSchema.safeParse(draft.value).success
@@ -91,7 +91,7 @@ export function EnvironmentVariables({
   };
   const remove = (row: AgentVariable) =>
     saveRows(
-      rows.filter((each) => each !== row),
+      rows.filter((each) => each.name !== row.name),
       [row.name],
     );
 

@@ -748,11 +748,11 @@ export function editedByCommand(
   );
 }
 
-export function confirmedReplacement(ran: boolean, confirmed: boolean, mode: string | undefined) {
+function confirmedReplacement(ran: boolean, confirmed: boolean, mode: string | undefined) {
   return ran && confirmed && mode === "full-access";
 }
 
-export function grokEdit(
+function grokEdit(
   project: string,
   items: TimelineItem[],
   state: SessionState | undefined,

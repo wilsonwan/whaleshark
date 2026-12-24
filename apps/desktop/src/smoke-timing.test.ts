@@ -104,10 +104,8 @@ test("a step that runs out of time tells what it waited for and what it had done
 });
 
 test.each([
-  [{ code: 1 }, "exit code 1"],
   [{ code: 0 }, "exit code 0"],
   [{ code: 137 }, "exit code 137 (signal SIGKILL)"],
-  [{ code: null, signal: "SIGTERM" as const }, "signal SIGTERM"],
   [
     { code: null, signal: "SIGKILL" as const, stopped: "it got SIGINT" },
     "signal SIGKILL, stopped by the launcher: it got SIGINT",

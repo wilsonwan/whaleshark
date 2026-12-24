@@ -36,10 +36,18 @@ export function shortcuts(value: unknown): Shortcut[] {
   return valid ? items : [];
 }
 
-/** Which key the app keeps for itself: Escape, the place of a binding in the list, or neither. */
+/**
+  Which key the app keeps for itself: Escape, the place of a binding in the list, or neither. Many
+  keyboards give a sign such as the slash only together with Shift, so a sign that has no binding
+  with Shift counts as the sign alone.
+*/
 export function claimed(input: Input, bindings: Shortcut[]) {
   if (input.key === "Escape") return "escape";
-  const index = bindings.findIndex((binding) => matches(input, binding));
+  const pressed = bindings.findIndex((binding) => matches(input, binding));
+  if (pressed !== -1) return pressed;
+  if (!input.shift || !/^[!-/:-@[-`{-~]$/.test(input.key)) return undefined;
+  const signAlone = { ...input, shift: false };
+  const index = bindings.findIndex((binding) => matches(signAlone, binding));
   return index === -1 ? undefined : index;
 }
 

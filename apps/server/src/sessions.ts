@@ -59,12 +59,21 @@ import type {
   AdapterEvent,
   AdapterSession,
   AgentAdapter,
+  BackgroundWork,
   TitleOptions,
   ModelSwitch,
 } from "./adapter.ts";
+import {
+  backgroundLimitMs,
+  endedWithAgentText,
+  limitWords,
+  ownTurnText,
+  SessionBackground,
+} from "./session-background.ts";
 import { takenKinds } from "./adapter.ts";
 import type { AgentChecks } from "./agent-checks.ts";
 import { UntrustedError } from "./untrusted.ts";
+import { failureInWords, noErrorGiven, unexpectedExit } from "./failure-words.ts";
 import { isOurOwn, saysSignedOut, signedOutError } from "./signed-out.ts";
 import { buildHandover, handoverOpening } from "./handover.ts";
 import { isStorageError } from "./database.ts";
@@ -75,7 +84,6 @@ import { SessionCommands } from "./agent-commands.ts";
 import { chooseMode, leastPermissive, type AgentModes } from "./agent-modes.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { scrubbedError, type AgentVariableValues } from "./variables.ts";
-import { describeExit } from "./agent-process.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
 import { goBackNote, Pages, type PageStorage, type GoBack } from "./pages/pages.ts";
@@ -124,6 +132,7 @@ import {
 } from "./timeline.ts";
 import { filesOnly } from "./files-only.ts";
 import { askWords, type RequestContext } from "./request-words.ts";
+import { placedBefore, RemovedEntries } from "./removed-entries.ts";
 import { LineFeed, RestingLines } from "./session-line.ts";
 import {
   holdText,
@@ -149,6 +158,7 @@ import type { PlanLimits } from "./usage/limits.ts";
 import {
   ContinueTimer,
   continueText,
+  continueTime,
   dropReason,
   limitWait,
   planContinue,
@@ -211,6 +221,7 @@ export type TurnOutcome =
       limit?: { resetsAt: number | null };
       signedOut?: { words: string | null };
       untrusted?: true;
+      why?: string;
       /** What failed, for the record. */
       code?: FailureCode;
     }
@@ -232,6 +243,7 @@ export function settlement(outcome: TurnOutcome): { turnEnd?: ItemContent; state
           ...(outcome.limit && { limit: outcome.limit }),
           ...(outcome.signedOut && { signedOut: outcome.signedOut }),
           ...(outcome.untrusted && { untrusted: outcome.untrusted }),
+          ...(outcome.why && { why: outcome.why }),
         },
         state: "error",
       };
@@ -258,20 +270,6 @@ export const conversationGoneText =
 
 /** How many dropped events of a session are logged one by one, in a turn or between two turns. */
 export const loggedDrops = 10;
-
-/** The error of a failed turn whose adapter gave no error text. */
-export const noErrorGiven = "The agent reported that the turn failed, and gave no reason";
-
-/** What a shell that started the agent exits with when the agent gets SIGKILL: 128 and the signal. */
-const sigkillAsExitCode = 137;
-
-/** The text of a failed turn whose agent's process ended during it. */
-export function unexpectedExit(exit: { code: number | null; signal: string | null }): string {
-  const cause = describeExit(exit);
-  return exit.signal === "SIGKILL" || exit.code === sigkillAsExitCode
-    ? `The agent was stopped from outside, most likely because the computer ran out of memory (${cause})`
-    : `The agent stopped unexpectedly with ${cause}`;
-}
 
 /** What a side chat beside a session starts from. */
 export interface SideChatSource {
@@ -301,6 +299,8 @@ export interface SessionsOptions {
   };
   limits?: Pick<PlanLimits, "latest" | "merge">;
   limitSettings?: () => LimitSettings;
+  /** The name of this computer that people see. */
+  computerName?: () => string | undefined;
   titleWriter?: () => TitleWriter | null | undefined;
   writerChecks?: Pick<AgentChecks, "get">;
   titleApi?: TitleService;
@@ -369,7 +369,8 @@ interface ModeChange {
   depth: number;
 }
 
-type TurnInput =
+/** What the server gives an agent as a turn. */
+type GivenInput =
   | {
       kind: "message";
       automatic?: "limit-reset" | "schedule" | "job-ended" | "watch";
@@ -383,6 +384,9 @@ type TurnInput =
       attachments: readonly StoredAttachment[];
     }
   | { kind: "compact" };
+
+/** `own` is a turn that the agent began by itself. */
+type TurnInput = GivenInput | { kind: "own"; after?: BackgroundWork };
 
 type SwitchKind = "mode" | "model";
 
@@ -414,7 +418,9 @@ interface Turn {
   askedAt?: number;
   startedIn?: AdapterSession;
   /** What an agent of an earlier turn was given and has not reacted to yet. */
-  untaken?: TurnInput;
+  untaken?: GivenInput;
+  /** The agent began it by itself. */
+  own: boolean;
   suggestion?: string;
   step: StepText;
   record: TurnRecord;
@@ -440,6 +446,15 @@ function cutByStop(event: AdapterEvent): AdapterEvent {
     status === "failed" || (status === "done" && tool.kind === "command" && tool.exitCode);
   return failed ? { ...event, content: { ...event.content, status: "cancelled" } } : event;
 }
+
+const scopesOf = (live: Live): RequestScope[] =>
+  [live.replacement ?? live.turn, live.beside].filter((scope) => scope !== undefined);
+
+const openRequests = (live: Live): OpenRequest[] =>
+  scopesOf(live).flatMap(({ requests }) => [...requests.values()]);
+
+const worksOrRuns = (live: Live) =>
+  live.turn !== undefined || live.hold !== undefined || live.background.running.length > 0;
 
 function changeInProgress() {
   return new MethodError(errorCode.sessionBusy, "Another change to this session is in progress.");
@@ -501,6 +516,9 @@ interface WrittenRequest {
 
 type RequestScope = Pick<Turn, "requests" | "requestKeys" | "stop"> & { record?: TurnRecord };
 
+/** Requests that need no turn, and the state the session has without them while none runs. */
+type RestingScope = RequestScope & { state: SessionRecord["state"] };
+
 type RecordedUsageTurn = UsageTurn & { record: TurnRecord };
 
 interface Live {
@@ -510,8 +528,17 @@ interface Live {
   adapter?: AdapterSession;
   opening?: Promise<AdapterSession | undefined>;
   generation: number;
+  /** The process of the agent that was opened last. */
+  agentProcess?: number;
   turn?: Turn;
-  replacement?: RequestScope & { state: SessionRecord["state"] };
+  replacement?: RestingScope;
+  /** What asks from the background. */
+  beside?: RestingScope;
+  background: SessionBackground;
+  /** When a turn last ended that the agent did not begin by itself. */
+  restedAt?: number;
+  /** The agent began the turn that ended last by itself. */
+  restsAfterOwnTurn: boolean;
   usageTurn?: RecordedUsageTurn;
   pendingResult?: RecordedUsageTurn;
   drops: number;
@@ -525,8 +552,7 @@ interface Live {
   closeAfterTurn: string | undefined;
   takesOnlyItems: boolean;
   queue: QueuedEntry[];
-  /** The ids of messages that were taken off the queue since the server started. */
-  unqueued: Set<string>;
+  removed: RemovedEntries;
   unwrittenContext?: { figure: SessionContext; timer: unknown };
   hold?: SessionHold & { timer: unknown; adapterGeneration: number };
   secrets: GivenSecrets;
@@ -1134,6 +1160,43 @@ export class Sessions implements ToolSessions {
     }
   }
 
+  /** The commands that a session's agent runs in the background, and the agent's process. */
+  backgroundCommands(session: string) {
+    const live = this.#find(session);
+    if (!live?.adapter || live.agentProcess === undefined) return undefined;
+    const commands = live.background.running.filter(({ kind }) => kind === "command");
+    return { agent: live.agentProcess, commands };
+  }
+
+  async stopBackground({
+    session,
+    id,
+  }: ParsedParams<"sessions.stopBackground">): Promise<Result<"sessions.stopBackground">> {
+    const live = this.#get(session);
+    const key = live.background.runningKey(id);
+    const { adapter } = live;
+    if (key === undefined || !adapter)
+      throw new MethodError(errorCode.invalidParams, "It no longer runs");
+    if (!adapter.stopBackground)
+      throw new MethodError(errorCode.unsupported, "This agent cannot stop it alone");
+    const deadline = this.#deadline();
+    try {
+      const result = await Promise.race([deadline.expired, adapter.stopBackground(key)]);
+      if (result === "timed-out")
+        throw new MethodError(
+          errorCode.timedOut,
+          "The agent did not confirm the stop within 10 seconds",
+        );
+      if (result.outcome === "failed" && live.background.runningKey(id) !== undefined) {
+        const text = live.secrets.scrub(result.text).replace(/\p{Cc}/gu, " ");
+        throw new MethodError(errorCode.agentUnavailable, cutString(text, maxAgentTextLength));
+      }
+      return {};
+    } finally {
+      deadline.cancel();
+    }
+  }
+
   /**
    * Switches a session's mode to one its agent offers. With an adapter session open, the adapter
    * switches its agent first. The 10-second deadline includes opening the adapter session.
@@ -1591,7 +1654,7 @@ export class Sessions implements ToolSessions {
   #hasMessage(live: Live, key: string): boolean {
     return (
       live.queue.some(({ id }) => id === key) ||
-      live.unqueued.has(key) ||
+      live.removed.has(key) ||
       this.#store.itemKind(live.record.id, key) !== undefined
     );
   }
@@ -1623,12 +1686,18 @@ export class Sessions implements ToolSessions {
     if (source && entry.origin?.session !== source.session)
       throw new ActionError(errorCode.notAllowed, "You may remove only messages you queued");
     this.#refuseHanded(entry, "removed from the queue");
+    const now = this.#clock.now();
+    const removed = {
+      entry: { ...entry, text: this.#text(live, entry) },
+      attachments: ids(this.#entryAttachments(live, entry)),
+      after: live.queue.slice(live.queue.indexOf(entry) + 1).map(({ id }) => id),
+    };
     inTransaction(this.#options.db, () => {
       this.#store.removeEntry(live.record.id, entry.id);
       if (entry.watch) this.#releaseWatch(live, entry.id);
-      this.#options.attachments.returnEntry(live.record.id, entry.id, this.#clock.now());
+      this.#options.attachments.returnEntry(live.record.id, entry.id, now);
     });
-    live.unqueued.add(entry.id);
+    live.removed.add(removed, now);
     this.#changeQueue(live);
     this.#put(live);
     this.#options.log(`Removed the queued message ${entry.id} from session ${live.record.id}`);
@@ -1655,6 +1724,106 @@ export class Sessions implements ToolSessions {
     this.#put(live);
     this.#options.log(`Changed the queued message ${entry.id} in session ${live.record.id}`);
     return {};
+  }
+
+  moveQueued(params: ParsedParams<"sessions.moveQueued">): Result<"sessions.moveQueued"> {
+    const live = this.#get(params.session);
+    const entry = this.#queued(live, params.entry);
+    this.#refuseHanded(entry, "moved");
+    if (params.before === entry.id) return {};
+    const after = params.before === null ? [] : [this.#queued(live, params.before).id];
+    const order = live.queue.map(({ id }) => id);
+    this.#store.orderEntries(live.record.id, placedBefore(order, entry.id, after));
+    this.#changeQueue(live);
+    this.#put(live);
+    this.#options.log(`Moved the queued message ${entry.id} in session ${live.record.id}`);
+    return {};
+  }
+
+  /** Puts back an entry that `unqueue` removed, with all that belongs to it. */
+  restoreQueued(params: ParsedParams<"sessions.restoreQueued">): Result<"sessions.restoreQueued"> {
+    const live = this.#get(params.session);
+    if (live.queue.some(({ id }) => id === params.entry)) return {};
+    const now = this.#clock.now();
+    const removed = live.removed.get(params.entry, now);
+    if (!removed)
+      throw new MethodError(errorCode.notFound, "The removed message can no longer be put back");
+    this.#refuseArchivedQueue(live);
+    this.#checkRoom(live);
+    const { entry } = removed;
+    const adapter = this.adapter(live.record.agent);
+    const { attachments } = this.#options;
+    inTransaction(this.#options.db, () => {
+      const kept = attachments.check(removed.attachments, adapter.id, takenKinds(adapter));
+      const order = live.queue.map(({ id }) => id);
+      this.#store.restoreEntry(live.record.id, entry, placedBefore(order, entry.id, removed.after));
+      attachments.queue(ids(kept), live.record.id, entry.id, now);
+    });
+    live.removed.delete(entry.id);
+    this.#changeQueue(live);
+    this.#put(live);
+    this.#options.log(`Put the queued message ${entry.id} back in session ${live.record.id}`);
+    if (live.turn === undefined && live.record.state === "done") this.#drain(live);
+    return {};
+  }
+
+  /** The person's own order to send an entry now makes it the person's message. */
+  sendQueued(params: ParsedParams<"sessions.sendQueued">): TurnStart {
+    this.#refuseClaim(params.session);
+    const live = this.#get(params.session);
+    this.#refuseSource(live);
+    const entry = this.#queued(live, params.entry);
+    this.#refuseHanded(entry, "sent again");
+    this.#refuseArchivedQueue(live);
+    const { turn } = live;
+    if (!turn && this.#stopping.has(params.session))
+      throw new MethodError(errorCode.sessionBusy, "The session is being stopped");
+    if (!turn && live.record.parent) {
+      const pending = this.#prepareChild(live, () => this.sendQueued(params));
+      if (pending) return { pending };
+    }
+    this.#refuseWorktree(live);
+    const adapter = this.adapter(live.record.agent);
+    const text = this.#text(live, entry);
+    const attachments = this.#entryAttachments(live, entry);
+    const written = {
+      lastActivity: this.#clock.now(),
+      continueAt: null,
+      continueCount: 0,
+      unread: null,
+      snoozedUntil: null,
+    };
+    if (!turn) {
+      this.#startTurn(
+        live,
+        adapter,
+        { kind: "message", text, attachments, ...automaticInput(entry) },
+        written,
+        entry.id,
+      );
+      this.#options.log(`Sent the queued message ${entry.id} of session ${live.record.id} at once`);
+      return {};
+    }
+    if (!adapter.capabilities.steer)
+      throw new MethodError(
+        errorCode.unsupported,
+        `The agent ${quote(live.record.agent, 64)} cannot take a message during a turn`,
+      );
+    const cancelled = live.record.continueAt !== null;
+    inTransaction(this.#options.db, () => {
+      this.#store.steerEntry(live.record.id, entry.id);
+      this.#store.updateSession({ ...live.record, ...written });
+    });
+    this.#changeQueue(live, written);
+    if (cancelled) this.#continues.schedule();
+    this.#put(live);
+    this.#handSteer(live, turn, entry.id, text, attachments);
+    return {};
+  }
+
+  #refuseArchivedQueue(live: Live): void {
+    if (live.record.archivedAt !== null)
+      throw new MethodError(errorCode.sessionArchived, "The session is archived");
   }
 
   #queued(live: Live, id: string): QueuedEntry {
@@ -1708,6 +1877,30 @@ export class Sessions implements ToolSessions {
     if (live.record.snoozedUntil !== until) {
       this.#change(live, snooze);
       this.#scheduleWake();
+    }
+    return {};
+  }
+
+  /** Continues a session by itself a minute after its usage limit resets, or takes that back. */
+  goOn(params: ParsedParams<"sessions.goOn">): Result<"sessions.goOn"> {
+    const live = this.#get(params.session);
+    const { record } = live;
+    const resetsAt = record.limit?.resetsAt ?? null;
+    const continueAt = params.on && resetsAt !== null ? continueTime(resetsAt) : null;
+    if (params.on) {
+      const reason =
+        resetsAt === null
+          ? "nothing says when its usage limit resets"
+          : dropReason({ ...record, continueAt }, this.#clock.now());
+      if (reason)
+        throw new MethodError(
+          errorCode.conflict,
+          `This session cannot go on by itself, because ${reason}`,
+        );
+    }
+    if (record.continueAt !== continueAt) {
+      this.#change(live, { continueAt });
+      this.#continues.schedule();
     }
     return {};
   }
@@ -1900,8 +2093,8 @@ export class Sessions implements ToolSessions {
   /**
    * Stops a session's running turn: its open requests are cancelled at once, the adapter is asked
    * to interrupt the turn, and when it has not ended within 5 seconds its agent is closed. Either
-   * way the turn is settled as stopped before the reply. A session with no running turn is left as
-   * it is.
+   * way the turn is settled as stopped before the reply. What the agent runs in the background ends
+   * too, also when no turn runs. A session with neither is left as it is.
    */
   async stop(params: ParsedParams<"sessions.stop">): Promise<Result<"sessions.stop">> {
     const root = this.#get(params.session);
@@ -1939,11 +2132,11 @@ export class Sessions implements ToolSessions {
     try {
       const running = tree.flatMap((id) => {
         const live = this.#find(id);
-        return live && (live.turn || live.hold) ? [{ id, depth: this.#depth(live.record) }] : [];
+        return live && worksOrRuns(live) ? [{ id, depth: this.#depth(live.record) }] : [];
       });
       for (const { id } of running.sort((a, b) => b.depth - a.depth)) {
         const live = this.#find(id);
-        if (!live || (!live.turn && !live.hold)) continue;
+        if (!live || !worksOrRuns(live)) continue;
         activeSender(params);
         if (source) this.#ceiling(source.session, this.#mode(live));
         await this.#stopOne(live);
@@ -1971,11 +2164,16 @@ export class Sessions implements ToolSessions {
       this.#stopHeld(live);
       return {};
     }
-    if (turn === undefined) return {};
-    this.#endHold(live);
-    if (turn.requests.size > 0) {
-      this.#closeRequests(live, turn, [...turn.requests.values()], { outcome: "cancelled" });
+    if (turn === undefined) {
+      live.background.clear();
+      await this.#closeAgent(live, "the user stopped what it ran in the background");
+      this.#put(live);
+      return {};
     }
+    this.#endHold(live);
+    for (const scope of scopesOf(live))
+      if (scope.requests.size > 0)
+        this.#closeRequests(live, scope, [...scope.requests.values()], { outcome: "cancelled" });
     if (turn.stop === undefined) {
       let resolve = () => {};
       const done = new Promise<void>((settled) => (resolve = settled));
@@ -2023,7 +2221,7 @@ export class Sessions implements ToolSessions {
         if (!live) return [];
         live.stopVersion++;
         live.turn?.browserActions?.abort();
-        return live.turn || live.hold ? [{ live, depth: this.#depth(live.record) }] : [];
+        return worksOrRuns(live) ? [{ live, depth: this.#depth(live.record) }] : [];
       });
       for (const { live } of running.sort((a, b) => b.depth - a.depth)) await this.#stopOne(live);
       for (const id of ids) {
@@ -2075,7 +2273,7 @@ export class Sessions implements ToolSessions {
   /** The adapter gets the answer after the reply, once the answer is committed. */
   answer(params: ParsedParams<"sessions.answer">): Result<"sessions.answer"> {
     const live = this.#get(params.session);
-    const turn = live.replacement?.requests.has(params.request) ? live.replacement : live.turn;
+    const turn = scopesOf(live).find(({ requests }) => requests.has(params.request));
     const source = activeSender(params);
     const request = turn?.requests.get(params.request);
     if (turn === undefined || request === undefined) {
@@ -2346,6 +2544,8 @@ export class Sessions implements ToolSessions {
       feed,
       line: new LineFeed(this.#clock, () => this.#guard(() => this.#showLine(live))),
       generation: 0,
+      background: new SessionBackground(),
+      restsAfterOwnTurn: false,
       drops: 0,
       referenceReported: false,
       hops: 0,
@@ -2355,7 +2555,7 @@ export class Sessions implements ToolSessions {
       closeAfterTurn: undefined,
       takesOnlyItems: false,
       queue: [],
-      unqueued: new Set(),
+      removed: new RemovedEntries(),
       secrets,
       pageCalls: new Map(),
     };
@@ -3066,7 +3266,7 @@ export class Sessions implements ToolSessions {
       }
       change.store();
     } finally {
-      if (change.kind === "mode") this.#endReplacement(live);
+      if (change.kind === "mode") this.#endScope(live, "replacement");
       deadline.cancel();
     }
   }
@@ -3168,7 +3368,7 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  async #begin(live: Live, turn: Turn, adapter: AgentAdapter, input: TurnInput): Promise<void> {
+  async #begin(live: Live, turn: Turn, adapter: AgentAdapter, input: GivenInput): Promise<void> {
     if (live.opening) {
       const { opening } = live;
       await turn.record.step("earlier_agent", () => opening);
@@ -3271,7 +3471,13 @@ export class Sessions implements ToolSessions {
               },
               env,
               clean: new TextCleaner(live.secrets),
-              processes: this.#options.processes,
+              processes: {
+                add: (pid, mark) => {
+                  this.#options.processes.add(pid, mark);
+                  if (generation === live.generation) live.agentProcess = pid;
+                },
+                remove: (pid) => this.#options.processes.remove(pid),
+              },
             }),
           )
           .then(
@@ -3352,7 +3558,7 @@ export class Sessions implements ToolSessions {
     this.#guard(() => this.#settle(live, settled));
   }
 
-  #restart(live: Live, turn: Turn, input: TurnInput): void {
+  #restart(live: Live, turn: Turn, input: GivenInput): void {
     this.#options.log(
       `The agent of session ${live.record.id} ended before it took its turn, so a new agent gets it`,
     );
@@ -3376,6 +3582,7 @@ export class Sessions implements ToolSessions {
     switch (event.type) {
       case "exited": {
         if (event.notice) this.#notice(live, live.secrets.scrub(event.notice));
+        this.#noteEnded(live, "The agent ended, and with it what ran in the background");
         this.#cancelIdle(live);
         this.#forgetAdapter(live);
         if (turn && untaken && !turn.stop) return this.#restart(live, turn, untaken);
@@ -3389,8 +3596,13 @@ export class Sessions implements ToolSessions {
         }
         return;
       }
+      case "turn-started":
+        return this.#startOwnTurn(live, event.after);
+      case "background":
+        return this.#reportBackground(live, event.works);
       case "turn-ended": {
         if (!turn) return this.#drop(live, "a turn end while no turn runs");
+        if (event.own && !turn.own) return;
         if (event.untaken && untaken && !turn.stop) {
           turn.untaken = untaken;
           return;
@@ -3556,6 +3768,7 @@ export class Sessions implements ToolSessions {
       key,
       details: reported,
       personOnly,
+      background,
       folder,
       more,
     }: Extract<AdapterEvent, { type: "request" }>,
@@ -3566,7 +3779,7 @@ export class Sessions implements ToolSessions {
         requestKeys: new Set(),
         state: live.record.state,
       };
-    const turn = live.replacement ?? live.turn;
+    const turn = background ? this.#besideScope(live) : (live.replacement ?? live.turn);
     if (turn === undefined) return this.#drop(live, "a request while no turn runs");
     if (turn.stop) return this.#drop(live, "a request while the turn stops");
     const parsed = requestDetailsSchema.safeParse(reported);
@@ -3599,7 +3812,8 @@ export class Sessions implements ToolSessions {
       return this.#failTurn(live, turn, unshownRequestText);
     }
     const { next, ...base } = written;
-    if (details.kind === "approval") live.timeline.hold(base.id, details.subject, base.at);
+    if (details.kind === "approval" && !background)
+      live.timeline.hold(base.id, details.subject, base.at);
     this.#registerRequest(
       live,
       turn,
@@ -3612,6 +3826,13 @@ export class Sessions implements ToolSessions {
       },
       next,
     );
+  }
+
+  #besideScope(live: Live): RestingScope {
+    const { state } = live.record;
+    live.beside ??= { requests: new Map(), requestKeys: new Set(), state };
+    if (!openRequests(live).length) live.beside.state = state;
+    return live.beside;
   }
 
   async #decided(live: Live, turn: Turn): Promise<boolean> {
@@ -3706,13 +3927,15 @@ export class Sessions implements ToolSessions {
   }
 
   #withdraw(live: Live, key: unknown): void {
-    const turn = live.replacement ?? live.turn;
-    if (turn === undefined) return this.#drop(live, "a withdrawal while no turn runs");
-    const request = [...turn.requests.values()].find((open) => "key" in open && open.key === key);
-    if (request === undefined) {
+    const scopes = scopesOf(live);
+    if (!scopes.length) return this.#drop(live, "a withdrawal while no turn runs");
+    const asks = (open: OpenRequest) => "key" in open && open.key === key;
+    const turn = scopes.find(({ requests }) => [...requests.values()].some(asks));
+    const request = turn && [...turn.requests.values()].find(asks);
+    if (turn === undefined || request === undefined) {
       return this.#drop(
         live,
-        typeof key === "string" && turn.requestKeys.has(key)
+        typeof key === "string" && scopes.some(({ requestKeys }) => requestKeys.has(key))
           ? "a withdrawal of a request no longer open"
           : "a withdrawal of a key it does not know",
       );
@@ -3728,8 +3951,9 @@ export class Sessions implements ToolSessions {
     settings?: { write: () => void; notices: string[] },
   ): void {
     const now = this.#clock.now();
-    const open = turn.requests.size - requests.length;
-    const state = live.turn ? "working" : (live.replacement?.state ?? "working");
+    const open = openRequests(live).length - requests.length;
+    const resting = live.replacement ?? live.beside;
+    const state = live.turn ? "working" : (resting?.state ?? "working");
     const next: SessionRecord = { ...live.record, state: open > 0 ? "needs-you" : state };
     live.timeline.commit(() => {
       settings?.write();
@@ -3896,10 +4120,40 @@ export class Sessions implements ToolSessions {
 
   #startIdle(live: Live): void {
     this.#cancelIdle(live);
+    const now = this.#clock.now();
     live.idleTimer = this.#clock.setTimeout(
-      () => this.#guard(() => void this.#closeAgent(live, "it was idle after its turn ended")),
-      this.#options.idleCloseMs,
+      () => this.#guard(() => this.#closeIdle(live)),
+      live.background.running.length
+        ? Math.max(0, (live.restedAt ?? now) + backgroundLimitMs - now)
+        : this.#options.idleCloseMs,
     );
+  }
+
+  #closeIdle(live: Live): void {
+    this.#noteEnded(live, limitWords);
+    void this.#closeAgent(live, "it was idle after its turn ended");
+  }
+
+  /** Says in the conversation what still runs in the background and ends now, if anything does. */
+  #noteEnded(live: Live, why: string): void {
+    const { running } = live.background;
+    if (this.#closed || !running.length) return;
+    live.background.clear();
+    this.#notice(live, endedWithAgentText(why, running));
+    this.#put(live);
+  }
+
+  #reportBackground(live: Live, works: readonly BackgroundWork[]): void {
+    const ran = live.background.running.length > 0;
+    live.background.set(
+      works,
+      live.adapter?.stopBackground !== undefined,
+      (text) => live.secrets.scrub(text),
+      (key) => live.timeline.subagentItem(key),
+    );
+    const runs = live.background.running.length > 0;
+    if (ran !== runs && live.idleTimer !== undefined) this.#startIdle(live);
+    this.#put(live);
   }
 
   #cancelIdle(live: Live): void {
@@ -3913,6 +4167,8 @@ export class Sessions implements ToolSessions {
     const adapter = live.adapter;
     if (this.#closed || adapter === undefined) return;
     this.#options.log(`Closed the agent of session ${live.record.id}: ${reason}`);
+    if (live.record.archivedAt === null)
+      this.#noteEnded(live, `Ended what ran in the background, because ${reason}`);
     await this.#closeWithLastItems(live);
   }
 
@@ -3954,16 +4210,18 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  #endReplacement(live: Live) {
-    const scope = live.replacement;
+  #endScope(live: Live, name: "replacement" | "beside") {
+    const scope = live[name];
     if (!scope) return;
     if (scope.requests.size)
       this.#closeRequests(live, scope, [...scope.requests.values()], { outcome: "cancelled" });
-    live.replacement = undefined;
+    live[name] = undefined;
   }
 
   #forgetAdapter(live: Live): void {
-    this.#endReplacement(live);
+    this.#endScope(live, "replacement");
+    this.#endScope(live, "beside");
+    live.background.clear();
     live.adapter = undefined;
     live.generation++;
     for (const cancel of live.stoppingSubagents.values()) cancel();
@@ -3972,10 +4230,14 @@ export class Sessions implements ToolSessions {
   }
 
   #recognised(live: Live, outcome: Extract<TurnOutcome, { kind: "failed" }>): TurnOutcome {
-    if (outcome.limit || !saysSignedOut(outcome.error)) return outcome;
+    if (outcome.limit || outcome.untrusted) return outcome;
     const { agent } = live.record;
-    this.#options.signInSeen?.(agent, "signed-out");
     const { name } = this.adapter(agent);
+    if (!saysSignedOut(outcome.error)) {
+      const computer = this.#options.computerName?.() || "its computer";
+      return { ...outcome, why: failureInWords(outcome.error, { name, computer }) };
+    }
+    this.#options.signInSeen?.(agent, "signed-out");
     const error = signedOutError(name);
     return {
       ...outcome,
@@ -4005,7 +4267,13 @@ export class Sessions implements ToolSessions {
     const { turnEnd, state } = settlement(
       outcome.kind === "failed" ? { ...outcome, limit } : outcome,
     );
-    const next: SessionRecord = { ...live.record, state, limit, lastActivity: now };
+    const next: SessionRecord = {
+      ...live.record,
+      state: live.beside?.requests.size ? "needs-you" : state,
+      limit,
+      lastActivity: now,
+    };
+    if (live.beside) live.beside.state = state;
     const parent = next.parent ? this.#get(next.parent) : undefined;
     let delivery: { id: string; text: string; notice: string } | undefined;
     const requests = [...turn.requests.values()];
@@ -4090,6 +4358,8 @@ export class Sessions implements ToolSessions {
     }
     if (live.usageTurn) live.usageTurn.at = now;
     live.turn = undefined;
+    live.restsAfterOwnTurn = turn.own;
+    if (!turn.own) live.restedAt = now;
     turn.record.end(outcome.kind, outcome.kind === "failed" ? failureCode(outcome) : undefined);
     live.suggestion = this.#suggests() ? turn.suggestion : undefined;
     turn.browserActions?.abort();
@@ -4252,12 +4522,13 @@ export class Sessions implements ToolSessions {
     let firstSeq = live.timeline.seq + 1;
     if (this.#stopping.has(live.record.id))
       throw new MethodError(errorCode.sessionBusy, "The session is being stopped");
-    if (live.record.parent && !live.hold) this.#place(live.record.parent, live.record.id);
+    if (live.record.parent && !live.hold && input.kind !== "own")
+      this.#place(live.record.parent, live.record.id);
     const cancelled = live.record.continueAt !== null;
     const next: SessionRecord = {
       ...live.record,
       ...from,
-      state: live.replacement?.requests.size ? "needs-you" : "working",
+      state: openRequests(live).length ? "needs-you" : "working",
       limit: undefined,
     };
     this.#cancelIdle(live);
@@ -4268,6 +4539,11 @@ export class Sessions implements ToolSessions {
       if (parent)
         run = parent.timeline.startChild(next.id, this.#childItem(live, parent, next.title), now);
       if (entry !== undefined) this.#store.removeEntry(live.record.id, entry);
+      if (input.kind === "own") {
+        const text = live.secrets.scrub(ownTurnText(input.after));
+        const notice = { kind: "notice", text, startsTurn: true } as const;
+        firstSeq = live.timeline.addNow(randomUUID(), notice, now).seq;
+      }
       if (input.kind === "message") {
         const turn = { model: next.model, effort: next.thinkingLevel };
         this.#store.finishReport(input.report);
@@ -4337,6 +4613,7 @@ export class Sessions implements ToolSessions {
       run,
       firstSeq,
       compact: input.kind === "compact",
+      own: input.kind === "own",
       firstChildTurn: !!starting,
       requests: new Map(),
       requestKeys: new Set(),
@@ -4374,9 +4651,36 @@ export class Sessions implements ToolSessions {
     if (cancelled && input.kind === "message" && input.automatic !== "limit-reset")
       this.#continues.schedule();
     this.#put(live);
+    if (input.kind === "own") {
+      turn.startedIn = live.adapter;
+      return;
+    }
     queueMicrotask(() => {
       this.#begin(live, turn, adapter, input).catch(this.#escalate);
     });
+  }
+
+  #startOwnTurn(live: Live, after: BackgroundWork | undefined): void {
+    if (live.turn) return;
+    try {
+      this.#startTurn(
+        live,
+        this.adapter(live.record.agent),
+        { kind: "own", after },
+        { lastActivity: live.record.lastActivity },
+      );
+    } catch (error) {
+      if (!(error instanceof MethodError)) throw error;
+      this.#options.log(
+        `Refused a turn that the agent of session ${live.record.id} began by itself: ${error.code}`,
+      );
+      live.adapter?.interrupt();
+    }
+  }
+
+  /** Whether the agent began the session's last turn by itself. */
+  restsAfterOwnTurn(id: string): boolean {
+    return this.#find(id)?.restsAfterOwnTurn ?? false;
   }
 
   #drain(live: Live): void {
@@ -4447,9 +4751,7 @@ export class Sessions implements ToolSessions {
         text,
         attachments: this.#entryAttachments(live, entry),
         origin: entry.origin,
-        ...(entry.watch && { automatic: "watch", automaticId: entry.watch }),
-        ...(entry.job && { automatic: "job-ended", automaticId: entry.job }),
-        ...(entry.schedule && { automatic: "schedule", automaticId: entry.schedule }),
+        ...automaticInput(entry),
       },
       { lastActivity: live.record.lastActivity },
       entry.id,
@@ -4978,7 +5280,7 @@ export class Sessions implements ToolSessions {
   }
 
   #data(live: Live): Session["data"] {
-    const oldest = (live.replacement ?? live.turn)?.requests.values().next().value;
+    const [oldest] = openRequests(live);
     if (live.line.shown === undefined) live.line.offer(this.#latestLine(live));
     const line = live.line.shown ?? null;
     const { data } = session(
@@ -4992,6 +5294,8 @@ export class Sessions implements ToolSessions {
     if (live.turn && live.turn.askedAt === undefined) data.workingSince = live.turn.workingSince;
     const shared = this.#options.shared?.(live.record.id);
     if (shared) data.shared = shared;
+    const { entries } = live.background;
+    if (entries.length && live.record.archivedAt === null) data.background = entries;
     return data;
   }
 
@@ -5010,7 +5314,7 @@ export class Sessions implements ToolSessions {
 
   #latestLine(live: Live): SessionLine | null {
     const { record, turn, hold } = live;
-    const oldest = (live.replacement ?? turn)?.requests.values().next().value;
+    const [oldest] = openRequests(live);
     if (oldest === undefined && !turn && !hold) {
       if (live.restingLine?.state !== record.state) {
         const line = this.#restingLines.read(record, (text, options) =>
@@ -5535,6 +5839,7 @@ const automaticCauses = {
 
 function causeOf(input: TurnInput) {
   if (input.kind === "compact") return "compact";
+  if (input.kind === "own") return "background";
   if (input.automatic) return automaticCauses[input.automatic];
   return input.origin || input.report !== undefined ? "session" : "message";
 }
@@ -5581,6 +5886,14 @@ export function activeSender(params: object) {
   if (source?.signal.aborted) throw new MethodError("cancelled", cancelledText);
   source?.check?.();
   return source;
+}
+
+function automaticInput({ watch, job, schedule }: QueuedEntry) {
+  return {
+    ...(watch && ({ automatic: "watch", automaticId: watch } as const)),
+    ...(job && ({ automatic: "job-ended", automaticId: job } as const)),
+    ...(schedule && ({ automatic: "schedule", automaticId: schedule } as const)),
+  };
 }
 
 function ids(attachments: readonly StoredAttachment[]): string[] {

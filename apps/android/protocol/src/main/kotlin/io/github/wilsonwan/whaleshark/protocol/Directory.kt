@@ -41,13 +41,19 @@ sealed interface EntityData {
 
     /**
      * [trust] is null when an older server sends none. [variables] are the names of the project's
-     * environment variables, plain and secret, in the server's order.
+     * environment variables, plain and secret, in the server's order. [sharedKey] is the same for
+     * one project on every computer. It is null for a project that stays alone, and when an older
+     * server sends none. [address] is where its repository is, without a secret. [apart] tells that
+     * the person keeps it apart from others with the same key.
      */
     data class Project(
         val name: String,
         val path: String,
         val trust: ProjectTrust?,
         val variables: List<String> = emptyList(),
+        val sharedKey: String? = null,
+        val address: String? = null,
+        val apart: Boolean = false,
     ) : EntityData {
         override val kind: String
             get() = "project"
@@ -100,6 +106,8 @@ sealed interface EntityData {
         val workingSince: Long? = null,
         val startedBy: String? = null,
         val schedule: String? = null,
+        /** Null unless a usage limit stopped the session's last turn. */
+        val limitAction: LimitAction? = null,
     ) : EntityData {
         override val kind: String
             get() = "session"
@@ -207,6 +215,13 @@ enum class SessionLineKind(val wire: String) {
 
 /** One sentence about what goes on in a session. */
 data class SessionLine(val kind: SessionLineKind, val text: String)
+
+/** What the server does with a session when its usage limit ends. */
+enum class LimitAction {
+    CONTINUE,
+    SNOOZE,
+    NONE,
+}
 
 data class SessionContext(val used: Long, val limit: Long)
 
@@ -340,6 +355,9 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
         "mcp" to ::readMcp,
     )
 
+/** The most characters of a `sharedKey`, which are more than an address has. */
+private const val MAX_ADDRESS = 2100
+
 internal fun readProject(data: Fields) =
     EntityData.Project(
         name = data.text("name", ProtocolLimits.MAX_PROJECT_NAME_LENGTH),
@@ -354,6 +372,10 @@ internal fun readProject(data: Fields) =
                     }
                 }
             } ?: emptyList(),
+        sharedKey =
+            data.optional("sharedKey") { value, path -> readText(value, path, MAX_ADDRESS) },
+        address = data.optional("address") { value, path -> readText(value, path, MAX_ADDRESS) },
+        apart = data.optional("apart", ::readBoolean) == true,
     )
 
 internal fun readSession(data: Fields): EntityData.Session {
@@ -431,6 +453,11 @@ internal fun readSession(data: Fields): EntityData.Session {
         schedule =
             data.nullable("schedule") { value, path ->
                 readText(value, path, ProtocolLimits.MAX_ENTITY_ID_LENGTH)
+            },
+        limitAction =
+            data.nullable("limitWait") { value, path ->
+                val action = Fields(readObject(value, path), path).string("action")
+                LimitAction.entries.find { it.name.lowercase() == action } ?: LimitAction.NONE
             },
     )
 }

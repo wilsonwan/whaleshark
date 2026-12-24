@@ -1,5 +1,5 @@
 import type { FileChange } from "../diff";
-import type { TimelineItem } from "../timeline/model";
+import { startsTurn, type TimelineItem } from "../timeline/model";
 
 export const changeRanges = ["session", "turn", "uncommitted", "base"] as const;
 export type ChangeRange = (typeof changeRanges)[number];
@@ -27,7 +27,7 @@ export interface RecordedChanges {
 
 function lastTurnStart(items: readonly TimelineItem[]) {
   for (let index = items.length - 1; index >= 0; index--) {
-    if (items[index]!.kind === "user") return index;
+    if (startsTurn(items[index]!)) return index;
   }
   return 0;
 }

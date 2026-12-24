@@ -7,6 +7,7 @@ import type {
   StandInPrompt,
   StandInResponse,
   StandInStart,
+  StandInTask,
 } from "./claude-code-stand-in-scripts.ts";
 import { titleAnswers } from "./title-answers.ts";
 
@@ -362,6 +363,50 @@ function applyModeUpdates(response: StandInResponse): void {
 
 let stoppedTask: (() => void) | undefined;
 
+const background = new Map<string, StandInTask & { started: number; timer: NodeJS.Timeout }>();
+
+const writeTask = (subtype: string, fields: Record<string, unknown>) =>
+  write({ type: "system", subtype, session_id: conversation, ...fields });
+
+const listBackground = () =>
+  writeTask("background_tasks_changed", {
+    tasks: [...background].map(([task_id, task]) => ({
+      task_id,
+      task_type: task.type,
+      description: task.description,
+      start_time: task.started,
+    })),
+  });
+
+async function runInBackground(id: string, task: StandInTask): Promise<void> {
+  const timer = setTimeout(() => void endBackground(id, "completed"), task.ms);
+  background.set(id, { ...task, started: Date.now(), timer });
+  await listBackground();
+  await writeTask("task_started", {
+    task_id: id,
+    task_type: task.type,
+    tool_use_id: task.tool,
+    description: task.description,
+    is_backgrounded: true,
+  });
+}
+
+/** Claude Code begins a turn by itself for what ended, unless the host stopped it. */
+async function endBackground(id: string, status: "completed" | "stopped"): Promise<void> {
+  const task = background.get(id);
+  if (!task) return;
+  clearTimeout(task.timer);
+  background.delete(id);
+  const patch = { status: status === "stopped" ? "killed" : status };
+  await writeTask("task_updated", { task_id: id, patch });
+  const fields = { task_id: id, tool_use_id: task.tool, status, summary: task.description };
+  await writeTask("task_notification", fields);
+  await listBackground();
+  if (status === "stopped" || running !== undefined) return;
+  await play({ text: "background-ended", content: "", uuid: undefined, priority: undefined });
+  await playWaiting();
+}
+
 async function play(message: Incoming): Promise<void> {
   const name = standInScriptName(message.text);
   const controller = new AbortController();
@@ -438,6 +483,8 @@ async function play(message: Incoming): Promise<void> {
     signal: controller.signal,
     mode: () => currentMode,
     ask: (prompt) => ask(prompt, signal),
+    askLater: (prompt) => ask(prompt, undefined),
+    runInBackground,
     cancel,
     prompts: () => [...prompts.values()].map(({ tool, state }) => ({ tool, state })),
     consumed: () => turn.consumed,
@@ -691,6 +738,9 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
       removed: [],
       errors: { refused: "private-refusal-" + process.pid },
     });
+  } else if (request.subtype === "stop_task" && background.has(String(request.task_id))) {
+    if (background.get(String(request.task_id))?.keeps) return answer(requestId, {});
+    void endBackground(String(request.task_id), "stopped").then(() => answer(requestId, {}));
   } else if (request.subtype === "stop_task") {
     if (request.task_id === "refuse-task")
       return fail(requestId, "refuse-task private-output " + server?.token);

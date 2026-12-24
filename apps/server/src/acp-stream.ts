@@ -27,7 +27,7 @@ export function promptBytes(id: number, params: unknown) {
   return Buffer.byteLength(requestLine(id, "session/prompt", params));
 }
 
-export const maxOwnRequests = 16;
+const maxOwnRequests = 16;
 
 const updateMethod = "session/update";
 

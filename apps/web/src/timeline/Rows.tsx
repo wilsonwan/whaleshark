@@ -50,7 +50,7 @@ export const StepView = memo(function StepView({
       </div>
     );
   }
-  const { item, divider } = row;
+  const { item, divider, closing } = row;
   return (
     <>
       {divider && (
@@ -68,6 +68,7 @@ export const StepView = memo(function StepView({
         quiet={quiet}
         reasoning={reasoning}
         target={target}
+        closing={closing}
       />
     </>
   );

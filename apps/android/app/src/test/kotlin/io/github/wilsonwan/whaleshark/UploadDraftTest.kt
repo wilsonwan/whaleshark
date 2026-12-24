@@ -125,8 +125,7 @@ class UploadDraftTest {
         val send = fake.hold("sessions.send")
         repeat(2) { composer.send(connection, submitted, "fake", SendAction.SEND) }
         testScheduler.runCurrent()
-        input.remove(submitted, submitted.chips.first())
-        assertSame(submitted, input.draft)
+        assertTrue(input.draft.empty)
         input.edit("newer")
         send.complete(Unit)
         testScheduler.runCurrent()

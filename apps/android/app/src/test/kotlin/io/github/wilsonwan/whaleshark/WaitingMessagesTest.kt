@@ -1,0 +1,185 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.*
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+class WaitingMessagesTest : ConversationFixture() {
+    private fun tag(id: String) = compose.onNodeWithTag(id)
+
+    private fun FakeMachine.order() = waiting("s").map { it.getValue("id").jsonPrimitive.content }
+
+    private suspend fun TestScope.openRunning(
+        vararg entries: JsonObject,
+        steer: Boolean = true,
+    ): FakeMachine {
+        val fake =
+            open(0) {
+                drop()
+                features = listOf(QUEUE_EDITS, QUEUE_ACTIONS)
+                connect()
+                if (steer) capabilities("steer") else capabilities()
+                setQueue("s", entries.toList())
+                play("s", Turn.QUESTION)
+            }
+        compose.collapseRequest()
+        await(hasTestTag("waiting"))
+        return fake
+    }
+
+    private val three = arrayOf(queued("a", "first"), queued("b", "second"), queued("c", "third"))
+
+    private fun top(id: String) = tag(id).getUnclippedBoundsInRoot().top
+
+    @Test
+    fun aRemovedMessageBecomesUndoInItsOwnPlaceAndReturnsThere() = runTest {
+        val fake = openRunning(*three)
+        val place = top("remove-b")
+        tag("remove-b").performClick()
+        settle()
+        assertEquals(listOf("a", "c"), fake.order())
+        assertEquals(place, top("undo-b"))
+        text("Removed").assertExists()
+        assertTrue(top("undo-b") > top("edit-a") && top("undo-b") < top("edit-c"))
+        tag("undo-b").performClick()
+        settle()
+        assertEquals(listOf("a", "b", "c"), fake.order())
+        assertEquals(
+            listOf(restoreQueuedMessage("s", "b").params),
+            fake.params("sessions.restoreQueued"),
+        )
+        tag("edit-b").assertExists()
+    }
+
+    @Test
+    fun undoEndsByItselfAfterAFewSeconds() = runTest {
+        openRunning(*three)
+        tag("remove-c").performClick()
+        settle()
+        testScheduler.advanceTimeBy(5000)
+        settle()
+        tag("undo-c").assertExists()
+        testScheduler.advanceTimeBy(2000)
+        settle()
+        tag("undo-c").assertDoesNotExist()
+        tag("remove-c").assertDoesNotExist()
+        tag("edit-b").assertExists()
+    }
+
+    @Test
+    fun aMessageThatCannotReturnGoesToTheBoxAfterWhatIsThere() = runTest {
+        val fake = openRunning(*three)
+        tag("message").performTextReplacement("mine")
+        tag("remove-a").performClick()
+        settle()
+        fake.failNext("sessions.restoreQueued", "not_found", "too late")
+        tag("undo-a").performClick()
+        settle()
+        tag("message").assertTextContains("mine\n\nfirst")
+        text("The message could not go back to its place. It is in the box.").assertExists()
+        tag("edit-a").assertDoesNotExist()
+    }
+
+    @Test
+    fun aRefusedRemovalShowsTheMessageAgainAndSaysWhy() = runTest {
+        val fake = openRunning(*three)
+        fake.failNext("sessions.unqueue", "already_sent", "refused")
+        tag("remove-a").performClick()
+        settle()
+        tag("undo-a").assertDoesNotExist()
+        tag("remove-a").assertExists()
+        text("That message was already sent to the agent.").assertExists()
+    }
+
+    @Test
+    fun sendNowGoesIntoTheTurnOnlyWhereTheAgentTakesIt() = runTest {
+        val fake = openRunning(*three)
+        tag("now-b").performClick()
+        settle()
+        assertEquals(
+            listOf(sendQueuedMessage("s", "b").params),
+            fake.params("sessions.sendQueued"),
+        )
+        await(hasText("second") and hasText("Waiting for the agent"))
+        tag("now-b").assertDoesNotExist()
+        assertTrue(fake.params("sessions.unqueue").isEmpty())
+        fake.capabilities()
+        fake.drop()
+        fake.connect()
+        settle()
+        tag("edit-a").assertExists()
+        tag("now-a").assertDoesNotExist()
+    }
+
+    @Test
+    fun aLongPressMovesAMessageAndATapAfterItStillEdits() = runTest {
+        val fake = openRunning(*three, queued("d", "fourth"))
+        tag("edit-c").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            repeat(12) {
+                moveBy(androidx.compose.ui.geometry.Offset(0f, -height / 5f))
+                advanceEventTime(32)
+            }
+            up()
+        }
+        settle()
+        assertEquals(listOf("c", "a", "b", "d"), fake.order())
+        assertEquals(1, fake.params("sessions.moveQueued").size)
+        assertTrue(top("edit-c") < top("edit-a"))
+        assertEquals(top("waiting"), top("edit-c"))
+        assertNull(sessions.composer!!.editing)
+        tag("edit-c").performClick()
+        settle()
+        assertEquals("c", sessions.composer!!.editing)
+    }
+
+    @Test
+    fun aScreenReaderMovesAMessageOneUpOrDown() = runTest {
+        val fake = openRunning(*three)
+        fun actions(id: String) =
+            tag("edit-$id").fetchSemanticsNode().config.getOrElse(SemanticsActions.CustomActions) {
+                emptyList()
+            }
+        assertEquals(listOf("Move down"), actions("a").map { it.label })
+        assertEquals(listOf("Move up", "Move down"), actions("b").map { it.label })
+        compose.runOnIdle { actions("b").last().action() }
+        settle()
+        assertEquals(listOf("a", "c", "b"), fake.order())
+        compose.runOnIdle { actions("c").first().action() }
+        settle()
+        assertEquals(listOf("c", "a", "b"), fake.order())
+    }
+
+    @Test
+    fun anEditKeepsThePlaceAndWhatWasBeingWritten() = runTest {
+        val fake = openRunning(*three)
+        tag("message").performTextReplacement("mine")
+        tag("edit-b").performClick()
+        settle()
+        tag("message").assertTextContains("second").performTextReplacement("changed")
+        tag("send").assertContentDescriptionEquals("Save").performClick()
+        settle()
+        assertEquals(listOf("a", "b", "c"), fake.order())
+        await(hasText("changed") and hasTestTag("edit-b"))
+        tag("message").assertTextContains("mine")
+        assertNull(sessions.composer!!.editing)
+    }
+
+    @Test
+    fun anOlderServerOffersNeitherOrderNorUndo() = runTest {
+        val fake = open(0) { setQueue("s", three.toList()) }
+        await(hasTestTag("edit-b"))
+        assertFalse(SemanticsActions.CustomActions in tag("edit-b").fetchSemanticsNode().config)
+        tag("remove-b").performClick()
+        settle()
+        assertEquals(listOf("a", "c"), fake.order())
+        tag("undo-b").assertDoesNotExist()
+    }
+}

@@ -18,6 +18,8 @@ export interface MenuProps {
   finalFocus?: () => HTMLElement | boolean;
 }
 
+const popup = "floating-layer min-w-52 overflow-y-auto rounded-card p-1";
+
 export function Menu({
   trigger,
   children,
@@ -42,10 +44,9 @@ export function Menu({
           <BaseMenu.Popup
             finalFocus={finalFocus && noted(finalFocus)}
             className={cx(
-              "floating-layer min-w-52 rounded-card p-1",
-              wide
-                ? "max-h-(--available-height) max-w-[min(var(--available-width),--spacing(144))] overflow-y-auto"
-                : "max-w-80",
+              popup,
+              "max-h-(--available-height)",
+              wide ? "max-w-[min(var(--available-width),--spacing(144))]" : "max-w-80",
             )}
           >
             {children}
@@ -79,11 +80,12 @@ export function AnchoredMenu({ open, onClose, anchor, finalFocus, children }: An
           side="bottom"
           align="start"
           sideOffset={2}
+          collisionAvoidance={{ side: "shift", align: "shift" }}
           className="z-50 outline-none"
         >
           <BaseMenu.Popup
             finalFocus={noted(finalFocus)}
-            className="floating-layer max-w-80 min-w-52 rounded-card p-1"
+            className={cx(popup, "max-h-[calc(100dvh-10px)] max-w-80")}
           >
             {children}
           </BaseMenu.Popup>
@@ -104,10 +106,12 @@ function ItemBody({
   lead,
   hint,
   detail,
+  end,
   children,
 }: {
   lead: ReactNode;
   hint?: string;
+  end?: ReactNode;
   detail?: ReactNode;
   children: ReactNode;
 }) {
@@ -122,6 +126,7 @@ function ItemBody({
       ) : (
         <span className="min-w-0 flex-1 truncate">{children}</span>
       )}
+      {end ? <span className="ml-3 shrink-0 text-muted">{end}</span> : null}
       {hint ? <KeyHint className="ml-3">{hint}</KeyHint> : null}
     </>
   );
@@ -133,13 +138,15 @@ export interface MenuItemProps extends Omit<BaseMenu.Item.Props, "className" | "
   hint?: string;
   /** A second line under the label, in smaller, muted text. */
   detail?: ReactNode;
+  /** A short muted word or figure at the end of the item. */
+  end?: ReactNode;
   children: ReactNode;
 }
 
-export function MenuItem({ icon, hint, detail, children, ...props }: MenuItemProps) {
+export function MenuItem({ icon, hint, detail, end, children, ...props }: MenuItemProps) {
   return (
     <BaseMenu.Item {...props} className={item}>
-      <ItemBody lead={icon} hint={hint} detail={detail}>
+      <ItemBody lead={icon} hint={hint} detail={detail} end={end}>
         {children}
       </ItemBody>
     </BaseMenu.Item>
