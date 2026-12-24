@@ -427,6 +427,7 @@ internal class VoiceConversation(
         requests.cancel()
         announce.cancel()
         speaker.stop()
+        if (machine.connection !== connection) return
         val state = composer.session()?.state
         phase = TalkPhase.SPEAKING
         awaitTimeline(composer, before)

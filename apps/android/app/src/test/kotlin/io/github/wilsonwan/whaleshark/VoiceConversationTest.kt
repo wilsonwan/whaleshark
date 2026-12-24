@@ -295,6 +295,19 @@ class VoiceConversationTest {
     }
 
     @Test
+    fun whatTheAgentWroteBeforeTheConnectionWasLostIsNotReadAsItsAnswer() = runTest {
+        val t = talk()
+        t.speak("run the tests")
+        t.fake.write("s", "I will run them now.")
+        t.run()
+        t.fake.drop()
+        t.run()
+        assertEquals(emptyList<String>(), t.speaker.said)
+        assertNull(t.composer.conversation)
+        assertEquals(LOST_LINE, t.conversation.note)
+    }
+
+    @Test
     fun aMissingModelEndsTheConversationAtOnce() = runTest {
         val t = talk(start = false)
         t.fake.dictation.state =
