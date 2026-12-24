@@ -17,7 +17,6 @@ import {
   ArrowLeft,
   ArrowRight,
   FolderPlus,
-  Menu as MenuIcon,
   PanelBottom,
   PanelLeft,
   PanelRight,
@@ -71,7 +70,6 @@ import { SessionLists } from "../sessions/SessionLists";
 import { SessionMenu } from "../sessions/SessionMenu";
 import { cx, openInSidebar } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
-import { Menu, MenuItem } from "../ui/Menu";
 import { KeyHint } from "../ui/KeyHint";
 import { noteReturnedFocus } from "../ui/returned-focus";
 import { ResizeHandle } from "../ui/ResizeHandle";
@@ -289,18 +287,6 @@ function ControlCluster({
   );
 }
 
-function AppMenu() {
-  return (
-    <Menu trigger={<IconButton label="Main menu" icon={<MenuIcon />} />}>
-      {["File", "Edit", "View", "Help"].map((label) => (
-        <MenuItem key={label} disabled>
-          {label}
-        </MenuItem>
-      ))}
-    </Menu>
-  );
-}
-
 function HistoryButtons() {
   useHistory();
   const back = commandById("history.back");
@@ -338,7 +324,6 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
   return (
     <>
       <TopBar desktop={desktop} className="box-content pt-2">
-        <AppMenu />
         <RegionToggle region="sidebar" label="Sidebar" icon={<PanelLeft />} shown={shown} />
         <Button
           title="Home"
@@ -610,7 +595,6 @@ export function Shell({
               >
                 {beside ? null : (
                   <>
-                    <AppMenu />
                     <RegionToggle
                       region="sidebar"
                       label="Sidebar"
