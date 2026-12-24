@@ -197,6 +197,12 @@ describe("an approval", () => {
   });
 });
 
+test("says what a yes allows beyond the command", async () => {
+  start([asking(approvalRequest("r1", { more: "Runs outside the sandbox" }))]);
+  await open();
+  expect(within(card("Run this command?")).getByText("Runs outside the sandbox")).toBeTruthy();
+});
+
 describe("how far a yes reaches", () => {
   const asks = "Install the package zod?";
   const reaching = approvalChoices([

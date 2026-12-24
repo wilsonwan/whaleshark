@@ -124,6 +124,7 @@ export function requestDetails(server: ServerRequestDetails): RequestDetails | u
         kind: "approval",
         title: server.title,
         ...(server.asks && { asks: server.asks }),
+        ...(server.more && { more: server.more }),
         reason: server.reason,
         subject,
         choices: approvalChoices(choices),

@@ -3622,7 +3622,7 @@ export class Sessions implements ToolSessions {
     if (details.kind !== "approval") return details;
     const asks = live.secrets.scrub(askWords(details, context));
     const { kind, title, ...rest } = details;
-    return { kind, title, asks, ...rest };
+    return { kind, title, asks, ...(context?.more && { more: context.more }), ...rest };
   }
 
   #registerRequest(

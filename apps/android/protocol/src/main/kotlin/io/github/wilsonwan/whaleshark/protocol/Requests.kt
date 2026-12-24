@@ -66,6 +66,8 @@ sealed class RequestDetails(val kind: String) {
         val choices: List<ApprovalChoice>,
         /** What will happen, as one question. Null from an older server. */
         val asks: String? = null,
+        /** What a yes allows beyond the subject. Null when the server knows of nothing. */
+        val more: String? = null,
     ) : RequestDetails("approval")
 
     data class Questions(val questions: List<Question>) : RequestDetails("question")
@@ -142,6 +144,9 @@ private fun readDetails(f: Fields): RequestDetails =
                 readSubject(f.fields("subject")),
                 choices,
                 f.optional("asks") { value, path ->
+                    readText(value, path, Limits.MAX_REQUEST_TITLE_LENGTH)
+                },
+                f.optional("more") { value, path ->
                     readText(value, path, Limits.MAX_REQUEST_TITLE_LENGTH)
                 },
             )
