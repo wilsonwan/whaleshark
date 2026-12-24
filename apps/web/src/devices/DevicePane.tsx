@@ -11,7 +11,7 @@ import type { DevicePort } from "./source";
 const buttons: { label: string; icon: ReactNode; input: DeviceInput }[] = [
   { label: "Back", icon: <ArrowLeft />, input: { type: "key", key: "back" } },
   { label: "Home", icon: <Circle />, input: { type: "key", key: "home" } },
-  { label: "Rotate", icon: <RotateCwSquare />, input: { type: "rotate" } },
+  { label: "Turn the device", icon: <RotateCwSquare />, input: { type: "rotate" } },
 ];
 
 /** The screen of one device under its name and buttons. */
@@ -53,7 +53,7 @@ export function DevicePane({
           ))}
         {attach && (
           <IconButton
-            label="Add a picture to the message"
+            label="Add a picture to your message"
             icon={<Camera />}
             disabled={isTaking}
             className="ml-2"

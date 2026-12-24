@@ -273,12 +273,13 @@ conversation, also when that computer is somewhere else.
    Otherwise choose one from the list.
 2. Click and drag on the screen as you would with a finger, and turn the wheel to scroll. After a
    click your keyboard types on the device, until you click somewhere else. Escape goes back.
-3. Above the screen are **Back**, **Home** and **Rotate**. Press **Rotate** again to turn the screen
+3. Above the screen are **Back**, **Home** and **Turn the device**. Press the last again to turn it
    back. The camera adds a picture of the screen to your message.
 4. Press the name above the screen to see the list again.
 
-Whaleshark finds the emulators of the Android SDK on that computer and does not start them itself. On a slow connection, or when the computer is very busy, the picture
-becomes smaller so that it stays in time. Nothing is sent while nobody looks.
+Whaleshark finds the emulators of the Android SDK on that computer and does not start them itself. On
+a slow connection, or when the computer is very busy, the picture becomes smaller so that it stays in
+time. Nothing is sent while nobody looks.
 
 ## Worktrees
 

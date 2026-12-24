@@ -231,7 +231,7 @@ const videoFrames = encodeDevicePicture(
   1_000,
 );
 
-test("Back, Home, Rotate and the keyboard reach the device while its video shows", async () => {
+test("Back, Home, turning and the keyboard reach the device while its video shows", async () => {
   vi.stubGlobal("VideoDecoder", QuickDecoder);
   vi.stubGlobal("EncodedVideoChunk", class {});
   const at = await start(["devices", "device-input"]);
@@ -246,7 +246,7 @@ test("Back, Home, Rotate and the keyboard reach the device while its video shows
   at.fake.sendData.mockClear();
   await at.user.click(back);
   await at.user.click(screen.getByRole("button", { name: "Home" }));
-  await at.user.click(screen.getByRole("button", { name: "Rotate" }));
+  await at.user.click(screen.getByRole("button", { name: "Turn the device" }));
   await at.user.type(screen.getByRole("textbox", { name: "Type on Pixel 9" }), "a{Enter}");
   expect(at.fake.sendData.mock.calls.map(([to, bytes]) => [to, decodeDeviceInput(bytes)])).toEqual([
     [transfer, { type: "key", key: "back" }],
@@ -263,7 +263,7 @@ test("a server that takes no input has no buttons for it", async () => {
   await at.list({ tools: "ready", devices: [pixel] });
   await at.attached();
   screen.getByRole("img", { name: "Screen of Pixel 9" });
-  expect(screen.queryByRole("button", { name: "Rotate" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Turn the device" })).toBeNull();
 });
 
 test("a picture of the screen goes into the message, and one that does not come says so", async () => {
@@ -279,7 +279,7 @@ test("a picture of the screen goes into the message, and one that does not come 
   await openTab(at.user);
   await at.list({ tools: "ready", devices: [pixel] });
   await at.attached();
-  const camera = await screen.findByRole("button", { name: "Add a picture to the message" });
+  const camera = await screen.findByRole("button", { name: "Add a picture to your message" });
   await at.user.click(camera);
   const taken = at.requests("devices.attach").at(-1)!.params as Params<"devices.attach">;
   expect(taken.quality).toBe("still");
