@@ -225,6 +225,23 @@ test("decoded keys, requests, errors and broken lines are scrubbed before forwar
   for (const value of [token, escaped]) expect(raw.join("").includes(value)).toBe(false);
 });
 
+test("each of 1,000 simultaneous streams withholds 42 characters until the next piece", () => {
+  const { access, output } = fixture();
+  const events: AdapterEvent[] = [];
+  const send = (key: number, text: string) =>
+    output.report({ type: "text-appended", key: String(key), text }, (e) => events.push(e));
+  for (let i = 0; i <= 1000; i++) send(i, access.token.slice(0, 42));
+  expect(events.length).toBe(0);
+  for (let i = 0; i < 1000; i++) send(i, access.token.slice(42));
+  expect(events.length).toBe(1000);
+  send(1000, access.token.slice(42) + ".");
+  const overflow = events.pop();
+  expect(overflow?.type === "text-appended" && overflow.text === access.token.slice(42) + ".").toBe(
+    true,
+  );
+  expect(events.every((e) => e.type === "text-appended" && e.text === "[secret]")).toBe(true);
+});
+
 async function open(mode?: string, reference?: string, access: AdapterTools = grant()) {
   const state = join(home, ".codex-stand-in");
   mkdirSync(state, { recursive: true });

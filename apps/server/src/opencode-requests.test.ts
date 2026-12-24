@@ -1,5 +1,6 @@
 import { plainText } from "./clean-text.ts";
-import { maxItemBytes } from "@whaleshark/protocol";
+import { maxItemBytes, requestDetailsSchema } from "@whaleshark/protocol";
+import { jsonBytes, maxContentBytes } from "./item-size.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { permissions } from "./opencode-permissions.ts";
 import { approval, formAnswer, formDetails } from "./opencode-requests.ts";
@@ -46,6 +47,41 @@ test("list limits apply to selected values and written text together", () => {
   expect(formAnswer(selection.fields, [{ chosen: ["A"], written: "extra" }])).toEqual({
     other: ["a", "extra"],
   });
+});
+
+test("fields fit the question limits without shortening keys, option labels or values", () => {
+  const key = "x".repeat(65536),
+    label = "a".repeat(200),
+    value = "b".repeat(65536);
+  const selection = form({
+    ...field,
+    key,
+    title: "x".repeat(102),
+    description: "b".repeat(4001),
+    options: [{ label, value, description: "a".repeat(4001) }],
+  });
+  expect(selection?.fields).toEqual([{ key, list: false, options: [{ label, value }] }]);
+  expect(selection?.details).toMatchObject({
+    questions: [
+      {
+        header: "x".repeat(99) + "…",
+        text: "b".repeat(3999) + "…",
+        options: [{ label, description: "a".repeat(3999) + "…" }],
+      },
+    ],
+  });
+  const options = Array.from({ length: 16 }, (_, i) => ({
+    label: label.slice(0, 198) + i,
+    value: "a",
+    description: "🐋".repeat(4000),
+  }));
+  const max = form(...Array.from({ length: 8 }, (_, i) => ({ ...field, key: String(i), options })));
+  expect(requestDetailsSchema.parse(max?.details)).toMatchObject({ kind: "question" });
+  expect(jsonBytes(max?.details)).toBeLessThan(maxContentBytes);
+  expect(form({ ...field, options: options.map((o) => ({ ...o, value })) })).toBeUndefined();
+  expect(
+    form({ ...field, options: options.map((o) => ({ ...o, value: value.slice(0, 64000) })) }),
+  ).toBeDefined();
 });
 
 test.each(

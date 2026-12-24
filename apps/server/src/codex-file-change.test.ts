@@ -167,6 +167,7 @@ describe("a file that was moved", () => {
 
 describe("an entry that does not match", () => {
   test.each([
+    ["no path", { kind: { type: "add" }, diff: "" }],
     ["a kind it does not know", { path: "p", kind: { type: "chmod" }, diff: "" }],
     ["a move path that is not text", update("", 5 as unknown as string)],
   ])("%s gives nothing", (_name, value) => {

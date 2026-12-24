@@ -2,7 +2,13 @@ import { plainText } from "./clean-text.ts";
 import { mkdirSync, symlinkSync, writeFileSync, truncateSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { maxImageBytes, maxFileBytes } from "@whaleshark/protocol";
+import {
+  agentModelSchema,
+  agentCommandSchema,
+  maxFrameLength,
+  maxImageBytes,
+  maxFileBytes,
+} from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import type { AdapterAttachment } from "./adapter.ts";
 import { jsonBytes } from "./item-size.ts";
@@ -99,6 +105,48 @@ test("models are named by provider and follow OpenCode's order of providers, the
     "two/m1",
     "two/m4",
   ]);
+});
+
+test("maximum model and command lists fit a frame and cut each label by code point", () => {
+  const long = "🐋".repeat(1001);
+  const rows = Array.from({ length: 100 }, (_, i) => ({
+    ...model,
+    id: String(i).padStart(95, "x"),
+    name: long,
+    description: long,
+    variants: [
+      null,
+      {},
+      ...["", " ", "\\", '"', "x".repeat(33)].map((id) => ({ id })),
+      ...Array.from({ length: 11 }, (_, n) => ({ id: String(n).padStart(32, "x"), name: long })),
+    ],
+  }));
+  const models = openCodeModels(rows, null, [], plainText).map((row) =>
+    agentModelSchema.parse(row.model),
+  );
+  expect(models).toHaveLength(100);
+  expect(models[0].thinkingLevels).toHaveLength(10);
+  expect(Array.from(models[0].thinkingLevels[0].name)).toHaveLength(100);
+  expect(Array.from(models[0].name)).toHaveLength(200);
+  expect(Array.from(models[0].description!)).toHaveLength(1000);
+  const data = Array.from({ length: 501 }, (_, i) => ({
+    name: "🐋".repeat(97) + String(i).padStart(3, "0"),
+    description: long,
+    hint: long,
+  }));
+  const commands = openCodeCommands({ data }, plainText, vi.fn())!.map((c) =>
+    agentCommandSchema.parse(c),
+  );
+  expect(commands).toHaveLength(500);
+  expect(Array.from(commands[0].hint!)).toHaveLength(200);
+  expect(Array.from(commands[0].description!)).toHaveLength(1000);
+  for (const result of [
+    { agent: "opencode", models },
+    { known: true, commands },
+  ])
+    expect(jsonBytes({ type: "reply", id: "x".repeat(100), result }) + 1).toBeLessThan(
+      maxFrameLength,
+    );
 });
 
 test("command names, lists, duplicates and argument boundaries", () => {

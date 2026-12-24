@@ -1902,6 +1902,44 @@ test("attachment input and history keep data URLs and file names out of raw logs
   expect(raw.join(" ")).not.toContain("aW1hZ2U=");
 });
 
+test("recovered compactions recognise live replay by id and older durable events without ids", async () => {
+  const f = transport({
+    page: (id) =>
+      Response.json({
+        data: [
+          {
+            type: "compaction",
+            id: "msg_a",
+            status: "completed",
+            reason: "auto",
+            durable: { seq: 10 },
+          },
+          { type: "user", id },
+        ],
+      }),
+  });
+  await f.session.startTurn("start");
+  f.begin();
+  await f.reconnect();
+  await waitFor(() => expect(f.events.some((e) => e.type === "item-changed")).toBe(true));
+  f.send(
+    "session.compaction.started",
+    { reason: "auto" },
+    { id: "old", created: 1, durable: { seq: 9 } },
+  );
+  f.send(
+    "session.compaction.ended",
+    { reason: "auto" },
+    { id: "old2", created: 2, durable: { seq: 10 } },
+  );
+  f.send("session.compaction.started", { reason: "auto", inputID: "msg_a" });
+  f.send("session.compaction.ended", { reason: "auto", inputID: "msg_a" });
+  f.send("session.execution.succeeded");
+  await waitFor(() => expect(f.events.at(-1)?.type).toBe("turn-ended"));
+  expect(f.events.filter((e) => e.type === "item-added")).toHaveLength(1);
+  await f.session.close();
+});
+
 test("logs only bounded diagnostic fields of a failure", async () => {
   const type = "session.execution.failed";
   const f = transport();
