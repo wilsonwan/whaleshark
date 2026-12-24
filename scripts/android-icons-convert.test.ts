@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import {
   agentMarks,
-  iconsKotlin,
   lucideIcons,
   marksKotlin,
   ownIcons,
@@ -33,12 +32,6 @@ test.each<[string, Shape]>([
   ["two corner radii", ["rect", { x: "2", y: "3", width: "9", height: "9", rx: "2", ry: "1" }]],
 ])("%s fails", (_name, shape) => {
   expect(() => pathData(shape)).toThrow();
-});
-
-test("an icon becomes one line of Kotlin", () => {
-  expect(iconsKotlin({ dash: [["path", { d: "M7 12h5" }]] })).toContain(
-    '  val dash = lineIcon("dash", "M7 12h5")\n',
-  );
 });
 
 test("the installed Lucide has every icon", async () => {

@@ -641,7 +641,6 @@
   "scripts/acp-approvals-check.test.ts": 130,
   "scripts/acp-usage-check.test.ts": 4150,
   "scripts/agent-setup-check.test.ts": 14,
-  "scripts/android-bounded-read.test.ts": 8,
   "scripts/android-ci.test.ts": 2513,
   "scripts/android-icons-convert.test.ts": 144,
   "scripts/android-licences.test.ts": 13,
@@ -723,7 +722,6 @@
   "tests/desktop-sessions.test.ts": 3699,
   "tests/desktop-setup.test.ts": 27884,
   "tests/desktop-terminals.test.ts": 2457,
-  "tests/desktop-watch.test.ts": 1331,
   "tests/desktop-worktrees.test.ts": 3477,
   "tests/machine-fields.test.ts": 31
 }

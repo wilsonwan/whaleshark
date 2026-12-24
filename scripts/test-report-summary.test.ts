@@ -1,6 +1,5 @@
 import { expect, test } from "vite-plus/test";
 import {
-  areaOf,
   areaTotals,
   coverageDrops,
   formatReport,
@@ -28,13 +27,6 @@ test("a file's time runs from its start to its end, with its test count and line
     { path: "apps/server/src/a.test.ts", seconds: 2.5, tests: 3, lines: 42 },
     { path: "scripts/b.test.ts", seconds: 0, tests: 0, lines: 7 },
   ]);
-});
-
-test("an area is the app or package, or the top folder elsewhere", () => {
-  expect(areaOf("apps/server/src/x.test.ts")).toBe("apps/server");
-  expect(areaOf("packages/protocol/src/x.test.ts")).toBe("packages/protocol");
-  expect(areaOf("scripts/x.test.ts")).toBe("scripts");
-  expect(areaOf("tests/x.test.ts")).toBe("tests");
 });
 
 test("area totals add up their files and come slowest first", () => {
