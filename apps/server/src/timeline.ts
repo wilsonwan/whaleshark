@@ -1,6 +1,11 @@
 import { maxSubagents, omissionNotice } from "./subagent-progress.ts";
 import { randomUUID } from "node:crypto";
-import { itemContentSchema, type Attachment, type ItemContent } from "@whaleshark/protocol";
+import {
+  itemContentSchema,
+  type ApprovalSubject,
+  type Attachment,
+  type ItemContent,
+} from "@whaleshark/protocol";
 import type { ReportedContent } from "./adapter.ts";
 import {
   copyText,
@@ -85,11 +90,31 @@ function isCompletedCommand(
   return content.kind === "tool" && content.tool.kind === "command" && content.status !== "running";
 }
 
+/** Whether an approval of `subject` could be about the tool of `content`. */
+function isAlike(content: ItemContent, subject: ApprovalSubject): boolean {
+  if (content.kind !== "tool") return false;
+  const { kind } = content.tool;
+  return subject.kind === "tool" ? kind !== "command" && kind !== "edit" : kind === subject.kind;
+}
+
+function isAbout(content: ItemContent, subject: ApprovalSubject): boolean {
+  if (content.kind !== "tool") return false;
+  const { tool } = content;
+  if (subject.kind === "command")
+    return tool.kind === "command" && tool.command.trim() === subject.command.trim();
+  if (subject.kind === "tool") return tool.kind === "other" && tool.name === subject.name;
+  const paths = new Set(subject.changes.map((change) => change.path));
+  return tool.kind === "edit" && tool.changes.some((change) => paths.has(change.path));
+}
+
 interface Entry {
   id: string;
   key: string | undefined;
   seq: number | undefined;
   time: number;
+  /** How long the item waited for the person, in milliseconds. */
+  held: number;
+  heldSince: number | undefined;
   content: ItemContent;
   size: number;
   open: boolean;
@@ -101,6 +126,11 @@ interface Entry {
 }
 
 const finished = Symbol("finished");
+
+/** How long an item ran by now, without the time it waited for the person. */
+function ran({ time, held, heldSince }: Entry, now: number): number {
+  return Math.max(0, (heldSince ?? now) - time - held);
+}
 
 export interface TimelineOptions {
   sessionId: string;
@@ -155,6 +185,7 @@ export class Timeline {
   #seq: number;
   #keys = new Map<string, Entry | typeof finished>();
   #subagents = new Map<string, Entry>();
+  #held = new Map<string, Entry>();
   #omission?: { id: string; seq: number; time: number; count: number };
   #childRuns = new Set<string>();
   #pending = new Set<Entry>();
@@ -248,7 +279,7 @@ export class Timeline {
     ) {
       return `an item of the kind ${content.kind}, which only the server adds`;
     }
-    const entry = this.#entry(key, this.#withDuration(content, now, now), now);
+    const entry = this.#entry(key, this.#withDuration(content, 0), now);
     if (content.kind === "subagent") {
       if (replacesSubagent !== undefined && this.#subagents.get(replacesSubagent)?.open === false)
         this.#subagents.delete(replacesSubagent);
@@ -329,7 +360,7 @@ export class Timeline {
       };
       entry.outputPending = false;
     } else entry.outputPending = outputPending && isCompletedCommand(content);
-    entry.content = this.#withDuration(content, entry.time, now);
+    entry.content = this.#withDuration(content, ran(entry, now));
     entry.open = isOpen(entry.content);
     entry.size = jsonBytes(entry.content);
     this.#options.taken?.(key, entry.content, false);
@@ -340,6 +371,32 @@ export class Timeline {
     }
     this.#mark(entry, now);
     return undefined;
+  }
+
+  /** Stops the clock of the running tool that an approval of `subject` is about. */
+  hold(request: string, subject: ApprovalSubject, now: number): void {
+    const running = [...this.#keys.values()].filter(
+      (entry): entry is Entry =>
+        entry !== finished &&
+        entry.open &&
+        entry.heldSince === undefined &&
+        isAlike(entry.content, subject),
+    );
+    const entry =
+      running.findLast(({ content }) => isAbout(content, subject)) ??
+      (running.length === 1 ? running[0] : undefined);
+    if (entry === undefined) return;
+    entry.heldSince = now;
+    this.#held.set(request, entry);
+  }
+
+  /** Lets the clock run on that `hold` stopped for this request. */
+  release(request: string, now: number): void {
+    const entry = this.#held.get(request);
+    if (entry?.heldSince === undefined) return;
+    this.#held.delete(request);
+    entry.held += now - entry.heldSince;
+    entry.heldSince = undefined;
   }
 
   #trackable() {
@@ -496,7 +553,7 @@ export class Timeline {
     const ended: ItemContent[] = [];
     for (const entry of this.#keys.values()) {
       if (entry === finished || !entry.open || entry.content.kind === "subagent") continue;
-      entry.content = closed(entry.content, Math.max(now - entry.time, 0));
+      entry.content = closed(entry.content, ran(entry, now));
       entry.open = false;
       ended.push(entry.content);
       this.#mark(entry, now, false);
@@ -507,6 +564,7 @@ export class Timeline {
     this.#write(versions);
     this.#omission = undefined;
     this.#keys.clear();
+    this.#held.clear();
     this.#pending.clear();
     this.#waitingBytes = 0;
     return ended;
@@ -531,6 +589,8 @@ export class Timeline {
       key,
       seq: undefined,
       time: now,
+      held: 0,
+      heldSince: undefined,
       content,
       size: jsonBytes(content),
       open: isOpen(content),
@@ -545,11 +605,11 @@ export class Timeline {
     return this.#options.scrub?.(content) ?? content;
   }
 
-  #withDuration(content: ItemContent, added: number, now: number): ItemContent {
+  #withDuration(content: ItemContent, duration: number): ItemContent {
     if (content.kind !== "tool" || content.status === "running" || content.duration !== null) {
       return content;
     }
-    return { ...content, duration: Math.max(now - added, 0) };
+    return { ...content, duration };
   }
 
   #mark(entry: Entry, now: number, pressure = true): void {

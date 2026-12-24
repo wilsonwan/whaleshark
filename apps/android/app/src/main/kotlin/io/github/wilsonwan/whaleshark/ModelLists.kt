@@ -80,7 +80,11 @@ internal class ModelLists(private val machine: MachineSessions) {
     private val next = mutableMapOf<String, ModelsRefresh?>()
     private val results = mutableStateMapOf<String, SessionResult<List<AgentModel>>>()
     private val stale = mutableStateMapOf<String, Unit>()
+    private val known = mutableStateMapOf<String, List<AgentModel>>()
     private var events: Job? = null
+
+    /** The models of [agent] as they were last read, which says how to name them until then. */
+    fun lastKnown(agent: String) = known[agent].orEmpty()
 
     fun current(connection: Connected, agent: String) =
         results[agent]?.takeIf {
@@ -234,6 +238,7 @@ internal class ModelLists(private val machine: MachineSessions) {
         }
         stale.remove(agent)
         results[agent] = result
+        if (result is SessionResult.Success) known[agent] = result.value
         if (result is SessionResult.Success) machine.newSession.checkModels(agent, result.value)
     }
 }

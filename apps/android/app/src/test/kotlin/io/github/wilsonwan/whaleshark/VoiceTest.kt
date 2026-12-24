@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.CloudProvider
 import io.github.wilsonwan.whaleshark.protocol.DictationState
 import io.github.wilsonwan.whaleshark.protocol.cloudProviders
@@ -155,6 +156,21 @@ class DictationPageTest : ShellFixture() {
                 put("consented", id in ready)
             }
         }
+    }
+
+    @Test
+    fun aConnectionOnItsWayIsNotCalledMissing() = runTest {
+        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
+        fake.disconnect(MachineState.Connecting(person = false))
+        supply(fake)
+        openSavedMachine()
+        openSettings("dictation")
+        compose.onNodeWithText("Connecting…").assertExists()
+        fake.disconnect(MachineState.Idle)
+        flush()
+        compose
+            .onNodeWithText("Connect to a server that dictates to choose how it does.")
+            .assertExists()
     }
 
     @Test

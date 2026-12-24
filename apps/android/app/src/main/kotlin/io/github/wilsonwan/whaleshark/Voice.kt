@@ -243,13 +243,21 @@ internal val LocalVoice = staticCompositionLocalOf { VoiceSettings() }
 @Composable
 internal fun DictationPage(machines: List<Machine>, back: (() -> Unit)?) {
     val voice = LocalVoice.current
-    val able = machines.filter {
-        (it.state() as? MachineState.Connected)?.features?.contains("dictation") == true
-    }
+    val states = machines.map { it to it.state() }
+    val able =
+        states
+            .filter { (_, state) ->
+                (state as? MachineState.Connected)?.features?.contains("dictation") == true
+            }
+            .map { it.first }
     Page("Dictation", back, Modifier.testTag("dictation-settings")) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             if (able.isEmpty()) {
-                Quiet(LineIcons.mic, "Connect to a server that dictates to choose how it does.")
+                Quiet(
+                    LineIcons.mic,
+                    if (states.any { loads(it.second) }) CONNECTING
+                    else "Connect to a server that dictates to choose how it does.",
+                )
                 return@Column
             }
             DictateWithSection(able, voice)

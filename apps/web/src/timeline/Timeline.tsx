@@ -544,7 +544,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   const lastWritten = items.findLast(
     (item) => item.kind === "user" && !item.from && !item.automatic,
   )?.id;
-  const since = items.findLast((item) => item.kind === "user")?.time;
+  const since = session.workingSince ?? items.findLast((item) => item.kind === "user")?.time;
   const endsInWork = shown.at(-1)?.kind === "work";
   const busy =
     reader.mode !== "Minimal" &&

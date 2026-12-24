@@ -43,7 +43,7 @@ internal data class ToolLine(
 /** The words of a step, which has not started while it [waits] for an answer. */
 internal fun ItemContent.ToolRun.line(waits: Boolean = false): ToolLine {
     val ended = status == ToolStatus.DECLINED || status == ToolStatus.CANCELLED
-    val statusWord = status.name.lowercase()
+    val statusWord = if (failed) ToolStatus.FAILED.word else status.word
     fun verb(running: String, past: String, wants: String) =
         when {
             waits -> "Wants to $wants"
@@ -92,7 +92,7 @@ internal fun ItemContent.ToolRun.line(waits: Boolean = false): ToolLine {
             else -> statusWord
         },
         end.joinToString(", "),
-        status == ToolStatus.FAILED,
+        failed,
     )
 }
 

@@ -448,6 +448,49 @@ describe("settling", () => {
     expect(list.at(-1)).not.toHaveProperty("error");
   });
 
+  test("what a stop cuts off is stopped, whatever the agent makes of its end", async () => {
+    const { running, report, items, sessions } = setup();
+    const id = await running();
+    const failed = { ...runningCommand, status: "failed" };
+    report({ type: "item-added", key: "before", content: runningCommand });
+    report({ type: "item-changed", key: "before", content: failed });
+    report({ type: "item-added", key: "killed", content: runningCommand });
+    report({ type: "item-added", key: "aborted", content: runningCommand });
+    report({ type: "item-added", key: "finished", content: runningCommand });
+    const stopping = sessions.stop({ session: id });
+    report({
+      type: "item-changed",
+      key: "killed",
+      content: { ...runningCommand, status: "done", tool: { ...commandTool, exitCode: 143 } },
+    });
+    report({ type: "item-changed", key: "aborted", content: failed });
+    report({
+      type: "item-changed",
+      key: "finished",
+      content: { ...runningCommand, status: "done", tool: { ...commandTool, exitCode: 0 } },
+    });
+    report({ type: "turn-ended", outcome: "interrupted" });
+    await stopping;
+    expect(items(id).flatMap((item) => (item.kind === "tool" ? [item.status] : []))).toEqual([
+      "failed",
+      "cancelled",
+      "cancelled",
+      "done",
+    ]);
+  });
+
+  test("the end of a turn is activity of its session", async () => {
+    const { running, report, directory, clock } = setup();
+    const id = await running();
+    const sent = clock.time;
+    const activity = () => directory.get("session", id)?.data.lastActivity;
+    clock.advance(5000);
+    report({ type: "item-added", key: "c", content: runningCommand });
+    expect(activity()).toBe(sent);
+    report({ type: "turn-ended", outcome: "done" });
+    expect(activity()).toBe(sent + 5000);
+  });
+
   test("an agent that does not end its turn within 5 seconds of a stop is closed, and the turn is stopped", async () => {
     const { running, report, items, state, sessions, last, clock, logs } = setup();
     const id = await running();
@@ -1655,6 +1698,58 @@ describe("requests", () => {
       >[0]);
     return { ...context, id, requestItems, requestId, data, answer };
   }
+
+  test("the time a turn and its command wait for an answer is not counted as work", async () => {
+    const { report, clock, data, requestItems, answer, items, id } = await asking({});
+    const started = clock.time;
+    const add = (key: string, command: string) =>
+      report({
+        type: "item-added",
+        key,
+        content: { ...runningCommand, tool: { ...commandTool, command } },
+      });
+    const end = (key: string, command: string) =>
+      report({
+        type: "item-changed",
+        key,
+        content: { ...runningCommand, status: "done", tool: { ...commandTool, command } },
+      });
+    expect(data()?.workingSince).toBe(started);
+    add("asks", "pnpm build");
+    add("runs", "pnpm test");
+    clock.advance(1000);
+    const subject = { kind: "command", command: "pnpm build" };
+    report({ type: "request", key: "r", details: { ...approval(), subject } });
+    expect(data()).not.toHaveProperty("workingSince");
+    clock.advance(60_000);
+    answer(requestItems()[0]!.request, allow);
+    expect(data()?.workingSince).toBe(started + 60_000);
+    clock.advance(2000);
+    end("asks", "pnpm build");
+    end("runs", "pnpm test");
+    report({ type: "turn-ended", outcome: "done" });
+    expect(data()).not.toHaveProperty("workingSince");
+    expect(items(id).flatMap((item) => (item.kind === "tool" ? [item.duration] : []))).toEqual([
+      3000, 63_000,
+    ]);
+  });
+
+  test("a command stopped while it waits ran only until it asked", async () => {
+    const { report, clock, items, id } = await asking({});
+    report({ type: "item-added", key: "c", content: runningCommand });
+    clock.advance(1000);
+    report({
+      type: "request",
+      key: "r",
+      details: { ...approval(), subject: { kind: "command", command: "another spelling" } },
+    });
+    clock.advance(9000);
+    report({ type: "turn-ended", outcome: "interrupted" });
+    expect(items(id).find((item) => item.kind === "tool")).toMatchObject({
+      status: "cancelled",
+      duration: 1000,
+    });
+  });
 
   test("a request is added open, and makes the session needs-you with its summary", async () => {
     const { id, requestItems, data, sessions, clock, logs, state } = await asking({
@@ -3360,7 +3455,6 @@ describe("the follow-up queue", () => {
       queueSend(context, id, "one");
       clock.advance(1000);
       queueSend(context, id, "two");
-      const queuedAt = clock.time;
       const [first, second] = queueOf(context, id);
       clock.advance(1000);
       const states = sessionChanges(context, id);
@@ -3372,7 +3466,7 @@ describe("the follow-up queue", () => {
         text: "one",
         time: clock.time,
       });
-      expect(directory.get("session", id)?.data.lastActivity).toBe(queuedAt);
+      expect(directory.get("session", id)?.data.lastActivity).toBe(clock.time);
       expect(queueOf(context, id)).toEqual([second]);
       expect(summary(context, id)).toEqual({ count: 1, version: 3 });
       expect(logs).toContain(`Sent the queued message ${first?.id} of session ${id} as a new turn`);

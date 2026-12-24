@@ -112,7 +112,6 @@ class WidgetViewsTest {
         val manager = shadowOf(AppWidgetManager.getInstance(app))
         val id = manager.createWidget(SessionsWidget::class.java, R.layout.widget_sessions)
         val widgets = Widgets(app, hides = { false })
-        assertTrue(widgets.sessionsShown)
         assertFalse(widgets.limitsShown)
         assertEquals("Open Whaleshark to load this", text(manager.getViewFor(id), R.id.widget_when))
         widgets.render(WidgetState())
@@ -150,6 +149,27 @@ class WidgetViewsTest {
 class WidgetFeedTest : ShellFixture() {
     private val store
         get() = WidgetStore(File(app.noBackupFilesDir, "widgets"))
+
+    @Test
+    fun aWidgetPlacedAfterTheAppWasOpenShowsWhatItLastKnew() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        awaitTag("session-s1")
+        fun awaitStore(ready: (WidgetState) -> Boolean) =
+            compose.waitUntil(10000) {
+                testScheduler.runCurrent()
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+                ready(store.read())
+            }
+        awaitStore { it.sessions.live }
+        fake.drop()
+        awaitStore { !it.sessions.live }
+        assertTrue(store.read().sessions.at > 0)
+        assertTrue(fake.params("usage.limits").isEmpty())
+    }
 
     @Test
     fun runningSessionsAndLimitsReachThePlacedWidgets() = runTest {

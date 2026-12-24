@@ -43,10 +43,15 @@ internal fun AboutPage(
             NavRow("What's new", "about-notes") { open(NOTES) }
             if (machines.isNotEmpty()) Group("Connections")
             for (machine in machines) {
-                val version = key(machine.entry.id) { serverVersion(machine.state()) }
+                val state = key(machine.entry.id) { machine.state() }
+                val version = serverVersion(state)
                 InfoRow(
                     machine.name,
-                    if (version == null) "Not connected" else "Server $version",
+                    when {
+                        version != null -> "Server $version"
+                        loads(state) -> CONNECTING
+                        else -> "Not connected"
+                    },
                     "about-${machine.entry.id}",
                 )
             }

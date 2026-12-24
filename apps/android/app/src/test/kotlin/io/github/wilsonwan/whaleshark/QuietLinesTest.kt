@@ -1,9 +1,13 @@
 package io.github.wilsonwan.whaleshark
 
 import android.animation.ValueAnimator
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -82,6 +86,49 @@ class QuietLinesTest : ConversationFixture() {
         settle()
         await(hasTestTag("steps"))
         tag("working").assertDoesNotExist()
+    }
+
+    @Test
+    fun theTimeOfWorkLeavesOutWhatTheServerSaysTheTurnWaited() = runTest {
+        open(1) {
+            change(
+                FakeMachine.session("s").sessionData {
+                    put("state", "working")
+                    put("workingSince", System.currentTimeMillis() - 150_000)
+                }
+            )
+            publish("s", command(2, "running"))
+        }
+        settle()
+        await(hasTestTag("working"))
+        tag("working").assertTextContains("2m ", substring = true)
+    }
+
+    private fun color(words: String): Color {
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(words, useUnmergedTree = true).performSemanticsAction(
+            SemanticsActions.GetTextLayoutResult
+        ) {
+            check(it(results))
+        }
+        return results.single().layoutInput.style.color
+    }
+
+    @Test
+    fun onlyWhatFailedByItselfIsRed() = runTest {
+        open(1) {
+            val message =
+                example(1).changed {
+                    put("id", "message-3")
+                    put("seq", 3)
+                    put("rev", 3)
+                }
+            publish("s", command(2, "failed"), message, command(4, "cancelled"))
+        }
+        settle()
+        await(hasText("1 step failed"))
+        assertEquals(ColorTokens.statusError.light, color("1 step failed"))
+        assertNotEquals(ColorTokens.statusError.light, color("1 step stopped"))
     }
 
     @Test

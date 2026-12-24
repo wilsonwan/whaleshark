@@ -391,12 +391,32 @@ interface Turn {
   stop?: { done: Promise<void>; resolve: () => void; timer: unknown };
   requests: Map<string, OpenRequest>;
   requestKeys: Set<string>;
+  /** When it started, moved on by the time it waited for the person. */
+  workingSince: number;
+  askedAt?: number;
   startedIn?: AdapterSession;
   /** What an agent of an earlier turn was given and has not reacted to yet. */
   untaken?: TurnInput;
   suggestion?: string;
   step: StepText;
   record: TurnRecord;
+}
+
+function worksOn(turn: Turn, now: number) {
+  if (turn.requests.size > 0 || turn.askedAt === undefined) return;
+  turn.workingSince += now - turn.askedAt;
+  turn.askedAt = undefined;
+}
+
+/** A step that the person's stop cut off, whatever the agent makes of its end. */
+function cutByStop(event: AdapterEvent): AdapterEvent {
+  if (event.type !== "item-added" && event.type !== "item-changed") return event;
+  const parsed = itemContentSchema.safeParse(event.content);
+  if (!parsed.success || parsed.data.kind !== "tool") return event;
+  const { status, tool } = parsed.data;
+  const failed =
+    status === "failed" || (status === "done" && tool.kind === "command" && tool.exitCode);
+  return failed ? { ...event, content: { ...event.content, status: "cancelled" } } : event;
 }
 
 function changeInProgress() {
@@ -3242,9 +3262,10 @@ export class Sessions implements ToolSessions {
     this.#guard(() => this.#apply(live, event));
   }
 
-  #apply(live: Live, event: AdapterEvent): void {
+  #apply(live: Live, reported: AdapterEvent): void {
     const now = this.#clock.now();
     const turn = live.turn;
+    const event = turn?.stop ? cutByStop(reported) : reported;
     const untaken = turn?.untaken;
     if (turn && !besideTheTurn(event)) turn.untaken = undefined;
     switch (event.type) {
@@ -3464,6 +3485,7 @@ export class Sessions implements ToolSessions {
       return this.#failTurn(live, turn, unshownRequestText);
     }
     const { next, ...base } = written;
+    if (details.kind === "approval") live.timeline.hold(base.id, details.subject, base.at);
     this.#registerRequest(
       live,
       turn,
@@ -3536,6 +3558,7 @@ export class Sessions implements ToolSessions {
     next: SessionRecord,
   ): void {
     turn.requests.set(request.id, request);
+    if (live.turn === turn) live.turn.askedAt ??= request.at;
     turn.record?.asks(request.id, request.kind);
     live.record = next;
     live.suggestion = undefined;
@@ -3588,7 +3611,9 @@ export class Sessions implements ToolSessions {
     for (const request of requests) {
       turn.requests.delete(request.id);
       turn.record?.answered(request.id, closing.outcome);
+      live.timeline.release(request.id, now);
     }
+    if (live.turn === turn) worksOn(live.turn, now);
     live.record = next;
     this.#put(live);
     for (const request of requests) {
@@ -3627,6 +3652,7 @@ export class Sessions implements ToolSessions {
     for (const { live: other, turn, request, next } of answered) {
       turn.requests.delete(request.id);
       turn.record.answered(request.id, "answered");
+      worksOn(turn, now);
       other.record = next;
       this.#put(other);
       this.#logClosed(other.record.id, request.id, request.kind, "answered");
@@ -3848,7 +3874,7 @@ export class Sessions implements ToolSessions {
     const { turnEnd, state } = settlement(
       outcome.kind === "failed" ? { ...outcome, limit } : outcome,
     );
-    const next: SessionRecord = { ...live.record, state, limit };
+    const next: SessionRecord = { ...live.record, state, limit, lastActivity: now };
     const parent = next.parent ? this.#get(next.parent) : undefined;
     let delivery: { id: string; text: string; notice: string } | undefined;
     const requests = [...turn.requests.values()];
@@ -4177,6 +4203,7 @@ export class Sessions implements ToolSessions {
       firstChildTurn: !!starting,
       requests: new Map(),
       requestKeys: new Set(),
+      workingSince: now,
       told: new Map(),
       record: new TurnRecord({
         session: live.record.id,
@@ -4808,7 +4835,16 @@ export class Sessions implements ToolSessions {
     const oldest = (live.replacement ?? live.turn)?.requests.values().next().value;
     if (live.line.shown === undefined) live.line.offer(this.#latestLine(live));
     const line = live.line.shown ?? null;
-    return session(live.record, oldest, live.queue.length, live.hold, live.suggestion, line).data;
+    const { data } = session(
+      live.record,
+      oldest,
+      live.queue.length,
+      live.hold,
+      live.suggestion,
+      line,
+    );
+    if (live.turn && live.turn.askedAt === undefined) data.workingSince = live.turn.workingSince;
+    return data;
   }
 
   #latestLine(live: Live): SessionLine | null {
