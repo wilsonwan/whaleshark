@@ -47,6 +47,7 @@ abstract class ConversationFixture {
     internal val visible = mutableStateOf(true)
     internal val openedSessions = mutableListOf<String>()
     internal val shownSession = mutableStateOf("s")
+    internal val owner = mutableStateOf(Any())
     internal var around: @Composable (@Composable () -> Unit) -> Unit = { it() }
 
     @Before
@@ -99,15 +100,17 @@ abstract class ConversationFixture {
                         WindowLayers {
                             if (visible.value)
                                 holder.SaveableStateProvider("session") {
-                                    ConversationDetails(
-                                        snapshot,
-                                        shownSession.value,
-                                        "test",
-                                        state is MachineState.Connected,
-                                        {},
-                                        sessions,
-                                        openSession = { openedSessions += it },
-                                    )
+                                    key(owner.value) {
+                                        ConversationDetails(
+                                            snapshot,
+                                            shownSession.value,
+                                            "test",
+                                            state is MachineState.Connected,
+                                            {},
+                                            sessions,
+                                            openSession = { openedSessions += it },
+                                        )
+                                    }
                                 }
                         }
                     }
