@@ -4,6 +4,7 @@ import { forgeSignInEvents, forgeSignInMethods } from "./forge-sign-in.ts";
 import { gitHubRepositoryMethods } from "./github-repositories.ts";
 import { imageMethods } from "./images.ts";
 import { portMethods } from "./ports.ts";
+import { deviceEvents, deviceMethods } from "./devices.ts";
 import { diagnosticsMethods } from "./diagnostics.ts";
 import { recordMethods } from "./record.ts";
 import { recordReceiverMethods } from "./record-receiver.ts";
@@ -289,6 +290,7 @@ export const methods = {
   ...accessMethods,
   ...hubMethods,
   ...guestMethods,
+  ...deviceMethods,
   /** Lists the agents the server offers, and whether each can start a session now. */
   "agents.list": { params: agentsListParamsSchema, result: agentsListResultSchema },
   "agents.models": { params: agentsModelsParamsSchema, result: agentsModelsResultSchema },
@@ -632,6 +634,7 @@ export const events = {
   ...accessEvents,
   ...hubEvents,
   ...guestEvents,
+  ...deviceEvents,
   ...savedSettingsEvents,
   /** One or more changes to the directory, sent to a connection that subscribed to it. */
   "directory.changed": { data: directoryChangedSchema },

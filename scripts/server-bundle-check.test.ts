@@ -65,6 +65,7 @@ const notices = [
   ownLicence(checkoutRoot),
   ...keptPackages(machineArch).map(({ name }) => name),
   licenceText("libatomic.txt"),
+  licenceText("scrcpy.txt"),
 ].join("\n");
 
 async function standInBundle(
@@ -75,6 +76,7 @@ async function standInBundle(
     node: `#!/bin/sh\necho "$@" >> '${mark}'\nif [ "$1" = --version ]; then echo ${printed}; exit 0; fi\necho "stand-in failure" >&2\nexit 3\n`,
     "NODE-LICENSE": licenceText("node.txt"),
     "NOTICES.txt": notices,
+    "scrcpy-server": "a program for Android",
     "package.json": "{}",
     ...Object.fromEntries(Object.keys(programFiles).map((name) => [`guest/${name}`, name])),
     "lib/main.js": "export {};",
@@ -112,6 +114,11 @@ test.each([
     "a library without its licence",
     { "NOTICES.txt": notices.replace(licenceText("libatomic.txt"), "") },
     "libatomic.so.1",
+  ],
+  [
+    "the program for Android devices without its licence",
+    { "NOTICES.txt": notices.replace(licenceText("scrcpy.txt"), "") },
+    "scrcpy-server",
   ],
   ["another licence of Node", { "NODE-LICENSE": "MIT" }, "node.txt"],
 ])("%s fails before any bundle program runs", async (_name, files, named) => {

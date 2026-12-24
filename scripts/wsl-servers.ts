@@ -1,5 +1,6 @@
 import { copyFileSync, mkdirSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
+import { videoProgram } from "../apps/server/src/devices/video-program.ts";
 import { nodeCacheDir, readNodeRuntime } from "./node-runtime.ts";
 import { nightlyVariable } from "./release-version.ts";
 import { buildServerBundle, bundleDir, checkoutRoot } from "./server-bundle.ts";
@@ -23,6 +24,7 @@ export async function buildWslServers(log: (line: string) => void): Promise<void
       node: { ...runtime.platforms[platform]!, version: runtime.version },
       library: runtime.library.platforms[platform]!,
       patchelf: runtime.patchelf.platforms[platform]!,
+      videoProgram,
       cacheDir: nodeCacheDir(),
       log,
     });

@@ -1,6 +1,7 @@
 import { payloadBytes, missedPing, replyProgress, startCountingPayload } from "./test-load.ts";
 import { statSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
   maxItemBytes,
@@ -15,6 +16,8 @@ import {
   type TimelineItem,
 } from "@whaleshark/protocol";
 import { afterAll, afterEach, beforeAll, beforeEach, expect } from "vite-plus/test";
+import { migrations } from "./migrations.ts";
+import { openStorage } from "./storage.ts";
 import {
   connectProtocolClient,
   killStartedServers,
@@ -104,6 +107,19 @@ export async function stop(server: ServerProcess): Promise<void> {
   server.child.kill("SIGTERM");
   const { code } = await withTimeout(server.exited, 10_000, "the server to exit");
   expect(code).toBe(0);
+}
+
+/** The database, open, that a server which knew only the first `version` migrations leaves. */
+export async function databaseAtVersion(version: number): Promise<DatabaseSync> {
+  mkdirSync(dataDir, { mode: 0o700 });
+  const { db } = await openStorage({
+    dataDir,
+    uid: process.getuid!(),
+    migrations: migrations.slice(0, version),
+    stopRequested: () => false,
+  });
+  expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(version);
+  return db;
 }
 
 /** A client subscribed to the directory, so that it sees every change to a session. */

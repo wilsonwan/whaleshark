@@ -414,6 +414,14 @@ export class ClientConnection {
     return result;
   }
 
+  /**
+   * Writes one data frame of at most 1 MiB on a transfer that a method opened, after what was sent
+   * before. Does nothing once the connection ended.
+   */
+  sendData(transfer: number, data: Uint8Array): void {
+    if (this.#opened && !this.#end) this.#write(encodeDataFrame(transfer, data));
+  }
+
   /** The carrier's owner calls it when the carrier sent what it held, so waiting uploads write on. */
   drained(): void {
     for (const wake of this.#drainWaiters) wake();

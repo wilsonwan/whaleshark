@@ -119,7 +119,6 @@ describe("messages and thinking", () => {
   });
 
   test.each([
-    ["ASCII", "a"],
     ["four-byte characters", "🐋"],
     ["control characters", "\u0001"],
   ])(

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { expect, test } from "vite-plus/test";
+import { beforeAll, expect, test } from "vite-plus/test";
 import {
   addProject,
   connect,
@@ -14,9 +14,19 @@ import {
   waitForEmptyQueue,
   waitForState,
 } from "./test-session-server.ts";
-import type { ProtocolClient } from "./test-support.ts";
+import type { ProtocolClient, ServerProcess } from "./test-support.ts";
 
-useSessionServers();
+useSessionServers("all");
+
+let server: ServerProcess;
+let project: string;
+
+const startPaced = () => start("sessions", { WHALESHARK_FAKE_PACED: "1" });
+
+beforeAll(async () => {
+  server = await startPaced();
+  project = await addProject(await connect());
+});
 
 type Delivery = "start" | "queue" | "steer";
 
@@ -41,9 +51,8 @@ const queued = async (client: ProtocolClient, session: string) =>
   }));
 
 test("a message whose reply was lost is sent again with its key and is there once, also after a restart", async () => {
-  const server = await start();
   const client = await connect();
-  const session = await startSession(client);
+  const session = await startSession(client, "fake", project);
   const key = randomUUID();
   const lost = await connect();
   await send(lost, session, "silent once", key);
@@ -54,7 +63,7 @@ test("a message whose reply was lost is sent again with its key and is there onc
   expect(await users(client, session)).toEqual([{ id: key, text: "silent once" }]);
   await stop(server);
 
-  await start();
+  server = await startPaced();
   const later = await connect();
   expect(await send(later, session, "silent once", key)).toEqual({});
   expect(await users(later, session)).toEqual([{ id: key, text: "silent once" }]);
@@ -63,9 +72,8 @@ test("a message whose reply was lost is sent again with its key and is there onc
 });
 
 test("a message that waits keeps its key through a restart, its own turn and being removed", async () => {
-  const server = await start();
   const client = await connect();
-  const session = await startSession(client);
+  const session = await startSession(client, "fake", project);
   const [first, removed] = [randomUUID(), randomUUID()];
   await send(client, session, "slow");
   for (let time = 0; time < 2; time++) {
@@ -79,7 +87,7 @@ test("a message that waits keeps its key through a restart, its own turn and bei
   expect(await queued(client, session)).toEqual([entry]);
   await stop(server);
 
-  await start();
+  server = await startPaced();
   const later = await connect();
   await send(later, session, "silent first", first);
   expect(await queued(later, session)).toEqual([entry]);
@@ -94,9 +102,8 @@ test("a message that waits keeps its key through a restart, its own turn and bei
 });
 
 test("a message that steers is taken once", async () => {
-  await start("sessions", { WHALESHARK_FAKE_PACED: "1" });
   const client = await connect();
-  const session = await startSession(client);
+  const session = await startSession(client, "fake", project);
   const key = randomUUID();
   await send(client, session, "late-steer");
   await waitForAgentItem(client, session);
@@ -110,9 +117,7 @@ test("a message that steers is taken once", async () => {
 });
 
 test("a message that was refused is taken when it comes again, and a key counts for its own session", async () => {
-  await start();
   const client = await connect();
-  const project = await addProject(client);
   const session = await startSession(client, "fake", project);
   const other = await startSession(client, "fake", project);
   const key = randomUUID();
@@ -131,9 +136,8 @@ test("a message that was refused is taken when it comes again, and a key counts 
 });
 
 test("Undo and Send now keep the key of a message", async () => {
-  await start("sessions", { WHALESHARK_FAKE_PACED: "1" });
   const client = await connect();
-  const session = await startSession(client);
+  const session = await startSession(client, "fake", project);
   const [undone, between] = [randomUUID(), randomUUID()];
   const act = (method: "unqueue" | "restoreQueued" | "sendQueued", entry: string) =>
     client.client.call(`sessions.${method}`, { session, entry });

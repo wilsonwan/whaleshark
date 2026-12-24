@@ -114,6 +114,55 @@ class RequestInsteadTest : ConversationFixture() {
         assertTrue(box.draft.empty)
     }
 
+    private val inTheBox
+        get() = checkNotNull(sessions.composer).draft.text
+
+    @Test
+    fun wordsStandInTheMessageBoxWhenTheRequestClosesElsewhere() = runTest {
+        val machine = ask()
+        checkNotNull(sessions.composer).draft = Draft("Follow up")
+        tag("instead").performTextInput("Ports first")
+        machine.change(FakeMachine.session("s"))
+        settle()
+        assertEquals("Follow up\n\nPorts first", inTheBox)
+        text("The request no longer waits for an answer. What you wrote is in the box.")
+            .assertExists()
+    }
+
+    @Test
+    fun wordsAreKeptWhileAnotherSessionIsOpen() = runTest {
+        val machine = ask()
+        tag("instead").performTextInput("Ports first")
+        machine.change(FakeMachine.session("o"))
+        sessions.selected.value = "o"
+        settle()
+        machine.change(FakeMachine.session("s"))
+        settle()
+        sessions.selected.value = "s"
+        settle()
+        assertEquals("Ports first", inTheBox)
+    }
+
+    private fun closesOnTheWay(taken: Boolean) = runTest {
+        val machine = ask()
+        val reply = machine.hold("sessions.answer")
+        if (!taken) machine.failNext("sessions.answer", "request_closed", "Closed.")
+        val request = checkNotNull(sessions.composer?.request)
+        tag("instead").performTextInput("Ports first")
+        tag("send-instead").performClick()
+        settle()
+        compose.runOnIdle { request.leave(ended = true) }
+        assertEquals("", inTheBox)
+        reply.complete(Unit)
+        settle()
+        assertEquals(if (taken) "" else "Ports first", inTheBox)
+        assertTrue(request.instead.draft.empty)
+    }
+
+    @Test fun wordsThatTheServerTookAreNotKept() = closesOnTheWay(taken = true)
+
+    @Test fun wordsThatCameTooLateAreKept() = closesOnTheWay(taken = false)
+
     @Test
     fun tooManyWordsCannotBeSentAndSaySo() = runTest {
         val machine = ask()

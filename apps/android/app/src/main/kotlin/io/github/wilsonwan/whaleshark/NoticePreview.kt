@@ -102,6 +102,9 @@ private fun RequestDetails.Approval.wanted() =
 internal fun EntityData.Session.ending(words: String) =
     line?.takeIf { it.kind == SessionLineKind.ANSWER }?.let { short("$words: ${it.text}") }
 
+internal fun EntityData.Session.asked() =
+    line?.takeIf { it.kind == SessionLineKind.REQUEST }?.let { short(it.text) }
+
 /** One line for each input, or the input as it came when one of them would break its line. */
 private fun inputLines(input: String?): List<String> {
     if (input == null) return emptyList()

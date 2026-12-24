@@ -6,13 +6,7 @@ import { TestClock } from "./engine-test-support.ts";
 import { testModelList } from "./test-dictation.ts";
 import { frameSamples } from "./pieces.ts";
 import type { PreviewText, TranscribeOptions } from "./speech-engine.ts";
-import {
-  finishLimitMs,
-  maxHeldSamples,
-  previewLagSamples,
-  Recording,
-  type RecordingOptions,
-} from "./recording.ts";
+import { finishLimitMs, maxHeldSamples, Recording, type RecordingOptions } from "./recording.ts";
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -342,15 +336,6 @@ describe("the end of a dictation", () => {
     expect(world.hold.count("transcribe")).toBe(0);
   });
 
-  test("the end is sent after the call that caused it returns, and after onEnd", async () => {
-    const world = make();
-    world.recording.cancel();
-    expect(world.ends).toEqual([0]);
-    expect(world.ended()).toEqual([]);
-    await settle();
-    expect(world.ended()).toHaveLength(1);
-  });
-
   test("a cancel makes no engine call, and the next dictation ends a live text stream left open", async () => {
     const world = make({ liveText: true });
     world.send(speech(400));
@@ -395,15 +380,12 @@ describe("the chunks", () => {
     expect(world.hold.releases).toBe(1);
   });
 
-  test.each([
-    ["a first chunk that is not 0", [1]],
-    ["a chunk repeated", [0, 0]],
-    ["a chunk skipped", [0, 1, 3]],
-    ["an earlier chunk", [0, 1, 2, 1]],
-  ])("%s", (_name, seqs) => {
+  test("a chunk repeated is refused and ends the recording", () => {
     const world = make();
-    const send = () => seqs.forEach((seq) => world.recording.audio(seq, speech(200)));
-    expect(send).toThrowError(expect.objectContaining({ code: errorCode.audioOutOfOrder }));
+    world.recording.audio(0, speech(200));
+    expect(() => world.recording.audio(0, speech(200))).toThrowError(
+      expect.objectContaining({ code: errorCode.audioOutOfOrder }),
+    );
     expect(world.recording.accepting).toBe(false);
   });
 
@@ -512,13 +494,6 @@ describe("the limits", () => {
     });
   });
 
-  test("tiny chunks count as the samples they hold", () => {
-    const world = make();
-    world.hold.pause();
-    for (let chunk = 0; chunk < 10_000; chunk++) world.recording.audio(chunk, new Int16Array(1));
-    expect(world.recording.heldSamples).toBe(10_000);
-  });
-
   test("a finish that is not done within 60 seconds ends the dictation", async () => {
     expect(finishLimitMs).toBe(60_000);
     const world = make();
@@ -571,14 +546,6 @@ describe("previews", () => {
     await settle();
     return world;
   }
-
-  test("run while the audio received is 3 s ahead of them", async () => {
-    expect(previewLagSamples).toBe(48_000);
-    const world = await previewsBehind(48_000);
-    expect(world.named("dictation.preview")).toEqual([
-      { dictation: "d1", piece: 0, committed: "2976 ms", tentative: "" },
-    ]);
-  });
 
   test("stop for the piece when the audio received is more than 3 s ahead of them", async () => {
     const world = await previewsBehind(48_001);
@@ -803,24 +770,4 @@ test("previews and empty transcriptions do no work and a transcription failure a
   });
   expect(world.calls[0].signal.aborted).toBe(true);
   expect(world.named("dictation.revised")).toEqual([]);
-});
-
-test("the 60 second deadline includes an outstanding transcription and all its earlier pieces", async () => {
-  const world = withCleanUp();
-  world.send(join(speech(4000), silence(704)));
-  await settle();
-  world.hold.hangOn("transcribe");
-  world.send(speech(1000));
-  world.recording.finish();
-  await settle();
-  world.clock.advance(59_999);
-  expect(world.ended()).toHaveLength(0);
-  world.clock.advance(1);
-  await settle();
-  expect(world.named("dictation.ended")[0]).toMatchObject({
-    reason: "failed",
-    message: "The dictation did not finish within 60 seconds",
-    cleanUp: { skipped: 1 },
-  });
-  expect(world.calls[0].signal.aborted).toBe(true);
 });

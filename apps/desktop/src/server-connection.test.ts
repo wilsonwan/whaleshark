@@ -127,6 +127,7 @@ describe("hello and states", () => {
         "side-chats",
         "queue-edits",
         "queue-actions",
+        "devices",
         "file-names",
         "message-keys",
         "go-on",
@@ -799,6 +800,52 @@ test("a switch releases even a pending transfer on its original connection", asy
   expect(last().requests()).toHaveLength(2);
   connection.close();
   expect(await first).toMatchObject({ outcome: "failure" });
+});
+
+test("the page answers only on the transfer of a device, and a new page leaves the devices", async () => {
+  const { connection, last } = setup();
+  last().hello();
+  await settle();
+  const [device, terminal] = [maxUploadTransfer + 1, maxUploadTransfer + 2];
+  const bytes = Uint8Array.of(1, 0, 0, 0, 9);
+  void connection.request("devices.list", { watch: true });
+  void connection.request("terminals.attach", { terminal: "one", transfer: terminal });
+  const attach = { device: "emulator-5554", transfer: device, quality: "high" };
+  void connection.request("devices.attach", attach);
+  connection.sendData(terminal, bytes, "local");
+  connection.sendData(device, bytes, "other");
+  connection.sendData(device, new Uint8Array(100_000), "local");
+  connection.sendData(device, "text", "local");
+  connection.sendData(device, bytes, "local");
+  expect(last().frames).toEqual([{ transfer: device, data: bytes }]);
+
+  connection.pageReset();
+  expect(
+    last()
+      .requests()
+      .slice(3)
+      .map(({ method, params }) => [method, params]),
+  ).toEqual([
+    ["terminals.detach", { transfer: terminal }],
+    ["devices.detach", { transfer: device }],
+    ["devices.unwatch", {}],
+  ]);
+  connection.sendData(device, bytes, "local");
+  expect(last().frames).toHaveLength(1);
+});
+
+test("the transfer of a device that ended is free again", async () => {
+  const { connection, last } = setup();
+  last().hello();
+  await settle();
+  const transfer = maxUploadTransfer + 1;
+  const attach = { device: "emulator-5554", transfer, quality: "high" };
+  void connection.request("devices.attach", attach);
+  last().send({ type: "event", name: "devices.ended", data: { transfer, reason: "gone" } });
+  connection.sendData(transfer, Uint8Array.of(2), "local");
+  expect(last().frames).toEqual([]);
+  void connection.request("devices.attach", attach);
+  expect(last().requests()).toHaveLength(2);
 });
 
 describe("the record of the app's side", () => {

@@ -33,7 +33,10 @@ const sending = () =>
   screen.queryAllByRole("article", { name: "You, not sent yet" }).map((row) => row.textContent);
 const noAnswer = failed<void>(appFailures.timeout);
 
-afterEach(restoreRealTimers);
+afterEach(() => {
+  vi.restoreAllMocks();
+  restoreRealTimers();
+});
 
 function start(sessions: Session[] = [session("a")], features = [messageKeysFeature]) {
   const app = startApp({ sessions, agents: [steers], features });
@@ -58,6 +61,16 @@ test("a message stands in the conversation at once, while a slow server has not 
   expect(screen.getAllByText("Name the file")).toHaveLength(1);
   await act(async () => reply.resolve(done()));
   expect(screen.getAllByText("Name the file")).toHaveLength(1);
+});
+
+test("a message shows as on its way also when the timer comes before its time by the clock", async () => {
+  const { user, source } = start();
+  source.send.mockReturnValueOnce(deferred<Outcome<void>>().promise);
+  await openSession();
+  const stopped = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(stopped);
+  await write(user, "Name the file");
+  await waitFor(() => expect(sending()).toEqual(["Name the fileSending…"]));
 });
 
 test("a message without an answer goes again with the same key, and never back into the box", async () => {

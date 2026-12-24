@@ -245,6 +245,13 @@ internal fun ShellScreen(shell: Shell) {
         composing = false
         pages = next.toList()
     }
+    fun openProject(connection: String, project: String) {
+        val sessions = machines?.find { it.entry.id == connection }?.sessions ?: return
+        val epoch = sessions.link.directory.snapshot.value.cursor?.epoch ?: return
+        sessions.projects.open(project, epoch, alone = true)
+        show("projects", connection = connection)
+    }
+    fun machineOf(connection: String) = machines?.find { it.entry.id == connection }
     LaunchedEffect(machines, subject, pages) {
         val saved = machines?.map { it.entry.id } ?: return@LaunchedEffect
         if (subject !in saved) pages = pages.takeWhile { it !in connectionPages }
@@ -383,7 +390,9 @@ internal fun ShellScreen(shell: Shell) {
     val all = machines
     val app = activity?.application as? WhalesharkApp
     val forgeOverview = app?.forge ?: retain { ForgeOverview(MainScope(), null) }
+    val prompts = retain { PromptKeeper() }
     CompositionLocalProvider(
+        LocalPromptKeeper provides prompts,
         LocalPhoneSettings provides (app?.phone ?: LocalPhoneSettings.current),
         LocalReading provides (app?.reading ?: LocalReading.current),
         LocalVoice provides (app?.voice ?: LocalVoice.current),
@@ -394,8 +403,15 @@ internal fun ShellScreen(shell: Shell) {
         LocalHub provides app?.hub,
         LocalServers provides machines.orEmpty(),
         LocalOpenSettings provides { show(it) },
+        LocalProjectDoors provides
+            ProjectDoors(
+                ::openProject,
+                { connection, id -> machineOf(connection)?.let { openSession(it, id) } },
+                { connection, row, to -> machineOf(connection)?.let { openPlace(it, row, to) } },
+            ),
         LocalOpenAgent provides { machine, agent -> show("agents/$agent", connection = machine) },
     ) {
+        prompts.Show()
         Surface(Modifier.fillMaxSize()) {
             if (all != null)
                 BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -907,7 +923,10 @@ internal fun ShellScreen(shell: Shell) {
                         ) { next ->
                             refusal = null
                             when (next) {
-                                "projects" -> show(next)
+                                "projects" -> {
+                                    for (one in all) one.sessions?.projects?.leaveAlone()
+                                    show(next)
+                                }
                                 "archived" -> {
                                     pages = emptyList()
                                     openArchive()

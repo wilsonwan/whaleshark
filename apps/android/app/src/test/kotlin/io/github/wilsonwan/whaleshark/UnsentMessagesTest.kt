@@ -35,12 +35,15 @@ class UnsentMessagesTest {
 
     private fun kept() = phone.root.resolve("outbox").listFiles().orEmpty().map(File::readText)
 
-    private fun load() = Outbox(OutboxFiles { phone.root }).also { runBlocking { it.load() } }
+    private fun TestScope.newOutbox() =
+        Outbox(OutboxFiles { phone.root }, UnconfinedTestDispatcher(testScheduler))
+
+    private suspend fun TestScope.load() = newOutbox().also { it.load() }
 
     private var app: CoroutineScope? = null
 
     /** Closes the app that was open, and opens it again. */
-    private fun TestScope.follow(link: MachineLink = machine) {
+    private suspend fun TestScope.follow(link: MachineLink = machine) {
         app?.cancel()
         val scope = CoroutineScope(backgroundScope.coroutineContext + Job())
         app = scope
@@ -68,12 +71,7 @@ class UnsentMessagesTest {
         follow()
     }
 
-    /** The outbox writes its files on another thread. */
-    private fun TestScope.rest() =
-        repeat(20) {
-            testScheduler.runCurrent()
-            Thread.sleep(2)
-        }
+    private fun TestScope.rest() = testScheduler.runCurrent()
 
     private suspend fun TestScope.away() {
         machine.drop()
@@ -119,6 +117,29 @@ class UnsentMessagesTest {
         assertEquals(listOf(key to "while away"), arrived())
         assertTrue(held.isEmpty())
         assertTrue(kept().isEmpty())
+    }
+
+    @Test
+    fun whatThePhoneKeptStandsBeforeAMessageWrittenBeforeItWasRead() = runTest {
+        open()
+        away()
+        write("kept")
+        val kept = held.single()
+        fun late(text: String) =
+            newOutbox().also { late ->
+                late.change(place) {
+                    it + kept.copy(key = text, content = kept.content.copy(text = text))
+                }
+            }
+        val first = late("first")
+        first.load()
+        assertEquals(listOf(kept.key, "first"), first[place].map { it.key })
+        first.load()
+        first.save()
+        val second = late("second")
+        second.save()
+        assertEquals(listOf(kept.key, "first", "second"), second[place].map { it.key })
+        assertEquals(second[place], load()[place])
     }
 
     private suspend fun TestScope.changeOf(text: String, to: String) {
@@ -263,6 +284,29 @@ class UnsentMessagesTest {
         assertEquals(
             listOf("second"),
             machine.waiting("s").map { it.getValue("text").jsonPrimitive.content },
+        )
+        assertTrue(held.isEmpty())
+    }
+
+    @Test
+    fun aLateCorrectionThatFindsATurnRunningGoesToThatTurn() = runTest {
+        open()
+        machine.capabilities("steer")
+        write("go")
+        away()
+        write("second", SendAction.STEER)
+        write("third", SendAction.STEER)
+        val old = System.currentTimeMillis() - 60_000
+        outbox.change(place) { all -> all.map { it.copy(at = old) } }
+        machine.change(FakeMachine.session("s"))
+        machine.setQueue("s", emptyList())
+        back()
+        assertEquals(
+            listOf("second" to "steer", "third" to "steer"),
+            machine.waiting("s").map { row ->
+                fun text(name: String) = row.getValue(name).jsonPrimitive.content
+                text("text") to text("kind")
+            },
         )
         assertTrue(held.isEmpty())
     }

@@ -785,6 +785,20 @@ describe("machines sharing one bridge", () => {
   });
 });
 
+test("answers on a transfer go to its own connection, and need a desktop app that has them", async () => {
+  const sendData = vi.fn();
+  const { raw, pushState } = rawServer();
+  const server = readServer({ ...raw, sendData })!;
+  const bytes = Uint8Array.of(2);
+  server.sendData!(7, bytes, 2);
+  pushState(connected);
+  server.sendData!(7, bytes, 1);
+  expect(sendData).not.toHaveBeenCalled();
+  server.sendData!(7, bytes, 2);
+  expect(sendData).toHaveBeenCalledExactlyOnceWith(7, bytes, "local", 2);
+  expect("sendData" in readServer(raw)!).toBe(false);
+});
+
 describe("uploading through the preload", () => {
   const params = { name: "n", size: 1 };
   const attachment = { ...params, id: "a1", kind: "file", mediaType: null };

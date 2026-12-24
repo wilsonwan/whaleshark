@@ -3,7 +3,6 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -70,7 +69,6 @@ internal fun Composer(
             draft.chips.isNotEmpty() ||
             draft.excerpts.isNotEmpty() ||
             draft.attempted != null
-    val permitting = rememberSaveable { mutableStateOf(false) }
     val choosing = controls.modelSheet
     val prediction =
         controls
@@ -275,9 +273,8 @@ internal fun Composer(
                             .takeIf {
                                 connection == null
                             },
-                    open = controls.input.focused || choosing.open || permitting.value,
+                    open = controls.input.focused || choosing.open,
                     focus = focus,
-                    permissions = choices.permissions { permitting.value = true },
                     waiting = ask?.let { { RequestLine(it) { collapse(false) } } },
                     dictate =
                         speech?.takeIf { controls.dictating || !session.running || unwritten },
@@ -300,7 +297,6 @@ internal fun Composer(
                 }
         }
     }
-    if (permitting.value) PermissionSheet(choices) { permitting.value = false }
     if (confirm && hold != null && connection != null)
         Confirm(
             "Stop the background work? The hold ends, and when no turn is running the agent's process ends, and with it what the agent started in the background.",

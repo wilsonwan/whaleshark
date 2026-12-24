@@ -257,6 +257,10 @@ const noSettings = () => {
 
 export const fewProjects = 3;
 
+const noDevices = () => {
+  throw new Error("This test setup shows no devices");
+};
+
 const noProjects = () => {
   throw new Error("This test setup has no projects table");
 };
@@ -443,6 +447,10 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "terminals.read": noProjects,
     "terminals.resize": noProjects,
     "terminals.close": noProjects,
+    "devices.list": noDevices,
+    "devices.unwatch": noDevices,
+    "devices.attach": noDevices,
+    "devices.detach": noDevices,
     "files.search": noProjects,
     "browser.announce": noProjects,
     "pages.read": noSessions,
@@ -1222,7 +1230,6 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
-  two: withMigrations(migrations.slice(0, 2)),
   "agent-setup": withAdapters([setupAdapter]),
   sessions: {
     migrations,
@@ -1262,9 +1269,6 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
-  "real-four": withMigrations(migrations.slice(0, 4)),
-  "real-six": withMigrations(migrations.slice(0, 6)),
-  "real-nine": withMigrations(migrations.slice(0, 9)),
   "real-eleven": withMigrations(migrations.slice(0, 11)),
   // A database that can grow by only 64 pages: a disk that fills while a turn runs.
   "full-disk": {

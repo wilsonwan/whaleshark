@@ -20,9 +20,10 @@ should be and what must stay as it is.
   agent, and gets shorter with each letter. Both are also in the menu of **+** there. Skills are
   listed before the agent has started, and the commands of some agents only after its first answer.
 - Press **+**, then **Attach files or images** to add a picture or a file.
-- On the desktop, press **+**, then **Saved prompts** to keep a text that you use often. It begins with
-  what stands in the box. Press a prompt to put it into the box, where you can still change it. Under a message of
-  your own, **Save as prompt** does the same. Your prompts are the same on all your devices.
+- Press **+**, then **Saved prompts** to keep a text that you use often. It begins with what stands in
+  the box. Press a prompt to put it into the box, where you can still change it. Under a message of
+  your own, **Save as prompt** does the same. On the phone, press and hold the message for it. Your
+  prompts are the same on all your devices.
 - Press **Dictate** to speak instead of type. The first time, you download a speech model. On the
   desktop, bars in the message box move with your voice, and point at them to see which model listens
   and where. Press the stop button to keep the words in the box, **Send** to send them as soon as they
@@ -263,6 +264,19 @@ when you close it. If the phone asks for it, update **Android System WebView** i
 
 The page comes through the connection that the app already has. **Allow port forwarding** in the
 settings of the computer turns this off.
+
+## See an Android emulator on the desktop
+
+When an Android emulator runs on the computer of the session, you can watch it beside the
+conversation, also when that computer is somewhere else.
+
+1. Open the tools pane and choose **Device**. If one emulator runs, you see its screen at once.
+   Otherwise choose one from the list.
+2. Press the name above the screen to see the list again.
+
+You can look for now, but not touch. Whaleshark finds the emulators of the Android SDK on that computer
+and does not start them itself. On a slow connection, or when the computer is very busy, the picture
+becomes smaller so that it stays in time. Nothing is sent while nobody looks.
 
 ## Worktrees
 

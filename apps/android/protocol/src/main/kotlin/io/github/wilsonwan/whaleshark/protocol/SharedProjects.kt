@@ -14,7 +14,8 @@ private const val FOLDER = "folder:"
 /** The key of a project without an address, by the name of its [folder]. */
 fun folderKey(folder: String) = FOLDER + folder
 
-private val projectLists = setOf("projectNames", "projectWorktrees", "projectsApart")
+private val projectLists =
+    setOf("projectNames", "projectWorktrees", "projectsApart", "projectAgents", "projectIcons")
 private val removalKeptMs = DAYS.toMillis(180)
 private val unusedKeptMs = DAYS.toMillis(30)
 

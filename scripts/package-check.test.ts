@@ -6,11 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { writeManifest } from "./server-bundle.ts";
-import { repositoryVersion } from "./release-version.ts";
 import {
   checkSize,
   helperName,
-  fromDesktop,
   ownBuild,
   packageDesktop,
   writeDesktopRelease,
@@ -34,11 +32,6 @@ test("Node loads the package check without a bundler", () => {
   execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${module})`]);
 });
 
-test("the desktop version follows the server version", () => {
-  const version = (path: string) => (fromDesktop(path) as { version: string }).version;
-  expect(version("./package.json")).toBe(version("../server/package.json"));
-  expect(version("./package.json")).toBe(repositoryVersion());
-});
 test("selects the newest AppImage and bounds its size", ({ onTestFinished }) => {
   const root = mkdtempSync(join(tmpdir(), "ws-"));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));

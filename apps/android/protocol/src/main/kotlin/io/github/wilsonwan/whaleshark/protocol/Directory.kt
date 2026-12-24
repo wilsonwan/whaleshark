@@ -45,7 +45,9 @@ sealed interface EntityData {
      * environment variables, plain and secret, in the server's order. [sharedKey] is the same for
      * one project on every computer. It is null for a project that stays alone, and when an older
      * server sends none. [address] is where its repository is, without a secret. [apart] tells that
-     * the person keeps it apart from others with the same key.
+     * the person keeps it apart from others with the same key. [startAgent], [startMode], which is
+     * an open string, and [icon] are null while the project follows its computer. [icon] is the
+     * path of a picture in the project, or [LETTER_ICON].
      */
     data class Project(
         val name: String,
@@ -55,6 +57,9 @@ sealed interface EntityData {
         val sharedKey: String? = null,
         val address: String? = null,
         val apart: Boolean = false,
+        val startAgent: NewSessionAgent? = null,
+        val startMode: String? = null,
+        val icon: String? = null,
     ) : EntityData {
         override val kind: String
             get() = "project"
@@ -76,7 +81,9 @@ sealed interface EntityData {
      * when nothing is linked and when an older server sends none. [line] is null when an older
      * server sends none. [parent] is the session whose agent started this one, if any.
      * [workingSince] is when the turn started, moved on by the time it waited for answers. It is
-     * null while no turn works and when an older server sends none.
+     * null while no turn works and when an older server sends none. [background] is what the agent
+     * runs beside the conversation, with the few that ended last. It is null when there is nothing
+     * and when an older server sends none.
      */
     data class Session(
         val project: String,
@@ -107,6 +114,7 @@ sealed interface EntityData {
         val workingSince: Long? = null,
         val startedBy: String? = null,
         val schedule: String? = null,
+        val background: List<SessionBackground>? = null,
         /** Null unless a usage limit stopped the session's last turn. */
         val limitAction: LimitAction? = null,
     ) : EntityData {
@@ -257,7 +265,7 @@ internal val serverId = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 internal val agentId = Regex("[a-z][a-z0-9]*")
 internal val requestId = Regex("[A-Za-z0-9-]{1,${ProtocolLimits.MAX_REQUEST_ID_LENGTH}}")
 
-private fun readBounded(value: JsonElement, path: String, max: Int): String {
+internal fun readBounded(value: JsonElement, path: String, max: Int): String {
     val text = readString(value, path)
     if (text.length > max) invalid(path, "expected at most $max characters")
     return text
@@ -385,6 +393,12 @@ internal fun readProject(data: Fields) =
             data.optional("sharedKey") { value, path -> readText(value, path, MAX_ADDRESS) },
         address = data.optional("address") { value, path -> readText(value, path, MAX_ADDRESS) },
         apart = data.optional("apart", ::readBoolean) == true,
+        startAgent = data.optional("startAgent", ::readNewSessionAgent),
+        startMode =
+            data.optional("startMode") { value, path ->
+                readText(value, path, ProtocolLimits.MAX_MODE_ID_LENGTH)
+            },
+        icon = data.optional("icon") { value, path -> readBounded(value, path, MAX_ICON_PATH) },
     )
 
 internal fun readSession(data: Fields): EntityData.Session {
@@ -463,6 +477,7 @@ internal fun readSession(data: Fields): EntityData.Session {
             data.nullable("schedule") { value, path ->
                 readText(value, path, ProtocolLimits.MAX_ENTITY_ID_LENGTH)
             },
+        background = readBackground(data),
         limitAction =
             data.nullable("limitWait") { value, path ->
                 val action = Fields(readObject(value, path), path).string("action")

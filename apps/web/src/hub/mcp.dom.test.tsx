@@ -264,6 +264,7 @@ test("moves a server to the hub without its key, and offers to remove the old on
     { ...tickets, computers: null, moved: true, by: ownKept.app() },
   ]);
   expect(await screen.findByText(/It stays on here until the one on the hub works/)).toBeTruthy();
+  await screen.findByRole("group", { name: "hub-tickets" });
   expect(row("hub-tickets").getByText("Needs a key")).toBeTruthy();
   await act(async () =>
     desk.tell({
