@@ -1,7 +1,12 @@
 import { ownKept } from "../saved-settings";
 import { writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen } from "@testing-library/react";
-import { deviceChange, type Entity, type Notification } from "@whaleshark/protocol";
+import {
+  deviceChange,
+  type Entity,
+  type Notification,
+  type ScheduleRun,
+} from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { sampleSetup } from "../agents/mock";
 import { readDesktop } from "../desktop/desktop";
@@ -741,6 +746,64 @@ test("a failed automation run is shown, and a click opens its run history", asyn
   });
   act(() => click(automationKey));
   expect(currentView(getHistory())).toEqual({ kind: "schedules", machine: "local", id: schedule });
+});
+
+const automationId = "a".repeat(22);
+const automationFailed: Notification = {
+  id: "auto",
+  schedule: automationId,
+  cause: "automation-failed",
+  request: null,
+  at: 1,
+};
+
+function schedule(seq: number, outcome: ScheduleRun["outcome"]): Entity {
+  const lastRun = { outcome, at: seq };
+  const data = { enabled: true, nextDueAt: null, updatedAt: 1, lastRun };
+  return { kind: "schedule", id: automationId, seq, data };
+}
+
+test("a failed automation is told until it runs again without failing or is deleted", async () => {
+  const { fake, part, close } = follow();
+  const automationKey = "local/schedule:" + automationId;
+  await settle();
+  await directory(fake, [schedule(1, "failed")]);
+  await snapshot(fake);
+  send(fake, automationFailed);
+  expect(part.show).toHaveBeenCalledOnce();
+  fake.setState(connectedState(2));
+  await directory(fake, [schedule(2, "failed")], 2);
+  await snapshot(fake, [automationFailed], 2);
+  fake.changed(2, "e", 1, 2, [schedule(3, "starting")]);
+  await settle();
+  expect(part.close).not.toHaveBeenCalled();
+  fake.changed(2, "e", 2, 3, [schedule(4, "started")]);
+  await settle();
+  expect(part.close).toHaveBeenCalledExactlyOnceWith(automationKey);
+  send(fake, { ...automationFailed, id: "late" }, 2);
+  expect(part.show).toHaveBeenCalledOnce();
+  fake.changed(2, "e", 3, 4, [schedule(5, "failed")]);
+  send(fake, { ...automationFailed, id: "again" }, 2);
+  expect(part.show).toHaveBeenCalledTimes(2);
+  part.close.mockClear();
+  const gone: Entity = { kind: "schedule", id: automationId, seq: 6, data: { removed: true } };
+  fake.changed(2, "e", 4, 5, [gone]);
+  await settle();
+  expect(part.close).toHaveBeenCalledExactlyOnceWith(automationKey);
+  close();
+});
+
+test("a computer that was removed takes the notice of its automation along", async () => {
+  const { fake, part, machines, close } = follow();
+  await settle();
+  await directory(fake, [schedule(1, "failed")]);
+  await snapshot(fake);
+  send(fake, automationFailed);
+  fake.setState({ state: "connecting", ...onLocal });
+  expect(part.close).not.toHaveBeenCalled();
+  machines.set([remote]);
+  expect(part.close).toHaveBeenCalledExactlyOnceWith("local/schedule:" + automationId);
+  close();
 });
 
 test("a guest link that was made is shown unless all notifications are off, and a click goes nowhere", async () => {
