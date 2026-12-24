@@ -6,6 +6,7 @@ import {
   GitPullRequest,
   Globe,
   MessagesSquare,
+  Smartphone,
   type LucideIcon,
 } from "lucide-react";
 import { useSyncExternalStore } from "react";
@@ -16,6 +17,7 @@ export const toolTabs = [
   "pull-request",
   "files",
   "browser",
+  "device",
   "subagents",
   "side-chat",
 ] as const;
@@ -27,6 +29,7 @@ export const toolTabLabels: Record<ToolTab, string> = {
   "pull-request": "PRs",
   files: "Files",
   browser: "Browser",
+  device: "Device",
   subagents: "Subagents",
   "side-chat": "Side chat",
 };
@@ -37,6 +40,7 @@ export const toolTabIcons: Record<ToolTab, LucideIcon> = {
   "pull-request": GitPullRequest,
   files: Folder,
   browser: Globe,
+  device: Smartphone,
   subagents: Bot,
   "side-chat": MessagesSquare,
 };
@@ -47,6 +51,7 @@ export const toolTabKeys: Record<ToolTab, string> = {
   "pull-request": "P",
   files: "F",
   browser: "B",
+  device: "D",
   subagents: "S",
   "side-chat": "A",
 };

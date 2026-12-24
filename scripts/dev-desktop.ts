@@ -2,11 +2,13 @@ import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite-plus";
+import { downloadVideoProgram } from "./dev-video-program.ts";
 import { devDataDirOrExit, devDesktopArgs } from "./dev-instance.ts";
 import { restartDevExitCode } from "../apps/desktop/src/window-channels.ts";
 import { runElectron } from "./electron-process.ts";
 
 const dataDir = devDataDirOrExit(fileURLToPath(new URL("..", import.meta.url)), homedir());
+await downloadVideoProgram();
 
 const build = spawnSync("pnpm", ["--filter", "@whaleshark/desktop", "build"], {
   stdio: "inherit",

@@ -186,7 +186,9 @@ interface Attempt {
   stableTimer?: Timer;
   timedOut: boolean;
   timedOutRequests: number;
-  transfers: Map<number, { detaching: boolean }>;
+  /** The page follows the list of devices, which costs the computer something. */
+  followsDevices?: boolean;
+  transfers: Map<number, { shows: Shown; detaching: boolean }>;
   dictation?: string;
   lastEnded?: string;
   /** How many times the server sent something. */
@@ -229,6 +231,17 @@ const waitsForChange: ReadonlySet<ConnectionState["state"]> = new Set([
 const startEnds: ReadonlySet<ConnectionState["state"]> = new Set(["not-installed", "not-running"]);
 
 const encoder = new TextEncoder();
+/** What a page can show from the data frames of a transfer. */
+type Shown = "terminals" | "devices";
+const maxAnswerBytes = 64 * 1024;
+
+function shownBy(method: string): [Shown, "attach" | "detach" | undefined] {
+  const [area, action] = method.split(".");
+  const shows = area === "devices" ? "devices" : "terminals";
+  if (area !== shows || (action !== "attach" && action !== "detach")) return [shows, undefined];
+  return [shows, action];
+}
+
 const uploadParams = attachmentsUploadParamsSchema.omit({ transfer: true });
 
 export function connectionNumbers(): () => number {
@@ -471,8 +484,9 @@ export class ServerConnection {
     if (attempt) {
       for (const [transfer, state] of attempt.transfers) {
         if (state.detaching) continue;
-        void this.#request("terminals.detach", { transfer });
+        void this.#request(`${state.shows}.detach`, { transfer });
       }
+      if (attempt.followsDevices) void this.#request("devices.unwatch", {});
     }
     if (attempt?.dictation) {
       this.#cancelDictation(attempt, attempt.dictation);
@@ -609,7 +623,7 @@ export class ServerConnection {
       };
     }
     if (
-      method.startsWith("terminals.") &&
+      (method.startsWith("terminals.") || method.startsWith("devices.")) &&
       options &&
       typeof options === "object" &&
       "connection" in options &&
@@ -619,7 +633,11 @@ export class ServerConnection {
     }
     const transfer = (parsed.data as { transfer?: number }).transfer;
     let reservation = transfer === undefined ? undefined : attempt.transfers.get(transfer);
-    if (method === "terminals.attach" && transfer !== undefined) {
+    if (method === "devices.unwatch") attempt.followsDevices = false;
+    if (method === "devices.list" && (parsed.data as Params<"devices.list">).watch)
+      attempt.followsDevices = true;
+    const [shows, action] = shownBy(method);
+    if (action === "attach" && transfer !== undefined) {
       if (reservation)
         return {
           outcome: "error",
@@ -627,9 +645,9 @@ export class ServerConnection {
           code: "invalid_params",
           message: "That transfer is still in use.",
         };
-      reservation = { detaching: false };
+      reservation = { shows, detaching: false };
       attempt.transfers.set(transfer, reservation);
-    } else if (method === "terminals.detach" && reservation) {
+    } else if (action === "detach" && reservation) {
       reservation.detaching = true;
     }
     return new Promise<RequestOutcome>((resolve) => {
@@ -650,14 +668,14 @@ export class ServerConnection {
           transfer !== undefined &&
           reservation &&
           reservation === attempt.transfers.get(transfer) &&
-          ((method === "terminals.detach" && outcome.outcome === "result") ||
-            (method === "terminals.attach" &&
+          ((action === "detach" && outcome.outcome === "result") ||
+            (action === "attach" &&
               !reservation.detaching &&
               outcome.outcome === "error" &&
               outcome.code !== "invalid_result"))
         ) {
           attempt.transfers.delete(transfer);
-        } else if (method === "terminals.detach" && reservation && outcome.outcome === "error") {
+        } else if (action === "detach" && reservation && outcome.outcome === "error") {
           reservation.detaching = false;
         }
         clearTimeout(timer);
@@ -759,6 +777,15 @@ export class ServerConnection {
       clearTimeout(timer);
       if (this.#uploads.get(id) === upload) this.#uploads.delete(id);
     }
+  }
+
+  /** Sends what the page answers on the transfer of a device that it shows. */
+  sendData(transfer: unknown, bytes: unknown, machine: unknown): void {
+    const attempt = this.#attempt;
+    if (machine !== this.#machine || typeof transfer !== "number") return;
+    if (!(bytes instanceof Uint8Array) || bytes.length < 1 || bytes.length > maxAnswerBytes) return;
+    const shown = attempt?.transfers.get(transfer);
+    if (shown?.shows === "devices" && !shown.detaching) attempt?.client.sendData(transfer, bytes);
   }
 
   dropUpload(id: unknown, machine: unknown): void {
@@ -1009,6 +1036,7 @@ export class ServerConnection {
     if (event.name === "phones.changed")
       for (const listener of this.#phoneListeners) listener(event.data.phones.length);
     if (!page) return;
+    if (event.name === "devices.ended") attempt.transfers.delete(event.data.transfer);
     if (event.name === "terminals.resync" && attempt.transfers.get(event.data.transfer)?.detaching)
       return;
     if (event.name === "dictation.ended") {

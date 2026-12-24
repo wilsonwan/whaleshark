@@ -548,6 +548,16 @@ class SessionExamplesTest {
             }
             "projects.setApart" ->
                 setProjectApart(p.str("project"), p.getValue("apart").jsonPrimitive.boolean)
+            "projects.setChoices" ->
+                if (p.keys != setOf("project", "icon")) null
+                else setProjectIcon(p.str("project"), p.str("icon"))
+            "projects.icons" ->
+                if (p["types"] != JsonArray(projectIconTypes.map(::JsonPrimitive))) null
+                else iconChoices(p.str("project"))
+            "projects.setWorktreeSettings" ->
+                p["worktreeByDefault"]?.let {
+                    setWorktreeByDefault(p.str("project"), it.jsonPrimitive.boolean)
+                }
             "projects.repositories" -> projectRepositories()
             "projects.rename" -> renameProject(p.str("id"), p.str("name"))
             "projects.setTrust" ->
@@ -960,6 +970,8 @@ class SessionExamplesTest {
                 "projects.toTrust",
                 "projects.bring",
                 "projects.setApart",
+                "projects.setChoices",
+                "projects.setWorktreeSettings",
                 "forge.repositories",
                 "forge.repository",
                 "clones.cancel",
@@ -1029,6 +1041,7 @@ class SessionExamplesTest {
                 "projects.setTrust",
                 "projects.setSecret",
                 "projects.icon",
+                "projects.icons",
                 "projects.removal",
                 "projects.remove",
                 "settings.update",
@@ -1419,6 +1432,13 @@ class SessionExamplesTest {
                         }
                         if (method == SessionMethods.listPorts) {
                             compareFields(raw["ports"], result)
+                            continue
+                        }
+                        if (method == SessionMethods.projectIcons) {
+                            assertEquals(
+                                raw.getValue("icons").jsonArray.map { it.jsonObject.str("path") },
+                                result.map { (it as IconChoice).path },
+                            )
                             continue
                         }
                         if (method == SessionMethods.pages) {

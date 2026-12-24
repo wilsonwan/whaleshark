@@ -6,6 +6,8 @@ export const serverChannels = {
   request: "server:request",
   upload: "server:upload",
   dropUpload: "server:drop-upload",
+  /** Message: the page answers on a transfer that it opened. */
+  sendData: "server:send-data",
   /** Message: the page asks for an attempt now. */
   retry: "server:retry",
   /** Message: the preload acknowledges a count of events it has passed to the page. */

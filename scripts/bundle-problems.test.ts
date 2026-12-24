@@ -38,6 +38,7 @@ const good = {
   node: elf(),
   "NODE-LICENSE": "licence",
   "libatomic.so.1": elf(),
+  "scrcpy-server": "a program for Android",
   "package.json": "{}",
   "bundle.json": "{}",
   "lib/main.js": "export {};",
@@ -50,10 +51,12 @@ test("a bundle of a Linux x64 program, its code and the kept packages has no pro
   expect(bundleProblem(dir, x64)).toBeUndefined();
 });
 
-test("the program for guests is there whole, with nothing of the server beside it", () => {
+test("the program for guests and the one for Android devices are there whole, with nothing of the server beside the first", () => {
   put(good);
   rmSync(join(dir, "guest/web.mjs"));
   expect(bundleProblem(dir, x64)).toBe("guest/web.mjs is not built");
+  rmSync(join(dir, "scrcpy-server"));
+  expect(bundleProblem(dir, x64)).toBe("scrcpy-server is not in the bundle");
   put({ ...good, "guest/server.mjs": "export {};" });
   expect(bundleProblem(dir, x64)).toBe("guest/server.mjs is not part of the program for guests");
 });
@@ -156,6 +159,7 @@ const goodArm64 = {
   node: elf({ machine: 0xb7 }),
   "NODE-LICENSE": "licence",
   "libatomic.so.1": elf({ machine: 0xb7 }),
+  "scrcpy-server": "a program for Android",
   "package.json": "{}",
   "bundle.json": "{}",
   "lib/main.js": "export {};",

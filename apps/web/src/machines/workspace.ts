@@ -12,6 +12,7 @@ import { sampleBrowser } from "../browser/mock";
 import type { Desktop } from "../desktop/desktop";
 import { unavailableServer, type MachineState } from "../desktop/server";
 import { retireCloudRequests } from "../dictation/cloud-actions";
+import { createDeviceServerSource, type DeviceSource } from "../devices";
 import { createDictationServerSource } from "../dictation/server-source";
 import { createMockReadAloud } from "../read-aloud/mock";
 import { createReadAloudServerSource, type ReadAloudSource } from "../read-aloud";
@@ -50,6 +51,8 @@ export interface Tools {
   git: GitSource;
   files: FilesSource;
   terminals: TerminalSource;
+  /** Absent where no real server is behind the tools. */
+  devices?: DeviceSource;
   dictation: DictationSource;
   readAloud: ReadAloudSource;
 }
@@ -227,6 +230,7 @@ function bindTools(machine: string, tools: Tools, source: SessionSource): Tools 
   }
   return {
     terminals: tools.terminals,
+    devices: tools.devices,
     dictation: tools.dictation,
     readAloud: tools.readAloud,
     git: {
@@ -345,6 +349,7 @@ export function createWorkspace(desktop: Desktop) {
           readAloud,
           files: createFilesServerSource(server),
           terminals: createTerminalServerSource(server),
+          devices: createDeviceServerSource(server),
         },
         source,
       ),
@@ -366,6 +371,7 @@ export function createWorkspace(desktop: Desktop) {
   if (sample) store.sampleBrowser = sampleBrowser(merged.root);
   const offline = unavailableServer(null);
   const fallback = {
+    devices: undefined,
     git: createGitServerSource(offline),
     files: createFilesServerSource(offline),
     terminals: createTerminalServerSource(offline),

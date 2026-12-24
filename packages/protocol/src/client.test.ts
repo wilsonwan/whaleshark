@@ -109,6 +109,7 @@ describe("client connection", () => {
           "side-chats",
           "queue-edits",
           "queue-actions",
+          "devices",
           "file-names",
           "message-keys",
           "go-on",

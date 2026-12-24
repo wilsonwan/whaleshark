@@ -8,6 +8,7 @@ export type ToolsTab =
   | "pull-request"
   | "files"
   | "browser"
+  | "device"
   | "subagents"
   | "side-chat"
   | `page:${string}`;

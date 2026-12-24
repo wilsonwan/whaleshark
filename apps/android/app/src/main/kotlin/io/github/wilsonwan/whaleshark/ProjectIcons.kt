@@ -72,10 +72,15 @@ internal class ProjectIcons(private val machine: MachineSessions) {
         }
     }
 
+    /** Asks again for the icon of a project that got another one. */
+    fun changed(project: String) {
+        if (project in asked) refresh(project, Duration.ZERO)
+    }
+
     private suspend fun take(project: String, held: Held?, icon: ProjectIconImage?) {
         if (icon != null && icon.version == held?.version) return
         val data = icon?.data?.takeIf { icon.type in projectIconTypes }
-        val image = data?.let { withContext(machine.worker) { decode(it) } }
+        val image = data?.let { withContext(machine.worker) { decodeIcon(it) } }
         if (icon == null || image == null) images.remove(project)
         else images[project] = Held(icon.version, image)
         trim()
@@ -97,7 +102,7 @@ internal class ProjectIcons(private val machine: MachineSessions) {
 /** The longest side an icon is decoded to: enough for a 48dp tile on the densest screens. */
 private const val ICON_PIXELS = 192
 
-private fun decode(bytes: ByteArray): ImageBitmap? {
+internal fun decodeIcon(bytes: ByteArray): ImageBitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     val side = maxOf(bounds.outWidth, bounds.outHeight)
