@@ -923,4 +923,21 @@ describe("on its own server", () => {
     });
     expect(readdirSync(home)).toEqual(["listing"]);
   });
+
+  test("without safe cancellation only follow-ups are offered", async () => {
+    await launch("opencode-no-steer");
+    const client = await connect();
+    const session = await startSession(client, "opencode");
+    await client.client.call("sessions.send", { session, text: "steer" });
+    expect(
+      await refusal(
+        client.client.call("sessions.send", { session, text: "next", delivery: "steer" }),
+      ),
+    ).toMatchObject({ code: "unsupported" });
+    await client.client.call("sessions.send", { session, text: "next", delivery: "queue" });
+    await client.client.call("sessions.stop", { session });
+    expect((await client.client.call("sessions.queue", { session })).entries).toMatchObject([
+      { kind: "follow-up" },
+    ]);
+  });
 });

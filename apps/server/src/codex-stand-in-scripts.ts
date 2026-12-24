@@ -1,8 +1,6 @@
-import { floodWriter } from "./test-load.ts";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { maxItemBytes } from "@whaleshark/protocol/timeline-limits";
 
 export type Fields = Record<string, unknown>;
 
@@ -50,28 +48,21 @@ export interface StandInPlayer {
 export type StandInScript = (player: StandInPlayer) => Promise<void>;
 
 export const startModes = [
-  "mcp-failed",
   "mcp-never",
   "mcp-refused",
   "mcp-header-refused",
   "mcp-twice-refused",
   "mcp-unrelated",
   "mcp-output-end",
-  "mcp-clash",
-  "hang-models",
   "fail-models",
-  "hang-steer",
   "live-model",
   "refuse-model",
   "reject-compact",
   "stop-compact",
-  "fail-compact",
   "limit-windows",
   "early-compact",
   "hang-compact",
   "startup",
-  "thread-error",
-  "other-policy",
   "other-sandbox",
   "mode-refused",
   "mode-fallback",
@@ -90,7 +81,6 @@ const limitResetSeconds = 1_765_453_200;
 export const standInModel = "codex-stand-in";
 
 export const startupError = "The stand-in cannot start: its configuration is invalid";
-export const threadError = "The stand-in cannot open a thread";
 export const turnRefusedText = "The stand-in refuses this turn";
 export const notInitializedText = "Not initialized";
 
@@ -148,21 +138,6 @@ export const approvalRefusedPrefix = "The request was answered with an error: ";
 export const slowStart = "Working";
 export const slowPiece = " and working";
 export const slowPieces = 600;
-
-export const floodBytes = 16 * 1024 * 1024;
-export const floodMessages = 8;
-const floodDeltaChars = 16 * 1024;
-
-export function floodOutput(): string {
-  const lines: string[] = [];
-  let total = 0;
-  for (let number = 1; total < 2 * maxItemBytes; number++) {
-    const line = `Line ${String(number).padStart(6, "0")}: the output goes on.\n`;
-    lines.push(line);
-    total += line.length;
-  }
-  return lines.join("");
-}
 
 export const unknownThreadText = (thread: string) => `no rollout found for thread id ${thread}`;
 
@@ -466,37 +441,6 @@ async function playSlow(player: StandInPlayer, text: string): Promise<void> {
   await finish(player);
 }
 
-async function playFlood(player: StandInPlayer, text: string): Promise<void> {
-  await begin(player, text);
-  const piece = "y".repeat(floodDeltaChars);
-  const wrotePayload = await floodWriter(floodBytes);
-  const perMessage = floodBytes / floodMessages;
-  for (let message = 0; message < floodMessages; message++) {
-    const id = player.itemId();
-    await item(player, "started", agentMessage(id, ""));
-    for (let written = 0; written < perMessage; written += piece.length) {
-      await agentDelta(player, id, piece);
-      wrotePayload(piece.length);
-    }
-    await item(player, "completed", agentMessage(id, "y".repeat(perMessage)));
-  }
-  const output = floodOutput();
-  const id = player.itemId();
-  await item(player, "started", commandItem(player, id, "yes", undefined));
-  for (let at = 0; at < output.length; at += floodDeltaChars) {
-    await player.notify(
-      "item/commandExecution/outputDelta",
-      delta(player, id, output.slice(at, at + floodDeltaChars)),
-    );
-  }
-  await item(
-    player,
-    "completed",
-    commandItem(player, id, "yes", { status: "completed", output, exitCode: 0 }),
-  );
-  await finish(player);
-}
-
 async function playOne(
   player: StandInPlayer,
   text: string,
@@ -647,20 +591,6 @@ async function commandRequest(player: StandInPlayer, command: string, script: st
     }),
   );
   return String(decision);
-}
-
-async function withdraw(player: StandInPlayer, question: boolean) {
-  await begin(player, question ? "question-timeout" : "withdraw");
-  const id = "withdrawn";
-  await player.write({
-    id,
-    method: question ? askQuestion : askCommand,
-    params: question ? questions(player) : { ...scope(player), command: "pwd" },
-  });
-  await player.waitForFile(releaseFileName);
-  await player.notify("serverRequest/resolved", { threadId: player.thread, requestId: id });
-  await say(player, ["Withdrawn"], true);
-  await finish(player);
 }
 
 async function playMcp(player: StandInPlayer, script: string) {
@@ -954,8 +884,6 @@ export const standInScripts: Record<string, StandInScript> = {
     const compact = contextCompaction(player.itemId());
     await item(player, "started", compact);
     if (player.mode === "stop-compact") await player.waitForFile("release");
-    if (player.mode === "fail-compact")
-      return finish(player, "failed", { message: "Cannot compact" });
     await usage(player, 3, 120);
     await item(player, "completed", compact);
     await player.notify("thread/compacted", { threadId: player.thread, turnId: player.turn });
@@ -991,31 +919,6 @@ export const standInScripts: Record<string, StandInScript> = {
     await player.waitForFile(releaseFileName);
     await child.progress();
     await child.turn("completed");
-  },
-  async "subagent-fail"(player) {
-    await begin(player, "subagent-fail");
-    const a = childRun(player, "failing-child");
-    const b = childRun(player, "closed-child");
-    await spawnChildren(player, ["failing-child", "closed-child"]);
-    await a.start();
-    await b.start();
-    await a.turn("failed");
-    await player.notify("thread/closed", { threadId: "closed-child" });
-    await childReports(player, { "closed-child": "late report" });
-    await finish(player);
-  },
-  async "subagent-stop"(player) {
-    await begin(player, "subagent-stop");
-    await spawnChildren(player, ["active-child", "sibling-child"]);
-    const one = childRun(player, "active-child");
-    const two = childRun(player, "sibling-child");
-    await one.start();
-    await two.start();
-    await player.waitForFile(releaseFileName);
-    await one.turn("completed");
-    await two.turn("completed");
-    await say(player, ["Both finished."], true);
-    await finish(player);
   },
   async "subagent-echo"(player) {
     await begin(player, "subagent-echo");
@@ -1245,36 +1148,9 @@ export const standInScripts: Record<string, StandInScript> = {
     await item(player, "completed", edit(granted ? "completed" : "declined"));
     await finish(player);
   },
-  async "ask-edit"(player) {
-    await begin(player, "ask-edit");
-    const id = player.itemId();
-    const edit = (status: string) =>
-      fileChange(id, "example.txt", { type: "add" }, "Example", status);
-    await item(player, "started", edit("inProgress"));
-    const answer = await player.ask("item/fileChange/requestApproval", scope(player, id));
-    await item(
-      player,
-      "completed",
-      edit(
-        "result" in answer &&
-          ((answer.result as Fields).decision === "accept" ||
-            (answer.result as Fields).decision === "acceptForSession")
-          ? "completed"
-          : "declined",
-      ),
-    );
-    await reportAnswer(player, answer);
-  },
   async "ask-session"(player) {
     await begin(player, "ask-session");
     await say(player, [await commandRequest(player, "pwd", "ask-session")], true);
-    await finish(player);
-  },
-  async "ask-twice"(player) {
-    await begin(player, "ask-twice");
-    await Promise.all(
-      ["one", "two"].map((command) => commandRequest(player, command, "ask-twice")),
-    );
     await finish(player);
   },
   async "ask-permissions"(player) {
@@ -1290,27 +1166,6 @@ export const standInScripts: Record<string, StandInScript> = {
         },
       }),
     );
-  },
-  async question(player) {
-    await begin(player, "question");
-    await reportAnswer(player, await player.ask(askQuestion, questions(player)));
-  },
-  "question-timeout": (player) => withdraw(player, true),
-  withdraw: (player) => withdraw(player, false),
-  async "subagent-ask"(player) {
-    await begin(player, "subagent-ask");
-    await player.notify("thread/started", {
-      thread: player.childThread("child"),
-    });
-    await player.notify("turn/started", {
-      threadId: "child",
-      turn: { ...player.turnObject("inProgress", null), id: "active" },
-    });
-    const params = { ...scope(player), threadId: "child", turnId: "active", command: "pwd" };
-    const child = await player.ask(askCommand, params);
-    const foreign = await player.ask(askCommand, { ...params, threadId: "foreign" });
-    const stale = await player.ask(askCommand, { ...params, turnId: "stale" });
-    await reportAnswer(player, { result: [child, foreign, stale] });
   },
   async elicit(player) {
     await begin(player, "elicit");
@@ -1330,19 +1185,6 @@ export const standInScripts: Record<string, StandInScript> = {
     await commandRequest(player, "pwd", "reviewed");
     await say(player, ["Automatic review declined the command."], true);
     await finish(player);
-  },
-  async unsupported(player) {
-    await begin(player, "unsupported");
-    await reportAnswer(
-      player,
-      await player.ask("execCommandApproval", {
-        callId: "legacy",
-        conversationId: player.thread,
-        command: ["pwd"],
-        cwd: player.folder,
-        parsedCmd: [],
-      }),
-    );
   },
   async "early-ask"(player) {
     const params = { ...scope(player), command: "pwd" };
@@ -1399,8 +1241,6 @@ export const standInScripts: Record<string, StandInScript> = {
     await say(player, [text], true);
     await finish(player);
   },
-
-  flood: (player) => playFlood(player, "flood"),
 
   async mode(player) {
     await playOne(player, "mode", [

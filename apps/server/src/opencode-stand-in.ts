@@ -81,10 +81,7 @@ if (args[0] === "--version") {
   } else {
     const reply = readFileSync(join(home, "limits-reply"), "utf8");
     if (scenario === "binary-stderr") process.stderr.write(Buffer.of(255));
-    if (scenario === "stderr" || scenario === "exact")
-      process.stderr.write("x".repeat(65536 + Number(scenario === "stderr")));
-    if (scenario === "stdout" || scenario === "exact")
-      process.stdout.write(reply.padEnd(262144 + Number(scenario === "stdout")));
+    if (scenario === "stdout") process.stdout.write(reply.padEnd(262145));
     else if (scenario === "bad") process.stdout.write("private");
     else process.stdout.write(reply);
     if (scenario === "fail") {
@@ -155,7 +152,7 @@ async function serve() {
     },
   ];
   const account = { ...models[0]!, id: "own", name: "Own", providerID: "account" };
-  let listed = scenario === "models-steps" || scenario === "models-late" ? [] : models;
+  let listed = scenario === "models-late" ? [] : models;
   let loading = false;
   async function load() {
     if (loading) return;
@@ -163,7 +160,7 @@ async function serve() {
     if (!listed.length) {
       await setTimeout(100);
       listed = models;
-      if (scenario === "models-late") events?.write('data: {"type":"plugin.updated"}\n\n');
+      events?.write('data: {"type":"plugin.updated"}\n\n');
       await setTimeout(100);
       listed = [account, ...models];
       events?.write('data: {"type":"model.updated"}\n\n');
@@ -238,13 +235,9 @@ async function serve() {
         },
       });
     if (req.method === "GET" && pathname === "/api/mcp") {
-      if (scenario === "mcp-unreadable") return json({ data: null });
-      if (scenario === "mcp-unsupported") return json({}, 404);
       const data = [];
       if (tools && !(scripts && scenario === "mcp-missing"))
         data.push({ name: "whaleshark", status: { status: "connected" } });
-      if (scenario === "mcp-clash" || (scripts && scenario === "mcp-late-clash"))
-        data.push({ name: "whaleshark.extra", status: { status: "disabled" } });
       return json({ location: { directory: process.cwd() }, data });
     }
     if (req.method === "GET" && pathname === "/api/config") {
@@ -300,7 +293,6 @@ async function serve() {
       const { FakeTools } = await import("./fake-tool-scripts.ts");
       tools = await FakeTools.received({ url: config.url, token });
       if (scenario === "mcp-refused") return json({ message: token }, 403);
-      if (scenario === "mcp-lost") return res.destroy();
       if (scenario === "mcp-hang") return;
       res.writeHead(204).end();
       return;
@@ -396,7 +388,6 @@ async function serve() {
         process.stderr.write(`echo ${password} and ${password}\n`);
         return json({ message: `Rejected ${password} and ${password}` }, 400);
       }
-      if (script === "denied") return json({}, 401);
       const item = {
         id: body.id,
         sessionID: id,

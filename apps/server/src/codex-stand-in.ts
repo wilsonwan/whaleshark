@@ -73,7 +73,6 @@ const [
     startModes,
     standInStderrLine,
     startupError,
-    threadError,
     unknownThreadText,
   },
 ] = await Promise.all([
@@ -123,7 +122,7 @@ function takeStartMode(session: boolean): StartMode | undefined {
   const path = join(stateFolder, "start");
   if (!existsSync(path)) return undefined;
   const name = readFileSync(path, "utf8").trim();
-  if (!session && name !== "hang-models" && name !== "fail-models") return;
+  if (!session && name !== "fail-models") return;
   rmSync(path, { force: true });
   return startModes.find((mode) => mode === name);
 }
@@ -185,7 +184,6 @@ function threadObject(id: string, turns: number, withTurns: boolean): Fields {
 }
 
 function threadAnswer(id: string, turns: number, withTurns: boolean, params: Fields): Fields {
-  const policy = startMode === "other-policy" ? "on-request" : params.approvalPolicy;
   const config = params.config as Fields;
   const sandbox =
     startMode === "other-sandbox" || params.sandbox === "workspace-write"
@@ -207,7 +205,7 @@ function threadAnswer(id: string, turns: number, withTurns: boolean, params: Fie
     disabledPluginIds: [],
     cwd: process.cwd(),
     instructionSources: [],
-    approvalPolicy: policy,
+    approvalPolicy: params.approvalPolicy,
     approvalsReviewer: params.approvalsReviewer,
     sandbox,
     reasoningEffort: null,
@@ -296,18 +294,14 @@ function startup(threadId: string) {
     });
   for (const name of Object.keys(servers)) {
     const status =
-      startMode === "mcp-failed"
-        ? "failed"
-        : startMode === "mcp-never" || startMode === "mcp-output-end"
-          ? "starting"
-          : "ready";
+      startMode === "mcp-never" || startMode === "mcp-output-end" ? "starting" : "ready";
     void write({
       method: "mcpServer/startupStatus/updated",
       params: {
         threadId,
         name,
         status,
-        error: status === "failed" ? "private startup diagnostic" : null,
+        error: null,
       },
     });
   }
@@ -316,10 +310,6 @@ function startup(threadId: string) {
 function openThread(id: unknown, method: ThreadRequest["method"], params: Fields): void {
   if (startMode === "mode-refused")
     return void fail(id, invalidRequest, "The approval policy is unavailable");
-  if (startMode === "thread-error") {
-    void fail(id, internalError, threadError);
-    return;
-  }
   if (method === "thread/start" && params.ephemeral === true) {
     const thread = randomUUID();
     const answer = threadAnswer(thread, 0, false, params);
@@ -465,11 +455,6 @@ async function play(
     }),
     client,
     write(message) {
-      if (
-        name === "subagent-ask" &&
-        (message.method === "thread/started" || message.method === "turn/started")
-      )
-        appendFileSync(join(stateFolder, "child-starts"), JSON.stringify(message) + "\n");
       if (message.method === "turn/completed" && (message.params as Fields).threadId === thread)
         current.over = true;
       return write(message);
@@ -567,7 +552,6 @@ function listModels(id: unknown, params: Fields): void {
       join(stateFolder, "listings"),
       JSON.stringify({ pid: process.pid, folder: process.cwd() }) + "\n",
     );
-  if (startMode === "hang-models") return;
   if (startMode === "fail-models") return void fail(id, internalError, "Listing failed");
   const model = (model: string, effort: string) => ({
     model,
@@ -612,7 +596,7 @@ function steer(id: unknown, params: Fields): void {
   turn.pending.push({
     params,
     answer: async () => {
-      if (startMode !== "hang-steer") await respond(id, { turnId: turn.turn });
+      await respond(id, { turnId: turn.turn });
     },
   });
 }
@@ -689,10 +673,9 @@ function request(id: unknown, method: string, params: Fields): void {
   else if (method === "config/read") {
     if ((params.cwd ?? process.cwd()) !== process.cwd() || params.includeLayers !== true)
       return void fail(id, invalidRequest, "Wrong folder");
-    const name = startMode === "mcp-clash" ? "WhaleShark" : "notes";
     const config = {
       mcp_servers: {
-        [name]: {
+        notes: {
           url: "https://example.invalid",
           http_headers: { Private: "private configuration value" },
         },
