@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { systemSessionClock } from "../timeline.ts";
+import { ofStrangers } from "./bounds.ts";
 import { readProgram } from "./files.ts";
 import { Host, type GuestAnswer } from "./host.ts";
 import { refusalMs } from "./program/web.ts";
@@ -623,6 +624,8 @@ describe("the real program", () => {
   });
 });
 
+const fullDoor = ofStrangers.most;
+
 /** How far away a guest is: the time between its connection and its first request. */
 const delays = [0, 40, 120];
 
@@ -718,27 +721,42 @@ describe("the real program and busy visitors", () => {
     "a new guest $ms ms away gets in while many ask for much, reading it: $reads",
     async ({ ms, reads }) => {
       const link = share();
-      const { key, port } = await opened(link);
+      const { key, port, address } = await opened(link);
       const ask = `GET /page.mjs HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`.repeat(20);
-      const sockets: Socket[] = [];
       const from = Array.from({ length: 12 }, () => browser().address);
-      const timer = setInterval(() => {
-        for (const localAddress of from) {
-          const socket = connect({ port, host: "127.0.0.1", localAddress });
-          socket.on("error", () => {});
-          socket.write(ask);
-          if (reads) socket.resume();
-          else socket.pause();
-          sockets.push(socket);
+      let open: Socket[] = [];
+      let isBusy = true;
+      const visit = async () => {
+        while (isBusy) {
+          const visitors = from.map((localAddress) =>
+            connect({ port, host: "127.0.0.1", localAddress }),
+          );
+          open = [...open.filter(({ closed }) => !closed), ...visitors];
+          for (const socket of open.splice(0, open.length - 2 * fullDoor)) socket.destroy();
+          for (const socket of visitors) {
+            socket.on("error", () => {});
+            socket.write(ask);
+            if (reads) socket.resume();
+            else socket.pause();
+          }
+          const programTookThem = asks(link, key, 0, address);
+          await Promise.all([sleep(110), programTookThem]);
         }
-      }, 110);
-      const full = performance.now() + 6000;
-      while (host.connections < 356 && performance.now() < full) await sleep(20);
+      };
+      const visits = visit();
       const statuses = [];
-      for (let n = 0; n < 15; n++) statuses.push(await asks(link, key, ms));
-      clearInterval(timer);
-      for (const socket of sockets) socket.destroy();
+      const held = [];
+      const full = performance.now() + 10_000;
+      for (let n = 0; n < 15; n++) {
+        while (host.connections < fullDoor - 4 && performance.now() < full) await sleep(5);
+        held.push(host.connections);
+        statuses.push(await asks(link, key, ms));
+      }
+      isBusy = false;
+      await visits;
+      for (const socket of open) socket.destroy();
       expect(statuses).toEqual(Array(15).fill(200));
+      expect(Math.min(...held)).toBeGreaterThan(maxConnections - keptConnections - from.length);
     },
     20_000,
   );
