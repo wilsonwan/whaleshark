@@ -275,7 +275,7 @@ internal fun ShellScreen(shell: Shell) {
             machine?.sessions?.visuals?.closeFull()
             selected = machine?.entry?.id
             session = null
-            pending = target?.takeIf { machine != null && !it.subject.guest }?.id
+            pending = target?.takeIf { machine != null && !it.subject.spoken }?.id
             over = null
             composing = false
             pages = emptyList()

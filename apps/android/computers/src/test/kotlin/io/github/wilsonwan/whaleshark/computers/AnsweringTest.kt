@@ -43,7 +43,9 @@ class AnsweringTest {
         )
 
     private fun test(body: suspend TestScope.(Answering) -> Unit) =
-        runTest(UnconfinedTestDispatcher()) { body(Answering(links, backgroundScope) { now }) }
+        runTest(UnconfinedTestDispatcher()) {
+            body(Answering(links, backgroundScope, { "00000000000a" }) { now })
+        }
 
     private fun show(requests: List<AccessRequest>) {
         carrier.requests = requests
@@ -86,7 +88,10 @@ class AnsweringTest {
         answering.answer(card.id, letIn = true)
         val letIn = links.of("phones.letIn").single()
         assertEquals("Kiln", letIn.computer)
-        assertEquals(json("key" to pixel.opening.key, "name" to "Pixel"), letIn.params)
+        assertEquals(
+            json("key" to pixel.opening.key, "name" to "Pixel", "by" to "00000000000a"),
+            letIn.params,
+        )
         answered(
             pixel,
             AccessOutcome(

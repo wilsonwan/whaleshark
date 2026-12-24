@@ -2,6 +2,7 @@ import { z } from "zod";
 import { plainNameSchema } from "./computers.ts";
 import { entityIdSchema, serverIdSchema } from "./directory.ts";
 import { boundedText, safeCount } from "./messages.ts";
+import { appIdSchema } from "./settings-sync.ts";
 
 /** A server that announces it can let a guest watch one session in a browser, as the hub. */
 export const guestsFeature = "guests";
@@ -98,7 +99,10 @@ export const guestMethods = {
   /** Gives the links, and starts sending each later state as `guests.changed`. */
   "guests.subscribe": { params: z.object({}), result: guestsSchema },
   /** Switching it off stops every link. Fails with `not_allowed` where this is not the hub. */
-  "guests.switch": { params: z.object({ on: z.boolean() }), result: z.object({}) },
+  "guests.switch": {
+    params: z.object({ on: z.boolean(), by: appIdSchema.optional() }),
+    result: z.object({}),
+  },
   /**
    * Lends one session of this computer to the hub, for one link. Nothing leaves this computer until
    * the hub asks for the loan by its id. With `renews`, a loan of the same session, "from now on"

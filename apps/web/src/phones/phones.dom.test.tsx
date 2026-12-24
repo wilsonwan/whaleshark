@@ -1,6 +1,7 @@
 import { act, screen, within } from "@testing-library/react";
 import type { PairedPhone, PairingChange, PhoneList } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { ownKept } from "../saved-settings";
 import type { ServerState } from "../desktop/server";
 import { guideLink } from "../help";
 import { createServerSource } from "../sessions/server-source";
@@ -91,7 +92,7 @@ test("a code is shown, the phone asks, and Let in connects it", async () => {
   expect(question.getByText("042 917")).toBeTruthy();
   expect(question.getByText(/do everything on .* that this app can/)).toBeTruthy();
   await user.click(question.getByRole("button", { name: "Let in" }));
-  expect(asked("phones.answer")[0]?.params).toEqual({ pairing: 1, letIn: true });
+  expect(asked("phones.answer")[0]?.params).toEqual({ pairing: 1, letIn: true, by: ownKept.app() });
   expect(question.getByRole("button", { name: "Refuse" }).hasAttribute("data-disabled")).toBe(true);
   await change({ state: "let-in", name: "Pixel 11" });
   await act(async () => fake.replyTo("phones.answer", result({})));
@@ -107,7 +108,11 @@ test("Refuse tells the server, and a new code can be made", async () => {
   const { user, fake, asked, change } = await withCode();
   await change({ state: "asked", name: "Pixel 11", number: "042917" });
   await user.click(screen.getByRole("button", { name: "Refuse" }));
-  expect(asked("phones.answer")[0]?.params).toEqual({ pairing: 1, letIn: false });
+  expect(asked("phones.answer")[0]?.params).toEqual({
+    pairing: 1,
+    letIn: false,
+    by: ownKept.app(),
+  });
   await act(async () => fake.replyTo("phones.answer", result({})));
   expect(dialog("Add a phone").getByRole("status").textContent).toBe("Pixel 11 was not let in.");
   await user.click(screen.getByRole("button", { name: "New code" }));

@@ -21,7 +21,7 @@ const longText = 8 * 1024;
 export const maxTitleLength = 200;
 const spans = { hour: "an hour", day: "a day", week: "a week" } as const;
 
-export type GuestNotice = Pick<Notification, "guest" | "cause" | "title" | "text">;
+export type GuestNotice = Pick<Notification, "guest" | "cause" | "title" | "text" | "by">;
 
 /** What a person is told of a link. `guest` is the id of the link, or of the loan that it uses. */
 export function linkNotice(

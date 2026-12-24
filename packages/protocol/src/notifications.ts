@@ -8,7 +8,11 @@ import {
   sessionRequestSchema,
 } from "./directory.ts";
 import { safeCount } from "./messages.ts";
+import { appIdSchema } from "./settings-sync.ts";
 import { requestIdSchema } from "./timeline.ts";
+
+/** Both sides announce it when notices about what changed on the computers can be shown. */
+export const changeNoticesFeature = "change-notices";
 
 export const maxStandingNotifications = 100;
 
@@ -17,28 +21,39 @@ export const maxNoticeTitleLength = 200;
 /** Names what a notice about guests is of: a link that was made, or the switch. */
 export const guestNoticeSchema = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/);
 
+/**
+ * Names what changed on a person's computers. Every computer that tells of the same thing uses the
+ * same name, so that an app can make one notice of them.
+ */
+export const changeNoticeSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+/** The change that a device was let in, by the public key of the device in base64. */
+export const deviceChange = (key: string): string =>
+  `device-${key.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "")}`;
+
 /** The ids of what a notification can be about. Exactly one of them is present. */
 export const noticeAbout = {
   session: entityIdSchema.optional(),
   schedule: scheduleIdSchema.optional(),
   guest: guestNoticeSchema.optional(),
+  change: changeNoticeSchema.optional(),
 };
 
 /** Whether exactly one thing is named that a notification is about. */
 export const namesOne = (
   about: Partial<Record<keyof typeof noticeAbout, string | undefined>>,
 ): boolean =>
-  [about.session, about.schedule, about.guest].filter((id) => id !== undefined).length === 1;
+  [about.session, about.schedule, about.guest, about.change].filter((id) => id !== undefined)
+    .length === 1;
 
 export const noticeSubjectIssue = {
   path: ["session"],
-  message: "expected one of a session, a schedule and a guest",
+  message: "expected one of a session, a schedule, a guest and a change",
 };
 
 /**
  * A notification is about a session, about an automation where the `automation-notifications`
- * feature is in use, or about guests where `guest-notices` is. One about guests has the words to
- * show it with in `title` and `text`.
+ * feature is in use, about guests where `guest-notices` is, or about a change on the computers where
+ * `change-notices` is. The last two have the words to show them with in `title` and `text`.
  */
 export const notificationSchema = z
   .object({
@@ -52,15 +67,20 @@ export const notificationSchema = z
       .regex(/^[a-z]+(?:-[a-z]+)*$/),
     request: sessionRequestSchema.pick({ id: true, kind: true }).nullable(),
     at: safeCount(),
+    /** The app in which the person did what a notice about guests or a change tells. */
+    by: appIdSchema.optional(),
   })
   .refine(({ cause, request }) => cause !== "needs-you" || request !== null, {
     path: ["request"],
     message: "expected a request for needs-you",
   })
-  .refine(({ guest, title }) => (guest === undefined) === (title === undefined), {
-    path: ["title"],
-    message: "expected a title for a guest, and only for one",
-  })
+  .refine(
+    ({ guest, change, title }) => ((guest ?? change) === undefined) === (title === undefined),
+    {
+      path: ["title"],
+      message: "expected a title for a guest or a change, and only for one",
+    },
+  )
   .refine(namesOne, noticeSubjectIssue);
 
 export type Notification = z.output<typeof notificationSchema>;

@@ -210,6 +210,9 @@ class McpHubPagesTest : ShellFixture() {
     private fun HubComputer.asked(method: String) =
         fake.calls.filter { it.method == method }.map { it.params.jsonObject }
 
+    private val here
+        get() = app.shared.app
+
     @Test
     fun aComputerThatJoinedShowsTheServersOfTheHubAndLeavesOneOut() = runTest {
         home()
@@ -255,8 +258,8 @@ class McpHubPagesTest : ShellFixture() {
         press("mcp-hub-may-$LAMP")
         assertEquals(
             listOf(
-                json("""{"server":"$id","computers":["$DESK","$LAMP"]}"""),
-                json("""{"server":"$id","computers":["$DESK"]}"""),
+                json("""{"server":"$id","computers":["$DESK","$LAMP"],"by":"$here"}"""),
+                json("""{"server":"$id","computers":["$DESK"],"by":"$here"}"""),
             ),
             shelf.asked("hub.mcpShare"),
         )
@@ -289,6 +292,7 @@ class McpHubPagesTest : ShellFixture() {
         val sent = shelf.asked("hub.mcpAdd").single()
         assertEquals(JsonNull, sent["computers"])
         assertEquals(JsonPrimitive(true), sent["enabled"])
+        assertEquals(JsonPrimitive(here), sent["by"])
         assertNull(sent["moved"])
         assertEquals(0, desk.asked("mcp.add").size)
         text("It is saved on Shelf").assertExists()
@@ -371,7 +375,7 @@ class McpHubPagesTest : ShellFixture() {
         press("mcp-hub-share")
         press("mcp-to-hub-save")
         assertEquals(
-            json("""{"server":"$id","computers":null}"""),
+            json("""{"server":"$id","computers":null,"by":"$here"}"""),
             shelf.asked("hub.mcpShare").single(),
         )
         tag("mcp-hub-every").assertIsSelected()

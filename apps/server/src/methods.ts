@@ -405,6 +405,7 @@ function serverHandlers(
     displayName: () => settings.values.displayName,
     automationName: (id) => schedules.name(id),
     account: options.phones,
+    notify: (notice) => notifications.say(notice),
   });
   parts.onStop(() => hub.stop());
   const notifications = notificationHandlers(parts.directory, sessionClock, parts.log, (notice) =>
@@ -911,6 +912,7 @@ function serverHandlers(
       clock: sessionClock,
       log: parts.log,
       displayName: () => settings.values.displayName,
+      notify: (notice) => notifications.say(notice),
     },
   );
   parts.onStop(async () => phones.stop());
@@ -968,7 +970,7 @@ function serverHandlers(
     dataDir: parts.dataDir,
     log: parts.log,
     hub: hub.forGuests,
-    notify: (notice) => notifications.guest(notice),
+    notify: (notice) => notifications.say(notice),
   });
   guests = guestLinks;
   hub.useGuests(guestLinks);

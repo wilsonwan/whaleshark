@@ -101,6 +101,7 @@ describe("client connection", () => {
           "guests",
           "guest-notices",
           "guest-loans",
+          "change-notices",
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

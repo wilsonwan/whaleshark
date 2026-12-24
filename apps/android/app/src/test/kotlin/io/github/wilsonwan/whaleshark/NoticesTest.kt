@@ -424,6 +424,53 @@ class NoticesTest {
         )
     }
 
+    private fun change(
+        id: String,
+        subject: String = "device-kim",
+        cause: String = "device-let-in",
+    ) =
+        SessionNotice(
+            id,
+            NoticeSubject(subject, NoticeAbout.CHANGE),
+            cause,
+            null,
+            1,
+            "Phone of Kim was let in",
+        )
+
+    @Test
+    fun oneChangeOnSeveralComputersIsOneQuietNoticeWithTheirNames() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        notices.showChange(change("1"), "Lamp")
+        notices.showChange(change("2"), "Kiln")
+        assertEquals("Phone of Kim was let in", title(shown()))
+        assertEquals("Lamp, Kiln", text())
+        assertEquals(Notification.GROUP_ALERT_SUMMARY, shown().groupAlertBehavior)
+        assertNull(shadowOf(shown().contentIntent).savedIntent.opening()?.target)
+        Notices(app).retain(emptySet())
+        Notices(app).reconcile("m", snapshot("s"))
+        assertEquals("Lamp, Kiln", text())
+        notices.showChange(change("3", "device-sam"), "Lamp")
+        assertEquals(2, active.count { it.id == 1 })
+    }
+
+    @Test
+    fun aChangeThatWasPutAwayDoesNotComeBackForAnotherComputer() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        notices.showChange(change("1"), "Lamp")
+        manager.cancelAll()
+        notices.showChange(change("2"), "Kiln")
+        assertEquals(0, active.count { it.id == 1 })
+    }
+
+    @Test
+    fun appLockKeepsNamesOutOfAChange() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        Notices(app) { true }.showChange(change("1"), "Lamp")
+        assertEquals("A device was let in", title(shown()))
+        assertFalse(shown().extras.toString().contains("Kim"))
+    }
+
     private fun finished(asks: Boolean, name: String?, hidden: Boolean = false): Notification {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val line = SessionLine(SessionLineKind.ANSWER, "private answer.")

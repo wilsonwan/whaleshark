@@ -223,6 +223,11 @@ class WatchTest {
         receive(StandingNotifications("e", listOf(guest("a", "one"))))
         receive(null, guest("b", "two"), guest("b", "two"))
         assertEquals(listOf("a" to NoticeDelivery.SILENT, "b" to NoticeDelivery.ALERT), told)
+        val hub = NoticeSubject("hub", NoticeAbout.CHANGE)
+        receive(
+            StandingNotifications("other", listOf(SessionNotice("c", hub, "hub-changed", null, 1)))
+        )
+        assertEquals("c" to NoticeDelivery.SILENT, told.last())
     }
 
     @Test

@@ -1,11 +1,13 @@
 import type { Notification } from "@whaleshark/protocol";
+import { gatherChanges } from "./changes";
 import { showView, subscribeHistory } from "../history/history";
 import type { MachinesStore } from "../machines/store";
 import { projectName, type SessionSource, type Session, openSession } from "../sessions";
 import { type Asked, endedWith, readAsked } from "./asked";
 import type { DesktopNotifications } from "./desktop";
-import { automationLines, display, guestLines, lines } from "./display";
+import { automationLines, changeLines, display, guestLines, lines } from "./display";
 import { noticeField } from "./receive";
+import { ownKept } from "../saved-settings";
 import { readSavedSetting, watchSavedSettings } from "../saved-settings/store";
 import { notificationChoices, notificationSupport } from "./settings";
 
@@ -19,6 +21,7 @@ function stillOpen(session: Session | undefined, request: string | undefined): s
 
 const automationKey = "schedule:";
 const guestKey = "guest:";
+const changeKey = "change:";
 export const maxReadMs = 2000;
 
 interface Followed {
@@ -31,7 +34,9 @@ interface Followed {
 export function watchNotifications(
   desktop: DesktopNotifications,
   sources: readonly SessionSource[],
-  machines: Pick<MachinesStore, "get" | "subscribe"> | null,
+  machines:
+    | (Pick<MachinesStore, "get" | "subscribe"> & Partial<Pick<MachinesStore, "desktop">>)
+    | null,
   openKey: () => string | undefined,
   missing: () => void,
 ) {
@@ -116,9 +121,20 @@ export function watchNotifications(
     });
   }
 
+  const changes = gatherChanges((machine, item, names) => {
+    if (!readSavedSetting("notify.on")) return;
+    void desktop.show({
+      key: machine + "/" + changeKey + item.change,
+      ...changeLines(item, names),
+      silent: true,
+      urgency: "low",
+    });
+  });
+
   /** Says who can see a session now. No kind of notification switches it off alone. */
   function receiveGuest(machine: string, item: Notification, first: boolean) {
     if (!readSavedSetting("notify.on") || !followed.has(machine)) return;
+    if (item.by === ownKept.app()) return;
     void desktop.show({
       key: machine + "/" + guestKey + item.guest,
       ...guestLines(item, shownName(machine)),
@@ -128,6 +144,11 @@ export function watchNotifications(
   }
 
   function receive(machine: string, item: Notification, first: boolean) {
+    if (item.change !== undefined) {
+      const name = followed.get(machine)?.name;
+      if (name !== undefined) changes.heard(machine, name, item);
+      return;
+    }
     if (item.guest !== undefined) return receiveGuest(machine, item, first);
     if (item.schedule !== undefined) return receiveAutomation(machine, item.schedule, item, first);
     const key = machine + "/" + item.session;
@@ -240,7 +261,7 @@ export function watchNotifications(
         showView({ kind: "schedules", machine: key.slice(0, slash), id });
         return;
       }
-      if (key.startsWith(guestKey, slash + 1)) return;
+      if (key.startsWith(guestKey, slash + 1) || key.startsWith(changeKey, slash + 1)) return;
       const { source, session } = resolve(key);
       if (!source) return;
       shown.delete(key);
@@ -261,16 +282,21 @@ export function watchNotifications(
   ];
   if (machines) ends.push(machines.subscribe(refresh));
   refresh();
-  void Promise.all([desktop.focused(), desktop.supported()]).then(([initial, available]) => {
-    if (stopped) return;
-    focused ??= initial;
-    supported = available;
-    support.report({ supported });
-    refresh();
-  });
+  const ownDevice = machines?.desktop?.device?.().catch(() => undefined);
+  void Promise.all([desktop.focused(), desktop.supported(), ownDevice]).then(
+    ([initial, available, device]) => {
+      if (stopped) return;
+      if (device) changes.ownKey(device.key);
+      focused ??= initial;
+      supported = available;
+      support.report({ supported });
+      refresh();
+    },
+  );
 
   return () => {
     stopped = true;
+    changes.stop();
     for (const end of ends) end();
     for (const stop of merged.values()) stop();
     for (const entry of followed.values()) entry.stop?.();

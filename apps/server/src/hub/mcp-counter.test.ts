@@ -10,6 +10,7 @@ import { Directory } from "../directory.ts";
 import { httpDocs, reply, serveDocs, type Received } from "../mcp/http-docs.ts";
 import { McpList } from "../mcp/list.ts";
 import type { Call } from "../methods.ts";
+import type { ChangeNotice } from "../notifications/changes.ts";
 import type { Ssh } from "../phones/ssh.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { systemSessionClock } from "../timeline.ts";
@@ -31,6 +32,7 @@ let list: McpList;
 let hub: Hub;
 let chosen: string | null;
 let kept: () => void;
+let told: ChangeNotice[];
 let logs: string[];
 const computers: Computer[] = [];
 
@@ -127,6 +129,7 @@ beforeEach(async () => {
   db.exec("PRAGMA foreign_keys = ON");
   chosen = hubId;
   logs = [];
+  told = [];
   const directory = new Directory();
   const uid = process.getuid!();
   list = new McpList({ db, directory, dataDir: root, uid, log: (line) => logs.push(line) });
@@ -138,7 +141,11 @@ beforeEach(async () => {
     directory,
     clock: systemSessionClock,
     log: (line) => logs.push(line),
-    saved: { value: () => chosen, onKept: (_name, listener) => void (kept = listener) },
+    saved: {
+      kept: () => undefined,
+      value: () => chosen,
+      onKept: (_name, listener) => void (kept = listener),
+    },
     shown: () => ({ icon: "server" }),
     displayName: () => "Shelf",
     automationName: () => undefined,
@@ -153,6 +160,7 @@ beforeEach(async () => {
         accepts: async () => "accepted",
       } as unknown as Ssh,
     },
+    notify: (notice) => told.push(notice),
     inWsl: false,
   });
   hub.serveMcp({
@@ -561,4 +569,28 @@ test("a call may say what it is a part of, and the hub says that it takes that",
     { ...call(2, docs), trace: "not one" },
   );
   for (const id of [1, 2]) expect(await lamp.answer(id)).toMatchObject({ is: "result" });
+});
+
+test("a server that more computers may use is told of, with who may and the app that did it", async () => {
+  const by = "00000000000a";
+  const { id: server } = add("tickets", http(), []);
+  expect(told).toEqual([]);
+  const share = (computers: string[] | null) =>
+    hub.handlers["hub.mcpShare"]({ server, computers, by }, noCall);
+  await share([lampId]);
+  await share([lampId, deskId]);
+  await share([deskId]);
+  await share(null);
+  await share([deskId]);
+  const about = {
+    change: `mcp-${server}`,
+    cause: "mcp-shared",
+    title: "tickets was shared",
+    by,
+  };
+  expect(told).toEqual([
+    { ...about, text: "MCP server for 1 computer" },
+    { ...about, text: "MCP server for 2 computers" },
+    { ...about, text: "MCP server for all your computers" },
+  ]);
 });

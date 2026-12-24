@@ -138,6 +138,11 @@ test("it is off until a person switches it on, and runs no program without a lin
   expect(notices).toHaveLength(1);
 });
 
+test("the notice that guest links were switched on names the app that did it", () => {
+  void guests.handlers["guests.switch"]({ on: true, by: "00000000000a" }, call);
+  expect(notices).toMatchObject([{ cause: "guests-on", by: "00000000000a" }]);
+});
+
 test("it cannot be switched on where this is not the hub, or where the program cannot be kept in", async () => {
   isHub = false;
   expect(state().closed).toMatch(/Only the hub/);

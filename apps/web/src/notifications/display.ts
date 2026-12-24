@@ -96,6 +96,17 @@ export function automationLines(
   };
 }
 
+/** `machines`: every computer that tells the same. */
+export function changeLines(
+  { title = "", text = "", cause }: Notification,
+  machines: readonly string[],
+) {
+  const [first = "", ...more] = machines.map((name) => visible(name, 60));
+  const where = more.length > 2 ? `${first} and ${more.length} more` : [first, ...more].join(", ");
+  const parts = [visible(text, 200), cause === "hub-changed" ? "" : where].filter(Boolean);
+  return { title: shorten(visible(title, 100), 100), body: shorten(parts.join(" · "), 200) };
+}
+
 export function guestLines({ title = "", text = "" }: Notification, machine: string | undefined) {
   const parts = [visible(text, 200)].filter(Boolean);
   if (machine !== undefined) parts.push(visible(machine, 200));

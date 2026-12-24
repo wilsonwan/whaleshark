@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { getuid } from "node:process";
 import { join } from "node:path";
 import type { PairingChange, PairingCode, PairedPhone } from "@whaleshark/protocol";
+import type { ChangeNotice } from "../notifications/changes.ts";
 import type { Transfers } from "../connection.ts";
 import type { Call } from "../methods.ts";
 import { TestClock } from "../test-sessions.ts";
@@ -50,6 +51,7 @@ export class TestPeer {
 export class PhonesWorld {
   readonly clock = new TestClock();
   readonly logs: string[] = [];
+  readonly notices: ChangeNotice[] = [];
   readonly home: string;
   readonly keysPath: string;
   readonly #options: PhonesOptions;
@@ -71,6 +73,7 @@ export class PhonesWorld {
       displayName: () => "studio",
       ssh: fakeSsh(),
       user: "sam",
+      notify: (notice) => this.notices.push(notice),
       ...options,
     };
     this.phones = this.restart();

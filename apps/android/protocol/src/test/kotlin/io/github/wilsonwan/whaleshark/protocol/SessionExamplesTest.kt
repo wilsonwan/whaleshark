@@ -271,7 +271,8 @@ class SessionExamplesTest {
                         val source =
                             when {
                                 value is SessionNotice && it.name == "subject" ->
-                                    fields["guest"] ?: fields["schedule"] ?: fields["session"]
+                                    listOf("change", "guest", "schedule", "session")
+                                        .firstNotNullOf(fields::get)
                                 value is PullReading && it.name == "supportsWatch" ->
                                     JsonPrimitive("watch" in fields)
                                 value is FullWatch && it.name == "summary" -> fields

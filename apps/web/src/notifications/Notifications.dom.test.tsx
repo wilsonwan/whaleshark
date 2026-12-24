@@ -1,6 +1,7 @@
+import { ownKept } from "../saved-settings";
 import { writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen } from "@testing-library/react";
-import type { Entity, Notification } from "@whaleshark/protocol";
+import { deviceChange, type Entity, type Notification } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { sampleSetup } from "../agents/mock";
 import { readDesktop } from "../desktop/desktop";
@@ -25,6 +26,7 @@ import {
 } from "../test/server";
 import type { DesktopNotifications } from "./desktop";
 import { notificationSupport } from "./settings";
+import { gatherMs } from "./changes";
 import { maxReadMs, watchNotifications } from "./watch";
 import { restoreRealTimers } from "../test/timers";
 
@@ -104,6 +106,7 @@ function send(fake: FakeServer, notification: Notification, connection = 1) {
 }
 
 beforeEach(() => {
+  localStorage.removeItem("whaleshark.changes-told");
   vi.useFakeTimers();
   resetHistory();
   writeSavedSetting("notify.asked", false);
@@ -880,4 +883,128 @@ test("two connected computers are named", async () => {
   );
   stop();
   end();
+});
+
+const ownDeviceKey = `${"C".repeat(43)}=`;
+const letIn: Notification = {
+  id: "in-1",
+  change: deviceChange(`${"B".repeat(43)}=`),
+  cause: "device-let-in",
+  title: "Pixel was let in",
+  by: "00000000000a",
+  request: null,
+  at: 1,
+};
+
+/** An app that is connected to two computers. */
+async function twoComputers() {
+  const a = server();
+  const b = server(forgeId);
+  const { part, click } = bridge();
+  const machines = fakeMachines([local, remote]).part;
+  const store = createMachinesStore({
+    ...machines,
+    device: async () => ({ name: "Desk", key: ownDeviceKey }),
+  });
+  const end = store.start();
+  const stop = watchNotifications(part, [a.source, b.source], store, () => undefined, vi.fn());
+  await settle();
+  for (const { fake } of [a, b]) {
+    await directory(fake, []);
+    await snapshot(fake);
+  }
+  return {
+    a: a.fake,
+    b: b.fake,
+    part,
+    click,
+    close: () => {
+      stop();
+      end();
+    },
+  };
+}
+const gathered = () => vi.advanceTimersByTimeAsync(gatherMs);
+
+test("a device that several computers let in is one quiet notice with their names", async () => {
+  const { a, b, part, close } = await twoComputers();
+  send(a, letIn);
+  send(b, { ...letIn, id: "in-2" });
+  expect(part.show).not.toHaveBeenCalled();
+  await gathered();
+  expect(part.show).toHaveBeenCalledExactlyOnceWith({
+    key: `local/change:${letIn.change}`,
+    title: "Pixel was let in",
+    body: "This computer, Remote",
+    silent: true,
+    urgency: "low",
+  });
+  close();
+});
+
+test("the app says nothing of what the person did in it, or of itself being let in", async () => {
+  const { a, part, close } = await twoComputers();
+  send(a, { ...letIn, by: ownKept.app() });
+  send(a, { ...letIn, id: "own", change: deviceChange(ownDeviceKey) });
+  send(a, {
+    id: "on",
+    guest: "switch-1",
+    cause: "guests-on",
+    title: "Guest links were switched on",
+    by: ownKept.app(),
+    request: null,
+    at: 1,
+  });
+  await gathered();
+  expect(part.show).not.toHaveBeenCalled();
+  close();
+});
+
+test("a hub that each computer learns of is told once, also by a computer that learns of it later", async () => {
+  const { a, b, part, close } = await twoComputers();
+  const hub = {
+    ...letIn,
+    id: "hub-1",
+    change: "hub",
+    cause: "hub-changed",
+    title: "Attic is your hub now",
+    text: "Your computers hand their notices to it",
+  };
+  send(a, hub);
+  await gathered();
+  send(b, hub);
+  await gathered();
+  expect(part.show).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      title: "Attic is your hub now",
+      body: "Your computers hand their notices to it",
+    }),
+  );
+  close();
+});
+
+test("a change that was told is not told again after the app starts again", async () => {
+  const first = await twoComputers();
+  send(first.a, letIn);
+  await gathered();
+  first.close();
+  const { a, part, close } = await twoComputers();
+  send(a, letIn);
+  await gathered();
+  expect(part.show).not.toHaveBeenCalled();
+  close();
+});
+
+test("a change is not told while all notifications are off, and a click goes nowhere", async () => {
+  const { part, click, fake } = await page();
+  send(fake, letIn);
+  await act(gathered);
+  expect(part.show).toHaveBeenCalledOnce();
+  const view = currentView(getHistory());
+  act(() => click(`local/change:${letIn.change}`));
+  expect(currentView(getHistory())).toEqual(view);
+  writeSavedSetting("notify.on", false);
+  send(fake, { ...letIn, id: "in-3" });
+  await act(gathered);
+  expect(part.show).toHaveBeenCalledOnce();
 });

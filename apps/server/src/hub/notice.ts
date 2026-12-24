@@ -9,17 +9,18 @@ import {
 import type { Directory } from "../directory.ts";
 
 type Entities = Pick<Directory, "get">;
-type About = Pick<Notification, "session" | "schedule" | "guest">;
+type About = Pick<Notification, "session" | "schedule" | "guest" | "change">;
 
 /** What a notice is about, as one text. */
-export function subjectOf({ session, schedule, guest }: About): string {
+export function subjectOf({ session, schedule, guest, change }: About): string {
+  if (change !== undefined) return `change ${change}`;
   if (guest !== undefined) return `guest ${guest}`;
   return session === undefined ? `schedule ${schedule}` : `session ${session}`;
 }
 
-/** Whether a person still has to see this. One about guests stays, also when its link ended. */
+/** Whether a person still has to see this. One with its own words stays. */
 export function stands(notice: Notification, directory: Entities, now: number): boolean {
-  if (notice.guest !== undefined) return true;
+  if ((notice.guest ?? notice.change) !== undefined) return true;
   if (notice.schedule !== undefined) {
     const outcome = directory.get("schedule", notice.schedule)?.data.lastRun?.outcome;
     return outcome === "failed" || outcome === "starting";
@@ -52,7 +53,7 @@ export function withWords(
   directory: Entities,
   automationName: (id: string) => string | undefined,
 ): HubNotice {
-  if (notice.guest !== undefined) return notice;
+  if ((notice.guest ?? notice.change) !== undefined) return notice;
   const { id, session, schedule, cause, request, at } = notice;
   const base = { id, session, schedule, cause, request, at };
   if (schedule !== undefined)

@@ -22,6 +22,7 @@ private val names =
         NoticeAbout.SESSION to "false",
         NoticeAbout.AUTOMATION to "true",
         NoticeAbout.GUEST to "guest",
+        NoticeAbout.CHANGE to "change",
     )
 
 /** The last notices about each session and automation that this phone had, by any way. */
@@ -43,6 +44,9 @@ class SeenNotices internal constructor(private val storage: SettingsStorage) {
         val seen = computers[computer]?.get(subject) ?: return false
         return id == seen.last || id == seen.before
     }
+
+    /** Whether any computer told this before. */
+    fun hasFromAny(subject: NoticeSubject, id: String) = computers.keys.any { has(it, subject, id) }
 
     /** Whether a newer notice about the same came after [id]. */
     fun hasNewer(computer: String, subject: NoticeSubject, id: String) =

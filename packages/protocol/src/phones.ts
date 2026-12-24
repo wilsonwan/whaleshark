@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { boundedText, safeCount } from "./messages.ts";
 import { controlCharacter } from "./projects.ts";
+import { appIdSchema } from "./settings-sync.ts";
 
 /** How long a code works, from when the server made it. */
 export const pairingLifetimeMs = 5 * 60_000;
@@ -15,6 +16,8 @@ const phoneId = z.string().regex(/^[0-9a-f]{32}$/);
 export const phonePublicKeySchema = z.string().regex(/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/);
 const hostKey = z.object({ type: z.string().max(32), encoded: z.string().max(1368) });
 const pairing = safeCount();
+/** The app in which the person lets the device in. */
+const by = appIdSchema.optional();
 /** Six digits. Both sides derive it from the one-time key and the phone's key. */
 const number = z.string().regex(/^\d{6}$/);
 const oneLine = (max: number) =>
@@ -136,7 +139,7 @@ export const phoneMethods = {
     result: z.discriminatedUnion("state", [madePairingSchema, refusedPairingSchema]),
   },
   /** Answers the phone that asked. Only the connection that made the code can. */
-  "phones.answer": { params: z.object({ pairing, letIn: z.boolean() }), result: z.object({}) },
+  "phones.answer": { params: z.object({ pairing, letIn: z.boolean(), by }), result: z.object({}) },
   "phones.cancel": { params: z.object({ pairing }), result: z.object({}) },
   /** `keyElsewhere`: the phone's key is also on a line that Whaleshark did not write. */
   "phones.remove": {
@@ -148,7 +151,7 @@ export const phoneMethods = {
    * is connected here. A key that is let in already stays so. `failed` has the reason for the person.
    */
   "phones.letIn": {
-    params: z.object({ key: phonePublicKeySchema, name: z.string().max(1024) }),
+    params: z.object({ key: phonePublicKeySchema, name: z.string().max(1024), by }),
     result: z.discriminatedUnion("state", [
       z.object({ state: z.literal("let-in"), id: phoneId }),
       z.object({ state: z.literal("failed"), message: boundedText(1000) }),

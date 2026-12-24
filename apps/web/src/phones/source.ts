@@ -12,6 +12,7 @@ import type {
 import type { DesktopPhones, DoorAgreement } from "../desktop";
 import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop/server";
 import type { Reached } from "../machines/interface";
+import { ownKept } from "../saved-settings";
 import { appFailures, failed, ok, type Outcome } from "../sessions";
 
 export const phonesFeature = "phones";
@@ -228,7 +229,11 @@ export function createPhonesSource(
       async answer(letIn) {
         const now = step.get();
         if (now.step !== "asked" || number === undefined) return;
-        const reply = await request("phones.answer", { pairing: number, letIn });
+        const reply = await request("phones.answer", {
+          pairing: number,
+          letIn,
+          by: ownKept.app(),
+        });
         if (!reply.ok) finish({ step: "failed", message: reply.failure.message });
         else if (!letIn) finish({ step: "refused", name: now.name });
       },

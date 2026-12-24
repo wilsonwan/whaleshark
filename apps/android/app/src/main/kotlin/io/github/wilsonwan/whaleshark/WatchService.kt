@@ -64,6 +64,24 @@ internal class WatchOwner(
 
     /** The notices this phone had, while a hub brings it the same ones. */
     var alsoFromHub: () -> SeenNotices? = { null }
+    /** Null until what this phone told before is loaded. Changes wait for it. */
+    var changes: ComputerChanges? = null
+        set(value) {
+            field = value
+            for (tell in untold) tell(value ?: return)
+            untold.clear()
+        }
+
+    private val untold = mutableListOf<(ComputerChanges) -> Unit>()
+
+    private fun changed(computer: String, name: String, notice: SessionNotice) {
+        val tell = { changes: ComputerChanges ->
+            scope.launch { changes.heard(computer, name, notice) }
+            Unit
+        }
+        changes?.let(tell) ?: untold.add(tell)
+    }
+
     val opening = MutableStateFlow<Opening?>(null)
     val explain = MutableStateFlow(false)
     private val asks
@@ -178,7 +196,11 @@ internal class WatchOwner(
             NoticeFeed(own, stream, ::refresh, elapsed) { n, mode ->
                 val computer = machines.value.orEmpty().find { it.entry.id == id }?.serverId
                 val seen = alsoFromHub()
-                if (computer == null || seen == null) show(n, mode)
+                if (n.subject.change) {
+                    changed(computer ?: id, connection.name, n)
+                    false
+                } else if (changes?.isOwn(n) == true) false
+                else if (computer == null || seen == null) show(n, mode)
                 else if (seen.has(computer, n.subject, n.id) && !shown(n)) false
                 else
                     show(n, mode).also { missing ->

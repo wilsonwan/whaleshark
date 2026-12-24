@@ -132,6 +132,7 @@ export class ReachWorld {
       clock,
       log: (line) => log.push(line),
       saved: {
+        kept: () => undefined,
         value: (name) => settings.get(name),
         onKept: (name, listener) => void kept.set(name, listener),
       },
@@ -144,6 +145,7 @@ export class ReachWorld {
         program: () => ({ node: "/node", entry: "/main.js", dataDir }),
         ssh: takesAll as Ssh,
       },
+      notify: () => {},
       inWsl: false,
       deliver: async () => "taken",
     });

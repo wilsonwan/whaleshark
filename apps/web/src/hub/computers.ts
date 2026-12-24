@@ -13,10 +13,13 @@ import {
 } from "@whaleshark/protocol";
 import type { DesktopServer, ServerState } from "../desktop";
 import type { HubWay, MachineSummary, TrustedWay } from "../machines";
+import { ownKept } from "../saved-settings";
 import type { HubChoice, NamedComputer } from "./choice";
 
 /** The hub tries its own SSH server with the new key before it answers. */
 const admitTimeoutMs = 60_000;
+
+const isSharing = (method: McpChange) => method === "hub.mcpAdd" || method === "hub.mcpShare";
 
 /** Why a computer could not join, and a command that helps. */
 export interface JoinProblem {
@@ -323,7 +326,11 @@ export function createHubComputers({
   ): Promise<McpAnswer<M>> {
     const one = talking().get(computer);
     if (!one) return { message: "It is not connected now. Connect to it, then try again." };
-    const reply = await ask(one, method, params);
+    const reply = await ask(
+      one,
+      method,
+      isSharing(method) ? { ...params, by: ownKept.app() } : params,
+    );
     if ("result" in reply) return reply;
     return { message: reply.problem?.message ?? "The connection ended. Look at the list again." };
   }

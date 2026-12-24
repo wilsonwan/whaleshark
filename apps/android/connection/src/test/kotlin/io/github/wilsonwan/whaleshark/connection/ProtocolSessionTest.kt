@@ -53,6 +53,7 @@ class ProtocolSessionTest {
                     "schedule-checks",
                     "automation-notifications",
                     "guest-notices",
+                    "change-notices",
                     "agent-fields",
                     "github-sign-in",
                     "github-tool",

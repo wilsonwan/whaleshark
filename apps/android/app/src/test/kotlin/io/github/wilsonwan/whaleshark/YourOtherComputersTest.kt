@@ -421,6 +421,10 @@ class YourOtherComputersTest : ShellFixture() {
             "Workbench",
             fake.sent("phones.letIn").single().getValue("name").jsonPrimitive.content,
         )
+        assertEquals(
+            JsonPrimitive(app.shared.app),
+            fake.sent("phones.letIn").single().getValue("by"),
+        )
         assertEquals(JsonPrimitive(true), fake.sent("access.answer").single().getValue("letIn"))
         tag("access-card").assertDoesNotExist()
     }

@@ -44,7 +44,7 @@ internal class Kept(private val storage: SettingsStorage, val now: () -> Long) {
 
     /** Two devices with a copy of one storage must never make the same stamp. */
     private val process = randomHex(8)
-    private val device by lazy {
+    val device by lazy {
         note(DEVICE)?.takeIf { Regex("[0-9a-f]{12}").matches(it) }
             ?: randomHex(12).also { note(DEVICE, it) }
     }

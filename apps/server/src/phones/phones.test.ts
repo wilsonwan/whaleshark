@@ -1,6 +1,12 @@
 import { appendFileSync, chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { androidAppName, maxPhones, pairingLifetimeMs, phoneSshPort } from "@whaleshark/protocol";
+import {
+  androidAppName,
+  deviceChange,
+  maxPhones,
+  pairingLifetimeMs,
+  phoneSshPort,
+} from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { temporaryFolder } from "../test-support.ts";
 import { encodedKey, phoneLineText } from "./key-lines.ts";
@@ -510,4 +516,18 @@ test("a device that a person let in on another device is one of the phones", asy
     message: expect.stringContaining("Remove one first"),
   });
   expect(world.phones.list().phones).toHaveLength(maxPhones);
+});
+
+test("a device that is let in is told of once, with its name and the app that let it in", async () => {
+  const by = "00000000000a";
+  const change = deviceChange(phoneKey(5));
+  const letIn = () => world.phones.letIn({ key: phoneKey(5), name: "Desk", by });
+  letIn();
+  letIn();
+  expect(world.notices).toEqual([{ change, cause: "device-let-in", title: "Desk was let in", by }]);
+  const { pairing } = await world.code(app);
+  ask("Pixel", 6);
+  expect(world.notices).toHaveLength(1);
+  world.phones.answer({ pairing, letIn: true, by }, app);
+  expect(world.notices[1]).toMatchObject({ title: "Pixel was let in", by });
 });

@@ -59,8 +59,8 @@ async function serverId(app: ProtocolClient): Promise<string> {
 }
 
 let count = 0;
-async function choose(app: ProtocolClient, hub: string | null): Promise<void> {
-  const stamp = { at: Date.now(), count: ++count, by: "test" };
+const newStamp = () => ({ at: Date.now(), count: ++count, by: "test" });
+async function choose(app: ProtocolClient, hub: string | null, stamp = newStamp()): Promise<void> {
   const { refused } = await app.client.call("savedSettings.put", {
     settings: [{ name: "hub.computer", value: hub, stamp }],
   });
@@ -84,8 +84,12 @@ async function join2(app: ProtocolClient, other: ProtocolClient, hub: string): P
 const link = async (app: ProtocolClient): Promise<HubState["link"]> =>
   (await app.client.call("hub.subscribe", {})).link;
 
+const isChange = ({ notice }: KeptHubNotice) => "change" in notice;
+/** What sessions told, without the notices that the hub was chosen. */
 const received = (phone: ProtocolClient): KeptHubNotice[] =>
-  phone.events.flatMap((event) => (event.name === "hub.notices" ? event.data.notices : []));
+  phone.events
+    .flatMap((event) => (event.name === "hub.notices" ? event.data.notices : []))
+    .filter((one) => !isChange(one));
 
 async function askPerson(app: ProtocolClient): Promise<string> {
   const path = join(root, "project");
@@ -118,18 +122,22 @@ describe.skipIf(withoutSshd)("the hub over a real SSH server", { timeout: 90_000
     let app = await connect();
     const hub = await serverId(app);
     const other = await startOther();
-    for (const one of [app, other.app]) await choose(one, hub);
+    const stamp = newStamp();
+    for (const one of [app, other.app]) await choose(one, hub, stamp);
     await join2(app, other.app, hub);
     await expect
       .poll(async () => (await link(other.app))?.state, { timeout: 15_000 })
       .toBe("reached");
     const keyPath = join(other.data, "hub/key");
     expect(statSync(keyPath).mode & 0o777).toBe(0o600);
-    const { log, seq } = {
-      log: () => hubServer.stderr() + other.server.stderr(),
-      seq: (await app.client.call("hub.follow", {})).seq,
-    };
-    expect(seq).toBe(0);
+    const log = () => hubServer.stderr() + other.server.stderr();
+    const kept = async () => (await app.client.call("hub.follow", {})).notices;
+    await expect
+      .poll(async () => (await kept()).map(({ computer }) => computer).sort(), { timeout: 15_000 })
+      .toEqual([hub, await serverId(other.app)].sort());
+    const chosen = await kept();
+    expect(chosen.every(isChange)).toBe(true);
+    expect(new Set(chosen.map(({ notice: { id } }) => id)).size).toBe(1);
 
     const session = await askPerson(other.app);
     await expect.poll(() => received(app).length, { timeout: 15_000 }).toBe(1);

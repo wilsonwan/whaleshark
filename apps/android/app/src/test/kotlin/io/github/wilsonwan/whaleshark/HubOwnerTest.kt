@@ -12,6 +12,7 @@ import io.github.wilsonwan.whaleshark.hub.HubStop
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.HubNotice
+import io.github.wilsonwan.whaleshark.protocol.NoticeAbout
 import io.github.wilsonwan.whaleshark.protocol.NoticeRequest
 import io.github.wilsonwan.whaleshark.protocol.NoticeSubject
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
@@ -141,13 +142,14 @@ class HubOwnerTest : ShellFixture() {
 
     private fun HubNotice.json() = buildJsonObject {
         put("id", id)
-        put("session", subject.id)
+        put(if (subject.change) "change" else "session", subject.id)
         if (this@json !is HubNotice.Standing) {
             put("ended", true)
             return@buildJsonObject
         }
         put("cause", notice.cause)
         put("at", 1)
+        notice.by?.let { put("by", it) }
         put(
             "request",
             notice.request?.let {
@@ -299,6 +301,40 @@ class HubOwnerTest : ShellFixture() {
         send(HubNotice.Ended(id(2), NoticeSubject("s1")))
         assertTrue(shown.isEmpty())
         send(notice(2))
+        assertTrue(shown.isEmpty())
+    }
+
+    private fun hubChange(number: Int, by: String?) =
+        HubNotice.Standing(
+            SessionNotice(
+                id(number),
+                NoticeSubject("hub", NoticeAbout.CHANGE),
+                "hub-changed",
+                null,
+                1,
+                "Kiln is your hub now",
+                by = by,
+            ),
+            "Kiln is your hub now",
+            null,
+            null,
+        )
+
+    @Test
+    fun aChangeIsToldOnceByAnyWayAndNotInTheAppThatMadeIt() = runTest {
+        val fake = open()
+        follow()
+        send(hubChange(1, app.shared.app))
+        assertTrue(shown.isEmpty())
+        send(hubChange(2, "0123456789ab"), computer = KILN)
+        flush()
+        compose.waitUntil(10000) { shown.isNotEmpty() }
+        assertFalse(shown.single().rings())
+        manager.cancelAll()
+        fake.notifySession(hubChange(2, "0123456789ab").json())
+        flush()
+        send(hubChange(2, "0123456789ab"))
+        flush()
         assertTrue(shown.isEmpty())
     }
 

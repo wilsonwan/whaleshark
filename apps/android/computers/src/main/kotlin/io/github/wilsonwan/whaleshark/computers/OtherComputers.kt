@@ -32,7 +32,7 @@ class OtherComputers(
     now: () -> Long,
 ) {
     private val links = FollowedLinks(scope)
-    val answering = Answering(links, scope, now)
+    val answering = Answering(links, scope, { list.app }, now)
     private var own = emptyList<OwnConnection>()
     private val anew = mutableSetOf<String>()
     private val told = mutableMapOf<ComputerLink, Address>()

@@ -51,11 +51,14 @@ internal class HubOwner(
 ) {
     val choice = HubChoice(storage, app.shared)
     val computers = HubComputers(scope, choice)
-    val mcp = HubMcpBook(computers, scope)
+    val mcp = HubMcpBook(computers, scope) { app.shared.app }
     private val shell = app.shell
     private val notices
         get() = app.watch.notices
 
+    private val changes by lazy {
+        ComputerChanges(notices, choice.seen, { app.shared.app }) { shell.keys.ownPublicKey() }
+    }
     private val limit = SoundLimit(elapsed)
     private val loaded = CompletableDeferred<Unit>()
     private var visible = false
@@ -81,6 +84,7 @@ internal class HubOwner(
     suspend fun load() {
         choice.load()
         app.watch.alsoFromHub = { choice.seen.takeIf { choice.state.value.used != null } }
+        app.watch.changes = changes
         loaded.complete(Unit)
         scope.launch {
             choice.state.collect {
@@ -265,8 +269,14 @@ internal class HubOwner(
             when (val notice = one.notice) {
                 is HubNotice.Ended -> over(one.computer, target, notice)
                 is HubNotice.Standing -> {
+                    if (notice.subject.change) {
+                        val name = nameOf(one.computer) ?: "Another computer"
+                        scope.launch { changes.heard(one.computer, name, notice.notice) }
+                        continue
+                    }
                     if (choice.seen.has(one.computer, notice.subject, notice.id)) continue
-                    show(one.computer, machine, target, notice, first)
+                    if (!changes.isOwn(notice.notice))
+                        show(one.computer, machine, target, notice, first)
                     choice.seen.saw(one.computer, notice.subject, notice.id)
                 }
             }

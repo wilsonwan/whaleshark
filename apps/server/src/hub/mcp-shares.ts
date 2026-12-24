@@ -69,7 +69,7 @@ export class McpShares {
     });
   }
 
-  add({ computers, moved, ...definition }: ParsedParams<"hub.mcpAdd">): McpServer {
+  add({ computers, moved, by: _by, ...definition }: ParsedParams<"hub.mcpAdd">): McpServer {
     const { name, transport } = definition;
     checkName(name);
     if (moved && transport.kind === "http" && meansThisComputer(transport.url))
@@ -83,11 +83,17 @@ export class McpShares {
     return server;
   }
 
-  share({ server, computers }: ParsedParams<"hub.mcpShare">): void {
+  /** Gives the server when a computer may use it that could not before. */
+  share({ server, computers }: ParsedParams<"hub.mcpShare">): McpServer | undefined {
     const listed = this.#list.get(server);
     if (!listed) throw new MethodError(errorCode.notFound, "No MCP server has this id.");
     checkName(listed.name);
+    const before = this.#shares().find((share) => share.server === server);
     this.#put(server, computers);
+    const had = before?.active ? before.computers : [];
+    const isWider =
+      had !== null && (computers === null || computers.some((one) => !had.includes(one)));
+    return isWider ? listed : undefined;
   }
 
   keep(server: string): void {

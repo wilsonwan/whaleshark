@@ -99,8 +99,8 @@ class AccessTest {
     @Test
     fun lettingInGivesTheReasonOfAFailure() {
         val example = methods.obj("phones.letIn")
-        val params = example.objects("params").single()
-        val call = Phones.letIn(params.str("key"), params.str("name"))
+        val params = example.objects("params").last()
+        val call = Phones.letIn(params.str("key"), params.str("name"), params.str("by"))
         assertEquals(params, call.params)
         assertEquals(
             listOf(null, "/home/sam/.ssh/authorized_keys is read-only."),

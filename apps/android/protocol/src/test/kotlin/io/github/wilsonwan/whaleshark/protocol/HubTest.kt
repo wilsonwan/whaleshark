@@ -110,14 +110,16 @@ class HubTest {
     @Test
     fun everyChangeOfAnMcpServerOnTheHubIsMadeAsInTheExamples() {
         val (every, moved) = params("hub.mcpAdd")
-        val saved = HubMcp.add(definition(every), null).method
+        val saved = HubMcp.add(definition(every), null, app).method
         assertEquals("docs", saved.result(results("hub.mcpAdd").single()).name)
-        assertEquals(every, HubMcp.add(definition(every), null).params)
+        assertEquals(every, HubMcp.add(definition(every), null, app).params)
         val chosen = listOf(lamp.computer)
-        assertEquals(moved, HubMcp.add(definition(moved), chosen, moved = true).params)
+        assertEquals(moved, HubMcp.add(definition(moved), chosen, app, moved = true).params)
         assertEquals(
             params("hub.mcpShare"),
-            listOf(HubMcp.share("d1", null), HubMcp.share("n1", chosen)).map { it.params },
+            listOf(HubMcp.share("d1", null, app), HubMcp.share("n1", chosen, app)).map {
+                it.params
+            },
         )
         assertEquals(params("hub.mcpKeep").single(), HubMcp.keep("n2").params)
         assertEquals(
@@ -136,9 +138,11 @@ class HubTest {
         for (wrong in listOf(listOf("lamp"), chosen + chosen)) assertThrows(
             IllegalArgumentException::class.java
         ) {
-            HubMcp.share("d1", wrong)
+            HubMcp.share("d1", wrong, app)
         }
     }
+
+    private val app = "0123456789ab"
 
     private fun definition(raw: JsonObject) =
         McpDefinition(
@@ -150,8 +154,8 @@ class HubTest {
     @Test
     fun noticesAreReadWithTheComputerThatTheHubNames() {
         val all = Hub.follow(null).method.result(results("hub.follow").first())
-        assertEquals(4, all.seq)
-        val (asks, failed, ended, guest) = all.notices.map { it.notice }
+        assertEquals(5, all.seq)
+        val (asks, failed, ended, guest, hub) = all.notices.map { it.notice }
         assertEquals(setOf(lamp.computer), all.notices.map { it.computer }.toSet())
         asks as HubNotice.Standing
         assertEquals("needs-you", asks.notice.cause)
@@ -161,6 +165,9 @@ class HubTest {
         assertEquals(HubNotice.Ended(asks.id, asks.subject), ended)
         assertEquals(true, guest.subject.guest)
         assertEquals("A guest link was made for Ada", (guest as HubNotice.Standing).title)
+        assertEquals(NoticeSubject("hub", NoticeAbout.CHANGE), hub.subject)
+        assertEquals("Attic is your hub now", (hub as HubNotice.Standing).title)
+        assertEquals("0123456789ab", hub.notice.by)
         val arrived = Hub.arrived(Event(Hub.NOTICES, events.objects(Hub.NOTICES).first()))
         assertEquals(all, arrived)
     }
@@ -188,7 +195,7 @@ class HubTest {
                 "session" to "",
             )) assertEquals(
             "$name $value",
-            listOf(2L, 3L, 4L),
+            listOf(2L, 3L, 4L, 5L),
             Hub.follow(null).method.result(changed(name, value)).notices.map { it.seq },
         )
         val foreign = JsonObject(kept.first().jsonObject + ("computer" to JsonPrimitive("../lamp")))

@@ -200,8 +200,8 @@ test("chooses which computers may use a server, and shows which one did and when
   await user.click(row("tickets").getByRole("button", { name: "Chosen ones" }));
   await user.click(await row("tickets").findByRole("checkbox", { name: "Lamp" }));
   expect(shelf.of("hub.mcpShare")).toEqual([
-    { server: "t1", computers: [idOf(2), idOf(3)] },
-    { server: "t1", computers: [idOf(2)] },
+    { server: "t1", computers: [idOf(2), idOf(3)], by: ownKept.app() },
+    { server: "t1", computers: [idOf(2)], by: ownKept.app() },
   ]);
 });
 
@@ -260,7 +260,9 @@ test("moves a server to the hub without its key, and offers to remove the old on
   expect(move.getByText("Its key does not move. Enter it again there.")).toBeTruthy();
   await user.click(move.getByRole("button", { name: "Move" }));
   await waitFor(() => expect(desk.of("hub.mcpMove")).toEqual([{ server: "own", to: "tickets" }]));
-  expect(shelf.of("hub.mcpAdd")).toEqual([{ ...tickets, computers: null, moved: true }]);
+  expect(shelf.of("hub.mcpAdd")).toEqual([
+    { ...tickets, computers: null, moved: true, by: ownKept.app() },
+  ]);
   expect(await screen.findByText(/It stays on here until the one on the hub works/)).toBeTruthy();
   expect(row("hub-tickets").getByText("Needs a key")).toBeTruthy();
   await act(async () =>
