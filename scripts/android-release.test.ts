@@ -154,8 +154,7 @@ test("only the verified APK, checksum and private mapping are uploaded", () => {
 });
 
 test("the Android check proves signing and always removes its test files", () => {
-  expect(ci).toContain(`      - run: node scripts/android-ci.ts release
-      - run: node scripts/android-release.ts check
+  expect(ci).toContain(`      - run: node scripts/android-release.ts check
       - run: node scripts/android-release.ts clean
         if: always()`);
 });

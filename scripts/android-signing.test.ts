@@ -11,9 +11,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import {
   buildSignedApk,
+  checkDebugBuilds,
   checkSigning,
   cleanSigningFiles,
   packageApk,
@@ -314,8 +315,6 @@ test("checkSigning runs a single cached release build and verifies every signing
   await checkSigning({ RUNNER_TEMP: root }, fixture.deps);
 
   expect(fixture.gradleCalls.map((call) => call.args)).toEqual([
-    ["assembleDebug", "--max-workers=4"],
-    ["assembleDebug", "--max-workers=4"],
     ["assembleRelease", "--max-workers=4", ":app:testReleaseSigning"],
     ["assembleRelease", "--max-workers=4"],
   ]);
@@ -331,17 +330,62 @@ test("checkSigning runs a single cached release build and verifies every signing
   expect(fixture.packaged()).toBe(false);
 });
 
-test("the debug builds of a nightly rehearsal use the stable version, so the cache can answer", async () => {
+test("a nightly rehearsal builds and refuses the release under the nightly version", async () => {
   const version = `${appVersion()}-nightly.20261222.1`;
   const fixture = signingCheckFixture();
   await checkSigning({ RUNNER_TEMP: root, WHALESHARK_NIGHTLY_VERSION: version }, fixture.deps);
   expect(fixture.gradleCalls.map(({ args, nightly }) => [args[0], nightly])).toEqual([
-    ["assembleDebug", undefined],
-    ["assembleDebug", undefined],
     ["assembleRelease", version],
     ["assembleRelease", version],
   ]);
   expect(fixture.verifiedCalls).toHaveLength(2);
+});
+
+test("a debug build is tried with incomplete signing settings and with a keystore that is gone", () => {
+  const given: NodeJS.ProcessEnv[] = [];
+  const calls: string[][] = [];
+  checkDebugBuilds(
+    { ...env, WHALESHARK_NIGHTLY_VERSION: `${appVersion()}-nightly.20261222.1` },
+    (_command, args, options) => {
+      calls.push(args);
+      given.push(options.env);
+      return { status: 0 };
+    },
+  );
+  expect(calls).toEqual(Array(2).fill(["assembleDebug", "--max-workers=4"]));
+  const signing = given.map((each) =>
+    Object.keys(each).filter((name) => /_SIGNING_|^ANDROID_/.test(name)),
+  );
+  expect(signing).toEqual([
+    ["WHALESHARK_SIGNING_KEY_ALIAS"],
+    [
+      "WHALESHARK_SIGNING_KEY_ALIAS",
+      "WHALESHARK_SIGNING_KEYSTORE",
+      "WHALESHARK_SIGNING_STORE_PASSWORD",
+      "WHALESHARK_SIGNING_KEY_PASSWORD",
+    ],
+  ]);
+  expect(existsSync(given[1]!.WHALESHARK_SIGNING_KEYSTORE!)).toBe(false);
+  expect(given.map((each) => each.WHALESHARK_NIGHTLY_VERSION)).toEqual([undefined, undefined]);
+  const secrets = new Set(Object.values(env).filter((value) => value !== root));
+  expect(given.flatMap(Object.values).some((value) => secrets.has(value))).toBe(false);
+});
+
+test.each([0, 1])("debug build %i shows why it failed", (failing) => {
+  const summary = "The debug build failed with incomplete or unusable signing settings.";
+  const check = (stderr: string) => {
+    let call = 0;
+    return () =>
+      checkDebugBuilds(env, () => (call++ === failing ? { status: 1, stderr } : { status: 0 }));
+  };
+  expect(check("a broken build file")).toThrow(
+    new Error(`The end of the output:\na broken build file\n\n${summary}`),
+  );
+  expect(check(failedGradleDownload)).toThrow(
+    new Error(
+      `The end of the output:\n${failedGradleDownload}\n\n${summary} A download failed. Run the job again.`,
+    ),
+  );
 });
 
 test("checkSigning fails when the matching certificate fails verification or wrong certificate is accepted", async () => {
@@ -406,11 +450,9 @@ test("a real signed build says that a download failed, but repeats none of Gradl
 });
 
 test.each([
-  { call: 0, summary: "The debug build failed with incomplete or unusable signing settings." },
-  { call: 1, summary: "The debug build failed with incomplete or unusable signing settings." },
-  { call: 2, summary: "The signed Android release build failed." },
-  { call: 3, summary: "Gradle did not reject incomplete signing settings as expected." },
-])("Gradle run $call of checkSigning shows why it failed", async ({ call, summary }) => {
+  { signed: true, summary: "The signed Android release build failed." },
+  { signed: false, summary: "Gradle did not reject incomplete signing settings as expected." },
+])("checkSigning shows why a build failed (signed: $signed)", async ({ signed, summary }) => {
   const check = (stderr: string) => {
     const fixture = signingCheckFixture();
     return checkSigning(
@@ -419,8 +461,11 @@ test.each([
         ...fixture.deps,
         runGradle: (command, args, options) => {
           const result = fixture.deps.runGradle(command, args, options);
-          return fixture.gradleCalls.length === call + 1 ? { status: 1, stderr } : result;
+          return fixture.gradleCalls.at(-1)!.hasKeystore === signed
+            ? { status: 1, stderr }
+            : result;
         },
+        retry: { pause: async () => {}, output: { write: () => true } },
       },
     );
   };
@@ -432,6 +477,26 @@ test.each([
       `The end of the output:\n${failedGradleDownload}\n\n${summary} A download failed. Run the job again.`,
     ),
   );
+});
+
+test("checkSigning builds again after a pause when a download failed", async () => {
+  const fixture = signingCheckFixture();
+  const pause = vi.fn(async () => {});
+  const failures = [failedGradleDownload, failedGradleDownload];
+  await checkSigning(
+    { RUNNER_TEMP: root },
+    {
+      ...fixture.deps,
+      runGradle: (command, args, options) => {
+        const stderr = failures.pop();
+        return stderr ? { status: 1, stderr } : fixture.deps.runGradle(command, args, options);
+      },
+      retry: { pause, output: { write: () => true }, random: () => 0.5 },
+    },
+  );
+  expect(pause.mock.calls).toEqual([[30_000], [60_000]]);
+  expect(fixture.gradleCalls).toHaveLength(2);
+  expect(fixture.verifiedCalls).toHaveLength(2);
 });
 
 test("checkSigning shows what keytool wrote to either stream", async () => {
@@ -471,7 +536,7 @@ test("checkSigning gives no real signing value to a program whose output it may 
       return fixture.deps.verifyApk(apk, expected);
     },
   });
-  expect(given).toHaveLength(10);
+  expect(given).toHaveLength(8);
   const secrets = new Set<string | undefined>(Object.values(signing));
   expect(given.flatMap(Object.values).some((value) => secrets.has(value))).toBe(false);
 });

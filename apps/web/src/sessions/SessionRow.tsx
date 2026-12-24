@@ -47,13 +47,7 @@ function waitingText(session: Session, kind: SummaryKind) {
   return `A subagent needs you: ${requestLabels[kind]}. This session: ${stateText(session)}`;
 }
 
-function StateMark({ session, waiting, offline, section, now }: RowLookProps) {
-  if (offline)
-    return (
-      <span title="Not connected" data-mark="offline">
-        <CloudOff aria-hidden className="size-3.5" />
-      </span>
-    );
+function StateMark({ session, waiting, section, now }: RowLookProps) {
   if (section === "needs-you" || section === "sessions") {
     if (waiting && !session.request)
       return <Dot look="asks" title={waitingText(session, waiting)} />;
@@ -130,8 +124,8 @@ interface RowLookProps {
   section: Section;
   now: number;
   current: boolean;
-  /** Its computer is not connected, so what it shows is the last known. */
-  offline: boolean;
+  /** The name of its computer while that is not connected, so what it shows is the last known. */
+  away: string | null;
   waiting?: SummaryKind | undefined;
 }
 
@@ -169,6 +163,7 @@ function SentenceLine({
   project,
   waiting,
   current,
+  away,
   grouped,
 }: RowLookProps & { grouped: boolean }) {
   const { text, tone } = sentenceOf(session, waiting);
@@ -182,6 +177,18 @@ function SentenceLine({
           <Revealed text={text} />
         </bdi>
       </span>
+      {away !== null && (
+        <span
+          title={`${away} is not connected`}
+          data-mark="away"
+          className="flex max-w-2/5 shrink-0 items-center gap-1 text-meta text-muted"
+        >
+          <CloudOff aria-hidden className="size-3.5 shrink-0" />
+          <span className="truncate">
+            <Revealed text={away} />
+          </span>
+        </span>
+      )}
       <Agents session={session} />
     </span>
   );
@@ -223,16 +230,16 @@ export interface SessionRowProps {
   keys: RowKeys;
 }
 
-/** Whether its computer cannot be reached. One that has just connected and still syncs can be. */
-function isOffline(machine: SourceMachine | undefined) {
-  if (!machine || directorySummary(machine).tone === "connected") return false;
+/** Its computer when that cannot be reached. One that just connected and still syncs can be. */
+function awayFrom(machine: SourceMachine | undefined) {
+  if (!machine || directorySummary(machine).tone === "connected") return null;
   const { active, connection } = machine;
-  return !(
+  const reached =
     active &&
     connection.source === "server" &&
     connection.state.state === "connected" &&
-    !connection.tooOld
-  );
+    !connection.tooOld;
+  return reached ? null : machine.name;
 }
 
 function useDescription({
@@ -288,9 +295,9 @@ export function SessionRow({
 }: SessionRowProps) {
   const descriptionId = useId();
   const description = useDescription({ session, machine, facts, worktree, subagents });
-  const offline = isOffline(machine);
+  const away = awayFrom(machine);
   const waiting = subagents?.waiting;
-  const look = { session, project, section, now, current, offline, waiting };
+  const look = { session, project, section, now, current, away, waiting };
   const stands = session.unread || !!session.request || !!waiting;
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     const command = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
@@ -355,12 +362,7 @@ export function SessionRow({
         event.preventDefault();
         onContextMenu({ x: event.clientX, y: event.clientY });
       }}
-      className={cx(
-        rowBase,
-        rowLook(current, selected),
-        "cursor-default select-none",
-        offline && "text-muted [&_*]:text-muted [&_img]:grayscale",
-      )}
+      className={cx(rowBase, rowLook(current, selected), "cursor-default select-none")}
     >
       <TitleLine {...look}>
         <span className="flex min-w-0 flex-1">
@@ -421,7 +423,7 @@ export function RenamingRow({
     section,
     now,
     current,
-    offline: isOffline(machine),
+    away: awayFrom(machine),
     waiting: subagents?.waiting,
   };
   return (

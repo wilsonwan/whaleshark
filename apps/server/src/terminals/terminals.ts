@@ -44,6 +44,7 @@ import {
 import { runsProgram } from "./foreground.ts";
 import type { TerminalJobs } from "./jobs.ts";
 import type { HostLaunch } from "./launch.ts";
+import { newestLines } from "./newest-lines.ts";
 import { OutputWaits, type WaitCondition, type WaitOutcome } from "./output-waits.ts";
 
 /** How long a new host has to answer on its socket. */
@@ -248,7 +249,7 @@ export class Terminals {
   }
 
   /** The last `lines` lines of a terminal's scrollback and screen, as text. */
-  async read(id: string, lines: number, deadline?: number): Promise<ReadResult> {
+  async read(id: string, lines: number, deadline?: number, joined = false): Promise<ReadResult> {
     if (!Number.isInteger(lines) || lines < 1 || lines > maxReadLines) {
       throw new MethodError(errorCode.invalidParams, `Read 1 to ${maxReadLines} lines.`);
     }
@@ -257,7 +258,7 @@ export class Terminals {
     const job = entry.terminal.job && this.jobs;
     const result = parseReadResult(
       await this.#connection().request(
-        { op: "read", terminal: id, lines: job ? maxReadLines : lines },
+        { op: "read", terminal: id, lines: job ? maxReadLines : lines, joined },
         undefined,
         deadline,
       ),
@@ -266,6 +267,12 @@ export class Terminals {
     if (job)
       result.lines = job.screen(id, entry.terminal.target.session!, result.lines).slice(-lines);
     return result;
+  }
+
+  /** What a terminal shows, as text, for a terminal that was created for `target`. */
+  async text(target: Target, id: string): Promise<Result<"terminals.read">> {
+    if (!sameTarget(this.#get(id).terminal.target, target)) throw unknownTerminal();
+    return newestLines((await this.read(id, maxReadLines, undefined, true)).lines);
   }
 
   async waitFor(
@@ -366,7 +373,7 @@ export class Terminals {
 
   #get(id: string): Entry {
     const entry = this.#entries.get(id);
-    if (entry === undefined) throw new MethodError(errorCode.notFound, "No terminal has this id.");
+    if (entry === undefined) throw unknownTerminal();
     return entry;
   }
 
@@ -869,7 +876,7 @@ export class Terminals {
 
   #attachEnded(attachment: Attachment): MethodError {
     if (this.#entries.get(attachment.entry.terminal.id) !== attachment.entry) {
-      return new MethodError(errorCode.notFound, "No terminal has this id.");
+      return unknownTerminal();
     }
     return new MethodError(
       errorCode.notFound,
@@ -933,6 +940,10 @@ export class Terminals {
       this.#broadcast(entry);
     }
   }
+}
+
+function unknownTerminal(): MethodError {
+  return new MethodError(errorCode.notFound, "No terminal has this id.");
 }
 
 function lost(): MethodError {

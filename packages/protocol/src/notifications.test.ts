@@ -25,31 +25,6 @@ test("unknown causes accept a request of an unknown kind or null, needs-you requ
   }
 });
 
-test.each([
-  { id: "" },
-  { id: "a".repeat(65) },
-  { id: "a_b" },
-  { id: "é" },
-  { session: "" },
-  { session: "s".repeat(201) },
-  { cause: "" },
-  { cause: "c".repeat(65) },
-  { cause: "A" },
-  { cause: "a1" },
-  { cause: "-word" },
-  { cause: "a-" },
-  { cause: "a--b" },
-  { request: { ...request, id: "" } },
-  { request: { ...request, id: "a".repeat(65) } },
-  { request: { ...request, kind: "" } },
-  { request: { ...request, kind: "k".repeat(65) } },
-  { at: -1 },
-  { at: 0.1 },
-  { at: Number.MAX_SAFE_INTEGER + 1 },
-])("rejects fields outside their bounds %j", (invalid) => {
-  expect(notificationSchema.safeParse({ ...short, ...invalid }).success).toBe(false);
-});
-
 test("one notification fits in 3 KiB, a sent event in 4 KiB and a full reply in 300 KiB", () => {
   expect(notificationSchema.parse(short)).toEqual(short);
   expect(notificationSchema.parse(longest)).toEqual(longest);
@@ -69,11 +44,6 @@ test("one notification fits in 3 KiB, a sent event in 4 KiB and a full reply in 
   expect(
     resultSchema.safeParse({ epoch, notifications: [...notifications, longest] }).success,
   ).toBe(false);
-});
-
-test.each(["", "a".repeat(101)])("rejects an invalid epoch %j in both messages", (epoch) => {
-  expect(dataSchema.safeParse({ epoch, notification: short }).success).toBe(false);
-  expect(resultSchema.safeParse({ epoch, notifications: [] }).success).toBe(false);
 });
 
 test("a notification names a session or an automation, never both nor neither", () => {

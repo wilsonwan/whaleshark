@@ -217,10 +217,6 @@ class ComposerRulesTest {
         controls.send(connection, controls.draft, "fake", SendAction.SEND)
     }
 
-    @Test fun sendStaysOnItsConnection() = replacedBeforeDispatch(tap = ::send)
-
-    @Test fun sendStaysInItsEpoch() = replacedBeforeDispatch(restart = true, tap = ::send)
-
     @Test
     fun stopStaysOnItsConnection() =
         replacedBeforeDispatch(Turn.QUESTION) {
@@ -506,7 +502,6 @@ class ComposerRulesTest {
         testScheduler.runCurrent()
         owner.agents.refresh(source)
         old.draft = Draft("private")
-        old.send(source, old.draft, "fake", SendAction.SEND)
         assertEquals("", controls.draft.text)
         assertNull(owner.agents.current(source))
         assertEquals(1, machine.params("agents.list").size)
@@ -521,7 +516,6 @@ class ComposerRulesTest {
         owner.selected.value = "s"
         testScheduler.runCurrent()
         assertEquals("private", controls.draft.text)
-        controls.send(source, controls.draft, "fake", SendAction.SEND)
         controls.switch(source, PermissionMode.AUTO)
         controls.stop(connection, null)
         testScheduler.runCurrent()
@@ -532,16 +526,15 @@ class ComposerRulesTest {
     @Test
     fun aLostReplyNeverRepeatsAnyWrite() = runTest {
         open()
+        machine.play("s", Turn.QUESTION)
+        testScheduler.runCurrent()
         controls.draft = Draft("keep me")
-        for (action in listOf("send", "setMode", "stop")) {
+        for (action in listOf("setMode", "stop")) {
             val method = "sessions.$action"
             val gate = machine.hold(method)
             repeat(2) {
-                when (action) {
-                    "send" -> controls.send(connection, controls.draft, "fake", SendAction.SEND)
-                    "stop" -> controls.stop(connection, null)
-                    else -> controls.switch(connection, PermissionMode.AUTO)
-                }
+                if (action == "stop") controls.stop(connection, null)
+                else controls.switch(connection, PermissionMode.AUTO)
             }
             testScheduler.runCurrent()
             machine.drop()

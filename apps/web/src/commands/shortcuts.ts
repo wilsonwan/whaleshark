@@ -81,6 +81,13 @@ export function matchesShortcut(event: KeyEventLike, shortcut: string): boolean 
   );
 }
 
+/** The event without Shift, on a keyboard that has the sign it gives only together with Shift. */
+export function withoutShift(event: KeyEventLike): KeyEventLike | undefined {
+  if (!event.shiftKey || !/^[!-/:-@[-`{-~]$/.test(event.key)) return undefined;
+  const { key, code, ctrlKey, altKey, metaKey } = event;
+  return { key, code, ctrlKey, altKey, metaKey, shiftKey: false };
+}
+
 /** The same shortcut, however it is written. */
 export function shortcutId(shortcut: string) {
   const { ctrl, alt, shift, key } = parseShortcut(shortcut);

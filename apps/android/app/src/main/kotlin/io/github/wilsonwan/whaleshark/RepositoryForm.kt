@@ -203,8 +203,17 @@ internal class RepositoryForm(private val machine: MachineSessions) {
     fun place(connection: Connected?, home: String?) =
         parent ?: if (connection?.lists == true) NEW_PROJECTS_FOLDER else home
 
-    /** [folder] is what the repository's folder is usually called. */
-    fun clone(connection: Connected, url: String, folder: String, home: String?) {
+    /**
+     * [folder] is what the repository's folder is usually called, and [others] are the connections
+     * whose computers get the repository too.
+     */
+    fun clone(
+        connection: Connected,
+        url: String,
+        folder: String,
+        home: String?,
+        others: List<String> = emptyList(),
+    ) {
         if (starting || following != null) return
         val typed = name.trim().ifEmpty { null }
         val chosen = if (connection.lists) typed else typed ?: folder
@@ -226,7 +235,10 @@ internal class RepositoryForm(private val machine: MachineSessions) {
                 when (
                     val reply = machine.clones.begin(connection, CloneRequest(url, place, chosen))
                 ) {
-                    is SessionResult.Success -> following = reply.value
+                    is SessionResult.Success -> {
+                        following = reply.value
+                        machine.bringing.list.bring(others, folder, BringWay.Address(url))
+                    }
                     is SessionResult.Failure -> refused(reply)
                 }
             } finally {

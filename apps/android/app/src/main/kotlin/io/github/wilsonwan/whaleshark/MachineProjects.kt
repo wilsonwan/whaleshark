@@ -5,6 +5,8 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
 internal fun DirectorySnapshot.project(id: String) =
@@ -16,6 +18,12 @@ internal fun DirectorySnapshot.projectAt(path: String) =
 internal class ProjectEditor(val id: String, val epoch: String) {
     var rename by mutableStateOf<Draft?>(null)
     var error by mutableStateOf<String?>(null)
+
+    /** The connection to the computer whose trust the person is choosing. */
+    var trusting by mutableStateOf<String?>(null)
+
+    /** Whether the person is choosing the computers it goes from. */
+    var removing by mutableStateOf(false)
 
     fun edit(value: String) {
         rename = rename?.edit(value, MAX_RENAME_INPUT)
@@ -45,6 +53,9 @@ internal class MachineProjects(private val machine: MachineSessions) {
 
     private val changes = mutableStateMapOf<String, Unit>()
 
+    /** The connections whose computers get a project too, once the directory shows it here. */
+    private val alsoOn = mutableMapOf<String, List<String>>()
+
     fun busy(id: String) = id in changes
 
     var adding by mutableStateOf(false)
@@ -62,6 +73,10 @@ internal class MachineProjects(private val machine: MachineSessions) {
     var highlight by mutableStateOf<String?>(null)
         private set
 
+    fun forgetHighlight() {
+        highlight = null
+    }
+
     private var epoch: String? = null
 
     fun observe() {
@@ -78,12 +93,23 @@ internal class MachineProjects(private val machine: MachineSessions) {
                 machine.connection?.let { connection -> count(it, connection) }
         }
         browser?.observe()
+        bringAdded()
+    }
+
+    private fun bringAdded() {
+        val here = alsoOn.keys.mapNotNull { id -> directory.project(id)?.let { id to it } }
+        for ((id, project) in here) {
+            val machines = alsoOn.remove(id).orEmpty()
+            val way = bringWay(project.sharedKey, project.address) ?: continue
+            if (!project.apart) machine.bringing.list.bring(machines, project.name, way)
+        }
     }
 
     fun back(): Boolean {
         val sheet = editor
         when {
-            removal != null -> removal = null
+            removal != null -> closeRemoval()
+            sheet?.removing == true -> sheet.removing = false
             sheet?.rename != null -> {
                 sheet.rename = null
                 sheet.error = null
@@ -96,6 +122,14 @@ internal class MachineProjects(private val machine: MachineSessions) {
             }
         }
         return true
+    }
+
+    /** Goes on adding a project on the computer of [other]. */
+    fun browseOn(other: MachineProjects) {
+        val way = browser?.chosen
+        val next = forSession
+        closeBrowser()
+        other.browse(way, next)
     }
 
     private fun closeBrowser() {
@@ -124,9 +158,29 @@ internal class MachineProjects(private val machine: MachineSessions) {
         open(id, epoch)
     }
 
-    fun askRemoval(sheet: ProjectEditor, connection: Connected) {
-        if (editor !== sheet || removal != null || busy(sheet.id)) return
-        count(RemovalDialog(sheet.id, sheet.epoch).also { removal = it }, connection)
+    fun askRemoval(id: String) {
+        val connection = machine.connection ?: return
+        val epoch = directory.cursor?.epoch ?: return
+        if (removal != null || busy(id) || directory.project(id) == null) return
+        count(RemovalDialog(id, epoch).also { removal = it }, connection)
+    }
+
+    /**
+     * Removes the project here and on the computers of [others], where that was asked. This one is
+     * the last, so that the page of the project stays while another can still fail.
+     */
+    fun removeWith(others: List<MachineProjects>) {
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            others.mapNotNull { it.removeAsked() }.joinAll()
+            if (others.any { it.removal != null }) return@launch
+            removeAsked()?.join()
+            if (removal == null) editor?.removing = false
+        }
+    }
+
+    private fun removeAsked(): Job? {
+        val connection = machine.connection ?: return null
+        return removal?.let { count(it, connection, remove = true) }
     }
 
     fun closeRemoval() {
@@ -134,13 +188,13 @@ internal class MachineProjects(private val machine: MachineSessions) {
         removal = null
     }
 
-    fun count(dialog: RemovalDialog, connection: Connected, remove: Boolean = false) {
-        if (dialog.busy || removal !== dialog) return
+    fun count(dialog: RemovalDialog, connection: Connected, remove: Boolean = false): Job? {
+        if (dialog.busy || removal !== dialog) return null
         dialog.busy = true
         dialog.removing = remove
         dialog.error = null
         dialog.counted = directory.sessionsOf(dialog.id)
-        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        return machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val removes = removeIfUnchanged(dialog, connection, remove)
                 if (removal !== dialog) return@launch
@@ -195,56 +249,82 @@ internal class MachineProjects(private val machine: MachineSessions) {
         }
         if (browser != null || machine.connection == null || directory.cursor == null) return
         highlight = null
+        editor = null
         this.forSession = forSession
         browser = FolderBrowser(machine, way)
         browser?.observe()
     }
 
-    fun change(sheet: ProjectEditor, connection: Connected, trust: ProjectTrust? = null) {
-        val draft = sheet.rename
-        val name = draft?.takeIf { it.attempted == null }?.let { projectName(it.text) }
-        fun eligible(): Boolean {
-            val snapshot = directory
-            val project = snapshot.project(sheet.id) ?: return false
-            if (
-                editor !== sheet ||
-                    connection !== machine.connection ||
-                    sheet.epoch != snapshot.cursor?.epoch ||
-                    draft !== sheet.rename
-            )
-                return false
-            return if (trust != null)
-                draft == null && project.trust != null && trust != project.trust
-            else name != null && name != project.name
-        }
+    /** Renames the project here, and in the [others] where it is on another computer too. */
+    fun rename(
+        sheet: ProjectEditor,
+        connection: Connected,
+        others: List<Pair<MachineProjects, String>> = emptyList(),
+    ) {
+        val draft = sheet.rename ?: return
+        val name = draft.takeIf { it.attempted == null }?.let { projectName(it.text) } ?: return
+        fun eligible() =
+            editor === sheet &&
+                connection === machine.connection &&
+                sheet.epoch == directory.cursor?.epoch &&
+                draft === sheet.rename &&
+                directory.project(sheet.id).let { it != null && it.name != name }
         if (busy(sheet.id) || !eligible()) return
-        changes[sheet.id] = Unit
         sheet.error = null
+        for ((other, id) in others) other.change(id, { sheet.error = it }) {
+            val here = other.directory.project(id)
+            other.machine.actions.changeProject(it, renameProject(id, name)) {
+                here != null && here.name != name
+            }
+        }
+        change(
+            sheet.id,
+            { if (editor === sheet) sheet.error = it },
+            { if (sheet.rename === draft) sheet.rename = null },
+        ) {
+            machine.actions.changeProject(it, renameProject(sheet.id, name), ::eligible)
+        }
+    }
+
+    fun setTrust(id: String, trust: ProjectTrust, failed: (String) -> Unit) =
+        change(id, failed) { connection ->
+            val epoch = directory.cursor?.epoch
+            machine.actions.write(connection) {
+                val now = directory.project(id)?.trust
+                val eligible = epoch == directory.cursor?.epoch && now != null && now != trust
+                if (eligible) setTrust(id, trust) else null
+            }
+        }
+
+    /** Keeps the project apart from others with the name of its folder, or joins it with them. */
+    fun setApart(id: String, apart: Boolean, failed: (String) -> Unit) =
+        change(id, failed) { connection ->
+            val epoch = directory.cursor?.epoch
+            machine.actions.write(connection) {
+                val eligible =
+                    epoch == directory.cursor?.epoch && directory.project(id)?.apart == !apart
+                if (eligible) setApart(id, apart) else null
+            }
+        }
+
+    private fun change(
+        id: String,
+        failed: (String) -> Unit,
+        done: () -> Unit = {},
+        call: suspend (Connected) -> SessionResult<*>?,
+    ) {
+        val connection = machine.connection ?: return
+        if (busy(id)) return
+        changes[id] = Unit
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val result =
-                    if (trust != null)
-                        machine.actions.write(connection) {
-                            if (eligible()) setTrust(sheet.id, trust) else null
-                        }
-                    else
-                        machine.actions.changeProject(
-                            connection,
-                            renameProject(sheet.id, checkNotNull(name)),
-                            ::eligible,
-                        )
-                if (editor !== sheet) return@launch
-                if (
-                    sheet.rename !== draft && !(result is SessionResult.Failure && result.replyLost)
-                )
-                    return@launch
-                when (result) {
-                    is SessionResult.Success -> sheet.rename = null
-                    is SessionResult.Failure -> sheet.error = result.projectMessage()
+                when (val result = call(connection)) {
+                    is SessionResult.Success -> done()
+                    is SessionResult.Failure -> failed(result.projectMessage())
                     null -> Unit
                 }
             } finally {
-                changes.remove(sheet.id)
+                changes.remove(id)
             }
         }
     }
@@ -281,7 +361,13 @@ internal class MachineProjects(private val machine: MachineSessions) {
         }
     }
 
-    fun add(view: FolderBrowser, connection: Connected, path: String) {
+    /** [others] are the connections whose computers get the project too. */
+    fun add(
+        view: FolderBrowser,
+        connection: Connected,
+        path: String,
+        others: List<String> = emptyList(),
+    ) {
         val epoch = directory.cursor?.epoch ?: return
         val lookup = view.lookup
         fun eligible() =
@@ -297,7 +383,11 @@ internal class MachineProjects(private val machine: MachineSessions) {
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val result = machine.actions.changeProject(connection, addProject(path), ::eligible)
-                if (result is SessionResult.Success) machine.newSession.startIn(result.value.id)
+                if (result is SessionResult.Success) {
+                    machine.newSession.startIn(result.value.id)
+                    alsoOn[result.value.id] = others
+                    bringAdded()
+                }
                 if (view !== browser) return@launch
                 if (result is SessionResult.Failure && result.replyLost) {
                     view.refused(path, result)

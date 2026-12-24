@@ -37,6 +37,17 @@ test.each([
   expect(await read()).toBe(5);
 });
 
+test("a kept page is read again after the clock was put back", async () => {
+  const clock = new TestClock();
+  const cache = new ForgeCache(clock);
+  cache.signedInAs(login);
+  let calls = 0;
+  const read = () => cache.read(repository, login, ["forge.issues"], false, async () => ++calls);
+  expect(await read()).toBe(1);
+  clock.jump(-1);
+  expect(await read()).toBe(2);
+});
+
 test.each([
   { limit: 200, length: 1 },
   { limit: 32, length: 1024 * 1024 - 200 },

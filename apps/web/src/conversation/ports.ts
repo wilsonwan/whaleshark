@@ -1,6 +1,6 @@
 import { errorCode, type Params } from "@whaleshark/protocol";
 import type { Microphone } from "../dictation/microphone";
-import { busyMessage, encodePcm, microphoneFailure } from "../dictation/record";
+import { busyMessage, encodePcm, maxInFlight, microphoneFailure } from "../dictation/record";
 import type { DictationEvent, DictationSource } from "../dictation/source";
 import { type Player, type ReadTarget, type VoiceRequest } from "../read-aloud";
 import type { Ears, Mouth, Said, Transcriber, Transcription } from "./conversation";
@@ -38,8 +38,8 @@ export function microphoneEars(
 const lostText = (machine: string) => `Lost the connection to ${machine}.`;
 
 /**
-  Turns each message into text with dictation on `machine`. Audio is sent in order as it comes,
-  and is not kept once sent.
+  Turns each message into text with dictation on `machine`. Audio is sent in order as it comes, a
+  few pieces at once, and is not kept once sent.
 */
 export function dictationTranscriber(
   source: DictationSource,
@@ -54,7 +54,8 @@ export function dictationTranscriber(
       let failure: string | undefined;
       let cancelled = false;
       let seq = 0;
-      let sending: Promise<void> = Promise.resolve();
+      let inFlight = 0;
+      let drained: (() => void) | undefined;
       const waiting: Int16Array[] = [];
       const pieces = new Map<number, string>();
       const early: DictationEvent[] = [];
@@ -85,14 +86,19 @@ export function dictationTranscriber(
         }
       }
 
-      function send(pcm: Int16Array) {
-        const id = dictation!;
-        const at = seq++;
-        sending = sending.then(async () => {
-          if (cancelled || failure) return;
-          const reply = await source.audio({ dictation: id, seq: at, pcm: encodePcm(pcm) });
-          if (!reply.ok) failure ??= problem(reply.failure);
-        });
+      function pump() {
+        if (dictation === undefined) return;
+        if (cancelled || failure) waiting.length = 0;
+        while (inFlight < maxInFlight && waiting.length) {
+          inFlight++;
+          const pcm = encodePcm(waiting.shift()!);
+          void source.audio({ dictation, seq: seq++, pcm }).then((reply) => {
+            inFlight--;
+            if (!reply.ok) failure ??= problem(reply.failure);
+            pump();
+          });
+        }
+        if (!inFlight && !waiting.length) drained?.();
       }
 
       const started = source.begin(onEvent, params()).then((reply) => {
@@ -104,19 +110,23 @@ export function dictationTranscriber(
         }
         dictation = reply.value.dictation;
         if (cancelled) return void source.cancel(dictation);
-        for (const pcm of waiting.splice(0)) send(pcm);
+        pump();
         for (const event of early.splice(0)) onEvent(event);
       });
 
       return {
         audio(pcm) {
           if (cancelled || failure) return;
-          if (dictation === undefined) waiting.push(pcm);
-          else send(pcm);
+          waiting.push(pcm);
+          pump();
         },
         async finish() {
           await started;
-          await sending;
+          await new Promise<void>((resolve) => {
+            drained = resolve;
+            if (dictation === undefined) resolve();
+            else pump();
+          });
           if (failure) throw new Error(failure);
           const finished = await source.finish(dictation!);
           if (!finished.ok) throw new Error(problem(finished.failure));

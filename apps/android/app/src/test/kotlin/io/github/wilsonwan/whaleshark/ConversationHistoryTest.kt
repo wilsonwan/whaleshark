@@ -46,6 +46,9 @@ abstract class ConversationFixture {
     internal lateinit var focusManager: FocusManager
     internal val visible = mutableStateOf(true)
     internal val openedSessions = mutableListOf<String>()
+    internal val shownSession = mutableStateOf("s")
+    internal val owner = mutableStateOf(Any())
+    internal var around: @Composable (@Composable () -> Unit) -> Unit = { it() }
 
     @Before
     fun loadedStorage() {
@@ -93,18 +96,24 @@ abstract class ConversationFixture {
                     val snapshot by machine.directory.snapshot.collectAsState()
                     val state by machine.state.collectAsState()
                     val holder = rememberSaveableStateHolder()
-                    if (visible.value)
-                        holder.SaveableStateProvider("session") {
-                            ConversationDetails(
-                                snapshot,
-                                "s",
-                                "test",
-                                state is MachineState.Connected,
-                                {},
-                                sessions,
-                                openSession = { openedSessions += it },
-                            )
+                    around {
+                        WindowLayers {
+                            if (visible.value)
+                                holder.SaveableStateProvider("session") {
+                                    key(owner.value) {
+                                        ConversationDetails(
+                                            snapshot,
+                                            shownSession.value,
+                                            "test",
+                                            state is MachineState.Connected,
+                                            {},
+                                            sessions,
+                                            openSession = { openedSessions += it },
+                                        )
+                                    }
+                                }
                         }
+                    }
                 }
             }
         }
@@ -122,6 +131,16 @@ abstract class ConversationFixture {
         )
 
     internal fun await(matcher: SemanticsMatcher) = compose.awaitNodes(matcher)
+
+    /** Holds the first word of [text] until its bar is there. */
+    internal fun holdFirstWord(text: String) {
+        await(hasText(text))
+        text(text).performTouchInput { longClick(centerLeft.copy(x = 4f)) }
+        // Compose asks the text classifier on a real thread before it shows the bar.
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("selection-bar").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
 
     internal fun TestScope.settle() {
         compose.waitForIdle()
@@ -217,7 +236,7 @@ class ConversationHistoryTest : ConversationFixture() {
         machine.disconnect(MachineState.Connecting(person = false))
         settle()
         text("Not up to date").assertDoesNotExist()
-        text("Connecting to test…").assertIsDisplayed()
+        text("Waiting for connection").assertIsDisplayed()
         text("message 1").assertIsDisplayed()
         machine.publish("s", row(2))
         machine.connect()
@@ -401,14 +420,14 @@ class ConversationHistoryTest : ConversationFixture() {
         text("more").assertIsDisplayed()
     }
 
-    private fun reply(index: Int, text: String) = buildJsonObject {
+    private fun reply(index: Int, text: String, model: Int? = null) = buildJsonObject {
         put("id", "a$index")
         put("kind", "agent")
         put("seq", index)
         put("rev", index)
         put("author", "Agent")
         put("time", 1)
-        put("model", JsonNull)
+        put("model", model?.toString())
         put("streaming", false)
         put("text", text)
     }
@@ -569,6 +588,53 @@ class ConversationHistoryTest : ConversationFixture() {
         compose.dismissSheet("1 command")
         assertEquals(before, line.getUnclippedBoundsInRoot())
         compose.onNodeWithTag("jump-latest").assertDoesNotExist()
+    }
+
+    @Test
+    fun yourMessageLeadsBackToTheMessageNextAboveTheView() = runTest {
+        open(60, { if (it == 5 || it == 30) row(it) else reply(it, "answer $it\n\nmore") })
+        settle()
+        val back = compose.onNodeWithTag("own-message")
+        back.assertTextEquals("Your message").assertHeightIsAtLeast(48.dp).performClick()
+        settle()
+        text("message 30").assertIsDisplayed()
+        jump().assertIsDisplayed()
+        back.assertDoesNotExist()
+        timeline.performScrollToKey("a11")
+        settle()
+        back.performClick()
+        settle()
+        text("message 5").assertIsDisplayed()
+        back.assertDoesNotExist()
+        jump().performClick()
+        settle()
+        back.assertIsDisplayed()
+    }
+
+    @Test
+    fun yourMessageLoadsTheMessageWhenTheConversationStartsAfterIt() = runTest {
+        val machine = open(150, { if (it == 1) row(it) else reply(it, "answer $it\n\nmore", it) })
+        settle()
+        val loaded = machine.params("timeline.fetch").size
+        compose.onNodeWithTag("own-message").performClick()
+        repeat(4) { settle() }
+        assertTrue(machine.params("timeline.fetch").size > loaded)
+        text("message 1").assertIsDisplayed()
+        compose.onNodeWithTag("own-message").assertDoesNotExist()
+    }
+
+    @Test
+    fun yourMessageIsNotThereForMessagesNoPersonWrote() = runTest {
+        open(
+            40,
+            {
+                if (it == 1) row(it).changed { put("automatic", "schedule") }
+                else reply(it, "answer $it\n\nmore")
+            },
+        )
+        settle()
+        jump().assertDoesNotExist()
+        compose.onNodeWithTag("own-message").assertDoesNotExist()
     }
 
     @Test

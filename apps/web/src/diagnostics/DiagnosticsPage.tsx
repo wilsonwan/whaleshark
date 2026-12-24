@@ -23,7 +23,7 @@ import { LongestTurns } from "./LongestTurns";
 import { isEmpty, merge, type Read } from "./merge";
 import { totalOf } from "./parts";
 import { canSend, useReadings, type Reading } from "./reading";
-import { ReceiverRow } from "./Receiver";
+import { ReceiverForm, ReceiverRow, type Editing } from "./Receiver";
 import { exportAll, fileName } from "./save";
 import { ThingsTable } from "./ThingsTable";
 import { TimeColumns } from "./TimeColumns";
@@ -90,6 +90,8 @@ function Quiet({ reading: { target, standing, failure } }: { reading: Reading })
 }
 
 function RecordSwitches({ targets }: { targets: readonly SettingsTarget[] }) {
+  const [editing, edit] = useState<Editing>();
+  const [closed, setClosed] = useState(0);
   return (
     <SettingsGroup title="The record">
       {targets.map(({ machine, name }) => (
@@ -106,8 +108,24 @@ function RecordSwitches({ targets }: { targets: readonly SettingsTarget[] }) {
         />
       ))}
       {targets.filter(canSend).map((target) => (
-        <ReceiverRow key={target.machine} target={target} several={targets.length > 1} />
+        <ReceiverRow
+          key={target.machine}
+          target={target}
+          several={targets.length > 1}
+          closed={closed}
+          edit={edit}
+        />
       ))}
+      {editing && (
+        <ReceiverForm
+          target={editing.target}
+          saved={editing.saved}
+          close={() => {
+            edit(undefined);
+            setClosed(closed + 1);
+          }}
+        />
+      )}
     </SettingsGroup>
   );
 }

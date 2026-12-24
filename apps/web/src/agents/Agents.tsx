@@ -149,6 +149,11 @@ function AgentList({
   }, [focus]);
 
   const agents = list.status === "listed" ? list.agents : [];
+  const listed = agents.find((agent) => agent.id === page);
+  const [lastShown, setLastShown] = useState(listed);
+  if (listed && listed !== lastShown) setLastShown(listed);
+  const isListKnown = setups.status !== "offline" && list.status === "listed";
+  const shown = listed ?? (!isListKnown && lastShown?.id === page ? lastShown : undefined);
   const open = (agent: Agent) => openAgentSettings(agent.id, source.machineId);
   const row = (agent: Agent) => (
     <AgentRow
@@ -167,40 +172,42 @@ function AgentList({
       }
     />
   );
+  const failure = list.status === "failed" && (
+    <div role="alert">
+      {list.message} <Button onClick={reload}>Try again</Button>
+    </div>
+  );
+  const connectionNotice = (
+    <div className="-mx-2 empty:hidden">
+      <ConnectionNotice hasData={false} />
+    </div>
+  );
   function content() {
+    if (shown)
+      return (
+        <div className="flex flex-col gap-6">
+          {setups.status === "offline" ? connectionNotice : failure}
+          <AgentHeader
+            agent={shown}
+            preferences={preferences}
+            setups={setups}
+            select={select}
+            actions={<SetupActions agent={shown} agents={agents} setups={setups} select={select} />}
+          />
+          <InstallNote agent={shown} setups={setups} />
+          <AgentDetail agent={shown} preferences={preferences} />
+        </div>
+      );
     if (setups.status === "offline")
       return (
         <div className="flex flex-col gap-3">
           <p>{connecting ? `Connecting to ${name}…` : `Connect to ${name} to see its agents.`}</p>
-          <div className="-mx-2">
-            <ConnectionNotice hasData={false} />
-          </div>
+          {connectionNotice}
         </div>
       );
     if (list.status === "loading") return <p role="status">Loading agents…</p>;
-    if (list.status === "failed")
-      return (
-        <div role="alert">
-          {list.message} <Button onClick={reload}>Try again</Button>
-        </div>
-      );
-    if (page !== null) {
-      const agent = agents.find((entry) => entry.id === page);
-      if (!agent) return <p>{name} does not list this agent.</p>;
-      return (
-        <div className="flex flex-col gap-6">
-          <AgentHeader
-            agent={agent}
-            preferences={preferences}
-            setups={setups}
-            select={select}
-            actions={<SetupActions agent={agent} agents={agents} setups={setups} select={select} />}
-          />
-          <InstallNote agent={agent} setups={setups} />
-          <AgentDetail agent={agent} preferences={preferences} />
-        </div>
-      );
-    }
+    if (failure) return failure;
+    if (page !== null) return <p>{name} does not list this agent.</p>;
     const missing = agents.filter((agent) => agent.state === "missing");
     const installed = agents.filter((agent) => agent.state !== "missing");
     if (installed.length === 0 && missing.length > 0)

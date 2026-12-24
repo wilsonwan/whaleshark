@@ -13,6 +13,7 @@ import java.time.Duration
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -155,7 +156,7 @@ class KeptListScreenTest : ShellFixture() {
     fun theLastListShowsUntilTheServerSentItsOwn() = runTest {
         val fake = openWithList()
         awaitTag("session-old")
-        tag("session-old").assert(hasContentDescription("not up to date", substring = true))
+        tag("session-old").assert(hasContentDescription("is not connected", substring = true))
         compose.onNodeWithText("Not up to date").assertIsDisplayed()
         more("old")
         awaitTag("row-UNPIN")
@@ -165,6 +166,35 @@ class KeptListScreenTest : ShellFixture() {
         loaded("session-new")
         tag("session-old").assertDoesNotExist()
         compose.onNodeWithText("Not up to date").assertDoesNotExist()
+    }
+
+    @Test
+    fun aMessageCanBeWrittenAndSentToASessionOfTheLastList() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("old")))
+        fake.features = listOf(MESSAGE_KEYS)
+        supply(fake)
+        KeptLists { app.noBackupFilesDir }.write("m", list("old" to session("From last time")))
+        openSavedMachine()
+        awaitTag("session-old")
+        tap("session-old")
+        flush()
+        awaitTag("message")
+        tag("message").performTextReplacement("while away")
+        tap("send")
+        compose.waitForIdle()
+        compose.onNodeWithText("Not sent yet").assertIsDisplayed()
+        tag("message").performTextReplacement("half written")
+        fake.connect()
+        compose.waitUntil(5000) {
+            testScheduler.runCurrent()
+            fake.params("sessions.send").isNotEmpty()
+        }
+        assertEquals(
+            listOf("while away"),
+            fake.params("sessions.send").map { it.getValue("text").jsonPrimitive.content },
+        )
+        tag("message").assertTextContains("half written")
     }
 
     @Test

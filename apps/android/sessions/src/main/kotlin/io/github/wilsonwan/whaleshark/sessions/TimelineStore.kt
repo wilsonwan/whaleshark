@@ -125,9 +125,11 @@ internal class Timelines(
         if (misfits < MAX_MISFITS) misfits = 0
     }
 
-    fun open(session: String): TimelineStore {
+    /** Without [measured] the time until it is there does not count as opening a session. */
+    fun open(session: String, measured: Boolean = true): TimelineStore {
         scope.ensureActive()
-        val store = stores.remove(session) ?: TimelineStore(session, this, BackOff(random))
+        val store =
+            stores.remove(session) ?: TimelineStore(session, this, BackOff(random), measured)
         if (stores.size == MAX_OPEN) stores.values.first().dispose()
         stores[session] = store
         store.open(client.online)
@@ -175,6 +177,7 @@ internal constructor(
     val session: String,
     private val owner: Timelines,
     private val backOff: BackOff,
+    private val measured: Boolean = true,
 ) {
     private enum class Mode {
         FOLLOWING,
@@ -294,7 +297,7 @@ internal constructor(
         if (subscription != null) return
         if (owner.cancelRelease(session) === connection) subscribed = true
         mutable.value = mutable.value.copy(current = false)
-        if (mutable.value.cursor == null && mutable.value.items.isEmpty())
+        if (measured && mutable.value.cursor == null && mutable.value.items.isEmpty())
             opening = client.measure(AppOperation.OPEN_SESSION, session)
         subscription =
             owner.scope.launch(start = CoroutineStart.LAZY) {

@@ -6,7 +6,7 @@ import { titleApiSchema } from "./title-api.ts";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
 import { maxModeIdLength, projectTrustReadSchema } from "./permissions.ts";
-import { requestIdSchema } from "./timeline.ts";
+import { itemIdSchema, requestIdSchema } from "./timeline.ts";
 
 export { agentIdSchema, maxAgentIdLength } from "./agent-identity.ts";
 
@@ -364,6 +364,37 @@ export const sessionHoldSchema = z.object({
 
 export type SessionHold = z.output<typeof sessionHoldSchema>;
 
+const maxBackgroundKindLength = 32;
+/** The most entries of a session's `background`, those that ended among them. */
+export const maxBackgroundEntries = 32;
+/** The longest `text` of an entry of a session's `background`, in characters. */
+export const maxBackgroundTextLength = 200;
+
+/**
+ * Something the agent runs beside the conversation, also while no turn runs. `kind` is `command`,
+ * `subagent` or `other`, and a later server may send another: read it as `other`.
+ */
+export const sessionBackgroundSchema = z.object({
+  /** Names it to `sessions.stopBackground`. */
+  id: entityIdSchema,
+  kind: boundedText(maxBackgroundKindLength),
+  /** The command, or what the agent calls it. */
+  text: boundedText(maxBackgroundTextLength),
+  /** When it started, in milliseconds since the epoch. */
+  since: safeCount(),
+  /** The subagent's item in the session's timeline, where it has one. */
+  item: itemIdSchema.optional(),
+  /** Whether `sessions.stopBackground` can stop it alone. */
+  canStop: z.boolean(),
+  /**
+   * Absent while it runs. `how` is `done`, `failed` or `stopped`, and a later server may send
+   * another. The server keeps only the few that ended last, and none once the agent is closed.
+   */
+  end: z.object({ at: safeCount(), how: boundedText(maxBackgroundKindLength) }).optional(),
+});
+
+export type SessionBackground = z.output<typeof sessionBackgroundSchema>;
+
 /** The most agents a session's `earlierAgents` names. */
 export const maxEarlierAgents = 3;
 
@@ -545,6 +576,11 @@ export const entityKinds = {
          * since the epoch. Otherwise null. Absent from older servers.
          */
         hold: sessionHoldSchema.nullable().optional(),
+        /**
+         * What the agent put in the background, the oldest first. It does not make the session
+         * `working`. Absent while there is nothing, and from older servers.
+         */
+        background: z.array(sessionBackgroundSchema).max(maxBackgroundEntries).optional(),
         /** Whether there is something the user has not seen. Absent from older servers: read as false. */
         unread: z.boolean().optional(),
         /** When it was pinned, in milliseconds since the epoch. Absent from older servers: read as null. */

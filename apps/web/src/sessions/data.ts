@@ -30,6 +30,7 @@ import type {
   KeptWorktrees,
   ProjectRemoval,
   ProjectRepository,
+  SessionPort,
   SideChat,
 } from "@whaleshark/protocol";
 import {
@@ -215,6 +216,7 @@ export type RowAction =
   | "rename"
   | "snooze"
   | "wake"
+  | "go on"
   | "archive"
   | "unarchive"
   | "mark as read"
@@ -395,6 +397,8 @@ export interface StartRequest {
   agent: string;
   /** The first message, already trimmed. */
   text: string;
+  /** The first message's own key, as in `SessionSource.send`. */
+  key?: string;
   attachments?: string[];
   /** Null to let the source choose, as for an agent that offers no modes. */
   mode: PermissionMode | null;
@@ -508,6 +512,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Hides the session until the time, in milliseconds since the epoch. */
   snooze: (id: string, until: number) => Promise<Outcome<void>>;
   wake: (id: string) => Promise<Outcome<void>>;
+  /** Continues the session by itself once its usage limit resets, or takes that back. */
+  goOn: (id: string, on: boolean) => Promise<Outcome<void>>;
   archive: (id: string) => Promise<Outcome<void>>;
   unarchive: (id: string) => Promise<Outcome<void>>;
   /** Marks the session read, whatever made it unread. */
@@ -559,10 +565,25 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     attachments?: string[],
     /** Whether it is an earlier message, whose attachments go along again. */
     again?: boolean,
+    /** Only for a server with `message-keys`: the same key again adds nothing. */
+    key?: string,
   ) => Promise<Outcome<void>>;
   /** The session's queue, oldest first. */
   queue: (session: string) => Promise<Outcome<readonly QueueEntry[]>>;
   unqueue: (session: string, entry: string) => Promise<Outcome<void>>;
+  /** Changes a waiting message in its place. `attachments` are all it carries from now on. */
+  editQueued: (
+    session: string,
+    entry: string,
+    text: string,
+    attachments: string[],
+  ) => Promise<Outcome<void>>;
+  /** Puts a waiting message right before another one, or at the end for null. */
+  moveQueued: (session: string, entry: string, before: string | null) => Promise<Outcome<void>>;
+  /** Sends a waiting message ahead of the others, into the running turn if there is one. */
+  sendQueued: (session: string, entry: string) => Promise<Outcome<void>>;
+  /** Puts a message that `unqueue` removed a moment ago back in its place. */
+  restoreQueued: (session: string, entry: string) => Promise<Outcome<void>>;
   /** The agent's models, in the agent's order. Without `refresh` they may be 10 minutes old. */
   listModels: (
     ...args: [...T, agent: string, refresh?: ModelsRefresh]
@@ -583,6 +604,10 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** The mock source ignores it unless one is running. */
   stop: (session: string) => Promise<Outcome<void>>;
   stopSubagent: (session: string, item: string) => Promise<Outcome<void>>;
+  /** Stops one entry of the session's `background`. */
+  stopBackground: (session: string, id: string) => Promise<Outcome<void>>;
+  /** The ports that the programs of the session's folder listen on. */
+  listPorts: (session: string) => Promise<Outcome<readonly SessionPort[]>>;
   /**
     The session's side chat, made when there is none, with its agent readied for the next
     question. With `fresh` a new one takes its place. Its id takes the place of a session's in

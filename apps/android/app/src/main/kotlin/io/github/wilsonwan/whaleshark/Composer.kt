@@ -54,10 +54,11 @@ internal fun Composer(
     val known = agents.cached.find { it.id == session.agent }
     val problem =
         if (draft.overfull) "This is too long with the words you added. Remove some of them."
-        else draft.attachmentProblem(agent)
+        else draft.attachmentProblem(agent ?: known.takeIf { connection == null })
     val reserved = controls.reserved
     var confirm by remember(controls, hold, connection, session.running) { mutableStateOf(false) }
-    val offline = offline(name, state)
+    val offline = offline(name, state)?.text
+    val queue = connection?.let { controls.machine.queue.entries(controls, it) }.orEmpty()
     val warning = draft.warning("Messages", ProtocolLimits.MAX_MESSAGE_LENGTH)
     val sending = controls.busy(Operation.SEND)
     val stopping = controls.busy(Operation.STOP)
@@ -133,10 +134,9 @@ internal fun Composer(
     val talking = controls.conversation != null
     val listening = controls.dictating && !talking
     fun send(chosen: SendAction) {
-        if (connection == null) return
         if (controls.dictating)
             return controls.machine.dictation.finishAndSend(controls) {
-                controls.sendWritten(connection, chosen, after)
+                controls.sendWritten(chosen, after)
             }
         val written = controls.draft
         controls.showSent(written, chosen, after())
@@ -149,9 +149,9 @@ internal fun Composer(
             "send",
             disabled =
                 when {
-                    offline != null -> offline.text
+                    editing && !controls.held.changes && offline != null -> offline
                     reserved -> "Updating the queued message."
-                    sending -> if (editing) "Saving the message." else "Sending the message."
+                    sending -> "Saving the message."
                     controls.sendsWhenWritten -> "Writing the last words, then sending."
                     warning != null -> warning
                     problem != null -> problem
@@ -203,7 +203,7 @@ internal fun Composer(
                     EndLook.STOP,
                     "Stop",
                     "stop",
-                    disabled = offline?.text ?: "Stopping the agent.".takeIf { stopping },
+                    disabled = offline ?: "Stopping the agent.".takeIf { stopping },
                     act = stop,
                 )
             action == null || talking && !something -> null
@@ -241,11 +241,9 @@ internal fun Composer(
     Column(Modifier.fillMaxWidth()) {
         Notices(room) {
             DictationNotes(controls)
-            if (connection != null) QueuedMessages(controls, session, connection, agent)
             if (sending || stopping || controls.busy(Operation.UNQUEUE))
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             warning?.let { MessageLine(it) }
-            offline?.let { OfflineLine(it) }
             controls.failure?.let { MessageLine(it) }
             if (controls.failure != null && controls.tooOldToSwitch) UpdateHere(controls.machine)
             controls.request
@@ -256,6 +254,10 @@ internal fun Composer(
             problem?.let { MessageLine(it) }
             if (connection != null) AgentFailures(controls.machine, connection, agent)
         }
+        if (connection != null && !asking)
+            WaitingMessages(controls, session, connection, agent, room)
+        if (!asking) HeldMessages(controls, queue, room)
+        if (connection == null) WaitingForConnection()
         if (!asking) SuggestionList(controls.input)
         controls.conversation?.let { ConversationBar(it) }
         val growth =
@@ -268,6 +270,11 @@ internal fun Composer(
                     room,
                     enabled = !reserved,
                     attachable = known?.files == true || known?.images == true,
+                    unattachable =
+                        "Files can be attached when $name is connected."
+                            .takeIf {
+                                connection == null
+                            },
                     open = controls.input.focused || choosing.open || permitting.value,
                     focus = focus,
                     permissions = choices.permissions { permitting.value = true },
@@ -289,7 +296,7 @@ internal fun Composer(
             }
             if (ask != null && asking)
                 Box(Modifier.graphicsLayer { alpha = 0.3f + 0.7f * growth.share }) {
-                    RequestPanel(ask, panelRoom(room)) { collapse(true) }
+                    RequestPanel(ask, panelRoom(room), controls.files) { collapse(true) }
                 }
         }
     }

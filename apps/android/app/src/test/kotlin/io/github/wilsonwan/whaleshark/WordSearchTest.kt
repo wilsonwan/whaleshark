@@ -208,7 +208,7 @@ class WordSearchTest : ConversationFixture() {
     fun anOpenedPlaceShowsAMessageFarBack() = runTest {
         open(240)
         text("message 240").assertIsDisplayed()
-        sessions.place = FoundPlace("s", "u12", 12, 1, emptyList())
+        sessions.place = SessionPlace("s", "u12", 12)
         repeat(12) { settle() }
         text("message 12").assertIsDisplayed()
         text("message 240").assertDoesNotExist()

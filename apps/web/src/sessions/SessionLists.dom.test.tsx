@@ -679,10 +679,11 @@ describe("session cards", () => {
     await waitFor(() => expect(pin).toHaveBeenLastCalledWith("pinned"));
   });
 
-  test("a session whose computer is not connected has its own mark and says so to a screen reader", () => {
+  test("a session whose computer is not connected keeps its mark, names the computer and says so to a screen reader", () => {
     startCards({ ...studio, active: false });
     const away = card("Restore");
-    expect(mark("Restore")).toEqual(["offline", "Not connected"]);
+    expect(mark("Review")).toEqual(["asks", "Needs you: Approval"]);
+    expect(within(away).getByTitle("studio is not connected").textContent).toBe("studio");
     const description = document.getElementById(away.getAttribute("aria-describedby")!)!;
     expect(description.textContent).toContain("On studio, not connected (last known state)");
   });

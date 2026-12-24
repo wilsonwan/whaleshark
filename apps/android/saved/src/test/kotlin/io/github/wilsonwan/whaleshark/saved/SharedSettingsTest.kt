@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.saved
 
 import io.github.wilsonwan.whaleshark.protocol.SettingStamp
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -329,5 +330,23 @@ class SharedSettingsTest {
                 JsonPrimitive(isForEveryDevice(name, example.getValue("value"))),
             )
         }
+    }
+
+    @Test
+    fun whatWasSharedAboutAProjectThatNoComputerHasGoesForEveryDevice() = runTest {
+        val old = NOW - 40.days.inWholeMilliseconds
+        val names = "server.projectNames"
+        val storage = MemoryStorage()
+        for ((key, at) in
+            listOf("a.example/atlas" to old, "a.example/maps" to old, "x" to NOW)) storage.texts[
+                "setting.$names/$key"] =
+            """{"value":"Atlas","stamp":{"at":$at,"count":0,"by":"d"}}"""
+        val phone = phone(storage)
+        phone.forgetUnusedProjects(setOf("a.example/maps"))
+        runCurrent()
+        assertEquals(JsonNull, storage.value("$names/a.example/atlas"))
+        assertEquals(text("Atlas"), storage.value("$names/a.example/maps"))
+        assertEquals(text("Atlas"), storage.value("$names/x"))
+        assertTrue(checkNotNull(storage.stamp("$names/a.example/atlas")).at >= NOW)
     }
 }

@@ -302,11 +302,7 @@ function listsProbe(value: unknown): boolean {
   );
 }
 
-export function probesListed(
-  messages: readonly LoggedMessage[],
-  session: string,
-  from = 0,
-): ProbeListing {
+function probesListed(messages: readonly LoggedMessage[], session: string, from = 0): ProbeListing {
   const inits = messages
     .filter(
       (entry) =>
@@ -600,7 +596,7 @@ function asksForCommand(request: RequestItem): boolean {
  * the option labelled with the colour in any case, else its first option, else the colour written.
  * It is undefined for a request that is neither, and for an approval that offers no such choice.
  */
-export function answerFor(request: RequestItem, choice: string): Answer | undefined {
+function answerFor(request: RequestItem, choice: string): Answer | undefined {
   const { details } = request;
   if (details.kind === "approval") {
     return details.choices.some((offered) => offered.id === choice)

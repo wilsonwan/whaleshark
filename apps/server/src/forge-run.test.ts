@@ -629,3 +629,12 @@ test("clearing the account prevents a late reading from replacing its successor"
   expect(await get(async () => "another")).toBe("current");
   expect(stored).toEqual(["current"]);
 });
+
+test("a kept answer is read again after the clock was put back", async () => {
+  const cache = new MinuteCache<string>();
+  const get = (value: string) => cache.get(gh.clock, gh.request().signal, async () => value);
+  expect(await get("one")).toBe("one");
+  expect(await get("two")).toBe("one");
+  gh.clock.jump(-1);
+  expect(await get("two")).toBe("two");
+});

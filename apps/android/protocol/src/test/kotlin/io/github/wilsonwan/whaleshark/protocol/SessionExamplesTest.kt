@@ -76,7 +76,8 @@ class SessionExamplesTest {
             is ItemContent.AgentSwitch -> compareFields(raw, c)
             is ItemContent.Subagent -> compareFields(raw, c)
             is ItemContent.Page -> compareFields(raw, c)
-            is ItemContent.Notice -> assertEquals(ItemContent.Notice(raw.str("text")), c)
+            is ItemContent.Notice ->
+                assertEquals(ItemContent.Notice(raw.str("text"), "startsTurn" in raw), c)
             is ItemContent.User -> {
                 assertEquals("user", kind)
                 compareFields(raw["automatic"], c.automatic)
@@ -102,6 +103,8 @@ class SessionExamplesTest {
                 assertEquals(raw["error"]?.jsonPrimitive?.content, c.error)
                 compareFields(raw["signedOut"], c.signedOut)
                 assertEquals("untrusted" in raw, c.untrusted)
+                compareFields(raw["limit"], c.limit)
+                assertEquals(raw["why"]?.jsonPrimitive?.content, c.why)
             }
             is ItemContent.ToolRun -> {
                 assertEquals(raw.str("status"), c.status.name.lowercase())
@@ -291,6 +294,8 @@ class SessionExamplesTest {
                                     }
                                 (value is AgentModel || value is EntityData.Session) &&
                                     it.name == "fast" -> fields["fast"] ?: JsonPrimitive(false)
+                                value is EntityData.Project && it.name == "apart" ->
+                                    fields["apart"] ?: JsonPrimitive(false)
                                 value is GitEntry && it.name == "leftOut" ->
                                     fields["leftOut"] ?: JsonPrimitive(false)
                                 value is ForgePull && it.name == "fromFork" ->
@@ -529,6 +534,18 @@ class SessionExamplesTest {
                 )
             "clones.subscribe" -> subscribeClones()
             "clones.cancel" -> cancelClone(p.str("clone"))
+            "projects.bring" -> {
+                val address = p["address"]?.jsonPrimitive?.content
+                val folder = p["folder"]?.jsonPrimitive?.content
+                if ((address == null) == (folder == null)) null
+                else
+                    bringProject(
+                        address?.let(BringWay::Address)
+                            ?: BringWay.Folder(requireNotNull(folderName(folder!!)))
+                    )
+            }
+            "projects.setApart" ->
+                setProjectApart(p.str("project"), p.getValue("apart").jsonPrimitive.boolean)
             "projects.repositories" -> projectRepositories()
             "projects.rename" -> renameProject(p.str("id"), p.str("name"))
             "projects.setTrust" ->
@@ -612,12 +629,14 @@ class SessionExamplesTest {
             "terminals.attach" -> attachTerminal(p.str("terminal"), p.num("transfer"))
             "terminals.detach" -> detachTerminal(p.num("transfer"))
             "terminals.input" -> typeInTerminal(p.str("terminal"), p.str("data"))
+            "terminals.read" -> readTerminalText(target(), p.str("terminal"))
             "terminals.resize" -> resizeTerminal(p.str("terminal"), size())
             "terminals.close" -> closeTerminal(p.str("terminal"))
             "files.list",
             "files.read",
             "files.search",
-            "files.find" -> {
+            "files.find",
+            "files.locate" -> {
                 val t = p.obj("target")
                 val target =
                     if ("session" in t) FileTarget.Session(t.str("session"))
@@ -639,6 +658,11 @@ class SessionExamplesTest {
                             path,
                             p["regex"]?.jsonPrimitive?.boolean,
                             p["caseSensitive"]?.jsonPrimitive?.boolean,
+                        )
+                    "files.locate" ->
+                        locateFiles(
+                            target,
+                            p.getValue("names").jsonArray.map { it.jsonPrimitive.content },
                         )
                     else -> findFiles(target, p.str("query"))
                 }
@@ -710,8 +734,14 @@ class SessionExamplesTest {
                 getSessions(p.getValue("sessions").jsonArray.map { it.jsonPrimitive.content })
             "sessions.search" -> searchConversations(p.str("query"))
             "sessions.snooze" -> snoozeSession(session(), p["until"]?.jsonPrimitive?.longOrNull)
+            "sessions.goOn" -> goOnAfterLimit(session(), p.flag("on"))
             "sessions.markRead" -> markRead(session(), p["seq"]?.jsonPrimitive?.long)
             "sessions.markUnread" -> markUnread(session())
+            "sideChats.open" -> SideChats.open(session(), "fresh" in p)
+            "sideChats.send" -> SideChats.send(p.str("chat"), p.str("text"))
+            "sideChats.stop" -> SideChats.stop(p.str("chat"))
+            "sideChats.delete" -> SideChats.delete(p.str("chat"))
+            "sideChats.restore" -> SideChats.restore(p.str("chat"))
             "sessions.stop" -> stopSession(session())
             "sessions.stopSubagent" -> stopSubagent(session(), p.str("item"))
             "sessions.setMode" -> setMode(session(), mode())
@@ -797,6 +827,14 @@ class SessionExamplesTest {
                 )
             "sessions.queue" -> readQueue(session())
             "sessions.unqueue" -> unqueueMessage(session(), p.str("entry"))
+            "sessions.moveQueued" ->
+                moveQueuedMessage(
+                    session(),
+                    p.str("entry"),
+                    p.getValue("before").jsonPrimitive.contentOrNull,
+                )
+            "sessions.sendQueued" -> sendQueuedMessage(session(), p.str("entry"))
+            "sessions.restoreQueued" -> restoreQueuedMessage(session(), p.str("entry"))
             "sessions.editQueued" ->
                 editQueuedMessage(
                     session(),
@@ -915,6 +953,8 @@ class SessionExamplesTest {
                 "projects.clone",
                 "clones.subscribe",
                 "projects.repositories",
+                "projects.bring",
+                "projects.setApart",
                 "forge.repositories",
                 "clones.cancel",
                 "projects.rename",
@@ -975,6 +1015,7 @@ class SessionExamplesTest {
                 "files.read",
                 "files.search",
                 "files.find",
+                "files.locate",
                 "sessions.worktree",
                 "images.read",
                 "ports.list",
@@ -1003,6 +1044,9 @@ class SessionExamplesTest {
                 "sessions.queue",
                 "sessions.unqueue",
                 "sessions.editQueued",
+                "sessions.moveQueued",
+                "sessions.sendQueued",
+                "sessions.restoreQueued",
                 "sessions.answer",
                 "sessions.rename",
                 "sessions.pin",
@@ -1011,10 +1055,16 @@ class SessionExamplesTest {
                 "sessions.get",
                 "sessions.search",
                 "sessions.snooze",
+                "sessions.goOn",
                 "sessions.markRead",
                 "sessions.markUnread",
                 "sessions.stop",
                 "sessions.stopSubagent",
+                "sideChats.open",
+                "sideChats.send",
+                "sideChats.stop",
+                "sideChats.delete",
+                "sideChats.restore",
                 "sessions.setMode",
                 "sessions.switchAgent",
                 "git.status",
@@ -1042,6 +1092,7 @@ class SessionExamplesTest {
                 "terminals.attach",
                 "terminals.detach",
                 "terminals.input",
+                "terminals.read",
                 "terminals.resize",
                 "terminals.close",
             ) + McpMethods.all.map { it.name }
@@ -1096,6 +1147,7 @@ class SessionExamplesTest {
                     is LogMatches,
                     is ForgeStartText,
                     is GitStatus -> compareFields(raw, result)
+                    is SideChat -> compareFields(raw["chat"], result)
                     is GitWritten -> {
                         val status = raw["status"] as? JsonObject
                         assertEquals(status == null, result.status == null)
@@ -1121,7 +1173,8 @@ class SessionExamplesTest {
                         assertEquals(raw.str("base"), result.base)
                         assertEquals(raw.flag("generated"), result.generated)
                     }
-                    is WrittenMessage -> compareFields(raw, result)
+                    is WrittenMessage,
+                    is TerminalText -> compareFields(raw, result)
                     is PublishedPull -> {
                         assertEquals(raw.flag("created"), result.created)
                         compareFields(raw.obj("pullRequest"), result.pullRequest)
@@ -1218,6 +1271,8 @@ class SessionExamplesTest {
                         )
                         assertEquals(raw["next"]?.jsonPrimitive?.longOrNull, result.next?.toLong())
                     }
+                    is Brought.There -> assertEquals(raw.str("project"), result.project)
+                    is Brought.Cloning -> assertEquals(raw.str("clone"), result.clone)
                     null -> assertEquals(JsonNull, raw["icon"])
                     is SetupRun -> compareFields(withWaiting(raw.obj("run")), result)
                     is String ->
@@ -1377,6 +1432,15 @@ class SessionExamplesTest {
                             compareFields(raw["voices"], result)
                             continue
                         }
+                        if (method == SessionMethods.locateFiles) {
+                            assertEquals(
+                                raw.getValue("paths").jsonArray.map {
+                                    it.jsonPrimitive.contentOrNull
+                                },
+                                result,
+                            )
+                            continue
+                        }
                         if (
                             method == SessionMethods.models ||
                                 method == SessionMethods.checkTitleApi
@@ -1400,6 +1464,7 @@ class SessionExamplesTest {
                                         "files",
                                         "commands",
                                         "stopSubagent",
+                                        "sideChat",
                                     )
                                     .fold(agent.with("permissionModes", modes)) { fields, key ->
                                         fields.with(
@@ -1496,6 +1561,7 @@ class SessionExamplesTest {
                 "files.read",
                 "files.search",
                 "files.find",
+                "files.locate",
                 "agents.models",
                 "pages.list",
                 "pages.read",

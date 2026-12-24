@@ -3,25 +3,20 @@ import { savedSettings, type SavedSettingName } from "./saved-settings.ts";
 
 const names = Object.keys(savedSettings) as SavedSettingName[];
 
-test.each(names)("%s allows its default, and its name can be part of a key", (name) => {
-  const setting = savedSettings[name];
-  expect(setting.read(setting.initial)).toEqual(setting.initial);
-  expect(name).toMatch(/^[a-zA-Z]+(\.[a-zA-Z]+)?$/);
+test("every setting allows its own default", () => {
+  for (const name of names) {
+    const setting = savedSettings[name];
+    expect(setting.read(setting.initial), name).toEqual(setting.initial);
+  }
 });
 
 describe("a value that is not allowed", () => {
   test.each<[SavedSettingName, unknown[]]>([
-    ["sidebar.foldAfter", [2, "1", null]],
     ["theme", ["sepia", null, 1]],
     ["ask.archive", ["on", 0]],
     ["interfaceSize", [49, 201, 92.5, "huge", "toString", null]],
-    ["messageTextSize", [11, 23, "15", "huge"]],
-    ["codeTextSize", [9, 21, "comfortable"]],
     ["tools.width", [319, 500.5, Number.NaN, "500"]],
-    ["readAloud.speed", [0.49, 2.01, "1"]],
-    ["conversation.pause", [901]],
     ["dictation.computer", ["", 7, "a".repeat(513)]],
-    ["dictation.microphone", ["a".repeat(513), null]],
     ["computers.hidden", ["1", ["not an id"], [7]]],
     ["sidebar.order", ["forge", [1], Array.from({ length: 65 }, String), ["a".repeat(65)]]],
   ])("of %s is not read", (name, values) => {

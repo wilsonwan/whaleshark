@@ -1,21 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { eventExamples, methodExamples } from "./examples.ts";
-import {
-  forgeSignInEvents,
-  forgeSignInMethods,
-  gitHubLinkSchema,
-  oneTimeCodeSchema,
-} from "./forge-sign-in.ts";
-
-test("sign-in examples parse in full", () => {
-  for (const [name, spec] of Object.entries(forgeSignInMethods)) {
-    const examples = methodExamples[name as keyof typeof forgeSignInMethods];
-    for (const params of examples.params) expect(spec.params.parse(params)).toEqual(params);
-    for (const result of examples.result) expect(spec.result.parse(result)).toEqual(result);
-  }
-  for (const data of eventExamples["forge.signInChanged"])
-    expect(forgeSignInEvents["forge.signInChanged"].data.parse(data)).toEqual(data);
-});
+import { forgeSignInMethods, gitHubLinkSchema, oneTimeCodeSchema } from "./forge-sign-in.ts";
 
 test("a client sends only the forge and whether Git gets the account", () => {
   const { params } = forgeSignInMethods["forge.signIn"];

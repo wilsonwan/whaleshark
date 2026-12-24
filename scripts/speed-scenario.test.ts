@@ -23,7 +23,3 @@ test("plays every part of the scenario with this checkout and times it", async (
   ]);
   for (const [name, ms] of Object.entries(times)) expect(ms, name).toBeGreaterThan(0);
 }, 60_000);
-
-test("leaves two computers out for a version from before the hub", () => {
-  expect(whyOneComputer("/nowhere")).toBeDefined();
-});

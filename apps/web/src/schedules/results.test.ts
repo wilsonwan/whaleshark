@@ -5,8 +5,6 @@ const hour = 3_600_000;
 
 test.each([
   ["started", false, "Done 2h ago", "quiet"],
-  ["sent", false, "Done 2h ago", "quiet"],
-  ["no-work", false, "No work 2h ago", "quiet"],
   ["failed", false, "Last run failed", "failed"],
   ["missed", false, "Missed 2h ago", "failed"],
   ["starting", false, "Starting", "working"],

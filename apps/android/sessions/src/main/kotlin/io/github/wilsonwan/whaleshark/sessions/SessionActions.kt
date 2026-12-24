@@ -15,6 +15,7 @@ import io.github.wilsonwan.whaleshark.protocol.ForgeRepository
 import io.github.wilsonwan.whaleshark.protocol.ForgeWrites
 import io.github.wilsonwan.whaleshark.protocol.GitSide
 import io.github.wilsonwan.whaleshark.protocol.ImageSource
+import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.McpMethods
 import io.github.wilsonwan.whaleshark.protocol.ModelsRefresh
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
@@ -55,9 +56,11 @@ import io.github.wilsonwan.whaleshark.protocol.listFolders
 import io.github.wilsonwan.whaleshark.protocol.listModels
 import io.github.wilsonwan.whaleshark.protocol.listPages
 import io.github.wilsonwan.whaleshark.protocol.listPorts
+import io.github.wilsonwan.whaleshark.protocol.locateFiles as locateCall
 import io.github.wilsonwan.whaleshark.protocol.markRead as readMark
 import io.github.wilsonwan.whaleshark.protocol.markUnread as unreadMark
 import io.github.wilsonwan.whaleshark.protocol.matches
+import io.github.wilsonwan.whaleshark.protocol.moveQueuedMessage
 import io.github.wilsonwan.whaleshark.protocol.pinSession
 import io.github.wilsonwan.whaleshark.protocol.projectIcon as projectIconCall
 import io.github.wilsonwan.whaleshark.protocol.projectRemoval as removalCall
@@ -70,11 +73,14 @@ import io.github.wilsonwan.whaleshark.protocol.removeProject as projectRemove
 import io.github.wilsonwan.whaleshark.protocol.removeTitleKey
 import io.github.wilsonwan.whaleshark.protocol.renameSession
 import io.github.wilsonwan.whaleshark.protocol.restorePage
+import io.github.wilsonwan.whaleshark.protocol.restoreQueuedMessage
 import io.github.wilsonwan.whaleshark.protocol.searchConversations as searchCall
 import io.github.wilsonwan.whaleshark.protocol.searchFiles
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
+import io.github.wilsonwan.whaleshark.protocol.sendQueuedMessage
 import io.github.wilsonwan.whaleshark.protocol.setMode as modeChange
 import io.github.wilsonwan.whaleshark.protocol.setModel as modelChange
+import io.github.wilsonwan.whaleshark.protocol.setProjectApart
 import io.github.wilsonwan.whaleshark.protocol.setProjectSecret
 import io.github.wilsonwan.whaleshark.protocol.setProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.setTitleKey
@@ -191,6 +197,7 @@ class SessionActions(
     val dictation = DictationCalls(client, dispatcher)
     val readAloud = ReadAloudCalls(client, dispatcher)
     val terminals = TerminalCalls(client, dispatcher)
+    val sideChats = SideChatCalls(client, dispatcher)
     private val timelines = Timelines(client, owner, dispatcher, random, log)
     private val requests = RequestDetailsStore(client, owner, timelines)
     private val starting = AtomicBoolean()
@@ -216,13 +223,18 @@ class SessionActions(
             }
         }
 
-    suspend fun open(session: String) = withContext(dispatcher) { timelines.open(session) }
+    /** Without [measured] the time it takes does not count as opening a session. */
+    suspend fun open(session: String, measured: Boolean = true) =
+        withContext(dispatcher) { timelines.open(session, measured) }
 
     /** Drops the timelines that were left. */
     suspend fun forgetLeft() = withContext(dispatcher) { timelines.forgetLeft() }
 
-    /** The page of the conversation right before [before], apart from what an open store holds. */
-    suspend fun timelinePage(connection: Connected, session: String, before: Long) =
+    /**
+     * The page of the conversation right before [before], or the last one, apart from what an open
+     * store holds.
+     */
+    suspend fun timelinePage(connection: Connected, session: String, before: Long?) =
         withContext(dispatcher) {
             client.call(fetchTimeline(session, before), waitForSlotOn = connection)
         }
@@ -349,6 +361,12 @@ class SessionActions(
             if (beforeCall()) client.call(findFiles(target, query), writeOn = connection) else null
         }
 
+    /** The file that each of [names] means in the session's folder, or null for none. */
+    suspend fun locateFiles(connection: Connected, session: String, names: List<String>) =
+        withContext(dispatcher) {
+            client.call(locateCall(FileTarget.Session(session), names), writeOn = connection)
+        }
+
     suspend fun usageReport(
         connection: Connected,
         since: Long,
@@ -443,7 +461,8 @@ class SessionActions(
         withContext(dispatcher) {
             require(
                 call.method.name.startsWith("clones.") ||
-                    call.method.name in setOf("projects.clone", "projects.repositories")
+                    call.method.name in
+                        setOf("projects.clone", "projects.repositories", "projects.bring")
             )
             client.call(call, writeOn = connection)
         }
@@ -471,6 +490,7 @@ class SessionActions(
         ultracode: Boolean = false,
         attachments: List<Attachment> = emptyList(),
         from: StartedFrom? = null,
+        key: String? = null,
         onCreated: (String) -> Unit = {},
         projectCurrent: (String) -> Boolean = { true },
         eligible: () -> Boolean = { true },
@@ -523,7 +543,15 @@ class SessionActions(
                                     Failure(
                                         "Check the session choices before sending the first message."
                                     )
-                                else -> Writes(connection).send(id, text, attachments = attachments)
+                                else ->
+                                    Writes(connection)
+                                        .send(
+                                            id,
+                                            text,
+                                            attachments = attachments,
+                                            key =
+                                                key.takeIf { MESSAGE_KEYS in connection.features },
+                                        )
                             }
                         StartResult.Started(id, sent as? Failure)
                     }
@@ -599,6 +627,7 @@ class SessionActions(
             delivery: Delivery? = null,
             attachments: List<Attachment> = emptyList(),
             again: Boolean = false,
+            key: String? = null,
         ): SessionResult<Unit> {
             if (!validMessage(text, attachments.isNotEmpty())) return invalidText
             if (!validAttachments(attachments)) return Failure("Check the message attachments.")
@@ -606,7 +635,7 @@ class SessionActions(
             val sending = client.measure(AppOperation.SEND, session)
             return client
                 .call(
-                    sendMessage(session, text, delivery, ids, again),
+                    sendMessage(session, text, delivery, ids, again, key),
                     writeOn = connection,
                     work = sending,
                 )
@@ -629,6 +658,15 @@ class SessionActions(
 
         suspend fun unqueue(session: String, entry: String) =
             client.call(unqueueMessage(session, entry), writeOn = connection)
+
+        suspend fun moveQueued(session: String, entry: String, before: String?) =
+            client.call(moveQueuedMessage(session, entry, before), writeOn = connection)
+
+        suspend fun sendQueued(session: String, entry: String) =
+            client.call(sendQueuedMessage(session, entry), writeOn = connection)
+
+        suspend fun restoreQueued(session: String, entry: String) =
+            client.call(restoreQueuedMessage(session, entry), writeOn = connection)
 
         suspend fun identify(name: String?, icon: String?) =
             client.call(updateIdentity(name, icon), writeOn = connection)
@@ -699,6 +737,8 @@ class SessionActions(
         suspend fun setMode(session: String, mode: PermissionMode) =
             client.call(modeChange(session, mode), writeOn = connection)
 
+        suspend fun setApart(id: String, apart: Boolean) = send(setProjectApart(id, apart))
+
         suspend fun setTrust(id: String, trust: ProjectTrust) =
             client.call(setProjectTrust(id, trust), writeOn = connection)
 
@@ -737,6 +777,23 @@ class SessionActions(
             if (!answer.matches(details)) return Failure("Choose a valid answer for this request.")
             return client.call(
                 answerRequest(session, request.id, details, answer),
+                writeOn = connection,
+            )
+        }
+
+        /**
+         * Answers an approval that may wait beside an older one. Sends nothing and returns null
+         * when it no longer waits as it was [shown].
+         */
+        suspend fun answerBeside(
+            session: String,
+            request: SessionRequest,
+            shown: RequestDetails.Approval,
+            answer: Answer,
+        ): SessionResult<Unit>? {
+            if (requests.beside(session, request) != shown || !answer.matches(shown)) return null
+            return client.call(
+                answerRequest(session, request.id, shown, answer),
                 writeOn = connection,
             )
         }

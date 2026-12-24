@@ -1,5 +1,5 @@
 import { maxSessionQueue } from "@whaleshark/protocol";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useSource, type QueueEntry, type Session } from "../sessions";
 
 export interface Queue {
@@ -10,10 +10,16 @@ export interface Queue {
 
 const nothing: Queue = { entries: [], failure: null };
 
-/** A read that fails keeps the entries shown. */
-export function useQueue(session: Session): Queue {
+type Change = (entries: readonly QueueEntry[]) => readonly QueueEntry[];
+
+/**
+ * A read that fails keeps the entries shown. `expect` shows a change at once, until the next read,
+ * and `reread` asks for the entries again.
+ */
+export function useQueue(session: Session) {
   const source = useSource();
   const [queue, setQueue] = useState<Queue>(nothing);
+  const [reads, setReads] = useState(0);
   const { id } = session;
   const { version } = session.queue;
   useEffect(() => {
@@ -29,6 +35,12 @@ export function useQueue(session: Session): Queue {
     return () => {
       current = false;
     };
-  }, [source, id, version]);
-  return session.queue.count > 0 ? queue : nothing;
+  }, [source, id, version, reads]);
+  const expect = useCallback(
+    (change: Change) =>
+      setQueue((before) => ({ ...before, entries: change(before.entries).slice() })),
+    [],
+  );
+  const reread = useCallback(() => setReads((count) => count + 1), []);
+  return { ...(session.queue.count > 0 ? queue : nothing), expect, reread };
 }

@@ -152,6 +152,12 @@ describe("a session's line", () => {
     report({ type: "turn-ended", outcome: "failed", error: "The model is busy. Wait." });
     expect(line(id)).toEqual({ kind: "answer", text: "The model is busy." });
     await send(id);
+    report({ type: "turn-ended", outcome: "failed", error: "TypeError: fetch failed" });
+    expect(line(id)).toEqual({
+      kind: "answer",
+      text: "The agent stopped: it could not reach its service.",
+    });
+    await send(id);
     report({ type: "turn-ended", outcome: "interrupted" });
     expect(line(id)).toEqual({ kind: "answer", text: "Fixed it." });
     await send(id);

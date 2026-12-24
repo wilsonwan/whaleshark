@@ -486,11 +486,15 @@ class StartComposerTest : ShellFixture() {
         fun fake(vararg projects: JsonObject) = FakeMachine(backgroundScope, projects.toList())
         val studio =
             fake(
-                projectEntry("p1", "Both"),
+                FakeMachine.project("p1", "Both", sharedKey = "folder:both"),
                 projectEntry("p2", "Here"),
                 FakeMachine.session("s", "p1"),
             )
-        val attic = fake(projectEntry("q1", "Both"), projectEntry("q2", "There"))
+        val attic =
+            fake(
+                FakeMachine.project("q1", "Both", sharedKey = "folder:both"),
+                projectEntry("q2", "There"),
+            )
         app.sessions = { connection, project ->
             MachineSessions(
                 if (connection.entry.id == "m") studio else attic,

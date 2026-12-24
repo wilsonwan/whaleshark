@@ -3,6 +3,7 @@ import {
   gitHubRepositoriesFeature,
   newFolderFeature,
   sharedProjectsFeature,
+  goOnFeature,
   sayInsteadFeature,
 } from "@whaleshark/protocol";
 import { sampleBrowser } from "../browser/mock";
@@ -59,6 +60,7 @@ function sampleConnection(id: string, name: string): MachineState {
     connection: 1,
     server: { name, version: "" },
     features: [
+      goOnFeature,
       sayInsteadFeature,
       newFolderFeature,
       gitFoldersFeature,
@@ -258,6 +260,7 @@ function bindTools(machine: string, tools: Tools, source: SessionSource): Tools 
       list: (id, path) => call(id, (key) => files.list(key, path)),
       read: (id, ...args) => call(id, (key) => files.read(key, ...args)),
       find: (id, query) => call(id, (key) => files.find(key, query)),
+      locate: (id, names) => call(id, (key) => files.locate(key, names)),
       search: (id, ...args) => call(id, (key) => files.search(key, ...args)),
     },
   };

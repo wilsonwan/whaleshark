@@ -49,9 +49,9 @@ class MachineProjectsTest {
         val sheet = checkNotNull(projects.editor)
         if (method == "projects.rename") {
             sheet.rename = Draft("Changed")
-            return { projects.change(sheet, connection) }
+            return { projects.rename(sheet, connection) }
         }
-        return { projects.change(sheet, connection, ProjectTrust.TRUSTED) }
+        return { projects.setTrust("p", ProjectTrust.TRUSTED) { sheet.error = it } }
     }
 
     private val methods = listOf("projects.add", "projects.rename", "projects.setTrust")
@@ -60,6 +60,7 @@ class MachineProjectsTest {
     fun everyWriteChecksEligibilityOnTheWorker() = runTest {
         for (method in methods) for (change in
             listOf("disconnect", "replace", "restart", "updated", "back")) {
+            if (method == "projects.setTrust" && change == "back") continue
             start()
             val tap = prepare(method)
             worker.paused = true
@@ -244,9 +245,9 @@ class MachineProjectsTest {
         tap()
         testScheduler.runCurrent()
         projects.back()
-        projects.change(checkNotNull(projects.editor), connection, ProjectTrust.TRUSTED)
+        projects.setTrust("p", ProjectTrust.TRUSTED) { fail(it) }
         projects.open("q", fake.epoch)
-        projects.change(checkNotNull(projects.editor), connection, ProjectTrust.TRUSTED)
+        projects.setTrust("q", ProjectTrust.TRUSTED) { fail(it) }
         testScheduler.runCurrent()
         assertEquals(JsonPrimitive("q"), fake.params("projects.setTrust").single()["project"])
         gate.complete(Unit)

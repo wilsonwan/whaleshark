@@ -1,5 +1,5 @@
 import { globSync, readFileSync, writeFileSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute, matchesGlob, relative, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 
 export const testFilePatterns = [
@@ -9,11 +9,13 @@ export const testFilePatterns = [
   "tests/**/*.test.ts",
 ] as const;
 
-export const testAreas = ["server", "web", "rest"] as const;
-export type TestArea = (typeof testAreas)[number];
+export const domTestPattern = "apps/*/src/**/*.dom.test.{ts,tsx}";
 
-/** How many jobs of the pull request checks share the server's tests. */
-export const serverShards = 3;
+/** How many jobs of the pull request checks share the tests. */
+export const testJobCount = 6;
+
+/** Measured in the checks: what a worker does for one file besides its tests, in milliseconds. */
+export const loadingMs = { dom: 4400, node: 550 };
 
 export const defaultDurationsPath = "scripts/test-durations.json";
 
@@ -45,31 +47,6 @@ export function discoverTestFiles(root = process.cwd()): string[] {
     normalizeTestPath(file, root),
   );
   return [...new Set(files)].sort(comparePaths);
-}
-
-/** The area of a test file, by its folder. A folder without its own area belongs to the rest. */
-export function testArea(file: string): TestArea {
-  if (file.startsWith("apps/server/")) return "server";
-  if (file.startsWith("apps/web/")) return "web";
-  return "rest";
-}
-
-export function parseTestArea(value: string): TestArea {
-  const area = testAreas.find((name) => name === value);
-  if (!area) throw new Error(`Invalid area "${value}"; expected ${testAreas.join(", ")}.`);
-  return area;
-}
-
-/** Splits `--area=<area>` from the arguments that go to Vitest. */
-export function takeArea(args: readonly string[]): { area?: TestArea; rest: string[] } {
-  const flag = "--area=";
-  const found = args.findLast((arg) => arg.startsWith(flag));
-  const rest = args.filter((arg) => !arg.startsWith(flag));
-  return found ? { area: parseTestArea(found.slice(flag.length)), rest } : { rest };
-}
-
-export function filesInArea(files: readonly string[], area: TestArea): string[] {
-  return files.filter((file) => testArea(file) === area);
 }
 
 export function parseShardSpec(spec: string): { index: number; count: number } {
@@ -110,6 +87,7 @@ export function medianDuration(values: readonly number[]): number {
   return sorted.length % 2 === 1 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
 }
 
+/** What each file takes of a worker, in milliseconds. A file without a known time gets the median. */
 export function resolveWeights(
   files: readonly string[],
   durations: Readonly<DurationTable>,
@@ -126,12 +104,37 @@ export function resolveWeights(
   const weights = new Map<string, number>();
   for (const file of unique) {
     const value = Object.hasOwn(durations, file) ? durations[file] : undefined;
-    weights.set(
-      file,
-      typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback,
-    );
+    const tests =
+      typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
+    weights.set(file, tests + loadingMs[matchesGlob(file, domTestPattern) ? "dom" : "node"]);
   }
   return weights;
+}
+
+export function longestFirst(
+  files: readonly string[],
+  durations: Readonly<DurationTable>,
+): string[] {
+  const weights = resolveWeights(files, durations);
+  return [...weights.keys()].sort((a, b) => {
+    const diff = weights.get(b)! - weights.get(a)!;
+    return diff !== 0 ? diff : comparePaths(a, b);
+  });
+}
+
+/** The items in the order of their paths in `paths`. Several items may have one path. */
+export function inOrderOf<Item>(
+  paths: readonly string[],
+  items: readonly Item[],
+  pathOf: (item: Item) => string,
+): Item[] {
+  const byPath = new Map<string, Item[]>();
+  for (const item of items) {
+    const same = byPath.get(pathOf(item));
+    if (same) same.push(item);
+    else byPath.set(pathOf(item), [item]);
+  }
+  return paths.flatMap((path) => byPath.get(path) ?? []);
 }
 
 export function assignShards(
@@ -143,10 +146,7 @@ export function assignShards(
     throw new Error(`Shard count must be a positive integer, got ${shardCount}.`);
   }
   const weights = resolveWeights(files, durations);
-  const ordered = [...weights.keys()].sort((a, b) => {
-    const diff = weights.get(b)! - weights.get(a)!;
-    return diff !== 0 ? diff : comparePaths(a, b);
-  });
+  const ordered = longestFirst(files, durations);
   const shards = Array.from({ length: shardCount }, () => ({ total: 0, files: [] as string[] }));
   for (const file of ordered) {
     let target = shards[0]!;

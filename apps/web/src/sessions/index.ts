@@ -44,6 +44,7 @@ export {
   type WorktreeDetails,
 } from "./data";
 export { type FoundInside, type InsideAnswer, placesOf } from "./conversation-search";
+export { moved, putBack, type Removed, removedFrom } from "./queue-order";
 export { arrivedAt, openSessionAt, useShownPlace } from "./shown-place";
 export { HeaderTitle } from "./HeaderTitle";
 export { entryOf, type JoinedProject, joinProjects, projectOn } from "./joined";
@@ -71,6 +72,7 @@ export {
   entryPath,
   expiredAttachmentText,
   failed,
+  mayHaveArrived,
   type Failure,
   type FolderEntry,
   type FolderListing,
@@ -78,7 +80,8 @@ export {
   type Outcome,
 } from "./project-actions";
 export { linkedPullColor, pullRequestIcons, pullRequestLook } from "./pull-request-look";
-export { ready } from "./ready";
+export { hasFeature, ready } from "./ready";
+export { newKey } from "./message-key";
 export { matchingSessions, type SessionMatch } from "./search";
 export { timelineItem } from "./server-items";
 export { families, type Families, runningBelow, sessionTitle } from "./subagents";

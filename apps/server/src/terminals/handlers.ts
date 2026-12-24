@@ -8,6 +8,7 @@ export type TerminalHandlers = Pick<
   | "terminals.attach"
   | "terminals.detach"
   | "terminals.input"
+  | "terminals.read"
   | "terminals.resize"
   | "terminals.close"
 >;
@@ -34,6 +35,10 @@ export function createTerminalHandlers(terminals: Terminals): TerminalHandlers {
     "terminals.input": async (params) => {
       await terminals.input(params.terminal, params.data, "user");
       return {};
+    },
+    "terminals.read": async ({ target, terminal }) => {
+      await terminals.settled();
+      return terminals.text(target, terminal);
     },
     "terminals.resize": async ({ terminal, cols, rows }) => ({
       terminal: await terminals.resize(terminal, { cols, rows }),

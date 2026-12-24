@@ -115,11 +115,20 @@ function Changes({ totals }: { totals: { added: number; removed: number } | null
   );
 }
 
-function More({ all, onClick }: { all: number; onClick: () => void }) {
+function More({
+  all,
+  counted = true,
+  onClick,
+}: {
+  all: number;
+  /** Whether `all` is every one there is, and not only those found so far. */
+  counted?: boolean;
+  onClick: () => void;
+}) {
   if (all <= rowsShown) return null;
   return (
     <LineButton icon={<Ellipsis />} onClick={onClick}>
-      <span className="text-muted">{count(all - rowsShown)} more</span>
+      <span className="text-muted">{counted ? `${count(all - rowsShown)} more` : "More"}</span>
     </LineButton>
   );
 }
@@ -132,7 +141,7 @@ const subagentIcons: Record<SubagentState, (says: string) => ReactNode> = {
   stopped: () => <Square aria-hidden data-state="stopped" className="size-3!" />,
 };
 
-function Subagents({ entries }: { entries: readonly SubagentEntry[] }) {
+function Subagents({ entries, counted }: { entries: readonly SubagentEntry[]; counted: boolean }) {
   return (
     <>
       <SectionHeading level={3} className="px-2">
@@ -149,7 +158,7 @@ function Subagents({ entries }: { entries: readonly SubagentEntry[] }) {
           <bdi>{name}</bdi>
         </LineButton>
       ))}
-      <More all={entries.length} onClick={() => showToolsTab("subagents")} />
+      <More all={entries.length} counted={counted} onClick={() => showToolsTab("subagents")} />
     </>
   );
 }
@@ -234,7 +243,7 @@ function Content({ session, facts }: { session: Session; facts: ReturnType<typeo
       )}
       {subagents.length > 0 && (
         <Group>
-          <Subagents entries={subagents} />
+          <Subagents entries={subagents} counted={whole} />
         </Group>
       )}
       <Group>

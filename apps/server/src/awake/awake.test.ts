@@ -1,4 +1,4 @@
-import type { AwakeProblem } from "@whaleshark/protocol";
+import type { AwakeProblem, SessionBackground } from "@whaleshark/protocol";
 import { beforeEach, expect, test } from "vite-plus/test";
 import { Directory } from "../directory.ts";
 import { TestClock } from "../test-sessions.ts";
@@ -54,7 +54,11 @@ beforeEach(() => {
   awake.observe(directory);
 });
 
-function put(id: string, state: "working" | "needs-you" | "done"): void {
+function put(
+  id: string,
+  state: "working" | "needs-you" | "done",
+  background?: SessionBackground[],
+): void {
   directory.put({
     kind: "session",
     id,
@@ -65,6 +69,7 @@ function put(id: string, state: "working" | "needs-you" | "done"): void {
       state,
       created: 1,
       lastActivity: 1,
+      ...(background && { background }),
     },
   });
 }
@@ -88,6 +93,14 @@ test("a session that waits for a person lets go", () => {
   expect(held()).toEqual([false]);
   put("a", "working");
   expect(held()).toEqual([false, true]);
+});
+
+test("what an agent runs in the background holds on until it ended", () => {
+  const work = { id: "w", kind: "command", text: "npm test", since: 1, canStop: true };
+  put("a", "done", [work]);
+  expect(held()).toEqual([true]);
+  put("a", "done", [{ ...work, end: { at: 2, how: "done" } }]);
+  expect(held()).toEqual([false]);
 });
 
 test("a session removed while it works lets go", () => {

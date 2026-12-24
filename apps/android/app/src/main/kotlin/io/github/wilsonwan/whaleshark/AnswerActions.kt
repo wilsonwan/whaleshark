@@ -12,7 +12,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 /**
@@ -23,7 +22,7 @@ internal fun List<ConversationRow>.closingAnswers(running: Boolean): Set<String>
     var answer: String? = null
     for (row in this) {
         if (row.isAnswer) answer = row.key
-        else if (row.part == RowPart.ITEM && row.item.content is ItemContent.User) {
+        else if (row.part == RowPart.ITEM && row.item.content.beginsTurn) {
             answer?.let(keys::add)
             answer = null
         }

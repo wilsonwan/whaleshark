@@ -25,11 +25,15 @@ export function resolveReset(reported: number | null, now: number, reading?: Lim
   return reset;
 }
 
+export function continueTime(resetsAt: number) {
+  return resetsAt + minute;
+}
+
 export function limitWait(record: SessionRecord): Session["data"]["limitWait"] {
   if (!record.limit) return null;
   const { resetsAt } = record.limit;
   const action =
-    resetsAt !== null && record.continueAt === resetsAt + minute
+    resetsAt !== null && record.continueAt === continueTime(resetsAt)
       ? "continue"
       : resetsAt !== null && resetsAt === record.snoozedUntil
         ? "snooze"
@@ -45,7 +49,7 @@ export function planContinue(record: SessionRecord, settings: LimitSettings) {
   if (record.parent != null || reset === undefined || !settings.continueAfterLimit) return;
   if (record.continueCount >= 3)
     return "Whaleshark has continued this session three times in a row. Send a message to continue again.";
-  record.continueAt = reset + minute;
+  record.continueAt = continueTime(reset);
 }
 
 export function dropReason(record: SessionRecord, now: number) {
