@@ -141,7 +141,7 @@ test("a chosen model alone keeps the default level", async () => {
   h.ended();
 });
 
-test.each(["unlisted", "unsupported", "unsafe", "saved", "substitute"])(
+test.each(["unlisted", "unsupported", "unsafe", "saved", "substitute", "effort"])(
   "%s fails before any turn",
   async (mode) => {
     const h = await setup(mode);
@@ -157,7 +157,7 @@ test.each(["unlisted", "unsupported", "unsafe", "saved", "substitute"])(
   },
 );
 
-test.each(["tool", "command", "command-approval", "permission", "failed"])(
+test.each(["tool", "command", "command-approval", "changed-effort", "permission", "failed"])(
   "%s fails immediately and ends the process without another turn",
   async (mode) => {
     const h = await setup(mode);

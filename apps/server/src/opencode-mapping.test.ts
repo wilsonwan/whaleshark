@@ -605,6 +605,14 @@ test("an older buffered step cannot change the recovered model or price", () => 
   expect(events).toEqual([usage, done]);
 });
 
+test("an invalid price alone supplies no figures", () => {
+  const { send, events, drops } = run();
+  send("step.failed", { ...message, cost: -1 });
+  send("idle");
+  expect(events).toEqual([done]);
+  expect(drops).toEqual(["invalid OpenCode cost"]);
+});
+
 test("older history and late live steps cannot replace newer figures", () => {
   const { turn, send, events } = run();
   turn.event("session.step.ended", { ...message, ...figures }, false, 5, 3);
@@ -612,6 +620,16 @@ test("older history and late live steps cannot replace newer figures", () => {
   turn.event("session.step.failed", { ...message, tokens }, false, 3, 4);
   send("idle");
   expect(events).toEqual([usage, done]);
+});
+
+test("an assistant without token counts can still report its cost", () => {
+  const { turn, events, drops } = run();
+  turn.rebuild([{ ...snapshot([]), cost: 0.25 }, idle]);
+  expect(events).toEqual([
+    { ...usage, input: 0, output: 0, reasoning: null, cacheRead: 0, cacheWrite: 0, cost: 250000 },
+    done,
+  ]);
+  expect(drops).toEqual([]);
 });
 
 test("missing figures, unknown models, zero and incomplete costs remain distinct", () => {

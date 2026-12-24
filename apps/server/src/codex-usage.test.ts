@@ -220,6 +220,26 @@ test("invalid, overflowing and regressing counts leave the context, outcome and 
   ]);
 });
 
+test("a reroute after a malformed snapshot leaves the inseparable difference unattributed", () => {
+  const invalid = { ...counts(2), inputTokens: -1 };
+  const { mapping, events, sample, end, note } = run();
+  mapping.turnStarted("turn");
+  sample(counts(1));
+  const clock = new TestClock();
+  note("item/completed", { item: { type: "agentMessage", id: "a", text: "First" } });
+  sample(invalid, {}, { last: { totalTokens: 10 } });
+  clock.setTimeout(() => sample(counts(3)), 1000);
+  note("model/rerouted", { toModel: "second" });
+  clock.advance(1000);
+  sample(counts(4));
+  end();
+  expect(events.filter((e) => e.type === "usage")).toEqual([
+    { type: "usage", model: "first", ...figures(1), more: true },
+    { type: "usage", model: null, ...figures(2), more: true },
+    { type: "usage", model: "second", ...figures(1), totals: totals(4) },
+  ]);
+});
+
 test("safe maximum, absent cache counts and no figures", () => {
   const { mapping, events, sample, end } = run();
   mapping.turnStarted("turn");

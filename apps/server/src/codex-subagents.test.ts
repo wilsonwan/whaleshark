@@ -446,6 +446,19 @@ test("only the parent can fill a report and a completed call cannot be replayed"
   );
 });
 
+test("a refused main turn still drains the tracked child's early updates", () => {
+  const h = setup();
+  h.spawn("worker");
+  h.finish();
+  h.mapping.turnStarting();
+  h.tokens("worker", 52);
+  h.end("worker");
+  h.spawn("foreign");
+  h.mapping.turnRefused();
+  expect(h.latest().content).toMatchObject({ status: "done", progress: { tokens: 52 } });
+  expect(h.revisions().filter((e) => e.type === "item-added")).toHaveLength(1);
+});
+
 test("an unknown cumulative baseline cannot become the next run's usage", () => {
   const h = setup();
   h.spawn("worker");
@@ -460,10 +473,45 @@ test("an unknown cumulative baseline cannot become the next run's usage", () => 
   expect(h.latest().content.progress?.tokens).toBe(7);
 });
 
+test("a stale completed snapshot cannot fill a replacement even if its reply follows the new end", () => {
+  const h = setup();
+  h.spawn("worker");
+  h.end("worker");
+  h.call("first", ["worker"], snapshot("previous"));
+  h.start("worker", "next");
+  h.call("early", ["worker"], { tool: "wait" }, "parent", "turn", true);
+  h.end("worker", "completed", "next");
+  h.call("early", ["worker"], snapshot("previous"));
+  expect(h.latest().content.result).toBeNull();
+  h.call("late", ["worker"], { tool: "wait" }, "parent", "turn", true);
+  h.call("late", ["worker"], snapshot("new"));
+  expect(h.latest().content.result).toBe("new");
+});
+
 test("invalid senders cannot contribute output to an ordinary collaboration tool", () => {
   const h = setup();
   h.call("invalid", ["worker"], { ...snapshot("private"), senderThreadId: "foreign" });
   expect(JSON.stringify(h.events)).not.toContain("private");
+});
+
+test("a candidate report must name the same receiver at both phases and come from the eventual parent", () => {
+  const h = setup();
+  h.spawn("sibling");
+  for (const id of ["worker", "other"]) {
+    h.start(id);
+    h.end(id);
+  }
+  h.call("change", ["other"], { tool: "wait" }, "parent", "turn", true);
+  h.call("change", ["worker"], snapshot("different"));
+  h.call(
+    "sibling",
+    ["other"],
+    { tool: "wait", agentsStates: { other: { status: "completed", message: "foreign" } } },
+    "sibling",
+  );
+  h.call("spawn", ["worker", "other"]);
+  const ends = h.revisions().filter((e) => e.content.status === "done");
+  expect(ends.map((e) => e.content.result)).toEqual([null, null]);
 });
 
 function activity(
@@ -545,6 +593,32 @@ test("a completion announcement settles immediately and an unfinished activity s
   expect(h.latest().content.status).toBe("stopped");
 });
 
+test("early answers and activity fields are cleaned and bounded before pairing", () => {
+  const h = setup();
+  h.start("worker");
+  const message = { type: "agentMessage", phase: "final_answer" };
+  summary(h, "worker", {
+    items: [
+      { ...message, text: "first" },
+      { ...message, text: "parent\n" + "x".repeat(16000) },
+      { ...message, text: 1 },
+      { ...message, type: "other", text: "wrong" },
+      { ...message, phase: "commentary", text: "private" },
+    ],
+  });
+  activity(h, "worker", "started", {
+    agentPath: "/root/worker\n" + "z".repeat(100),
+    model: "parent\t" + "y".repeat(1000),
+  });
+  expect(h.latest().content).toMatchObject({
+    status: "done",
+    name: "… " + "z".repeat(97) + "…",
+    description: "… " + "y".repeat(997) + "…",
+    result: "… " + "x".repeat(15997) + "…",
+    resultCut: true,
+  });
+});
+
 function summary(
   h: ReturnType<typeof setup>,
   threadId = "worker",
@@ -612,6 +686,20 @@ test("a different explicit root cannot bind or finish an activity", () => {
   summary(h, "worker", { rootTurnId: "turn" });
   expect(h.revisions().map((r) => r.content.status)).toEqual(["running", "done"]);
   expect(h.latest().content.result).toBe("OK");
+});
+
+test("a completed item can open a child and its turn can finish without a start", () => {
+  const h = setup();
+  h.notify("item/completed", {
+    threadId: "parent",
+    turnId: "turn",
+    item: { id: "call", type: "subAgentActivity", agentThreadId: "worker", kind: "started" },
+  });
+  expect(h.latest().content.status).toBe("running");
+  summary(h);
+  expect(h.latest().content).toMatchObject({ status: "done", result: "OK" });
+  h.start("worker");
+  expect(h.revisions()).toHaveLength(2);
 });
 
 test("a closing activity can precede the opening or finish a spawn alone", () => {

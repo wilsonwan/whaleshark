@@ -464,7 +464,7 @@ describe("on one server", () => {
     });
   });
 
-  test.each(["compact", "compact-hold"])(
+  test.each(["compact", "compact-fail", "compact-hold"])(
     "compaction after %s is a single item without a user message",
     async (script) => {
       const { client, session } = await conversation();
@@ -489,17 +489,19 @@ describe("on one server", () => {
         });
         await client.client.call("sessions.stop", { session });
       }
+      const failed = script === "compact-fail";
       const stopped = script === "compact-hold";
-      await waitForState(client, session, stopped ? "stopped" : "done", from);
+      await waitForState(client, session, failed ? "error" : stopped ? "stopped" : "done", from);
       const added = known((await timeline(client, session)).slice(before.length));
       expect(added.filter((i) => i.kind === "user")).toEqual([]);
       expect(added.filter((i) => i.kind === "compaction")).toMatchObject([
         {
           trigger: "manual",
-          status: stopped ? "cancelled" : "done",
+          status: failed ? "failed" : stopped ? "cancelled" : "done",
+          ...(failed ? { error: "Could not compact." } : {}),
         },
       ]);
-      if (!stopped)
+      if (!failed && !stopped)
         expect((await entityData(client, "session", session)).context).toMatchObject({
           used: 321,
           limit: 4096,

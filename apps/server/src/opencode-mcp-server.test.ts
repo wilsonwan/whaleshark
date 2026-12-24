@@ -181,13 +181,13 @@ test("real approval handling survives reconnect and new document denials win at 
   expect(sink.toolsMessages()).toHaveLength(1);
 });
 
-test.each(["refused", "shutdown"])(
+test.each(["refused", "missing", "shutdown"])(
   "%s releases immediately and never retries",
   async (scenario) => {
     const { client, server, sink, play, items, rules, stopPrivate } = await fixture(
       "opencode-mcp-" + scenario,
     );
-    const delivered = scenario === "shutdown";
+    const delivered = scenario !== "refused";
     expect(
       (await client.client.call("agents.list", {})).agents.find((a) => a.id === "opencode"),
     ).toMatchObject({ tools: true });

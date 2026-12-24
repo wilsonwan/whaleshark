@@ -31,7 +31,7 @@ import {
   untrustedText,
   type CodexProgram,
 } from "./codex.ts";
-import { sampleRefusedText, samplePrompt } from "./codex-suggestions.ts";
+import { sampleRefusedText, samplePrompt, sampleTimeoutMs } from "./codex-suggestions.ts";
 import { TestClock } from "./test-sessions.ts";
 
 let root: string;
@@ -402,6 +402,29 @@ describe("open", () => {
           },
         },
       ]);
+    });
+
+    test("a sample still running after 45 seconds is cancelled and gives nothing", async () => {
+      const h = harness();
+      const clock = new TestClock();
+      const { session, events } = await open(
+        h,
+        { FAKE_SAMPLE: "hang" },
+        { promptSuggestions: true },
+        clock,
+      );
+      await session.startTurn("hello there", []);
+      await vi.waitFor(() => expect(samples(h)).toHaveLength(1), wait);
+      clock.advance(sampleTimeoutMs - 1);
+      expect(samples(h)).toHaveLength(1);
+      clock.advance(1);
+      await vi.waitFor(() => expect(samples(h)).toHaveLength(2), wait);
+      const [sample, cancel] = samples(h);
+      expect(cancel).toMatchObject({
+        method: "thread/sample/cancel",
+        params: { requestId: sample!.id },
+      });
+      expect(suggestions(events)).toEqual([]);
     });
 
     test("a new turn cancels the running sample, and its late answer is dropped", async () => {
@@ -895,6 +918,21 @@ describe("open", () => {
         () => expect(events.filter((e) => e.type === "turn-ended")).toHaveLength(count),
         wait,
       );
+    test("an older turn that ends cannot claim a manual compaction", async () => {
+      const h = harness();
+      const { session, events } = await open(h, { FAKE_STALE: "end" });
+      for (let i = 1; i <= 2; i++) {
+        await session.startTurn("x", []);
+        await ended(events, i);
+      }
+      await session.compact();
+      await ended(events, 3);
+      expect(events.filter((e) => e.type === "turn-ended").at(-1)?.outcome).toBe("done");
+      expect(
+        events.filter((e) => e.type === "item-changed" || e.type === "item-added").at(-1)?.content,
+      ).toMatchObject({ kind: "compaction", status: "done" });
+    });
+
     test("an early compaction end and a rejected request produce one failed item", async () => {
       const { session, events } = await open(harness(), { FAKE_COMPACT: "reject" });
       await session.compact();
