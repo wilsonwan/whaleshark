@@ -209,6 +209,15 @@ describe("files.read changes", () => {
 });
 
 describe("files.read special files", () => {
+  test("refuses a folder", async () => {
+    const h = harness();
+    h.mkdir("folder-here");
+    expect(await failure(h.read("folder-here"))).toEqual({
+      code: errorCode.notAFile,
+      message: "This is a folder, not a file.",
+    });
+  });
+
   test.skipIf(!hasMkfifo)(
     "answers not_a_file at once for a named pipe with no writer (skipped without mkfifo)",
     async () => {

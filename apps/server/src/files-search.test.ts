@@ -66,6 +66,13 @@ describe("what a search finds", () => {
     ]);
   });
 
+  test("a folder name that holds a line end is a prefix like any other", async () => {
+    const h = harness();
+    initRepository(h.baseEnv, h.project);
+    h.write("odd\nname/inner.txt", "needle\n");
+    expect(paths(await h.search("needle", { path: "odd\nname" }))).toEqual(["odd\nname/inner.txt"]);
+  });
+
   test("a path searches only below it, with paths still from the root, in a plain folder", async () => {
     const h = harness();
     h.write("root.txt", "needle\n");
@@ -150,6 +157,16 @@ describe("what a search finds", () => {
     expect(late!.text.slice(late!.column, late!.column + 6)).toBe("needle");
     expect(late!.column).toBe(100);
     expect(late!.text).toBe(`${"y".repeat(99)} needle`);
+  });
+
+  test("a line of exactly 400 characters is sent whole, and one of 401 is cut", async () => {
+    const h = harness();
+    h.write("a.txt", `${"a".repeat(394)}needle\n${"a".repeat(395)}needle\n`);
+    const [whole, cut] = (await h.search("needle")).files[0]!.lines;
+    expect(whole).toMatchObject({ cut: "none", column: 394 });
+    expect(whole!.text).toHaveLength(400);
+    expect(cut).toMatchObject({ cut: "start" });
+    expect(cut!.text).toHaveLength(106);
   });
 
   test("cuts by characters, never inside a surrogate pair", async () => {
