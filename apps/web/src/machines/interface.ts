@@ -91,7 +91,7 @@ export interface DesktopMachines {
   /** This computer first when available, then the saved connections in the order saved. */
   list(): Promise<MachineSummary[]>;
   onChange(listener: (machines: MachineSummary[]) => void): () => void;
-  /** A new connection starts immediately and becomes the chosen machine. */
+  /** A new connection starts immediately. */
   save(entry: MachineEntryInput): Promise<MachineResult>;
   remove(id: string): Promise<MachineResult>;
   connect(id: string): void;

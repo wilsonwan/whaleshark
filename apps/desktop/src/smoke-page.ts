@@ -696,13 +696,15 @@ async function checkMachines(channel: SmokeChannel, packaged: boolean) {
     turnTimeoutMs,
   );
   await until(
-    () => directoryShown() && copies(overSsh),
-    "the directory of the machine reached over SSH",
+    () => copies(here, overSsh),
+    "the directory of the machine reached over SSH beside the one of this computer",
   );
   dialogTitled(document, "Connections")!
     .querySelector<HTMLButtonElement>('button[aria-label="Close"]')!
     .click();
   await until(() => dialogTitled(document, "Connections") === null, "the settings window to close");
+  await filterSessions([here, overSsh], overSsh);
+  await until(() => directoryShown() && copies(overSsh), `the directory of ${overSsh} alone`);
   addProjectButton(document)!.click();
   const add = () => dialogTitled(document, "Add project");
   await until(() => {
