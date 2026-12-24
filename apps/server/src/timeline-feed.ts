@@ -8,7 +8,7 @@ import {
   type TimelineItem,
   type TimelineSubscribeResult,
 } from "@whaleshark/protocol";
-import type { SessionStore, StoredItem } from "./session-store.ts";
+import type { StoredItem, TimelineStore } from "./session-store.ts";
 import type { CommittedBatch } from "./timeline.ts";
 
 /** A part of a committed batch that fits in one event: its `previous`, its `seq` and its items. */
@@ -91,7 +91,7 @@ export class TimelineFeed {
    * page. Otherwise it holds every item changed after the cursor, in its latest version.
    */
   subscribe(
-    store: SessionStore,
+    store: Pick<TimelineStore, "changedSince" | "page">,
     seq: number,
     cursor: Cursor | undefined,
     listener: TimelineListener,

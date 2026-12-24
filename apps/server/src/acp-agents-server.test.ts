@@ -61,6 +61,7 @@ const noCapabilities = {
   images: false,
   files: false,
   audio: false,
+  sideChat: false,
 };
 
 function listing(

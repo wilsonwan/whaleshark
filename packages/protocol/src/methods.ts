@@ -23,6 +23,7 @@ import { phoneEvents, phoneMethods } from "./phones.ts";
 import { cloneMethods, cloneEvents } from "./clones.ts";
 import { boundedText } from "./messages.ts";
 import { sessionsSearchParamsSchema, sessionsSearchResultSchema } from "./session-search.ts";
+import { sideChatEvents, sideChatMethods } from "./side-chats.ts";
 import { serverActivityMethods } from "./server-activity.ts";
 import { scheduleMethods } from "./schedules.ts";
 import { z } from "zod";
@@ -351,6 +352,7 @@ export const methods = {
     params: sessionsSearchParamsSchema,
     result: sessionsSearchResultSchema,
   },
+  ...sideChatMethods,
   /** Reads sessions by id, archived or not. */
   "sessions.get": { params: sessionsGetParamsSchema, result: sessionsGetResultSchema },
   "timeline.fetch": { params: timelineFetchParamsSchema, result: timelineFetchResultSchema },
@@ -581,6 +583,7 @@ export const events = {
   "notifications.sent": { data: notificationsSentSchema },
   /** New versions of a session's items, sent to a connection that subscribed to its timeline. */
   "timeline.changed": { data: timelineChangedSchema },
+  ...sideChatEvents,
   "dictation.wordListChanged": { data: dictationWordListChangedSchema },
   /** The whole dictation state, sent to a connection that subscribed to it after each change. */
   "dictation.changed": { data: dictationChangedSchema },

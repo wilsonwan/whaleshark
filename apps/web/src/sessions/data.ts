@@ -29,6 +29,7 @@ import type {
   KeptWorktrees,
   ProjectRemoval,
   ProjectRepository,
+  SideChat,
 } from "@whaleshark/protocol";
 import {
   createContext,
@@ -267,6 +268,7 @@ export interface AgentCapabilities {
   spendReset: boolean;
   subagents: boolean;
   stopSubagent: boolean;
+  sideChat: boolean;
 }
 
 export const noCapabilities: AgentCapabilities = {
@@ -284,6 +286,7 @@ export const noCapabilities: AgentCapabilities = {
   spendReset: false,
   subagents: false,
   stopSubagent: false,
+  sideChat: false,
 };
 
 export type SetupEvent = Extract<
@@ -577,6 +580,19 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** The mock source ignores it unless one is running. */
   stop: (session: string) => Promise<Outcome<void>>;
   stopSubagent: (session: string, item: string) => Promise<Outcome<void>>;
+  /**
+    The session's side chat, made when there is none, with its agent readied for the next
+    question. With `fresh` a new one takes its place. Its id takes the place of a session's in
+    `fetchTimeline` and `subscribeTimeline`.
+  */
+  openSideChat: (session: string, fresh?: boolean) => Promise<Outcome<SideChat>>;
+  askSideChat: (chat: string, text: string) => Promise<Outcome<void>>;
+  stopSideChat: (chat: string) => Promise<Outcome<void>>;
+  deleteSideChat: (chat: string) => Promise<Outcome<void>>;
+  /** Brings a deleted one back, in the place of a newer one of its session. */
+  restoreSideChat: (chat: string) => Promise<Outcome<SideChat>>;
+  /** Calls the listener with each new state of the chat, while its timeline is subscribed to. */
+  watchSideChat: (chat: string, listener: (chat: SideChat) => void) => () => void;
   /**
     Only a person answers a request, so only the UI calls this, on the user's action. Fails with
     `requestClosedText` for a request that is no longer open. The closed request reaches the UI

@@ -24,7 +24,10 @@ import { GitView } from "../git/GitView";
 import { PullRequestView } from "../git/PullRequestView";
 import { gitStoreFor, retireGitStore, setGitCommandSource, useGitDirectory } from "../git/holder";
 import { useGitSource } from "../git/source";
-import { useSourceState, folderOwner, type Session } from "../sessions";
+import { useCapabilities } from "../new-session";
+import { useSource, useSourceState, folderOwner, type Session } from "../sessions";
+import { canHaveSideChat, openSideChat } from "../side-chat";
+import { SideChatView } from "../side-chat-panel";
 import { SubagentsView } from "../subagents";
 import { Tabs, type TabItem } from "../ui/Tabs";
 import { KeyHint } from "../ui/KeyHint";
@@ -129,6 +132,10 @@ const toolsTabs: readonly ToolsTabEntry[] = [
       ) : (
         <div className="m-auto p-4 text-muted">Open a session to see its subagents</div>
       ),
+  },
+  {
+    value: "side-chat",
+    panel: (session) => session && <SideChatView key={session.id} session={session} />,
   },
 ];
 
@@ -274,11 +281,16 @@ export function ToolsPane({
   const noRepository =
     snapshot?.status.kind === "shown" && snapshot.status.status.repository === null;
   const key = session ? `${session.machine}:${session.id}` : "";
-  const { open: openTabs, selected: lastSelected } = useArrangement(key);
+  const capabilities = useCapabilities(useSource(), session?.agent ?? "");
+  const sideChats = session !== null && canHaveSideChat(session, capabilities);
+  const offered = (entry: ToolTab) => entry !== "side-chat" || sideChats;
+  const arrangement = useArrangement(key);
+  const openTabs = arrangement.open.filter(offered);
+  const lastSelected = openTabs.find((entry) => entry === arrangement.selected);
   const unavailable = (entry: ToolTab) =>
     noRepository && (entry === "git" || entry === "pull-request") ? noRepositoryReason : undefined;
   const closedTabs = toolTabs
-    .filter((entry) => !openTabs.includes(entry))
+    .filter((entry) => !openTabs.includes(entry) && offered(entry))
     .map((entry) => ({ tab: entry, unavailable: unavailable(entry) }));
   const wide = useToolsWide();
   const dragged = useRef<ToolTab | null>(null);
@@ -308,6 +320,7 @@ export function ToolsPane({
     closeToolTab(key, entry);
   };
   const openTab = (entry: ToolTab) => {
+    if (entry === "side-chat") return openSideChat();
     showToolsTab(entry);
     requestAnimationFrame(() =>
       document

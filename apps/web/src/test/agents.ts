@@ -35,6 +35,7 @@ export const allCapabilities: AgentCapabilities = {
   spendReset: true,
   subagents: true,
   stopSubagent: true,
+  sideChat: true,
 };
 
 const ready = sampleAgents.find((agent) => agent.id === "sample-ready")!;

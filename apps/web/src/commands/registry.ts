@@ -10,6 +10,7 @@ import { scheduleMachine } from "../sessions/current";
 import { moveAvailable, moveOpened } from "../worktrees/move-command";
 import { canCheck, check, downloadAction } from "../update/current";
 import { showToolsTab, toolsPaneFits } from "../shell/tools-tab";
+import { canHaveSideChat, openSideChat, sideChatField } from "../side-chat";
 import { showFiles, searchFiles, refreshFiles, treeTarget, searchTarget } from "../files";
 import { dictationShortcut } from "../dictation/display";
 import { canDictate, pressDictation, toggleDictation } from "../dictation/shortcut";
@@ -347,6 +348,21 @@ export const commands: readonly Command[] = [
     words: ["session", "agents", "tasks"],
     available: () => openedSession() !== null,
     run: () => showToolsTab("subagents"),
+  },
+  {
+    id: "session.sideChat",
+    title: "Side chat",
+    words: ["session", "ask", "question", "beside", "quick"],
+    shortcut: "Ctrl+Shift+S",
+    available: () => {
+      const opened = openedSession();
+      return (
+        opened !== null &&
+        canHaveSideChat(opened.session, capabilitiesOf(opened.source, opened.session.agent))
+      );
+    },
+    run: openSideChat,
+    focusAfter: sideChatField,
   },
   {
     id: "session.archive",

@@ -155,6 +155,46 @@ export interface StoredPage {
   older: boolean;
 }
 
+/** Where the items of one kind of conversation are kept. */
+export type TimelineStore = Pick<
+  SessionStore,
+  "db" | "insertItem" | "updateItem" | "linkRun" | "changedSince" | "page"
+>;
+
+/** The bodies of the rows, or undefined when there are more than a client takes to catch up. */
+export function catchUp(rows: Iterable<Record<string, unknown>>): string[] | undefined {
+  const bodies: string[] = [];
+  let bytes = 0;
+  for (const row of rows) {
+    const body = String(row.body);
+    bytes += Buffer.byteLength(body) + 1;
+    if (bodies.length === maxCatchUpItems || bytes > maxCatchUpBytes) return undefined;
+    bodies.push(body);
+  }
+  return bodies;
+}
+
+/** A page, oldest first, of rows given newest first. No more rows than the page needs are read. */
+export function pageOf(
+  rows: Iterable<Record<string, unknown>>,
+  maxItems = maxPageItems,
+): StoredPage {
+  const bodies: string[] = [];
+  let bytes = 0;
+  let older = false;
+  for (const row of rows) {
+    const body = String(row.body);
+    const size = Buffer.byteLength(body) + 1;
+    if (bodies.length === maxItems || (bodies.length > 0 && bytes + size > maxPageBytes)) {
+      older = true;
+      break;
+    }
+    bodies.push(body);
+    bytes += size;
+  }
+  return { bodies: bodies.reverse(), older };
+}
+
 /**
  * Runs a change in one transaction, started with `BEGIN IMMEDIATE`. When it or its commit fails,
  * nothing is kept and the error goes on.
@@ -979,15 +1019,7 @@ export class SessionStore {
    * past the limit.
    */
   changedSince(sessionId: string, rev: number): string[] | undefined {
-    const bodies: string[] = [];
-    let bytes = 0;
-    for (const row of this.#changed.iterate(sessionId, rev)) {
-      const body = String(row.body);
-      bytes += Buffer.byteLength(body) + 1;
-      if (bodies.length === maxCatchUpItems || bytes > maxCatchUpBytes) return undefined;
-      bodies.push(body);
-    }
-    return bodies;
+    return catchUp(this.#changed.iterate(sessionId, rev));
   }
 
   /**
@@ -996,33 +1028,16 @@ export class SessionStore {
    * so that no more than the page is held.
    */
   page(sessionId: string, before = Number.MAX_SAFE_INTEGER): StoredPage {
-    return this.#readPage(this.#page, maxPageItems, sessionId, before);
+    return pageOf(this.#page.iterate(sessionId, before));
   }
 
   /** As `page`, of the edits alone, at most 200. */
   edits(sessionId: string, before = Number.MAX_SAFE_INTEGER): StoredPage {
-    return this.#readPage(this.#edits, maxEditsPageItems, sessionId, before);
+    return pageOf(this.#edits.iterate(sessionId, before), maxEditsPageItems);
   }
 
   /** Whether a command that was not declined is placed below `before`. */
   commandsRan(sessionId: string, before = Number.MAX_SAFE_INTEGER): boolean {
     return this.#commandsRan.get(sessionId, before)?.ran === 1;
-  }
-
-  #readPage(rows: StatementSync, maxItems: number, sessionId: string, before: number): StoredPage {
-    const bodies: string[] = [];
-    let bytes = 0;
-    let older = false;
-    for (const row of rows.iterate(sessionId, before)) {
-      const body = String(row.body);
-      const size = Buffer.byteLength(body) + 1;
-      if (bodies.length === maxItems || (bodies.length > 0 && bytes + size > maxPageBytes)) {
-        older = true;
-        break;
-      }
-      bodies.push(body);
-      bytes += size;
-    }
-    return { bodies: bodies.reverse(), older };
   }
 }

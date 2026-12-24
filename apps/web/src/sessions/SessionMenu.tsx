@@ -1,7 +1,8 @@
-import { Ellipsis, Workflow } from "lucide-react";
+import { Ellipsis, MessagesSquare, Workflow } from "lucide-react";
 import { useRef, type ReactNode } from "react";
 import { commandById, runCommand } from "../commands/registry";
 import { currentView, useHistory } from "../history/history";
+import { sideChatField } from "../side-chat";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem } from "../ui/Menu";
 import { useSessionActions } from "../worktrees";
@@ -23,13 +24,20 @@ export function SessionMenu({ children }: { children?: ReactNode }) {
   const { rows } = useSessionActions();
   const now = useMinuteClock();
   const button = useRef<HTMLButtonElement>(null);
+  const toSideChat = useRef(false);
   const session =
     view.kind === "session" ? state?.sessions.find((row) => row.id === view.id) : undefined;
   if (!session) return null;
   const { id } = session;
+  const sideChat = commandById("session.sideChat");
   return (
     <Menu
-      finalFocus={() => (headerRename() === id ? false : (button.current ?? true))}
+      finalFocus={() => {
+        const field = toSideChat.current ? sideChatField() : null;
+        toSideChat.current = false;
+        if (headerRename() === id) return false;
+        return field ?? button.current ?? true;
+      }}
       trigger={
         <IconButton
           ref={button}
@@ -58,6 +66,18 @@ export function SessionMenu({ children }: { children?: ReactNode }) {
         <MenuItem icon={<Workflow />} onClick={() => runCommand(commandById("session.subagents"))}>
           Show subagents
         </MenuItem>
+        {sideChat.available() && (
+          <MenuItem
+            icon={<MessagesSquare />}
+            hint={sideChat.shortcut}
+            onClick={() => {
+              toSideChat.current = true;
+              runCommand(sideChat);
+            }}
+          >
+            Side chat
+          </MenuItem>
+        )}
       </RowMenuItems>
     </Menu>
   );

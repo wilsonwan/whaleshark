@@ -10,6 +10,7 @@ import { noSwitchMode, switchBlock, switchMode } from "./agent-switch";
 import { mockClones } from "./mock-clones";
 import { mockRepositories, type MockRepositories } from "./mock-repositories";
 import { mockLinks } from "./mock-links";
+import { mockSideChats, sideReply } from "./mock-side-chats";
 import { mockWorktrees } from "./mock-worktrees";
 import { machineSettingsError } from "./worktree-actions";
 import { mockSetup, sampleSetup } from "../agents/mock";
@@ -339,6 +340,7 @@ export const sampleAgents: readonly Agent[] = [
       spendReset: true,
       subagents: true,
       stopSubagent: true,
+      sideChat: true,
       relayedServers: true,
     },
   },
@@ -409,6 +411,8 @@ export function emptyFolderTree(): FolderTree {
 }
 
 const sampleConnection: ConnectionStatus = { source: "sample" };
+
+export { sideReply };
 
 /** The author of a reply when the session has no agent message. */
 export const defaultAuthor = { author: "Mock agent", model: null } as const;
@@ -1718,6 +1722,16 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }
   for (const script of sample.scripts ?? []) play(script);
 
+  const { close: closeSideChats, ...sideChats } = mockSideChats(
+    (id) => {
+      const entry = find(id);
+      if (!entry) return "Session not found.";
+      if (entry.archivedAt !== null) return "This session is archived.";
+      return capabilitiesOf(entry).sideChat ? undefined : unsupportedText;
+    },
+    write,
+    (chat) => timeline(chat).listeners.size > 0,
+  );
   const { start: clone, ...clones } = mockClones(
     folders,
     () => state.projects.length >= maxProjects,
@@ -1741,6 +1755,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return forge;
     },
     ...clones,
+    ...sideChats,
     schedules: mockSchedules(shownAtFirst.find((s) => !s.parent && s.archivedAt === null)),
     canSignInMcp: true,
     ...mockDiscovery(
@@ -1755,6 +1770,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     close() {
       for (const player of players.values()) player.stop();
       for (const id of holdTimers.keys()) cancelExpiry(id);
+      closeSideChats();
       listeners.clear();
     },
     startClone(input) {

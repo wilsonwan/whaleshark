@@ -32,6 +32,19 @@ paragraphs. Above the words you find **Copy** and **Ask about this**. The second
 message box as a small label. Add more if you want, write your question and send. The agent gets the
 words as a quote above your question. Press the cross on a label to leave it out.
 
+## Ask something on the side
+
+A side chat lets you ask about a session while its agent goes on. It knows the conversation so far, and
+the session never sees what you ask there. On the desktop, choose **Side chat** in the menu of the
+session, or press Ctrl+Shift+S. You can also select some words and press **Ask in side chat**.
+
+- It can read the files and changes in the folder of the session, and change nothing. It leaves files
+  that look like keys alone.
+- It stays when you close it. **New side chat** and **Delete side chat** are in its menu.
+- It uses the model of the session, and its cost counts in **Usage**. In a long conversation, the first
+  answer of Codex and Pi costs more. The side chat says so before you ask.
+- Claude Code, Codex, OpenCode and Pi can do this. Other agents do not show it.
+
 ## Listen to an answer
 
 On the phone, press **Read aloud** below an answer, beside **Copy** and **Share**. The first time,

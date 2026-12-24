@@ -976,6 +976,42 @@ export const migrations: readonly Migration[] = [
         UPDATE guest_links SET origin = 'http://127.0.0.1:' || (SELECT port FROM guests);`);
     },
   },
+  {
+    number: 49,
+    name: "keep a side chat beside a session",
+    run(db) {
+      db.exec(`
+        CREATE TABLE side_chats (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+          agent TEXT NOT NULL,
+          agent_reference TEXT,
+          seq INTEGER NOT NULL DEFAULT 0,
+          asked INTEGER NOT NULL DEFAULT 0,
+          working INTEGER NOT NULL DEFAULT 0,
+          usage_so_far TEXT,
+          created INTEGER NOT NULL,
+          deleted_at INTEGER
+        ) STRICT, WITHOUT ROWID;
+        CREATE UNIQUE INDEX side_chat_of_session ON side_chats (session_id) WHERE deleted_at IS NULL;
+        CREATE INDEX side_chats_of_session ON side_chats (session_id);
+        CREATE TABLE side_chat_items (
+          chat_id TEXT NOT NULL REFERENCES side_chats (id) ON DELETE CASCADE,
+          seq INTEGER NOT NULL,
+          id TEXT NOT NULL,
+          rev INTEGER NOT NULL,
+          open INTEGER NOT NULL,
+          body TEXT NOT NULL,
+          PRIMARY KEY (chat_id, seq)
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX side_chat_items_changed ON side_chat_items (chat_id, rev);
+        CREATE TABLE side_chat_copies (
+          agent TEXT NOT NULL,
+          agent_reference TEXT NOT NULL,
+          PRIMARY KEY (agent, agent_reference)
+        ) STRICT, WITHOUT ROWID;`);
+    },
+  },
 ];
 
 /**

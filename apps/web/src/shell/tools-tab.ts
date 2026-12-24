@@ -9,6 +9,7 @@ export type ToolsTab =
   | "files"
   | "browser"
   | "subagents"
+  | "side-chat"
   | `page:${string}`;
 
 let current: ToolsTab = "git";

@@ -1,5 +1,5 @@
 import { Button } from "@base-ui/react/button";
-import { Copy, MessageCircleQuestionMark } from "lucide-react";
+import { Copy, MessageCircleQuestionMark, MessagesSquare } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Excerpt } from "../composer";
 import { selectedWords, type SelectedWords } from "./selection";
@@ -16,9 +16,12 @@ const between = (value: number, low: number, high: number) =>
 export function SelectionBar({
   root,
   ask,
+  askAside,
 }: {
   root: HTMLElement | null;
   ask: ((excerpt: Excerpt) => void) | null;
+  /** Asks in the side chat of the session. */
+  askAside?: ((excerpt: Excerpt) => void) | undefined;
 }) {
   const [selected, setSelected] = useState<SelectedWords | null>(null);
   const [failed, setFailed] = useState(false);
@@ -112,6 +115,19 @@ export function SelectionBar({
         >
           <MessageCircleQuestionMark aria-hidden />
           Ask about this
+        </Button>
+      )}
+      {askAside && (
+        <Button
+          className={`${look} text-accent`}
+          onClick={() => {
+            document.getSelection()?.removeAllRanges();
+            setSelected(null);
+            askAside(excerpt);
+          }}
+        >
+          <MessagesSquare aria-hidden />
+          Ask in side chat
         </Button>
       )}
     </div>

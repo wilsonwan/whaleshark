@@ -19,6 +19,7 @@ export function giveTools(
   { url, token, servers, confirmServers }: AdapterTools,
   clock: SessionClock,
   clash?: (name: string) => void,
+  only?: readonly string[],
 ) {
   return new Promise<boolean>((resolve) => {
     let reply = "";
@@ -51,6 +52,13 @@ export function giveTools(
       else pipe.once("finish", () => finish(reply.length === 1 + servers.length));
     });
     pipe.once("close", () => finish(false));
-    pipe.end(JSON.stringify({ url, token, ...(servers.length && { servers: offered }) }));
+    pipe.end(
+      JSON.stringify({
+        url,
+        token,
+        ...(servers.length && { servers: offered }),
+        ...(only && { only }),
+      }),
+    );
   });
 }

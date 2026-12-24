@@ -1,6 +1,11 @@
 import { closeSync, fstatSync, readSync, writeSync } from "node:fs";
 
 interface Pi {
+  getActiveTools(): string[];
+  on(
+    event: "tool_call",
+    handler: (call: { toolName: string }) => { block: true; reason: string } | undefined,
+  ): void;
   registerMcpServer(
     name: string,
     config: {
@@ -49,8 +54,57 @@ function readGrant() {
       servers.push([name, id]);
     }
   }
-  if (input.trim() !== JSON.stringify({ url, token, ...(servers.length && { servers }) })) return;
-  return { url, token, servers };
+  let only: string[] | undefined;
+  if ("only" in grant) {
+    if (!Array.isArray(grant.only) || !grant.only.length || grant.only.length > 50) return;
+    const names: unknown[] = grant.only;
+    if (!names.every((name) => typeof name === "string" && /^[a-z][a-z0-9_]{0,39}$/.test(name)))
+      return;
+    only = names as string[];
+  }
+  const read = { url, token, ...(servers.length && { servers }), ...(only && { only }) };
+  if (input.trim() !== JSON.stringify(read)) return;
+  return { url, token, servers, only };
+}
+
+function answer(reply: string) {
+  try {
+    writeSync(3, reply);
+  } catch {
+    return;
+  } finally {
+    closeSync(3);
+  }
+}
+
+const connectTimeoutMs = 20_000;
+const connectPollMs = 20;
+
+export function holdTo(
+  pi: Pick<Pi, "on" | "getActiveTools">,
+  only: readonly string[],
+  answer: (reply: string) => void,
+) {
+  const allowed = new Set(only.map((name) => "mcp__whaleshark__" + name));
+  pi.on("tool_call", ({ toolName }) =>
+    allowed.has(toolName)
+      ? undefined
+      : { block: true, reason: "Only reading is possible here, with the tools of whaleshark." },
+  );
+  const deadline = Date.now() + connectTimeoutMs;
+  const look = () => {
+    let active: string[];
+    try {
+      active = pi.getActiveTools();
+    } catch {
+      active = [];
+    }
+    if (active.some((name) => !allowed.has(name))) return answer("0");
+    if (active.length === allowed.size) return answer("1");
+    if (Date.now() >= deadline) return answer("0");
+    setTimeout(look, connectPollMs);
+  };
+  setTimeout(look, 0);
 }
 
 let loaded = false;
@@ -73,6 +127,7 @@ export default function register(pi: Pi) {
         exposure: "direct",
         timeout: 86400,
       });
+      if (grant.only) return holdTo(pi, grant.only, answer);
       reply = "1";
       for (const [name, id] of grant.servers) {
         try {
@@ -91,11 +146,5 @@ export default function register(pi: Pi) {
   } catch {
     reply = "0";
   }
-  try {
-    writeSync(3, reply);
-  } catch {
-    return;
-  } finally {
-    closeSync(3);
-  }
+  answer(reply);
 }

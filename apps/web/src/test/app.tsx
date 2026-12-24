@@ -25,8 +25,9 @@ import { initAppearance } from "../theme";
 
 export { createMockDictationSource, sampleDictation, createMockGitSource, createMockSource };
 export { folder, repo, type TreeFolder } from "../sessions/mock";
-export { sampleSettings, type MockOptions, type MockSource } from "../sessions/mock";
+export { sampleSettings, sideReply, type MockOptions, type MockSource } from "../sessions/mock";
 export { createWorkspace } from "../machines/workspace";
+export { resetToolTabs } from "../shell";
 export { openSettings } from "../shell/overlays";
 export { currentView, getHistory, goBack, showView } from "../history/history";
 export { toggleSidebar } from "../layout/layout";

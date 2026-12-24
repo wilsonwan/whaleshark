@@ -14,6 +14,8 @@ if (process.argv[2] === "--child") {
 const extension = (await import(process.argv[2]!)) as { default: typeof register };
 const received: unknown[] = [];
 const api = {
+  getActiveTools: () => [],
+  on() {},
   registerMcpServer(name: string, config: unknown) {
     if (process.argv.includes("--refuse")) throw new Error("Refused");
     received.push([name, config]);

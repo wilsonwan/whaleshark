@@ -143,6 +143,25 @@ export function routed(
           return failed(appFailures.connection_lost);
         return source.stopSubagent(key, item);
       }),
+    openSideChat: (id, fresh) =>
+      entity(id, async (s, key, { translate }) => {
+        const chat = await s.openSideChat(key, fresh);
+        return chat.ok ? ok(translate.sideChat(chat.value)) : chat;
+      }),
+    askSideChat: (id, text) => entity(id, (s, key) => s.askSideChat(key, text)),
+    stopSideChat: (id) => entity(id, (s, key) => s.stopSideChat(key)),
+    deleteSideChat: (id) => entity(id, (s, key) => s.deleteSideChat(key)),
+    restoreSideChat: (id) =>
+      entity(id, async (s, key, { translate }) => {
+        const chat = await s.restoreSideChat(key);
+        return chat.ok ? ok(translate.sideChat(chat.value)) : chat;
+      }),
+    watchSideChat: (whole, listener) =>
+      subscribe(whole, ({ source, translate, retired }, id) =>
+        source.watchSideChat(id, (chat) => {
+          if (!retired.aborted) listener(translate.sideChat(chat));
+        }),
+      ),
     answer: (id, ...args) => entity(id, (s, key) => s.answer(key, ...args)),
     requestDetails: (id, request) => entity(id, (s, key) => s.requestDetails(key, request)),
     setMode: (id, mode) => entity(id, (s, key) => s.setMode(key, mode)),

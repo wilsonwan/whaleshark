@@ -221,10 +221,12 @@ export class Catalogue {
   readonly core: readonly ToolEntry[];
   readonly preAllowed: readonly string[];
   readonly asksPerson: readonly string[];
+  readonly maxResultBytes: number;
   #listings: ReadonlyMap<string, ListedTool>;
 
   /** Throws an ExitError with code 1 naming the entry when an entry breaks a rule. */
-  constructor(entries: readonly ToolEntry[]) {
+  constructor(entries: readonly ToolEntry[], resultBytes = maxResultBytes) {
+    this.maxResultBytes = resultBytes;
     const problem = catalogueProblem(entries);
     if (problem !== undefined) throw new ExitError(exitCode.failed, problem);
     this.entries = new Map(entries.map((entry) => [entry.name, entry]));

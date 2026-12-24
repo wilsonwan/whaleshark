@@ -2,8 +2,17 @@ import type { SessionLinks } from "@whaleshark/protocol";
 import { PageHeader } from "../shell";
 import { PicturesSession } from "../pictures";
 import { ReadingSession, ReadingFollower } from "../read-aloud";
+import { useCapabilities } from "../new-session";
 import { useModelList } from "../new-session/models";
-import { composerOf, joinExcerpts, machineOf, Suggestion, type Excerpt } from "../composer";
+import { canHaveSideChat } from "../side-chat";
+import {
+  askInSideChat,
+  composerOf,
+  joinExcerpts,
+  machineOf,
+  Suggestion,
+  type Excerpt,
+} from "../composer";
 import { sessionDraft } from "../composer/drafts";
 import { readerRows, turnNames, withRequest } from "./reader";
 import { ReaderItems, useReader } from "./ReaderControls";
@@ -174,6 +183,11 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     },
     [session.id, source, canAsk],
   );
+  const capabilities = useCapabilities(source, session.agent);
+  const askAside =
+    canAsk && canHaveSideChat(session, capabilities)
+      ? (excerpt: Excerpt) => askInSideChat(source, session, excerpt)
+      : undefined;
   const again = useMemo(
     () =>
       sendAgain(
@@ -720,7 +734,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
           </div>
         )}
       </section>
-      <SelectionBar root={scrollRoot} ask={canAsk ? ask : null} />
+      <SelectionBar root={scrollRoot} ask={canAsk ? ask : null} askAside={askAside} />
       {request && requestWay ? (
         <RequestButton session={session} details={known} way={requestWay} onClick={showRequest} />
       ) : null}

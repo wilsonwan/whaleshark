@@ -12,6 +12,7 @@ const groups: readonly { name: string; names: Readonly<Record<string, string>> }
       "history.back": "Back",
       "history.forward": "Forward",
       "session.dictate": "Dictate",
+      "session.sideChat": "Side chat",
     },
   },
   {

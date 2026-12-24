@@ -464,9 +464,10 @@ export function modeMismatch(
   mode: PermissionMode,
   reported: unknown,
   clean: TextCleaner,
+  expected: ClaudeCodeMode = claudeCodeModes[mode],
 ): string | undefined {
   const name = reportedName(reported);
-  if (name === claudeCodeModes[mode]) return undefined;
+  if (name === expected) return undefined;
   const instead =
     name === undefined
       ? "it did not say which mode it started in"

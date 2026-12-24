@@ -19,7 +19,10 @@ export const turnStoppedText = "The turn was stopped, so this tool call ended.";
 export const turnEndedText = "The turn ended, so this tool call ended.";
 export const needsTurnText = "This tool works only during a turn, and no turn is running.";
 export const tooManyRunningText = `Too many tool calls are running: at most ${maxRunningCalls} run at once. Wait for one to end and call again.`;
-export const tooLargeText = `The tool's result was over ${maxResultBytes} bytes, so the call failed.`;
+export const tooLargeText = tooLarge(maxResultBytes);
+function tooLarge(limit: number) {
+  return `The tool's result was over ${limit} bytes, so the call failed.`;
+}
 export const failedText = "The tool failed. Try again later.";
 export const cancelledText = "The tool call was cancelled.";
 
@@ -186,11 +189,11 @@ export class ToolCalls {
       if ("error" in outcome)
         return end({ error: outcome.error }, "error", outcome.code ?? "tool_error");
       const bytes = Buffer.byteLength(outcome.text);
-      if (bytes > maxResultBytes) {
+      if (bytes > catalogue.maxResultBytes) {
         return end(
-          { error: tooLargeText },
+          { error: tooLarge(catalogue.maxResultBytes) },
           "error",
-          `result_too_large: its result was ${bytes} bytes, over ${maxResultBytes}`,
+          `result_too_large: its result was ${bytes} bytes, over ${catalogue.maxResultBytes}`,
         );
       }
       return end(outcome, "ok");
