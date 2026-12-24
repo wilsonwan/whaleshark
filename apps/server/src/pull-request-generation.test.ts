@@ -195,6 +195,21 @@ test("working files include only publishable content and mark omitted patches", 
   expect(run("ls-files", "--stage")).toBe(before);
 });
 
+test("a file that likely holds a secret is not read, new or committed on the branch", async () => {
+  const { generate, run, texts } = await setup();
+  write(folder, "a", "modified");
+  write(folder, ".env", "private-new");
+  expect(await generate({ base: "main", includeChanges: true })).toMatchObject({ generated: true });
+  expect(texts[0]).toContain("+modified");
+  expect(texts[0]).not.toMatch(/private-new|\.env/);
+  run("add", ".env");
+  run("commit", "-m", "Keep it");
+  run("push", "origin", "main");
+  await generate({ base: "main", includeChanges: false });
+  expect(texts[1]).toContain(".env");
+  expect(texts[1]).not.toContain("private-new");
+});
+
 test("an unborn branch compares untracked or staged files to an empty tree", async () => {
   const { generate, texts, run } = await setup();
   run("switch", "--orphan", "fresh");

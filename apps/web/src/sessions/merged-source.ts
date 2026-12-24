@@ -11,6 +11,7 @@ import type {
   SourceMachine,
   SourceState,
 } from "./data";
+import { defaultMachine } from "./default-machine";
 import { FollowSlots } from "./follow-slots";
 import { mergedArchive, type ArchivePart } from "./merged-archive";
 import { searchParts, type SearchInside } from "./conversation-search";
@@ -165,7 +166,8 @@ export function mergedSource(
     }
     for (const key of oldProjects.keys()) removedProjects.add(key);
     for (const key of oldSessions.keys()) removed.add(key);
-    const settings = machines.find((m) => m.id === (filter ?? "local"))?.settings ?? null;
+    const settings =
+      machines.find((m) => m.id === defaultMachine(filter, machines))?.settings ?? null;
     const archived = archive.snapshot();
     const mcp = machines.find((row) => row.id === filter)?.mcp;
     state = {
@@ -309,7 +311,7 @@ export function mergedSource(
   const directory = {
     getState: () => state,
     subscribe: listen(listeners),
-    getConnection: () => connection(filter ?? "local"),
+    getConnection: () => connection(defaultMachine(filter, rows)),
     subscribeConnection: listen(connections),
     subscribeNotifications(listener: Receive) {
       notifications.add(listener);

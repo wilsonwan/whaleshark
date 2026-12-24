@@ -123,6 +123,9 @@ The arrow beside the button has the other ways: only commit, do all of it in one
 the session works on the main branch, the button says so, and **Start a branch** moves the changes to a
 new branch first.
 
+A new file that most likely holds a secret, such as `.env` or a private key, is left out of a commit of all
+files, and is not read for the text. The page says so. Press **Include** to take it in, or stage it by hand.
+
 ### From the phone
 
 1. In the menu of the session, choose **Changes**. All files are chosen. To leave some out, press

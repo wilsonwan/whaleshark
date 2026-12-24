@@ -9,7 +9,8 @@ import { showPublish } from "./commands";
 import { focusPendingRequest, focusTarget, registerFocusTarget } from "./focus";
 import {
   commitAvailability,
-  isClean,
+  leftOutPaths,
+  nothingToCommit,
   pushAvailability,
   writeAvailability,
   type Availability,
@@ -162,6 +163,29 @@ function OtherWays({
   );
 }
 
+function LeftOut({ store, repository, moment }: Omit<CommitBoxProps, "snapshot">) {
+  const [first, ...rest] = leftOutPaths(repository);
+  if (first === undefined || repository.counts.staged > 0) return null;
+  const more = rest.length ? ` and ${rest.length} more are` : " is";
+  return (
+    <p className="flex items-center gap-1 text-small text-appr-badge-fg">
+      <span className="min-w-0 truncate" title={plainText(first)}>
+        {plainText(first)}
+      </span>
+      <span className="shrink-0">{more} left out</span>
+      <Button
+        size="small"
+        variant="quiet"
+        disabled={!writeAvailability(moment).enabled}
+        focusableWhenDisabled
+        onClick={() => void store.includeLeftOut()}
+      >
+        Include
+      </Button>
+    </p>
+  );
+}
+
 const Failure = ({ children }: { children: ReactNode }) => (
   <p className="text-small whitespace-pre-wrap wrap-anywhere text-error">{children}</p>
 );
@@ -169,7 +193,7 @@ const Failure = ({ children }: { children: ReactNode }) => (
 /** What to do with the changes: the next step as one button, and the other ways beside it. */
 export function CommitBox({ store, snapshot, repository, moment }: CommitBoxProps) {
   const { running, reading, commitFailure, publishFailure, form } = snapshot;
-  const dirty = !isClean(repository);
+  const dirty = !nothingToCommit(repository);
   const step = nextStep(repository, snapshot, snapshot.differs);
   const main = onMainBranch(repository, reading);
   const commit = commitAvailability(repository, snapshot.message, moment);
@@ -216,6 +240,7 @@ export function CommitBox({ store, snapshot, repository, moment }: CommitBoxProp
           ) : null}
         </div>
       ) : null}
+      <LeftOut store={store} repository={repository} moment={moment} />
       <div aria-live="polite" className="empty:hidden">
         {failure ? <Failure key={failure.id}>{failure.text}</Failure> : null}
       </div>

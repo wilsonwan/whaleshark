@@ -160,6 +160,7 @@ fun SessionNotice.words() =
         when (cause) {
             "finished" -> "Finished"
             "failed" -> "Failed"
+            "working" -> "Working"
             AUTOMATION_FAILED -> "Automation failed"
             else ->
                 when (request?.kind) {

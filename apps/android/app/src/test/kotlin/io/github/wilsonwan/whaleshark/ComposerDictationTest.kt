@@ -336,62 +336,23 @@ class ComposerDictationTest {
     }
 
     @Test
-    fun localReadinessDownloadOwnershipAndCloudFallback() = runTest {
+    fun aFailedEngineAndTheFallbackOfTheCloudSayWhy() = runTest {
         with(Rig(this)) {
             open()
-            fun local(status: String): JsonObject {
-                val model = fake.dictation.state.getValue("models").jsonArray.single().jsonObject
-                return model.changed {
-                    putJsonObject("download") {
-                        put("state", status)
-                        put("received", 12)
-                        put("total", 1234)
-                        put("code", "failed")
-                        put("message", "failed download")
-                    }
-                }
-            }
-            fun JsonObjectBuilder.models(status: String) =
-                put("models", JsonArray(listOf(local(status))))
-            fake.dictation.state = fake.dictation.state.changed { models("downloading") }
             press()
-            val joined = checkNotNull(controller.offer(owner))
-            assertFalse(controller.ours(joined))
-            controller.download(owner, joined, true)
-            controller.download(owner, joined, false)
+            controller.cancel(owner)
+            fake.ended("cancelled")
             run()
-            assertTrue(fake.params("dictation.cancelDownload").isEmpty())
-            assertTrue(fake.params("dictation.download").isEmpty())
-            state { models("failed") }
-            val failed = checkNotNull(controller.offer(owner))
-            assertEquals("failed download", failed.download.message)
-            controller.download(owner, failed, false)
-            controller.download(owner, failed, false)
-            run()
-            assertEquals(
-                downloadDictation("nano").params,
-                fake.params("dictation.download").single(),
-            )
-            state { models("downloading") }
-            val download = checkNotNull(controller.offer(owner))
-            assertTrue(controller.ours(download))
-            controller.download(owner, download, true)
-            run()
-            assertEquals(
-                cancelDictationDownload("nano").params,
-                fake.params("dictation.cancelDownload").single(),
-            )
+            val starts = mic.starts
             state {
-                models("ready")
                 putJsonObject("engine") {
                     put("state", "failed")
                     put("message", "engine\nfailed")
                 }
             }
-            assertNull(controller.offer(owner))
             press()
             assertEquals("engine failed", owner.failure)
-            assertEquals(0, mic.starts)
+            assertEquals(starts, mic.starts)
             state {
                 put("models", JsonArray(emptyList()))
                 putJsonObject("engine") {
@@ -445,55 +406,10 @@ class ComposerDictationTest {
             run()
             fake.failNext("dictation.begin", "model_missing", "missing")
             press()
-            assertEquals("nano", controller.offer(owner)?.id)
+            assertEquals("nano", controller.firstTalk?.model?.id)
+            assertNull(controller.firstTalk?.downloading)
             assertEquals(1, mic.releases)
             assertTrue(fake.params("dictation.audio").isEmpty())
-        }
-    }
-
-    @Test
-    fun pendingDownloadSurvivesAnUnchangedSnapshot() = runTest {
-        for (status in listOf("absent", "failed")) with(Rig(this)) {
-            open()
-            val model = fake.dictation.state.getValue("models").jsonArray.single().jsonObject
-            fun snapshot(state: String) =
-                fake.dictation.state.changed {
-                    put(
-                        "models",
-                        JsonArray(
-                            listOf(
-                                model.changed {
-                                    putJsonObject("download") {
-                                        put("state", state)
-                                        put("code", "failed")
-                                        put("message", "try again")
-                                        put("received", 1)
-                                        put("total", 100)
-                                    }
-                                }
-                            )
-                        ),
-                    )
-                }
-            fake.dictation.state = snapshot(status)
-            press()
-            val gate = fake.hold("dictation.download")
-            controller.download(owner, checkNotNull(controller.offer(owner)), false)
-            run()
-            fake.emit(Event("dictation.changed", snapshot(status)))
-            run()
-            gate.complete(Unit)
-            run()
-            fake.emit(Event("dictation.changed", snapshot("downloading")))
-            run()
-            val progress = checkNotNull(controller.offer(owner))
-            assertTrue(controller.ours(progress))
-            controller.download(owner, progress, true)
-            run()
-            assertEquals(1, fake.params("dictation.cancelDownload").size)
-            fake.emit(Event("dictation.changed", snapshot("absent")))
-            run()
-            assertFalse(controller.ours(progress))
         }
     }
 

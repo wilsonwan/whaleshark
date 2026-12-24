@@ -87,23 +87,25 @@ class SpeechPartsTest {
     }
 }
 
-class VoiceConversationTest {
-    private class SilentSpeaker : Speaker {
-        val said = mutableListOf<String>()
-        var closed = false
+internal class SilentSpeaker(var speaks: Boolean = true) : Speaker {
+    val said = mutableListOf<String>()
+    var closed = false
 
-        override suspend fun say(text: String): Boolean {
-            said += text
-            return true
-        }
+    override suspend fun ready() = speaks
 
-        override fun stop() = Unit
-
-        override fun close() {
-            closed = true
-        }
+    override suspend fun say(text: String): Boolean {
+        said += text
+        return true
     }
 
+    override fun stop() = Unit
+
+    override fun close() {
+        closed = true
+    }
+}
+
+class VoiceConversationTest {
     private class Talk(
         val fake: FakeMachine,
         val machine: MachineSessions,
@@ -267,7 +269,7 @@ class VoiceConversationTest {
     }
 
     @Test
-    fun aMissingModelEndsTheConversationAtOnceAndOffersTheDownload() = runTest {
+    fun aMissingModelEndsTheConversationAtOnce() = runTest {
         val t = talk(start = false)
         t.fake.dictation.state =
             t.fake.dictation.state.changed {
@@ -289,11 +291,8 @@ class VoiceConversationTest {
         t.conversation.start()
         t.run()
         assertNull(t.composer.conversation)
-        assertNotNull(t.machine.dictation.offer(t.composer))
-        assertEquals(
-            "Download the speech model, then start the conversation again.",
-            t.composer.failure,
-        )
+        assertNull(t.machine.dictation.firstTalk)
+        assertEquals("The speech model is missing on desk.", t.composer.failure)
     }
 
     private fun getModels(t: Talk) = t.fake.dictation.state.getValue("models").jsonArray

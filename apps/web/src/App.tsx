@@ -10,6 +10,7 @@ import {
   type SessionSource,
   type SourceChange,
   type SourceState,
+  defaultMachine,
 } from "./sessions";
 import { TerminalProvider, type TerminalSource } from "./terminals";
 import { CSPProvider } from "@base-ui/react/csp-provider";
@@ -173,7 +174,7 @@ function AppContent({
   const notice = useDropMissing(source, forge);
   const state = useSyncExternalStore(source.subscribe, source.getState, source.getState);
   const view = seenView(useHistory());
-  const target = state?.filter ?? "local";
+  const target = defaultMachine(state?.filter, state?.machines);
   const newTarget = useNewMachine();
   const open =
     view.kind === "schedules" || (view.kind === "forge" && view.machine)

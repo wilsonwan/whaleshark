@@ -81,7 +81,13 @@ export const gitStatusEntrySchema = z.discriminatedUnion("kind", [
         (entry.staged === "renamed" || entry.staged === "copied") === (entry.oldPath !== undefined),
       { path: ["oldPath"], message: "expected oldPath on a staged rename or copy, and only there" },
     ),
-  z.object({ kind: z.literal("untracked"), path: gitPathSchema, submodule: z.boolean() }),
+  z.object({
+    kind: z.literal("untracked"),
+    path: gitPathSchema,
+    submodule: z.boolean(),
+    /** The file likely holds a secret. Staging `all` leaves it out, staging its path does not. */
+    leftOut: z.literal(true).optional(),
+  }),
   z.object({
     kind: z.literal("conflicted"),
     path: gitPathSchema,
