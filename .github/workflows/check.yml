@@ -473,6 +473,37 @@ jobs:
         with:
           path: *android-build
           key: ${{ steps.android.outputs.build-key }}${{ github.run_id }}-${{ github.run_attempt }}
+  android-parts:
+    name: "Android: tests of the other parts"
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - uses: ./.github/actions/android
+        id: android
+        with:
+          build-cache: parts
+      - run: node scripts/android-ci.ts snapshot
+        id: snapshot
+        continue-on-error: true
+      - run: node scripts/android-ci.ts parts
+      - run: node scripts/android-ci.ts added
+        if: always() && steps.snapshot.outcome == 'success'
+        id: added
+        continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.added.outputs.build == 'true'
+        continue-on-error: true
+        with:
+          path: *android-build
+          key: ${{ steps.android.outputs.build-key }}${{ github.run_id }}-${{ github.run_attempt }}
   android-lint:
     name: "Android: lint and debug app"
     needs: changes
@@ -598,6 +629,7 @@ jobs:
         android-tests-1,
         android-tests-2,
         android-tests-3,
+        android-parts,
         android-lint,
         android-release,
         release-dry-run,
