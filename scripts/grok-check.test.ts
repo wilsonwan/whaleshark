@@ -162,7 +162,7 @@ function exchanges(path: string, fault = "") {
     add("from", {
       id: 1,
       result: {
-        protocolVersion: 1,
+        protocolVersion: fault === "version" && !fresh ? 2 : 1,
         _meta: { defaultAuthMethodId: "cached_token" },
         authMethods: [{ id: "cached_token" }],
         agentCapabilities: {
@@ -239,11 +239,17 @@ test("a later prompt cannot turn a refused path into a pass", () => {
   });
 });
 
+test("a continuation cannot replace a missing first prompt", () => {
+  const entries = exchanges("session/resume");
+  entries.splice(5, 1);
+  expect(grokReport(entries, "one")[0].passed).toBe(false);
+});
+
 test("a continuation must reply for the requested conversation", () => {
   expect(transcript("session/load")).toBe(true);
   expect(transcript("session/load", "wrong session")).toBe(false);
   expect(transcript("session/load", "unadvertised")).toBe(false);
 });
-test("the opening check rejects a session that left its mode", () => {
-  expect(transcript("session/resume", "mode update")).toBe(false);
+test.each(["version", "mode update"])("the opening check rejects %s", (fault) => {
+  expect(transcript("session/resume", fault)).toBe(false);
 });

@@ -138,8 +138,17 @@ test("the model list check needs a model, at most one default and no new session
   verdict(check(listed, files(3, true)), false, "too large to count");
 });
 
+const haiku = model("haiku", "Haiku");
+const opus = model("opus", "Opus");
+const sonnet = model("sonnet", "Sonnet");
+
 test("picks haiku at low to start on, and another model but the default to switch to", () => {
   expect(pickModels(listed)).toEqual({ cheap: listed[1], level: "low", other: listed[2] });
+  expect(pickModels([haiku, opus, sonnet])).toEqual({
+    cheap: haiku,
+    level: undefined,
+    other: sonnet,
+  });
 });
 
 test("the model switch check needs both replies, the stored choices and two models", () => {
@@ -389,7 +398,9 @@ interface Call {
 
 interface Scenario {
   modelsFail?: boolean;
+  compactedContext?: number;
   contextAfterSettle?: boolean;
+  figureWhileCompacting?: number;
 }
 
 interface HeldSession {
@@ -519,9 +530,25 @@ function conversationServer(scenario: Scenario = {}) {
       case "sessions.compact": {
         if (held) held.state = "working";
         publish(id);
-        add(compaction());
-        finish(id, "done", scenario.contextAfterSettle ? undefined : 4_000);
-        if (scenario.contextAfterSettle) setTimeout(() => finish(id, "done", 4_000), 5);
+        const compacted = () => {
+          add(compaction());
+          finish(
+            id,
+            "done",
+            scenario.contextAfterSettle ? undefined : (scenario.compactedContext ?? 4_000),
+          );
+        };
+        const figure = (used: number) => () => {
+          if (held) held.context = { used, limit: 200_000 };
+          publish(id);
+        };
+        if (scenario.figureWhileCompacting !== undefined) {
+          setTimeout(figure(scenario.figureWhileCompacting), 5);
+          setTimeout(compacted, 10);
+        } else {
+          compacted();
+          if (scenario.contextAfterSettle) setTimeout(figure(4_000), 5);
+        }
         return {};
       }
       case "sessions.stop":
@@ -637,5 +664,11 @@ describe("runConversationChecks", () => {
   test("waits for the figure that follows the compaction rather than reading the old one", async () => {
     const { results } = await run(conversationServer({ contextAfterSettle: true }));
     verdict(named(results, "compaction")!, true);
+  });
+
+  test("compares with the last figure before the compaction ended, not the one at the step's start", async () => {
+    const fake = conversationServer({ figureWhileCompacting: 30_000, compactedContext: 25_000 });
+    const { results } = await run(fake);
+    verdict(named(results, "compaction")!, true, "from 30000 to 25000");
   });
 });

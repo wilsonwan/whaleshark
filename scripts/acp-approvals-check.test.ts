@@ -6,6 +6,8 @@ import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { acpTexts } from "../apps/server/src/acp-texts.ts";
 import { antigravity } from "../apps/server/src/antigravity.ts";
 import {
+  CallError,
+  errorCode,
   maxWrittenLength,
   permissionModes,
   type ApprovalSubject,
@@ -337,6 +339,37 @@ describe("judging the owner’s steps", () => {
     ).toBe(false);
   });
 
+  test("a blue answer to another field does not count as choosing blue", () => {
+    const username: RequestItem = {
+      ...question,
+      details: {
+        kind: "question",
+        questions: [
+          { text: "Username", header: null, options: [], multiple: false, written: true },
+        ],
+      },
+      answers: [{ chosen: [], written: "blue" }],
+    };
+    expect(judge("question", { ...done, items: [username, reply("Blue")] }).passed).toBe(false);
+    const written: RequestItem = {
+      ...username,
+      details: {
+        kind: "question",
+        questions: [
+          { text: "Which colour?", header: null, options: [], multiple: false, written: true },
+        ],
+      },
+    };
+    expect(judge("question", { ...done, items: [written, reply("Blue")] }).passed).toBe(true);
+  });
+
+  test("auto reports requests and requires the listing", () => {
+    const listing = reply("notes.txt");
+    expect(judge("auto", { ...done, items: [listing] }).reason).toContain("no request");
+    expect(judge("auto", { ...done, items: [question, listing] }).reason).toContain("a request");
+    expect(judge("auto", { ...done, items: [reply("hello")] }).passed).toBe(false);
+  });
+
   test("refusal needs the exact message and no evidence of an agent launch", () => {
     const refusal = acpTexts.untrusted(antigravity.name);
     const observed = {
@@ -468,7 +501,7 @@ test("the settings comparison reads up to 1 MiB, notes skipped files and never p
   }
 });
 
-test.each(["all", "unrelated"] as const)(
+test.each(["all", "unavailable", "unrelated"] as const)(
   "the owner check sends at most eight prompts for the %s scenario",
   async (availability) => {
     const project = await mkdtemp(join(tmpdir(), "acp-probe-"));
@@ -525,6 +558,12 @@ test.each(["all", "unrelated"] as const)(
           return {};
         case "sessions.start":
           starts.push(String(params.mode));
+          if (params.mode === "auto" && availability === "unavailable")
+            throw new CallError({
+              kind: "error",
+              code: errorCode.modeUnavailable,
+              message: "not available",
+            });
           state("idle");
           return { session: { id: "s" } };
         case "timeline.subscribe":
@@ -610,7 +649,9 @@ test.each(["all", "unrelated"] as const)(
     expect(results.filter((r) => !r.passed).map((r) => r.name)).toEqual(
       availability === "unrelated" ? ["denial", "switch"] : [],
     );
-    expect(results.some((r) => r.skipped)).toBe(false);
+    expect(results.filter((r) => r.skipped).map((r) => r.name)).toEqual(
+      availability === "unavailable" ? ["auto"] : [],
+    );
     expect(answers).toEqual([
       { kind: "approval", choice: "yes" },
       { kind: "approval", choice: "no" },
@@ -618,7 +659,7 @@ test.each(["all", "unrelated"] as const)(
     ]);
     expect(starts).toEqual(["ask", "accept-edits", "auto", "full-access", "full-access"]);
     expect(switches).toEqual(["full-access"]);
-    expect(prompts).toHaveLength(8);
+    expect(prompts).toHaveLength(availability === "unavailable" ? 7 : 8);
     expect(prompts[0]).toContain("approved.txt");
     expect(prompts[1]).toContain("denied.txt");
     expect(prompts[2]).toContain("edited.txt");

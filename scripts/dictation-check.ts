@@ -478,7 +478,7 @@ function readInput(path: string, limit: number) {
   }
 }
 
-function vocabularyInputs(folder: string, read = readInput) {
+export function vocabularyInputs(folder: string, read = readInput) {
   const expected = read(join(folder, "expected.txt"), 64 * 1024)
     .toString("utf8")
     .trim();

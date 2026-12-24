@@ -19,6 +19,7 @@ import {
   piHashes,
   piHistory,
   resumed,
+  steerResult,
 } from "./pi-check.ts";
 import type { TimelineItem } from "../packages/protocol/src/index.ts";
 
@@ -220,3 +221,49 @@ test("the separate conversation and usage checks pass a working Pi and fail a br
     await stop(server);
   }
 }, 20000);
+
+test("a steer answered after one completed tool needs no further commands", () => {
+  const text = "Also reply with the word blue.";
+  const items = [
+    { kind: "user", text: "Perform three separate shell commands" },
+    { kind: "tool", status: "done", seq: 2, rev: 2 },
+    { kind: "user", text, seq: 3 },
+    { kind: "agent", text: "blue" },
+    { kind: "turn-end", outcome: "done" },
+  ] as TimelineItem[];
+  expect(steerResult(items, text)).toEqual({ answered: true, remaining: 0 });
+  for (const status of ["running", "failed"] as const)
+    expect(
+      steerResult(
+        items.map((i) => (i.kind === "tool" ? { ...i, status } : i)),
+        text,
+      ).answered,
+    ).toBe(false);
+  expect(
+    steerResult(
+      items.map((i) => (i.kind === "agent" ? { ...i, text: "blueberry" } : i)),
+      text,
+    ).answered,
+  ).toBe(false);
+  expect(
+    steerResult(
+      items.map((i) => (i.kind === "tool" ? { ...i, rev: 4 } : i)),
+      text,
+    ).answered,
+  ).toBe(false);
+  for (const order of [
+    [1, 2, 3, 4],
+    [0, 1, 2, 2, 3, 4],
+    [0, 1, 2, 4],
+    [0, 1, 3, 2, 4],
+    [0, 1, 4, 2, 3],
+    [0, 2, 1, 3, 4],
+    [0, 1, 3, 4],
+  ])
+    expect(
+      steerResult(
+        order.map((i) => items[i]),
+        text,
+      ).answered,
+    ).toBe(false);
+});

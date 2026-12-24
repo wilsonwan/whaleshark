@@ -597,3 +597,28 @@ test("a failed turn leaves later steps unverified and checks only the listener s
   expect(privateListeners(2, 1)).toBe(false);
   expect(privateListeners(0, 0)).toBeUndefined();
 });
+
+test("a later plugin refusal does not belong to the marker", () => {
+  const lines = [
+    "INFO loading plugin /project/.opencode/plugins/marker.ts",
+    "INFO loading plugin /project/.opencode/plugins/other.ts",
+    "WARN failed to load plugin",
+    "PluginModule.LoadError: other",
+  ].map((line) => "time a stderr: " + line);
+  expect(pluginStatus(lines.join("\n"), "a")).toBe("Plugin loaded");
+});
+
+test("history usage must agree independently and only completed manual compactions qualify", () => {
+  const live = { id: "ses_a", seq: 25, measured: 7619, limit: 200000 };
+  expect(
+    contextMatches({ ...live, window: { measured: 0, limit: 0 } }, live, {
+      used: 7619,
+      limit: 200000,
+    }),
+  ).toBe(false);
+  for (const [status, trigger] of [
+    ["failed", "manual"],
+    ["done", "automatic"],
+  ])
+    expect(compacted([{ kind: "compaction", status, trigger }] as TimelineItem[])).toBe(false);
+});

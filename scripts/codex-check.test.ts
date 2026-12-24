@@ -191,11 +191,32 @@ describe("the check after the restart", () => {
     expect(checkResumeAfterRestart(before, before, "done").passed).toBe(false);
   });
 
+  test("fails when an item id is in the timeline twice", () => {
+    const duplicate = earlier[1] as TimelineItem;
+    const result = checkResumeAfterRestart(
+      earlier,
+      [...earlier, duplicate, agent(newWord)],
+      "done",
+    );
+    expect(result.passed).toBe(false);
+    expect(result.reason).toContain("1 timeline item id(s) appear twice");
+  });
+
   test("fails when the content of an earlier item comes again under a new id", () => {
     const replayed = agent("ok");
     const result = checkResumeAfterRestart(earlier, [...earlier, replayed, agent(newWord)], "done");
     expect(result.passed).toBe(false);
     expect(result.reason).toContain("1 earlier item content(s) appear again");
+  });
+
+  test("fails when the state is not done, without repeating the turn's error", () => {
+    const result = checkResumeAfterRestart(
+      earlier,
+      [...earlier, failedTurn(), agent(newWord)],
+      "error",
+    );
+    expect(result.passed).toBe(false);
+    expect(result.reason).not.toContain("Not signed in");
   });
 });
 
@@ -413,6 +434,16 @@ describe("tallyCodexDropped", () => {
     expect([...tally.droppedItemTypes]).toEqual([["hologram", 4]]);
     expect([...tally.requests]).toEqual([["item/tool/call", 1]]);
     expect([...tally.unreadable]).toEqual([["an item from Codex of an unknown type", 4]]);
+  });
+
+  test("answers are matched to the requests of their own session", () => {
+    const tally = tallyCodexDropped([
+      sent("s1", 2, "thread/start"),
+      sent("s2", 2, "turn/start"),
+      answer("s1", 2, { thread: { id: "a" }, approvalPolicy: "never", sandbox: { type: "x" } }),
+      answer("s2", 2, { thread: { id: "b" } }),
+    ]);
+    expect(tally.threads).toEqual(["a"]);
   });
 });
 

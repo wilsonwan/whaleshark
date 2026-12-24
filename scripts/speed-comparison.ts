@@ -58,7 +58,7 @@ export function corrected(chances: readonly number[]): number[] {
 }
 
 /** The fewest pairs with which a difference in one of `times` can be told from chance. */
-function fewestPairs(times: number): number {
+export function fewestPairs(times: number): number {
   return Math.ceil(Math.log2((2 * times) / mostChance));
 }
 

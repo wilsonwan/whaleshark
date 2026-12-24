@@ -109,10 +109,12 @@ test("the person's tools check passes a working Pi with a chosen model and finds
   }
 }, 20000);
 
-test.each(["unexpected", "config"])(
+test.each(["unexpected", "config", "collision"])(
   "the person's tools check judges %s without starting Pi",
   async (setup) => {
     if (setup === "config") await writeFile(join(home, "settings.json"), "null");
+    if (setup === "collision")
+      await writeFile(join(home, "mcp.json"), '{"mcpServers":{"whaleshark":{}}}');
     await mkdir(dataDir);
     const { log, issued } = issuedLog();
     const dummy = randomBytes(12).toString("hex");
@@ -123,7 +125,7 @@ test.each(["unexpected", "config"])(
       );
     };
     const lines: string[] = [];
-    const inspect = await exercisePiTools(
+    const run = exercisePiTools(
       { client: { call } as unknown as ClientConnection, view: new CheckView() },
       {
         root,
@@ -135,6 +137,12 @@ test.each(["unexpected", "config"])(
         ask: async () => dummy,
       },
     );
+    if (setup === "collision") {
+      await expect(run).rejects.toThrow("Skipped");
+      expect(lines).toEqual([]);
+      return;
+    }
+    const inspect = await run;
     if (setup === "config") {
       await expect(inspect()).rejects.toThrow("Pi setup: Invalid Pi configuration.");
       expect(lines).toContain("Configuration unverified: Pi setup: Invalid Pi configuration.");

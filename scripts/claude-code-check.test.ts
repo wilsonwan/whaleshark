@@ -666,6 +666,18 @@ describe("runModeChecks", () => {
     ]);
     expect(names).toEqual(results.map((result) => result.name));
   });
+
+  test("answers at most 8 requests of one turn, then fails the step", async () => {
+    const ids = Array.from({ length: 9 }, (_, n) => `m${n}`);
+    const flood: Turn = ({ add, setState }) => {
+      add(...ids.map((id) => requestItem(commandApproval(), id)));
+      setState("needs-you");
+    };
+    const fake = fakeServer([flood, ...turns.slice(1)], undefined, { anyTrust: true });
+    const results = await runModeChecks(fake.client, fake.view, "p1", { timing: fast });
+    expect(fake.answers.filter(({ request }) => request.startsWith("m"))).toHaveLength(8);
+    expect(results[0]?.reason).toContain("more than 8 requests in one turn");
+  });
 });
 
 describe("runTrustCheck", () => {

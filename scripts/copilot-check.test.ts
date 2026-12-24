@@ -635,6 +635,25 @@ test("the approvals check binds policy and completion to this session and prompt
   expect(matches(to({ ...prompt.message, id: "" }), from({ ...done.message, id: "" }))).toBe(false);
 });
 
+test("a mode reply confirms only a single answered selection before the prompt", () => {
+  const select = (id: unknown) =>
+    to({ id, method: "session/set_mode", params: { sessionId: "agent", modeId: agentMode } });
+  const answer = from({ id: 9, result: { modes, configOptions: policy } });
+  const matches = (...turn: AcpLogged[]) =>
+    copilotApprovalTurn([...opening, ...turn, done], "local", opening.length, commandPrompt);
+  expect(matches(select(9), answer, prompt)).toBe(true);
+  expect(matches(select(9), prompt, answer)).toBe(false);
+  expect(matches(select(10), select(9), answer, prompt)).toBe(false);
+  expect(matches(select(""), select(9), answer, prompt)).toBe(false);
+  expect(matches(select(9), prompt)).toBe(false);
+  const option = to({
+    method: "session/set_config_option",
+    id: 9,
+    params: { sessionId: "agent", configId: "mode", value: agentMode },
+  });
+  expect(matches(option, prompt)).toBe(false);
+});
+
 test("the base command edit needs a completed command and exactly the changed file", async () => {
   const folder = await temporary();
   const file = join(folder, "notes.txt");

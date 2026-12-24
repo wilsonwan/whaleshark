@@ -8,6 +8,7 @@ import { placeTestModels } from "../apps/server/src/dictation/test-dictation.ts"
 import { isolatedEnvironment, removeIsolatedEnvironment } from "../apps/server/src/test-support.ts";
 import {
   checkVocabulary,
+  vocabularyInputs,
   dictateRequiredWords,
   judgeDictation,
   matchedWords,
@@ -22,7 +23,7 @@ import {
 
 vi.setConfig({ testTimeout: 60_000 });
 
-function wav(samples: readonly number[], options: { extraChunk?: boolean } = {}) {
+function wav(samples: readonly number[], options: { rate?: number; extraChunk?: boolean } = {}) {
   const extra = options.extraChunk ? 8 + 3 + 1 : 0;
   const bytes = new Uint8Array(44 + extra + samples.length * 2);
   const view = new DataView(bytes.buffer);
@@ -34,8 +35,8 @@ function wav(samples: readonly number[], options: { extraChunk?: boolean } = {})
   view.setUint32(16, 16, true);
   view.setUint16(20, 1, true);
   view.setUint16(22, 1, true);
-  view.setUint32(24, 16000, true);
-  view.setUint32(28, 32000, true);
+  view.setUint32(24, options.rate ?? 16000, true);
+  view.setUint32(28, (options.rate ?? 16000) * 2, true);
   view.setUint16(32, 2, true);
   view.setUint16(34, 16, true);
   let at = 36;
@@ -60,6 +61,10 @@ describe("the text comparison", () => {
 describe("the clip", () => {
   test("its samples are read past other chunks", () => {
     expect(Array.from(readWav(wav([1, -2, 32767], { extraChunk: true })))).toEqual([1, -2, 32767]);
+  });
+
+  test("a clip that is not 16 kHz is refused", () => {
+    expect(() => readWav(wav([1], { rate: 44100 }))).toThrow("16 kHz mono 16-bit PCM");
   });
 });
 
@@ -195,6 +200,24 @@ describe("a dictation to a server", () => {
 describe("the vocabulary mode", () => {
   const entry = { term: "Whaleshark", heardAs: ["well shark"] };
   const expected = "Try Whaleshark today.";
+  const folder = "/voice";
+
+  test("checks the expected text and the structure and size of the word list", () => {
+    function parse(text: string, json: string) {
+      return vocabularyInputs(folder, (path) =>
+        path.endsWith(".wav")
+          ? Buffer.from(wav([1]))
+          : Buffer.from(path.endsWith(".txt") ? text : json),
+      );
+    }
+    const full = JSON.stringify(
+      Array.from({ length: 1000 }, (_, i) => ({ ...entry, term: "entry" + i, heardAs: [] })),
+    );
+    expect(parse("a ".repeat(4000), full).entries).toHaveLength(1000);
+    for (const input of ["!", "a ".repeat(4001)]) expect(() => parse(input, full)).toThrow(/words/);
+    for (const json of ["[", "{}", "[]", "[{}]", JSON.stringify(Array(1001).fill(entry))])
+      expect(() => parse(expected, json)).toThrow();
+  });
 
   test("reports three measurements", async () => {
     const lines: string[] = [];

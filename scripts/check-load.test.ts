@@ -17,6 +17,7 @@ const acpUsage = "Error: Usage: node scripts/check-acp.ts [agent] [--approvals |
 
 for (const [name, args, status, message] of [
   ["acp", ["--approvals", "--usage"], 1, acpUsage],
+  ["dictation", ["--dictate"], 2, "--dictate needs --data, the data folder the server runs on"],
   [
     "server-bundle",
     ["--bundle"],
