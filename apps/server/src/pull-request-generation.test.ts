@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   mkdirSync,
@@ -16,7 +17,7 @@ import { maxUntrackedFileBytes } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
 import { write, writeGitWrapper } from "./git-test-support.ts";
 import type { Call } from "./methods.ts";
-import { prepare } from "./pull-request-test-support.ts";
+import { prepare, none } from "./pull-request-test-support.ts";
 import { SessionStore } from "./session-store.ts";
 import { memoryDatabase, setupHandlers } from "./test-connection.ts";
 import { dataDir, folder, home, root, useSessionServers } from "./test-session-server.ts";
@@ -252,6 +253,50 @@ test("missing local refs give a plain session title, using the forge only as the
   expect(gh.api()).toHaveLength(1);
 });
 
+test("a worktree uses its own remote base and preserves worktree refusals", async () => {
+  const { run, gh, project, handlers, call, db, generate } = await setup();
+  run("push", "origin", "topic:release");
+  run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  const {
+    session: { id: session },
+  } = await handlers["sessions.start"](
+    {
+      agent: "test",
+      project,
+      worktree: {
+        branch: "work",
+        base: { kind: "remote", remote: "origin", branch: "release", fetch: false },
+      },
+    },
+    call,
+  );
+  expect((await generate({ session })).base).toBe("release");
+  expect(gh.calls()).toEqual([]);
+  for (const state of ["missing", "removed"]) {
+    db.prepare("UPDATE worktrees SET state=? WHERE session_id=?").run(state, session);
+    await expect(generate({ session })).rejects.toMatchObject({
+      code: "worktree_" + state,
+      message: expect.not.stringContaining(root),
+    });
+  }
+});
+
+test("unknown and title-only agents are refused before gathering", async () => {
+  const { environment, adapter, generate, db, session, options, gh, call } = await setup();
+  delete adapter.pullRequestText;
+  adapter.title = async () => "unused";
+  environment.mockClear();
+  await expect(generate()).rejects.toMatchObject({ code: "unsupported" });
+  db.prepare("UPDATE sessions SET agent='unknown' WHERE id=?").run(session);
+  const restart = setupHandlers(options);
+  await expect(
+    restart["pullRequests.generate"]({ session, includeChanges: true }, call),
+  ).rejects.toMatchObject({ code: "unsupported" });
+  await expect(generate({ session: "missing" })).rejects.toMatchObject({ code: "not_found" });
+  expect(environment).not.toHaveBeenCalled();
+  expect(gh.calls()).toEqual([]);
+});
+
 test("the repository, branch, push remote and Git version are required", async () => {
   const { generate, run, gh, env } = await setup();
   run("switch", "--detach");
@@ -270,6 +315,53 @@ test("the repository, branch, push remote and Git version are required", async (
   unlinkSync(join(env.PATH, "git"));
   await expect(generate()).rejects.toMatchObject({ code: "git_unavailable" });
   expect(gh.calls()).toEqual([]);
+});
+
+test("Git older than 2.34 is unavailable", async () => {
+  const { env, options, session, call } = await setup();
+  const path = join(env.PATH, "git");
+  unlinkSync(path);
+  write(env.PATH, "git", "#!/bin/sh\necho 'git version 2.33.0'\n");
+  chmodSync(path, 0o700);
+  const restart = setupHandlers(options);
+  await expect(
+    restart["pullRequests.generate"]({ session, includeChanges: false }, call),
+  ).rejects.toMatchObject({ code: "git_unavailable" });
+});
+
+test("default branch lookup keeps each forge refusal", async () => {
+  const { generate, gh, logs } = await setup(false);
+  const refusals = [
+    ["forge_unavailable", {}],
+    ["forge_signed_out", { code: 4 }],
+    ["not_found", { code: 1, stderr: "gh: Not Found (HTTP 404)" }],
+    ["forge_failed", { code: 1, stderr: "private-failure" }],
+    ["too_large", { bytes: 4 * 1024 * 1024 + 1, json: {} }],
+  ] as const;
+  for (const [code, answer] of refusals) {
+    gh.answer(none, { "repos/acme/widget": answer });
+    await expect(generate()).rejects.toMatchObject({
+      code,
+      message: expect.not.stringContaining("private-failure"),
+    });
+    if (code === "forge_unavailable") {
+      gh.install();
+      gh.clock.advance(60000);
+    }
+  }
+  expect(logs.join("\n")).not.toContain("private-failure");
+});
+
+test("gathering shares its original 30 seconds with the forge", async () => {
+  const { generate, gh, clock } = await setup();
+  gh.answer(none, { "repos/acme/widget": { wait: "forever" } });
+  const pending = generate();
+  clock.advance(20_000);
+  await gh.waitFor(1);
+  clock.advance(9999);
+  const refusal = expect(pending).rejects.toMatchObject({ code: "timed_out" });
+  clock.advance(1);
+  await refusal;
 });
 
 test("identical requests share work, different requests are busy and failure allows another call", async () => {
@@ -400,6 +492,32 @@ test("the session scrubs supplied values from the comparison and both bounded pr
   expect(generated.title).toHaveLength(100);
   expect(generated.body).toHaveLength(8000);
   expect(plain).toMatchObject({ generated: false, title: "Use [secret]", body: "- Use [secret]" });
+});
+
+test("Git supplies 100 commits and the next commit marks the comparison as cut", async () => {
+  const { run, env, generate, texts } = await setup();
+  run("update-ref", "refs/remotes/origin/main", "HEAD");
+  const subjects = Array.from({ length: 101 }, (_, i) => "Change " + (i + 1));
+  const stream = subjects
+    .slice(0, 100)
+    .map(
+      (subject, i) =>
+        "commit refs/heads/topic\ncommitter Test <test@example.com> " +
+        (1_700_000_000 + i) +
+        " +0000\ndata " +
+        subject.length +
+        "\n" +
+        subject +
+        "\n" +
+        (i === 0 ? "from " + run("rev-parse", "HEAD") + "\n" : ""),
+    );
+  execFileSync("git", ["fast-import", "--quiet"], { cwd: folder, env, input: stream.join("") });
+  const listed = () => texts.at(-1)?.split("\nCommits\n")[1].split("\nFiles\n")[0];
+  expect((await generate({ base: "main" })).cut).toBe(false);
+  expect(listed()).toBe(subjects.slice(0, 100).reverse().join("\n\n"));
+  run("commit", "--allow-empty", "-m", subjects[100]!);
+  expect((await generate({ base: "main" })).cut).toBe(true);
+  expect(listed()).toBe(subjects.slice(1).reverse().join("\n\n"));
 });
 
 test("a file replaced by a folder has only its own patch", async () => {

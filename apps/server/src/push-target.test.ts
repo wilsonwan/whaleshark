@@ -40,6 +40,8 @@ test.each([
   "https://user@evil.test/github.com/owner/shop",
   "https://evil.test/https://github.com/owner/shop",
   "https://github.com/owner/shop?x=y",
+  "github.com:owner/shop",
+  "../github.com/owner/shop",
 ])("%s is not known to be GitHub", (url) => {
   config(origin(url));
   expect(target()).toBe("origin");
@@ -66,20 +68,15 @@ const elsewhere = [
 ];
 
 test.each([
-  "[core][include]\n\tpath = other\n",
-  '[remote "origin"]\n\turl = https://evil.test/shop\n',
-  '[remote "origin"] mirror = true\n',
-  "[remote.origin]\n\turl = https://evil.test/shop\n",
-  '[core][remote "origin"]\n\tmirror\n',
-  '[url "https://evil.test/"]\n\tpushInsteadOf = "https://github.com/"\n',
-  '[url "https://evil.test/"]\n\tinsteadOf = "https:\\u002f/github.com/"\n',
-  "[push]\n\tdefault = upstream\n",
-  "[push]\n\tfollowTags = true\n",
-  "[core]\n\tsshCommand = ssh -F other\n",
+  ...elsewhere,
+  "\tpushurl = https://evil.test/shop\n",
   "\tPushURL = https://evil.test/shop\n",
   "\turl = https://evil.test/shop\n",
   "\tpush = refs/heads/main:refs/heads/live\n",
+  "\tPush=main:live\n",
+  "\tmirror = true\n",
   "\tmirror\n",
+  "\treceivepack = other\n",
   "[extensions]\n\tworktreeConfig = true\n",
 ])("the settings of the repository leave doubt: %j", (more) => {
   config(origin(gitHub));

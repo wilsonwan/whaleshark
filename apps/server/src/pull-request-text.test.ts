@@ -21,6 +21,16 @@ test("JSON and two-part answers use the title rules and clean Markdown", () => {
     expect(readProposal(bad)).toBeUndefined();
 });
 
+test("the answer is bounded before parsing even when the JSON would otherwise fit", () => {
+  const json = '{"title":"🐋","description":""}';
+  const exact = " ".repeat(20000 - Array.from(json).length) + json;
+  expect(readProposal(exact)?.title).toBe("🐋");
+  expect(readProposal(" " + exact)).toBeUndefined();
+  expect(
+    readProposal(JSON.stringify({ title: " ".repeat(10_000) + "x", description: "" })),
+  ).toBeUndefined();
+});
+
 test("mentions outside code include teams and exclude addresses and punctuation", () => {
   const kept = "a@b.com .@c -@d _@e é@f 1@g @-x `a @b` ``x ` @c ``\n```ts\n@d\n```\n~~~\n@e\n~~~";
   expect(readProposal("Fix @a-b\n@bob and @types/node, (@組/abc-1) " + kept + "\n@tail")).toEqual({
@@ -69,7 +79,9 @@ test("multiline and indented code stay intact and stray delimiters cannot consum
 
 test.each([
   "- Edit `first\n- Ping @alice and `last",
+  "1. Edit `first\n2. Ping @alice and `last",
   "1. Edit `first\n\n    Ping @alice and `last",
+  "1. Edit `first\n    - Ping @alice and `last",
   "# Edit `first\nPing @alice and `last",
   "Edit `first\n> Ping @alice and `last",
   "Edit `first\n_ _ _\nPing @alice and `last",

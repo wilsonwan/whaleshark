@@ -10,7 +10,7 @@ import {
   type ForgeSignInChange,
   type Reply,
 } from "@whaleshark/protocol";
-import { type DownloadSource } from "./dictation/download-source.ts";
+import { httpsSource, type DownloadSource } from "./dictation/download-source.ts";
 import { chunkedSource } from "./dictation/test-downloads.ts";
 import { testRelease } from "./forge-github-tool-test-support.ts";
 import { setupConnection, setupHandlers } from "./test-connection.ts";
@@ -423,5 +423,14 @@ describe("on a computer without gh", () => {
     await begin(peer);
     expect(await reach(peer, "signed-in")).toMatchObject({ login: "octocat", git: "set-up" });
     expect(calls()).toEqual(["auth setup-git --hostname github.com"]);
+  });
+
+  test("a processor without a build says what to do", async () => {
+    const peer = connect(shared({ gitHubTool: { release: undefined, source: httpsSource } }));
+    const reply = await call(peer, "forge.signIn", { forge: "github", git: true });
+    expect(reply.error).toMatchObject({
+      code: "forge_unavailable",
+      message: expect.stringContaining("processor"),
+    });
   });
 });

@@ -1,5 +1,6 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { methods } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { standIn, token } from "./forge-test-support.ts";
 import {
@@ -84,5 +85,40 @@ test("two clients share the reading and can refresh it after signing out", async
     expect(file.name.includes(token)).toBe(false);
     if (file.isFile())
       expect(readFileSync(join(file.parentPath, file.name)).includes(token)).toBe(false);
+  }
+});
+
+test("the protocol checks the forge, refresh flag and sign-in fields", () => {
+  const { params, result } = methods["forge.account"];
+  for (const value of [{}, { forge: "other" }, { forge: "github", refresh: 1 }])
+    expect(params.safeParse(value).success).toBe(false);
+  for (const value of [
+    { state: "signed-in" },
+    { state: "signed-out" },
+    { state: "unavailable" },
+    { state: "signed-in", login: "a".repeat(40) },
+    { state: "signed-out", message: "🌊".repeat(501) },
+  ])
+    expect(result.safeParse(value).success).toBe(false);
+  expect(result.safeParse({ state: "unavailable", message: "🌊".repeat(500) }).success).toBe(true);
+});
+
+test("server shutdown ends a pending gh call", async () => {
+  const gh = standIn(root);
+  gh.answer({ wait: "file", json: { login: "octocat" } });
+  const server = await start("sessions", gh.env);
+  const { client } = await connect();
+  const result = client.call("forge.account", { forge: "github" }).catch(() => undefined);
+  try {
+    await vi.waitFor(() => expect(gh.calls()).toHaveLength(2), {
+      timeout: 10_000,
+    });
+    const pid = gh.calls().at(-1)!.pid;
+    expect(existsSync("/proc/" + pid)).toBe(true);
+    await stop(server);
+    await result;
+    await vi.waitFor(() => expect(existsSync("/proc/" + pid)).toBe(false));
+  } finally {
+    gh.release();
   }
 });

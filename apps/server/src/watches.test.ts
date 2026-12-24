@@ -324,7 +324,17 @@ test("after a thousand contexts missing failures are reported without a guessed 
   expect(read.pull.checks.counts.failed).toBe(1);
   expect(read.checks).toHaveLength(100);
 });
-
+test("a single deadline covers all pages, and a response over the byte cap fails safely", async () => {
+  const gh = standIn(root);
+  const run = () => gh.forge.watchState(repository, 42, { at: 0, ids: [] }, gh.request());
+  gh.answer(state([], { comments: connection([note]) }), { WatchBodies: { wait: "forever" } });
+  const reading = run();
+  await gh.waitFor(2);
+  gh.clock.advance(30000);
+  await expect(reading).rejects.toMatchObject({ code: "timed_out" });
+  gh.answer({ ...state(), bytes: 4 * 1024 * 1024 + 1 });
+  await expect(run()).rejects.toMatchObject({ code: "too_large" });
+});
 test("fifty candidates cost five body reads and a wrong kind or oversized body rejects the check", async () => {
   const gh = standIn(root);
   const items = Array.from({ length: 50 }, (_, i) => ({ ...note, id: "i" + i }));
@@ -356,7 +366,6 @@ test("a rate pause leaves the first ordinary retry at one minute", () => {
   pause(w, new MethodError("forge_failed", ""), 103000);
   expect(w.pause?.until).toBe(163000);
 });
-
 test("the fifth wake blocks delivery, missing checks cannot reset it and dropped counts saturate", () => {
   const w = empty();
   w.wakes = 5;
@@ -414,7 +423,6 @@ test("a queued check without timestamps is still pending", async () => {
     "pending",
   );
 });
-
 test("job tails limit both the records scrubbed and the physical lines quoted", () => {
   const w = empty();
   w.events = [{ kind: "failure", id: "a", at: 1, name: "task" }];

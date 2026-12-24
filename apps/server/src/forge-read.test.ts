@@ -138,6 +138,26 @@ function fixture() {
   };
 }
 
+test("a changed owner stops before the sign-in read", async () => {
+  const { db, forge, forges } = fixture();
+  const account = vi.spyOn(forge, "account");
+  const repository = { forge: forge.id, owner: "other", name: "local" };
+  try {
+    await expect(
+      forgeWrites(forges)["forge.addComment"]({
+        target,
+        repository,
+        login: "river",
+        number: 41,
+        body: "hello",
+      }),
+    ).rejects.toMatchObject({ code: "forge_conflict" });
+    expect(account).not.toHaveBeenCalled();
+  } finally {
+    db.close();
+  }
+});
+
 test("each write reaches the selected forge once on the request used to check the sign-in", async () => {
   const { db, forge, forges, cache } = fixture();
   const write = { ...forgeWrites(forges), ...forgePullWrites(forges, db, { changed: vi.fn() }) };
@@ -223,6 +243,34 @@ test("each write reaches the selected forge once on the request used to check th
       expect(args.at(-1)).toBe(request);
     }
   } finally {
+    db.close();
+  }
+});
+
+test("callers sharing an invalidated page get the same fresh read", async () => {
+  const { db, cache, read, listIssues } = fixture();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const reads = vi.spyOn(cache, "read");
+  listIssues.mockImplementationOnce(async () => {
+    await held;
+    return { items: [], next: null, total: 0, unreadable: 0 };
+  });
+  try {
+    const list = () => read["forge.issues"]({ target, limit: 1 });
+    const pending = Promise.all([list(), list()]);
+    await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2), { timeout: 10000 });
+    expect(listIssues).toHaveBeenCalledTimes(1);
+    cache.invalidate();
+    release();
+    const [first, second] = await pending;
+    expect(first.items).toHaveLength(1);
+    expect(second).toEqual(first);
+    expect(listIssues).toHaveBeenCalledTimes(2);
+  } finally {
+    release();
     db.close();
   }
 });
@@ -404,6 +452,59 @@ test("file cursors are bound to the repository, number, method, page size and se
   }
 });
 
+test("range and search use one request each, with the same forge, folders and account on a hit", async () => {
+  const { db, forge, forges, clock } = fixture();
+  const logs = new ForgeLogs(forges, clock, root, process.getuid!());
+  const account = vi.spyOn(forge, "account");
+  const download = vi.spyOn(forge, "downloadLog");
+  const request = vi.spyOn(forges, "request");
+  try {
+    const input = { target, job: "2" };
+    expect(await logs.handlers["forge.log"]({ ...input, from: -1, count: 1 })).toEqual({
+      lines: [{ line: 2, text: "last", time: null, cut: false }],
+      total: 2,
+      dropped: 0,
+      complete: true,
+      more: false,
+    });
+    expect(await logs.handlers["forge.logSearch"]({ ...input, text: "Test 2" })).toEqual({
+      matches: [1],
+      more: false,
+    });
+    expect(request).toHaveBeenCalledTimes(2);
+    for (const i of [0, 1]) {
+      expect(account.mock.calls[i]![0]).toBe(request.mock.results[i]!.value);
+      expect(download.mock.calls[i]![3]).toBe(request.mock.results[i]!.value);
+    }
+    expect(download.mock.calls[1]![2]).toBeNull();
+  } finally {
+    await logs.close();
+    db.close();
+  }
+});
+
+test.each([119999, 120000])(
+  "a cached range still observes the original deadline after %i ms",
+  async (elapsed) => {
+    const { db, forge, forges, clock } = fixture();
+    const logs = new ForgeLogs(forges, clock, root, process.getuid!());
+    try {
+      const input = { target, job: "2", from: 1, count: 1 };
+      await logs.handlers["forge.log"](input);
+      vi.spyOn(forge, "downloadLog").mockImplementationOnce(async (_repo, _job, sink) => {
+        expect(sink).toBeNull();
+        clock.jump(elapsed);
+      });
+      const range = logs.handlers["forge.log"](input);
+      if (elapsed === 120000) await expect(range).rejects.toMatchObject({ code: "timed_out" });
+      else expect((await range).lines[0]?.text).toBe("test 2");
+    } finally {
+      await logs.close();
+      db.close();
+    }
+  },
+);
+
 test("a rate limit that begins during a cache hit stops the log handler", async () => {
   const { db, forge, forges, clock } = fixture();
   const logs = new ForgeLogs(forges, clock, root, process.getuid!());
@@ -420,6 +521,23 @@ test("a rate limit that begins during a cache hit stops the log handler", async 
     });
   } finally {
     await logs.close();
+    db.close();
+  }
+});
+
+test("an aborted reader starts no load after the account wait", async () => {
+  const { db, forge, read, listIssues } = fixture();
+  const controller = new AbortController();
+  vi.spyOn(forge, "account").mockImplementationOnce(async () => {
+    controller.abort();
+    return { state: "signed-in", login: "river" };
+  });
+  try {
+    await expect(read["forge.issues"]({ target, signal: controller.signal })).rejects.toMatchObject(
+      { name: "AbortError" },
+    );
+    expect(listIssues).not.toHaveBeenCalled();
+  } finally {
     db.close();
   }
 });
@@ -456,3 +574,29 @@ test.each([true, false])(
     }
   },
 );
+
+test("cancelling a log read during account resolution prevents download", async () => {
+  const { db, forge, forges, clock } = fixture();
+  const logs = new ForgeLogs(forges, clock, root, process.getuid!());
+  const controller = new AbortController();
+  const download = vi.spyOn(forge, "downloadLog");
+  vi.spyOn(forge, "account").mockImplementationOnce(async () => {
+    controller.abort();
+    return { state: "signed-in", login: "river" };
+  });
+  try {
+    await expect(
+      logs.handlers["forge.log"]({
+        target,
+        job: "2",
+        from: 1,
+        count: 1,
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(download).not.toHaveBeenCalled();
+  } finally {
+    await logs.close();
+    db.close();
+  }
+});
