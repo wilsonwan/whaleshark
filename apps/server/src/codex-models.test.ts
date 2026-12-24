@@ -16,6 +16,20 @@ test("offers Fast only when Codex advertises a matching service tier", () => {
   ).toBeUndefined();
 });
 
+test("capitalizes Ultra and Persistent without changing their effort IDs", () => {
+  const model = readModel(
+    {
+      model: "example",
+      supportedReasoningEfforts: [{ reasoningEffort: "ultra" }, { reasoningEffort: "persistent" }],
+    },
+    plainText,
+  );
+  expect(model?.listed.thinkingLevels).toEqual([
+    { id: "ultra", name: "Ultra" },
+    { id: "persistent", name: "Persistent" },
+  ]);
+});
+
 const efforts = (...ids: string[]) => ids.map((reasoningEffort) => ({ reasoningEffort }));
 const models = [
   readModel(

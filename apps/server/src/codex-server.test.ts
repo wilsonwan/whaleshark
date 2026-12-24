@@ -812,7 +812,7 @@ describe("Codex conversations", () => {
     step(2);
     await waitForState(client, session, "done");
   });
-  test.each(["normal", "stop-compact"] as const)(
+  test.each(["normal", "fail-compact", "stop-compact"] as const)(
     "manual compaction (%s) runs without a user turn",
     async (mode) => {
       const { client, session } = await ready();
@@ -822,6 +822,7 @@ describe("Codex conversations", () => {
       const previous = (await timeline(client, session)).length;
       const sent = sentRequests(session).length;
       await client.client.call("sessions.compact", { session });
+      const failed = mode === "fail-compact";
       if (mode === "stop-compact") {
         await vi.waitFor(
           async () =>
@@ -834,15 +835,22 @@ describe("Codex conversations", () => {
         await client.client.call("sessions.stop", { session });
         expect(await queue(client, session)).toMatchObject([{ kind: "follow-up" }]);
       }
-      await waitForState(client, session, mode === "stop-compact" ? "stopped" : "done", from);
+      await waitForState(
+        client,
+        session,
+        failed ? "error" : mode === "stop-compact" ? "stopped" : "done",
+        from,
+      );
       const items = known(await timeline(client, session)).slice(previous);
       expect(items.filter((item) => item.kind === "compaction")).toHaveLength(1);
       expect(items[0]).toMatchObject({
         kind: "compaction",
         trigger: "manual",
-        ...(mode === "stop-compact"
-          ? { status: "cancelled" }
-          : { status: "done", tokensBefore: 2000, tokensAfter: 120 }),
+        ...(failed
+          ? { status: "failed", error: "Cannot compact" }
+          : mode === "stop-compact"
+            ? { status: "cancelled" }
+            : { status: "done", tokensBefore: 2000, tokensAfter: 120 }),
       });
       expect(
         sentRequests(session)

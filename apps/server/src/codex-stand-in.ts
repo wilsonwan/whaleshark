@@ -122,7 +122,7 @@ function takeStartMode(session: boolean): StartMode | undefined {
   const path = join(stateFolder, "start");
   if (!existsSync(path)) return undefined;
   const name = readFileSync(path, "utf8").trim();
-  if (!session && name !== "fail-models") return;
+  if (!session && name !== "hang-models" && name !== "fail-models") return;
   rmSync(path, { force: true });
   return startModes.find((mode) => mode === name);
 }
@@ -562,6 +562,7 @@ function listModels(id: unknown, params: Fields): void {
       join(stateFolder, "listings"),
       JSON.stringify({ pid: process.pid, folder: process.cwd() }) + "\n",
     );
+  if (startMode === "hang-models") return;
   if (startMode === "fail-models") return void fail(id, internalError, "Listing failed");
   const model = (model: string, effort: string) => ({
     model,

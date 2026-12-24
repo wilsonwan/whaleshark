@@ -2,7 +2,7 @@ import { plainText } from "./clean-text.ts";
 import { maxItemBytes, subagentSchema } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
-import { CodexMapping } from "./codex-mapping.ts";
+import { CodexMapping, maxEarlyNotifications } from "./codex-mapping.ts";
 import type { Fields } from "./codex-rpc.ts";
 import { TestClock } from "./test-sessions.ts";
 
@@ -159,10 +159,19 @@ test("throttled progress is private, deduplicated, and final at the end of the r
   expect(JSON.stringify(h.events)).not.toMatch(/worker|private/u);
 });
 
-test("the display bounds count code points", () => {
+test("one thousand distinct completed tools are remembered, and duplicates and excess never count", () => {
   const h = setup();
-  const text = (n: number) => "🐋".repeat(n + 1);
-  const expected = (n: number) => "🐋".repeat(n - 1) + "…";
+  h.spawn("worker");
+  for (let n = 0; n <= 1000; n++) h.tool("worker", String(n), "tool" + n);
+  h.tool("worker", "0");
+  h.end("worker");
+  expect(h.latest().content.progress).toMatchObject({ toolUses: 1000, lastTool: "tool999" });
+});
+
+test.each([0, 1])("the display bounds count code points, with %i extra", (extra) => {
+  const h = setup();
+  const text = (n: number) => "🐋".repeat(n + extra);
+  const expected = (n: number) => "🐋".repeat(n - extra) + (extra ? "…" : "");
   const id = "a".repeat(128);
   const run = "t".repeat(256);
   h.notify("thread/started", { thread: { id, parentThreadId: "parent", agentRole: text(100) } });
@@ -180,7 +189,7 @@ test("the display bounds count code points", () => {
     description: expected(1000),
     progress: { lastTool: expected(200) },
     result: expected(16000),
-    resultCut: true,
+    resultCut: !!extra,
   });
   expect(Buffer.byteLength(JSON.stringify(h.latest()))).toBeLessThan(maxItemBytes);
 });
@@ -324,13 +333,14 @@ test("64 tracked runs survive a normal end, idle updates are free, only ended en
   expect(h.latest().content.status).toBe("done");
 });
 
-test("an interrupted turn cancels progress and retires keys", () => {
+test.each(["close", "interrupted"])("%s cancels progress and retires keys", (how) => {
   const h = setup();
   h.spawn("worker");
   h.tokens("worker", 30);
   h.tokens("worker", 40);
   expect(h.clock.pending).toBe(1);
-  h.finish("interrupted");
+  if (how === "close") h.mapping.subagents.close();
+  else h.finish(how);
   expect(h.clock.pending).toBe(0);
   const count = h.events.length;
   h.start("worker", "late");
@@ -500,6 +510,30 @@ test("an unknown cumulative baseline cannot become the next run's usage", () => 
   expect(h.latest().content.progress?.tokens).toBe(7);
 });
 
+test("unrelated starts cannot displace a live or retired run identity", () => {
+  const h = setup();
+  h.spawn("worker");
+  h.start("worker", "current");
+  const count = h.events.length;
+  for (let i = 0; i <= maxEarlyNotifications; i++) h.start("foreign" + i);
+  h.start("worker");
+  h.start("worker", "current");
+  expect(h.events).toHaveLength(count);
+});
+
+test.each([10001])(
+  "omission metadata and text saturate together for %i distinct omitted children",
+  (count) => {
+    const h = setup();
+    for (let i = 0; i < 64; i++) h.spawn("shown" + i);
+    for (let i = 0; i < count; i++) h.spawn("omitted" + i);
+    h.finish();
+    expect(h.events.filter((e) => "omittedSubagents" in e)).toMatchObject([
+      { omittedSubagents: 10000, content: { text: "10000 subagents were omitted." } },
+    ]);
+  },
+);
+
 test("a stale completed snapshot cannot fill a replacement even if its reply follows the new end", () => {
   const h = setup();
   h.spawn("worker");
@@ -620,6 +654,40 @@ test("a completion announcement settles immediately and an unfinished activity s
   expect(h.latest().content.status).toBe("stopped");
 });
 
+function summary(
+  h: ReturnType<typeof setup>,
+  threadId = "worker",
+  extra: Fields = {},
+  method = "turn/completed",
+) {
+  h.notify(method, {
+    threadId,
+    turn: {
+      id: "run",
+      status: "completed",
+      items: [{ type: "agentMessage", phase: "final_answer", text: "OK" }],
+      ...extra,
+    },
+  });
+}
+
+test.each([
+  ["failed", "failed"],
+  ["interrupted", "stopped"],
+])("the child turn corrects an announced completion to %s", (status, expected) => {
+  const h = setup();
+  activity(h, "worker");
+  h.start("worker");
+  activity(h, "worker", "completed");
+  const done = h.latest();
+  expect(done.content.status).toBe("done");
+  summary(h, "worker", { status });
+  expect(h.latest()).toMatchObject({ key: done.key, content: { status: expected, result: null } });
+  summary(h);
+  activity(h, "worker", "completed");
+  expect(h.revisions()).toHaveLength(3);
+});
+
 test("early answers and activity fields are cleaned and bounded before pairing", () => {
   const h = setup();
   h.start("worker");
@@ -644,37 +712,6 @@ test("early answers and activity fields are cleaned and bounded before pairing",
     result: "… " + "x".repeat(15997) + "…",
     resultCut: true,
   });
-});
-
-function summary(
-  h: ReturnType<typeof setup>,
-  threadId = "worker",
-  extra: Fields = {},
-  method = "turn/completed",
-) {
-  h.notify(method, {
-    threadId,
-    turn: {
-      id: "run",
-      status: "completed",
-      items: [{ type: "agentMessage", phase: "final_answer", text: "OK" }],
-      ...extra,
-    },
-  });
-}
-
-test("the child turn corrects an announced completion to failed", () => {
-  const h = setup();
-  activity(h, "worker");
-  h.start("worker");
-  activity(h, "worker", "completed");
-  const done = h.latest();
-  expect(done.content.status).toBe("done");
-  summary(h, "worker", { status: "failed" });
-  expect(h.latest()).toMatchObject({ key: done.key, content: { status: "failed", result: null } });
-  summary(h);
-  activity(h, "worker", "completed");
-  expect(h.revisions()).toHaveLength(3);
 });
 
 test("only a matching child turn can contribute a final answer", () => {

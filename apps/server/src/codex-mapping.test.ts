@@ -217,6 +217,18 @@ describe("an agent message", () => {
     ]);
     expect(run.drops).toEqual([]);
   });
+
+  test("carries the model the thread was opened with, or none", () => {
+    const withoutModel = start(null);
+    withoutModel.started(message("m1"));
+    expect(withoutModel.events).toEqual([added(key(turn, "m1"), agentContent("", true, null))]);
+    const emptyModel = start("");
+    emptyModel.started(message("m1"));
+    expect(emptyModel.events).toEqual([added(key(turn, "m1"), agentContent("", true, null))]);
+    const longModel = start("m".repeat(maxOtherStringLength * 2));
+    longModel.started(message("m1"));
+    expect(String(contentOf(longModel.events[0]).model)).toHaveLength(maxOtherStringLength);
+  });
 });
 
 describe("reasoning", () => {

@@ -111,9 +111,18 @@ test("another turn can use the same ordinal and call id without reusing either k
 
 test.each([
   ["shell", { command: "pwd" }, { kind: "command", command: "pwd", exitCode: 4 }],
+  ["bash", { command: "pwd" }, { kind: "command", command: "pwd", exitCode: 4 }],
   ["read", { path: "file" }, { kind: "read", path: "file", lines: null }],
   ["grep", { pattern: "word", path: "src" }, { kind: "search", query: "word", path: "src" }],
+  ["glob", { pattern: "*.ts" }, { kind: "search", query: "*.ts", path: null }],
+  ["list", { path: "." }, { kind: "search", query: "", path: "." }],
   ["webfetch", { url: "https://example.org/" }, { kind: "fetch", url: "https://example.org/" }],
+  ["websearch", { query: "news" }, { kind: "search", query: "news", path: null }],
+  [
+    "subagent",
+    { prompt: "check" },
+    { kind: "other", name: "subagent", input: '{"prompt":"check"}' },
+  ],
   ["mcp_example", { a: 1 }, { kind: "other", name: "mcp_example", input: '{"a":1}' }],
 ] as const)("%s keeps its kind from pending input to completion", (name, input, expected) => {
   const { send, events, drops, lastTool } = run();
@@ -605,7 +614,9 @@ test("step figures replace recovered and live copies by message before the turn 
 test.each([
   { seq: 4, created: 3, expected: 21 },
   { seq: 6, created: 1, expected: 10 },
+  { seq: undefined, created: 1, expected: 21 },
   { seq: undefined, created: 3, expected: 10 },
+  { seq: undefined, created: undefined, expected: 21 },
 ])(
   "buffered figures with sequence $seq and time $created count once",
   ({ seq, created, expected }) => {
@@ -622,6 +633,14 @@ test.each([
     expect(events).toEqual([{ ...usage, input: expected, cost: null }, done]);
   },
 );
+
+test("an unstamped step can finish incomplete history", () => {
+  const { turn, send, events } = run();
+  turn.rebuild([{ ...snapshot([], { created: 1 }), tokens: { ...tokens, input: 1 } }]);
+  turn.event("session.step.ended", { ...message, ...figures }, true);
+  send("idle");
+  expect(events).toEqual([usage, done]);
+});
 
 test("an older buffered step cannot change the recovered model or price", () => {
   const { turn, send, events } = run();

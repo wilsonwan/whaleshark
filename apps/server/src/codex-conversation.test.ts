@@ -1,9 +1,10 @@
 import { plainText } from "./clean-text.ts";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import type { AdapterAttachment, AdapterEvent } from "./adapter.ts";
+import { AgentModels } from "./agent-models.ts";
 import { codexAdapter } from "./codex.ts";
 import { codexInput, readSkills } from "./codex-input.ts";
 import { CodexMapping } from "./codex-mapping.ts";
@@ -90,6 +91,28 @@ describe("model list", () => {
       audio: true,
     });
   });
+
+  test("bounds pages, names, descriptions and the largest visible list", async () => {
+    const big = {
+      ...row,
+      model: "x".repeat(100),
+      displayName: "😀".repeat(201),
+      description: "😀".repeat(1001),
+    };
+    const response = { data: Array(101).fill(big), nextCursor: "more" };
+    expect(jsonBytes(response)).toBeLessThan(maxCodexLine);
+    const models = await readModels(async () => response, plainText);
+    expect(models).toHaveLength(100);
+    expect(Array.from(models[0]!.listed.name)).toHaveLength(200);
+    expect(Array.from(models[0]!.listed.description!)).toHaveLength(1000);
+    let calls = 0;
+    await readModels(async (params) => {
+      expect(params.limit).toBe(100);
+      if (calls > 0) expect(params.cursor).toBe(String(calls));
+      return { data: [], nextCursor: String(++calls) };
+    }, plainText);
+    expect(calls).toBe(100);
+  });
   test("rejects invalid pages, repeated cursors and a cursor past 4096 characters before another request, and accepts 4096", async () => {
     for (const response of [{}, { data: [], nextCursor: 1 }, { data: [], nextCursor: "repeat" }])
       await expect(readModels(async () => response, plainText)).rejects.toThrow();
@@ -110,6 +133,37 @@ describe("model list", () => {
       plainText,
     );
     expect(result).toHaveLength(1);
+  });
+
+  test("removes the process and its working folder when the listing hangs past its limit", async () => {
+    const home = folder();
+    const state = join(home, ".codex-stand-in");
+    mkdirSync(state);
+    writeFileSync(join(state, "start"), "hang-models");
+    const clock = new TestClock();
+    const adapter = codexAdapter({ locate: () => codexStandIn(codexStandInVersion), clock });
+    const models = new AgentModels({
+      check: async () => ({ state: "ready", version: codexStandInVersion }),
+      environment: async () => ({ HOME: home }),
+      clock,
+      log: () => {},
+    });
+    const result = models.list(adapter).catch((error: unknown) => error);
+    const listing = join(state, "listings");
+    await vi.waitFor(
+      () => {
+        expect(readFileSync(listing, "utf8").endsWith("\n")).toBe(true);
+      },
+      { timeout: 10000, interval: 5 },
+    );
+    const record = JSON.parse(readFileSync(listing, "utf8")) as { pid: number; folder: string };
+    clock.advance(30000);
+    expect(await result).toMatchObject({ code: "timed_out" });
+    await vi.waitFor(() => expect(existsSync(record.folder)).toBe(false), {
+      timeout: 10000,
+      interval: 5,
+    });
+    expect(() => process.kill(record.pid, 0)).toThrow();
   });
 });
 

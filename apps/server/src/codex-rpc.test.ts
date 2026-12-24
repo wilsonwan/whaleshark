@@ -128,6 +128,18 @@ describe("a message that is broken", () => {
 });
 
 describe("a request of the adapter's", () => {
+  test("is a line with an id, a method and its parameters, and no jsonrpc field, logged as sent", () => {
+    const { rpc, written, raw, sent } = setup();
+    void rpc.request("thread/start", { approvalPolicy: "never" }, 1000);
+    void rpc.request("turn/start", { threadId: "t" }, 1000);
+    expect(written).toEqual([
+      '{"id":1,"method":"thread/start","params":{"approvalPolicy":"never"}}\n',
+      '{"id":2,"method":"turn/start","params":{"threadId":"t"}}\n',
+    ]);
+    expect(raw).toEqual(written.map((line) => `sent: ${line.trimEnd()}`));
+    expect(sent().every((message) => !("jsonrpc" in message))).toBe(true);
+  });
+
   test("resolves with the result of the response with its id, whatever order they come in", async () => {
     const { rpc } = setup();
     const first = rpc.request("a", {}, 1000);

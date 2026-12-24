@@ -262,6 +262,20 @@ test("safe maximum, absent cache counts and no figures", () => {
   });
 });
 
+test("invalid model identifiers stay unknown", () => {
+  const { mapping, events, sample, end } = run();
+  mapping.turnStarted("turn");
+  mapping.setModel("a".repeat(101));
+  sample(counts(1));
+  mapping.setModel("bad\nmodel");
+  sample(counts(2));
+  mapping.notification("model/rerouted", { ...scope, toModel: "bad\nmodel" });
+  sample(counts(3));
+  sample(counts(4));
+  end();
+  expect(events[0]).toEqual({ type: "usage", model: null, ...figures(4), totals: totals(4) });
+});
+
 const limit = {
   message: "Limit reached",
   codexErrorInfo: "usageLimitExceeded",

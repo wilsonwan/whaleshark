@@ -17,6 +17,7 @@ import {
   timeline,
   turn,
   useSessionServers,
+  waitForState,
 } from "./test-session-server.ts";
 
 vi.setConfig({ testTimeout: 60000 });
@@ -78,6 +79,16 @@ test("early child updates are replayed in order, including a nested spawn and di
     expect(visible.includes(text)).toBe(false);
 });
 
+test("failure and closure settle independently and a late report cannot change the end", async () => {
+  const { play, children, client, log } = await open();
+  expect(await play("subagent-fail")).toBe("done");
+  expect(await children()).toMatchObject([
+    { status: "failed", error: "The subagent failed", result: null },
+    { status: "stopped", result: "late report" },
+  ]);
+  expect(JSON.stringify(client.events) + log()).not.toContain("private child failure");
+});
+
 test("an idle child's later figures and end reach a reconnected client on the same item", async () => {
   const { play, children, release, stopChild, session } = await open();
   expect(await play("subagent-after-turn")).toBe("done");
@@ -98,6 +109,25 @@ test("an idle child's later figures and end reach a reconnected client on the sa
   expect(JSON.stringify(again.events)).not.toContain("idle-child");
 });
 
+test("refusing a child stop leaves both children and the parent alone until they finish", async () => {
+  const { client, children, items, release, stopChild, log, session } = await open();
+  await client.client.call("sessions.send", { session, text: "subagent-stop" });
+  await vi.waitFor(async () => expect(await children()).toHaveLength(2), { timeout: 10000 });
+  const first = (await children())[0]!;
+  expect(await stopChild(first.id)).toMatchObject({ code: errorCode.unsupported });
+  expect(await stopChild("unknown")).toMatchObject({ code: errorCode.notFound });
+  expect(
+    log()
+      .split("\n")
+      .filter((line) => line.includes(session)),
+  ).not.toContainEqual(expect.stringContaining("turn/interrupt"));
+  expect((await children()).map((i) => i.status)).toEqual(["running", "running"]);
+  release();
+  await waitForState(client, session, "done");
+  expect((await children()).map((i) => i.status)).toEqual(["done", "done"]);
+  expect((await items()).at(-1)).toMatchObject({ text: "Both finished." });
+});
+
 test("Codex output ending retires the idle child before the session is resumed", async () => {
   const { play, children } = await open();
   expect(await play("subagent-after-turn")).toBe("done");
@@ -110,6 +140,33 @@ test("Codex output ending retires the idle child before the session is resumed",
   );
   expect(await play("subagent")).toBe("done");
   expect(await children()).toMatchObject([{ id: first.id, status: "stopped" }, { status: "done" }]);
+});
+
+test("the activity announcement stays running through wait and receives the child's summary", async () => {
+  const { client, session, items, children, release, log } = await open();
+  await client.client.call("sessions.send", { session, text: "subagent-check" });
+  await vi.waitFor(
+    async () =>
+      expect((await items()).filter((i) => i.kind === "tool")).toMatchObject([
+        { status: "running", tool: { name: "wait" } },
+      ]),
+    { timeout: 10000 },
+  );
+  const first = await children();
+  expect(first).toMatchObject([
+    { name: "report_ok", description: "codex-stand-in", status: "running" },
+  ]);
+  release();
+  await waitForState(client, session, "done");
+  const last = await children();
+  expect(last).toMatchObject([
+    { id: first[0]!.id, seq: first[0]!.seq, status: "done", result: "OK" },
+  ]);
+  expect(last[0]!.rev).toBeGreaterThan(first[0]!.rev);
+  expect((await items()).filter((i) => i.kind === "tool")).toMatchObject([
+    { status: "done", tool: { name: "wait" } },
+  ]);
+  expect(log()).not.toMatch(/check-child|report_ok|child-turn/u);
 });
 
 test("restart ignores the old activity and child turn but shows a fresh run on the same thread", async () => {

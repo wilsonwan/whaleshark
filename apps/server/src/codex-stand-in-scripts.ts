@@ -56,11 +56,13 @@ export const startModes = [
   "mcp-unrelated",
   "mcp-output-end",
   "mcp-clash",
+  "hang-models",
   "fail-models",
   "live-model",
   "refuse-model",
   "reject-compact",
   "stop-compact",
+  "fail-compact",
   "limit-windows",
   "early-compact",
   "hang-compact",
@@ -901,6 +903,8 @@ export const standInScripts: Record<string, StandInScript> = {
     const compact = contextCompaction(player.itemId());
     await item(player, "started", compact);
     if (player.mode === "stop-compact") await player.waitForFile("release");
+    if (player.mode === "fail-compact")
+      return finish(player, "failed", { message: "Cannot compact" });
     await usage(player, 3, 120);
     await item(player, "completed", compact);
     await player.notify("thread/compacted", { threadId: player.thread, turnId: player.turn });
@@ -936,6 +940,31 @@ export const standInScripts: Record<string, StandInScript> = {
     await player.waitForFile(releaseFileName);
     await child.progress();
     await child.turn("completed");
+  },
+  async "subagent-fail"(player) {
+    await begin(player, "subagent-fail");
+    const a = childRun(player, "failing-child");
+    const b = childRun(player, "closed-child");
+    await spawnChildren(player, ["failing-child", "closed-child"]);
+    await a.start();
+    await b.start();
+    await a.turn("failed");
+    await player.notify("thread/closed", { threadId: "closed-child" });
+    await childReports(player, { "closed-child": "late report" });
+    await finish(player);
+  },
+  async "subagent-stop"(player) {
+    await begin(player, "subagent-stop");
+    await spawnChildren(player, ["active-child", "sibling-child"]);
+    const one = childRun(player, "active-child");
+    const two = childRun(player, "sibling-child");
+    await one.start();
+    await two.start();
+    await player.waitForFile(releaseFileName);
+    await one.turn("completed");
+    await two.turn("completed");
+    await say(player, ["Both finished."], true);
+    await finish(player);
   },
   async "subagent-echo"(player) {
     await begin(player, "subagent-echo");
