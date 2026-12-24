@@ -126,6 +126,11 @@ object SessionMethods {
     val dictationCancel = SessionMethod("dictation.cancel") { Unit }
     val dictationDownload = SessionMethod("dictation.download") { Unit }
     val dictationCancelDownload = SessionMethod("dictation.cancelDownload") { Unit }
+    val dictationDeleteModel = SessionMethod("dictation.deleteModel") { Unit }
+    val dictationWordList = SessionMethod("dictation.wordList", ::readWordList)
+    val dictationAddTerm = SessionMethod("dictation.addTerm", ::readWordListTerm)
+    val dictationUpdateTerm = SessionMethod("dictation.updateTerm", ::readWordListTerm)
+    val dictationRemoveTerm = SessionMethod("dictation.removeTerm") { Unit }
     val dictationConfigure = SessionMethod("dictation.configure") { Unit }
     val dictationSetKey = SessionMethod("dictation.setKey") { Unit }
     val dictationConsent = SessionMethod("dictation.consent") { Unit }
@@ -325,6 +330,11 @@ object SessionMethods {
                 dictationCancel,
                 dictationDownload,
                 dictationCancelDownload,
+                dictationDeleteModel,
+                dictationWordList,
+                dictationAddTerm,
+                dictationUpdateTerm,
+                dictationRemoveTerm,
                 dictationConfigure,
                 dictationSetKey,
                 dictationConsent,

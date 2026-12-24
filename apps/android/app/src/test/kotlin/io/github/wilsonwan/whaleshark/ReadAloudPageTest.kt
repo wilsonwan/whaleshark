@@ -112,7 +112,7 @@ class ReadAloudPageTest : ShellFixture() {
             state = JsonObject(state + ("model" to model("absent")))
         }
         openPage()
-        tag("read-with-model").assertIsSelected()
+        tag("read-with").assertTextContains("A model on a computer")
         tag("where-text-goes").assertTextEquals("Text goes to office and no further.")
         compose.onNodeWithText("Kokoro · 98 MB · Apache-2.0\nNot downloaded").assertExists()
         tag("read-sample").reach().assertIsNotEnabled()
@@ -142,6 +142,7 @@ class ReadAloudPageTest : ShellFixture() {
     fun aCompanyGetsTextOnlyAfterTheQuestionIsAnswered() = runTest {
         connected { cloud() }
         openPage()
+        press("read-with")
         press("read-with-cloud")
         press("read-service")
         press("read-service-groq")
@@ -201,6 +202,7 @@ class ReadAloudPageTest : ShellFixture() {
             }
         }
         openPage()
+        press("read-with")
         press("read-with-cloud")
         compose.onNodeWithText("Key saved on office. Dictation uses it too.").assertExists()
         press("cloud-model")
@@ -228,6 +230,7 @@ class ReadAloudPageTest : ShellFixture() {
             buildJsonObject { put("voices", JsonArray(emptyList())) }
         }
         openPage()
+        press("read-with")
         press("read-with-cloud")
         compose.onNodeWithText("The list could not be read. You can type the name.").assertExists()
         tag("cloud-voice").reach().performTextReplacement("ann")
@@ -244,6 +247,7 @@ class ReadAloudPageTest : ShellFixture() {
         tag("voice-unavailable")
             .assertTextEquals("The server is too old to read aloud with its voice.")
         tag("read-sample").reach().assertIsNotEnabled()
+        press("read-with")
         press("read-with-device")
         tag("where-text-goes").assertTextEquals("Text goes to the voice you choose on this device.")
     }

@@ -31,6 +31,7 @@ export const lucideIcons = {
   arrowUpRight: "arrow-up-right",
   audioLines: "audio-lines",
   bell: "bell",
+  bookA: "book-a",
   bot: "bot",
   calendarClock: "calendar-clock",
   camera: "camera",

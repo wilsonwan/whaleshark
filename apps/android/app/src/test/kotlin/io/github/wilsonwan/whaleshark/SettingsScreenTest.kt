@@ -63,7 +63,11 @@ class SettingsScreenTest : ShellFixture() {
         tap("side-sheet-open")
         tap("settings-open")
         settle()
+        fun reach(entry: String) =
+            tag("settings-list").performScrollToNode(hasTestTag("settings-$entry"))
+        reach("mcp")
         text("1 of 2 on").assertExists()
+        reach("appearance")
         text("Automatic").assertExists()
         tag("settings-lock").assertTextContains("Off")
         tag("settings-notifications")
@@ -77,7 +81,7 @@ class SettingsScreenTest : ShellFixture() {
         text("No settings match.").assertExists()
         tap("settings-search-close")
         tag("settings-search").assertDoesNotExist()
-        tag("settings-mcp").assertExists()
+        reach("mcp")
     }
 
     @Test
