@@ -144,7 +144,7 @@ test("a new worktree honours the project's base, branch hint and default without
   const first = launched();
   const details = await client.client.call("sessions.worktree", { session: first });
   expect(details).toMatchObject({
-    branch: "ws/check-login",
+    branch: "whaleshark/check-login",
     base: { given: { kind: "local", branch: "main" } },
   });
   expect(outcome("session_wait")).toMatchObject({
@@ -153,7 +153,7 @@ test("a new worktree honours the project's base, branch hint and default without
   expect(await turn(client, first, "tools-launch")).toBe("done");
   const second = launched();
   const made = await client.client.call("sessions.worktree", { session: second });
-  expect(made.branch).toBe("ws/folder");
+  expect(made.branch).toBe("whaleshark/folder");
   expect(made.sessionFolder).not.toBe(details.sessionFolder);
   expect(await turn(client, second, "tools-launch-folder")).toBe("done");
   expect(outcome("session_wait")).toMatchObject({
@@ -300,7 +300,7 @@ test("the fake requests its own move, checks the notice, then opens in the new f
     async () =>
       expect((await timeline(client, session)).at(-1)).toMatchObject({
         kind: "notice",
-        text: expect.stringContaining("ws/moved"),
+        text: expect.stringContaining("whaleshark/moved"),
       }),
     { timeout: 30000 },
   );
@@ -324,7 +324,7 @@ test("recovery cancels a settings decision after a crash", async () => {
   const next = await connect();
   expect(await entityData(next, "settings", "machine")).toMatchObject({
     worktreeFolder: null,
-    branchPrefix: "ws/",
+    branchPrefix: "whaleshark/",
   });
   expect(await timeline(next, session)).toContainEqual(
     expect.objectContaining({

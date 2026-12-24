@@ -300,7 +300,7 @@ export const toolScripts: Record<string, ToolScript> = {
   async "tools-launch-move"(player, tools) {
     await tools.call("find_tools", { query: "session_move_to_worktree worktree_list" });
     await tools.call("worktree_list", {});
-    await tools.call("session_move_to_worktree", { branch: "ws/moved" });
+    await tools.call("session_move_to_worktree", { branch: "whaleshark/moved" });
     await player.emit(done);
   },
   async "tools-launch-move-stop"(player, tools, interrupted) {

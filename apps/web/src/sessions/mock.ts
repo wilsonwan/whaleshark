@@ -293,7 +293,7 @@ export const sampleSettings: MachineSettings = {
   titleWriter: null,
   titleApi: null,
   worktreeFolder: null,
-  branchPrefix: "ws/",
+  branchPrefix: "whaleshark/",
   branchNaming: "prefix",
   branchInstructions: "",
   worktreeIdleDays: 14,

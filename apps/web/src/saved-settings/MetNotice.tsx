@@ -18,9 +18,9 @@ const { meetings } = ownSync;
 
 const labels: Record<FollowedSetting, string> = {
   newSessionAgent: "agent for new sessions",
-  branchPrefix: "branch name prefix",
+  branchPrefix: "fixed word of branch names",
   branchNaming: "branch names",
-  branchInstructions: "branch name instructions",
+  branchInstructions: "rules for branch names",
   promptSuggestions: "prompt suggestions",
   continueAfterLimit: "continuing after a limit",
   snoozeUntilLimit: "snoozing until a limit resets",

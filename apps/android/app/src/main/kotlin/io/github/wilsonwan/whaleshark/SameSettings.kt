@@ -212,9 +212,9 @@ internal fun MeetingNotices(machines: List<Machine>) {
 private val followedNames =
     mapOf(
         FollowedSetting.NEW_SESSION_AGENT to "agent for new sessions",
-        FollowedSetting.BRANCH_PREFIX to "branch name prefix",
+        FollowedSetting.BRANCH_PREFIX to "fixed word of branch names",
         FollowedSetting.BRANCH_NAMING to "branch names",
-        FollowedSetting.BRANCH_INSTRUCTIONS to "branch name instructions",
+        FollowedSetting.BRANCH_INSTRUCTIONS to "rules for branch names",
         FollowedSetting.PROMPT_SUGGESTIONS to "prompt suggestions",
         FollowedSetting.CONTINUE_AFTER_LIMIT to "continuing after a limit",
         FollowedSetting.SNOOZE_UNTIL_LIMIT to "snoozing until a limit resets",

@@ -323,7 +323,7 @@ test.each(["default", "widened"])(
       );
     }
     expect(
-      await h.update({ branchPrefix: "ws/", priceOverrides: [], worktreeFolder: null }),
+      await h.update({ branchPrefix: "whaleshark/", priceOverrides: [], worktreeFolder: null }),
     ).toEqual({ text: '{"updated":[]}' });
     expect(h.items()).toHaveLength(1);
     const proposed: Record<string, unknown> = {
@@ -424,7 +424,7 @@ test("one immutable escaped decision covers only actual changes, once, even in f
   const request = h.data(h.caller).request!.id;
   const preview = JSON.stringify([
     { name: "worktreeFolder", old: null, new: folder },
-    { name: "branchPrefix", old: "ws/", new: "new/" },
+    { name: "branchPrefix", old: "whaleshark/", new: "new/" },
     { name: "priceOverrides", old: [], new: [row] },
   ])
     .replace("\u202e", "\\u202e")
@@ -513,7 +513,7 @@ test.each([
   await h.person({
     agentSettingsAccess: "default",
     worktreeFolder: null,
-    branchPrefix: "ws/",
+    branchPrefix: "whaleshark/",
     worktreeIdleDays: 14,
   });
   expect(await pending).toEqual(refusal("busy"));
@@ -522,7 +522,7 @@ test.each([
     expect.objectContaining({ code: "request_closed" }),
   );
   expect((await h.read(["branchPrefix", "worktreeFolder"])).entries.map((e) => e.value)).toEqual([
-    "ws/",
+    "whaleshark/",
     null,
   ]);
 });

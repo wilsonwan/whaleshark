@@ -298,12 +298,14 @@ test("sample names use six words, fit forty bytes and distinguish typed names fr
     return source.getState()?.sessions.find((session) => session.id === result.session)?.worktree
       ?.branch;
   };
-  expect(await start("One two three four five six seven")).toBe("ws/one-two-three-four-five-six");
-  expect(await start("!!")).toBe("ws/session");
-  expect(await start("!!")).toBe("ws/session-2");
-  expect(await start("a".repeat(40))).toBe("ws/" + "a".repeat(40));
-  expect(await start("b".repeat(41))).toBe("ws/" + "b".repeat(40));
-  expect(await start("first " + "a".repeat(40))).toBe("ws/first");
+  expect(await start("One two three four five six seven")).toBe(
+    "whaleshark/one-two-three-four-five-six",
+  );
+  expect(await start("!!")).toBe("whaleshark/session");
+  expect(await start("!!")).toBe("whaleshark/session-2");
+  expect(await start("a".repeat(40))).toBe("whaleshark/" + "a".repeat(40));
+  expect(await start("b".repeat(41))).toBe("whaleshark/" + "b".repeat(40));
+  expect(await start("first " + "a".repeat(40))).toBe("whaleshark/first");
   expect(await start("hi", "é".repeat(100))).toBe("é".repeat(100));
   expect(await start("hi", "é".repeat(100) + "a")).toBe("invalid_branch");
   expect(await start("hi", "main")).toBe("branch_exists");

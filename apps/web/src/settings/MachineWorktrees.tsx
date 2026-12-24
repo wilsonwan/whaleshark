@@ -1,3 +1,4 @@
+import { defaultBranchPrefix } from "@whaleshark/protocol";
 import { useRef, useState } from "react";
 import { PathText, plainText } from "../git";
 import { FolderDialog } from "../projects/AddProjectDialog";
@@ -44,7 +45,7 @@ function BranchInstructions() {
   });
   return (
     <SettingRow
-      name="Branch name instructions"
+      name="Your rules"
       description="For the whole name. Leave empty for a short description."
       state={{ ...state, lines: state.mixed || state.apart.length > 0 ? state.lines : [] }}
       error={draft.error}
@@ -71,7 +72,7 @@ function BranchInstructions() {
 
 const newNames = {
   semantic: "The kind of work and a short description, like feat/add-search",
-  custom: "An agent follows your rules",
+  custom: "The whole name follows your rules",
 };
 
 function BranchNames() {
@@ -94,7 +95,7 @@ function BranchNames() {
               ? newNames[kind]
               : prefix.value === ""
                 ? "A short description, like add-search"
-                : `A prefix and a short description, like ${plainText(prefix.value ?? "ws/")}add-search`
+                : `A fixed word and a short description, like ${plainText(prefix.value ?? defaultBranchPrefix)}add-search`
         }
         state={{
           ...(naming.known ? naming : prefix),
@@ -124,9 +125,9 @@ function BranchNames() {
               </div>
             )}
             {typed && (
-              <div className="w-24">
+              <div className="w-32">
                 <WorktreeInput
-                  aria-label="Branch name prefix"
+                  aria-label="Fixed word"
                   disabled={prefix.disabled && !prefix.saving}
                   readOnly={prefix.saving}
                   placeholder={prefix.mixed ? "Mixed" : "None"}

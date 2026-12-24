@@ -322,6 +322,17 @@ test("values from before stamps are shared as the oldest, and none that an app l
   expect(computer(db).values().branchPrefix).toBe(defaultBranchPrefix);
 });
 
+test("branch names start with whaleshark, and with the earlier word where a person chose it", () => {
+  const untouched = computer();
+  expect(untouched.values().branchPrefix).toBe("whaleshark/");
+  expect(untouched.kept()).toEqual([]);
+  const chosen = computer();
+  chosen.settings.update("person", { branchPrefix: "ws/" });
+  expect(computer(chosen.db).values().branchPrefix).toBe("ws/");
+  carry(chosen, untouched);
+  expect(untouched.values().branchPrefix).toBe("ws/");
+});
+
 test("a value of the computer met first replaces that of one met later", () => {
   const one = computer();
   const stamp = { at: 0, count: 0, by: "server-one" };

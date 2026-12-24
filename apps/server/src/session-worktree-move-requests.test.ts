@@ -155,7 +155,7 @@ test("a secret in a branch is refused and a supplied hint is scrubbed before the
     { timeout: 20000 },
   );
   const { branch } = await scene.details(session);
-  expect(branch).toBe("ws/work-secret");
+  expect(branch).toBe("whaleshark/work-secret");
   expect(
     JSON.stringify([
       rejected,
@@ -229,7 +229,7 @@ describe("move review", () => {
     const details = await scene.details(session);
     const notice = (await scene.call("timeline.fetch", { session })).items.at(-1);
     expect(JSON.stringify([details, notice, scene.logs]).includes(secret)).toBe(false);
-    expect(details.branch).toBe("ws/task-secret");
+    expect(details.branch).toBe("whaleshark/task-secret");
   });
 });
 

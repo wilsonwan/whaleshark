@@ -673,8 +673,8 @@ describe("Applies to, with two connections", () => {
     const field = (name: string) => worktrees.getByRole<HTMLInputElement>("textbox", { name });
     const days = field("Suggest worktrees not used for");
     expect([days.value, days.placeholder]).toEqual(["", "Mixed"]);
-    expect(worktrees.getByText("desk: ws/ · harbor: No prefix")).toBeTruthy();
-    const prefix = field("Branch name prefix");
+    expect(worktrees.getByText("desk: ws/ · harbor: No word")).toBeTruthy();
+    const prefix = field("Fixed word");
     await user.type(prefix, "x");
     await user.clear(prefix);
     await user.tab();
@@ -704,7 +704,7 @@ describe("Applies to, with two connections", () => {
       harbor: { onlyHere: ["branchPrefix"], branchPrefix: "feat/" },
     });
     const worktrees = await page("worktrees", "Worktrees");
-    const prefix = worktrees.getByRole<HTMLInputElement>("textbox", { name: "Branch name prefix" });
+    const prefix = worktrees.getByRole<HTMLInputElement>("textbox", { name: "Fixed word" });
     expect(prefix.value).toBe("ws/");
     expect(worktrees.getByText("Only on harbor: feat/")).toBeTruthy();
     await user.type(prefix, "x/");

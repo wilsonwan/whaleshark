@@ -144,7 +144,7 @@ class FakeMachine(
                         put("defaultProjectTrust", "ask")
                         put("newSessionAgent", JsonNull)
                         put("worktreeFolder", JsonNull)
-                        put("branchPrefix", "ws/")
+                        put("branchPrefix", "whaleshark/")
                         put("branchNaming", "prefix")
                         put("branchInstructions", "")
                         put("continueAfterLimit", false)

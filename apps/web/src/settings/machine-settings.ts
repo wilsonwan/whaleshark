@@ -97,13 +97,13 @@ export const branchPrefix: Setting<string> = {
   group: worktrees,
   read: (settings) => settings.branchPrefix,
   change: (value) => ({ branchPrefix: value }),
-  show: (value) => value || "No prefix",
+  show: (value) => value || "No word",
 };
 
 export const branchNamingItems: readonly { value: BranchNamingChoice; label: string }[] = [
-  { value: "prefix", label: "Prefix" },
-  { value: "semantic", label: "Kind of work" },
-  { value: "custom", label: "Your own rules" },
+  { value: "prefix", label: "Fixed" },
+  { value: "semantic", label: "Semantic" },
+  { value: "custom", label: "Custom" },
 ];
 
 export const branchNaming: Setting<BranchNamingChoice> = {

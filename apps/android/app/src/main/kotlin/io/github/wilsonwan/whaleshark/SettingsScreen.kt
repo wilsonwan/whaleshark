@@ -104,7 +104,7 @@ internal val settingsEntries =
             "Worktrees",
             "Agents",
             LineIcons.gitBranch,
-            "branch names prefix kind of work semantic your own rules custom instructions fetch first before creating newest cleanup clean up suggest propose remove merged automatically by itself folder",
+            "branch names prefix fixed word kind of work semantic your own rules custom instructions fetch first before creating newest cleanup clean up suggest propose remove merged automatically by itself folder",
         ),
         SettingsEntry(
             "hub",

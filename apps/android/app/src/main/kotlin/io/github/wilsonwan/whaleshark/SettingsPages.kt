@@ -24,16 +24,16 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 internal val branchNames =
     mapOf(
-        BranchNaming.PREFIX to "Prefix",
-        BranchNaming.SEMANTIC to "Kind of work",
-        BranchNaming.CUSTOM to "Your own rules",
+        BranchNaming.PREFIX to "Fixed",
+        BranchNaming.SEMANTIC to "Semantic",
+        BranchNaming.CUSTOM to "Custom",
     )
 
 private val branchNamingText =
     mapOf(
-        BranchNaming.PREFIX to "A prefix and a short description, like ws/add-search",
+        BranchNaming.PREFIX to "A fixed word and a short description, like whaleshark/add-search",
         BranchNaming.SEMANTIC to "The kind of work and a short description, like feat/add-search",
-        BranchNaming.CUSTOM to "An agent follows your rules",
+        BranchNaming.CUSTOM to "The whole name follows your rules",
     )
 
 internal val trustNames =
@@ -606,25 +606,25 @@ internal fun WorktreesPage(
         if (naming == BranchNaming.PREFIX || naming == null && settings.branchPrefix != null) {
             TextSetting(
                 owner,
-                "Branch name prefix",
+                "Fixed word",
                 "branch-prefix",
                 settings.branchPrefix.orEmpty(),
-                "Leave empty for no prefix.",
+                "Leave empty for the description alone.",
                 targets.enabled(FollowedSetting.BRANCH_PREFIX),
             ) {
                 targets.save(SettingsChange(branchPrefix = it))
             }
             targets.Apart(FollowedSetting.BRANCH_PREFIX) { target ->
-                target.settings.branchPrefix.orEmpty().ifEmpty { "no prefix" }
+                target.settings.branchPrefix.orEmpty().ifEmpty { "no word" }
             }
         }
         if (naming == BranchNaming.CUSTOM) {
             TextSetting(
                 owner,
-                "Branch name instructions",
+                "Your rules",
                 "branch-instructions",
                 settings.branchInstructions.orEmpty(),
-                "For the whole name. Leave empty for a short description.",
+                "Leave empty for a short description.",
                 targets.enabled(FollowedSetting.BRANCH_INSTRUCTIONS),
                 lines = 3,
             ) {

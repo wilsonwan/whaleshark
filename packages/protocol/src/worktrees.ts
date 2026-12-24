@@ -12,7 +12,7 @@ export const maxCopyIgnoredEntryBytes = 200;
 export const maxBranchNameBytes = 200;
 export const maxBranchHintCharacters = 500;
 export const maxBranchPrefixBytes = 50;
-export const defaultBranchPrefix = "ws/";
+export const defaultBranchPrefix = "whaleshark/";
 export const maxBranchInstructionsBytes = 480;
 export const defaultCopyIgnored: readonly string[] = [".env", ".env.*"];
 
