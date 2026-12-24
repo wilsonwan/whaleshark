@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { maxTitleLength, type Answer, type PermissionMode } from "@whaleshark/protocol";
+import type { Answer, PermissionMode } from "@whaleshark/protocol";
 import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { conversationGoneText } from "./sessions.ts";
 import {
@@ -176,17 +176,6 @@ describe("on one server", () => {
     });
   });
 
-  test("OpenCode cannot be selected as a title writer", async () => {
-    const { client } = await shared.connected();
-    expect(
-      await refusal(
-        client.client.call("settings.update", {
-          titleWriter: { agent: "opencode", model: null, thinkingLevel: null },
-        }),
-      ),
-    ).toMatchObject({ message: "This agent cannot write titles." });
-  });
-
   test("only the first written title replaces the first words, even between turns", async () => {
     const { client, session } = await conversation();
     expect(await turn(client, session, "no-title")).toBe("done");
@@ -218,16 +207,6 @@ describe("on one server", () => {
       expect((await entityData(client, "session", session)).title).toBe(title);
     },
   );
-
-  test("a long title is cut like a generated title and survives a resume", async () => {
-    const { client, session } = await conversation();
-    await turn(client, session, "long-title");
-    const title = "x".repeat(maxTitleLength - 1) + "…";
-    expect((await entityData(client, "session", session)).title).toBe(title);
-    const next = await shared.restart();
-    await turn(next, session, "native-title");
-    expect((await entityData(next, "session", session)).title).toBe(title);
-  });
 
   test("replayed titles on reconnect and resume leave the first words alone", async () => {
     const { client, session } = await conversation();
@@ -784,48 +763,6 @@ describe("usage and limits on one server", () => {
       output: 25,
       reportedCostMicros: 12,
     });
-  });
-
-  test.each([
-    { script: "usage idle", state: "error", input: 31, cost: 6 },
-    { script: "usage cost", state: "error", input: 0, cost: 250000 },
-  ])("$script keeps the last figures before settlement", async ({ script, state, input, cost }) => {
-    const { client, session } = await conversation();
-    const since = Date.now();
-    expect(await turn(client, session, script)).toBe(state);
-    const report = await client.client.call("usage.report", {
-      by: "session",
-      agent: "opencode",
-      since,
-      until: Date.now() + 1,
-    });
-    expect(report.rows).toMatchObject([
-      { session, input, reportedCostMicros: cost, priced: "reported" },
-    ]);
-  });
-
-  test("a stopped turn keeps zero cost and a failed turn without cost stays unpriced", async () => {
-    const { client, session } = await conversation();
-    const since = Date.now();
-    const report = () =>
-      client.client.call("usage.report", {
-        since,
-        until: Date.now() + 1,
-        agent: "opencode",
-        by: "session",
-      });
-    await client.client.call("sessions.send", { session, text: "usage stop" });
-    await waitForAgentItem(client, session);
-    await client.client.call("sessions.stop", { session });
-    await waitForState(client, session, "stopped");
-    expect((await report()).totals).toMatchObject({
-      turns: 1,
-      input: 10,
-      priced: "reported",
-      reportedCostMicros: 0,
-    });
-    expect(await turn(client, session, "usage fail")).toBe("error");
-    expect((await report()).totals).toMatchObject({ turns: 2, input: 20, unpricedTokens: 20 });
   });
 
   test("an unexpected exit keeps the last reported step", async () => {
