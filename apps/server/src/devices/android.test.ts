@@ -157,7 +157,9 @@ describe("the Android devices of a computer", () => {
 
   test("says why a video ended", async () => {
     const shell = (command: string) =>
-      command.startsWith("getprop") ? "Pixel_9\n17\n1\n" : "[server] ERROR: No encoder\n";
+      command.startsWith("getprop")
+        ? "Pixel_9\n17\n1\n"
+        : "[server] ERROR: No encoder for Pantry\n";
     fake.set(emulator("", { shell }));
     const platform = android();
     const { told, stop } = watching(platform);
@@ -169,7 +171,7 @@ describe("the Android devices of a computer", () => {
       ended: (problem) => problems.push(problem),
     });
     await until(() => problems.length > 0, "the end");
-    expect(problems).toEqual(["No encoder"]);
+    expect(problems).toEqual(["The device could not encode its screen"]);
     stop();
   });
 });

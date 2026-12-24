@@ -43,6 +43,14 @@ export function startCommand(run: string, quality: VideoQuality): string {
   ].join(" ");
 }
 
+/** What went wrong in our words, as the device's own words may hold what is on its screen. */
+export function problemOf(printed: string): string {
+  if (!printed.includes("ERROR:")) return "The video of the device ended";
+  return /encoder|codec/i.test(printed)
+    ? "The device could not encode its screen"
+    : "The program on the device failed";
+}
+
 /** Runs scrcpy's server on the device, and passes on the video that it sends. */
 export function scrcpyVideo(
   adb: Pick<Adb, "device" | "push">,
@@ -72,7 +80,7 @@ export function scrcpyVideo(
     sockets.add(socket);
     return socket;
   };
-  const problem = () => /ERROR: (.*)/.exec(printed)?.[1] ?? "The video of the device ended";
+  const problem = () => problemOf(printed);
 
   /** Nothing listens on the device until the program is up. */
   async function connect(): Promise<Socket> {
