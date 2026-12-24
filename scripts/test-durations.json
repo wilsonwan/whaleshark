@@ -722,6 +722,7 @@
   "tests/desktop-sessions.test.ts": 3699,
   "tests/desktop-setup.test.ts": 27884,
   "tests/desktop-terminals.test.ts": 2457,
+  "tests/desktop-watch.test.ts": 1331,
   "tests/desktop-worktrees.test.ts": 3477,
   "tests/machine-fields.test.ts": 31
 }

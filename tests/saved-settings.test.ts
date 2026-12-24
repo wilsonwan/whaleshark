@@ -71,7 +71,8 @@ describe("two servers and two apps", () => {
   }, 60_000);
 
   test("a server that was off and an app that was offline catch up, and the last change wins", async () => {
-    const [two] = await Promise.all([startNamed("two"), startNamed("one")]);
+    const two = await startNamed("two");
+    await startNamed("one");
     const desk = app();
     const laptop = app(1000);
     desk.connect("one");
@@ -198,7 +199,8 @@ async function computer(name: string) {
 
 describe("settings that a server itself uses", () => {
   test("a change made on one computer is on every other, also on one that was off", async () => {
-    const [two] = await Promise.all([startNamed("two"), startNamed("one")]);
+    const two = await startNamed("two");
+    await startNamed("one");
     const desk = app();
     desk.connect("one");
     desk.connect("two");

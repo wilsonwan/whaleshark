@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
-import { withCompileCache } from "./test-runner.ts";
+import { removeTree, withCompileCache } from "./test-runner.ts";
 
 describe("test runner shared compile cache", () => {
   test("creates one temporary folder outside home and removes it when the run fails", async () => {
@@ -54,5 +54,20 @@ describe("test runner shared compile cache", () => {
     }, "");
     expect(seen).toEqual([created, created]);
     expect(existsSync(created)).toBe(false);
+  });
+
+  test("removeTree removes read-only trees and ignores missing paths without throwing", () => {
+    const root = mkdtempSync(join(tmpdir(), "ws-remove-tree-"));
+    const nested = join(root, "nested");
+    mkdirSync(nested);
+    const file = join(nested, "data");
+    writeFileSync(file, "x");
+    chmodSync(file, 0o444);
+    chmodSync(nested, 0o555);
+    chmodSync(root, 0o555);
+
+    expect(() => removeTree(root)).not.toThrow();
+    expect(existsSync(root)).toBe(false);
+    expect(() => removeTree(root)).not.toThrow();
   });
 });
