@@ -111,7 +111,15 @@ test("finds and lists files", async () => {
 test("knows key files by name", () => {
   const keys = [".env", "a/.env.local", "prod.env", "x/server.pem", "id_ed25519", ".ssh/config"];
   const more = [".npmrc", "credentials.json", "secrets.yaml", ".docker/config.json", "A.KEY"];
-  const plain = [".env.example", "id_ed25519.pub", "src/secrets.ts", "environment.ts", "key.ts"];
-  expect([...keys, ...more].filter((path) => !isKeyFile(path))).toEqual([]);
+  const copies = ["id_rsa_work", "id_ed25519.bak", ".env.example.local"];
+  const plain = [
+    ".env.example",
+    ".env.dist",
+    "id_ed25519.pub",
+    "src/secrets.ts",
+    "environment.ts",
+    "key.ts",
+  ];
+  expect([...keys, ...more, ...copies].filter((path) => !isKeyFile(path))).toEqual([]);
   expect(plain.filter(isKeyFile)).toEqual([]);
 });

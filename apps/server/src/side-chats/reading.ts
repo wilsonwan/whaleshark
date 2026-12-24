@@ -11,7 +11,8 @@ import { outsideFolder } from "../files-call.ts";
 import type { Files } from "../files-methods.ts";
 import type { GitReader } from "../git.ts";
 import { MethodError } from "../method-error.ts";
-import { isKeyFile, isPrivateKey } from "./key-files.ts";
+import { isPrivateKey } from "../secret-files.ts";
+import { isKeyFile } from "./key-files.ts";
 
 /** In UTF-8 bytes. An answer stays under it with its closing note. */
 export const maxReadingBytes = 28 * 1024;

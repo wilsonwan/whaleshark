@@ -7,7 +7,8 @@ import { diffCommand, patchOptions, summaryOptions, untrackedFile } from "./git.
 import { parseSummary } from "./git-diff.ts";
 import { checkExit, decodeLine, outputLines } from "./git-target.ts";
 import { refCommit } from "./git-write.ts";
-import { hasSecretName, likelySecrets, patchHoldsKey, secretOmission } from "./likely-secrets.ts";
+import { likelySecrets, secretOmission } from "./likely-secrets.ts";
+import { hasSecretName, patchHoldsKey } from "./secret-files.ts";
 import { MethodError } from "./method-error.ts";
 import { maxProposalFiles, maxProposalCommits, type Comparison } from "./pull-request-input.ts";
 
