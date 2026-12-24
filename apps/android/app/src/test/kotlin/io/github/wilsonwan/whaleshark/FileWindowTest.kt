@@ -5,6 +5,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -46,9 +47,21 @@ class FileWindowTest : ConversationFixture() {
         compose.onNodeWithTag("file-entries").performTouchInput { swipeDown() }
         settle()
         assertEquals(2, fake.params("files.list").size)
-        compose.onNodeWithTag("files-find").performClick()
+        fake.foundFiles = buildJsonObject {
+            putJsonArray("files") {}
+            put("complete", true)
+        }
+        fake.files.search = {
+            buildJsonObject {
+                putJsonArray("files") {}
+                put("complete", true)
+                put("skipped", 0)
+            }
+        }
+        compose.onNodeWithTag("file-query").performTextInput("nothing")
+        compose.onNodeWithTag("file-query").performImeAction()
         settle()
-        await(hasText("No file matches."))
+        await(hasText("No results"))
     }
 
     @Test

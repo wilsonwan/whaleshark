@@ -1,20 +1,12 @@
 import { createContext, useContext, useMemo, useLayoutEffect, type ReactNode } from "react";
 import { createMockFilesSource } from "./mock-source";
 import { machineOf } from "../composer/drafts";
-import { folderOwner, useConnection, useSource, type ConnectionStatus } from "../sessions";
+import { connectionId, folderOwner, useConnection, useSource } from "../sessions";
 import { openedSession } from "../sessions/current";
 import { overlayOpen } from "../shell/overlays";
 import { showToolsTab } from "../shell/tools-tab";
 import { validQuery, type FilesSource } from "./source";
 import { FilesStore, Transfers } from "./store";
-
-export function connectionId(status: ConnectionStatus) {
-  return status.source === "sample"
-    ? 0
-    : status.live && status.state.state === "connected"
-      ? status.state.connection
-      : null;
-}
 
 function storesFor(source: FilesSource) {
   const transfers = new Transfers();

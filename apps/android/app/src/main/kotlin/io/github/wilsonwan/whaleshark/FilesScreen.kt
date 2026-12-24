@@ -6,21 +6,15 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.retain
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -28,9 +22,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
-import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
-import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
 internal fun fileLabel(text: String) =
     revealHidden(
@@ -88,10 +80,14 @@ internal fun FilesRoute(
             changes.observe(false, connection)
         }
     }
+    val project = row?.session?.project?.let { projectOf(sessions, it) }
     val running = row?.session?.running == true
     val worked = remember(changes) { mutableStateOf(running) }
     LaunchedEffect(changes, running) {
-        if (worked.value && !running) changes.load()
+        if (worked.value && !running) {
+            changes.load()
+            if (!changes.showing) files.refresh()
+        }
         worked.value = running
     }
     val links =
@@ -109,7 +105,7 @@ internal fun FilesRoute(
                     if (request != null) sessions.composer?.takeIf { it.id == id }?.suggest(request)
                     back()
                 }
-            else -> FilesScreen(files, title, changes, back)
+            else -> FilesScreen(files, project?.name ?: title, changes, back)
         }
     }
 }
@@ -117,7 +113,7 @@ internal fun FilesRoute(
 @Composable
 internal fun FilesScreen(
     files: SessionFiles,
-    title: String,
+    place: String,
     changes: SessionChanges? = null,
     close: () -> Unit,
 ) {
@@ -125,15 +121,11 @@ internal fun FilesScreen(
     val browser = rememberLazyListState()
     val results = rememberLazyListState()
     val back = { if (!files.back()) close() }
-    BackHandler(book != null || files.view != FileView.BROWSE) { back() }
+    BackHandler(book != null || files.searching) { back() }
     val context = LocalContext.current
+    val opened = book?.path ?: files.first?.path
     Page(
-        when {
-            book != null || files.opensFirst -> "File"
-            files.view == FileView.SEARCH -> "Search in files"
-            files.view == FileView.FIND -> "Go to file"
-            else -> "Files"
-        },
+        opened?.let { fileLabel(it.substringAfterLast('/')).text } ?: "Files",
         back,
         Modifier.testTag("files"),
         actions =
@@ -147,260 +139,39 @@ internal fun FilesScreen(
                 }
             ),
         detail = {
-            val path = book?.path ?: files.first?.path
             Text(
-                fileLabel(path ?: title.prefixPoints(100)),
-                if (path == null) Modifier else Modifier.testTag("file-title"),
+                fileLabel(opened?.takeIf { '/' in it } ?: place.prefixPoints(100)),
+                if (opened == null) Modifier else Modifier.testTag("file-title"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 inlineContent = marks,
                 maxLines = 1,
-                overflow = if (path == null) TextOverflow.Ellipsis else TextOverflow.StartEllipsis,
+                overflow =
+                    if (opened == null) TextOverflow.Ellipsis else TextOverflow.StartEllipsis,
                 style = MaterialTheme.typography.bodySmall,
             )
         },
     ) {
         Column(
             Modifier.padding(horizontal = 12.dp)
-                .padding(top = if (book != null || files.opensFirst) cornerRoom() else 0.dp)
+                .padding(top = if (opened != null) cornerRoom() else 12.dp)
         ) {
-            if (book == null && !files.opensFirst)
-                when (files.view) {
-                    FileView.BROWSE -> {
-                        Row(
-                            Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp),
-                            Arrangement.spacedBy(8.dp),
-                        ) {
-                            Action("Search", "files-search") { files.show(FileView.SEARCH) }
-                            Action("Go to file", "files-find") { files.show(FileView.FIND) }
-                            Action("Refresh", "files-refresh") {
-                                files.browse(files.path, true)
-                            }
-                        }
-                        Breadcrumbs(files)
-                    }
-                    else -> Query(files)
-                }
+            if (opened == null) FileField(files)
             files.failure?.let {
-                Text(
-                    files.message(it),
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState()),
+                Column(Modifier.padding(8.dp)) {
+                    MessageLine(files.message(it))
+                    Action("Try again", "files-retry") { files.retry() }
+                }
+            }
+            if (files.loading && (opened != null || files.searching && files.search == null))
+                Caption(
+                    if (opened != null) "Loading…" else "Searching…",
+                    Modifier.padding(8.dp).testTag("files-loading"),
                 )
-                Action("Try again", "files-retry") { files.retry() }
-            }
-            if (files.loading) Text("Loading…", Modifier.testTag("files-loading"))
-            if (book != null) key(book) { FileLines(files, book) }
-            else if (!files.opensFirst)
-                when (files.view) {
-                    FileView.BROWSE -> Browser(files, browser, changes)
-                    else -> Results(files, results)
-                }
-        }
-    }
-}
-
-@Composable
-private fun Breadcrumbs(files: SessionFiles) {
-    val path = files.path
-    val segments = remember(path) { path.split('/').filter { it.isNotEmpty() } }
-    val scroll = rememberLazyListState()
-    LaunchedEffect(path) { scroll.scrollToItem(segments.size) }
-    LazyRow(state = scroll, modifier = Modifier.testTag("file-path")) {
-        item { Action("Root", "file-root") { files.browse("") } }
-        itemsIndexed(segments) { index, part ->
-            TextButton(
-                onClick = { files.browse(segments.take(index + 1).joinToString("/")) },
-                modifier =
-                    Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp, maxWidth = 220.dp)
-                        .testTag("file-part-$index"),
-            ) {
-                Text(
-                    fileLabel(part),
-                    inlineContent = marks,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun Browser(files: SessionFiles, state: LazyListState, changes: SessionChanges?) {
-    val listing = files.listing
-    val path = files.path
-    val changed = changes?.status
-    val marked = remember(changed, path) { changes?.marks(path).orEmpty() }
-    val keys =
-        remember(listing) {
-            val counts = mutableMapOf<String, Int>()
-            listing?.entries.orEmpty().map { entry ->
-                val occurrence = counts.getOrDefault(entry.name, 0)
-                counts[entry.name] = occurrence + 1
-                if (occurrence == 0) entry.name else "${entry.name}\u0000$occurrence"
-            }
-        }
-    PullToRefreshBox(files.loading, { files.browse(files.path, true) }, Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize().testTag("file-entries"), state) {
-            if (listing != null) {
-                item {
-                    Column {
-                        listing.notes().forEach { Text(it) }
-                        if (listing.entries.isEmpty()) Text("This folder is empty.")
-                    }
-                }
-                itemsIndexed(listing.entries, key = { index, _ -> keys[index] }) { index, entry ->
-                    Entry(entry, index, marked[entry.name]) { files.enter(entry) }
-                }
-            }
-        }
-    }
-}
-
-private fun FileEntry.description() =
-    when (kind) {
-        EntryKind.FOLDER -> "Folder"
-        EntryKind.FILE -> fileSize(checkNotNull(size))
-        EntryKind.OTHER -> "Other"
-        EntryKind.LINK ->
-            when (link?.to) {
-                LinkKind.FILE -> "Link to file"
-                LinkKind.FOLDER ->
-                    if (link?.target == null) "Folder link unavailable" else "Link to folder"
-                LinkKind.BROKEN -> "Broken link"
-                LinkKind.OUTSIDE -> "Link outside the working folder"
-                else -> "Link to other"
-            }
-    }
-
-@Composable
-private fun Entry(entry: FileEntry, index: Int, mark: FileMark?, open: () -> Unit) {
-    val enabled =
-        entry.kind == EntryKind.FOLDER ||
-            entry.kind == EntryKind.FILE ||
-            entry.link?.to == LinkKind.FILE ||
-            (entry.link?.to == LinkKind.FOLDER && entry.link?.target != null)
-    val icon =
-        when (entry.kind) {
-            EntryKind.FILE -> "▤"
-            EntryKind.FOLDER -> "📁"
-            EntryKind.LINK -> "↗"
-            EntryKind.OTHER -> "◇"
-        }
-    val name = fileLabel(entry.name)
-    val detail =
-        fileLabel(
-            listOfNotNull(mark?.label, entry.description()).joinToString(" · ") +
-                (entry.link?.target?.let { " → " + it.ifEmpty { "Root" } } ?: "")
-        )
-    val ignored = entry.ignored == true
-    val color =
-        if (ignored) LocalWhalesharkColors.current[ColorTokens.textMuted]
-        else MaterialTheme.colorScheme.onSurface
-    Row(
-        Modifier.fileRow("entry-$index")
-            .then(if (enabled) Modifier.clickable(onClick = open) else Modifier)
-            .semantics(mergeDescendants = true) {
-                contentDescription =
-                    "${name.text}, ${detail.text}" + if (ignored) ", ignored" else ""
-            }
-    ) {
-        Text(icon, Modifier.padding(end = 8.dp), color = color)
-        Column {
-            Text(
-                name,
-                inlineContent = marks,
-                color = color,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                detail,
-                inlineContent = marks,
-                color = color,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-private fun Modifier.fileRow(tag: String) = fillMaxWidth().heightIn(min = 48.dp).testTag(tag)
-
-@Composable
-private fun Query(files: SessionFiles) {
-    val search = files.view == FileView.SEARCH
-    OutlinedTextField(
-        files.query,
-        { files.change(it) },
-        Modifier.fileRow("file-query"),
-        singleLine = true,
-        label = { Text(if (search) "Search" else "File name") },
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { files.submit() }),
-    )
-    if (search)
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            FilterChip(
-                files.matchCase,
-                { files.change(files.query, case = !files.matchCase) },
-                { Text("Match case") },
-                Modifier.heightIn(min = 48.dp).testTag("file-case"),
-            )
-            FilterChip(
-                files.regex,
-                { files.change(files.query, pattern = !files.regex) },
-                { Text("Regular expression") },
-                Modifier.heightIn(min = 48.dp).testTag("file-regex"),
-            )
-        }
-}
-
-@Composable
-private fun Results(files: SessionFiles, state: LazyListState) {
-    LaunchedEffect(files.query, files.regex, files.matchCase) {
-        if (files.book == null && files.search == null && files.found == null) state.scrollToItem(0)
-    }
-    LazyColumn(Modifier.fillMaxSize().testTag("file-results"), state) {
-        files.found?.let { found ->
-            if (!found.complete) item { Text("Not every file was searched.") }
-            if (found.paths.isEmpty()) item { Text("No file matches.") }
-            itemsIndexed(found.paths) { index, path ->
-                Column(Modifier.fileRow("found-$index").clickable { files.open(path) }) {
-                    Text(fileLabel(path.substringAfterLast('/')), inlineContent = marks)
-                    Text(
-                        fileLabel(path.substringBeforeLast('/', "")),
-                        inlineContent = marks,
-                        color = LocalWhalesharkColors.current[ColorTokens.textMuted],
-                    )
-                }
-            }
-        }
-        files.search?.let { result ->
-            item { Column { result.summary().forEach { Text(it) } } }
-            result.files.forEachIndexed { index, file ->
-                item {
-                    Text(
-                        fileLabel("${file.path} (${file.lines.size+file.more})"),
-                        inlineContent = marks,
-                    )
-                }
-                itemsIndexed(file.lines) { n, line ->
-                    val style =
-                        SpanStyle(
-                            background = MaterialTheme.colorScheme.tertiaryContainer,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        )
-                    Row(
-                        Modifier.fileRow("match-$index-$n").clickable {
-                            files.open(file.path, line.line)
-                        }
-                    ) {
-                        Text("${line.line}  ")
-                        Text(snippet(line, style), inlineContent = marks)
-                    }
-                }
-                if (file.more > 0) item { Text("${file.more} more matching lines") }
+            when {
+                book != null -> key(book) { FileLines(files, book) }
+                opened != null -> Unit
+                files.searching -> FileResults(files, results, changes)
+                else -> FileBrowser(files, browser, changes)
             }
         }
     }

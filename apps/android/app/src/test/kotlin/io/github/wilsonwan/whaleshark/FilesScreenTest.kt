@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import android.content.ClipboardManager
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.test.*
@@ -25,6 +26,12 @@ class FilesScreenTest : ShellFixture() {
         compose.awaitNodes(hasTestTag("entry-0"))
     }
 
+    private fun refresh() {
+        val actions =
+            tag("file-entries").fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        compose.runOnIdle { actions.single { it.label == "Refresh" }.action() }
+    }
+
     @Test
     fun browserRotationCopyAndBackKeepTheOpenTimeline() = runTest {
         val fake = openList()
@@ -40,7 +47,7 @@ class FilesScreenTest : ShellFixture() {
         tap("entry-0")
         settle()
         tag("file-part-0").assertTextContains("docs")
-        tap("files-refresh")
+        refresh()
         settle()
         assertEquals(3, fake.params("files.list").size)
         tap("file-root")
@@ -48,7 +55,7 @@ class FilesScreenTest : ShellFixture() {
         tap("entry-2")
         settle()
         settle()
-        tag("file-title").assertTextEquals("alias")
+        compose.onNode(isHeading() and hasText("alias")).assertExists()
         compose.onNodeWithText("second").assertExists()
         tap("copy-path")
         assertEquals(
@@ -65,7 +72,7 @@ class FilesScreenTest : ShellFixture() {
         awaitTag("file-title")
         settle()
         tag("session-s1").assertIsSelected()
-        tag("file-title").assertTextEquals("alias")
+        compose.onNode(isHeading() and hasText("alias")).assertExists()
         assertEquals(JsonPrimitive("v"), fake.params("files.read").last()["known"])
         tap("back")
         settle()
@@ -104,15 +111,20 @@ class FilesScreenTest : ShellFixture() {
         tap("entry-0")
         settle()
         checkMarks("file-part-0")
-        tap("files-search")
-        tag("file-case").assertHeightIsAtLeast(48.dp)
-        tag("file-regex").assertHeightIsAtLeast(48.dp)
+        tag("file-options").assertDoesNotExist()
         tag("file-query").performTextInput("s")
+        tap("file-options")
+        tag("file-case").assertHeightIsAtLeast(48.dp)
+        tap("file-regex")
+        tag("file-regex").assertDoesNotExist()
         tag("file-query").performImeAction()
         settle()
         compose.onNodeWithText("4 matching lines").assertExists()
+        assertEquals(JsonPrimitive(true), fake.params("files.search").last()["regex"])
+        compose.onNodeWithText("Not every file was searched.").assertExists()
+        checkMarks("found-0")
         compose
-            .onNodeWithText("U+000A", substring = true)
+            .onNode(isHeading() and hasText("U+000A", substring = true))
             .assert(hasText("U+202E", substring = true))
         tag("match-0-0").assertHeightIsAtLeast(48.dp).performClick()
         settle()
@@ -122,11 +134,6 @@ class FilesScreenTest : ShellFixture() {
         assertEquals(JsonPrimitive(path), fake.params("files.read").first()["path"])
         tap("back")
         tag("match-0-0").assertExists()
-        tap("back")
-        tap("files-find")
-        settle()
-        checkMarks("found-0")
-        compose.onNodeWithText("Not every file was searched.").assertExists()
         tap("found-0")
         settle()
         tap("copy-path")
@@ -186,7 +193,6 @@ class FilesScreenTest : ShellFixture() {
             else fake.files.page(second, first.length.toLong(), version = version)
         }
         enter()
-        tap("files-search")
         tag("file-query").performTextInput("row")
         tag("file-query").performImeAction()
         settle()
@@ -245,7 +251,6 @@ class FilesScreenTest : ShellFixture() {
     fun rotationKeepsSubmittedSingleCharactersAndSearchFailures() = runTest {
         val fake = openList()
         enter()
-        tap("files-search")
         for (query in listOf("x", "🐋")) {
             val gate = fake.hold("files.search")
             tag("file-query").performTextReplacement(query)
@@ -277,7 +282,7 @@ class FilesScreenTest : ShellFixture() {
         val fake = openList()
         enter()
         fake.failNext("files.list", "worktree_removed", "Removed")
-        tap("files-refresh")
+        refresh()
         settle()
         compose.activityRule.scenario.recreate()
         awaitTag("file-entries")
@@ -295,12 +300,39 @@ class FilesScreenTest : ShellFixture() {
         val fake = openList()
         enter()
         fake.files.list = { fake.files.listing("", listOf("same", "same", "other")) }
-        tap("files-refresh")
+        refresh()
         settle()
         compose.onAllNodesWithText("same").assertCountEquals(2)
-        tap("files-refresh")
+        refresh()
         settle()
         assertEquals(3, fake.params("files.list").size)
         tag("entry-2").assertTextContains("other")
+    }
+
+    @Test
+    fun changedAndNewFilesSaySoAndFoldersDoNot() = runTest {
+        val fake = openList()
+        val files = fake.files
+        files.status = files.status(files.changed("docs/note"), files.untracked("docs/idea"))
+        files.list = { params ->
+            if ("path" in params) files.listing("docs", listOf("idea", "note", "other"))
+            else files.listing("")
+        }
+        fake.foundFiles = fileReply("docs/note")
+        enter()
+        settle()
+        tag("entry-0").assertContentDescriptionEquals("docs, Folder")
+        tap("entry-0")
+        settle()
+        tag("entry-0").assertContentDescriptionEquals("idea, New")
+        tag("entry-1").assertContentDescriptionEquals("note, Changed")
+        tag("entry-2").assertContentDescriptionEquals("other, 13 B")
+        tag("file-query").performTextInput("no")
+        tag("file-query").performImeAction()
+        settle()
+        tag("found-0").assertContentDescriptionEquals("note, docs, Changed")
+        tap("file-clear")
+        settle()
+        tag("entry-1").assertContentDescriptionEquals("note, Changed")
     }
 }

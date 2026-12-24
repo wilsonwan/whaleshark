@@ -30,6 +30,7 @@ test("uses session paths, byte offsets and known versions, omitting the root and
     source.list("s1", "dir"),
     source.read("s1", "a", 5),
     source.read("s1", "a", 0, "v"),
+    source.find("s1", "x"),
     source.search("s1", "x", options),
     source.search("s1", "x", { regex: true, caseSensitive: true }, "dir"),
   ];
@@ -38,6 +39,7 @@ test("uses session paths, byte offsets and known versions, omitting the root and
     ["files.list", { target, path: "dir" }],
     ["files.read", { target, path: "a", offset: 5 }],
     ["files.read", { target, path: "a", offset: 0, known: "v" }],
+    ["files.find", { target, query: "x" }],
     ["files.search", { target, ...options, query: "x" }],
     ["files.search", { target, path: "dir", query: "x", caseSensitive: true, regex: true }],
   ]);

@@ -1,4 +1,5 @@
 export { ConversationProject, OriginLine, useOrigin } from "./Origin";
+export { connectionId } from "./connection-id";
 export { agentRunning } from "./running";
 export { checkClone, type Clone, type CloneInput, unknownClone } from "./clones";
 export {

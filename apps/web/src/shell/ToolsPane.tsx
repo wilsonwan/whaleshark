@@ -2,6 +2,7 @@ import { Button } from "@base-ui/react/button";
 import { Browser, BrowserLabel } from "../browser/Browser";
 import { ChangesView } from "../changes";
 import { FilesView } from "../files";
+import { FilePicture } from "../pictures";
 import { Maximize2, Minimize2, Plus } from "lucide-react";
 import { plainText } from "../git/paths";
 import { useVisuals } from "../pages/context";
@@ -106,7 +107,12 @@ const toolsTabs: readonly ToolsTabEntry[] = [
       gone ? (
         <GoneWorktreeNotice state={gone} />
       ) : session ? (
-        <FilesView key={JSON.stringify([session.id, branch])} session={session} branch={branch} />
+        <FilesView
+          key={JSON.stringify([session.id, branch])}
+          session={session}
+          branch={branch}
+          Picture={FilePicture}
+        />
       ) : (
         <div className="m-auto p-4 text-muted">Open a session to see its files</div>
       ),
