@@ -93,7 +93,7 @@ internal fun FirstTalkSheet(talk: FirstTalk, close: () -> Unit) {
 private fun facts(model: DictationModel, recommended: Boolean) =
     listOfNotNull(
             "Recommended".takeIf { recommended },
-            fileSize(model.bytes),
+            modelSize(model.bytes),
             model.languages.oneLine(),
         )
         .joinToString(" · ")
@@ -140,7 +140,7 @@ private fun Offers(talk: FirstTalk, name: String, key: TextFieldState, badKey: B
     if (voice != null)
         if (talk.needs.model)
             Text(
-                "The voice that reads the answers comes too: ${fileSize(voice.bytes)}.",
+                "The voice that reads the answers comes too: ${modelSize(voice.bytes)}.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         else
@@ -150,7 +150,7 @@ private fun Offers(talk: FirstTalk, name: String, key: TextFieldState, badKey: B
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Text(
-                    "${voice.name.oneLine()} · ${fileSize(voice.bytes)}",
+                    "${voice.name.oneLine()} · ${modelSize(voice.bytes)}",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -220,7 +220,7 @@ private fun Downloading(arriving: Arriving) {
     )
     LinearProgressIndicator({ part }, Modifier.fillMaxWidth().testTag("download-progress"))
     Text(
-        "${(part * 100).toInt()}% of ${fileSize(arriving.total)}",
+        "${(part * 100).toInt()}% of ${modelSize(arriving.total)}",
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         style = MaterialTheme.typography.bodyMedium,
     )

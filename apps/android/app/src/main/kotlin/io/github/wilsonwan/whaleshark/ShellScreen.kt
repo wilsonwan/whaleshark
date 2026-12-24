@@ -1553,7 +1553,9 @@ private fun SettingsPage(
         REPORT -> ReportPage(machines, leave)
         LICENCES -> LicencesPage(leave, open)
         "lock" -> AppLockScreen(back)
-        "dictation" -> DictationPage(machines, back)
+        "dictation" -> DictationPage(machine, machines, back)
+        "word-list" -> WordListPage(machine, machines, back)
+        "conversation" -> VoiceConversationPage(back)
         "read-aloud" -> ReadAloudPage(machines, back)
         "add",
         "scan" ->
