@@ -144,6 +144,18 @@ export function createConversation(options: ConversationOptions) {
     return !state.ended && !state.muted && !state.paused && !blockedBy;
   }
 
+  /** Says it, or keeps it until what the person is saying turns out to be nothing. */
+  function sayNext(units: readonly SpokenUnit[], item?: string) {
+    if (current || state.phase === "writing") heldSpeech = { units, after: "listening", item };
+    else void say(units, "listening", item);
+  }
+
+  function sayHeld() {
+    const held = heldSpeech;
+    heldSpeech = undefined;
+    if (held) void say(held.units, held.after, held.item, held.request);
+  }
+
   function drop() {
     current?.cancel();
     current = undefined;
@@ -213,7 +225,6 @@ export function createConversation(options: ConversationOptions) {
     if (!transcription) return;
     current = undefined;
     const token = utterance;
-    const resting = restingPhase();
     set({ phase: "writing" });
     let text: string;
     try {
@@ -224,7 +235,11 @@ export function createConversation(options: ConversationOptions) {
       return;
     }
     if (token !== utterance || state.ended) return;
-    if (!text) return set({ phase: resting });
+    if (!text) {
+      set({ phase: restingPhase() });
+      return sayHeld();
+    }
+    heldSpeech = undefined;
     if (awaiting) return answer(awaiting, text);
     set({ phase: "working" });
     const failure = await session.send(text);
@@ -321,18 +336,19 @@ export function createConversation(options: ConversationOptions) {
       if (result.answer) {
         const answer = { ...result.answer, outcome: result.outcome };
         if (state.paused) heldAnswer = answer;
-        else void say(answerSpeech(answer), "listening", answer.item);
+        else sayNext(answerSpeech(answer), answer.item);
         return;
       }
       if (result.outcome !== "done")
-        void say(line(result.outcome === "failed" ? failedLine : stoppedLine), "listening");
-      else set({ phase: restingPhase() });
+        sayNext(line(result.outcome === "failed" ? failedLine : stoppedLine));
+      else if (!current && state.phase !== "writing") set({ phase: restingPhase() });
     },
     /** A request of the session's agent opened. Only the request read last can be answered aloud. */
     requestOpened(request: Request) {
       if (state.ended) return;
       const spoken = spokenRequest(request);
       drop();
+      heldSpeech = undefined;
       awaiting = spoken.answer
         ? { request: request.id, answer: spoken.answer, unclear: 0 }
         : undefined;
@@ -352,6 +368,7 @@ export function createConversation(options: ConversationOptions) {
       if (state.muted || state.ended) return;
       set({ muted: true });
       shut();
+      if (!state.paused) sayHeld();
     },
     unmute() {
       if (!state.muted || state.ended) return;
@@ -369,11 +386,11 @@ export function createConversation(options: ConversationOptions) {
       set({ paused: false });
       mouth.resume();
       const held = heldAnswer;
-      const speech = heldSpeech;
       heldAnswer = undefined;
-      heldSpeech = undefined;
-      if (held) void say(answerSpeech(held), "listening", held.item);
-      else if (speech) void say(speech.units, speech.after, speech.item, speech.request);
+      if (held) {
+        heldSpeech = undefined;
+        void say(answerSpeech(held), "listening", held.item);
+      } else sayHeld();
       void listen();
     },
     end: (note?: string) => end(note),
