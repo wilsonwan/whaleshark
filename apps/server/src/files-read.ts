@@ -51,8 +51,10 @@ export function readFile(
   call: FileCall,
   params: ParsedParams<"files.read">,
   maxBytes?: number,
+  opened?: (path: string) => void,
 ): Promise<FilesReadResult> {
-  return withFile<FilesReadResult>(call, params.path, async (file, stat) => {
+  return withFile<FilesReadResult>(call, params.path, async (file, stat, real) => {
+    opened?.(real.toString());
     const version = `${stat.dev}-${stat.ino}-${stat.size}-${stat.mtimeNs}`;
     const size = Number(stat.size);
     if (maxBytes !== undefined && size > maxBytes) {

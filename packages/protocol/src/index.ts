@@ -52,6 +52,7 @@ export * from "./app-record.ts";
 export * from "./read-aloud.ts";
 export * from "./server-version.ts";
 export * from "./session-search.ts";
+export * from "./side-chats.ts";
 export * from "./sessions.ts";
 export * from "./subagent-word.ts";
 export * from "./schedules.ts";

@@ -82,11 +82,14 @@ export function piArguments({
   env,
   reference,
   copyOf,
-}: Pick<AdapterOpenOptions, "trusted" | "env" | "reference" | "copyOf"> &
+  onlyTools,
+}: Pick<AdapterOpenOptions, "trusted" | "env" | "reference" | "copyOf" | "onlyTools"> &
   Partial<Pick<AdapterOpenOptions, "model" | "thinkingLevel">>): string[] {
   const args = ["--mode", "rpc"];
   if (trusted) args.push("--approve");
   else args.push("--no-approve", "--no-context-files", "--session-dir", piSessionFolder(env));
+  if (onlyTools)
+    args.push("--no-extensions", "--extension", "builtin:mcp", "--tools", "mcp__whaleshark__*");
   const source = reference ?? copyOf?.reference;
   if (source !== undefined) {
     if (!validSessionId(source)) throw new Error("Pi cannot resume this session id.");

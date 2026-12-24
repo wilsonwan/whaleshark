@@ -6,6 +6,7 @@ import {
   type AgentProcess,
   type ProcessExit,
 } from "./agent-process.ts";
+import { onlyToolsEnvironment } from "./opencode-only-tools.ts";
 import { fields, OpenCodeHttp, passwordFilter } from "./opencode-http.ts";
 import type { SessionClock } from "./timeline.ts";
 
@@ -40,15 +41,25 @@ export async function startOpenCode(
   program: OpenCodeProgram,
   open: Pick<
     AdapterOpenOptions,
-    "env" | "folder" | "sessionId" | "processes" | "log" | "rawLog" | "drop" | "report" | "clean"
+    | "env"
+    | "folder"
+    | "sessionId"
+    | "processes"
+    | "log"
+    | "rawLog"
+    | "drop"
+    | "report"
+    | "clean"
+    | "onlyTools"
   >,
   clock: SessionClock,
   onExit: (exit: ProcessExit) => void,
   signal: AbortSignal,
   tools = false,
 ): Promise<PrivateServer> {
-  const config = tools && idleConfig(open.env.OPENCODE_CONFIG_CONTENT);
-  if (tools && !config)
+  const alone = open.onlyTools && (await onlyToolsEnvironment(open.env));
+  const config = alone ? undefined : tools && idleConfig(open.env.OPENCODE_CONFIG_CONTENT);
+  if (tools && !config && !alone)
     open.log(
       "OpenCode's inline settings could not be read. Whaleshark could not disable idle eviction.",
     );
@@ -82,7 +93,7 @@ export async function startOpenCode(
       command: program.command,
       args: [...program.args, "serve", "--hostname", "127.0.0.1", "--port", "0"],
       env: {
-        ...open.env,
+        ...(alone?.env ?? open.env),
         ...(config && { OPENCODE_CONFIG_CONTENT: config }),
         OPENCODE_PASSWORD: password,
       },
@@ -98,6 +109,7 @@ export async function startOpenCode(
       },
       onExit(exit) {
         http?.close();
+        if (alone) void alone.remove();
         if (ready) onExit(exit);
         else reject(new Error(failed));
       },

@@ -5,7 +5,15 @@ import {
   maxAgentTextLength,
   type PermissionMode,
 } from "@whaleshark/protocol";
-import { accessMismatch, threadAccess, turnAccess, isModeError, modeError } from "./codex-modes.ts";
+import {
+  accessMismatch,
+  threadAccess,
+  turnAccess,
+  isModeError,
+  modeError,
+  type Access,
+} from "./codex-modes.ts";
+import { onlyToolsConfig, onlyToolsProblem } from "./codex-only-tools.ts";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -18,7 +26,7 @@ import type {
   ModeSwitch,
   ModelSwitch,
 } from "./adapter.ts";
-import { letsThrough } from "./adapter.ts";
+import { letsThrough, OnlyToolsError } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { findProgram, pathFolders } from "./agent-program.ts";
 import {
@@ -75,6 +83,8 @@ export interface CodexOptions {
 
 export const codexId = "codex";
 const notOfferedText = "Codex does not offer this model or reasoning level";
+
+class OnlyToolsProblem extends Error {}
 
 /** The list that Codex gave when it started lacks the model. */
 class UnlistedModelError extends CodexAnswerError {}
@@ -148,6 +158,8 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
     },
     tools: "http",
     copies: true,
+    copiesStartCold: true,
+    onlyTools: true,
     capabilities: {
       models: true,
       compact: true,
@@ -196,7 +208,9 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
         `Starting Codex ${formatVersion(version)} at ${program.command} for session ${open.sessionId}`,
       );
       open.tools?.listToolsOnce?.();
-      return CodexSession.start(open, program, clock);
+      const session = await CodexSession.start(open, program, clock);
+      if (open.onlyTools) await session.prepare();
+      return session;
     },
     async check({ env, signal }) {
       const program = options.locate(env);
@@ -248,6 +262,7 @@ interface Turn {
 class CodexSession implements AdapterSession {
   #open: Omit<AdapterOpenOptions, "tools">;
   #tools?: CodexTools;
+  readonly #onlyTools: readonly string[];
   #notices: string[] = [];
   #outputEnded = false;
   #rpc: CodexRpc;
@@ -262,7 +277,7 @@ class CodexSession implements AdapterSession {
   #mode: PermissionMode;
   #switching?: { mode: PermissionMode; confirm: () => void; mismatch?: string };
   #opening = new Map<string, string>();
-  #lookingUp?: PermissionMode;
+  #lookingUp?: Access;
   #models: CodexModel[] = [];
   #defaultModel: string | undefined;
   #paths = new Map<string, string>();
@@ -309,6 +324,7 @@ class CodexSession implements AdapterSession {
   }
 
   private constructor({ tools, ...open }: AdapterOpenOptions, clock: SessionClock) {
+    this.#onlyTools = tools?.preAllowed ?? [];
     if (tools) {
       this.#tools = new CodexTools(tools, (text) => {
         this.#open.log(text);
@@ -387,6 +403,23 @@ class CodexSession implements AdapterSession {
       });
   }
 
+  get #access(): Access {
+    return this.#open.onlyTools ? "reading" : this.#mode;
+  }
+
+  async prepare(): Promise<void> {
+    let problem: string | undefined;
+    try {
+      await this.#openThread();
+      problem = this.#failure ?? (this.#thread ? undefined : "Codex did not open the conversation");
+    } catch (error) {
+      problem = error instanceof OnlyToolsProblem ? error.message : this.#failureOf(error);
+    }
+    if (problem === undefined) return;
+    await this.close();
+    throw new OnlyToolsError(codexAuthor, this.#open.clean.cut(problem, maxAgentTextLength));
+  }
+
   stopSuggestions(): void {
     this.#suggestions?.stop();
   }
@@ -460,6 +493,7 @@ class CodexSession implements AdapterSession {
   }
 
   async setMode(mode: PermissionMode): Promise<ModeSwitch> {
+    if (this.#open.onlyTools) return { outcome: "switched" };
     const failed = { outcome: "failed", text: unconfirmed } as const;
     if (this.#over || this.#failure || this.#switching) return failed;
     if (mode === this.#mode) return { outcome: "switched" };
@@ -513,7 +547,7 @@ class CodexSession implements AdapterSession {
     if (params.threadId !== this.#thread) {
       if (!this.#lookingUp && (this.#thread || !this.#turn)) return;
       const text = accessMismatch(
-        this.#lookingUp ?? this.#mode,
+        this.#lookingUp ?? this.#access,
         settings,
         settings.sandboxPolicy,
         this.#open.clean,
@@ -525,7 +559,7 @@ class CodexSession implements AdapterSession {
       return;
     }
     const text = accessMismatch(
-      change?.mode ?? this.#mode,
+      change?.mode ?? this.#access,
       settings,
       settings.sandboxPolicy,
       this.#open.clean,
@@ -698,7 +732,7 @@ class CodexSession implements AdapterSession {
         return this.#report({ type: "turn-ended", outcome: "interrupted" });
       result = await this.#request("turn/start", {
         threadId: this.#thread,
-        ...turnAccess(this.#mode),
+        ...turnAccess(this.#access),
         clientUserMessageId: randomUUID(),
         input,
         ...pair,
@@ -828,7 +862,7 @@ class CodexSession implements AdapterSession {
 
   async #resolveDefault(): Promise<string> {
     if (this.#defaultModel) return this.#defaultModel;
-    this.#lookingUp = this.#mode;
+    this.#lookingUp = this.#access;
     try {
       return await this.#readDefault();
     } finally {
@@ -838,7 +872,7 @@ class CodexSession implements AdapterSession {
   }
 
   async #readDefault(): Promise<string> {
-    const mode = this.#mode;
+    const mode = this.#access;
     let result: unknown;
     try {
       result = await this.#request("thread/start", { ...threadAccess(mode), ephemeral: true });
@@ -882,7 +916,7 @@ class CodexSession implements AdapterSession {
     this.#models = configuredModels(models, config);
     const model =
       this.#choice.model ?? (source === undefined ? undefined : await this.#resolveDefault());
-    const access = threadAccess(this.#mode);
+    const access = threadAccess(this.#access);
     const request = (config: Fields) => {
       const serviceTier = this.#open.fast && model ? this.#find(model)?.fastTier : undefined;
       if (this.#open.fast && !serviceTier)
@@ -903,14 +937,17 @@ class CodexSession implements AdapterSession {
     };
     let result: unknown;
     try {
-      const tools = this.#tools?.config(config);
+      const given = this.#tools?.config(config);
+      const tools = this.#open.onlyTools ? onlyToolsConfig(config, given) : given;
+      if (this.#open.onlyTools && !tools)
+        throw new OnlyToolsProblem("Codex did not list its MCP servers");
       if (this.#over || this.#outputEnded || this.#failure) return;
-      if (this.#turn?.interrupt !== "none")
+      if (this.#open.onlyTools ? this.#turn : this.#turn?.interrupt !== "none")
         return this.#report({ type: "turn-ended", outcome: "interrupted" });
       try {
         result = await request({ ...access.config, ...tools });
       } catch (error) {
-        if (!tools || !toolsRefused(error)) throw error;
+        if (!tools || this.#open.onlyTools || !toolsRefused(error)) throw error;
         this.#tools?.fail();
         try {
           result = await request(access.config);
@@ -937,7 +974,7 @@ class CodexSession implements AdapterSession {
       return undefined;
     }
     const otherAccess =
-      accessMismatch(this.#mode, result, result.sandbox, this.#open.clean) ??
+      accessMismatch(this.#access, result, result.sandbox, this.#open.clean) ??
       this.#opening.get(thread);
     this.#opening.clear();
     if (otherAccess !== undefined) {
@@ -951,6 +988,14 @@ class CodexSession implements AdapterSession {
     this.#mapping.threadOpened(thread, openedModel);
     this.#report({ type: "reference", reference: thread });
     await this.#tools?.check(thread, this.#rpc, this.#clock);
+    if (this.#open.onlyTools) {
+      const problem = await onlyToolsProblem(
+        (method, params) => this.#request(method, params),
+        thread,
+        this.#onlyTools,
+      );
+      if (problem) throw new OnlyToolsProblem(problem);
+    }
     if (!this.#over && !this.#outputEnded && !this.#failure) await this.#skills();
   }
 

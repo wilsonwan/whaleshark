@@ -28,6 +28,7 @@ export interface HandlerSetupOptions {
   forwardSocket?: HandlerOptions["forwardSocket"];
   grant?: import("./tools/endpoint.ts").SessionTools["grant"];
   onStop?: (close: () => Promise<void>) => void;
+  /** Told the first catalogue served, which is the one of the sessions. */
   onTools?: (options: Omit<ToolCallsOptions, "log">) => void;
   directory?: Directory;
   db?: DatabaseSync;
@@ -52,6 +53,7 @@ export interface HandlerSetupOptions {
  * made-up paths unless the test gives its own, so nothing reads the real home folder.
  */
 export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
+  let served = false;
   return createHandlers(
     {
       directory: options.directory ?? new Directory(),
@@ -66,7 +68,8 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
         url: "http://127.0.0.1:1/mcp",
         containsToken: () => false,
         serve: (tools) => {
-          options.onTools?.(tools);
+          if (!served) options.onTools?.(tools);
+          served = true;
           return {
             grant:
               options.grant ??

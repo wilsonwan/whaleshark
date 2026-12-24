@@ -17,3 +17,4 @@ export {
 } from "./overlays";
 export { showToolsTab } from "./tools-tab";
 export { setToolsWide } from "./tools-wide";
+export { resetToolTabs } from "./tool-tabs";

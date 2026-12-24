@@ -218,7 +218,7 @@ export type TurnOutcome =
   /** The agent ended it after an interrupt the user did not ask for. */
   | { kind: "interrupted" };
 
-function settlement(outcome: TurnOutcome): { turnEnd?: ItemContent; state: SessionState } {
+export function settlement(outcome: TurnOutcome): { turnEnd?: ItemContent; state: SessionState } {
   switch (outcome.kind) {
     case "done":
       return { state: "done" };
@@ -270,6 +270,19 @@ export function unexpectedExit(exit: { code: number | null; signal: string | nul
   return exit.signal === "SIGKILL" || exit.code === sigkillAsExitCode
     ? `The agent was stopped from outside, most likely because the computer ran out of memory (${cause})`
     : `The agent stopped unexpectedly with ${cause}`;
+}
+
+/** What a side chat beside a session starts from. */
+export interface SideChatSource {
+  session: Readonly<SessionRecord>;
+  /** Why the session has no side chat now, such as that it is archived. */
+  refusal: MethodError | undefined;
+  /** Whether a turn of the session runs. */
+  working: boolean;
+  folder: string;
+  trusted: boolean;
+  /** Replaces the secrets the session was given. */
+  scrub: Readonly<Record<"content" | "withheld", (content: ItemContent) => ItemContent>>;
 }
 
 export interface SessionsProjects {
@@ -2205,6 +2218,40 @@ export class Sessions implements ToolSessions {
   #reopen(live: Live, reason: string) {
     if (live.turn === undefined) void this.#closeAgent(live, reason);
     else live.closeAfterTurn ??= reason;
+  }
+
+  /** Fails only when no session has the id. */
+  sideChatSource(id: string): SideChatSource {
+    const live = this.#get(id);
+    const project = this.#projectOf(live);
+    const { secrets } = live;
+    return {
+      session: live.record,
+      refusal: this.#sideChatRefusal(live),
+      working: live.turn !== undefined,
+      folder: this.#owner(id).record.worktree?.sessionFolder ?? project?.path ?? "",
+      trusted: project?.trust === "trusted",
+      scrub: {
+        content: (content) => secrets.scrubContent(content),
+        withheld: (content) => secrets.withheld(content),
+      },
+    };
+  }
+
+  #sideChatRefusal(live: Live): MethodError | undefined {
+    const { archivedAt, project, id } = live.record;
+    if (archivedAt !== null || !this.#projectOf(live) || this.#removing.has(project))
+      return new MethodError(
+        errorCode.sessionArchived,
+        "The session is archived, so it has no side chat",
+      );
+    try {
+      this.#refuseClaim(id);
+      this.#refuseWorktree(live);
+    } catch (error) {
+      if (error instanceof MethodError) return error;
+      throw error;
+    }
   }
 
   /** Fails with `not_found` when no session has the id. */

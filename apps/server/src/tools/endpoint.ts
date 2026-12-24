@@ -177,7 +177,7 @@ export class ToolsEndpoint {
   #relay?: CommandRelay;
   #tokens = new TokenStore();
   #refusals: Refusals;
-  #served: Served | undefined;
+  #served = new WeakMap<Grant, Served>();
   #stopped: Promise<void> | undefined;
   #reading = new AbortController();
 
@@ -238,7 +238,10 @@ export class ToolsEndpoint {
     return this.#tokens.contains(text);
   }
 
-  /** Serves a catalogue. Before this, no token is live, so every call is refused. */
+  /**
+   * Serves a catalogue to the sessions that its answer grants. Another call serves another
+   * catalogue beside it. Before the first, no token is live, so every call is refused.
+   */
   serve(options: Omit<ToolCallsOptions, "log">): SessionTools {
     const calls = new ToolCalls({ ...options, log: this.#options.log });
     const { catalogue } = options;
@@ -247,7 +250,7 @@ export class ToolsEndpoint {
       return name === "find_tools" ? { ...tool, description: searchOnlyDescription } : tool;
     });
     const listBytes = encodedBytes({ tools: fullList });
-    this.#served = { catalogue, calls, fullList };
+    const served = { catalogue, calls, fullList };
     return {
       relay: (options) => {
         this.#relay = new CommandRelay(options);
@@ -257,6 +260,7 @@ export class ToolsEndpoint {
         const earlier = this.#tokens.ofSession(session);
         if (earlier !== undefined) this.#revoke(earlier);
         const { token, grant } = this.#tokens.issue(session, options.clock.now());
+        this.#served.set(grant, served);
         const revoke = () => this.#revoke(grant);
         return {
           tools: {
@@ -462,7 +466,7 @@ export class ToolsEndpoint {
   }
 
   async #link(grant: Grant): Promise<McpLink | undefined> {
-    const served = this.#served;
+    const served = this.#served.get(grant);
     if (served === undefined) return undefined;
     const { catalogue, calls } = served;
     const listsOnce = (grant.listsOnce ??= false);

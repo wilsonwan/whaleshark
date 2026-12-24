@@ -15,7 +15,7 @@ import {
   keepEnd,
   maxContentBytes,
 } from "./item-size.ts";
-import { inTransaction, type SessionStore, type StoredItem } from "./session-store.ts";
+import { inTransaction, type StoredItem, type TimelineStore } from "./session-store.ts";
 
 export interface SessionClock {
   now(): number;
@@ -134,7 +134,7 @@ function ran({ time, held, heldSince }: Entry, now: number): number {
 
 export interface TimelineOptions {
   sessionId: string;
-  store: SessionStore;
+  store: TimelineStore;
   clock: SessionClock;
   /** The session's sequence number. */
   seq: number;

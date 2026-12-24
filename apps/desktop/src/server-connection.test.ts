@@ -125,6 +125,7 @@ describe("hello and states", () => {
         "dictation-recommend",
         "say-instead",
         "shared-projects",
+        "side-chats",
         "portForwardStreams",
         "phoneDoor",
         "hub-reach",

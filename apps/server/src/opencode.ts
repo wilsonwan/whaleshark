@@ -12,11 +12,14 @@ import {
   OpenCodeModels,
 } from "./opencode-models.ts";
 import { clearOpenCodeInbox, OpenCodeSteering } from "./opencode-steering.ts";
-import type { AgentCapabilities, AgentCommand, Answer, PermissionMode } from "@whaleshark/protocol";
+import type { AgentCommand, Answer, PermissionMode } from "@whaleshark/protocol";
 import { maxTurnRequests, OpenCodeRequests } from "./opencode-requests.ts";
-import { OpenCodeMcp } from "./opencode-mcp.ts";
-import { permissions } from "./opencode-permissions.ts";
+import { OpenCodeMcp, toolActions } from "./opencode-mcp.ts";
+import { onlyToolsRules, permissions } from "./opencode-permissions.ts";
+import { onlyToolsProblem } from "./opencode-only-tools.ts";
+import { OnlyToolsError } from "./adapter.ts";
 import type {
+  AdapterCapabilities,
   AdapterAttachment,
   AdapterEvent,
   AdapterOpenOptions,
@@ -57,10 +60,10 @@ export function installedOpenCode(env: AgentEnvironment): OpenCodeProgram | unde
 interface Options {
   locate: (env: AgentEnvironment) => OpenCodeProgram | undefined;
   clock?: SessionClock;
-  omit?: (keyof AgentCapabilities)[];
+  omit?: (keyof AdapterCapabilities)[];
 }
 
-const supported: AgentCapabilities = {
+const supported: AdapterCapabilities = {
   steer: true,
   models: true,
   compact: true,
@@ -127,6 +130,7 @@ export function openCodeAdapter({
     capabilities,
     tools: "http",
     copies: true,
+    onlyTools: true,
     async readLimits(options) {
       return readOpenCodeLimits(locate(options.env), options);
     },
@@ -168,7 +172,7 @@ export function openCodeAdapter({
         );
       checkFolder(open.folder);
       const mcp = new OpenCodeMcp(tools, open, clock);
-      return new OpenCodeAdapterSession(open, mcp, async (signal, onExit) => {
+      const session = new OpenCodeAdapterSession(open, mcp, async (signal, onExit) => {
         const version = await readProgramVersion({
           ...program,
           cwd: open.folder,
@@ -188,6 +192,8 @@ export function openCodeAdapter({
         const server = await startOpenCode(program, open, clock, onExit, signal, !!mcp.token);
         return new OpenCodeSession(open, server, clock, capabilities, mcp);
       });
+      if (tools && open.onlyTools) await session.prepare(tools.preAllowed);
+      return session;
     },
   };
 }
@@ -263,7 +269,7 @@ export class OpenCodeSession {
   #exited = false;
   #processClosing = false;
 
-  #capabilities: AgentCapabilities;
+  #capabilities: AdapterCapabilities;
   #models: OpenCodeModels;
   #modelChanges = new Set<Promise<ModelSwitch>>();
   #generation = 0;
@@ -294,7 +300,21 @@ export class OpenCodeSession {
     void this.#listen(server.events);
   }
 
+  async prepare(names: readonly string[]): Promise<void> {
+    await (this.#preparing = this.#prepare().finally(() => {
+      this.#preparing = undefined;
+    }));
+    const problem =
+      this.#failure ??
+      (await onlyToolsProblem(this.#server.http, this.#id, onlyToolsRules(toolActions(names))));
+    if (problem) throw new Error(problem);
+  }
+
   async #rules(mode: PermissionMode) {
+    if (this.#open.onlyTools) {
+      this.#applied = this.#mcp.actions;
+      return onlyToolsRules(this.#applied);
+    }
     const config = mode === "full-access" ? undefined : await this.#server.http.get("/config");
     if (mode !== "full-access") {
       this.#mcp.checkConfiguration(config);
@@ -1224,6 +1244,18 @@ class OpenCodeAdapterSession implements AdapterSession {
 
   get closing(): boolean {
     return this.#closing !== undefined || this.#connection?.closed === true;
+  }
+
+  async prepare(names: readonly string[]): Promise<void> {
+    try {
+      this.#connection = await this.#connect(new AbortController().signal, (exit) =>
+        this.#connection?.exited(exit),
+      );
+      await this.#connection.prepare(names);
+    } catch (error) {
+      await this.close();
+      throw new OnlyToolsError("OpenCode", error instanceof Error ? error.message : lostTouch);
+    }
   }
 
   startTurn(text: string, attachments: readonly AdapterAttachment[]) {

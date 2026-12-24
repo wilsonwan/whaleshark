@@ -69,6 +69,7 @@ describe("the dictation methods", () => {
         "dictation-recommend",
         "say-instead",
         "shared-projects",
+        "side-chats",
       ],
     });
   });

@@ -6,6 +6,7 @@ import { setupOffer } from "./agent-setup/commands.ts";
 import { agentEnvironment, MissingSecretError, type AgentVariablesReader } from "./variables.ts";
 import { cutString } from "./item-size.ts";
 import { quote } from "./log.ts";
+import { hasSideChats } from "./side-chats/agent.ts";
 import type { SessionClock } from "./timeline.ts";
 
 export const checkMs = 10_000;
@@ -106,7 +107,7 @@ export class AgentChecks {
             setup: setupOffer(adapter.setup, await this.#options.environment(), check.state),
           }),
           permissionModes: this.#options.modes.offered(adapter.id),
-          capabilities: adapter.capabilities,
+          capabilities: { ...adapter.capabilities, sideChat: hasSideChats(adapter) },
         };
       }),
     );

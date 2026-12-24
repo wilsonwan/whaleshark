@@ -665,6 +665,7 @@ describe("the sample set", () => {
       spendReset: true,
       subagents: true,
       stopSubagent: true,
+      sideChat: true,
       relayedServers: true,
       audio: false,
     });

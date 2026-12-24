@@ -12,6 +12,7 @@ import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
 import { sharedProjectsFeature } from "./shared-projects.ts";
+import { sideChatsFeature } from "./side-chats.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
 import { speechRecommendationFeature } from "./speech-recommendation.ts";
 
@@ -64,6 +65,7 @@ export const supportedFeatures: readonly string[] = [
   speechRecommendationFeature,
   sayInsteadFeature,
   sharedProjectsFeature,
+  sideChatsFeature,
 ];
 
 /**
@@ -127,6 +129,8 @@ export const androidAppName = "whaleshark-android";
  * `dictation-recommend`: it says which speech model suits a person with `dictation.recommend`.
  * `shared-projects`: it tells which projects are the same on several computers, shares their name
  * and how their sessions start, and gets one from another computer with `projects.bring`.
+ * `side-chats`: it keeps a chat beside a session, with the `sideChats.*` methods, for agents whose
+ * capabilities have `sideChat`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -173,6 +177,7 @@ export const serverFeatures: readonly string[] = [
   speechRecommendationFeature,
   sayInsteadFeature,
   sharedProjectsFeature,
+  sideChatsFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

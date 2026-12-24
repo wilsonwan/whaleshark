@@ -590,7 +590,7 @@ describe("tool tabs", () => {
       within(list()!)
         .getAllByRole("button")
         .map((entry) => entry.textContent),
-    ).toEqual(["ChangesC", "GitG", "PRsP", "FilesF", "BrowserB", "SubagentsS"]);
+    ).toEqual(["ChangesC", "GitG", "PRsP", "FilesF", "BrowserB", "SubagentsS", "Side chatA"]);
     expect(screen.queryByRole("button", { name: "Open a tab" })).toBeNull();
     await user.keyboard("f");
     expect(tabs()).toEqual(["Files"]);
