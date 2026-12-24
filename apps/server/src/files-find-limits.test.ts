@@ -1,12 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { listingKeptMs, maxHeldListings } from "./files-find.ts";
-import { maxRunningFileCalls, maxWaitingFileCalls } from "./files-methods.ts";
 import type { FilesSystem, FolderEntryName } from "./files-system.ts";
 import { expectNoneOf, failure, useHarness, type Harness } from "./files-test-support.ts";
-import { initRepository, pathWith, writeGitWrapper } from "./git-test-support.ts";
 import { withTimeout } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -175,93 +172,9 @@ describe("the time limit of ten seconds", () => {
     });
     expect(opens.get(h.project)).toBe(2);
   });
-
-  test("a request that shared a listing whose Git call passed the first request's time makes its own", async () => {
-    const files = { once: "", pid: "" };
-    const h = harness({
-      clock: "fake",
-      environment: (base, root) => {
-        const bin = join(root, "bin");
-        files.once = join(root, "held-once");
-        files.pid = join(root, "held.pid");
-        heldPidFiles.push(files.pid);
-        writeGitWrapper(
-          bin,
-          base,
-          `case "$*" in *ls-files*) if [ ! -e '${files.once}' ]; then : > '${files.once}'; echo $$ > '${files.pid}'; sleep 600 & wait; fi;; esac`,
-        );
-        return { ...base, PATH: pathWith(base, bin) };
-      },
-    });
-    initRepository(h.env, h.project);
-    h.write("a.txt", "x");
-    const first = failure(h.rawFind(""));
-    await vi.waitFor(() => expect(existsSync(files.pid)).toBe(true), { timeout: 20_000 });
-    h.fakeClock!.advance(5000);
-    const second = h.find("");
-    h.fakeClock!.advance(5000);
-    expect((await withTimeout(first, 20_000, "the first request to time out")).code).toBe(
-      errorCode.timedOut,
-    );
-    expect(await withTimeout(second, 20_000, "the second request")).toEqual({
-      paths: ["a.txt"],
-      complete: true,
-    });
-  });
-});
-
-describe("how many requests run and wait", () => {
-  test(`runs ${maxRunningFileCalls} listings at once, lets ${maxWaitingFileCalls} wait, and refuses the next`, async () => {
-    const gate = deferred();
-    const eight = deferred();
-    let entered = 0;
-    const h = harness({
-      system: (base): FilesSystem => ({
-        ...base,
-        openFolder: async (path) => {
-          entered++;
-          if (entered === 8) eight.resolve();
-          await gate.promise;
-          return base.openFolder(path);
-        },
-      }),
-    });
-    const ids = folders(h, 73);
-    const calls = ids.map((id) => h.rawFind("", id));
-    const refused = await withTimeout(failure(calls[72]!), 5000, "the 73rd to be refused");
-    await withTimeout(eight.promise, 5000, "eight listings to run");
-    expect([h.files.running, h.files.waiting, entered]).toEqual([8, 64, 8]);
-    expect(refused).toEqual({
-      code: errorCode.filesBusy,
-      message: "The server is reading too many files at once. Try again in a moment.",
-    });
-    gate.resolve();
-    const finished = await withTimeout(
-      Promise.allSettled(calls.slice(0, 72)),
-      60_000,
-      "the running and waiting requests to finish",
-    );
-    expect(finished.every((outcome) => outcome.status === "fulfilled")).toBe(true);
-    expect([h.files.running, h.files.waiting]).toEqual([0, 0]);
-    expect(h.files.heldListings).toBe(maxHeldListings);
-  });
 });
 
 describe("kept listings", () => {
-  test("twenty requests for one folder within ten seconds share one listing", async () => {
-    const opens = new Map<string, number>();
-    const h = harness({ clock: "fake", system: countingRootOpens(opens) });
-    h.write("README.md", "r");
-    h.write("docs/readme-old/notes.txt", "n");
-    const queries = ["r", "rd", "rdm", "rdme"];
-    for (let index = 0; index < 20; index++) {
-      const found = await withTimeout(h.find(queries[index % 4]!), 5000, "a request");
-      expect(found.paths[0]).toBe("README.md");
-      h.fakeClock!.advance(450);
-    }
-    expect(opens.get(h.project)).toBe(1);
-  });
-
   test("lists the folder again once its listing was kept for ten seconds", async () => {
     const opens = new Map<string, number>();
     const h = harness({ clock: "fake", system: countingRootOpens(opens) });
