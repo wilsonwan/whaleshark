@@ -6,7 +6,14 @@ import { z } from "zod";
 import { osReason } from "../exit.ts";
 import { checkAttributes, type AttributeName, type Attributes } from "./attributes.ts";
 import { endingOf } from "./errors.ts";
-import { eventsFile, modelsFile, openFile, RecordFiles, tracesFile } from "./files.ts";
+import {
+  eventsFile,
+  modelsFile,
+  openFile,
+  RecordFiles,
+  tracesFile,
+  type WrittenFile,
+} from "./files.ts";
 import { ModelNumbers } from "./models.ts";
 import { readOpenSpans, type OpenSpans } from "./open-spans.ts";
 import { operations, type EventName, type Operation, type OperationName } from "./operations.ts";
@@ -42,6 +49,13 @@ interface StartOptions {
   root?: boolean;
   /** Milliseconds since 1970, when it began before now. */
   start?: number;
+}
+
+/** Gets each line of the record once it is in its file. Neither method may throw. */
+export interface Onward {
+  take(file: WrittenFile, line: string): void;
+  /** The record was switched off and deleted. */
+  forget(): void;
 }
 
 export interface RecordOptions {
@@ -165,6 +179,7 @@ export class Record {
   #timer: NodeJS.Timeout | undefined;
   #urgent = false;
   #writing: Promise<void> = Promise.resolve();
+  #onward: Onward | undefined;
   #failedAt: number | undefined;
 
   constructor(options: RecordOptions = {}) {
@@ -201,7 +216,12 @@ export class Record {
     if (!on) {
       this.#state = "off";
       this.#forget();
-      this.#writing = this.#writing.then(() => files.remove()).catch(this.#failed);
+      this.#writing = this.#writing
+        .then(() => {
+          this.#onward?.forget();
+          return files.remove();
+        })
+        .catch(this.#failed);
       return;
     }
     if (this.#state === "on") return;
@@ -209,6 +229,15 @@ export class Record {
     this.#open(files);
     this.#state = "on";
     this.#schedule(true);
+  }
+
+  /** Hands on what is recorded from now on, and nothing from before. */
+  async sendTo(onward: Onward | undefined): Promise<void> {
+    if (this.#state === "on") this.#write();
+    this.#writing = this.#writing.then(() => {
+      this.#onward = onward;
+    });
+    await this.#writing;
   }
 
   start(operation: OperationName, attributes: Attributes = {}, options: StartOptions = {}): Span {
@@ -513,7 +542,10 @@ export class Record {
       }
       const batch = this.#takeBatch();
       try {
-        for (const [file, line] of batch.lines) await files.append(file, line);
+        for (const [file, line] of batch.lines) {
+          await files.append(file, line);
+          this.#onward?.take(file, line);
+        }
         if (batch.open) await files.replace(openFile, batch.open);
         if (batch.models) await files.replace(modelsFile, batch.models);
         this.#failedAt = undefined;
@@ -556,7 +588,7 @@ export class Record {
       });
       spans.set(resource, list);
     }
-    const lines: [typeof tracesFile | typeof eventsFile, string][] = [
+    const lines: [WrittenFile, string][] = [
       ...[...spans].flatMap(([resource, list]) =>
         inPieces(list).map(
           (some) => [tracesFile, tracesLine(resource, some)] as [typeof tracesFile, string],

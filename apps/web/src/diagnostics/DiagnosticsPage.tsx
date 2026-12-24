@@ -22,7 +22,8 @@ import { Findings } from "./Findings";
 import { LongestTurns } from "./LongestTurns";
 import { isEmpty, merge, type Read } from "./merge";
 import { totalOf } from "./parts";
-import { useReadings, type Reading } from "./reading";
+import { canSend, useReadings, type Reading } from "./reading";
+import { ReceiverRow } from "./Receiver";
 import { exportAll, fileName } from "./save";
 import { ThingsTable } from "./ThingsTable";
 import { TimeColumns } from "./TimeColumns";
@@ -30,7 +31,7 @@ import { rangeNames } from "./words";
 
 const everyComputer = "";
 const ranges = reportRanges.map((value) => ({ value, label: rangeNames[value] }));
-const about = "What was slow or failed. Kept on each computer, never sent anywhere.";
+const about = "What was slow or failed. Each computer keeps its own record.";
 /** The start of a sentence. A name that a person gave stays as it is. */
 const atStart = (name: string) => name.replace(/^this computer$/, "This computer");
 
@@ -103,6 +104,9 @@ function RecordSwitches({ targets }: { targets: readonly SettingsTarget[] }) {
           }
           description="Times, counts and errors only. No messages, names or code. Turning it off deletes it"
         />
+      ))}
+      {targets.filter(canSend).map((target) => (
+        <ReceiverRow key={target.machine} target={target} several={targets.length > 1} />
       ))}
     </SettingsGroup>
   );

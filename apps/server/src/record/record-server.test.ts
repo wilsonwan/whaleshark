@@ -23,6 +23,7 @@ import {
   waitForState,
 } from "../test-session-server.ts";
 import { withTimeout, type ProtocolClient } from "../test-support.ts";
+import { startProvider } from "../dictation/test-cloud.ts";
 import { recordFolderName } from "./files.ts";
 import { readEvents, readSpans, recordText } from "./test-reading.ts";
 
@@ -364,4 +365,40 @@ test("switching the record off removes it, and it stays off", async () => {
   await stop(server);
   await stop(await start());
   expect(() => statSync(recordFolder())).toThrow();
+});
+
+test("the record goes to the receiver a person names, and again after a start", async () => {
+  const got: { path: string; body: string }[] = [];
+  const service = await startProvider(async (request, response) => {
+    got.push({ path: request.url!, body: await streamText(request) });
+    response.end();
+  });
+  try {
+    let server = await start();
+    let client = await connect();
+    await refusal(client.client.call("projects.add", { path: `/nowhere/${mark}` }));
+    await client.client.call("record.testReceiver", { address: service.origin });
+    expect(got).toHaveLength(2);
+    await client.client.call("record.setReceiver", { address: service.origin, key: secret });
+    expect(await client.client.call("record.receiver", {})).toEqual({
+      address: service.origin,
+      keySet: true,
+    });
+    await stop(server);
+    got.length = 0;
+
+    server = await start();
+    client = await connect();
+    await refusal(client.client.call("projects.add", { path: `/nowhere/${mark}` }));
+    await vi.waitFor(
+      () => expect(got.map(({ body }) => body).join("\n")).toContain("call projects.add"),
+      { timeout: 20_000 },
+    );
+    const text = got.map(({ body }) => body).join("\n");
+    expect(text).toContain("server_start");
+    for (const piece of [mark, dataDir, service.origin]) expect(text).not.toContain(piece);
+    await stop(server);
+  } finally {
+    await service.close();
+  }
 });

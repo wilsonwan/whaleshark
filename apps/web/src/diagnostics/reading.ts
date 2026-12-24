@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useState } from "react";
 import {
   diagnosticsFeature,
   recordFeature,
+  recordReceiverFeature,
   type DiagnosticsReport,
   type ReportRange,
 } from "@whaleshark/protocol";
@@ -94,6 +95,9 @@ export function useReadings(targets: readonly SettingsTarget[], range: ReportRan
     };
   });
 }
+
+export const canSend = ({ connection }: SettingsTarget) =>
+  ready(connection) && hasFeature(connection, recordReceiverFeature);
 
 export const canExport = ({ connection, settings }: SettingsTarget) =>
   ready(connection) && settings?.keepRecord !== false && hasFeature(connection, recordFeature);

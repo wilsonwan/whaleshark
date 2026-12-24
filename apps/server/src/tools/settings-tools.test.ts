@@ -168,6 +168,12 @@ test("the model API methods are not agent tools", async () => {
   expect(await h.update({ titleWriter: "api" })).toEqual(refusal("not_allowed"));
 });
 
+test("the receiver of the record is out of an agent's reach", async () => {
+  const h = await scene();
+  for (const name of ["record.receiver", "record.setReceiver", "record.testReceiver"])
+    expect(await h.call(name, {})).toEqual({ unknownTool: name });
+});
+
 test("the settings that follow a person are out of an agent's reach", async () => {
   const h = await scene();
   for (const name of ["savedSettings.subscribe", "savedSettings.put"])

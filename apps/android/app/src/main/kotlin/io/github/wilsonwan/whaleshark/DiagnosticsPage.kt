@@ -32,8 +32,7 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import io.github.wilsonwan.whaleshark.theme.rowCorner
 
-private const val ABOUT_DIAGNOSTICS =
-    "What was slow or failed. Kept on each computer, never sent anywhere."
+private const val ABOUT_DIAGNOSTICS = "What was slow or failed. Each computer keeps its own record."
 private const val SHOWN_AT_FIRST = 6
 private const val OLD_ANSWER = 0.6f
 private const val CLOCK_PERIOD = 60_000L

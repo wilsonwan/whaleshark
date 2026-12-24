@@ -17,15 +17,16 @@ function validAddress(value: string) {
   );
 }
 
+export const serviceAddressSchema = z
+  .string()
+  .max(2048)
+  .refine(
+    validAddress,
+    "Use HTTPS (or HTTP on loopback) without credentials, a query or a fragment.",
+  );
 export const titleEndpointSchema = z.strictObject({
   kind: z.enum(["openai", "anthropic"]),
-  address: z
-    .string()
-    .max(2048)
-    .refine(
-      validAddress,
-      "Use HTTPS (or HTTP on loopback) without credentials, a query or a fragment.",
-    ),
+  address: serviceAddressSchema,
 });
 export const titleModelSchema = z
   .string()

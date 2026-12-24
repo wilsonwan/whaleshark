@@ -33,6 +33,7 @@ describe("compatibility", () => {
       "hub-mcp",
       "record",
       "diagnostics",
+      "record-receiver",
     ]);
   });
 
@@ -62,6 +63,7 @@ describe("compatibility", () => {
       "hub-mcp",
       "record",
       "diagnostics",
+      "record-receiver",
     ]);
   });
 
@@ -110,6 +112,7 @@ describe("compatibility", () => {
       "record",
       "diagnostics",
       "queue-edits",
+      "record-receiver",
     ]);
   });
 

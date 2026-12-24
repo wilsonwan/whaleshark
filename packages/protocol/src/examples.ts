@@ -4781,6 +4781,31 @@ const recordExamples = {
       },
     ],
   },
+  "record.receiver": {
+    params: [{}, {}, {}],
+    result: [
+      { address: null, keySet: false },
+      { address: "https://telemetry.example.org/otlp", keySet: true },
+      {
+        address: "http://localhost:4318",
+        keySet: false,
+        problem: "Could not reach the receiver.",
+      },
+    ],
+  },
+  "record.setReceiver": {
+    params: [
+      { address: "https://telemetry.example.org/otlp", key: "made-up-key" },
+      { address: "https://telemetry.example.org/otlp" },
+      { address: "http://localhost:4318", key: null },
+    ],
+    result: [{}, {}, {}],
+  },
+  "record.removeReceiver": { params: [{}], result: [{}] },
+  "record.testReceiver": {
+    params: [{ address: "https://telemetry.example.org/otlp", key: "made-up-key" }],
+    result: [{}],
+  },
 };
 const imageExamples = {
   "images.read": {
@@ -5604,6 +5629,10 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("record.add", 9460, recordExamples["record.add"].params),
     ...requests("record.export", 9465, recordExamples["record.export"].params),
     ...requests("record.report", 9480, recordExamples["record.report"].params),
+    ...requests("record.receiver", 31220, recordExamples["record.receiver"].params),
+    ...requests("record.setReceiver", 31223, recordExamples["record.setReceiver"].params),
+    ...requests("record.removeReceiver", 31226, recordExamples["record.removeReceiver"].params),
+    ...requests("record.testReceiver", 31227, recordExamples["record.testReceiver"].params),
     {
       type: "request",
       id: 9469,
@@ -5779,6 +5808,10 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(9460, recordExamples["record.add"].result),
     ...replies(9465, recordExamples["record.export"].result),
     ...replies(9480, recordExamples["record.report"].result),
+    ...replies(31220, recordExamples["record.receiver"].result),
+    ...replies(31223, recordExamples["record.setReceiver"].result),
+    ...replies(31226, recordExamples["record.removeReceiver"].result),
+    ...replies(31227, recordExamples["record.testReceiver"].result),
     refusal(
       1831,
       "same_branch",

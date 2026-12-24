@@ -273,6 +273,12 @@ export function routed(
           : reply;
       }),
     exportRecord: (machine, hours) => call(machine, (source) => source.exportRecord(hours)),
+    recordReceiver: (machine) => call(machine, (source) => source.recordReceiver()),
+    setRecordReceiver: (machine, params) =>
+      call(machine, (source) => source.setRecordReceiver(params)),
+    removeRecordReceiver: (machine) => call(machine, (source) => source.removeRecordReceiver()),
+    testRecordReceiver: (machine, params) =>
+      call(machine, (source) => source.testRecordReceiver(params)),
     usageReport: (machine, params) =>
       call(machine, async (source) => {
         const shown = directory.getState()?.machines.find((row) => row.id === machine);
@@ -386,6 +392,10 @@ export function bind(source: Explicit, machine: string): SessionSource {
     cleanUp: (selection) => source.cleanUp(machine, selection),
     diagnostics: (params) => source.diagnostics(machine, params),
     exportRecord: (hours) => source.exportRecord(machine, hours),
+    recordReceiver: () => source.recordReceiver(machine),
+    setRecordReceiver: (params) => source.setRecordReceiver(machine, params),
+    removeRecordReceiver: () => source.removeRecordReceiver(machine),
+    testRecordReceiver: (params) => source.testRecordReceiver(machine, params),
     usageReport: (params) => source.usageReport(machine, params),
     usageLimits: (params) => source.usageLimits(machine, params),
     spendReset: (params) => source.spendReset(machine, params),

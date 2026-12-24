@@ -83,7 +83,8 @@ again and compare the fingerprint.
 
 Each computer keeps [a record of what happened](what-stays-private.md#the-record-of-what-happened): what
 its server did, how long that took and what failed, without your messages, names or code. It is in
-`~/.whaleshark/record` and stays on that computer.
+`~/.whaleshark/record` and stays on that computer, unless you
+[send it to a receiver of your own](what-stays-private.md#send-the-record-to-a-receiver).
 
 Open **Settings**, then **Diagnostics**, on the desktop or on the phone. It shows what failed, what got
 slower, where the time went and the longest turns, for all your computers or for one. **Ask an agent**

@@ -1,4 +1,6 @@
 import { recordHandlers } from "./record/handlers.ts";
+import { record } from "./record/index.ts";
+import { RecordReceiver } from "./record/receiver.ts";
 import { systemFiles } from "./files-system.ts";
 import { payloadBytes, recordReply } from "./test-load.ts";
 import { setupAdapter } from "./agent-setup/test-adapter.ts";
@@ -429,7 +431,10 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "attachments.read": noAttachments,
     "images.read": noAttachments,
     "ports.list": noProjects,
-    ...recordHandlers(parts.dataDir),
+    ...recordHandlers(
+      parts.dataDir,
+      new RecordReceiver({ record, dataDir: parts.dataDir, log: parts.log }),
+    ),
     "files.find": noProjects,
     "forge.lineComment": noProjects,
     "forge.reply": noProjects,

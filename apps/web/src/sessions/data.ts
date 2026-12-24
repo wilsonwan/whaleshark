@@ -658,6 +658,14 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<Result<"record.report">>>;
   /** The record of the last hours as text to pass on, without ids or names. */
   exportRecord: (...args: [...T, hours: number]) => Promise<Outcome<Result<"record.export">>>;
+  recordReceiver: (...args: T) => Promise<Outcome<Result<"record.receiver">>>;
+  setRecordReceiver: (
+    ...args: [...T, params: Params<"record.setReceiver">]
+  ) => Promise<Outcome<void>>;
+  removeRecordReceiver: (...args: T) => Promise<Outcome<void>>;
+  testRecordReceiver: (
+    ...args: [...T, params: Params<"record.testReceiver">]
+  ) => Promise<Outcome<void>>;
 
   usageReport: (
     ...args: [...T, params: Params<"usage.report">]

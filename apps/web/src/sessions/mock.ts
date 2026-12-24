@@ -32,6 +32,7 @@ import {
   type Attachment,
   type KeptWorktrees,
   type ProjectRemoval,
+  type Result,
   type SessionLinks,
   entryPath,
 } from "@whaleshark/protocol";
@@ -1603,6 +1604,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }
 
   let titleKeySet = false;
+  let recordReceiver: Result<"record.receiver"> = { address: null, keySet: false };
 
   const sharedSettings: Partial<MachineSettings> = {};
 
@@ -1948,6 +1950,17 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     diagnostics: ({ range }) =>
       Promise.resolve(ok(sampleDiagnostics(range, sample.sessions, Date.now()))),
     exportRecord: (hours) => Promise.resolve(ok({ text: '{"whaleshark":"record"}\n', hours })),
+    recordReceiver: () => Promise.resolve(ok(recordReceiver)),
+    setRecordReceiver: ({ address, key }) => {
+      const keySet = key ? true : key === undefined && recordReceiver.keySet;
+      recordReceiver = { address, keySet };
+      return done;
+    },
+    removeRecordReceiver: () => {
+      recordReceiver = { address: null, keySet: false };
+      return done;
+    },
+    testRecordReceiver: () => done,
     usageReport: sampleReport(sample, () => state.settings?.priceOverrides ?? []),
     ...mockSetup(agents),
     forgeSignIn: () => options.forgeSignIn ?? null,

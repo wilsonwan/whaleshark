@@ -44,9 +44,10 @@ function inFolder<T>(path: string, create: boolean, use: (folder: string, stats:
 }
 
 export type Service = CloudProvider | ReadAloudService;
-type KeySlot = Service | "title-api";
+const ownSlots = ["title-api", "record-receiver"] as const;
+type KeySlot = Service | (typeof ownSlots)[number];
 /** What the keys are for, as messages say it. */
-type Purpose = "dictation" | "reading aloud" | "title API";
+type Purpose = "dictation" | "reading aloud" | "title API" | "record receiver";
 
 function checkPrivateFile(stats: Stats, purpose: Purpose): void {
   if (
@@ -129,7 +130,7 @@ export class CloudAccess {
       } else if (!this.#reported.has(provider)) {
         this.#reported.add(provider);
         this.#log(
-          `Ignoring the invalid or inaccessible ${this.#purpose} key${provider === "title-api" ? "" : ` for ${provider}`}`,
+          `Ignoring the invalid or inaccessible ${this.#purpose} key${ownSlots.some((slot) => slot === provider) ? "" : ` for ${provider}`}`,
         );
       }
       return undefined;
