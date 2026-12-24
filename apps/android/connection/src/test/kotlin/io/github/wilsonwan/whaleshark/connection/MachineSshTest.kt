@@ -211,6 +211,7 @@ class MachineSshTest {
                     "say-instead",
                     "side-chats",
                     "file-names",
+                    "go-on",
                     "agent-fields",
                     "github-sign-in",
                     "github-tool",

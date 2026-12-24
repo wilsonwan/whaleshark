@@ -53,6 +53,7 @@ internal enum class Operation {
     UNQUEUE,
     SEND,
     AGAIN,
+    GO_ON,
     STOP,
     MODE,
     MODEL,
@@ -292,6 +293,20 @@ internal class ComposerState(
     fun sendAgain(connection: Connected, message: ItemContent.User) {
         write(connection, Operation.AGAIN, { !it.running && it.archivedAt == null }) {
             send(id, message.text, attachments = message.attachments, again = true)
+        }
+    }
+
+    /** Tells the agent to continue the turn that failed, and leaves the draft alone. */
+    fun carryOn(connection: Connected) {
+        write(connection, Operation.AGAIN, { !it.running && it.archivedAt == null }) {
+            send(id, GO_ON_TEXT)
+        }
+    }
+
+    /** Lets the session go on by itself when its usage limit ends, or takes that back. */
+    fun goOn(connection: Connected, on: Boolean) {
+        write(connection, Operation.GO_ON, { !it.running && it.archivedAt == null }) {
+            goOn(id, on)
         }
     }
 

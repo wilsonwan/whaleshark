@@ -1385,6 +1385,19 @@ class FakeMachine(
                         )
                     }
             }
+            "sessions.goOn" ->
+                update(id) {
+                    putJsonObject("limitWait") {
+                        put(
+                            "resetsAt",
+                            data(id)["limitWait"]?.jsonObject?.get("resetsAt") ?: JsonNull,
+                        )
+                        put(
+                            "action",
+                            if (params.getValue("on").jsonPrimitive.boolean) "continue" else "none",
+                        )
+                    }
+                }
             "sessions.markUnread" -> {
                 manualUnread.add(id)
                 update(id) { put("unread", true) }
