@@ -22,22 +22,23 @@ class FloatingLinesTest : ShellFixture() {
     }
 
     @Test
-    fun theArchivedLineFloatsAboveTheTabsAndMovesNothing() = runTest {
+    fun theLineWithUndoStandsAboveTheTabsAndCoversNoRow() = runTest {
         openList(20)
         val title = title()
         val list = bounds("sessions")
         archive("s1")
         assertEquals(title, title())
-        assertEquals(list, bounds("sessions"))
-        val line = bounds("archived-line")
+        val line = bounds("undo-line")
         assertTrue(line.bottom <= bounds("place-FORGE").top)
-        assertTrue(line.top > list.top)
-        tag("archived-line").performTouchInput { click(centerLeft + Offset(80f, 0f)) }
+        assertEquals(list.top, bounds("sessions").top)
+        assertTrue(bounds("sessions").bottom <= line.top)
+        tag("undo-line").performTouchInput { click(centerLeft + Offset(80f, 0f)) }
         flush()
         tag("conversation").assertDoesNotExist()
         compose.mainClock.advanceTimeBy(9000)
-        tag("archived-line").assertDoesNotExist()
+        tag("undo-line").assertDoesNotExist()
         assertEquals(title, title())
+        assertEquals(list, bounds("sessions"))
     }
 
     @Test
@@ -47,11 +48,11 @@ class FloatingLinesTest : ShellFixture() {
         tap("session-s2")
         loaded("message")
         flush()
-        val line = bounds("archived-line")
+        val line = bounds("undo-line")
         val box = bounds("message")
         assertTrue(line.bottom <= box.top)
         assertTrue(line.bottom > bounds("conversation").top)
-        tap("dismiss-undo-archive")
+        tap("dismiss-undo")
         flush()
         assertEquals(box, bounds("message"))
     }
@@ -64,7 +65,7 @@ class FloatingLinesTest : ShellFixture() {
         tap("session-s2")
         loaded("message")
         flush()
-        val line = bounds("archived-line")
+        val line = bounds("undo-line")
         val page = bounds("conversation")
         assertTrue(line.left >= page.left && line.right <= page.right)
         assertTrue(line.bottom <= bounds("message").top)

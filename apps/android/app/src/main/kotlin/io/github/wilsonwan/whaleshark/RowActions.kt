@@ -75,8 +75,33 @@ internal class RowTarget(
     var used = false
 }
 
-/** A session that was just archived. [inside] says that it was done from the open session. */
-internal class JustArchived(val row: SessionRow, val epoch: String, val inside: Boolean)
+/** What was just done to a session. [inside] says that it was done from the open session. */
+internal class JustDone(
+    val row: SessionRow,
+    val epoch: String,
+    val action: RowAction,
+    val inside: Boolean,
+)
+
+/** What takes this action back, for the actions that offer it. */
+internal val RowAction.undo
+    get() =
+        when (this) {
+            RowAction.PIN -> RowAction.UNPIN
+            RowAction.UNPIN -> RowAction.PIN
+            RowAction.SNOOZE -> RowAction.WAKE
+            RowAction.ARCHIVE -> RowAction.UNARCHIVE
+            else -> null
+        }
+
+internal val JustDone.text
+    get() =
+        when (action) {
+            RowAction.PIN -> "Session pinned"
+            RowAction.UNPIN -> "Session unpinned"
+            RowAction.SNOOZE -> "Session snoozed"
+            else -> "Session archived"
+        }
 
 internal class RowActions(
     private val machine: MachineSessions,
@@ -93,20 +118,24 @@ internal class RowActions(
         failure = null
     }
 
-    var archived by mutableStateOf<JustArchived?>(null)
+    var done by mutableStateOf<JustDone?>(null)
         private set
 
-    fun dismissArchived() {
-        archived = null
+    fun dismissDone() {
+        done = null
     }
 
-    fun undoArchive() {
-        val last = archived ?: return
+    fun undo() {
+        val last = done ?: return
+        val back = last.action.undo ?: return
         val connection = machine.connection ?: return
-        archived = null
+        done = null
+        val session = machine.link.directory.snapshot.value.session(last.row.id)?.data
+        val section = (session as? EntityData.Session)?.section(now()) ?: return
         choose(
-            RowTarget(machine, connection, last.epoch, last.row, Section.ARCHIVED),
-            RowAction.UNARCHIVE,
+            RowTarget(machine, connection, last.epoch, last.row, section),
+            back,
+            undoing = true,
         )
     }
 
@@ -116,6 +145,8 @@ internal class RowActions(
         title: String = "",
         until: Long? = null,
         inside: Boolean = false,
+        undoing: Boolean = false,
+        finished: (succeeded: Boolean) -> Unit = {},
     ) {
         val id = target.row.id
         fun eligible(): Boolean {
@@ -140,11 +171,15 @@ internal class RowActions(
                 else -> true
             }
         }
-        if (target.used || busy(id) || !eligible()) return
+        if (target.used || busy(id) || !eligible()) {
+            finished(false)
+            return
+        }
         target.used = true
         pending[id] = Unit
         if (action == RowAction.UNREAD) machine.reads.cancelOpening(id)
         machine.scope.launch {
+            var succeeded = false
             try {
                 val result =
                     machine.actions.write(target.connection) {
@@ -165,10 +200,15 @@ internal class RowActions(
                     val verb = if (action == RowAction.WAKE) "wake" else action.label.lowercase()
                     failure =
                         "Could not $verb \"${target.row.isolatedTitle}\". ${result.displayMessage()}"
-                } else if (result is SessionResult.Success && action == RowAction.ARCHIVE)
-                    archived = JustArchived(target.row, target.epoch, inside)
+                } else if (result is SessionResult.Success) {
+                    succeeded = true
+                    if (action.undo != null && !undoing)
+                        done = JustDone(target.row, target.epoch, action, inside)
+                    else if (done?.row?.id == id) done = null
+                }
             } finally {
                 pending.remove(id)
+                finished(succeeded)
             }
         }
     }

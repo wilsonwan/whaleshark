@@ -193,8 +193,19 @@ function useExpanded(tree: Families, openId: string | null) {
   return { expanded, byPerson, expand };
 }
 
-function undoText(action: "archive" | "snooze", count: number, left: number) {
-  const what = action === "archive" ? "archived" : "snoozed";
+type UndoableAction = "archive" | "snooze" | "pin" | "unpin";
+
+const undone: Record<UndoableAction, string> = {
+  archive: "archived",
+  snooze: "snoozed",
+  pin: "pinned",
+  unpin: "unpinned",
+};
+
+const undoable = (action: string): action is UndoableAction => action in undone;
+
+function undoText(action: UndoableAction, count: number, left: number) {
+  const what = undone[action];
   const done = count === 1 ? `Session ${what}` : `${countSessions(count)} ${what}`;
   return left ? `${done}, ${left} left as ${left === 1 ? "it was" : "they were"}` : done;
 }
@@ -448,6 +459,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           if (!session) return;
           const section = sectionOf(session, latest.current.now);
           if (action === "archive") handlers.archive(session, section);
+          else if (action === "pin") handlers.pin(session);
           else if (until !== undefined) handlers.snooze(session, section, until);
         },
       }),
@@ -531,7 +543,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   };
   const [undo, setUndo] = useState<{
     targets: readonly MenuState[];
-    action: "archive" | "snooze";
+    action: UndoableAction;
     /** How many of the chosen sessions the action left alone. */
     left: number;
   }>();
@@ -540,24 +552,29 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     const timer = setTimeout(() => setUndo(undefined), 8000);
     return () => clearTimeout(timer);
   }, [undo]);
-  function perform(target: MenuState, until?: number) {
-    const action = until === undefined ? "archive" : "snooze";
+  function perform(target: MenuState, action: UndoableAction, until = 0) {
     if (!currentRoute(target)) return;
-    void run(target.session, action, async () => {
-      const result = await (until === undefined
-        ? target.source.archive(target.id)
-        : target.source.snooze(target.id, until));
+    const { source: owner, session, id } = target;
+    void run(session, action, async () => {
+      const result = await {
+        archive: () => owner.archive(id),
+        snooze: () => owner.snooze(id, until),
+        pin: () => owner.pin(id),
+        unpin: () => owner.unpin(id),
+      }[action]();
       if (result.ok) setUndo({ targets: [target], action, left: 0 });
       return result;
     });
   }
   async function undoLast({ targets, action }: NonNullable<typeof undo>) {
     setUndo(undefined);
-    for (const target of targets) {
+    for (const target of action === "unpin" ? targets.toReversed() : targets) {
       if (!currentRoute(target)) continue;
       const { source: owner, session, id } = target;
       if (action === "archive") await run(session, "unarchive", () => owner.unarchive(id));
-      else await run(session, "wake", () => owner.wake(id));
+      else if (action === "snooze") await run(session, "wake", () => owner.wake(id));
+      else if (action === "pin") await run(session, "unpin", () => owner.unpin(id));
+      else await run(session, "pin", () => owner.pin(id));
     }
   }
 
@@ -621,8 +638,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       });
     }
     setActing(false);
-    if (done.length && (action === "archive" || action === "snooze"))
-      setUndo({ targets: done, action, left });
+    if (done.length && undoable(action)) setUndo({ targets: done, action, left });
   }
   const actOnSelection = (action: SelectionAction, until = 0) => {
     const targets = offered[action].map((session) =>
@@ -650,7 +666,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     if (!currentRoute(target) || !archiveTree(target)) return;
     if (asksFirst("archive") && takesOthersAlong(target))
       setArchive({ targets: [target], left: 0 });
-    else perform(target);
+    else perform(target, "archive");
   };
 
   giveTitle.current = (id, text) => {
@@ -732,12 +748,12 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       }
       expand(session.id, next);
     },
-    pin: (session) => {
-      const { source: owner, id } = actionTarget(session, sectionOf(session, now));
-      if (session.pinnedAt === null) void run(session, "pin", () => owner.pin(id));
-      else void run(session, "unpin", () => owner.unpin(id));
-    },
-    snooze: (session, section, until) => perform(actionTarget(session, section), until),
+    pin: (session) =>
+      perform(
+        actionTarget(session, sectionOf(session, now)),
+        session.pinnedAt === null ? "pin" : "unpin",
+      ),
+    snooze: (session, section, until) => perform(actionTarget(session, section), "snooze", until),
     archive: (session, section) => archiveSession(actionTarget(session, section)),
     open: (session) => {
       clearSelection();
@@ -1011,7 +1027,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
                   const targets = confirming.map(({ target }) => target);
                   if (archive.targets.length > 1 || selection.has(targets[0]!.id))
                     void actOnAll("archive", targets, archive.left, 0);
-                  else perform(targets[0]!);
+                  else perform(targets[0]!, "archive");
                 }}
               >
                 Archive
@@ -1051,10 +1067,11 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
               source={menu.source}
               busy={busy.has(menuSession.id)}
               invoker={() => focusTarget(menu.id, menu.index)}
-              snooze={(until) => perform(menu, until)}
+              snooze={(until) => perform(menu, "snooze", until)}
               run={(action, call) => {
                 if (!currentRoute(menu)) return;
                 if (action === "archive") return archiveSession(menu);
+                if (action === "pin" || action === "unpin") return perform(menu, action);
                 void run(menuSession, action, call);
               }}
               onRename={() => {

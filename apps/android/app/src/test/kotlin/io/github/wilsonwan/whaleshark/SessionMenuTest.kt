@@ -30,7 +30,7 @@ class SessionMenuTest : ShellFixture() {
             tag("session-s1")
                 .fetchSemanticsNode()
                 .config[SemanticsActions.CustomActions]
-                .single()
+                .single { it.label == "More actions" }
                 .action()
         }
         choose("Mark as unread")
@@ -195,7 +195,7 @@ class SessionMenuTest : ShellFixture() {
         choose("Archive")
         tag("session-s1").assertDoesNotExist()
         text("Session archived").assertExists()
-        tap("undo-archive")
+        tap("undo")
         testScheduler.runCurrent()
         compose.waitForIdle()
         text("Session archived").assertDoesNotExist()
@@ -215,7 +215,7 @@ class SessionMenuTest : ShellFixture() {
         text("Session archived").assertDoesNotExist()
         more("s2")
         choose("Archive")
-        tap("dismiss-undo-archive")
+        tap("dismiss-undo")
         text("Session archived").assertDoesNotExist()
     }
 
@@ -229,7 +229,7 @@ class SessionMenuTest : ShellFixture() {
         flush()
         tag("conversation").assertDoesNotExist()
         tag("sessions").assertIsDisplayed()
-        tap("undo-archive")
+        tap("undo")
         flush()
         tag("session-s1").assertIsDisplayed()
         tag("conversation").assertDoesNotExist()

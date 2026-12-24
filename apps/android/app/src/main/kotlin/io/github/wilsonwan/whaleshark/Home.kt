@@ -177,6 +177,7 @@ internal fun HomePane(
         if (onlyEarlier && whole && view.earlier == null) view.earlier = true
     }
     StayAtTop(view.listState, list.all.firstOrNull()?.key)
+    val swipes = rememberSwipes(view.listState)
     TabPage(
         frame,
         listOfNotNull(
@@ -221,7 +222,7 @@ internal fun HomePane(
                 if (search == null) FilterChips(sources, filter, actions.filter)
                 notice()
                 if (opening) SlimText("Opening the session…")
-                Box(Modifier.weight(1f).testTag("home")) {
+                Box(Modifier.weight(1f).testTag("home").endsAboveUndo()) {
                     if (list.all.isEmpty() && archived.isEmpty() && inside.isEmpty()) {
                         if (words.isEmpty() || further.done(words))
                             HomeEmpty(shown, filter, words, actions)
@@ -241,6 +242,7 @@ internal fun HomePane(
                                         now,
                                         selected == row.key,
                                         several,
+                                        swipes = swipes,
                                     ) {
                                         actions.open(source.id, it, null)
                                     }
@@ -278,6 +280,7 @@ internal fun HomePane(
                                         false,
                                         several,
                                         found.place,
+                                        swipes,
                                     ) {
                                         actions.open(source.id, it, found.place)
                                     }

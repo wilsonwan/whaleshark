@@ -421,7 +421,10 @@ internal fun ShellScreen(shell: Shell) {
                         shell.message.value =
                             "The project ${removed.projectName.marked()} was removed."
                     }
-                    val left = sessions?.rowActions?.archived?.takeIf { it.inside }
+                    val left =
+                        sessions?.rowActions?.done?.takeIf {
+                            it.inside && it.action == RowAction.ARCHIVE
+                        }
                     LaunchedEffect(left) {
                         if (left == null || session != left.row.id) return@LaunchedEffect
                         session = null
@@ -1469,7 +1472,7 @@ internal fun ShellScreen(shell: Shell) {
                                             },
                                     )
                                 FloatingLines(floating, if (barShown) barHeight else 0.dp) {
-                                    for (choice in all) choice.sessions?.let { ArchivedNotice(it) }
+                                    for (choice in all) choice.sessions?.let { UndoLine(it) }
                                 }
                             }
                         }
