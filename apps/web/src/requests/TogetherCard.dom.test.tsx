@@ -214,6 +214,18 @@ test("when one answer fails, only that file is still asked, and the failure is s
   expect(source.getState()?.sessions[0]?.state).toBe("working");
 });
 
+test("words written after one answer failed are kept when that file is answered elsewhere", async () => {
+  const { source, user, answer } = await opened(zod, next);
+  await card("Read 2 files outside the project?");
+  answer.mockResolvedValueOnce(failed("The server is busy.", errorCode.invalidParams));
+  await user.click(button("Allow 2"));
+  await card("Read /home/ada/types/zod.d.ts?");
+  await user.type(screen.getByRole("textbox", { name: "What to do instead" }), "Skip it");
+  act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  expect(box.value).toBe("Skip it");
+});
+
 test("a file without a tick stays so when the oldest file is answered elsewhere", async () => {
   const { source, user } = await opened(zod, next, reading("r3", "/home/ada/hosts"));
   const rows = within(await card("Read 3 files outside the project?")).getAllByRole("checkbox");

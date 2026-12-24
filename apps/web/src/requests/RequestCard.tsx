@@ -1043,7 +1043,7 @@ async function answerEach(
   const last = inOrder ? answers.length - 1 : answers.length;
   await give(answers.slice(0, last));
   if (!failure) await give(answers.slice(last));
-  return { taken, failure: failure as Failure | null, wordsTaken };
+  return { taken, failure: failure as Failure | null, wordsTaken: wordsTaken && !failure };
 }
 
 /** How long a row has to be in sight before a button may answer for it, in milliseconds. */
