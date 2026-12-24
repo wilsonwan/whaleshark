@@ -1054,15 +1054,12 @@ class ClaudeCodeSession implements AdapterSession {
       this.#drop("a line from Claude Code that is not JSON");
       return;
     }
-    if (
-      !this.#servers ||
-      !(
-        typeof parsed === "object" &&
-        parsed !== null &&
-        "type" in parsed &&
-        parsed.type === "control_response"
-      )
-    )
+    if (typeof parsed !== "object" || parsed === null) {
+      this.#output.raw(line);
+      this.#drop("a line from Claude Code that is not an object");
+      return;
+    }
+    if (!this.#servers || !("type" in parsed && parsed.type === "control_response"))
       this.#output.raw(line, parsed);
     this.#process?.writeLine(this.#preAllowed ? initializationLine(parsed, line) : line);
   }

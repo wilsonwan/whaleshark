@@ -1,9 +1,9 @@
 import { plainText } from "./clean-text.ts";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { claudeCodeAdapter, notInstalledText } from "./claude-code.ts";
-import { messageOnly, readClaudeTitle } from "./claude-code-title.ts";
+import { claudeCodeTitle, messageOnly, readClaudeTitle } from "./claude-code-title.ts";
 import { MemoryProcesses } from "./test-sessions.ts";
 import { standIn, standInVersion } from "./test-setups.ts";
 import { temporaryFolder } from "./test-support.ts";
@@ -147,4 +147,31 @@ test("a branch name is the answer to the given instructions, as it is", async ({
     tools: "",
     persist: false,
   });
+});
+
+test("a program that keeps running is told to end as soon as its title is not wanted", async ({
+  onTestFinished,
+}) => {
+  const home = await temporaryFolder();
+  onTestFinished(home.remove);
+  const controller = new AbortController();
+  const title = claudeCodeTitle(
+    {
+      command: "/bin/bash",
+      args: ["-c", "trap 'touch ended; exit' TERM; touch started; while :; do sleep 0.05; done"],
+    },
+    {
+      clean: plainText,
+      text: "First",
+      folder: home.path,
+      env: { HOME: home.path, PATH: process.env.PATH ?? "" },
+      processes: new MemoryProcesses(),
+      signal: controller.signal,
+    },
+  );
+  const result = expect(title).rejects.toThrow();
+  await expect.poll(() => existsSync(join(home.path, "started")), { timeout: 10_000 }).toBe(true);
+  controller.abort();
+  await expect.poll(() => existsSync(join(home.path, "ended")), { timeout: 1500 }).toBe(true);
+  await result;
 });
