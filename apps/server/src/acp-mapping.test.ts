@@ -774,6 +774,25 @@ describe("the mapping", () => {
     });
   });
 
+  describe("keys", () => {
+    test("the same tool call id and message id in two turns give different items", () => {
+      const run = start(hooks);
+      run.feed(message("a", "m1"), toolCall("t1", { status: "completed" }));
+      run.mapping.endTurn({ outcome: "done" });
+      run.mapping.beginTurn();
+      run.feed(message("b", "m1"), toolCall("t1", { status: "completed" }));
+      const keys = run.events.flatMap((event) => (event.type === "item-added" ? [event.key] : []));
+      expect(keys).toEqual(["1/text/0", "1/tool/t1", "2/text/0", "2/tool/t1"]);
+    });
+
+    test("a tool call id that holds a slash cannot take the key of a message", () => {
+      const run = start(hooks);
+      run.feed(toolCall("text/0"), message("a"));
+      const keys = run.events.flatMap((event) => (event.type === "item-added" ? [event.key] : []));
+      expect(new Set(keys).size).toBe(2);
+    });
+  });
+
   describe("sessions", () => {
     test("an update for another session reports nothing, drops nothing and counts for nothing", () => {
       const run = start(hooks);
@@ -787,6 +806,21 @@ describe("the mapping", () => {
       run.mapping.close();
       expect(run.events).toEqual([{ type: "turn-ended", outcome: "done" }]);
       expect(run.drops).toEqual([]);
+      expect(run.logs).toEqual([]);
+    });
+
+    test("nothing is shown before a session is set", () => {
+      const run = start(hooks, { turn: false });
+      const mapping = new AcpMapping(hooks, {
+        clean: plainText,
+        report: (event) => run.events.push(event),
+        drop: (reason) => run.drops.push(reason),
+        log: (line) => run.logs.push(line),
+      });
+      mapping.beginTurn();
+      mapping.update(message("x"));
+      mapping.close();
+      expect(run.events).toEqual([]);
       expect(run.logs).toEqual([]);
     });
   });
@@ -909,6 +943,17 @@ describe("the mapping", () => {
       run.mapping.close();
       expect(run.logs).toEqual(["2 updates came after the turn ended and were dropped"]);
     });
+
+    test("a turn that ends reports its end only, and forgets what it held", () => {
+      const run = start(hooks);
+      run.feed(message("a"), toolCall("t1"), message("b"));
+      run.events.length = 0;
+      run.mapping.endTurn({ outcome: "failed", error: "It broke." });
+      expect(run.events).toEqual([{ type: "turn-ended", outcome: "failed", error: "It broke." }]);
+      run.mapping.beginTurn();
+      run.feed(toolCall("t1"));
+      expect(run.events.at(-1)).toEqual(added("2/tool/t1", toolItem(other())));
+    });
   });
 
   describe("notices", () => {
@@ -920,6 +965,12 @@ describe("the mapping", () => {
         added("1/notice/1", { kind: "notice", text: "Only a title" }),
         added("1/notice/2", { kind: "notice", text: "Hi" }),
       ]);
+    });
+
+    test("a notice from the adapter while no turn runs is not added", () => {
+      const run = start(hooks, { turn: false });
+      run.mapping.notice("Nobody is listening.");
+      expect(run.events).toEqual([]);
     });
   });
 

@@ -235,6 +235,16 @@ describe("requests from the agent", () => {
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 describe("requests of the adapter's own", () => {
+  test("an update behind an answer in the same read is mapped after the answer is handled", async () => {
+    const order: string[] = [];
+    const made = harness({ onUpdate: () => order.push("update") });
+    const result = made.link.request("session/prompt", {}).then(() => order.push("answer"));
+    const [request] = await sent(made, 1);
+    made.link.push(`${response(request?.id as number)}${update()}\n`);
+    await result;
+    await passes(() => expect(order).toEqual(["answer", "update"]));
+  });
+
   test("an update behind an answer is mapped after the answer, though more permission requests than one event-loop turn dispatches are queued ahead of it", async () => {
     const order: string[] = [];
     const made = harness({
@@ -266,6 +276,20 @@ describe("requests of the adapter's own", () => {
       "answer",
       "update",
     ]);
+  });
+
+  test("updates behind two answers wait for each answer in turn", async () => {
+    const order: string[] = [];
+    const made = harness({ onUpdate: () => order.push("update") });
+    const first = made.link.request("session/new", {}).then(() => order.push("first"));
+    const second = made.link.request("session/prompt", {}).then(() => order.push("second"));
+    const [one, two] = await sent(made, 2);
+    made.link.push(
+      `${response(one?.id as number)}${update()}\n${response(two?.id as number)}${update()}\n`,
+    );
+    await Promise.all([first, second]);
+    await passes(() => expect(order).toHaveLength(4));
+    expect(order).toEqual(["first", "update", "second", "update"]);
   });
 
   test("an answer resolves its request, and a second answer to the same id is dropped", async () => {

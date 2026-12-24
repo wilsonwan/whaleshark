@@ -72,6 +72,61 @@ describe("finding the program", () => {
   });
 });
 
+describe("the adapter's members", () => {
+  test("each hook set offers its modes in ladder order, with only full access enforced by the app", async () => {
+    for (const hooks of [antigravity, acpTest, copilot]) {
+      const adapter = acpAdapter(hooks, { versions: acpVersions, locate: () => undefined });
+      expect(adapter.id).toBe(hooks.id);
+      expect(adapter.name).toBe(hooks.name);
+      expect(adapter.permissionModes).toEqual([
+        ...(hooks === antigravity
+          ? [
+              { mode: "accept-edits", enforcedBy: "agent" },
+              { mode: "auto", enforcedBy: "agent" },
+            ]
+          : []),
+        ...(hooks === copilot
+          ? [
+              { mode: "ask", enforcedBy: "agent" },
+              { mode: "auto", enforcedBy: "agent" },
+              { mode: "full-access", enforcedBy: "agent" },
+            ]
+          : [{ mode: "full-access", enforcedBy: "app" }]),
+      ]);
+      expect(adapter.capabilities).toEqual({
+        models: hooks === antigravity || hooks === copilot,
+        compact: hooks === copilot,
+        contextUsage: hooks === antigravity || hooks === copilot,
+        limits: hooks === copilot || hooks === antigravity,
+        limitStop: false,
+        spendReset: false,
+        subagents: false,
+        stopSubagent: false,
+        relayedServers: false,
+        steer: false,
+        commands: hooks === copilot,
+        images: hooks === antigravity,
+        files: false,
+        audio: false,
+      });
+      expect(adapter.tools).toBeUndefined();
+      expect(adapter).not.toHaveProperty("title");
+      if (hooks === copilot || hooks === antigravity)
+        expect(adapter).toHaveProperty("readLimits", expect.any(Function));
+      else expect(adapter).not.toHaveProperty("readLimits");
+      expect(adapter).not.toHaveProperty("spendReset");
+      const listing = adapter.listModels({
+        clean: plainText,
+        env: {},
+        signal: new AbortController().signal,
+      });
+      if (hooks === antigravity || hooks === copilot)
+        await expect(listing).rejects.toThrow(/could not list/);
+      else expect(await listing).toEqual([]);
+    }
+  });
+});
+
 describe("the check of Antigravity", () => {
   const hooks = antigravity;
   const signal = () => new AbortController().signal;
@@ -235,6 +290,22 @@ describe("a turn of Antigravity", () => {
     expect(exits(run)).toHaveLength(1);
   });
 
+  test("updates written after a turn's end never enter the next turn, though its prompt waits already, and one line counts them", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("late", []);
+    await turnEnd(run);
+    const since = run.events.length;
+    await run.session.startTurn("history", []);
+    await turnEnd(run, since);
+    expect(JSON.stringify(run.events)).not.toContain("Late chunk");
+    expect(agentTexts(run)).toEqual(["The turn is over.", "Earlier turns in this session: 1."]);
+    expect(run.logs.filter((line) => line.includes("came after the turn ended"))).toEqual([
+      expect.stringMatching(
+        /^2 updates came after the turn ended and were dropped in session s\d+$/u,
+      ),
+    ]);
+  });
+
   test("an agent that answers nothing between two turns holds the second for 1 second, and is not asked again", async () => {
     const clock = new CountingClock();
     const run = await openWith(hooks, { ...muteLater, clock });
@@ -253,6 +324,22 @@ describe("a turn of Antigravity", () => {
     await run.session.startTurn("history", []);
     await vi.waitFor(() => expect(turnEnds(run)).toHaveLength(3), wait);
     expect(clock.started).toBe(started + 1);
+  });
+
+  test("a line that is not JSON, an unknown id and a 17 MiB line each drop, the file write is refused, and the turn goes on", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("malformed", []);
+    expect(await turnEnd(run)).toEqual({ type: "turn-ended", outcome: "done" });
+    expect(agentTexts(run)).toEqual([
+      "Only this message is valid.",
+      "The file write was answered with -32601.",
+    ]);
+    expect(run.drops).toHaveLength(5);
+    expect(run.drops).toContain("a line from the agent that is not JSON");
+    expect(run.drops).toContain("a line from the agent over 16 MiB");
+    expect(run.drops).toContain("a response to a request that was not sent or is answered already");
+    expect(run.logs.filter((line) => line.includes("Refused a request"))).toHaveLength(1);
+    expect(run.raw).toContain("(a line over 16 MiB was left out)");
   });
 });
 

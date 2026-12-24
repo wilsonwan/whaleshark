@@ -101,6 +101,34 @@ test("title construction needs verified isolation, cheapest model and removal", 
     expect(() => agent(invalid as Partial<AcpHooks>)).toThrow();
 });
 
+test("fixed arguments and setup are bounded by their UTF-8 JSON and cannot contain credentials", () => {
+  const makeSetup = (padding: string) => ({
+    args: ["--isolated-title"],
+    settings: { _meta: { padding } },
+  });
+  const space = 4096 - Buffer.byteLength(JSON.stringify(makeSetup("")));
+  const padding = "é".repeat(Math.floor(space / 2)) + "a".repeat(space % 2);
+  const arg = "é".repeat(2046);
+  expect(agent({ titleSetup: makeSetup(padding), toolArgs: [arg] })).toHaveProperty(
+    "title",
+    expect.any(Function),
+  );
+  expect(() => agent({ titleSetup: makeSetup(padding + "x") })).toThrow();
+  for (const args of [
+    "--flag",
+    [2],
+    ["\0"],
+    [arg + "a"],
+    ["--api-key"],
+    ["Authorization"],
+    ["Bearer test"],
+    ["x".repeat(43)],
+  ]) {
+    expect(() => agent({ toolArgs: args as string[] })).toThrow();
+    expect(() => agent({ titleSetup: { args: args as string[], settings: {} } })).toThrow();
+  }
+});
+
 test("a title can select a listed model and level for one call", async () => {
   const adapter = agent();
   const write = adapter.title!.bind(adapter);

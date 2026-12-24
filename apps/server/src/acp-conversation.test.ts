@@ -97,10 +97,10 @@ test("an isolated listing is shared, removed and cached for ten minutes", async 
   expect(readdirSync(history())).toEqual([]);
 });
 
-test.each(["trust-ask", "refuse-delete", "question-on-delete"])(
+test.each(["no-delete", "trust-ask", "unsafe", "refuse-delete", "question-on-delete"])(
   "listing fails safely with %s",
   async (script) => {
-    const adapter = listing(script);
+    const adapter = listing(script, script === "unsafe");
     await expect(
       adapter.listModels({ clean: plainText, env: env(), signal: new AbortController().signal }),
     ).rejects.toThrow(/^The agent could not list its models and remove the temporary session\.$/);
