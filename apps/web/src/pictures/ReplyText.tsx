@@ -1,5 +1,12 @@
 import { createContext, useContext, useMemo, useState } from "react";
-import { type Block, Markdown, parseMarkdown, type PictureProps } from "../markdown";
+import { NamedFile } from "../files";
+import {
+  type Block,
+  type FileLinkProps,
+  Markdown,
+  parseMarkdown,
+  type PictureProps,
+} from "../markdown";
 import { PictureButton } from "./PictureButton";
 import { type NamedPicture, PictureViewer } from "./PictureViewer";
 import { PicturesSession } from "./session";
@@ -32,6 +39,10 @@ function ReplyPicture({ address, label, children }: PictureProps) {
       open={() => open(address)}
     />
   );
+}
+
+function ReplyFile(props: FileLinkProps) {
+  return <NamedFile session={useContext(ReplyContext)!.session} {...props} />;
 }
 
 function picturesIn(blocks: readonly Block[]): { address: string; name: string }[] {
@@ -87,6 +98,7 @@ export function ReplyText({
         streaming={streaming}
         reveal={reveal}
         Picture={reply ? ReplyPicture : undefined}
+        FileLink={reply && !streaming ? ReplyFile : undefined}
       />
       {opened && <PictureViewer {...opened} close={() => setOpened(null)} />}
     </ReplyContext.Provider>

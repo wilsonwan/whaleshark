@@ -124,6 +124,7 @@ import {
 } from "./timeline.ts";
 import { filesOnly } from "./files-only.ts";
 import { askWords, type RequestContext } from "./request-words.ts";
+import { placedBefore, RemovedEntries } from "./removed-entries.ts";
 import { LineFeed, RestingLines } from "./session-line.ts";
 import {
   holdText,
@@ -525,8 +526,7 @@ interface Live {
   closeAfterTurn: string | undefined;
   takesOnlyItems: boolean;
   queue: QueuedEntry[];
-  /** The ids of messages that were taken off the queue since the server started. */
-  unqueued: Set<string>;
+  removed: RemovedEntries;
   unwrittenContext?: { figure: SessionContext; timer: unknown };
   hold?: SessionHold & { timer: unknown; adapterGeneration: number };
   secrets: GivenSecrets;
@@ -1591,7 +1591,7 @@ export class Sessions implements ToolSessions {
   #hasMessage(live: Live, key: string): boolean {
     return (
       live.queue.some(({ id }) => id === key) ||
-      live.unqueued.has(key) ||
+      live.removed.has(key) ||
       this.#store.itemKind(live.record.id, key) !== undefined
     );
   }
@@ -1623,12 +1623,18 @@ export class Sessions implements ToolSessions {
     if (source && entry.origin?.session !== source.session)
       throw new ActionError(errorCode.notAllowed, "You may remove only messages you queued");
     this.#refuseHanded(entry, "removed from the queue");
+    const now = this.#clock.now();
+    const removed = {
+      entry: { ...entry, text: this.#text(live, entry) },
+      attachments: ids(this.#entryAttachments(live, entry)),
+      after: live.queue.slice(live.queue.indexOf(entry) + 1).map(({ id }) => id),
+    };
     inTransaction(this.#options.db, () => {
       this.#store.removeEntry(live.record.id, entry.id);
       if (entry.watch) this.#releaseWatch(live, entry.id);
-      this.#options.attachments.returnEntry(live.record.id, entry.id, this.#clock.now());
+      this.#options.attachments.returnEntry(live.record.id, entry.id, now);
     });
-    live.unqueued.add(entry.id);
+    live.removed.add(removed, now);
     this.#changeQueue(live);
     this.#put(live);
     this.#options.log(`Removed the queued message ${entry.id} from session ${live.record.id}`);
@@ -1655,6 +1661,106 @@ export class Sessions implements ToolSessions {
     this.#put(live);
     this.#options.log(`Changed the queued message ${entry.id} in session ${live.record.id}`);
     return {};
+  }
+
+  moveQueued(params: ParsedParams<"sessions.moveQueued">): Result<"sessions.moveQueued"> {
+    const live = this.#get(params.session);
+    const entry = this.#queued(live, params.entry);
+    this.#refuseHanded(entry, "moved");
+    if (params.before === entry.id) return {};
+    const after = params.before === null ? [] : [this.#queued(live, params.before).id];
+    const order = live.queue.map(({ id }) => id);
+    this.#store.orderEntries(live.record.id, placedBefore(order, entry.id, after));
+    this.#changeQueue(live);
+    this.#put(live);
+    this.#options.log(`Moved the queued message ${entry.id} in session ${live.record.id}`);
+    return {};
+  }
+
+  /** Puts back an entry that `unqueue` removed, with all that belongs to it. */
+  restoreQueued(params: ParsedParams<"sessions.restoreQueued">): Result<"sessions.restoreQueued"> {
+    const live = this.#get(params.session);
+    if (live.queue.some(({ id }) => id === params.entry)) return {};
+    const now = this.#clock.now();
+    const removed = live.removed.get(params.entry, now);
+    if (!removed)
+      throw new MethodError(errorCode.notFound, "The removed message can no longer be put back");
+    this.#refuseArchivedQueue(live);
+    this.#checkRoom(live);
+    const { entry } = removed;
+    const adapter = this.adapter(live.record.agent);
+    const { attachments } = this.#options;
+    inTransaction(this.#options.db, () => {
+      const kept = attachments.check(removed.attachments, adapter.id, takenKinds(adapter));
+      const order = live.queue.map(({ id }) => id);
+      this.#store.restoreEntry(live.record.id, entry, placedBefore(order, entry.id, removed.after));
+      attachments.queue(ids(kept), live.record.id, entry.id, now);
+    });
+    live.removed.delete(entry.id);
+    this.#changeQueue(live);
+    this.#put(live);
+    this.#options.log(`Put the queued message ${entry.id} back in session ${live.record.id}`);
+    if (live.turn === undefined && live.record.state === "done") this.#drain(live);
+    return {};
+  }
+
+  /** The person's own order to send an entry now makes it the person's message. */
+  sendQueued(params: ParsedParams<"sessions.sendQueued">): TurnStart {
+    this.#refuseClaim(params.session);
+    const live = this.#get(params.session);
+    this.#refuseSource(live);
+    const entry = this.#queued(live, params.entry);
+    this.#refuseHanded(entry, "sent again");
+    this.#refuseArchivedQueue(live);
+    const { turn } = live;
+    if (!turn && this.#stopping.has(params.session))
+      throw new MethodError(errorCode.sessionBusy, "The session is being stopped");
+    if (!turn && live.record.parent) {
+      const pending = this.#prepareChild(live, () => this.sendQueued(params));
+      if (pending) return { pending };
+    }
+    this.#refuseWorktree(live);
+    const adapter = this.adapter(live.record.agent);
+    const text = this.#text(live, entry);
+    const attachments = this.#entryAttachments(live, entry);
+    const written = {
+      lastActivity: this.#clock.now(),
+      continueAt: null,
+      continueCount: 0,
+      unread: null,
+      snoozedUntil: null,
+    };
+    if (!turn) {
+      this.#startTurn(
+        live,
+        adapter,
+        { kind: "message", text, attachments, ...automaticInput(entry) },
+        written,
+        entry.id,
+      );
+      this.#options.log(`Sent the queued message ${entry.id} of session ${live.record.id} at once`);
+      return {};
+    }
+    if (!adapter.capabilities.steer)
+      throw new MethodError(
+        errorCode.unsupported,
+        `The agent ${quote(live.record.agent, 64)} cannot take a message during a turn`,
+      );
+    const cancelled = live.record.continueAt !== null;
+    inTransaction(this.#options.db, () => {
+      this.#store.steerEntry(live.record.id, entry.id);
+      this.#store.updateSession({ ...live.record, ...written });
+    });
+    this.#changeQueue(live, written);
+    if (cancelled) this.#continues.schedule();
+    this.#put(live);
+    this.#handSteer(live, turn, entry.id, text, attachments);
+    return {};
+  }
+
+  #refuseArchivedQueue(live: Live): void {
+    if (live.record.archivedAt !== null)
+      throw new MethodError(errorCode.sessionArchived, "The session is archived");
   }
 
   #queued(live: Live, id: string): QueuedEntry {
@@ -2355,7 +2461,7 @@ export class Sessions implements ToolSessions {
       closeAfterTurn: undefined,
       takesOnlyItems: false,
       queue: [],
-      unqueued: new Set(),
+      removed: new RemovedEntries(),
       secrets,
       pageCalls: new Map(),
     };
@@ -4447,9 +4553,7 @@ export class Sessions implements ToolSessions {
         text,
         attachments: this.#entryAttachments(live, entry),
         origin: entry.origin,
-        ...(entry.watch && { automatic: "watch", automaticId: entry.watch }),
-        ...(entry.job && { automatic: "job-ended", automaticId: entry.job }),
-        ...(entry.schedule && { automatic: "schedule", automaticId: entry.schedule }),
+        ...automaticInput(entry),
       },
       { lastActivity: live.record.lastActivity },
       entry.id,
@@ -5581,6 +5685,14 @@ export function activeSender(params: object) {
   if (source?.signal.aborted) throw new MethodError("cancelled", cancelledText);
   source?.check?.();
   return source;
+}
+
+function automaticInput({ watch, job, schedule }: QueuedEntry) {
+  return {
+    ...(watch && ({ automatic: "watch", automaticId: watch } as const)),
+    ...(job && ({ automatic: "job-ended", automaticId: job } as const)),
+    ...(schedule && ({ automatic: "schedule", automaticId: schedule } as const)),
+  };
 }
 
 function ids(attachments: readonly StoredAttachment[]): string[] {

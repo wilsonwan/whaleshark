@@ -69,19 +69,24 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString(HALF_ANSWERS, (application as WhalesharkApp).answers.save())
+        val drafts = (application as WhalesharkApp).drafts
+        outState.putString(HALF_ANSWERS, drafts.answers.save())
+        outState.putString(HALF_WORK, drafts.work.save())
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val answers = (application as WhalesharkApp).answers
-        savedInstanceState?.getString(HALF_ANSWERS)?.let(answers::restore)
+        val drafts = (application as WhalesharkApp).drafts
+        savedInstanceState?.getString(HALF_ANSWERS)?.let(drafts.answers::restore)
+        savedInstanceState?.getString(HALF_WORK)?.let(drafts.work::restore)
         if (savedInstanceState == null) intent.opening()?.let(watch::tap)
         setContent {
             WhalesharkTheme {
                 LockGate((application as WhalesharkApp).lock) {
-                    AttachmentPickers { ShellScreen((application as WhalesharkApp).shell) }
+                    AttachmentPickers {
+                        WindowLayers { ShellScreen((application as WhalesharkApp).shell) }
+                    }
                     UpdateQuestion(
                         (application as WhalesharkApp).updates,
                         (application as WhalesharkApp).lock,
@@ -93,3 +98,4 @@ class MainActivity : ComponentActivity() {
 }
 
 private const val HALF_ANSWERS = "half-answers"
+private const val HALF_WORK = "half-work"

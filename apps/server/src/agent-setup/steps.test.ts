@@ -1,10 +1,13 @@
-import { expect, test } from "vite-plus/test";
+import headless from "@xterm/headless";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import type { SetupStep } from "@whaleshark/protocol";
 import { TestClock } from "../test-sessions.ts";
 import { SetupSteps } from "./steps.ts";
 
 function reader() {
   const clock = new TestClock();
+  const write = vi.spyOn(headless.Terminal.prototype, "write");
+  onTestFinished(() => write.mockRestore());
   const seen: SetupStep[] = [];
   const steps = new SetupSteps({ clock, onStep: (step) => seen.push(step) });
   return {
@@ -13,7 +16,10 @@ function reader() {
     show: async (text: string) => {
       steps.push(text);
       clock.advance(200);
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      const terminal = write.mock.contexts.at(-1) as headless.Terminal;
+      await new Promise<void>((resolve) => {
+        terminal.write("", resolve);
+      });
       return seen.at(-1);
     },
     wait: () => {

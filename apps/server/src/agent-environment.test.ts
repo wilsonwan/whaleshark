@@ -272,6 +272,13 @@ describe("AgentEnvironments", () => {
     expect(logs).toHaveLength(1);
   });
 
+  test("after a failure, the next call reads again when the clock was put back", async () => {
+    const { environments, clock } = setup([new Error("no"), { A: "1" }]);
+    await environments.get();
+    clock.jump(-1);
+    expect(await environments.get()).toEqual({ A: "1" });
+  });
+
   test("a second failure logs again and waits another 60 seconds from it", async () => {
     const { environments, clock, logs, calls } = setup([new Error("no"), new Error("again")]);
     await environments.get();

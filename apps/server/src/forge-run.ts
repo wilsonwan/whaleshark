@@ -19,7 +19,7 @@ import type { ForgeRequest, LogSink } from "./forge.ts";
 import { gitMessage } from "./git-run.ts";
 import { decodeLine } from "./git-target.ts";
 import { MethodError } from "./method-error.ts";
-import type { SessionClock } from "./timeline.ts";
+import { isWithin, type SessionClock } from "./timeline.ts";
 
 const minimum: Version = [2, 45, 0];
 const missing =
@@ -223,7 +223,7 @@ export class MinuteCache<T> {
     onStore?: (value: T) => void,
   ): Promise<T> {
     signal.throwIfAborted();
-    if (!refresh && this.#last && clock.now() - this.#last.at < 60_000) return this.#last.value;
+    if (!refresh && this.#last && isWithin(clock, this.#last.at, 60_000)) return this.#last.value;
     if (!this.#reading) {
       this.#last = undefined;
       const controller = new AbortController();

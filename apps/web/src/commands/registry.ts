@@ -76,7 +76,7 @@ import {
 } from "../shell/overlays";
 import { openHelp } from "../help/dialogs";
 import { columnFocus } from "../ui/ListDetail";
-import { matchesShortcut } from "./shortcuts";
+import { matchesShortcut, withoutShift, type KeyEventLike } from "./shortcuts";
 
 export interface Command {
   id: string;
@@ -676,10 +676,11 @@ export function runCommand(command: Command): boolean {
   return true;
 }
 
-export function commandForKey(event: Parameters<typeof matchesShortcut>[0]): Command | undefined {
-  const command = commands.find(
-    (command) => command.shortcut !== undefined && matchesShortcut(event, command.shortcut),
-  );
+export function commandForKey(event: KeyEventLike): Command | undefined {
+  const matching = (keys: KeyEventLike) =>
+    commands.find(({ shortcut }) => shortcut !== undefined && matchesShortcut(keys, shortcut));
+  const unshifted = withoutShift(event);
+  const command = matching(event) ?? (unshifted && matching(unshifted));
   return command?.press ? { ...command, run: command.press } : command;
 }
 

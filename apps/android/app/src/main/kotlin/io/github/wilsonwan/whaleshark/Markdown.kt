@@ -62,7 +62,8 @@ private fun plainParagraphs(text: String): List<MarkdownBlock>? {
         if (
             paragraph.firstOrNull()?.isLetter() != true ||
                 paragraph.endsWith(' ') ||
-                paragraph.any { !it.isLetterOrDigit() && it !in " .,!?:;'’()-" }
+                paragraph.any { !it.isLetterOrDigit() && it !in " .,!?:;'’()-" } ||
+                namedWords(paragraph).isNotEmpty()
         )
             return null
         MarkdownBlock.Prose(AnnotatedString(paragraph))
@@ -137,6 +138,9 @@ internal const val TARGET = "target"
 
 /** Marks the caption of a link to a file on the computer. */
 internal const val FILE = "file"
+
+/** Marks what stands as code among words. */
+internal const val CODE = "code"
 private const val MAX_INDENT_LEVELS = 8
 
 private class MarkdownReader(
@@ -278,7 +282,10 @@ private class MarkdownReader(
 
     private fun inline(node: ASTNode) = inline(node.children)
 
-    private fun inline(parts: List<ASTNode>) = buildAnnotatedString { parts.forEach { draw(it) } }
+    private fun inline(parts: List<ASTNode>) = buildAnnotatedString {
+        parts.forEach { draw(it) }
+    }
+        .withNames()
 
     private fun title(link: ASTNode) = link.child(Block.LINK_TEXT) ?: link.child(Block.LINK_LABEL)
 
@@ -297,12 +304,14 @@ private class MarkdownReader(
                 withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { contents() }
             Block.CODE_SPAN ->
                 withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) {
+                    val start = length
                     append(
                         source.substring(
                             node.children.first().endOffset,
                             node.children.last().startOffset,
                         )
                     )
+                    addStringAnnotation(CODE, "", start, length)
                 }
             Block.IMAGE -> node.children.lastOrNull()?.let { link(it, true) }
             Block.INLINE_LINK,

@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark.saved
 
 import io.github.wilsonwan.whaleshark.protocol.KeptSetting
+import io.github.wilsonwan.whaleshark.protocol.isOldProjectRemoval
+import io.github.wilsonwan.whaleshark.protocol.isUnusedProjectSetting
 import io.github.wilsonwan.whaleshark.sessions.MachineLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -148,6 +150,19 @@ class SharedSettings(
     fun copyWhereMissing(from: String, to: List<String>) {
         val value = kept[from]?.value ?: return
         for (name in to) if (kept[name] == null) kept.change(name, value)
+    }
+
+    /**
+     * Removes what was shared about projects that are on no computer any more, for every device.
+     * [keys] are those of the projects of every computer of the person.
+     */
+    fun forgetUnusedProjects(keys: Set<String>) {
+        val now = kept.now()
+        for (name in kept.names) {
+            val setting = kept[name] ?: continue
+            if (isOldProjectRemoval(name, setting, now)) kept.remove(name)
+            else if (isUnusedProjectSetting(name, setting, keys, now)) kept.change(name, JsonNull)
+        }
     }
 
     /** Calls [listener] with the name of each setting that changed. */

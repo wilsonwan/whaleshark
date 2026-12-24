@@ -121,15 +121,17 @@ export class HttpTransport {
     };
     const failed = (error: unknown) => {
       if (finished) return;
-      const full = error instanceof MethodError && error.code === errorCode.limitReached;
-      if (full && method === "POST" && operation.id !== undefined) {
+      const isTemporary =
+        error instanceof MethodError &&
+        (error.code === errorCode.limitReached || error.code === errorCode.timedOut);
+      if (isTemporary && method === "POST" && operation.id !== undefined) {
         finish();
         return this.#receiver.refused(operation.id, error.message);
       }
-      if (res && !res.headersSent && !res.destroyed) res.writeHead(full ? 503 : 502).end();
+      if (res && !res.headersSent && !res.destroyed) res.writeHead(isTemporary ? 503 : 502).end();
       const active = this.#active.has(controller);
       finish();
-      if (method !== "DELETE" && active && !(full && method === "GET")) close();
+      if (method !== "DELETE" && active && !(isTemporary && method === "GET")) close();
     };
     signal.addEventListener("abort", failed, { once: true });
     void this.#run(operation, signal, deadline).then(finish, failed);

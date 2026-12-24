@@ -206,9 +206,10 @@ test("checkFolder accepts a folder, and refuses a missing path and a file with a
 });
 
 /** An agent that starts a command in a session of its own, tells its pid and then does `then`. */
-const starting = (then: string) => [
+const starting = (then: string, first = "") => [
   "-e",
-  `const { spawn } = require("node:child_process");
+  `${first}
+  const { spawn } = require("node:child_process");
   const command = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
   process.stdout.write(String(command.pid), () => { ${then} });`,
 ];
@@ -225,11 +226,20 @@ test.each([
 
 test("an agent that does not end when asked takes its commands with it", async () => {
   const { options, record } = recording(
-    starting("process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"),
+    starting("setInterval(() => {}, 1000)", "process.on('SIGTERM', () => {});"),
   );
   const agent = await startAgentProcess(options);
   await expect.poll(() => record.output).not.toBe("");
   await agent.close();
+  await expect.poll(() => readProcess(Number(record.output))).toBeUndefined();
+});
+
+test("an agent that dies from the signal to end takes its commands with it", async () => {
+  const { options, record } = recording(starting("setInterval(() => {}, 1000)"));
+  const agent = await startAgentProcess(options);
+  await expect.poll(() => record.output).not.toBe("");
+  await agent.close();
+  expect(record.exits).toEqual([{ code: null, signal: "SIGTERM" }]);
   await expect.poll(() => readProcess(Number(record.output))).toBeUndefined();
 });
 

@@ -5,6 +5,9 @@ import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
 /** Feature of servers that change a queued message in its place. */
 const val QUEUE_EDITS = "queue-edits"
 
+/** Feature of servers that move a queued message, send it during a turn and put it back. */
+const val QUEUE_ACTIONS = "queue-actions"
+
 enum class Delivery(val wire: String) {
     START("start"),
     STEER("steer"),

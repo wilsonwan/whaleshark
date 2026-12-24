@@ -121,6 +121,14 @@ describe("listing an agent's models", () => {
     expect(listings).toHaveLength(2);
   });
 
+  test("models are listed again after the clock was put back", async () => {
+    const { models, adapter, listings, clock } = setup();
+    await models.list(adapter);
+    clock.jump(-1);
+    await models.list(adapter);
+    expect(listings).toHaveLength(2);
+  });
+
   test("a request for a recent list takes one of up to a minute, and lists again after it", async () => {
     const { models, adapter, listings, clock } = setup();
     await models.list(adapter);

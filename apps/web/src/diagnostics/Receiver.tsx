@@ -8,7 +8,7 @@ import { Input } from "../ui/Input";
 
 type Saved = Result<"record.receiver">;
 
-function useReceiver({ source, connection }: SettingsTarget) {
+function useReceiver({ source, connection }: SettingsTarget, closed: number) {
   const [read, setRead] = useState<{ of: unknown; outcome: Outcome<Saved> }>();
   const [revision, setRevision] = useState(0);
   useEffect(() => {
@@ -19,16 +19,31 @@ function useReceiver({ source, connection }: SettingsTarget) {
     return () => {
       live = false;
     };
-  }, [source, connection, revision]);
+  }, [source, connection, revision, closed]);
   return {
     outcome: read?.of === connection ? read.outcome : undefined,
     refresh: () => setRevision((now) => now + 1),
   };
 }
 
-export function ReceiverRow({ target, several }: { target: SettingsTarget; several: boolean }) {
-  const { outcome, refresh } = useReceiver(target);
-  const [open, setOpen] = useState(false);
+export interface Editing {
+  target: SettingsTarget;
+  saved: Saved;
+}
+
+export function ReceiverRow({
+  target,
+  several,
+  closed,
+  edit,
+}: {
+  target: SettingsTarget;
+  several: boolean;
+  /** How often a form was closed. The row reads again what is saved each time. */
+  closed: number;
+  edit: (editing: Editing) => void;
+}) {
+  const { outcome, refresh } = useReceiver(target, closed);
   const saved = outcome?.ok ? outcome.value : undefined;
   const off = target.settings?.keepRecord === false;
   const description =
@@ -46,32 +61,24 @@ export function ReceiverRow({ target, several }: { target: SettingsTarget; sever
       }
       description={<span className="wrap-anywhere">{outcome ? description : "Reading…"}</span>}
       failure={outcome?.ok === false ? outcome.failure.message : off ? undefined : saved?.problem}
-      control={(nameId) => (
-        <>
-          {outcome?.ok === false ? (
-            <Button onClick={refresh}>Try again</Button>
-          ) : (
-            <Button aria-describedby={nameId} disabled={!saved} onClick={() => setOpen(true)}>
-              {saved?.address == null ? "Set up…" : "Edit…"}
-            </Button>
-          )}
-          {open && saved && (
-            <ReceiverForm
-              target={target}
-              saved={saved}
-              close={() => {
-                setOpen(false);
-                refresh();
-              }}
-            />
-          )}
-        </>
-      )}
+      control={(nameId) =>
+        outcome?.ok === false ? (
+          <Button onClick={refresh}>Try again</Button>
+        ) : (
+          <Button
+            aria-describedby={nameId}
+            disabled={!saved}
+            onClick={() => saved && edit({ target, saved })}
+          >
+            {saved?.address == null ? "Set up…" : "Edit…"}
+          </Button>
+        )
+      }
     />
   );
 }
 
-function ReceiverForm({
+export function ReceiverForm({
   target: { name, source },
   saved,
   close,

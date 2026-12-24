@@ -2,6 +2,8 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
@@ -41,7 +43,7 @@ class QueueControlsTest : ConversationFixture() {
         text("The agent reads it while it works").assertExists()
         text("Send when done").performClick()
         settle()
-        await(hasContentDescription("Follow-up: first"))
+        await(hasText("first"))
         message.performTextReplacement("second")
         val alternatives = send.fetchSemanticsNode().config[SemanticsActions.CustomActions]
         assertEquals(
@@ -67,8 +69,7 @@ class QueueControlsTest : ConversationFixture() {
             listOf("queue", "queue", "steer"),
             fake.params("sessions.send").map { it["delivery"]!!.jsonPrimitive.content },
         )
-        await(hasContentDescription("Steering: third"))
-        text("Waiting for the agent").assertExists()
+        await(hasText("third") and hasText("Waiting for the agent"))
         val entries =
             (sessions.queue.current(sessions.composer!!, sessions.connection!!)
                     as SessionResult.Success)
@@ -77,7 +78,7 @@ class QueueControlsTest : ConversationFixture() {
         fake.takeSteer("s", entries.last().id)
         settle()
         await(hasContentDescription("You: third"))
-        text("Waiting for the agent").assertDoesNotExist()
+        compose.onNode(hasText("Waiting for the agent")).assertDoesNotExist()
         val reads = fake.params("agents.list").size
         fake.capabilities()
         send.assertContentDescriptionEquals("Send now").performClick()
@@ -92,7 +93,7 @@ class QueueControlsTest : ConversationFixture() {
         assertEquals(JsonPrimitive("queue"), fake.params("sessions.send").last()["delivery"])
         tag("stop").performClick()
         settle()
-        await(hasText("Queued messages are waiting."))
+        await(hasTestTag("edit-${entries.first().id}") and hasText("Waits until you continue"))
         message.performTextReplacement("next")
         send.assertContentDescriptionEquals("Send")
     }
@@ -131,7 +132,7 @@ class QueueControlsTest : ConversationFixture() {
     }
 
     @Test
-    fun retryShowsThreeRowsThenTheWholeQueueAndFollowsServerChanges() = runTest {
+    fun retryShowsTheQueueInAListThatScrollsAndFollowsServerChanges() = runTest {
         val first = queued(text = "check\u202e", files = true)
         val next = queued("two", "abc", "later")
         val last = queued("last", "now", "steer")
@@ -150,27 +151,29 @@ class QueueControlsTest : ConversationFixture() {
         tag("retry-queue").performClick()
         settle()
         assertEquals(listOf("sessions.queue"), fake.calls.drop(calls).map { it.method })
-        text("Queued messages").assertExists()
-        text("Queued messages are waiting.").assertExists()
-        await(hasContentDescription("Follow-up: checkhidden character U+202E +2 attachments"))
-        await(hasContentDescription("Queued: later abc"))
-        await(hasContentDescription("Steering: now"))
+        await(
+            hasText("Choose an agent that takes these attachments or remove them.") and
+                hasTestTag("edit-one")
+        )
+        await(hasText("abc") and hasText("Waiting"))
+        await(hasText("now") and hasText("Waiting for the agent"))
         tag("edit-two").assertDoesNotExist()
         tag("remove-last").assertDoesNotExist()
         tag("now-last").assertDoesNotExist()
-        tag("edit-extra").assertDoesNotExist()
-        text("1 more").performScrollTo().performClick()
-        tag("edit-extra").assertExists()
+        val list = tag("waiting")
+        assertTrue(list.getUnclippedBoundsInRoot().height <= 196.dp)
+        list.performScrollToKey("extra")
+        tag("edit-extra").assertIsDisplayed()
         fake.setQueue("s", listOf(last.changed { put("kind", "follow-up") }, first))
         settle()
-        await(hasContentDescription("Follow-up: now"))
+        await(hasTestTag("edit-last"))
         assertTrue(
             tag("edit-last").getUnclippedBoundsInRoot().top <
                 tag("edit-one").getUnclippedBoundsInRoot().top
         )
         fake.setQueue("s", emptyList())
         settle()
-        text("Queued messages").assertDoesNotExist()
+        tag("waiting").assertDoesNotExist()
         assertTrue(fake.params("sessions.unqueue").isEmpty())
     }
 
@@ -211,16 +214,14 @@ class QueueControlsTest : ConversationFixture() {
     }
 
     @Test
-    fun longMessagesExpandAndTheRefreshedRowCanStillBeRemoved() = runTest {
+    fun aLongMessageIsOneLineAndTheRefreshedRowCanStillBeRemoved() = runTest {
         val attached = queued(files = true).getValue("attachments").jsonArray.first()
         val entry =
             queued(text = "1\n2\n3\n4").changed {
                 put("attachments", JsonArray(listOf(attached)))
             }
         val fake = open(0) { setQueue("s", listOf(entry)) }
-        await(hasContentDescription("Follow-up: 1\n2\n3\n4 +1 attachment"))
-        tag("show-queued-one").performClick()
-        tag("show-queued-one").assertDoesNotExist()
+        await(hasText("1 2 3 4") and hasTestTag("edit-one"))
         fake.setQueue("s", listOf(entry))
         settle()
         fake.failNext("sessions.unqueue", "already_sent", "refused")
@@ -230,7 +231,7 @@ class QueueControlsTest : ConversationFixture() {
         tag("remove-one").performClick()
         settle()
         assertEquals(2, fake.params("sessions.unqueue").size)
-        text("Queued messages").assertDoesNotExist()
+        tag("waiting").assertDoesNotExist()
     }
 
     @Test
@@ -287,13 +288,13 @@ class QueueControlsTest : ConversationFixture() {
         tag("edit-one").performClick()
         settle()
         message.assertIsEnabled().assertIsFocused().assertTextContains("next")
-        text("You are changing it below").assertExists()
+        await(hasText("You are changing it below"))
         tag("remove-one").assertDoesNotExist()
         tag("edit-two").assertIsNotEnabled()
         message.performTextReplacement("changed")
         send.assertContentDescriptionEquals("Save").performClick()
         settle()
-        await(hasContentDescription("Follow-up: changed"))
+        await(hasText("changed") and hasTestTag("edit-one"))
         assertTrue(fake.params("sessions.send").isEmpty())
         assertTrue(fake.params("sessions.unqueue").isEmpty())
         tag("edit-two").performClick()
@@ -310,7 +311,7 @@ class QueueControlsTest : ConversationFixture() {
         tag("edit-one").performClick()
         settle()
         message.assertIsEnabled().assertIsFocused().assertTextContains("next")
-        text("Queued messages").assertDoesNotExist()
+        tag("waiting").assertDoesNotExist()
     }
 
     @Test
@@ -329,8 +330,8 @@ class QueueControlsTest : ConversationFixture() {
                     ),
                 )
             }
-        await(hasContentDescription("Report of Collect the opening hours is waiting"))
-        await(hasContentDescription("Question of Collect the opening hours is waiting"))
+        await(hasText("Report of Collect the opening hours is waiting"))
+        await(hasText("Question of Collect the opening hours is waiting"))
         for (action in listOf("edit", "now")) tag("$action-r").assertDoesNotExist()
         tag("remove-r").performClick()
         settle()

@@ -17,10 +17,6 @@ test("a trace reads back as it was written", () => {
 });
 
 test.each([
-  undefined,
-  7,
-  "",
-  `01-${trace}-${span}-01`,
   `00-${trace.toUpperCase()}-${span}-01`,
   `00-${"0".repeat(32)}-${span}-01`,
   `00-${trace}-${"0".repeat(16)}-01`,

@@ -90,7 +90,6 @@ composer/drafts.ts <- terminals/TerminalPane.tsx
 composer/drafts.ts <- terminals/context.tsx
 composer/drafts.ts <- test/dom-setup.ts
 composer/drafts.ts <- timeline/Jobs.tsx
-composer/drafts.ts <- timeline/Timeline.tsx
 composer/drafts.ts <- update/Updates.dom.test.tsx
 composer/drafts.ts <- worktrees/CopyNotice.tsx
 composer/focus.ts <- commands/registry.ts

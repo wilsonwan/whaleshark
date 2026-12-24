@@ -800,8 +800,7 @@ export class SessionStore {
       .run(pending ? "pending" : "steer", sessionId, id);
   }
 
-  /** Adds an entry at the end of a session's queue, and grows its queue version. */
-  appendEntry(sessionId: string, entry: QueuedEntry & { text: string }): void {
+  #addEntry(sessionId: string, entry: QueuedEntry & { text: string }): void {
     this.#insertEntry.run(
       sessionId,
       entry.id,
@@ -816,7 +815,22 @@ export class SessionStore {
       entry.job ?? null,
       entry.watch ?? null,
     );
+  }
+
+  /** Adds an entry at the end of a session's queue, and grows its queue version. */
+  appendEntry(sessionId: string, entry: QueuedEntry & { text: string }): void {
+    this.#addEntry(sessionId, entry);
     this.#bumpQueue.run(sessionId);
+  }
+
+  /** Adds an entry, gives all their places in `order`, and grows the queue version. */
+  restoreEntry(
+    sessionId: string,
+    entry: QueuedEntry & { text: string },
+    order: readonly string[],
+  ): void {
+    this.#addEntry(sessionId, entry);
+    this.orderEntries(sessionId, order);
   }
 
   /** Replaces the text of an entry in its place, as the person's own, and grows its queue version. */
@@ -826,6 +840,25 @@ export class SessionStore {
         "UPDATE queue_entries SET text = ?, schedule_id = NULL, job_id = NULL, watch_number = NULL WHERE session_id = ? AND id = ?",
       )
       .run(text, sessionId, id);
+    this.#bumpQueue.run(sessionId);
+  }
+
+  /** Gives the entries their places in the order given, and grows the queue version. */
+  orderEntries(sessionId: string, ids: readonly string[]): void {
+    const place = this.db.prepare(
+      "UPDATE queue_entries SET position = ? WHERE session_id = ? AND id = ?",
+    );
+    ids.forEach((id, index) => place.run(index + 1, sessionId, id));
+    this.#bumpQueue.run(sessionId);
+  }
+
+  /** Makes a waiting entry a steer of the person, and grows its queue version. */
+  steerEntry(sessionId: string, id: string): void {
+    this.db
+      .prepare(
+        "UPDATE queue_entries SET kind = 'steer', sender = NULL, ceiling = NULL, hops = NULL WHERE session_id = ? AND id = ?",
+      )
+      .run(sessionId, id);
     this.#bumpQueue.run(sessionId);
   }
 

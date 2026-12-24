@@ -9,6 +9,7 @@ import java.time.ZoneId
 internal enum class RowPart {
     ITEM,
     STEPS,
+    TOGETHER,
     SUBAGENTS,
     CHANGES,
     LINKS,
@@ -18,8 +19,9 @@ internal enum class RowPart {
 /**
  * One line of the conversation. An unchanged row equals the one built from the snapshot before, so
  * that a new word redraws only the row it belongs to. The [steps] are those of a run of steps, the
- * edits that changed files, or the subagents started one after the other. Those in [waiting] wait
- * for an answer. The [pulls] are those the agent linked in one turn.
+ * edits that changed files, the requests that were asked as one, or the subagents started one after
+ * the other. Those in [waiting] wait for an answer. The [pulls] are those the agent linked in one
+ * turn.
  */
 @Immutable
 internal data class ConversationRow(
@@ -43,10 +45,12 @@ private fun ConversationRow.holds(id: String) =
 /** Where the item stands in the conversation, or what comes last before it. -1 without either. */
 internal fun List<ConversationRow>.indexOf(id: String, seq: Long): Int {
     val written = indexOfFirst {
-        (it.part == RowPart.ITEM || it.part == RowPart.STEPS) && it.holds(id)
+        it.part in written && it.holds(id)
     }
     return if (written >= 0) written else indexOfLast { it.item.seq <= seq }
 }
+
+private val written = setOf(RowPart.ITEM, RowPart.STEPS, RowPart.TOGETHER)
 
 private fun stepsKey(id: String) = "steps-$id"
 
@@ -59,10 +63,13 @@ internal fun TimelineItem.day(zone: ZoneId): LocalDate =
 
 /** Joins what belongs together. A joined row keeps the key it had in [previousKeys]. */
 internal fun conversationRows(
-    items: List<TimelineItem>,
+    all: List<TimelineItem>,
     previousKeys: Set<String> = emptySet(),
 ): List<ConversationRow> = buildList {
-    val waiting = waitingSteps(items)
+    val waiting = waitingSteps(all)
+    val together = all.closedTogether().associateBy { it.last().id }
+    val joined = together.values.flatMapTo(HashSet()) { group -> group.dropLast(1).map { it.id } }
+    val items = if (joined.isEmpty()) all else all.filter { it.id !in joined }
     var index = 0
     fun following(joins: (ItemContent) -> Boolean): List<TimelineItem> {
         val start = index
@@ -115,14 +122,24 @@ internal fun conversationRows(
                 )
             }
             body is ItemContent.Subagent -> {
-                val joined = following { it is ItemContent.Subagent }
-                val anchor = joined.firstOrNull { subagentsKey(it.id) in previousKeys } ?: item
+                val beside = following { it is ItemContent.Subagent }
+                val anchor = beside.firstOrNull { subagentsKey(it.id) in previousKeys } ?: item
                 add(
                     ConversationRow(
                         anchor,
                         key = subagentsKey(anchor.id),
                         part = RowPart.SUBAGENTS,
-                        steps = joined,
+                        steps = beside,
+                    )
+                )
+            }
+            item.id in together -> {
+                index++
+                add(
+                    ConversationRow(
+                        item,
+                        part = RowPart.TOGETHER,
+                        steps = together.getValue(item.id),
                     )
                 )
             }

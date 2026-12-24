@@ -1,12 +1,18 @@
 package io.github.wilsonwan.whaleshark.protocol
 
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 data class AgentCommand(val name: String, val hint: String?, val description: String?)
 
 data class SessionCommands(val commands: List<AgentCommand>, val known: Boolean)
+
+/** Servers with this say which files the names in a text mean. */
+const val FILE_NAMES = "file-names"
 
 data class FoundFiles(val paths: List<String>, val complete: Boolean)
 
@@ -48,6 +54,35 @@ internal fun readFoundFiles(f: Fields): FoundFiles {
     }
     return FoundFiles(files, f.boolean("complete"))
 }
+
+/** Null where a name means no file. */
+internal fun readLocatedFiles(f: Fields): List<String?> {
+    val paths = f.array("paths")
+    if (paths.size > Limits.MAX_LOCATED_NAMES) invalid(f.at("paths"), "too many paths")
+    return paths.mapIndexed { index, value ->
+        val at = "${f.at("paths")}[$index]"
+        if (value is JsonNull) null
+        else
+            readText(value, at, Limits.MAX_PATH_LENGTH).also {
+                if (!validFilePath(it)) invalid(at, "expected a relative path inside the folder")
+            }
+    }
+}
+
+fun locateFiles(target: FileTarget, names: List<String>) =
+    SessionCall(
+        SessionMethods.locateFiles,
+        buildJsonObject {
+            require(names.size in 1..Limits.MAX_LOCATED_NAMES)
+            fileTarget(target)
+            putJsonArray("names") {
+                for (name in names) {
+                    require(name.codePointCount(0, name.length) in 1..Limits.MAX_PATH_LENGTH)
+                    add(name)
+                }
+            }
+        },
+    )
 
 fun listCommands(session: String) =
     SessionCall(SessionMethods.commands, buildJsonObject { put("session", entityId(session)) })

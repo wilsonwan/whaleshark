@@ -1,5 +1,6 @@
 import type { Failure, Outcome } from "../sessions";
 import { OpenFile, lineHeight } from "./document";
+import { NamedFiles } from "./named";
 import {
   validFindQuery,
   validQuery,
@@ -52,6 +53,7 @@ export class FilesStore {
   readonly source: FilesSource;
   readonly session: string;
   readonly #transfers: Transfers;
+  readonly named: NamedFiles;
   readonly folders = new Map<string, Folder>();
   readonly expanded = new Set<string>();
   active = "";
@@ -78,6 +80,7 @@ export class FilesStore {
     this.source = source;
     this.session = session;
     this.#transfers = transfers;
+    this.named = new NamedFiles((names) => source.locate(session, names));
   }
   subscribe = (listener: () => void) => {
     this.#listeners.add(listener);
@@ -202,11 +205,10 @@ export class FilesStore {
     this.active = path;
     this.#publish();
   }
-  open(path: string, hit?: SearchLine) {
-    if (this.file?.path === path) {
-      if (!hit) return;
-      this.file.navigate(hit);
-    } else this.file = new OpenFile(path, hit);
+  open(path: string, to?: SearchLine | number) {
+    if (this.file?.path !== path) this.file = new OpenFile(path);
+    else if (to === undefined) return;
+    if (to !== undefined) this.file.navigate(to);
     this.#publish();
     this.more();
   }

@@ -150,6 +150,15 @@ describe("shortcuts", () => {
     );
     expect(commandForKey(key({ key: "ArrowLeft", code: "ArrowLeft" }))).toBeUndefined();
   });
+
+  test("take a sign that the keyboard gives only with Shift, unless the shortcut with Shift is another", () => {
+    const pressed = (press: string, code: string) =>
+      commandForKey(key({ key: press, code, ctrlKey: true, shiftKey: true }))?.id;
+    expect(pressed("/", "Digit7")).toBe("help.shortcuts");
+    expect(pressed("`", "Equal")).toBe("terminal.new");
+    expect(pressed("&", "Digit7")).toBeUndefined();
+    expect(pressed("B", "KeyB")).toBeUndefined();
+  });
 });
 
 describe("matching in the palette", () => {

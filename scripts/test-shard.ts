@@ -3,11 +3,10 @@ import {
   assignShards,
   defaultDurationsPath,
   discoverTestFiles,
-  filesInArea,
   loadDurations,
   parseShardSpec,
-  serverShards,
   shardTotals,
+  testJobCount,
   updateDurationsFromLog,
 } from "./test-shards.ts";
 
@@ -43,10 +42,10 @@ if (command === "update") {
       ? readFileSync(0, "utf8")
       : inputs.map((file) => readFileSync(file, "utf8")).join("\n");
   const table = updateDurationsFromLog(text, tablePath);
-  const shards = assignShards(filesInArea(discoverTestFiles(), "server"), table, serverShards);
+  const shards = assignShards(discoverTestFiles(), table, testJobCount);
   const totals = shardTotals(shards, table).map((ms) => `${(ms / 1000).toFixed(1)}s`);
   console.log(
-    `Wrote ${Object.keys(table).length} file durations to ${tablePath} (${serverShards} server shards: ${totals.join(" / ")}).`,
+    `Wrote ${Object.keys(table).length} file durations to ${tablePath} (${testJobCount} jobs: ${totals.join(" / ")}).`,
   );
 } else {
   const spec = command === "shard" ? rest[0] : command;
