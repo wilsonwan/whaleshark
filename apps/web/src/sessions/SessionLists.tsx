@@ -291,6 +291,8 @@ function useArchivedPages(
 /**
   All rows are one tab stop, and the arrow keys move between them in the order they are shown.
 */
+export { ProjectSessions } from "./ProjectSessions";
+
 export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLElement | null }) {
   const source = useSource();
   const state = useSourceState();
@@ -1091,6 +1093,10 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
               onRename={() => {
                 setMenu({ ...menu, open: false, renaming: true });
                 startRename(menu.id, menu.section);
+              }}
+              enter={() => {
+                clearSelection();
+                openSession(source, menuSession);
               }}
             />
           )}

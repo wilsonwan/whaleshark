@@ -193,13 +193,17 @@ export function startInBox(started: Started) {
   };
 }
 
-/** Finishes the dictation into a box that can take no more, and keeps its words to be copied. */
-export function closeBox(draft: Draft, because: string) {
+/**
+ * Finishes the dictation into a box that can take no more, and keeps its words to be copied.
+ * Returns false when nothing is dictated into it.
+ */
+export function closeBox(draft: Draft, because: string): boolean {
   const entry = entries.find((item) => item.draft === draft && !item.over);
-  if (!entry) return;
+  if (!entry) return false;
   entry.closed = because;
   entry.finish();
   publish();
+  return true;
 }
 
 /** Tells whether the box is on the screen while it is mounted. `open` brings back what it is in. */

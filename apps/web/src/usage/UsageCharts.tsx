@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
 import { AgentMark } from "../agent-line/AgentMark";
+import { useSourceState } from "../sessions";
 import { cx } from "../ui/classes";
 import { count } from "../ui/count";
 import { Select } from "../ui/SearchSelect";
 import { agentShares, agentName, idleAgents, trends } from "./dashboard";
 import { Bar } from "./Bar";
+import { breakdown } from "./breakdown";
 import {
   combine,
   dollars,
@@ -154,9 +156,10 @@ function Breakdown({
   group: (by: Query["by"]) => void;
 }) {
   const shares = agentShares(reports);
-  const rows = reports.flatMap((r) => r.rows);
+  const projects = useSourceState()?.projects ?? [];
   const amount = (f: Figures) =>
     showTokens ? Number(tokens(f)) : Number(f.reportedCostMicros) + Number(f.estimatedCostMicros);
+  const rows = breakdown(reports, projects).sort((a, b) => amount(b) - amount(a));
   const max = Math.max(1, ...rows.map(amount));
   return (
     <article className="min-w-0">

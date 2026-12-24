@@ -492,6 +492,10 @@ class ConversationRulesTest {
             listOf("i0", "i1", "steps-i2", "changes-i2"),
             keys(user, reply, edit("f")),
         )
+        assertEquals(
+            listOf("i0", "steps-i1", "i2", "changes-i1", "i3", "i4"),
+            keys(user, edit("f"), reply, ItemContent.Notice("Ended", startsTurn = true), reply),
+        )
         val refused = ItemContent.ToolRun(edit("f").tool, ToolStatus.DECLINED, null)
         assertEquals(listOf("steps-i0", "i1"), keys(refused, reply))
         val lines =
@@ -566,6 +570,8 @@ class ConversationRulesTest {
         assertEquals("Working", now(user, command)?.words)
         assertEquals("Working", now(user, running, asks(ApprovalSubject.Command("a")))?.words)
         assertEquals(20L, now(user, reply, user, command, running)?.since)
+        val began = ItemContent.Notice("Ended", startsTurn = true)
+        assertEquals(20L, now(user, reply, began, command, running)?.since)
         assertEquals("0s", elapsed(-5))
         assertEquals("59s", elapsed(59_999))
         assertEquals("3m 05s", elapsed(185_000))

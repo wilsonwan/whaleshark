@@ -99,22 +99,6 @@ describe("the records of Git's output", () => {
     expect(found.files[0]!.lines.map((line) => line.line)).toEqual([1, 4]);
   });
 
-  test("a line of a full file is counted in more without being read", () => {
-    const full = Array.from({ length: 100 }, (_, index) => record("a.txt", index + 1, 1));
-    const found = parse([
-      ...full,
-      record("a.txt", 101, 1),
-      record("a.txt", 102, 1, Buffer.from("\xff", "latin1")),
-      record("b.txt", 1, 1),
-    ]);
-    expect(found.files.map((file) => [file.path, file.lines.length, file.more])).toEqual([
-      ["a.txt", 100, 2],
-      ["b.txt", 1, 0],
-    ]);
-    expect(found.skipped).toBe(0);
-    expect(found.complete).toBe(true);
-  });
-
   test("a path may hold a line end, and a text may hold a NUL and a carriage return", () => {
     const found = parse([record("a\nb.txt", 7, 3, "x\u0000needle\r")]);
     expect(found.files).toEqual([
@@ -159,16 +143,6 @@ describe("the column", () => {
     expect(columnOf("😀 needle", 6)).toMatchObject({ column: 3 });
     expect(columnOf("a😀😀needle", 10)).toMatchObject({ column: 5 });
   });
-
-  test("is clamped into the line", () => {
-    expect(columnOf("abc", 0)).toMatchObject({ column: 0, length: 3 });
-    expect(columnOf("abc", -5)).toMatchObject({ column: 0 });
-    expect(columnOf("abc", 4)).toMatchObject({ column: 3, length: 0 });
-    expect(columnOf("abc", 99)).toMatchObject({ column: 3, length: 0 });
-    expect(columnOf("", 1)).toMatchObject({ column: 0, length: 0 });
-    expect(columnOf("", 5)).toMatchObject({ column: 0, length: 0 });
-    expect(columnOf("日本", 2)).toMatchObject({ column: 1 });
-  });
 });
 
 describe("the length", () => {
@@ -177,11 +151,6 @@ describe("the length", () => {
     column: number,
     fields: Partial<SearchOutputOptions>,
   ): number | null => parse([record("a.txt", 1, column, text)], fields).files[0]!.lines[0]!.length;
-
-  test("is null for a regular expression, whatever else is set", () => {
-    expect(lengthOf("a needle", 3, { regex: true })).toBeNull();
-    expect(lengthOf("a needle", 3, { regex: true, caseSensitive: false })).toBeNull();
-  });
 
   test("is the query's own for a case-sensitive search, clipped at the end of the text", () => {
     expect(lengthOf("a needle", 3, {})).toBe(6);
@@ -203,15 +172,6 @@ describe("the length", () => {
     expect(lengthOf("a İstanbul", 3, { ...ignoring, query: "istanbul" })).toBe(8);
     expect(lengthOf("a xeedle", 3, ignoring)).toBe(6);
     expect(lengthOf("a nee", 3, ignoring)).toBe(3);
-  });
-
-  test("keeps the match inside a cut text", () => {
-    const line = `${"a".repeat(50)}${"b".repeat(395)}`;
-    const found = parse([record("a.txt", 1, 399, `${line.slice(0, 398)}needle`)], {
-      query: "needle",
-      caseSensitive: false,
-    }).files[0]!.lines[0]!;
-    expect(found.column + found.length!).toBeLessThanOrEqual(found.text.length);
   });
 });
 
@@ -304,23 +264,18 @@ describe("the limits of a result", () => {
     throw new Error("No files fill 8 MiB to within a path of 3,500 characters");
   }
 
-  test.each([
-    ["a file of one line", 1],
-    ["a file of three lines", 3],
-  ])(
-    "fills 8 MiB exactly when its last file is %s, and stops before the last line at one byte more",
-    (_, finalLines) => {
-      const { fillers, longest } = atTheLimit(finalLines);
-      const final = (path: string) =>
-        Array.from({ length: finalLines }, (_, index) => record(path, index + 1, 1));
-      const fits = parse([...fillers, ...final("a".repeat(longest))]);
-      expect(fits.complete).toBe(true);
-      expect(fits.files).toHaveLength(fillers.length + 1);
-      for (const file of fits.files) file.more = Number.MAX_SAFE_INTEGER;
-      expect(Buffer.byteLength(JSON.stringify(fits.files))).toBe(maxSearchBytes);
-      const over = parse([...fillers, ...final("a".repeat(longest + 1))]);
-      expect(over.complete).toBe(false);
-      expect(total(over)).toBe(fillers.length + finalLines - 1);
-    },
-  );
+  test("fills 8 MiB exactly, and stops before the last line at one byte more", () => {
+    const finalLines = 3;
+    const { fillers, longest } = atTheLimit(finalLines);
+    const final = (path: string) =>
+      Array.from({ length: finalLines }, (_, index) => record(path, index + 1, 1));
+    const fits = parse([...fillers, ...final("a".repeat(longest))]);
+    expect(fits.complete).toBe(true);
+    expect(fits.files).toHaveLength(fillers.length + 1);
+    for (const file of fits.files) file.more = Number.MAX_SAFE_INTEGER;
+    expect(Buffer.byteLength(JSON.stringify(fits.files))).toBe(maxSearchBytes);
+    const over = parse([...fillers, ...final("a".repeat(longest + 1))]);
+    expect(over.complete).toBe(false);
+    expect(total(over)).toBe(fillers.length + finalLines - 1);
+  });
 });

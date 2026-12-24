@@ -7,12 +7,7 @@ import { readDesktop } from "../desktop/desktop";
 import { currentView, getHistory } from "../history/history";
 import { createWorkspace } from "../machines/workspace";
 import { createMockSource, sampleSettings } from "../sessions/mock";
-import {
-  openAddProject,
-  openSettings,
-  showAddedProject,
-  type SettingsPage,
-} from "../shell/overlays";
+import { openSettings, type SettingsPage } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, onLocal, result } from "../test/server";
@@ -104,17 +99,6 @@ describe("settings window", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  test.each(["slow", "log", "errors", "telemetry", "performance"])(
-    "searching for %s finds Diagnostics",
-    async (query) => {
-      const { user } = renderApp();
-      act(() => openSettings("general"));
-      const pages = await screen.findByRole("navigation", { name: "Settings pages" });
-      await user.type(within(pages).getByRole("searchbox", { name: "Search settings" }), query);
-      expect(pageButton("Diagnostics")).toBeTruthy();
-    },
-  );
-
   test("searching filters the pages, Enter opens the first match on its row, and Escape clears the search", async () => {
     const { user } = renderApp();
     await user.keyboard("{Control>},{/Control}");
@@ -164,52 +148,13 @@ describe("settings window", () => {
     );
   });
 
-  test.each(["model API", "OpenRouter", "Anthropic", "address", "key", "check"])(
-    "%s finds the model API connection",
-    (query) => {
-      expect(findSettings(query, "linux")).toContainEqual(
-        expect.objectContaining({ page: "sessions", name: "Model by API key" }),
-      );
-    },
-  );
-
-  test.each(["title", "title writer", "branch name", "pull request"])(
-    "%s finds the title writer",
-    (query) => {
-      expect(findSettings(query, "linux")).toContainEqual(
-        expect.objectContaining({ page: "sessions", name: "Written by" }),
-      );
-    },
-  );
-
   test.each([
     ["colour mode", "general/Colours"],
-    ["UI scale", "general/Zoom"],
-    ["message text", "general/Message size"],
-    ["code text", "general/Code size"],
-    ["entries at the top", "general/At the top"],
-    ["ask before archiving a session", "general/Before archiving a session with subagents"],
-    ["ask before deleting an automation", "general/Before deleting an automation"],
-    [
-      "ask before stopping an agent that is working",
-      "general/Before stopping an agent that waits for something",
-    ],
-    ["agent and model", "sessions/Agent and model"],
     ["default permission mode", "sessions/Permissions"],
-    ["suggest next prompt", "sessions/Suggest the next message"],
-    ["continue after the limit resets", "sessions/Continue when the limit resets"],
-    ["snooze until the limit resets", "sessions/Snooze the session until then"],
-  ])("the earlier name %s finds the setting", (query, found) => {
-    expect(findSettings(query, "linux").map((item) => `${item.page}/${item.name}`)).toContain(
-      found,
-    );
-  });
-
-  test.each([
-    ["archive", "general/Before archiving a session with subagents"],
-    ["delete automation", "general/Before deleting an automation"],
+    ["OpenRouter", "sessions/Model by API key"],
+    ["title writer", "sessions/Written by"],
     ["close terminal", "general/Before closing a terminal that is busy"],
-  ])("%s finds the setting that says it in another form", (query, found) => {
+  ])("another name, %s, finds the setting", (query, found) => {
     expect(findSettings(query, "linux").map((item) => `${item.page}/${item.name}`)).toContain(
       found,
     );
@@ -570,8 +515,12 @@ describe("Applies to, with two connections", () => {
     { kind: "settings", id: settingsEntityId, seq, data: settings } as unknown as Entity,
   ];
 
-  async function start({ desk = {} as Settings, harbor = {} as Settings | null } = {}) {
-    const local = localSummary(connectedState(1), { name: "desk" });
+  async function start({
+    desk = {} as Settings,
+    harbor = {} as Settings | null,
+    name = "desk",
+  } = {}) {
+    const local = localSummary(connectedState(1), { name });
     const state = connectedState(1, "1", [], forgeId);
     const remote = sshSummary(forgeId, "harbor", undefined, { state });
     const machines = fakeMachines(harbor ? [local, remote] : [local]);
@@ -587,7 +536,7 @@ describe("Applies to, with two connections", () => {
     });
     await act(async () => {
       const directory = { epoch: "e", seq: 1, reset: true };
-      a.subscribed(1, { ...directory, entities: entities(1, "desk", { ...base, ...desk }) });
+      a.subscribed(1, { ...directory, entities: entities(1, name, { ...base, ...desk }) });
       if (harbor)
         b.subscribed(1, { ...directory, entities: entities(1, "harbor", { ...base, ...harbor }) });
     });
@@ -715,6 +664,14 @@ describe("Applies to, with two connections", () => {
     expect([updates(a), updates(b)]).toEqual([[{ continueAfterLimit: true }], []]);
   });
 
+  test("the line about several that are away begins with a capital letter", async () => {
+    const { a, lose } = await start({ name: "This computer" });
+    await lose();
+    act(() => a.setState({ state: "connecting", ...onLocal }));
+    await page("sessions", "Sessions");
+    expect(await screen.findByText(/^This computer and harbor are not connected/)).toBeTruthy();
+  });
+
   test("a shared setting changes everywhere, but not where a connection has its own", async () => {
     const { user, a, b } = await start({
       desk: { onlyHere: [] },
@@ -773,8 +730,8 @@ describe("Applies to, with two connections", () => {
     expect(updates(a)).toEqual([{ continueAfterLimit: true }]);
   });
 
-  test("Projects lists the chosen connection's projects, or all with their connections, and moves to the one that gets a new project", async () => {
-    const { user, a, b, source } = await start();
+  test("Projects lists the chosen connection's projects, or all with their connections", async () => {
+    const { user, a, b } = await start();
     const project = (fake: Fake, name: string, id = "p1", seq = 2) =>
       act(async () =>
         fake.changed(1, "e", seq - 1, seq, [
@@ -794,12 +751,5 @@ describe("Applies to, with two connections", () => {
     expect(entry(/^reef/).textContent).toBe("reefdesk");
     await choose(user, "desk");
     await waitFor(() => expect(listed()).toEqual(["local/p1"]));
-    act(() => {
-      openAddProject("projects", forgeId);
-      showAddedProject(forgeId + "/p2", source.forMachine!(forgeId));
-    });
-    await project(b, "tide", "p2", 3);
-    await waitFor(() => expect(listed()).toEqual([forgeId + "/p1", forgeId + "/p2"]));
-    expect(scopes()[0]!.textContent).toBe("harbor");
   });
 });

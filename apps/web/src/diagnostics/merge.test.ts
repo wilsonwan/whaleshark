@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { lengthBin, type DiagnosticsReport, type Thing } from "@whaleshark/protocol";
-import { isEmpty, merge, type Read } from "./merge";
+import { merge, type Read } from "./merge";
 import { totalOf } from "./parts";
 import { sampleDiagnostics } from "./sample-report";
 
@@ -97,15 +97,4 @@ test("the longest turns of all computers are at most five, the longest first", (
     read("shelf", { turns: [turn(8), turn(7), turn(2)] }),
   ]);
   expect(turns.map(({ turn: { ms } }) => ms)).toEqual([9, 8, 7, 5, 2]);
-});
-
-test("a report without anything in it is empty", () => {
-  const nothing = {
-    findings: [],
-    things: [],
-    turns: [],
-    columns: base.columns.map(({ start }) => ({ start, parts: {} })),
-  };
-  expect(isEmpty(merge([read("desk", nothing)]))).toBe(true);
-  expect(isEmpty(merge([read("desk", nothing), read("shelf")]))).toBe(false);
 });

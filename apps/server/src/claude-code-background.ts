@@ -1,0 +1,229 @@
+import type { BackgroundEnd, BackgroundWork, SubagentStop } from "./adapter.ts";
+import type { TextCleaner } from "./clean-text.ts";
+import { boundedId } from "./claude-code-tasks.ts";
+import { systemSessionClock, type SessionClock } from "./timeline.ts";
+
+type Fields = Readonly<Record<string, unknown>>;
+
+interface Work extends BackgroundWork {
+  /** The task's id in Claude Code. */
+  task: string;
+  ended?: () => void;
+}
+
+/** What `task_started` tells of a task, which may come after the task joined the list. */
+interface Known {
+  tool?: string;
+  parent?: string;
+}
+
+export interface BackgroundSink {
+  report(list: readonly BackgroundWork[]): void;
+  clean: TextCleaner;
+  clock?: SessionClock;
+  /** The command of a Bash call of the running turn. */
+  command(tool: string): string | undefined;
+  /** The key of the item of a subagent's task. */
+  subagent(task: string): string | undefined;
+}
+
+const maxText = 200;
+const maxRunning = 24;
+const maxEnded = 8;
+const maxKnown = 256;
+const stopMs = 10_000;
+
+/** Every end that Claude Code names: `task_updated` says `killed` where `task_notification` says `stopped`. */
+const ends: Readonly<Record<string, BackgroundEnd>> = {
+  completed: "done",
+  failed: "failed",
+  killed: "stopped",
+  stopped: "stopped",
+};
+
+const kinds: Readonly<Record<string, BackgroundWork["kind"]>> = {
+  local_bash: "command",
+  local_agent: "subagent",
+};
+
+const failedStop: SubagentStop = { outcome: "failed", text: "Claude Code could not stop it" };
+
+const isObject = (value: unknown): value is Fields =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** What Claude Code runs in the background, as its `background_tasks_changed` lists it. */
+export class ClaudeCodeBackground {
+  readonly #sink: BackgroundSink;
+  readonly #clock: SessionClock;
+  #works: Work[] = [];
+  #known = new Map<string, Known>();
+  #ends = new Map<string, BackgroundEnd>();
+  #lastEnded: Work | undefined;
+  #serial = 0;
+
+  constructor(sink: BackgroundSink) {
+    this.#sink = sink;
+    this.#clock = sink.clock ?? systemSessionClock;
+  }
+
+  get running(): boolean {
+    return this.#works.some((work) => !work.end);
+  }
+
+  /** Whether the agent with this id works in the background, or for one that does. */
+  has(agent: string): boolean {
+    const seen = new Set<string>();
+    for (let id: string | undefined = agent; id !== undefined && !seen.has(id);) {
+      if (this.#runningTask(id)) return true;
+      seen.add(id);
+      id = this.#known.get(id)?.parent;
+    }
+    return false;
+  }
+
+  /** What ended last since this was last asked, so that a turn it causes can say so. */
+  takeLastEnded(): BackgroundWork | undefined {
+    const last = this.#lastEnded;
+    this.#lastEnded = undefined;
+    return last && listed(last);
+  }
+
+  message(message: Fields): void {
+    if (message.subtype === "background_tasks_changed") return this.#replace(message.tasks);
+    const id = boundedId(message.task_id);
+    if (id === undefined) return;
+    if (message.subtype === "task_started") return this.#started(id, message);
+    const { patch } = message;
+    const status = isObject(patch) ? patch.status : message.status;
+    const how = typeof status === "string" && Object.hasOwn(ends, status) && ends[status];
+    if (!how) return;
+    const work = this.#runningTask(id);
+    if (work) this.#ends.set(id, how);
+  }
+
+  #started(id: string, message: Fields): void {
+    const known = {
+      tool: boundedId(message.tool_use_id),
+      parent: boundedId(message.parent_task_id),
+    };
+    this.#known.delete(id);
+    this.#known.set(id, known);
+    const [oldest] = this.#known.keys();
+    if (this.#known.size > maxKnown && oldest !== undefined) this.#known.delete(oldest);
+    const work = this.#runningTask(id);
+    if (!work) return;
+    const text = this.#commandOf(id) ?? work.text;
+    const subagent = work.kind === "subagent" ? this.#sink.subagent(id) : undefined;
+    if (text === work.text && subagent === work.subagent) return;
+    Object.assign(work, { text, ...(subagent !== undefined && { subagent }) });
+    this.#report();
+  }
+
+  #commandOf(id: string): string | undefined {
+    const tool = this.#known.get(id)?.tool;
+    const command = tool === undefined ? undefined : this.#sink.command(tool);
+    return command && this.#sink.clean.line(command, maxText);
+  }
+
+  #replace(tasks: unknown): void {
+    if (!Array.isArray(tasks)) return;
+    const live = (tasks as unknown[]).filter(isObject).filter((task) => task.ambient !== true);
+    const ids = new Set(live.map((task) => task.task_id));
+    const now = this.#clock.now();
+    let changed = false;
+    for (const work of this.#works) {
+      if (work.end || ids.has(work.task)) continue;
+      work.end = { at: now, how: this.#ends.get(work.task) ?? "stopped" };
+      this.#lastEnded = work;
+      changed = true;
+      work.ended?.();
+    }
+    this.#ends.clear();
+    for (const task of live) changed = this.#add(task, now) || changed;
+    if (!changed) return;
+    const ended = this.#works.filter((work) => work.end);
+    const kept = new Set(ended.slice(-maxEnded));
+    this.#works = this.#works.filter((work) => !work.end || kept.has(work));
+    this.#report();
+  }
+
+  #add(task: Fields, now: number): boolean {
+    const id = boundedId(task.task_id);
+    if (id === undefined || this.#runningTask(id)) return false;
+    if (this.#works.filter((work) => !work.end).length >= maxRunning) return false;
+    const { start_time: start, task_type: type, description } = task;
+    const kind = (typeof type === "string" && Object.hasOwn(kinds, type) && kinds[type]) || "other";
+    const name = typeof description === "string" ? description : "";
+    const subagent = kind === "subagent" ? this.#sink.subagent(id) : undefined;
+    this.#works.push({
+      key: `background/${++this.#serial}`,
+      task: id,
+      kind,
+      text: this.#commandOf(id) ?? (this.#sink.clean.line(name, maxText) || unnamed[kind]),
+      since: typeof start === "number" && start > 0 && start <= now ? Math.floor(start) : now,
+      ...(subagent !== undefined && { subagent }),
+    });
+    return true;
+  }
+
+  #runningTask(id: string): Work | undefined {
+    return this.#works.find((work) => work.task === id && !work.end);
+  }
+
+  #report(): void {
+    this.#sink.report(this.#works.map(listed));
+  }
+
+  async stop(key: string, request: (task: string) => Promise<void>): Promise<SubagentStop> {
+    const work = this.#works.find((one) => one.key === key && !one.end);
+    if (!work) return failedStop;
+    const how = await this.#end(work, request, stopMs);
+    return how === "stopped" ? { outcome: "stopped" } : failedStop;
+  }
+
+  /** Stops all of it. Resolves to whether nothing of it is left after `ms`. */
+  async stopAll(request: (task: string) => Promise<void>, ms: number): Promise<boolean> {
+    const running = this.#works.filter((work) => !work.end);
+    const ended = await Promise.all(running.map((work) => this.#end(work, request, ms)));
+    return ended.every((how) => how !== undefined);
+  }
+
+  /** Undefined when Claude Code did not say within `ms` that it ended. */
+  #end(work: Work, request: (task: string) => Promise<void>, ms: number) {
+    return new Promise<BackgroundEnd | undefined>((resolve) => {
+      const before = work.ended;
+      const finish = () => {
+        this.#clock.clearTimeout(timer);
+        resolve(work.end?.how);
+      };
+      const timer = this.#clock.setTimeout(finish, ms);
+      work.ended = () => {
+        before?.();
+        finish();
+      };
+      request(work.task).catch(finish);
+    });
+  }
+
+  /** Lets go of everyone who waits for an end, when no message can come any more. */
+  close(): void {
+    for (const work of this.#works) work.ended?.();
+  }
+}
+
+const unnamed: Record<BackgroundWork["kind"], string> = {
+  command: "A command",
+  subagent: "A subagent",
+  other: "A task",
+};
+
+function listed({ key, kind, text, since, subagent, end }: Work): BackgroundWork {
+  return {
+    key,
+    kind,
+    text,
+    since,
+    ...(subagent !== undefined && { subagent }),
+    ...(end && { end }),
+  };
+}

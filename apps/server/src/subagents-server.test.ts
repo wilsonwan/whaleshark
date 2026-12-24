@@ -1,8 +1,10 @@
 import { expect, test, vi } from "vite-plus/test";
+import { backgroundEndedText } from "./claude-code-stand-in-scripts.ts";
 import { claudeCodeId } from "./claude-code.ts";
 import {
   addProject,
   connect,
+  entityData,
   refusal,
   start,
   startSession,
@@ -127,4 +129,39 @@ test("Claude Code shows a plain failure and a readable report without task detai
     },
   ]);
   expect(JSON.stringify(rows)).not.toMatch(/local-review-125|\/work\/results/);
+});
+
+test("what Claude Code runs in the background is listed, stopped alone, and begins a turn when it ends", async () => {
+  const { client, session, items } = await setup(claudeCodeId);
+  const background = async () => (await entityData(client, "session", session)).background ?? [];
+  expect(await turn(client, session, "background-long")).toBe("done");
+  const [entry] = await background();
+  expect(entry).toMatchObject({ kind: "command", text: "sleep 3600000", canStop: true });
+  await client.client.call("sessions.stopBackground", { session, id: entry?.id ?? "" });
+  expect(await background()).toMatchObject([{ id: entry?.id, end: { how: "stopped" } }]);
+  expect(await turn(client, session, "background")).toBe("done");
+  await vi.waitFor(
+    async () =>
+      expect((await items()).slice(-2)).toMatchObject([
+        {
+          kind: "notice",
+          text: "“sleep 300” ended in the background, so the agent went on by itself.",
+        },
+        { kind: "agent", text: backgroundEndedText, streaming: false },
+      ]),
+    { timeout: 15_000 },
+  );
+  await vi.waitFor(async () =>
+    expect(await entityData(client, "session", session)).toMatchObject({ state: "done" }),
+  );
+});
+
+test("a stop between turns ends what Claude Code runs in the background", async () => {
+  const { client, session } = await setup(claudeCodeId);
+  expect(await turn(client, session, "background-long")).toBe("done");
+  await client.client.call("sessions.stop", { session });
+  const data = await entityData(client, "session", session);
+  expect(data).not.toHaveProperty("background");
+  expect(data.state).toBe("done");
+  expect(await turn(client, session, "background-in-turn")).toBe("done");
 });

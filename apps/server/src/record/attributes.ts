@@ -202,6 +202,7 @@ export const attributes = {
     "job",
     "watch",
     "limit_reset",
+    "background",
     "session",
   ]),
   "whaleshark.turn.new_process": flag,

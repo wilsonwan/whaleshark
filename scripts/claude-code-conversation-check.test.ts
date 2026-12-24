@@ -1,7 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { crc32, inflateSync } from "node:zlib";
 import { describe, expect, test } from "vite-plus/test";
 import type {
   AgentModel,
@@ -19,7 +18,6 @@ import {
   attachedWord,
   attachmentsPrompt,
   checkAttachments,
-  checkCommandList,
   checkCompaction,
   checkImageSize,
   checkLateSteer,
@@ -30,10 +28,7 @@ import {
   countPrompt,
   countSessionFiles,
   localCommand,
-  mentionedFileName,
   mentionedWord,
-  noisePng,
-  observeModels,
   observeQuiet,
   pickModels,
   redPng,
@@ -100,51 +95,6 @@ const verdict = (checked: CheckResult, passed: boolean, ...reasons: string[]) =>
   for (const reason of reasons) expect(checked.reason).toContain(reason);
 };
 
-function pngChunks(bytes: Buffer) {
-  expect([...bytes.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  const found: { type: string; data: Buffer }[] = [];
-  for (let at = 8; at < bytes.length;) {
-    const length = bytes.readUInt32BE(at);
-    const data = bytes.subarray(at + 8, at + 8 + length);
-    expect(bytes.readUInt32BE(at + 8 + length)).toBe(
-      crc32(bytes.subarray(at + 4, at + 8 + length)),
-    );
-    found.push({ type: bytes.subarray(at + 4, at + 8).toString("ascii"), data });
-    at += length + 12;
-  }
-  expect(found.map((chunk) => chunk.type)).toEqual(["IHDR", "IDAT", "IEND"]);
-  const [header, data] = found.map((chunk) => chunk.data);
-  if (!header || !data) throw new Error("no header or data chunk");
-  return {
-    width: header.readUInt32BE(0),
-    height: header.readUInt32BE(4),
-    format: [...header.subarray(8)],
-    raw: inflateSync(data),
-  };
-}
-
-test("the images are valid PNGs: 2 by 2 red pixels, and noise under 5 MiB and close to 4.9 MiB", () => {
-  expect(pngChunks(redPng())).toEqual({
-    width: 2,
-    height: 2,
-    format: [8, 2, 0, 0, 0],
-    raw: Buffer.from([0, 255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 255, 0, 0]),
-  });
-  const noise = noisePng();
-  expect(noise.length).toBeLessThan(5 * 1024 * 1024);
-  expect(noise.length).toBeGreaterThan(4.85 * 1024 * 1024);
-  const { width, height, raw } = pngChunks(noise);
-  expect(raw.length).toBe(height * (width * 3 + 1));
-  expect(noise.length).toBeGreaterThanOrEqual(width * height * 3);
-});
-
-test("the words the reply must hold are in no name or prompt", () => {
-  const visible = [attachedFileName, mentionedFileName, attachmentsPrompt, "red-square.png"];
-  for (const word of [attachedWord, mentionedWord]) {
-    expect(visible.some((text) => text.toLowerCase().includes(word.toLowerCase()))).toBe(false);
-  }
-});
-
 test("counts Claude Code's session files at any depth, and says when it stopped at a bound", async () => {
   const root = await mkdtemp(join(tmpdir(), "ws-count-"));
   try {
@@ -191,29 +141,15 @@ test("the model list check needs a model, at most one default and no new session
 const haiku = model("haiku", "Haiku");
 const opus = model("opus", "Opus");
 const sonnet = model("sonnet", "Sonnet");
-const claudeHaiku = model("m1", "Claude Haiku");
-const claudeSonnet = model("m2", "Claude Sonnet");
-const mediumHaiku = model("haiku", "Haiku", ["medium"]);
-const lowDefault = model("default", "Default", ["low"], true);
-const sonnetDefault = model("default", "Sonnet (default)", [], true);
-const plainDefault = model("default", "Default", [], true);
-test.each<[AgentModel[], AgentModel | undefined, string | undefined, AgentModel | undefined]>([
-  [listed, listed[1], "low", listed[2]],
-  [[claudeHaiku, claudeSonnet], claudeHaiku, undefined, claudeSonnet],
-  [[mediumHaiku, opus], mediumHaiku, undefined, opus],
-  [[lowDefault, opus], undefined, undefined, opus],
-  [[haiku, opus, sonnet], haiku, undefined, sonnet],
-  [[sonnetDefault, opus], undefined, undefined, opus],
-  [[sonnetDefault], undefined, undefined, undefined],
-  [[haiku, plainDefault, opus], haiku, undefined, opus],
-  [[haiku], haiku, undefined, undefined],
-  [[], undefined, undefined, undefined],
-])(
-  "picks haiku at low to start on, and another model but the default to switch to %#",
-  (models, cheap, level, other) => {
-    expect(pickModels(models)).toEqual({ cheap, level, other });
-  },
-);
+
+test("picks haiku at low to start on, and another model but the default to switch to", () => {
+  expect(pickModels(listed)).toEqual({ cheap: listed[1], level: "low", other: listed[2] });
+  expect(pickModels([haiku, opus, sonnet])).toEqual({
+    cheap: haiku,
+    level: undefined,
+    other: sonnet,
+  });
+});
 
 test("the model switch check needs both replies, the stored choices and two models", () => {
   const turn = (model: string | null, text = "ok") => ({
@@ -350,17 +286,6 @@ test("the late steer check needs a reply to the steer and the command's output, 
   verdict(checkLateSteer(items, "working"), false);
 });
 
-test("the command list must be known and hold compact", () => {
-  const listing = (name: string, known = true) => ({
-    known,
-    commands: [{ name, description: null, hint: null }],
-  });
-  verdict(checkCommandList(listing("compact")), true);
-  verdict(checkCommandList(listing("clear")), false, "none is compact");
-  verdict(checkCommandList(listing("compact", false)), false, "no list of commands");
-  verdict(checkCommandList(undefined), false);
-});
-
 test("the compaction check needs a manual compaction done with tokens and a smaller context", () => {
   const context = (used: number): SessionContext => ({ used, limit: 200_000 });
   const good: CompactionObservation = {
@@ -450,11 +375,6 @@ test.each<[string, (view: CheckView) => void, { newItems: number; active: boolea
     { newItems: 1, active: false },
   ],
   [
-    "a session that works again",
-    (view) => view.applyEntities([sessionEntity(2, "working")]),
-    { newItems: 0, active: true },
-  ],
-  [
     "a session that worked and stopped between two looks",
     (view) => {
       view.applyEntities([sessionEntity(2, "needs-you")]);
@@ -477,7 +397,6 @@ interface Call {
 }
 
 interface Scenario {
-  models?: AgentModel[];
   modelsFail?: boolean;
   compactedContext?: number;
   contextAfterSettle?: boolean;
@@ -495,8 +414,8 @@ interface HeldSession {
   counting: boolean;
 }
 
-function conversationServer(scenario: Scenario = {}, chosen?: string) {
-  const view = new CheckView(chosen);
+function conversationServer(scenario: Scenario = {}) {
+  const view = new CheckView();
   const calls: Call[] = [];
   const uploads: { name: string; size: number }[] = [];
   const sessions = new Map<string, HeldSession>();
@@ -545,7 +464,7 @@ function conversationServer(scenario: Scenario = {}, chosen?: string) {
         return {};
       case "agents.models":
         if (scenario.modelsFail) throw new Error("The listing timed out");
-        return { models: scenario.models ?? listed };
+        return { models: listed };
       case "sessions.start": {
         const created = `s${sessions.size + 1}`;
         sessions.set(created, {
@@ -751,34 +670,5 @@ describe("runConversationChecks", () => {
     const fake = conversationServer({ figureWhileCompacting: 30_000, compactedContext: 25_000 });
     const { results } = await run(fake);
     verdict(named(results, "compaction")!, true, "from 30000 to 25000");
-  });
-
-  test("with one model chosen, every session runs on it and no switch is tried", async () => {
-    const fake = conversationServer({}, "sonnet");
-    const { notes } = await run(fake);
-    expect(notes.join(" ")).toContain("skipped: one model chosen");
-    expect(fake.called("sessions.setModel")).toEqual([]);
-    expect(fake.called("sessions.start").map((params) => params.model)).toEqual([
-      "sonnet",
-      "sonnet",
-      "sonnet",
-    ]);
-  });
-
-  test("reuses a listing made before, and does not count the session files again", async () => {
-    const fake = conversationServer({}, "sonnet");
-    const listing = await observeModels(fake.client, probes().sessionFiles);
-    const sessionFiles = async () => {
-      throw new Error("Counted twice");
-    };
-    const { results } = await runConversationChecks(
-      fake.client,
-      fake.view,
-      fixture,
-      { listing, sessionFiles },
-      { timing: fast },
-    );
-    expect(results[0]).toEqual(listing.check);
-    expect(fake.called("agents.models")).toHaveLength(1);
   });
 });

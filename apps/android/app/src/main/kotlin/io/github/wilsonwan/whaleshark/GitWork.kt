@@ -65,6 +65,12 @@ internal class PullDraft(base: String, message: String) {
     var draft by mutableStateOf(false)
     var message by mutableStateOf(message)
 
+    constructor(written: WrittenPull) : this(written.base, written.message) {
+        title = written.title
+        body = written.body
+        draft = written.draft
+    }
+
     private var proposed by mutableStateOf<PullProposal?>(null)
 
     /** Whether the words are the person's own, which a new proposal would replace. */
@@ -90,16 +96,23 @@ private const val PLAIN_WORDS = "The agent did not write this suggestion."
  * What the person does with the changes of a session: which files, with which words, and how far.
  */
 @Stable
-internal class GitWork(private val machine: MachineSessions, private val changes: SessionChanges) {
+internal class GitWork(
+    private val machine: MachineSessions,
+    private val changes: SessionChanges,
+    before: WrittenWork,
+) {
     private val session
         get() = changes.session
 
     private val target = FileTarget.Session(changes.session)
-    private val left = mutableStateMapOf<String, Unit>()
-    private val included = mutableStateMapOf<String, Unit>()
+    private val left =
+        mutableStateMapOf<String, Unit>().apply { before.left.associateWithTo(this) {} }
+    private val keptOut = before.left
+    private val included =
+        mutableStateMapOf<String, Unit>().apply { before.included.associateWithTo(this) {} }
 
     /** The text of the commit, which the server writes until the person types. */
-    var message by mutableStateOf("")
+    var message by mutableStateOf(before.message.orEmpty())
         private set
 
     /** What the person typed and a written text took the place of. */
@@ -113,7 +126,15 @@ internal class GitWork(private val machine: MachineSessions, private val changes
     var writesMessage by mutableStateOf(true)
         private set
 
-    private var typed = false
+    /** The files of a choice made before Android ended the app, until all files are compared. */
+    private var known = before.known
+    private var listed = emptySet<String>()
+
+    /** The files that changed first after the person chose, and wait to be chosen. */
+    var fresh by mutableStateOf(emptySet<String>())
+        private set
+
+    private var typed = before.message != null
     private var edits = 0
 
     /** Whether the changes that are read next need a text. */
@@ -139,7 +160,7 @@ internal class GitWork(private val machine: MachineSessions, private val changes
     /** Whether a commit was made here, for a file that has uncommitted changes again. */
     private var committed = false
 
-    var draft by mutableStateOf<PullDraft?>(null)
+    var draft by mutableStateOf(before.pull?.let(::PullDraft))
         private set
 
     var publishing by mutableStateOf(false)
@@ -153,6 +174,16 @@ internal class GitWork(private val machine: MachineSessions, private val changes
         private set
 
     private var reads = 0
+
+    val written
+        get() =
+            WrittenWork(
+                message.takeIf { typed },
+                left.keys.toSet(),
+                included.keys.toSet(),
+                known ?: listed.takeIf { chose },
+                draft?.run { WrittenPull(title, body, base, draft, message) },
+            )
 
     private val repository
         get() = changes.status?.repository
@@ -177,7 +208,21 @@ internal class GitWork(private val machine: MachineSessions, private val changes
 
     fun chosen(entry: GitEntry) = if (entry.leftOut) entry.path in included else entry.path !in left
 
+    private val chose
+        get() = changes.choosing || left.isNotEmpty() || included.isNotEmpty()
+
+    private fun compare(repository: GitRepository) {
+        val before = known ?: return
+        val added = choosable.filter { it.path !in before }
+        for (entry in added) choose(entry, false)
+        fresh = fresh + added.map { it.path }
+        known =
+            if (repository.complete && !repository.truncated) null
+            else before + choosable.map { it.path }
+    }
+
     fun choose(entry: GitEntry, chosen: Boolean) {
+        fresh = fresh - entry.path
         val exceptions = if (entry.leftOut) included else left
         if (chosen == entry.leftOut) exceptions[entry.path] = Unit
         else exceptions.remove(entry.path)
@@ -313,9 +358,11 @@ internal class GitWork(private val machine: MachineSessions, private val changes
     fun accept(repository: GitRepository?) {
         if (repository?.complete == true && !repository.truncated) {
             val paths = repository.entries.map { it.path }.toSet()
-            left.keys.retainAll(paths)
+            left.keys.retainAll(paths + keptOut)
             included.keys.retainAll(paths)
         }
+        listed = repository?.entries.orEmpty().map { it.path }.toSet()
+        repository?.let(::compare)
         if (repository != null) readPull()
         if (textWanted && repository != null) {
             textWanted = false

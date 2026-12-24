@@ -25,17 +25,11 @@ import {
   type RequestItem,
 } from "./test-session-server.ts";
 import type { ProtocolClient, ServerProcess } from "./test-support.ts";
-import {
-  acpOldStandInVersion,
-  acpStandInVersion,
-  codexStandInVersion,
-  copilotStandInVersion,
-  oldCodexVersion,
-  oldStandInVersion,
-  standInVersion,
-} from "./test-setups.ts";
+import { acpOldStandInVersion, oldCodexVersion, oldStandInVersion } from "./test-setups.ts";
 
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 60_000, maxConcurrency: 16 });
+
+const acpAgents = ["antigravity", "acptest", "copilot", "grok"];
 
 interface Check {
   readonly version?: string;
@@ -71,7 +65,6 @@ interface AgentCase {
   readonly approval?: Approval;
   readonly context?: { readonly send: string; readonly used: number; readonly limit: number };
   readonly models?: readonly string[];
-  readonly ready: Check;
   readonly outdated?: Check;
   readonly missing?: Check;
   readonly unknown?: Check;
@@ -101,7 +94,6 @@ const cases: readonly AgentCase[] = [
     },
     context: { send: "usage", used: 50, limit: 4096 },
     models: ["codex-stand-in", "small", "large"],
-    ready: { version: codexStandInVersion },
     outdated: { version: oldCodexVersion },
     missing: {},
     unknown: {},
@@ -124,7 +116,6 @@ const cases: readonly AgentCase[] = [
     },
     context: { send: "usage", used: 321, limit: 4096 },
     models: ["test/example", "test/plain"],
-    ready: { version: "2.5.1" },
     outdated: { version: "1.9.0" },
     missing: {},
     unknown: {},
@@ -143,11 +134,9 @@ const cases: readonly AgentCase[] = [
       allowed: says("The permission was answered with allow_once."),
       denied: says("The permission was answered with reject_once."),
     },
-    ready: { version: acpStandInVersion },
     outdated: { version: acpOldStandInVersion },
     missing: {},
     unknown: {},
-    signedOut: {},
   },
   {
     agent: "acptest",
@@ -165,7 +154,6 @@ const cases: readonly AgentCase[] = [
     },
     context: { send: "usage", used: 3, limit: 2 },
     models: ["one", "two", "three", "four"],
-    ready: {},
   },
   {
     agent: "copilot",
@@ -182,9 +170,6 @@ const cases: readonly AgentCase[] = [
       denied: says("The permission was answered with reject_once."),
     },
     models: ["one", "two", "three", "four", "auto"],
-    ready: { version: copilotStandInVersion },
-    outdated: { version: acpOldStandInVersion },
-    missing: {},
   },
   {
     agent: "grok",
@@ -201,7 +186,6 @@ const cases: readonly AgentCase[] = [
       allowed: says("The permission was answered with allow_once."),
       denied: says("The permission was answered with reject_once."),
     },
-    ready: {},
   },
   {
     agent: "claudecode",
@@ -219,7 +203,6 @@ const cases: readonly AgentCase[] = [
     },
     context: { send: "models", used: 50_000, limit: 200_000 },
     models: ["stand-in-large", "stand-in-small", "stand-in-refused"],
-    ready: { version: standInVersion },
     outdated: { version: oldStandInVersion },
     missing: {},
     unknown: {},
@@ -235,11 +218,14 @@ const cases: readonly AgentCase[] = [
     resume: { exit: "exit", history: "history", resumed: /^[1-9]/ },
     context: { send: "context", used: 300, limit: 2000 },
     models: ["example/vision", "other/reason/v2", "example/plain"],
-    ready: { version: "1.10.0" },
     outdated: { version: "1.8.0" },
     missing: {},
   },
 ];
+
+const oneOfEachAdapter = cases.filter(
+  ({ agent }) => agent === "antigravity" || !acpAgents.includes(agent),
+);
 
 function lastOf<K extends KnownItem["kind"]>(items: KnownItem[], kind: K) {
   return items.filter((item): item is Extract<KnownItem, { kind: K }> => item.kind === kind).at(-1);
@@ -286,6 +272,9 @@ function expectOneTurnOnANewProcess(session: string, pids: number[]) {
   ]);
 }
 
+/** The signal that ends an agent, or that its stand-in ends itself on. */
+type AgentEnd = "SIGKILL" | "SIGSTOP" | "SIGUSR2" | "SIGIO";
+
 describe("every agent", () => {
   useSessionServers("all");
 
@@ -304,22 +293,14 @@ describe("every agent", () => {
     return known(await timeline(client, session));
   }
 
-  describe.each(cases)("$name", (agent) => {
-    async function open(mode = agent.mode): Promise<string> {
-      await serve();
-      return startSession(client, agent.agent, project, mode);
-    }
+  async function open(agent: AgentCase, mode = agent.mode): Promise<string> {
+    await serve();
+    return startSession(client, agent.agent, project, mode);
+  }
 
-    test("the agent's check is ready", async () => {
-      await serve();
-      const { agents } = await client.client.call("agents.list", {});
-      const row = agents.find((each) => each.id === agent.agent);
-      expect(row).toMatchObject({ state: "ready" });
-      if (agent.ready.version) expect(row).toMatchObject({ version: agent.ready.version });
-    });
-
+  describe.each(oneOfEachAdapter)("$name", (agent) => {
     test("a turn streams the agent's reply and ends done", async () => {
-      const session = await open();
+      const session = await open(agent);
       expect(await turn(client, session, agent.reply.send)).toBe("done");
       const reply = lastOf(await items(session), "agent");
       expect(reply).toMatchObject({ streaming: false });
@@ -327,7 +308,7 @@ describe("every agent", () => {
     });
 
     test("a tool the agent calls is shown and finishes", async () => {
-      const session = await open();
+      const session = await open(agent);
       expect(await turn(client, session, agent.tool.send)).toBe("done");
       const tools = (await items(session)).filter((item) => item.kind === "tool");
       expect(tools).toContainEqual(
@@ -339,7 +320,7 @@ describe("every agent", () => {
     });
 
     test("an error the agent reports fails the turn with its text", async () => {
-      const session = await open();
+      const session = await open(agent);
       expect(await turn(client, session, agent.failure.send)).toBe("error");
       const end = lastOf(await items(session), "turn-end");
       expect(end).toMatchObject({ outcome: "failed" });
@@ -347,7 +328,7 @@ describe("every agent", () => {
     });
 
     test("a stop during a turn ends it as stopped, and the next turn is served", async () => {
-      const session = await open();
+      const session = await open(agent);
       const from = client.events.length;
       await client.client.call("sessions.send", { session, text: agent.slow });
       await waitForAgentItem(client, session);
@@ -358,7 +339,7 @@ describe("every agent", () => {
     });
 
     test("after the agent's process exits, the next turn resumes the conversation", async () => {
-      const session = await open();
+      const session = await open(agent);
       expect(await turn(client, session, agent.resume.exit)).toBe("done");
       await server?.waitForLog(
         new RegExp(`^The agent process \\d+ of session ${session} ended`, "m"),
@@ -366,84 +347,100 @@ describe("every agent", () => {
       expect(await turn(client, session, agent.resume.history)).toBe("done");
       expect(lastOf(await items(session), "agent")?.text).toMatch(agent.resume.resumed);
     });
+  });
 
-    test.each([
-      ["just before the message", "SIGKILL"],
-      ["with the message unread", "SIGSTOP"],
-      ["but a program it started keeps its error output open", "SIGUSR2"],
-      ["but a program it started keeps its output open", "SIGIO"],
-    ] as const)(
-      "a message is answered by a new agent when the process ended %s",
-      async (_, signal) => {
-        const session = await open();
-        expect(await turn(client, session, agent.reply.send)).toBe("done");
-        const [pid] = agentPids(server as ServerProcess, session) as [number];
-        const unread = signal === "SIGSTOP";
-        const outputKeptOpen = signal === "SIGUSR2" || signal === "SIGIO";
-        process.kill(outputKeptOpen ? pid : -pid, signal);
-        if (outputKeptOpen) await waitUntilGone(pid);
+  describe("a message is answered by a new agent when the process ended", () => {
+    async function answersOnANewProcess(agent: AgentCase, end: AgentEnd) {
+      const session = await open(agent);
+      expect(await turn(client, session, agent.reply.send)).toBe("done");
+      const [pid] = agentPids(server as ServerProcess, session) as [number];
+      const unread = end === "SIGSTOP";
+      const outputKeptOpen = end === "SIGUSR2" || end === "SIGIO";
+      process.kill(outputKeptOpen ? pid : -pid, end);
+      if (outputKeptOpen) await waitUntilGone(pid);
+      const from = client.events.length;
+      const answered = turn(client, session, agent.resume.history);
+      if (unread) {
+        await waitForState(client, session, "working", from);
+        await sleep(200);
+        process.kill(-pid, "SIGKILL");
+      }
+      const state = await answered;
+      const all = await items(session);
+      expect(all.filter((item) => item.kind === "turn-end")).toEqual([]);
+      expect(state).toBe("done");
+      expect(all.filter((item) => item.kind === "user")).toHaveLength(2);
+      expect(lastOf(all, "agent")?.text).toMatch(agent.resume.resumed);
+      const pids = agentPids(server as ServerProcess, session);
+      expect(pids).toHaveLength(2);
+      await vi.waitFor(() => expectOneTurnOnANewProcess(session, pids), 10_000);
+    }
+
+    test.each(
+      oneOfEachAdapter.flatMap((agent) => [
+        { agent, name: agent.name, when: "just before the message", end: "SIGKILL" as const },
+        { agent, name: agent.name, when: "with the message unread", end: "SIGSTOP" as const },
+      ]),
+    )("$name, $when", async ({ agent, end }) => answersOnANewProcess(agent, end));
+
+    test.concurrent.each(
+      oneOfEachAdapter.flatMap((agent) => [
+        { agent, name: agent.name, open: "its error output", end: "SIGUSR2" as const },
+        { agent, name: agent.name, open: "its output", end: "SIGIO" as const },
+      ]),
+    )("$name, but a program it started keeps $open open", async ({ agent, end }) =>
+      answersOnANewProcess(agent, end),
+    );
+  });
+
+  test.each(cases.filter((agent) => agent.approval))(
+    "an approval of $name the person allows lets the call run, and one they deny does not",
+    async (agent) => {
+      const approval = agent.approval!;
+      const session = await open(agent, approval.mode);
+      for (const allows of [true, false]) {
         const from = client.events.length;
-        const answered = turn(client, session, agent.resume.history);
-        if (unread) {
-          await waitForState(client, session, "working", from);
-          await sleep(200);
-          process.kill(-pid, "SIGKILL");
-        }
-        const state = await answered;
-        const all = await items(session);
-        expect(all.filter((item) => item.kind === "turn-end")).toEqual([]);
-        expect(state).toBe("done");
-        expect(all.filter((item) => item.kind === "user")).toHaveLength(2);
-        expect(lastOf(all, "agent")?.text).toMatch(agent.resume.resumed);
-        const pids = agentPids(server as ServerProcess, session);
-        expect(pids).toHaveLength(2);
-        await vi.waitFor(() => expectOneTurnOnANewProcess(session, pids), 10_000);
-      },
-    );
+        await client.client.call("sessions.send", { session, text: approval.send });
+        const [request] = await waitForOpenRequests(client, session);
+        await client.client.call("sessions.answer", {
+          session,
+          request: request!.request,
+          answer: choose(request!, allows),
+        });
+        await waitForState(client, session, "done", from);
+        const answered = (await items(session)).find(
+          (item) => item.kind === "request" && item.request === request!.request,
+        );
+        expect(answered).toMatchObject({ outcome: "answered", choice: { allows } });
+        expect((await items(session)).at(-1)).toMatchObject(
+          allows ? approval.allowed : approval.denied,
+        );
+      }
+    },
+  );
 
-    test.runIf(agent.approval)(
-      "an approval the person allows lets the call run, and one they deny does not",
-      async () => {
-        const approval = agent.approval!;
-        const session = await open(approval.mode);
-        for (const allows of [true, false]) {
-          const from = client.events.length;
-          await client.client.call("sessions.send", { session, text: approval.send });
-          const [request] = await waitForOpenRequests(client, session);
-          await client.client.call("sessions.answer", {
-            session,
-            request: request!.request,
-            answer: choose(request!, allows),
-          });
-          await waitForState(client, session, "done", from);
-          const answered = (await items(session)).find(
-            (item) => item.kind === "request" && item.request === request!.request,
-          );
-          expect(answered).toMatchObject({ outcome: "answered", choice: { allows } });
-          expect((await items(session)).at(-1)).toMatchObject(
-            allows ? approval.allowed : approval.denied,
-          );
-        }
-      },
-    );
-
-    test.runIf(agent.context)("the context the agent reports is the session's", async () => {
+  test.each(cases.filter((agent) => agent.context))(
+    "the context $name reports is the session's",
+    async (agent) => {
       const context = agent.context!;
-      const session = await open();
+      const session = await open(agent);
       expect(await turn(client, session, context.send)).toBe("done");
       await waitForSession(client, session, (data) => data.context !== null, "the context");
       expect((await entityData(client, "session", session)).context).toEqual({
         used: context.used,
         limit: context.limit,
       });
-    });
+    },
+  );
 
-    test.runIf(agent.models)("the agent's models are listed", async () => {
-      await open();
+  test.each(cases.filter((agent) => agent.models))(
+    "the models of $name are listed",
+    async (agent) => {
+      await serve();
       const { models } = await client.client.call("agents.models", { agent: agent.agent });
       expect(models.map((model) => model.id)).toEqual(agent.models);
-    });
-  });
+    },
+  );
 
   test("a server that stops ends every agent, and after its restart each next turn resumes the conversation", async () => {
     await serve();

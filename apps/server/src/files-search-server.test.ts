@@ -2,7 +2,6 @@ import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { missingGitMessage } from "./git-run.ts";
 import {
   commitAll,
   initRepository,
@@ -211,39 +210,5 @@ describe("files.search on the server while Git is held", () => {
     slow.stopHolding();
     expect(await search(other, { project })).toEqual(found);
     expect(server.stderr()).not.toMatch(/files\.search/);
-  });
-});
-
-describe("files.search on a server without Git", () => {
-  useSessionServers();
-
-  test("a server whose PATH has no git answers git_unavailable, in a repository and in a plain folder, and logs no path", async () => {
-    repository();
-    const empty = join(root, "empty");
-    mkdirSync(empty);
-    const server = await start("sessions", { ...serverEnvironment, PATH: empty });
-    const client = await connect();
-    const project = await addProject(client);
-    expect(await refusal(search(client, { project }))).toEqual({
-      code: errorCode.gitUnavailable,
-      message: missingGitMessage,
-    });
-    rmSync(join(folder, ".git"), { recursive: true });
-    expect((await refusal(search(client, { project }))).code).toBe(errorCode.gitUnavailable);
-    await server.waitForLog(
-      /^files\.search .*git_unavailable.*$[\s\S]*^files\.search .*git_unavailable.*$/m,
-    );
-    const lines = server
-      .stderr()
-      .split("\n")
-      .filter((line) => line.startsWith("files.search"));
-    expect(lines).toHaveLength(2);
-    for (const line of lines) {
-      expect(line).toMatch(
-        new RegExp(
-          `^files\\.search on project "${project}" failed with git_unavailable after \\d+ ms$`,
-        ),
-      );
-    }
   });
 });

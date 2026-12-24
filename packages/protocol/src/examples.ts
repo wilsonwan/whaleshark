@@ -1004,6 +1004,25 @@ const requestId = "7c1e5b3a-4d2f-4e8a-9b6c-0a1b2c3d4e5f";
 const questionRequestId = "2a9d6e4c-8b1f-4c3a-a5d7-9e0f1a2b3c4d";
 const trustRequestId = "9b3c5d7e-1a2f-4b4c-8d6e-0f1a2b3c4d5e";
 const secretRequestId = "5e7a9c1b-3d4f-4a6b-8c0d-2e4f6a8b0c1d";
+const sessionBackground = [
+  {
+    id: "3f0c6a52-7a51-4e0e-9a55-0d1f5b7c2e11",
+    kind: "command",
+    text: "pnpm dev",
+    since: 1765451000000,
+    canStop: true,
+  },
+  {
+    id: "8f2f7b0e-5d5e-4c7a-8a1c-2b9d6e4f1a22",
+    kind: "subagent",
+    text: "Review the change",
+    since: 1765451050000,
+    item: "6d0c1b7e-0f0f-4c55-9f0e-7a1f5e2d3c44",
+    canStop: false,
+    end: { at: 1765451090000, how: "failed" },
+  },
+];
+
 const sessionHold = { reason: "pnpm build in the background", until: 1765451400000 };
 const sessionRequest = { id: requestId, kind: "approval", at: 1765451100500, seq: 32 };
 const secretSessionRequest = { id: secretRequestId, kind: "secret", at: 1765451100600, seq: 93 };
@@ -1357,7 +1376,11 @@ const directoryChanged = [
     epoch,
     previous: 17,
     seq: 18,
-    entities: [session(18, sessionId, "working", 1765451100000, null, undefined, sessionHold)],
+    entities: [
+      session(18, sessionId, "working", 1765451100000, null, undefined, sessionHold, {
+        background: sessionBackground,
+      }),
+    ],
   },
   {
     epoch,
@@ -1673,6 +1696,26 @@ const scheduleDirectory = [
     seq: 37,
     entities: [{ kind: "project", id: webId, seq: 37, data: { removed: true } }],
   },
+  {
+    epoch,
+    previous: 37,
+    seq: 38,
+    entities: [
+      {
+        kind: "project",
+        id: apiId,
+        seq: 38,
+        data: {
+          name: "api",
+          path: "/home/ada/code/api",
+          trust: "ask",
+          startAgent: { agent: "claudecode", model: "opus", thinkingLevel: "high", fast: false },
+          startMode: "ask",
+          icon: "public/logo.png",
+        },
+      },
+    ],
+  },
 ];
 const childLimits = { subagentDepth: 5, subagentsRunning: 6, subagentFailures: 2 };
 const agentAccess = { agentSettingsAccess: "widened", agentAnswerScope: "any" };
@@ -1902,6 +1945,63 @@ const projectsRepositories = {
 const projectsBring = {
   params: [{ address: "git@github.com:ada/tide-tables.git" }, { folder: "notes" }],
   result: [{ project: apiId }, { clone: "246811cc-340b-44c3-a90a-0281ec370647" }],
+};
+const projectsPlaces = {
+  params: [{}],
+  result: [
+    {
+      home: "/home/ada",
+      before: [
+        { path: "/home/ada/work/buoy", used: 1770000000000 },
+        { path: "/home/ada/notes", used: null },
+      ],
+      usual: "~/projects",
+      inUsual: [{ path: "/home/ada/projects/api", used: null }],
+      complete: true,
+    },
+    { home: "/home/ada", before: [], usual: "/srv/code", inUsual: [], complete: false },
+  ],
+};
+const forgeRepository = {
+  params: [{ forge: "github", owner: "ada", name: "tide-tables" }],
+  result: [
+    {
+      repository: {
+        owner: "ada",
+        name: "tide-tables",
+        private: true,
+        description: "High and low water for the whole coast",
+      },
+    },
+  ],
+};
+const projectsToTrust = {
+  params: [{ project: apiId }],
+  result: [{ holds: true }, { holds: false }],
+};
+const projectsSetChoices = {
+  params: [
+    {
+      project: apiId,
+      startAgent: { agent: "claudecode", model: "opus", thinkingLevel: null, fast: false },
+      startMode: "ask",
+      icon: "public/logo.svg",
+    },
+    { project: apiId, startAgent: null, startMode: null, icon: null },
+    { project: apiId, icon: "" },
+  ],
+  result: [{}],
+};
+const projectsIcons = {
+  params: [{ project: apiId }, { project: apiId, types: ["image/png"] }],
+  result: [
+    {
+      icons: [
+        { path: "public/logo.png", version: "5f2b9c", type: "image/png", data: "iVBORw0KGgo=" },
+      ],
+    },
+    { icons: [] },
+  ],
 };
 const projectsSetApart = { params: [{ project: apiId, apart: true }], result: [{}] };
 
@@ -2497,6 +2597,22 @@ const sessionsCommands = {
   ],
 };
 
+const skillsList = {
+  params: [
+    { agent: "codex", target: { project: "shop" } },
+    { agent: "claudecode", target: { session: sessionId } },
+  ],
+  result: [
+    {
+      skills: [
+        { name: "release-notes", description: "Write the notes", hint: null, skill: true as const },
+        { name: "tidy", description: null, hint: null, skill: true as const },
+      ],
+    },
+    { skills: [] },
+  ],
+};
+
 const projectsSetTrust = {
   params: [
     { project: apiId, trust: "trusted" },
@@ -2513,6 +2629,8 @@ const settingsUpdate = {
     { defaultPermissionMode: "ask", defaultProjectTrust: "trusted" },
     { worktreeFolder: "/home/ada/worktrees", branchPrefix: "ada/" },
     { worktreeFolder: null },
+    { projectsFolder: "~/code" },
+    { projectsFolder: null },
     {
       newSessionAgent: {
         agent: "fake",
@@ -2587,6 +2705,14 @@ const sessionsSnooze = {
   params: [
     { session: sessionId, until: 1765522800000 },
     { session: sessionId, until: null },
+  ],
+  result: [{}],
+};
+
+const sessionsGoOn = {
+  params: [
+    { session: sessionId, on: true },
+    { session: sessionId, on: false },
   ],
   result: [{}],
 };
@@ -2733,6 +2859,24 @@ const sessionsEditQueued = {
     { session: sessionId, entry: followUpEntry.id, text: "Then run only the fast tests" },
     { session: sessionId, entry: followUpEntry.id, text: "", attachments: [screenshotId] },
   ],
+  result: [{}],
+};
+
+const sessionsMoveQueued = {
+  params: [
+    { session: sessionId, entry: followUpEntry.id, before: steerEntry.id },
+    { session: sessionId, entry: followUpEntry.id, before: null },
+  ],
+  result: [{}],
+};
+
+const sessionsSendQueued = {
+  params: [{ session: sessionId, entry: followUpEntry.id }],
+  result: [{}],
+};
+
+const sessionsRestoreQueued = {
+  params: [{ session: sessionId, entry: followUpEntry.id }],
   result: [{}],
 };
 
@@ -2975,6 +3119,11 @@ const sessionsSwitchAgent = {
   result: [{}],
 };
 const firstSubagentSeq = 81;
+const sessionsStopBackground = {
+  params: [{ session: sessionId, id: "3f0c6a52-7a51-4e0e-9a55-0d1f5b7c2e11" }],
+  result: [{}],
+};
+
 const sessionsStopSubagent = {
   params: [{ session: sessionId, item: envelope(firstSubagentSeq).id }],
   result: [{}],
@@ -3451,6 +3600,14 @@ export const itemExamples: readonly unknown[] = [
     untrusted: true,
   },
   {
+    ...envelope(783),
+    kind: "turn-end",
+    outcome: "failed",
+    error:
+      "The agent was stopped from outside, most likely because the computer ran out of memory (signal SIGKILL)",
+    why: "The agent was stopped, most likely because office ran out of memory.",
+  },
+  {
     ...envelope(79),
     kind: "notice",
     text: "Whaleshark continued this session because the usage limit reset.",
@@ -3474,6 +3631,12 @@ export const itemExamples: readonly unknown[] = [
     duration: status === "running" ? null : 935,
     ...(status === "failed" && { error: "The build log was missing" }),
   })),
+  {
+    ...envelope(841),
+    kind: "notice",
+    text: "“npm test” failed in the background, so the agent went on by itself.",
+    startsTurn: true,
+  },
   {
     ...envelope(85),
     kind: "agent-switch",
@@ -4725,6 +4888,17 @@ const terminalsInput = {
   ],
   result: [{}],
 };
+const terminalsRead = {
+  params: [
+    { target: { session: sessionId }, terminal: "t-4f2a9c1e" },
+    { target: { project: apiId }, terminal: "t-9a0b4f63" },
+  ],
+  result: [
+    { lines: [], cut: false },
+    { lines: ["$ pnpm dev", "", "Error: address already in use :::3000"], cut: false },
+    { lines: ["line 1001", "line 1002"], cut: true },
+  ],
+};
 const terminalsResize = {
   params: [{ terminal: "t-4f2a9c1e", cols: 100, rows: 40 }],
   result: [{ terminal: terminal({ cols: 100, rows: 40 }) }],
@@ -4985,7 +5159,10 @@ const portExamples = {
     params: [{ session: sessionId }],
     result: [
       {
-        ports: [{ port: 5173, program: "vite" }, { port: 8000 }],
+        ports: [
+          { port: 5173, program: "vite", background: "b0a1c2d3-0001-4000-8000-000000000001" },
+          { port: 8000 },
+        ],
       },
       { ports: [] },
     ],
@@ -5905,6 +6082,11 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("projects.repositories", 224, projectsRepositories.params),
     ...requests("projects.bring", 226, projectsBring.params),
     ...requests("projects.setApart", 229, projectsSetApart.params),
+    ...requests("projects.places", 8301, projectsPlaces.params),
+    ...requests("forge.repository", 8311, forgeRepository.params),
+    ...requests("projects.toTrust", 8321, projectsToTrust.params),
+    ...requests("projects.setChoices", 8322, projectsSetChoices.params),
+    ...requests("projects.icons", 8326, projectsIcons.params),
     ...requests("clones.subscribe", 230, clonesSubscribe.params),
     ...requests("clones.cancel", 235, clonesCancel.params),
     ...requests("projects.rename", 240, projectsRename.params),
@@ -5921,14 +6103,19 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.send", 270, sessionsSend.params),
     ...requests("sessions.stop", 280, sessionsStop.params),
     ...requests("sessions.stopSubagent", 2801, sessionsStopSubagent.params),
+    ...requests("sessions.stopBackground", 2802, sessionsStopBackground.params),
     ...requests("sessions.answer", 285, sessionsAnswer.params),
     ...requests("sessions.setMode", 600, sessionsSetMode.params),
     ...requests("sessions.queue", 800, sessionsQueue.params),
     ...requests("sessions.unqueue", 810, sessionsUnqueue.params),
     ...requests("sessions.editQueued", 812, sessionsEditQueued.params),
+    ...requests("sessions.moveQueued", 814, sessionsMoveQueued.params),
+    ...requests("sessions.sendQueued", 816, sessionsSendQueued.params),
+    ...requests("sessions.restoreQueued", 817, sessionsRestoreQueued.params),
     ...requests("sessions.rename", 1000, sessionsRename.params),
     ...requests("sessions.pin", 1010, sessionsPin.params),
     ...requests("sessions.snooze", 1020, sessionsSnooze.params),
+    ...requests("sessions.goOn", 1025, sessionsGoOn.params),
     ...requests("sessions.archive", 1030, sessionsArchive.params),
     ...requests("sessions.markRead", 1040, sessionsMarkRead.params),
     ...requests("sessions.markUnread", 1050, sessionsMarkUnread.params),
@@ -5977,6 +6164,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("terminals.detach", 750, terminalsDetach.params),
     ...requests("terminals.input", 760, terminalsInput.params),
     ...requests("terminals.resize", 770, terminalsResize.params),
+    ...requests("terminals.read", 785, terminalsRead.params),
     ...requests("terminals.close", 780, terminalsClose.params),
     ...requests("attachments.upload", 790, attachmentsUpload.params),
     ...requests("attachments.read", 795, attachmentsRead.params),
@@ -6091,6 +6279,11 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(224, projectsRepositories.result),
     ...replies(226, projectsBring.result),
     ...replies(229, projectsSetApart.result),
+    ...replies(8301, projectsPlaces.result),
+    ...replies(8311, forgeRepository.result),
+    ...replies(8321, projectsToTrust.result),
+    ...replies(8322, projectsSetChoices.result),
+    ...replies(8326, projectsIcons.result),
     ...replies(230, clonesSubscribe.result),
     ...replies(235, clonesCancel.result),
     ...replies(240, projectsRename.result),
@@ -6104,6 +6297,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(270, sessionsSend.result),
     ...replies(280, sessionsStop.result),
     ...replies(2801, sessionsStopSubagent.result),
+    ...replies(2802, sessionsStopBackground.result),
     ...replies(285, sessionsAnswer.result),
     ...replies(600, sessionsSetMode.result),
     ...replies(800, sessionsQueue.result),
@@ -6112,6 +6306,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(1000, sessionsRename.result),
     ...replies(1010, sessionsPin.result),
     ...replies(1020, sessionsSnooze.result),
+    ...replies(1025, sessionsGoOn.result),
     ...replies(1030, sessionsArchive.result),
     ...replies(1040, sessionsMarkRead.result),
     ...replies(1050, sessionsMarkUnread.result),
@@ -6154,6 +6349,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(750, terminalsDetach.result),
     ...replies(760, terminalsInput.result),
     ...replies(770, terminalsResize.result),
+    ...replies(785, terminalsRead.result),
     ...replies(780, terminalsClose.result),
     ...replies(790, attachmentsUpload.result),
     ...replies(3930, pullWatch.result),
@@ -7114,6 +7310,14 @@ const filesFind = {
   ],
 };
 
+const filesLocate = {
+  params: [
+    { target: { session: sessionId }, names: ["src/client.ts", "client.ts", "/etc/hosts"] },
+    { target: { project: apiId }, names: ["README.md"] },
+  ],
+  result: [{ paths: ["src/client.ts", "src/client.ts", null] }, { paths: ["README.md"] }],
+};
+
 export const methodExamples: Record<
   MethodName,
   { params: readonly unknown[]; result: readonly unknown[] }
@@ -7131,6 +7335,11 @@ export const methodExamples: Record<
   "projects.clone": projectsClone,
   "projects.bring": projectsBring,
   "projects.setApart": projectsSetApart,
+  "projects.places": projectsPlaces,
+  "forge.repository": forgeRepository,
+  "projects.toTrust": projectsToTrust,
+  "projects.setChoices": projectsSetChoices,
+  "projects.icons": projectsIcons,
   "clones.subscribe": clonesSubscribe,
   "clones.cancel": clonesCancel,
   "projects.rename": projectsRename,
@@ -7148,9 +7357,11 @@ export const methodExamples: Record<
   "sessions.send": sessionsSend,
   "sessions.stop": sessionsStop,
   "sessions.stopSubagent": sessionsStopSubagent,
+  "sessions.stopBackground": sessionsStopBackground,
   "sessions.setMode": sessionsSetMode,
   "sessions.setModel": sessionsSetModel,
   "sessions.compact": sessionsCompact,
+  "skills.list": skillsList,
   "sessions.commands": sessionsCommands,
   "projects.setTrust": projectsSetTrust,
   "settings.update": {
@@ -7227,9 +7438,13 @@ export const methodExamples: Record<
   "sessions.queue": sessionsQueue,
   "sessions.unqueue": sessionsUnqueue,
   "sessions.editQueued": sessionsEditQueued,
+  "sessions.moveQueued": sessionsMoveQueued,
+  "sessions.sendQueued": sessionsSendQueued,
+  "sessions.restoreQueued": sessionsRestoreQueued,
   "sessions.rename": sessionsRename,
   "sessions.pin": sessionsPin,
   "sessions.snooze": sessionsSnooze,
+  "sessions.goOn": sessionsGoOn,
   "sessions.archive": sessionsArchive,
   "sessions.markRead": sessionsMarkRead,
   "sessions.markUnread": sessionsMarkUnread,
@@ -7268,6 +7483,7 @@ export const methodExamples: Record<
   "files.read": filesRead,
   "files.search": filesSearch,
   "files.find": filesFind,
+  "files.locate": filesLocate,
   "dictation.subscribe": dictationSubscribe,
   "dictation.configure": dictationConfigure,
   "dictation.download": dictationDownload,
@@ -7301,6 +7517,7 @@ export const methodExamples: Record<
   "terminals.list": terminalsList,
   "terminals.create": terminalsCreate,
   "terminals.attach": terminalsAttach,
+  "terminals.read": terminalsRead,
   "terminals.detach": terminalsDetach,
   "terminals.input": terminalsInput,
   "terminals.resize": terminalsResize,

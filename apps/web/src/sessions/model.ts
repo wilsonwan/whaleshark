@@ -2,6 +2,8 @@ import { displayTitle } from "./title";
 import type {
   AgentVariable,
   LinksSummary,
+  NewSessionAgent,
+  SessionBackground,
   SessionEntity,
   PullRequestSummary,
   SessionHold,
@@ -30,6 +32,12 @@ export interface Project {
   address?: string;
   /** True when the person keeps apart those with this key. */
   apart?: true;
+  /** The agent and model chosen for its new sessions. Absent while the computer's settings count. */
+  startAgent?: NewSessionAgent;
+  /** The permission mode chosen for its new sessions, for this computer alone. */
+  startMode?: string;
+  /** The picture chosen as its icon, by its path, or empty for its letter. */
+  icon?: string;
 }
 
 export {
@@ -100,6 +108,8 @@ interface SessionFields {
   /** The prompt the agent predicts the user sends next. Absent while there is none. */
   suggestion?: string;
   hold: SessionHold | null;
+  /** What its agent runs beside the conversation, and what ended last. Absent while there is none. */
+  background?: readonly SessionBackground[];
   /** What it does, asks or said last. Absent while there is nothing to say, and from older servers. */
   line?: SessionLine;
   /** The agents that ran it before, the latest first. Absent while there are none. */

@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ParsedParams, TitleApi, TitleWriter } from "@whaleshark/protocol";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
@@ -68,6 +68,7 @@ async function setup(
     branch,
     clock,
     home: home.path,
+    folder: repo.path,
     db,
     handlers,
     call,
@@ -410,7 +411,8 @@ test.each(["agent", "project"])(
       pullRequestText: async () => "Done",
     });
     const value = "synthetic-value";
-    const { project, handlers, call } = h;
+    const { project, handlers, call, folder } = h;
+    writeFileSync(join(folder, "CLAUDE.md"), "Whistle while you work.");
     await handlers["projects.setTrust"]({ project, trust: "ask" }, call);
     const variable = { name: "TEST_VARIABLE", value };
     if (owner === "agent") await handlers["agents.setSecret"]({ ...variable, agent: "test" }, call);
@@ -420,7 +422,11 @@ test.each(["agent", "project"])(
     await drainTitles(h, session, () => {
       h.sessions.send({ session, text: value });
     });
-    expect(h.sessions.read({ sessions: [session] }).sessions[0]!.data.request?.kind).toBe("trust");
+    await vi.waitFor(() =>
+      expect(h.sessions.read({ sessions: [session] }).sessions[0]!.data.request?.kind).toBe(
+        "trust",
+      ),
+    );
     expect(title).not.toHaveBeenCalled();
     expect(h.title(session)).toBe(value);
   },

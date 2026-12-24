@@ -1,0 +1,53 @@
+import type { TimelineRow } from "./work";
+
+/** How many places of the conversation one group covers. */
+const places = 32;
+
+export interface RowGroup {
+  key: number;
+  rows: readonly TimelineRow[];
+}
+
+/** Null for a row that stays with the one before it, wherever that is. */
+function placeOf(row: TimelineRow): number | null {
+  switch (row.kind) {
+    case "entry":
+      return row.item.seq;
+    case "files":
+      return row.calls[0]!.seq;
+    case "work":
+      return placeOf(row.steps[0]!);
+    case "request":
+      return row.seq;
+    case "changes":
+    case "pulls":
+      return null;
+  }
+}
+
+const same = (a: readonly TimelineRow[], b: readonly TimelineRow[]) =>
+  a.length === b.length && a.every((row, index) => row === b[index]);
+
+/**
+  Puts the rows of a conversation in groups. A row keeps its group while others come before or
+  after it, and a group is the same object while its rows are.
+*/
+export function createRowGrouper() {
+  let held: ReadonlyMap<number, RowGroup> = new Map();
+  return (rows: readonly TimelineRow[]): readonly RowGroup[] => {
+    const groups: Array<{ key: number; rows: TimelineRow[] }> = [];
+    for (const row of rows) {
+      const last = groups.at(-1);
+      const place = placeOf(row);
+      const key = Math.max(last?.key ?? 0, place === null ? 0 : Math.floor(place / places));
+      if (last?.key === key) last.rows.push(row);
+      else groups.push({ key, rows: [row] });
+    }
+    const kept = groups.map((group) => {
+      const before = held.get(group.key);
+      return before && same(before.rows, group.rows) ? before : group;
+    });
+    held = new Map(kept.map((group) => [group.key, group]));
+    return kept;
+  };
+}

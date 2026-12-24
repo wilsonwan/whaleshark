@@ -60,6 +60,8 @@ data class Agent(
     val stopSubagent: Boolean = false,
     /** Whether it can use the computer's MCP servers, or null when an older server does not say. */
     val mcpServers: Boolean? = null,
+    /** Whether a session of it can have a side chat. */
+    val sideChat: Boolean = false,
 )
 
 data class StartedSession(val id: String, val data: EntityData.Session)
@@ -110,6 +112,7 @@ private fun readAgent(f: Fields): Agent {
         state == AgentState.READY.wire && f.json["signInUnknown"] == JsonPrimitive(true),
         offers("stopSubagent"),
         caps?.optional("relayedServers", ::readBoolean),
+        offers("sideChat"),
     )
 }
 
@@ -163,9 +166,13 @@ object SessionMethods {
     val addProject = SessionMethod("projects.add", ::readProjectResult)
     val createProject = SessionMethod("projects.create", ::readProjectResult)
     val cloneProject = SessionMethod("projects.clone") { it.runId("clone") }
+    val bringProject = SessionMethod("projects.bring", ::readBrought)
+    val setProjectApart = SessionMethod("projects.setApart") { Unit }
     val clones = SessionMethod("clones.subscribe", ::readClones)
     val cancelClone = SessionMethod("clones.cancel") { Unit }
     val projectRepositories = SessionMethod("projects.repositories", ::readProjectRepositories)
+    val projectPlaces = SessionMethod("projects.places", ::readProjectPlaces)
+    val projectToTrust = SessionMethod("projects.toTrust") { it.boolean("holds") }
     val renameProject = SessionMethod("projects.rename", ::readProjectResult)
     val titleApiState =
         SessionMethod("titleApi.state") {
@@ -199,6 +206,7 @@ object SessionMethods {
     val readFile = SessionMethod("files.read", ::readFilePage)
     val searchFiles = SessionMethod("files.search", ::readFileSearch)
     val findFiles = SessionMethod("files.find", ::readFoundFiles)
+    val locateFiles = SessionMethod("files.locate", ::readLocatedFiles)
     val models = SessionMethod("agents.models", ::readModels)
     val setModel = SessionMethod("sessions.setModel") { Unit }
     val compact = SessionMethod("sessions.compact") { Unit }
@@ -237,6 +245,9 @@ object SessionMethods {
     val queue = SessionMethod("sessions.queue") { it.list("entries", read = ::readQueueEntry) }
     val unqueue = SessionMethod("sessions.unqueue") { Unit }
     val editQueued = SessionMethod("sessions.editQueued") { Unit }
+    val moveQueued = SessionMethod("sessions.moveQueued") { Unit }
+    val sendQueued = SessionMethod("sessions.sendQueued") { Unit }
+    val restoreQueued = SessionMethod("sessions.restoreQueued") { Unit }
     val rename = SessionMethod("sessions.rename") { Unit }
     val pin = SessionMethod("sessions.pin") { Unit }
     val archive = SessionMethod("sessions.archive") { Unit }
@@ -244,10 +255,12 @@ object SessionMethods {
     val get = SessionMethod("sessions.get", ::readSessions)
     val search = SessionMethod("sessions.search", ::readFoundPlaces)
     val snooze = SessionMethod("sessions.snooze") { Unit }
+    val goOn = SessionMethod("sessions.goOn") { Unit }
     val markRead = SessionMethod("sessions.markRead") { Unit }
     val markUnread = SessionMethod("sessions.markUnread") { Unit }
     val stop = SessionMethod("sessions.stop") { Unit }
     val stopSubagent = SessionMethod("sessions.stopSubagent") { Unit }
+    val stopBackground = SessionMethod("sessions.stopBackground") { Unit }
     val setMode = SessionMethod("sessions.setMode") { Unit }
     val answer = SessionMethod("sessions.answer") { Unit }
     val fetch =
@@ -281,6 +294,7 @@ object SessionMethods {
                 TerminalMethods.attach,
                 TerminalMethods.detach,
                 TerminalMethods.input,
+                TerminalMethods.read,
                 TerminalMethods.resize,
                 TerminalMethods.close,
                 PullWrites.lineComment,
@@ -322,6 +336,7 @@ object SessionMethods {
                 Forge.signIn,
                 Forge.signInStop,
                 Forge.repositories,
+                Forge.repository,
                 dictationSubscribe,
                 dictationRecommend,
                 dictationBegin,
@@ -365,9 +380,13 @@ object SessionMethods {
                 addProject,
                 createProject,
                 cloneProject,
+                bringProject,
+                setProjectApart,
                 clones,
                 cancelClone,
                 projectRepositories,
+                projectPlaces,
+                projectToTrust,
                 renameProject,
                 setTrust,
                 setProjectSecret,
@@ -395,6 +414,7 @@ object SessionMethods {
                 readFile,
                 searchFiles,
                 findFiles,
+                locateFiles,
                 setModel,
                 compact,
                 start,
@@ -403,6 +423,9 @@ object SessionMethods {
                 queue,
                 unqueue,
                 editQueued,
+                moveQueued,
+                sendQueued,
+                restoreQueued,
                 rename,
                 pin,
                 archive,
@@ -410,10 +433,12 @@ object SessionMethods {
                 get,
                 search,
                 snooze,
+                goOn,
                 markRead,
                 markUnread,
                 stop,
                 stopSubagent,
+                stopBackground,
                 setMode,
                 switchAgent,
                 gitStatus,
@@ -441,6 +466,7 @@ object SessionMethods {
                 subscribe,
                 unsubscribe,
             )
+            .plus(SideChats.methods)
             .associateBy { it.name }
 }
 
@@ -561,13 +587,29 @@ fun validMessage(text: String, hasAttachments: Boolean = false) =
 fun readQueue(session: String) =
     SessionCall(SessionMethods.queue, buildJsonObject { put("session", entityId(session)) })
 
+private fun queuedEntry(session: String, entry: String) = buildJsonObject {
+    require(queueId.matches(entry))
+    put("session", entityId(session))
+    put("entry", entry)
+}
+
 fun unqueueMessage(session: String, entry: String) =
+    SessionCall(SessionMethods.unqueue, queuedEntry(session, entry))
+
+fun sendQueuedMessage(session: String, entry: String) =
+    SessionCall(SessionMethods.sendQueued, queuedEntry(session, entry))
+
+fun restoreQueuedMessage(session: String, entry: String) =
+    SessionCall(SessionMethods.restoreQueued, queuedEntry(session, entry))
+
+/** Puts [entry] right before the entry [before], or at the end when it is null. */
+fun moveQueuedMessage(session: String, entry: String, before: String?) =
     SessionCall(
-        SessionMethods.unqueue,
+        SessionMethods.moveQueued,
         buildJsonObject {
-            require(queueId.matches(entry))
-            put("session", entityId(session))
-            put("entry", entry)
+            require(before == null || queueId.matches(before))
+            for ((name, value) in queuedEntry(session, entry)) put(name, value)
+            put("before", before)
         },
     )
 
@@ -593,6 +635,7 @@ fun sendMessage(
     delivery: Delivery? = null,
     attachments: List<String>? = null,
     again: Boolean = false,
+    key: String? = null,
 ) =
     SessionCall(
         SessionMethods.send,
@@ -604,6 +647,7 @@ fun sendMessage(
                 put("attachments", JsonArray(attachments.map(::JsonPrimitive)))
             }
             if (again) put("again", true)
+            if (key != null) put("key", key)
             put("session", entityId(session))
             put("text", text)
         },

@@ -322,13 +322,22 @@ val sentenceExamples =
 
 val appTestPart = providers.gradleProperty("whaleshark.appTestPart").map(String::toInt)
 
+val appTestParts = 3
+
+/** Measured on 24 December 2026: with this factor, the parts take the same time within 5 %. */
+val evenPartsFactor = 1571
+
 fun partOfTestClass(fileName: String) =
-    fileName.removeSuffix(".class").substringBefore('$').hashCode().mod(2) + 1
+    fileName
+        .removeSuffix(".class")
+        .substringBefore('$')
+        .fold(0) { hash, letter -> hash * evenPartsFactor + letter.code }
+        .mod(appTestParts) + 1
 
 tasks.withType<Test>().configureEach {
     maxParallelForks = 2
     appTestPart.orNull?.let { part ->
-        check(part in 1..2) { "whaleshark.appTestPart is 1 or 2." }
+        check(part in 1..appTestParts) { "whaleshark.appTestPart is 1 to $appTestParts." }
         exclude { !it.isDirectory && partOfTestClass(it.name) != part }
     }
     inputs.files(robolectricAndroidAll)

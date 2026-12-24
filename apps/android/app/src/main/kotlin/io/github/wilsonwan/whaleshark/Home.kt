@@ -37,8 +37,8 @@ import io.github.wilsonwan.whaleshark.theme.pageTitle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** The id of a project is its own only within its connection. */
-internal data class ProjectFilter(val connection: String, val project: String)
+/** One project, by its id on each connection that has it. */
+internal data class ProjectFilter(val places: Map<String, String>)
 
 internal data class HomeFilter(
     val connection: String? = null,
@@ -49,7 +49,7 @@ internal data class HomeFilter(
 
     fun shows(source: HomeSource) =
         (connection == null || connection == source.id) &&
-            (project == null || project.connection == source.id)
+            (project == null || source.id in project.places)
 }
 
 /** Kept above the list, which moves to another place in the window when the phone unfolds. */
@@ -80,6 +80,7 @@ internal fun rememberHomeView(): HomeView {
 
 internal class HomeActions(
     val open: (connection: String, session: String, place: FoundPlace?) -> Unit,
+    val openPlace: (connection: String, session: SessionRow, place: SessionView) -> Unit,
     val filter: (HomeFilter) -> Unit,
     val addProject: (String) -> Unit,
     val openConnection: (String) -> Unit,
@@ -158,7 +159,8 @@ internal fun HomePane(
                 source.directory
                     .sessions()
                     .filter {
-                        filter.project == null || it.session.project == filter.project.project
+                        filter.project == null ||
+                            it.session.project == filter.project.places[source.id]
                     }
                     .map { HomeRow(source.id, it) }
             }
@@ -242,6 +244,9 @@ internal fun HomePane(
                                         now,
                                         selected == row.key,
                                         several,
+                                        { session, to ->
+                                            actions.openPlace(source.id, session, to)
+                                        },
                                         swipes = swipes,
                                     ) {
                                         actions.open(source.id, it, null)
@@ -279,6 +284,9 @@ internal fun HomePane(
                                         now,
                                         false,
                                         several,
+                                        { session, to ->
+                                            actions.openPlace(source.id, session, to)
+                                        },
                                         found.place,
                                         swipes,
                                     ) {
@@ -428,7 +436,7 @@ private fun FilterChips(
 }
 
 private fun ProjectFilter.name(sources: List<HomeSource>) =
-    sources.find { it.id == connection }?.directory?.projectList(project)?.chosen?.name
+    sources.find { it.id in places }?.let { it.directory.projectList(places[it.id]).chosen.name }
 
 @Composable
 private fun HomeEmpty(

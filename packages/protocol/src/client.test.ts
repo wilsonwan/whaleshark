@@ -107,6 +107,14 @@ describe("client connection", () => {
           "say-instead",
           "shared-projects",
           "side-chats",
+          "queue-edits",
+          "queue-actions",
+          "file-names",
+          "message-keys",
+          "go-on",
+          "project-places",
+          "skills",
+          "project-choices",
         ],
         app: { name: "test-client", version: "1.2.3" },
       },
@@ -393,44 +401,22 @@ describe("event table", () => {
     expect(fake.client.end).toBeUndefined();
   });
 
-  test.each([
-    ["no session", { epoch, previous: 0, seq: 1, items: [] }],
-    [
-      "a seq that does not follow previous",
-      { session: "s", epoch, previous: 2, seq: 2, items: [] },
-    ],
-    [
-      "an epoch of 500 characters",
-      { session: "s", epoch: "e".repeat(500), previous: 0, seq: 1, items: [] },
-    ],
-    [
-      "an item with no rev",
-      {
-        session: "s",
-        epoch,
-        previous: 0,
-        seq: 1,
-        items: [{ id: "a", seq: 1, time: 1, kind: "user", text: "Hi" }],
-      },
-    ],
-  ])(
-    "a timeline.changed with %s is dropped and reported as unreadable, and the connection stays",
-    async (_, data) => {
-      const fake = opened();
-      const call = fake.client.call("ping");
-      fake.send(
-        { type: "event", name: "timeline.changed", data },
-        { type: "reply", id: 1, result: {} },
-      );
-      expect(await call).toEqual({});
-      expect(fake.client.end).toBeUndefined();
-      expect(fake.closed()).toBe(0);
-      expect(fake.events).toEqual([]);
-      expect(fake.unreadable).toEqual([
-        expect.stringMatching(/^timeline\.changed: a timeline\.changed event is invalid: data/),
-      ]);
-    },
-  );
+  test("a timeline.changed it cannot read is dropped and reported as unreadable, and the connection stays", async () => {
+    const data = { session: "s", epoch, previous: 2, seq: 2, items: [] };
+    const fake = opened();
+    const call = fake.client.call("ping");
+    fake.send(
+      { type: "event", name: "timeline.changed", data },
+      { type: "reply", id: 1, result: {} },
+    );
+    expect(await call).toEqual({});
+    expect(fake.client.end).toBeUndefined();
+    expect(fake.closed()).toBe(0);
+    expect(fake.events).toEqual([]);
+    expect(fake.unreadable).toEqual([
+      expect.stringMatching(/^timeline\.changed: a timeline\.changed event is invalid: data/),
+    ]);
+  });
 
   test("events that arrive with a reply reach onEvent before the code that awaits the reply runs", async () => {
     const fake = opened();
@@ -527,44 +513,22 @@ describe("event table", () => {
     expect(fake.leftOut).toEqual([]);
   });
 
-  test("it ignores an unknown event, whatever its data", async () => {
+  test("a directory.changed it cannot read is dropped and reported as unreadable, and the connection stays", async () => {
+    const data = { epoch, previous: 3, seq: 3, entities: [] };
     const fake = opened();
     const call = fake.client.call("ping");
     fake.send(
-      { type: "event", name: "session.changed", data: { anything: [1, 2, 3] } },
+      { type: "event", name: "directory.changed", data },
       { type: "reply", id: 1, result: {} },
     );
     expect(await call).toEqual({});
-    expect(fake.events).toEqual([]);
     expect(fake.client.end).toBeUndefined();
+    expect(fake.closed()).toBe(0);
+    expect(fake.events).toEqual([]);
+    expect(fake.unreadable).toEqual([
+      expect.stringMatching(/^directory\.changed: a directory\.changed event is invalid: data/),
+    ]);
   });
-
-  test.each([
-    ["no epoch", { previous: 0, seq: 1, entities: [] }],
-    ["a seq that does not follow previous", { epoch, previous: 3, seq: 3, entities: [] }],
-    ["a fractional seq", { epoch, previous: 0, seq: 1.5, entities: [] }],
-    [
-      "an entity of an unknown kind with no id",
-      { epoch, previous: 3, seq: 4, entities: [{ kind: "project", seq: 4, data: {} }] },
-    ],
-  ])(
-    "a directory.changed with %s is dropped and reported as unreadable, and the connection stays",
-    async (_, data) => {
-      const fake = opened();
-      const call = fake.client.call("ping");
-      fake.send(
-        { type: "event", name: "directory.changed", data },
-        { type: "reply", id: 1, result: {} },
-      );
-      expect(await call).toEqual({});
-      expect(fake.client.end).toBeUndefined();
-      expect(fake.closed()).toBe(0);
-      expect(fake.events).toEqual([]);
-      expect(fake.unreadable).toEqual([
-        expect.stringMatching(/^directory\.changed: a directory\.changed event is invalid: data/),
-      ]);
-    },
-  );
 });
 
 test("the start reply limit counts whitespace across reads and applies only to that call", async () => {

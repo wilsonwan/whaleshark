@@ -108,9 +108,8 @@ newer server. **Update all**, above the computers, does every one at once.
 - **Connect GitHub:** press **Sign in**, then **Get a code**. **Copy** the code, press **Open
   GitHub** and enter it there. Then come back to Whaleshark. If the computer has no
   GitHub tool yet, Whaleshark downloads it there first. Press **Skip** if you do not use GitHub.
-- **Add a project:** under **New folder**, type a name to make an empty folder on the computer. Under
-  **From GitHub**, press one of your repositories to get a copy of it on the computer. Under
-  **Existing folder**, choose one that is already there. Then setup goes on by itself.
+- **Add a project:** press a folder where agents worked before, or type a name to find a folder or one
+  of your repositories. Then setup goes on by itself. See [Add a project](#add-a-project).
 - **Allow notifications** tells you when an agent needs you. **Allow background use** makes them
   come on time. To hear of sessions that start while the phone sleeps, choose [a hub](hub.md).
 
@@ -119,21 +118,34 @@ newer server. **Update all**, above the computers, does every one at once.
 
 Then start a session, as in [Get started](get-started.md#start-a-session).
 
-## Add a project from GitHub
+## Add a project
 
-Open **Settings**, then **Projects**, press **Add a project** and choose **From GitHub**. You also find
-**From GitHub** in the project choice of a new session.
+Press **Add a project** in **Settings**, **Projects**, or in the project choice of a new session. One
+field takes a folder or a repository, and a new session in it opens when it is added.
 
-- The list shows the repositories of the GitHub account on the computer, the last changed first. Type
-  to search all of them. Press one to clone it.
-- To get any other repository, paste its address, or write `owner/name`, and press **Clone**.
+- Before you type, it shows the folders where agents worked before, then what is in your folder for
+  projects.
+- Type a part of a name to find a folder or one of your repositories on GitHub. If there is no such
+  folder, **Make a new folder** makes it.
+- Type a path, such as `~/work/notes`, for a folder anywhere on the computer, or press **Look
+  elsewhere** and go there.
+- Type `owner/name`, or paste an address, for any repository on GitHub. You see what it is, and
+  whether it is private or public. Press it to clone it.
 - If the computer is not signed in to GitHub, press **Sign in** there. A public repository needs no
-  sign-in when you paste its address.
-- Open **Where** first to choose another folder or name.
+  sign-in.
 
-You can leave the page while the computer clones it. The list of sessions shows how far it is, with
-**Cancel**, and says why if it fails, with **Try again**. When it is done, the project is chosen for
-your next session. If a computer has an older server, there is no list, only the field for an address.
+New folders and clones go into `projects` in the home folder of the computer. To use another one, open
+**Settings**, **Sessions** and press **Folder for projects**. Each computer has its own.
+
+You can leave the page while the computer clones a repository. The list of sessions shows how far it
+is, with **Cancel**, and says why if it fails, with **Try again**. When it is done, the project is
+chosen for your next session.
+
+If the folder holds settings or instructions for agents, Whaleshark asks **Trust this folder?**. Press
+**Trust** only if you know where the folder comes from. A folder without them asks nothing.
+
+With more than one computer, tick under **Also on** which others get the project too, as in
+[One project on several computers](get-started.md#one-project-on-several-computers).
 
 ## See which phones are connected
 

@@ -126,6 +126,10 @@ test("all session and project calls strip only the owning prefix", async () => {
     send: ["hello", "queue", ["file"]],
     queue: [],
     unqueue: ["entry"],
+    editQueued: ["entry", "text", ["file"]],
+    moveQueued: ["entry", null],
+    sendQueued: ["entry"],
+    restoreQueued: ["entry"],
     setModel: ["model", null],
     compact: [],
     stop: [],
@@ -136,11 +140,13 @@ test("all session and project calls strip only the owning prefix", async () => {
     listPages: [],
     renameProject: ["project"],
     setProjectTrust: ["ask"],
+    setProjectChoices: [{ startMode: "ask" }],
+    listProjectIcons: [],
   };
   for (const name of Object.keys(methods) as (keyof typeof methods)[]) {
     const localCall = vi.spyOn(parts[0]!, name);
     const remoteCall = vi
-      .spyOn(parts[1]!, name)
+      .spyOn(parts[1]!, name as "pin")
       .mockResolvedValue({ ok: false, failure: { message: name } });
     const invoke = source[name] as (key: string, ...args: unknown[]) => Promise<unknown>;
     expect(await invoke(key, ...methods[name])).toEqual(failed(name));
@@ -154,6 +160,13 @@ test("all session and project calls strip only the owning prefix", async () => {
   expect(find.mock.calls).toEqual([
     [{ session: raw }, "q"],
     [{ project: raw }, "p"],
+  ]);
+  const skills = vi.spyOn(target, "listSkills");
+  await source.listSkills("codex", { session: key });
+  await source.listSkills("codex", { project: key });
+  expect(skills.mock.calls).toEqual([
+    ["codex", { session: raw }],
+    ["codex", { project: raw }],
   ]);
   const copied = { files: 2, bytes: 1, limit: null, skipped: [], skippedCount: 0 };
   const start = vi.spyOn(target, "startSession");

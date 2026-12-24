@@ -1,6 +1,7 @@
 import { readdir, readFile, readlink, realpath } from "node:fs/promises";
 import { basename, extname, join, sep } from "node:path";
 import { maxPortProgramLength, maxSessionPorts, type SessionPort } from "@whaleshark/protocol";
+import { commandOf, runners, type RunningCommand } from "./port-command.ts";
 
 /** The local addresses, as `/proc/net/tcp` and `tcp6` write them, that a stream connects to. */
 const reachable = new Set([
@@ -11,9 +12,6 @@ const reachable = new Set([
   "0000000000000000FFFF00000100007F",
 ]);
 const listening = "0A";
-
-/** Programs that run another one, whose name says more. */
-const runners = /^(?:node|nodejs|bun|deno|python[\d.]*|ruby|php|perl|tsx|sh|bash|dash|zsh)$/;
 
 /** The listening ports of one `/proc/net` table, by the inode of their socket. */
 export function listeningPorts(table: string): Map<string, number> {
@@ -50,15 +48,18 @@ export interface PortSearch {
   folder: string;
   /** Holds a file named by the process id of each agent that the server runs. */
   agents: string;
+  /** The process of the session's agent, and the commands that it runs in the background. */
+  background?: { agent: number; commands: readonly RunningCommand[] };
   proc?: string;
 }
 
 /**
  * The ports of the programs that work in the folder, by what Linux says in `/proc`. Agents are left
- * out: some serve their own interface on a port. Empty where there is no `/proc`.
+ * out: some serve their own interface on a port. A port that surely belongs to a command in the
+ * background names it. Empty where there is no `/proc`.
  */
 export async function listSessionPorts(search: PortSearch): Promise<SessionPort[]> {
-  const { proc = "/proc" } = search;
+  const { proc = "/proc", background } = search;
   const none = () => [] as string[];
   const [folder, tables, names, agents] = await Promise.all([
     realpath(search.folder).catch(() => search.folder),
@@ -89,7 +90,14 @@ export async function listSessionPorts(search: PortSearch): Promise<SessionPort[
         if (!held.length) return [];
         const command = await readFile(join(process, "cmdline"), "utf8").catch(() => "");
         const program = programName(command);
-        return held.map((port) => ({ port, ...(program && { program }) }));
+        const runs =
+          background?.commands.length &&
+          (await commandOf(Number(pid), background.agent, background.commands, proc));
+        return held.map((port) => ({
+          port,
+          ...(program && { program }),
+          ...(runs && { background: runs }),
+        }));
       }),
   );
   const byPort = new Map<number, SessionPort>();

@@ -1,4 +1,4 @@
-import { closeBox, Draft, stopRecording } from "../composer";
+import { closeBox, Draft, draftFor, keepWords, machineOf, stopRecording } from "../composer";
 import { ready, type Failure, type SessionSource } from "../sessions";
 import type { Question, RequestSummary } from "./model";
 
@@ -9,6 +9,8 @@ export interface AnswerState {
   /** The button whose answer is on its way. */
   sending: string | null;
   failure: Failure | null;
+  /** Whether the server took what is written here. */
+  wordsTaken: boolean;
   /** The options chosen for each question, by place. */
   chosen: ReadonlyArray<readonly number[]>;
   /** The id of the choice that says how far a yes reaches, once one was picked. */
@@ -21,12 +23,14 @@ export interface AnswerState {
 
 const closedText = "The question no longer waits for an answer.";
 const closedApprovalText = "The request no longer waits for an answer.";
+const keptText = "What you wrote is in the box.";
 
 const untouched: AnswerState = {
   open: true,
   busy: false,
   sending: null,
   failure: null,
+  wordsTaken: false,
   chosen: [],
   scope: null,
   refused: new Set(),
@@ -43,9 +47,12 @@ export class Answering {
   #instead: Draft | undefined;
   #touched: () => void;
   #about = new Map<string, number>();
+  #messageBox: () => Draft | undefined;
+  #closed = false;
 
-  constructor(request: Placed, touched: () => void) {
+  constructor(request: Placed, messageBox: () => Draft | undefined, touched: () => void) {
     this.#touched = touched;
+    this.#messageBox = messageBox;
     this.add([request]);
   }
 
@@ -76,6 +83,7 @@ export class Answering {
     this.#touched();
     this.#state = { ...this.#state, ...change };
     for (const listener of this.#listeners) listener();
+    if (this.#closed && this.#state.sending === null) this.#end();
   }
 
   /** The written answer of each question. They are made once. */
@@ -115,14 +123,31 @@ export class Answering {
     });
   }
 
-  /** Ends what is still dictated. Words that no answer took can be copied. */
+  /**
+   * Ends what is still dictated once no answer is on its way. Written words that no answer took go
+   * into the message box, and those still being dictated can be copied.
+   */
   close() {
-    const end = (field: Draft, text: string) => {
-      if (this.#state.busy) stopRecording(field, "cancel");
-      else closeBox(field, text);
+    this.#closed = true;
+    if (this.#state.sending === null) this.#end();
+  }
+
+  #end() {
+    this.#closed = false;
+    const end = (fields: readonly Draft[], reason: string) => {
+      if (this.#state.wordsTaken) {
+        for (const field of fields) stopRecording(field, "cancel");
+        return;
+      }
+      const written = fields
+        .filter((field) => !closeBox(field, reason))
+        .map((field) => field.read().text)
+        .filter((text) => text.trim());
+      const box = written.length ? this.#messageBox() : undefined;
+      if (box) keepWords(box, written.join("\n"), `${reason} ${keptText}`);
     };
-    for (const field of this.#fields) end(field, closedText);
-    if (this.#instead) end(this.#instead, closedApprovalText);
+    end(this.#fields, closedText);
+    if (this.#instead) end([this.#instead], closedApprovalText);
   }
 }
 
@@ -144,7 +169,12 @@ export function answeringOf(
   const held = bySession.get(place);
   if (held?.isAbout(request)) return held;
   let tracked = false;
-  const answering = new Answering(request, () => {
+  const machine = machineOf(source.getConnection());
+  const messageBox = () =>
+    source.getState()?.sessions.some(({ id }) => id === session)
+      ? draftFor(session, machine)
+      : undefined;
+  const answering = new Answering(request, messageBox, () => {
     if (tracked) return;
     tracked = true;
     bySession.set(place, answering);

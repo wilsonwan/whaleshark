@@ -67,13 +67,13 @@ internal class InsteadBox(
         draft = Draft()
     }
 
-    /** Refuses the request with the words, once what is still spoken is written. */
-    fun send(connection: Connected, refusal: ApprovalChoice) {
+    /** Gives the words to [refuse], once what is still spoken is written. */
+    fun send(refuse: (String) -> Unit) {
         failure = null
         fun answer(): Boolean {
             val words = draft.text.trim()
             if (words.isEmpty() || problem != null) return false
-            request.answer(connection, Answer.Approval(refusal.id, words))
+            refuse(words)
             return true
         }
         if (dictating) machine.dictation.finishAndSend(this, ::answer) else answer()

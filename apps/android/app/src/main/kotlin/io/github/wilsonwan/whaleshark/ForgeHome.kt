@@ -112,7 +112,7 @@ internal fun ForgeHome(
     frame: Frame,
     all: List<Machine>,
     overview: ForgeOverview,
-    addProject: (Machine, AddWay?) -> Unit,
+    addProject: (Machine) -> Unit,
     opened: ForgeOpened?,
     open: (Machine, ForgeSource, String) -> Unit,
     create: (Machine, ForgeSource) -> Unit,
@@ -324,7 +324,7 @@ private fun ForgeRows(
     shown: List<ForgeSource>,
     single: Boolean,
     overview: ForgeOverview,
-    addProject: (Machine, AddWay?) -> Unit,
+    addProject: (Machine) -> Unit,
     opened: ForgeOpened?,
     open: (Machine, ForgeSource, String) -> Unit,
     loading: Boolean,
@@ -442,7 +442,7 @@ private fun ForgeRows(
         if (shown.isEmpty() && offline.isEmpty())
             item(key = "none", contentType = "empty") {
                 if (single) Quiet(LineIcons.anvil, "The chosen project is not available now.")
-                else EmptyForge(outside = false, host?.let { { addProject(it, null) } })
+                else EmptyForge(outside = false, host?.let { { addProject(it) } })
             }
         items(
             offline,
@@ -480,7 +480,7 @@ private fun ForgeRows(
                 if (single)
                     Quiet(LineIcons.anvil, outsideText(elsewhere.first().second.code.orEmpty()))
                 else if (nothingOnGitHub)
-                    EmptyForge(outside = true, host?.let { { addProject(it, AddWay.GITHUB) } })
+                    EmptyForge(outside = true, host?.let { { addProject(it) } })
                 else
                     Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                         ForgeQuiet(

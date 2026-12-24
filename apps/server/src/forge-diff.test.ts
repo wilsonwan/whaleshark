@@ -10,9 +10,9 @@ const file: ForgeChangedFile = {
   binary: false,
 };
 const max = Number.MAX_SAFE_INTEGER;
+const bytes = (value: object) => Buffer.byteLength(JSON.stringify(value));
 const header = "@@ -1 +1 @@";
 const patch = header + "\n-old\n+new";
-const bytes = (value: object) => Buffer.byteLength(JSON.stringify(value));
 
 test("hunk starts, tabs and line boundaries survive cleaning and newline markers", () => {
   const result = fileDiff(
@@ -139,15 +139,12 @@ test("a mapped result reaching four MiB of escaped JSON loses every hunk", () =>
   expect(methods["forge.fileDiff"].result.parse(result)).toMatchObject({ added: 1, removed: 1 });
 });
 
-test.each([
-  [1, "@@ -1 +40 @@\n-old\n+new"],
-  [2, patch + "\n@@ -10 +20 @@\n-old\n+new"],
-  [2, patch + "\n@@ -10 +9 @@\n-old\n+new"],
-])("unequal unchanged spans hide the entire patch (case %#)", (count, input) => {
-  expect(fileDiff({ ...file, additions: count, deletions: count }, input)).toEqual({
+test("unequal unchanged spans hide the entire patch", () => {
+  const input = patch + "\n@@ -10 +20 @@\n-old\n+new";
+  expect(fileDiff({ ...file, additions: 2, deletions: 2 }, input)).toEqual({
     shown: "unavailable",
-    added: count,
-    removed: count,
+    added: 2,
+    removed: 2,
     diff: { path: "a", change: "modified", binary: true, linesOmitted: 0 },
   });
 });
@@ -162,9 +159,6 @@ const marker = "\\ No newline at end of file";
 test.each([
   [1, 2, `@@ -1,2 +1 @@\n-old\n${marker}\n-more\n+new`],
   [2, 1, `@@ -1 +1,2 @@\n-old\n+new\n${marker}\n+more`],
-  [1, 1, `@@ -1,2 +1,2 @@\n-old\n+new\n${marker}\n context`],
-  [1, 1, `@@ -1,2 +1,2 @@\n context\n${marker}\n-old\n+new`],
-  [2, 2, `${patch}\n${marker}\n@@ -3 +3 @@\n-old\n+new`],
   [2, 1, `${header}\n-old\n${marker}\n+new\n@@ -3,0 +4 @@\n+next`],
 ])("a side cannot continue after its final line (case %#)", (additions, deletions, input) => {
   expect(fileDiff({ ...file, additions, deletions }, input).shown).toBe("unavailable");

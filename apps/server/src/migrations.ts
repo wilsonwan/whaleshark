@@ -1012,6 +1012,16 @@ export const migrations: readonly Migration[] = [
         ) STRICT, WITHOUT ROWID;`);
     },
   },
+  {
+    number: 50,
+    name: "keep how a project's sessions start and its icon",
+    run(db) {
+      db.exec(`
+        ALTER TABLE projects ADD COLUMN start_agent TEXT;
+        ALTER TABLE projects ADD COLUMN start_mode TEXT;
+        ALTER TABLE projects ADD COLUMN icon TEXT;`);
+    },
+  },
 ];
 
 /**

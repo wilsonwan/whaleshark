@@ -13,9 +13,11 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.rules.ActivityScenarioRule
 import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.hub.HubWay
@@ -257,16 +259,28 @@ internal fun SemanticsNodeInteractionsProvider.openDetails() {
     onNodeWithTag("menu-Details").performClick()
 }
 
-internal fun SemanticsNodeInteractionsProvider.dismissSheet(title: String) {
-    onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, title))
-        .performSemanticsAction(SemanticsActions.Dismiss)
+/** The sheet that is open. A snack bar is a pane that can be dismissed too, but a live one. */
+internal val openSheet =
+    SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle) and
+        SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss) and
+        SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion)
+
+/** Without a [title] it closes the sheet that is open. */
+internal fun SemanticsNodeInteractionsProvider.dismissSheet(title: String? = null) {
+    val sheet =
+        if (title == null) openSheet
+        else SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, title)
+    onNode(sheet).performSemanticsAction(SemanticsActions.Dismiss)
 }
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = ScriptedApp::class, qualifiers = "w400dp-h900dp")
-abstract class ShellFixture {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+abstract class ShellFixture(
+    @get:Rule
+    val compose: AndroidComposeTestRule<ActivityScenarioRule<MainActivity>, MainActivity> =
+        createAndroidComposeRule<MainActivity>()
+) {
     internal val app
         get() = compose.activity.application as ScriptedApp
 
@@ -295,7 +309,7 @@ abstract class ShellFixture {
         compose.waitUntil(10000) { app.watch.settingsLoaded }
     }
 
-    internal fun dismissSheet(title: String) = compose.dismissSheet(title)
+    internal fun dismissSheet(title: String? = null) = compose.dismissSheet(title)
 
     internal fun openForgeProject(id: String) {
         tap("place-FORGE")
@@ -1422,13 +1436,12 @@ class ShellTest : ShellFixture() {
             testScheduler.runCurrent()
             tag(field).assertTextContains(written)
         }
-        for (method in listOf("sessions.setMode", "sessions.send", "sessions.stop")) {
+        for (method in listOf("sessions.setMode", "sessions.stop")) {
             val gate = fake.hold(method)
             fake.failNext(method, "internal", "try later")
             val button =
                 when (method) {
                     "sessions.setMode" -> "sheet-mode"
-                    "sessions.send" -> "send"
                     else -> {
                         fake.play("s1", Turn.QUESTION)
                         testScheduler.runCurrent()

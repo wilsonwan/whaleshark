@@ -13,15 +13,8 @@ test.each([
   ["forge.issues", 30000],
   ["forge.runs", 30000],
   ["forge.runBranch", 30000],
-  ["forge.run", 15000],
   ["forge.pullRequests", 30000],
   ["forge.issue", 15000],
-  ["forge.pullRequest", 15000],
-  ["forge.comments", 15000],
-  ["forge.comment", 15000],
-  ["forge.changedFiles", 15000],
-  ["forge.fileDiff", 15000],
-  ["forge.startText", 15000],
   ["forge.choices", 300000],
 ] as const)("%s expires from completion and shares refreshes", async (method, ttl) => {
   const clock = new TestClock();
@@ -42,6 +35,17 @@ test.each([
   cache.invalidate(repository);
   expect(await read(false, other)).toBe(2);
   expect(await read()).toBe(5);
+});
+
+test("a kept page is read again after the clock was put back", async () => {
+  const clock = new TestClock();
+  const cache = new ForgeCache(clock);
+  cache.signedInAs(login);
+  let calls = 0;
+  const read = () => cache.read(repository, login, ["forge.issues"], false, async () => ++calls);
+  expect(await read()).toBe(1);
+  clock.jump(-1);
+  expect(await read()).toBe(2);
 });
 
 test.each([

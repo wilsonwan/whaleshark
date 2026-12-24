@@ -62,6 +62,8 @@ export type TurnEnd = ItemFields & { kind: "turn-end" } & (
         signedOut?: { words: string | null };
         /** The agent does not run in a project that is not trusted. */
         untrusted?: true;
+        /** Why it failed, in one plain sentence. */
+        why?: string;
       }
     | { outcome: Exclude<TurnOutcome, "failed">; error?: never }
   );
@@ -173,7 +175,7 @@ export type SubagentItem = Extract<ProtocolItem, { kind: "subagent" }>;
 export type TimelineItem =
   | AgentSwitch
   | SubagentItem
-  | (ItemFields & { kind: "notice"; text: string })
+  | (ItemFields & { kind: "notice"; text: string; startsTurn?: true })
   | PageItem
   | UserMessage
   | AgentMessage
@@ -183,6 +185,10 @@ export type TimelineItem =
   | RequestItem
   | Compaction
   | UnknownItem;
+
+/** Whether a turn starts here: at a message, or at the notice of a turn the agent began itself. */
+export const startsTurn = (item: TimelineItem) =>
+  item.kind === "user" || (item.kind === "notice" && item.startsTurn === true);
 
 /** A page of a timeline: at most `pageSize` items, oldest first, each in its latest version. */
 export interface TimelinePage {

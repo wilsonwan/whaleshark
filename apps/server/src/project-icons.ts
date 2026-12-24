@@ -1,9 +1,13 @@
 import { createHash } from "node:crypto";
 import {
   errorCode,
+  letterIcon,
   maxIconBytes,
+  maxIconChoices,
+  maxIconChoicesBytes,
   type ParsedParams,
   type ProjectsIconResult,
+  type Result,
 } from "@whaleshark/protocol";
 import { isSystemError } from "./exit.ts";
 import { FileCall, privateDataPath } from "./files-call.ts";
@@ -13,7 +17,7 @@ import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import { iconImage, isIconType } from "./project-icon-image.ts";
 import { findIcons } from "./project-icon-search.ts";
-import type { Projects } from "./projects.ts";
+import type { Projects, StoredProject } from "./projects.ts";
 import type { SessionClock } from "./timeline.ts";
 
 export const maxRunningIconSearches = 4;
@@ -43,16 +47,44 @@ export class ProjectIcons {
     this.#system = options.system ?? systemFiles;
   }
 
-  async read(params: ParsedParams<"projects.icon">): Promise<ProjectsIconResult> {
-    const project = this.#options.projects.get(params.project);
+  read(params: ParsedParams<"projects.icon">): Promise<ProjectsIconResult> {
+    return this.#inTurn(params.project, async ({ path, choices }, abandon) =>
+      choices?.icon === letterIcon
+        ? { icon: null }
+        : this.#find(path, params, choices?.icon, abandon),
+    );
+  }
+
+  /** The pictures a person can choose from, the best first. */
+  choices(params: ParsedParams<"projects.icons">): Promise<Result<"projects.icons">> {
+    return this.#inTurn(params.project, async ({ path }, abandon) => {
+      const icons: Result<"projects.icons">["icons"] = [];
+      let left = maxIconChoicesBytes;
+      for await (const { path: icon, type, version, bytes } of this.#pictures(
+        path,
+        params.types,
+        undefined,
+        abandon,
+      )) {
+        if (icons.length >= maxIconChoices) break;
+        if (bytes.length > left || icons.some((other) => other.version === version)) continue;
+        left -= bytes.length;
+        icons.push({ path: icon, type, version, data: bytes.toString("base64") });
+      }
+      return { icons };
+    });
+  }
+
+  async #inTurn<T>(
+    id: string,
+    look: (project: StoredProject, abandon: { abandoned: boolean }) => Promise<T>,
+  ): Promise<T> {
+    const project = this.#options.projects.get(id);
     if (!project) {
-      throw new MethodError(
-        errorCode.notFound,
-        `No project has the id ${quote(params.project, 200)}`,
-      );
+      throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
     }
     await this.#turn();
-    return this.#limited(project.path, params).finally(() => {
+    return this.#limited((abandon) => look(project, abandon)).finally(() => {
       const next = this.#waiting.shift();
       if (next) next();
       else this.#running--;
@@ -73,10 +105,7 @@ export class ProjectIcons {
     return new Promise((resolve) => this.#waiting.push(resolve));
   }
 
-  async #limited(
-    folder: string,
-    params: ParsedParams<"projects.icon">,
-  ): Promise<ProjectsIconResult> {
+  async #limited<T>(look: (abandon: { abandoned: boolean }) => Promise<T>): Promise<T> {
     const { clock } = this.#options;
     const abandon = { abandoned: false };
     let timer: unknown;
@@ -92,7 +121,7 @@ export class ProjectIcons {
       }, iconTimeLimitMs);
     });
     try {
-      return await Promise.race([this.#find(folder, params, abandon), late]);
+      return await Promise.race([look(abandon), late]);
     } finally {
       clock.clearTimeout(timer);
     }
@@ -100,26 +129,36 @@ export class ProjectIcons {
 
   async #find(
     folder: string,
-    { types, version }: ParsedParams<"projects.icon">,
+    { types, version: held }: ParsedParams<"projects.icon">,
+    chosen: string | undefined,
     abandon: { abandoned: boolean },
   ): Promise<ProjectsIconResult> {
+    for await (const { type, version, bytes } of this.#pictures(folder, types, chosen, abandon))
+      return {
+        icon: { version, type, ...(version !== held && { data: bytes.toString("base64") }) },
+      };
+    return { icon: null };
+  }
+
+  /** The project's pictures of these types, the chosen one before the best of the others. */
+  async *#pictures(
+    folder: string,
+    types: readonly string[] | undefined,
+    chosen: string | undefined,
+    abandon: { abandoned: boolean },
+  ) {
     const call = await this.#open(folder, abandon);
-    if (!call) return { icon: null };
+    if (!call) return;
     const drawable = types?.filter(isIconType);
-    for (const { path, type } of await findIcons(call)) {
+    const found = await findIcons(call);
+    const first = found.filter(({ path }) => path === chosen);
+    for (const { path, type } of first.concat(found.filter((icon) => !first.includes(icon)))) {
       if (drawable && !drawable.includes(type)) continue;
       const bytes = await this.#bytes(call, path);
       if (!bytes || iconImage(bytes)?.type !== type) continue;
-      const found = createHash("sha256").update(bytes).digest("hex").slice(0, 32);
-      return {
-        icon: {
-          version: found,
-          type,
-          ...(found !== version && { data: bytes.toString("base64") }),
-        },
-      };
+      const version = createHash("sha256").update(bytes).digest("hex").slice(0, 32);
+      yield { path, type, version, bytes };
     }
-    return { icon: null };
   }
 
   async #open(folder: string, abandon: { abandoned: boolean }): Promise<FileCall | undefined> {

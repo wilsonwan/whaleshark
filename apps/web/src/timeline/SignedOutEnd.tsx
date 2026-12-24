@@ -3,26 +3,9 @@ import { offers, openAgentSettings, SignInButton } from "../agents";
 import { listAgents, useAgentList } from "../new-session";
 import { useSource } from "../sessions";
 import { Button } from "../ui/Button";
-import { DisclosureButton, useDisclosure } from "./Disclosure";
+import { ErrorDetails } from "./FailedEnd";
 import { useSendAgain } from "./send-again";
 import { useSessionAgent } from "./session-agent";
-
-function OwnWords({ words }: { words: string }) {
-  const { open, trigger, panel } = useDisclosure();
-  return (
-    <>
-      <DisclosureButton
-        {...trigger}
-        className="-mx-1.5 flex min-h-7 w-fit items-center gap-1.5 rounded-row px-1.5 text-small text-muted"
-      >
-        Details
-      </DisclosureButton>
-      <p {...panel} className="text-small whitespace-pre-wrap text-muted wrap-anywhere">
-        {open ? words : null}
-      </p>
-    </>
-  );
-}
 
 function Actions({ send }: { send: () => Promise<string | null> }) {
   const source = useSource();
@@ -80,7 +63,7 @@ export function SignedOutEnd({
     <>
       <p className="text-small whitespace-pre-wrap text-muted wrap-anywhere">{error}</p>
       {again?.end === id && <Actions send={again.send} />}
-      {words && <OwnWords words={words} />}
+      {words && <ErrorDetails words={words} />}
     </>
   );
 }

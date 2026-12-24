@@ -33,13 +33,11 @@ export type SettingsPage =
 /** Where the Add project dialog was opened from. After Getting started, it returns there. */
 export type AddProjectFrom = "projects" | "elsewhere" | "start";
 
-export type AddProjectTab = "existing" | "github" | "new";
-
 export interface Overlays {
   cleanup: CleanupTarget | null;
   addMachine?: string;
-  /** The tab the Add project dialog opens on. Without one the dialog chooses. */
-  addTab?: AddProjectTab;
+  /** Whether the Add project dialog opens on making a folder. */
+  addNewFolder?: true;
   addOpening?: number;
   revealSource?: SessionSource;
   palette: boolean;
@@ -208,7 +206,7 @@ export function closeSettings() {
 export function openAddProject(
   from: AddProjectFrom = "elsewhere",
   machine?: string,
-  tab?: AddProjectTab,
+  { newFolder = false } = {},
 ) {
   if (current.addProject !== null) return;
   if (!overlayOpen()) {
@@ -219,7 +217,7 @@ export function openAddProject(
     ...closed,
     addProject: from,
     addMachine: machine,
-    ...(tab && { addTab: tab }),
+    ...(newFolder && { addNewFolder: true as const }),
     addOpening: ++opening,
   });
 }
@@ -231,13 +229,6 @@ export function closeAddProject() {
       ? { ...closed, settings: "projects", focusAddProject: true, addMachine: current.addMachine }
       : closed,
   );
-}
-
-/** Closes the Add project dialog after it added a project, and shows the project's row. */
-export function showAddedProject(id: string, source: SessionSource) {
-  if (current.addProject === null) return;
-  if (current.addProject === "start") return publish(closed);
-  publish({ ...closed, settings: "projects", reveal: id, revealSource: source });
 }
 
 /** Opens the Projects page of the settings and brings the project's row into view. */

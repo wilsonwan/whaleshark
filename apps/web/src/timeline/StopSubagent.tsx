@@ -17,7 +17,7 @@ export function StopSubagent({
   /** Returns undefined when there is nothing left to stop. */
   stop: () => Promise<Outcome<void>> | undefined;
   /** Takes the focus when the button goes away while it has it. */
-  fallbackFocus: RefObject<HTMLButtonElement | null>;
+  fallbackFocus: RefObject<HTMLElement | null>;
 }) {
   const sent = useRef(false);
   const [asking, setAsking] = useState(false);

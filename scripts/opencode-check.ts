@@ -419,7 +419,7 @@ async function runTurn(
 
 type CheckResult = (name: string, success: boolean | undefined, detail?: string) => void;
 
-export function capabilityReport(features: Record<string, boolean>) {
+function capabilityReport(features: Record<string, boolean>) {
   const missing = Object.keys(features).filter((key) => !features[key]);
   return (
     "Capabilities " + JSON.stringify(features) + "\nOmissions " + (missing.join(", ") || "none")

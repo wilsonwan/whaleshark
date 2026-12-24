@@ -52,8 +52,9 @@ internal val GitEntry.isNew
 
 /** The session's changes since its last commit, as Git sees them. */
 internal class SessionChanges(private val machine: MachineSessions, val session: String) {
-    val work = GitWork(machine, this)
-    val comments = ReviewComments(machine, session)
+    private val before = machine.drafts.work.of(machine.machineId, session) ?: WrittenWork()
+    val work = GitWork(machine, this, before)
+    val comments = ReviewComments(machine, session, before.comment)
     val pictures = machine.pictures
 
     /** Whether the page with the files shows the changes. */
@@ -67,15 +68,42 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
     val showsChoice
         get() = choosing || !work.allChosen
 
-    /** Starts anew for a page that opens. What was typed for a commit stays. */
-    fun enter() {
-        showing = machine.filesShowChanges
-        choosing = false
-        comments.save()
+    init {
+        machine.drafts.work.follow(machine.machineId, session) {
+            work.written.copy(comment = comments.written)
+        }
+    }
+
+    /** Where the page goes back to once all that is above it was read. */
+    var returning by mutableStateOf<ReviewPlace?>(null)
+
+    /** What the page shows first now. */
+    var place: () -> ReviewPlace = { ReviewPlace() }
+
+    val left
+        get() =
+            (returning ?: place()).copy(
+                folded = folds.filterValues { it }.keys.toSet(),
+                unfolded = folds.filterValues { !it }.keys.toSet(),
+            )
+
+    /**
+     * Starts anew for a page that opens, or goes on where it was [left]. What was typed for a
+     * commit stays.
+     */
+    fun enter(left: FilesLeft?) {
         source = null
         status = null
         failure = null
-        work.leaveForm()
+        showing = left?.changes ?: machine.filesShowChanges
+        choosing = left?.choosing == true
+        returning = left?.review
+        if (left == null) comments.save()
+        else {
+            left.review.folded.associateWithTo(folds) { true }
+            left.review.unfolded.associateWithTo(folds) { false }
+        }
+        if (left?.publishing == true && work.draft != null) work.compose() else work.leaveForm()
     }
 
     var status by mutableStateOf<GitStatus?>(null)

@@ -1,4 +1,4 @@
-import { GitBranch } from "lucide-react";
+import { FolderPlus } from "lucide-react";
 import { useSpeechTarget } from "../dictation/place";
 import { localMachine } from "../desktop/server";
 import { ProjectIcon } from "../projects/ProjectIcon";
@@ -41,7 +41,16 @@ import {
 } from "../composer/drafts";
 import { blockedBy } from "../composer/attachments";
 import { messageText } from "../composer/Composer";
-import { DictationControls, EndButton, sendHints, sendWaits, useBox } from "../composer";
+import {
+  DictationControls,
+  EndButton,
+  keepTried,
+  sendHints,
+  sendWaits,
+  tooLong,
+  useBox,
+  WaitingForConnection,
+} from "../composer";
 import {
   beforeSession,
   NewConversationPanel,
@@ -128,7 +137,7 @@ function useRetryInputs(
 }
 
 /** The choice that adds a project, among the ids of projects. */
-const fromGitHub = "from-github";
+const addsProject = "add";
 
 const notReadyText = "The session could not start yet.";
 
@@ -144,14 +153,15 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     carried,
     prepared,
   } = useMemory();
-  const picked = pickedIn({ carried, kept });
-  const insisted = carried.model || prepared.model ? picked.model?.agent : null;
   const { list, reload } = useOfferedAgents(source);
   useListAgentsWhenShown(source, newSessionKey);
   const target = state?.machines.find((row) => row.id === source.machineId);
   const live = !source.forMachine || !!(target?.active && ready(target.connection));
   const connection = useConnection();
-  const serverDown = connection.source === "server" && connection.state.state !== "connected";
+  const serverDown =
+    connection.source === "server" &&
+    connection.state.state !== "connected" &&
+    connection.state.state !== "no-machine";
   const projects =
     state?.projects.filter((row) => !source.forMachine || row.machine === target?.id) ?? [];
   if (source.forMachine)
@@ -176,8 +186,14 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   useLayoutEffect(() => {
     if (project) inputs.belongsTo(project);
   }, [inputs, project]);
+  const picked = pickedIn({ carried, kept, prepared }, chosenProject);
+  const insisted = carried.model || prepared.model ? picked.model?.agent : null;
   const agents = list.status === "listed" ? pickable(list.agents, insisted) : [];
-  const preset = usePreset(source, list.status === "listed" ? list.agents : null);
+  const preset = usePreset(
+    source,
+    list.status === "listed" ? list.agents : null,
+    chosenProject?.startAgent,
+  );
   const sessions = state?.sessions;
   const machineId = source.forMachine ? target?.id : undefined;
   const used = useMemo(
@@ -201,7 +217,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const level = listed ? keptLevel(modelEntry, choice?.level ?? null) : (choice?.level ?? null);
   const { mode, note: modeNote } = modeToStart(
     picked.mode,
-    state?.settings?.defaultPermissionMode ?? null,
+    chosenProject?.startMode ?? state?.settings?.defaultPermissionMode ?? null,
     chosenAgent ?? { name: "", modes: null },
   );
   const unpermitted = mode === null ? modeNote : null;
@@ -279,13 +295,19 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const start = async (text: string, again?: StartRequest): Promise<string | null> => {
     if (!startable || (source.forMachine && !ready(source.getConnection())))
       return reason ?? notReadyText;
+    const sentText = automation ? automationRequest(text) : text;
+    const problem = tooLong(sentText);
+    if (problem) {
+      inputs.update({ failure: problem });
+      return problem;
+    }
     inputs.update({ failure: null });
     setRetry(null);
     const request = again ?? {
       ...(tree.worktree && { worktree: tree.worktree }),
       project,
       agent,
-      text: automation ? automationRequest(text) : text,
+      text: sentText,
       ...(usableChips(chips).length && { attachments: readyFiles(chips).map((file) => file.id) }),
       mode,
       model,
@@ -293,7 +315,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
       ...(fast && { fast }),
       ...(ultracode && { ultracode }),
     };
-    const outcome = await startNewSession(source, request);
+    const outcome = await startNewSession(source, request, keepTried);
     if (outcome?.outcome !== "not-started") return outcome ? null : notReadyText;
     const { code, message } = outcome.failure;
     if (tree.connection === source.getConnection()) {
@@ -361,13 +383,14 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
           )}
           {serverDown && (
             <div className="box-row">
-              <ConnectionNotice hasData={false} />
+              <ConnectionNotice hasData={false} otherwise={<WaitingForConnection />} />
             </div>
           )}
           <MessageField
             fieldRef={field}
             key={machine}
             draft={inputs}
+            agent={chosenAgent?.id}
             capabilities={chosenAgent?.capabilities ?? noCapabilities}
             target={project ? { project } : null}
             focusKey={newSessionKey}
@@ -404,9 +427,13 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                         (next.model === null
                           ? agents.find((entry) => entry.id === id)?.name
                           : undefined);
-                      pickModel({ agent: id, ...next, ...(name && { name }) }, state?.settings);
+                      pickModel(
+                        { agent: id, ...next, ...(name && { name }) },
+                        state?.settings,
+                        chosenProject,
+                      );
                     }}
-                    onPickMode={(mode) => pickMode(mode, state?.settings)}
+                    onPickMode={(mode) => pickMode(mode, state?.settings, chosenProject)}
                     ultracode={ultracode}
                     toggleUltracode={() => setUltraMachine(ultracode ? null : machine)}
                     disabled={starting}
@@ -461,7 +488,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
             )}
           </div>
           <div className="session-options flex flex-wrap items-center gap-x-2 gap-y-1 px-1 pt-2">
-            {live && projects.length > 0 && (
+            {(live || project !== null) && projects.length > 0 && (
               <div className="@container w-56 max-w-full min-w-0">
                 <Select
                   aria-label="Project"
@@ -478,17 +505,16 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                       icon: <ProjectIcon project={entry.id} name={entry.name} />,
                     })),
                     {
-                      value: fromGitHub,
-                      label: "From GitHub",
-                      icon: <GitBranch />,
-                      group: "Add a project",
+                      value: addsProject,
+                      label: "Add a project…",
+                      icon: <FolderPlus />,
                     },
                   ]}
-                  disabled={starting}
+                  disabled={starting || !live}
                   value={project}
                   onValueChange={(id) =>
-                    id === fromGitHub
-                      ? openAddProject("elsewhere", target?.id, "github")
+                    id === addsProject
+                      ? openAddProject("elsewhere", target?.id)
                       : remember({ project: id })
                   }
                 />
@@ -505,12 +531,6 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                     : "Add a project to start a session"}
                 </span>
                 <Button onClick={() => openAddProject("elsewhere", target?.id)}>Add project</Button>
-                <Button
-                  icon={<GitBranch />}
-                  onClick={() => openAddProject("elsewhere", target?.id, "github")}
-                >
-                  From GitHub
-                </Button>
               </div>
             ) : (
               tree.controls

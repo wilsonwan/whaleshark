@@ -1,5 +1,14 @@
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Writable } from "node:stream";
@@ -23,7 +32,7 @@ const prepare = readYaml(".github/actions/android/action.yml") as {
   outputs: Record<string, { value: string }>;
   runs: { steps: Step[] };
 };
-const androidJobs = Object.keys(gradleTasks) as AndroidJob[];
+const androidJobs = [...(Object.keys(gradleTasks) as AndroidJob[]), "release"];
 const lines = (text = "") => text.trim().split("\n");
 const runs = "${{ github.run_id }}-${{ github.run_attempt }}";
 
@@ -43,6 +52,10 @@ const cachePaths = {
     "~/.gradle/caches/build-cache-*",
     "!~/.gradle/caches/build-cache-*/*.lock",
     "!~/.gradle/caches/build-cache-*/gc.properties",
+    "~/.gradle/caches/*/kotlin-dsl/accessors",
+    "~/.gradle/caches/*/kotlin-dsl/scripts",
+    "!~/.gradle/caches/*/kotlin-dsl/**/*.lock",
+    "!~/.gradle/caches/*/kotlin-dsl/**/gc.properties",
   ],
 };
 
@@ -76,14 +89,20 @@ test("every Android job restores the downloads, the libraries and its own build 
 test("each Android job saves its own build results, and only the lint job saves what all share", () => {
   for (const name of androidJobs) {
     const { if: condition, steps = [] } = jobs[`android-${name}`]!;
-    expect(condition).toBe("needs.changes.outputs.android == 'true'");
+    expect(condition).toBe(
+      `needs.changes.outputs.${name === "release" ? "android_release" : "android"} == 'true'`,
+    );
     expect(steps.find(({ id }) => id === "android")).toMatchObject({
       uses: "./.github/actions/android",
       with: { "build-cache": name },
     });
     const commands = steps.flatMap(({ run }) => run ?? []);
     expect(commands[0]).toBe("node scripts/android-ci.ts snapshot");
-    expect(commands[1]).toBe(`node scripts/android-ci.ts ${name}`);
+    expect(commands[1]).toBe(
+      name === "release"
+        ? "node scripts/android-release.ts check"
+        : `node scripts/android-ci.ts ${name}`,
+    );
     expect(commands.at(-1)).toBe("node scripts/android-ci.ts added");
     expect(steps.find(({ id }) => id === "added")!.if).toBe(
       "always() && steps.snapshot.outcome == 'success'",
@@ -116,15 +135,31 @@ test("each Android job saves its own build results, and only the lint job saves 
   }
 });
 
-test("the lint job runs every check but the app tests, which two jobs share", () => {
+test("the lint job runs every check but the app tests, which three jobs share", () => {
   const appTests = ":app:testDebugUnitTest";
-  expect(gradleTasks["tests-1"]).toEqual([appTests, "-Pwhaleshark.appTestPart=1"]);
-  expect(gradleTasks["tests-2"]).toEqual([appTests, "-Pwhaleshark.appTestPart=2"]);
+  const appBuild = readFileSync("apps/android/app/build.gradle.kts", "utf8");
+  const parts = Number(/^val appTestParts = (\d+)$/m.exec(appBuild)![1]);
+  const testJobs = Object.entries(gradleTasks).filter(([job]) => job.startsWith("tests-"));
+  expect(testJobs).toEqual(
+    Array.from({ length: parts }, (_, index) => [
+      `tests-${index + 1}`,
+      [appTests, `-Pwhaleshark.appTestPart=${index + 1}`],
+    ]),
+  );
   expect(gradleTasks.lint.slice(0, 2)).toEqual(["check", "assembleDebug"]);
   expect(gradleTasks.lint.filter((_, index, all) => all[index - 1] === "--exclude-task")).toEqual([
     appTests,
   ]);
   expect(gradleTasks.lint.filter((task) => task.startsWith("-"))).toEqual(["--exclude-task"]);
+});
+
+test("the lint job, which builds the debug app, also tries that build with unusable signing settings", () => {
+  const debugChecks = Object.entries(jobs).flatMap(([name, { steps = [] }]) => {
+    const commands = steps.flatMap(({ run }) => run ?? []);
+    const at = commands.indexOf("node scripts/android-release.ts debug");
+    return at === -1 ? [] : [[name, commands[at - 1]]];
+  });
+  expect(debugChecks).toEqual([["android-lint", "node scripts/android-ci.ts lint"]]);
 });
 
 test("Gradle runs tasks side by side and reuses results, while a real release stays uncached", () => {
@@ -148,11 +183,13 @@ test("Gradle runs tasks side by side and reuses results, while a real release st
   expect(release).not.toMatch(/actions\/(?:cache|android)\b|android-ci\.ts/);
 });
 
-test("save only new distributions, artifacts and build results", ({ onTestFinished }) => {
+const mainPush = { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" };
+
+function cacheSteps(onTestFinished: (done: () => void) => void) {
   const home = mkdtempSync(join(tmpdir(), "android-cache-"));
   onTestFinished(() => rmSync(home, { recursive: true, force: true }));
   const output = join(home, "output");
-  function step(command: string) {
+  function step(command: string, env: Record<string, string> = mainPush, status = "failure") {
     writeFileSync(output, "");
     execFileSync(process.execPath, [resolve("scripts/android-ci.ts"), command], {
       cwd: home,
@@ -162,6 +199,8 @@ test("save only new distributions, artifacts and build results", ({ onTestFinish
         USERPROFILE: home,
         RUNNER_TEMP: home,
         GITHUB_OUTPUT: output,
+        JOB_STATUS: status,
+        ...env,
       },
     });
     return readFileSync(output, "utf8").trim();
@@ -172,6 +211,11 @@ test("save only new distributions, artifacts and build results", ({ onTestFinish
     writeFileSync(file, "download");
     return file;
   }
+  return { step, add };
+}
+
+test("save only new distributions, artifacts and build results", ({ onTestFinished }) => {
+  const { step, add } = cacheSteps(onTestFinished);
   step("snapshot");
   add("wrapper/dists/gradle-bin/hash/gradle-bin.zip.lck");
   add("caches/modules-2/metadata-1/index.bin");
@@ -193,6 +237,80 @@ test("save only new distributions, artifacts and build results", ({ onTestFinish
   step("snapshot");
   add("caches/build-cache-1/2ef22cd9d316ab3174adccfd82c8f157");
   expect(step("added")).toBe("downloads=false\nbuild=true");
+});
+
+test("a build script that Gradle compiled is saved with the build results", ({
+  onTestFinished,
+}) => {
+  const { step, add } = cacheSteps(onTestFinished);
+  step("snapshot");
+  add("caches/9.9.4/kotlin-dsl/scripts/.internal/gc.properties");
+  add("caches/9.9.4/kotlin-dsl/scripts/.internal/scripts.lock");
+  expect(step("added")).toBe("downloads=false\nbuild=false");
+  add("caches/9.9.4/kotlin-dsl/scripts/2497f4f9ef2bdc66132a7a2aa01b7941/metadata.bin");
+  expect(step("added")).toBe("downloads=false\nbuild=true");
+  step("snapshot");
+  expect(step("added")).toBe("downloads=false\nbuild=false");
+  add("caches/9.9.4/kotlin-dsl/accessors/42f60e086e4127c67e893847cee10439/metadata.bin");
+  expect(step("added")).toBe("downloads=false\nbuild=true");
+});
+
+test("a pull request saves no Gradle cache, whatever it built", ({ onTestFinished }) => {
+  const { step, add } = cacheSteps(onTestFinished);
+  step("snapshot");
+  add("wrapper/dists/gradle-bin/hash/gradle-bin.zip.ok");
+  add("caches/build-cache-1/0024523b4bb60e6da4b7902fc459f31b");
+  for (const env of [
+    { GITHUB_EVENT_NAME: "pull_request", GITHUB_REF: "refs/pull/1/merge" },
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/other" },
+  ])
+    expect(step("added", env)).toBe("downloads=false\nbuild=false");
+  expect(step("added")).toBe("downloads=true\nbuild=true");
+});
+
+test.runIf(process.platform === "linux")(
+  "a passed job on main keeps the build results it used and drops the others",
+  ({ onTestFinished }) => {
+    const { step, add } = cacheSteps(onTestFinished);
+    const used = add("caches/build-cache-1/0024523b4bb60e6da4b7902fc459f31b");
+    const unused = add("caches/build-cache-1/2ef22cd9d316ab3174adccfd82c8f157");
+    step("snapshot");
+    step("added", mainPush, "success");
+    expect([used, unused].filter(existsSync)).toEqual([used, unused]);
+    utimesSync(used, new Date(), statSync(used).mtime);
+    step("added", mainPush, "cancelled");
+    expect(existsSync(unused)).toBe(true);
+    const added = add("caches/build-cache-1/38a1c1b6a4c5f3d29e1f0b7a6c5d4e3f");
+    step("added", mainPush, "success");
+    expect([used, unused, added].filter(existsSync)).toEqual([used, added]);
+  },
+);
+
+test.runIf(process.platform === "linux")(
+  "a passed job on main drops a compiled build script, with its whole folder, that no build used",
+  ({ onTestFinished }) => {
+    const { step, add } = cacheSteps(onTestFinished);
+    const scripts = "caches/9.9.4/kotlin-dsl/scripts";
+    const [used, unused] = ["2497f4f9", "42f60e08"].map((name) => ({
+      metadata: add(`${scripts}/${name}/metadata.bin`),
+      code: add(`${scripts}/${name}/classes/Build_gradle.class`),
+    })) as [Record<"metadata" | "code", string>, Record<"metadata" | "code", string>];
+    step("snapshot");
+    utimesSync(used.metadata, new Date(), statSync(used.metadata).mtime);
+    step("added", mainPush, "success");
+    expect(Object.values(used).every(existsSync)).toBe(true);
+    expect(existsSync(dirname(unused.metadata))).toBe(false);
+  },
+);
+
+test("a run on main waits for the one before it and checks everything", () => {
+  const text = readFileSync(".github/workflows/check.yml", "utf8");
+  const { concurrency } = load(text) as { concurrency: Record<string, string> };
+  expect(concurrency).toEqual({
+    group: "check-${{ github.event.pull_request.number || github.ref }}",
+    "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+  });
+  expect(text).toContain("BEFORE: ${{ github.event.pull_request.base.sha }}\n");
 });
 
 function standIn(stderr: string, status: number) {
@@ -222,7 +340,7 @@ function build(...failures: string[]) {
     run,
     pause,
     log: () => log,
-    start: (random = () => 0.5) => runAndroidChecks("release", run, pause, output, random),
+    start: (random = () => 0.5) => runAndroidChecks("lint", run, { pause, output, random }),
   };
 }
 
@@ -238,7 +356,7 @@ test("the Android checks retry a rate-limited download and report both attempts"
   expect(run).toHaveBeenCalledTimes(2);
   expect(run).toHaveBeenCalledWith(
     "./gradlew",
-    [...gradleTasks.release, "--info"],
+    [...gradleTasks.lint, "--info"],
     expect.objectContaining({ cwd: "apps/android" }),
   );
   expect(pause).toHaveBeenCalledExactlyOnceWith(30_000);

@@ -82,7 +82,7 @@ export class GitTargets {
       }
       throw new MethodError(errorCode.notFound, "The working folder no longer exists.");
     }
-    return { path, worktree: worktree !== undefined };
+    return { path, worktree: worktree !== undefined, project: projectId };
   }
 
   /** The repository a folder is in, or null when the folder is not inside a working tree. */

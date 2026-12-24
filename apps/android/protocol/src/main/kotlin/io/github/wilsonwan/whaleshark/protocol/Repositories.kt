@@ -51,14 +51,18 @@ private fun repositoryName(owner: String, name: String) =
 private fun Fields.repository() =
     repositoryName(string("owner"), string("name")) ?: invalid(path, "expected a repository")
 
+private fun Fields.listedRepository(): ListedRepository {
+    val description = string("description")
+    if (description.codePointCount(0, description.length) > MAX_DESCRIPTION)
+        invalid(at("description"), "description too long")
+    return ListedRepository(repository(), boolean("private"), description)
+}
+
+internal fun readListedRepository(result: Fields) = result.fields("repository").listedRepository()
+
 internal fun readRepositoryPage(result: Fields) =
     RepositoryPage(
-        result.list("repositories", max = MAX_LISTED) {
-            val description = it.string("description")
-            if (description.codePointCount(0, description.length) > MAX_DESCRIPTION)
-                invalid(it.at("description"), "description too long")
-            ListedRepository(it.repository(), it.boolean("private"), description)
-        },
+        result.list("repositories", max = MAX_LISTED) { it.listedRepository() },
         result.orNull("next") { value, path -> readText(value, path, MAX_CURSOR) },
         result.boolean("complete"),
     )

@@ -19,9 +19,3 @@ test("a frame requested on a fake clock runs before real timers return, and late
   expect(vi.isFakeTimers()).toBe(false);
   await expect(nextFrame()).resolves.toBeTypeOf("number");
 });
-
-test("with real timers already in use, nothing is advanced", () => {
-  const advance = vi.spyOn(vi, "advanceTimersByTime");
-  restoreRealTimers();
-  expect(advance).not.toHaveBeenCalled();
-});

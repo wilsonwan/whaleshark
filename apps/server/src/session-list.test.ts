@@ -1329,6 +1329,48 @@ describe("a turn stopped by a plan limit", () => {
     expect(next.data(session).limitWait).toBeNull();
   });
 
+  test("one session is told to go on after the limit, and the person can take it back", async () => {
+    const scene = setup();
+    const { sessions, start, clock, report, data } = scene;
+    const session = start();
+    sessions.send({ session, text: "go" });
+    await tick();
+    const resetsAt = clock.now() + day;
+    report(limitStop(resetsAt));
+    expect(data(session).limitWait).toEqual({ resetsAt, action: "none" });
+    sessions.goOn({ session, on: true });
+    expect(data(session).limitWait).toEqual({ resetsAt, action: "continue" });
+    sessions.goOn({ session, on: false });
+    expect(data(session).limitWait).toEqual({ resetsAt, action: "none" });
+    clock.advance(day + minute);
+    expect(continued(scene, session)).toEqual([]);
+    sessions.goOn({ session, on: true });
+    clock.advance(1);
+    await tick();
+    expect(continued(scene, session)).toHaveLength(1);
+  });
+
+  test("a session goes on by itself only while it stands at a limit whose reset is known", async () => {
+    const { sessions, start, clock, report, data } = setup();
+    const session = start();
+    const refused = () => refusalOf(() => sessions.goOn({ session, on: true }));
+    expect(refused().code).toBe("conflict");
+    sessions.goOn({ session, on: false });
+    sessions.send({ session, text: "go" });
+    await tick();
+    expect(refused().code).toBe("conflict");
+    report(limitStop(null));
+    expect(refused().message).toContain("nothing says when");
+    sessions.send({ session, text: "go" });
+    await tick();
+    report(limitStop(clock.now() + minute));
+    clock.advance(day);
+    expect(refused().message).toContain("more than 12 hours ago");
+    expect(data(session).limitWait?.action).toBe("none");
+    await sessions.archive({ session, archived: true });
+    expect(refused().message).toContain("was archived");
+  });
+
   test("both settings wake at reset then continue a minute later with the read mark intact and follow-ups still waiting", async () => {
     const scene = setup();
     const { settings, sessions, start, clock, report, data, last, db } = scene;

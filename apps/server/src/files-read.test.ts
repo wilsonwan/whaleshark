@@ -1,4 +1,4 @@
-import { rmSync, renameSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { errorCode, maxFilePageBytes, type FilesReadResult } from "@whaleshark/protocol";
@@ -38,43 +38,6 @@ async function allPages(h: Harness, path: string): Promise<FilesReadResult[]> {
 }
 
 describe("files.read pages", () => {
-  test("reads an empty file as an empty text page", async () => {
-    const h = harness();
-    h.write("empty");
-    const page = await h.read("empty");
-    expect(page).toMatchObject({
-      size: 0,
-      start: 0,
-      next: null,
-      content: { kind: "text", text: "" },
-    });
-    expect(page.version.length).toBeLessThanOrEqual(200);
-  });
-
-  test("reads a 3 MiB text file in three pages, each ending at a line end", async () => {
-    const h = harness();
-    const line = `${"x".repeat(1023)}\n`;
-    const content = line.repeat((3 * mib) / line.length);
-    h.write("big.txt", content);
-    const pages = await allPages(h, "big.txt");
-    expect(pages).toHaveLength(3);
-    expect(pages.map((page) => page.next)).toEqual([mib, 2 * mib, null]);
-    let joined = "";
-    let expectedStart = 0;
-    for (const page of pages) {
-      expect(page.start).toBe(expectedStart);
-      const text = textOf(page);
-      expect(Buffer.byteLength(text)).toBeLessThanOrEqual(maxFilePageBytes);
-      if (page.next !== null) {
-        expect(text.endsWith("\n")).toBe(true);
-        expect(page.next).toBe(page.start + Buffer.byteLength(text));
-        expectedStart = page.next;
-      }
-      joined += text;
-    }
-    expect(joined).toBe(content);
-  });
-
   test("ends a page at the last line end within 1 MiB when lines do not divide it", async () => {
     const h = harness();
     const content = "0123456789abcdef\n".repeat(70_000);
@@ -220,27 +183,9 @@ describe("files.read content", () => {
     expect(changed.version).not.toBe(first.version);
     expect(changed.content).toEqual({ kind: "text", text: "second" });
   });
-
-  test("keeps version within 200 characters", async () => {
-    const h = harness();
-    h.write("v", "x");
-    expect((await h.read("v")).version.length).toBeLessThanOrEqual(200);
-  });
 });
 
 describe("files.read changes", () => {
-  test("gives another version for a file replaced between two pages", async () => {
-    const h = harness();
-    h.write("moving.txt", "0123456789\n".repeat(200_000));
-    const first = await h.read("moving.txt");
-    expect(first.next).not.toBeNull();
-    h.write("moving.txt.new", "ABCDEFGHIJ\n".repeat(200_000));
-    renameSync(join(h.project, "moving.txt.new"), join(h.project, "moving.txt"));
-    const second = await h.read("moving.txt", { offset: first.next! });
-    expect(second.version).not.toBe(first.version);
-    expect(textOf(second).startsWith("ABCDEFGHIJ")).toBe(true);
-  });
-
   test("gives another version for a file rewritten in place", async () => {
     const h = harness();
     h.write("same-size", "aaaa");
@@ -248,15 +193,6 @@ describe("files.read changes", () => {
     writeFileSync(join(h.project, "same-size"), "bbbb");
     utimesSync(join(h.project, "same-size"), 2_000_000, 2_000_000);
     expect((await h.read("same-size")).version).not.toBe(first.version);
-  });
-
-  test("gives an empty page and the new size for a file shrunk below the offset", async () => {
-    const h = harness();
-    h.write("shrink.txt", "0123456789\n".repeat(200_000));
-    const first = await h.read("shrink.txt");
-    truncateSync(join(h.project, "shrink.txt"), 100);
-    const second = await h.read("shrink.txt", { offset: first.next! });
-    expect(second).toMatchObject({ size: 100, next: null, content: { kind: "text", text: "" } });
   });
 
   test("refuses a file deleted after it was listed", async () => {

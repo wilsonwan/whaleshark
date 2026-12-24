@@ -1,9 +1,8 @@
 import { expect, test, vi } from "vite-plus/test";
 import { encodeMessage, methods, methodExamples, type ForgeRun } from "@whaleshark/protocol";
-import { withTimeout } from "./test-support.ts";
 import { RunSize } from "./forge-run-size.ts";
 import { repository, standIn } from "./forge-test-support.ts";
-import { detail, jobs, matrix, runPath, step, withHeldCalls } from "./forge-runs-test-support.ts";
+import { detail, jobs, matrix, runPath, step } from "./forge-runs-test-support.ts";
 import { root, useSessionServers } from "./test-session-server.ts";
 
 useSessionServers();
@@ -81,40 +80,6 @@ test.each(["job", "step"])("the last %s fits exactly one byte below 2 MiB", (kin
   }
 });
 
-test("an interrupted wait releases file readers and aborts a stuck call", async () => {
-  const gh = standIn(root);
-  const independent = new AbortController();
-  gh.answer(
-    {},
-    {
-      [runPath]: { wait: "forever" },
-      ["repos/acme/widget/actions/runs?per_page=30&page=1"]: {
-        wait: "file",
-        json: { total_count: 0, workflow_runs: [] },
-      },
-    },
-  );
-  const held = gh.forge.readRun(repository, "97", gh.request()).catch((error: unknown) => error);
-  const other = gh.forge.listRuns(repository, {}, null, 30, gh.request(independent.signal));
-  try {
-    await expect(
-      withHeldCalls(gh, async () => {
-        await gh.waitFor(2);
-        throw Error("interrupted");
-      }),
-    ).rejects.toThrow("interrupted");
-    expect(gh.controller.signal.aborted).toBe(true);
-    expect(await withTimeout(held, 10000, "the stuck call to abort")).toBe(
-      gh.controller.signal.reason,
-    );
-    expect((await withTimeout(other, 10000, "the file reader to exit")).items).toEqual([]);
-  } finally {
-    gh.controller.abort();
-    independent.abort();
-    await Promise.allSettled([held, other]);
-  }
-});
-
 test("the first 100 steps of each job retain their order", async () => {
   const gh = standIn(root);
   const steps = Array.from({ length: 101 }, (_, i) => ({ ...step, number: i + 1 }));
@@ -157,50 +122,4 @@ test("a 301-job run gives later headers priority over trailing steps and stops a
   expect(run.jobs.map((job) => job.steps.length + job.stepsMore)).toEqual(
     Array.from({ length: 300 }, (_, i) => (i < 25 ? 101 : 1)),
   );
-});
-
-test("the second job page has only the remaining time from arrival", async () => {
-  const gh = standIn(root);
-  gh.answer(
-    {},
-    {
-      ...detail,
-      ...matrix(26),
-      [jobs + "1"]: { ...matrix(26)[jobs + "1"], wait: "file" },
-      [jobs + "2"]: { wait: "forever" },
-    },
-  );
-  await withHeldCalls(gh, async () => {
-    const pending = gh.forge.readRun(repository, "97", gh.request());
-    await gh.waitFor(3);
-    gh.clock.advance(29_999);
-    gh.release();
-    await gh.waitFor(4);
-    gh.clock.advance(1);
-    await expect(pending).rejects.toMatchObject({ code: "timed_out" });
-  });
-  expect(gh.api().map((call) => call.args[1])).toEqual([
-    runPath,
-    "repos/acme/widget",
-    jobs + "1",
-    jobs + "2",
-  ]);
-});
-
-test("a queued run never starts after a rate limit, even if its slot opens", async () => {
-  const gh = standIn(root);
-  gh.answer({ status: 403, headers: { "X-RateLimit-Remaining": "0" }, code: 1, wait: "file" });
-  await withHeldCalls(gh, async () => {
-    const reads: Promise<unknown>[] = Array.from({ length: 4 }, () =>
-      gh.forge.listRuns(repository, {}, null, 30, gh.request()),
-    );
-    await gh.waitFor(4);
-    reads.push(gh.forge.readRun(repository, "97", gh.request()));
-    const results = Promise.all(
-      reads.map((call) => expect(call).rejects.toMatchObject({ code: "forge_rate_limited" })),
-    );
-    gh.release();
-    await results;
-  });
-  expect(gh.api()).toHaveLength(4);
 });

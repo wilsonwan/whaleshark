@@ -13,6 +13,7 @@ private const val MOST_COMPARED = 120
 private const val LONGEST_LINE = 2000
 /** The part of the longer line that both must share before single words are worth showing. */
 private const val LEAST_SHARED = 0.3
+private const val OPERATORS = "-=<>!&|+*/%^~?:"
 private const val JOINER = 0x200D
 private val skinTones = 0x1F3FB..0x1F3FF
 private val numbers =
@@ -27,6 +28,7 @@ private val characterMarks =
 private enum class PieceKind {
     WORD,
     BLANK,
+    OPERATOR,
     OTHER,
 }
 
@@ -42,6 +44,7 @@ private fun kindOf(point: Int) =
         point == ' '.code || point == '\t'.code -> PieceKind.BLANK
         point == '_'.code || Character.isLetter(point) -> PieceKind.WORD
         category(point).let { it in numbers || it in characterMarks } -> PieceKind.WORD
+        point.toChar() in OPERATORS && point < 128 -> PieceKind.OPERATOR
         else -> PieceKind.OTHER
     }
 

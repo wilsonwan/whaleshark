@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.protocol.closeTerminal
 import io.github.wilsonwan.whaleshark.protocol.createTerminal
 import io.github.wilsonwan.whaleshark.protocol.detachTerminal
 import io.github.wilsonwan.whaleshark.protocol.listTerminals
+import io.github.wilsonwan.whaleshark.protocol.readTerminalText
 import io.github.wilsonwan.whaleshark.protocol.resizeTerminal
 import io.github.wilsonwan.whaleshark.protocol.typeInTerminal
 import java.util.concurrent.atomic.AtomicLong
@@ -41,6 +42,9 @@ internal constructor(private val client: SessionClient, private val worker: Coro
 
     suspend fun type(source: Connected, id: String, text: String) =
         on(source, typeInTerminal(id, text))
+
+    suspend fun read(source: Connected, session: String, id: String) =
+        on(source, readTerminalText(FileTarget.Session(session), id))
 
     suspend fun resize(source: Connected, id: String, size: TerminalSize) =
         on(source, resizeTerminal(id, size))

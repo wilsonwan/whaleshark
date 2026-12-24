@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -26,6 +27,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -40,6 +42,7 @@ import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -109,6 +112,7 @@ internal fun Conversation(
     machine: MachineSessions,
     showLoading: Boolean,
     subagents: SubagentLinks,
+    roomBelow: Dp,
     reopen: () -> Unit,
 ) {
     val list = rememberLazyListState()
@@ -180,11 +184,25 @@ internal fun Conversation(
         val index = shownRows.indexOf(place.item, place.seq)
         if (loaded && index >= 0) {
             following = false
-            list.scrollToItem(index)
+            list.scrollToItem(index, place.above)
         }
         machine.place = null
     }
-    DisposableEffect(pulls) {
+    LaunchedEffect(store, list, machine) {
+        snapshotFlow {
+            val row = shownRows.getOrNull(list.firstVisibleItemIndex)
+            if (near || row == null) null
+            else {
+                val above =
+                    if (row.part == RowPart.ITEM || row.part == RowPart.STEPS)
+                        list.firstVisibleItemScrollOffset
+                    else 0
+                SessionPlace(store.session, row.item.id, row.item.seq, above)
+            }
+        }
+            .collect { machine.reading = it }
+    }
+    DisposableEffect(pulls, roomBelow) {
         if (near && !going && !page.snapshot.detached) list.requestScrollToItem(counted(page))
         onDispose {}
     }
@@ -285,6 +303,7 @@ internal fun Conversation(
     }
     val controls = machine.composer?.takeIf { it.id == store.session }
     val sent = controls?.sent
+    val onTheirWay = controls?.held?.onTheirWay(state.items).orEmpty()
     val arriving = remember(rows, sent) { sent?.let { rows.lastOrNull(it::isIn)?.key } }
     LaunchedEffect(arriving) {
         if (arriving != null && !near) controls?.sent = null
@@ -292,7 +311,7 @@ internal fun Conversation(
     LaunchedEffect(near, state.cursor?.epoch, state.appended) {
         if (near) seen = state.appended
     }
-    if (state.current && rows.isEmpty() && !works)
+    if (state.current && rows.isEmpty() && !works && onTheirWay.isEmpty())
         Quiet(LineIcons.messagesSquare, "No messages yet.")
     val open = remember { { key: String -> opened = key } }
     val mendable =
@@ -308,13 +327,23 @@ internal fun Conversation(
     val offered = machine.pictures.offers(source)
     var resting by remember(list) { mutableStateOf(following) }
     LaunchedEffect(list) {
-        snapshotFlow { near to list.isScrollInProgress }
-            .collect { (atEnd, moves) -> if (atEnd || moves) resting = atEnd }
+        var before = list.firstVisibleItemIndex
+        snapshotFlow { Triple(near, list.isScrollInProgress, list.firstVisibleItemIndex) }
+            .collect { (atEnd, moves, first) ->
+                if (atEnd || moves || first < before) resting = atEnd
+                before = first
+            }
     }
     val top = remember { mutableFloatStateOf(0f) }
     val keepPlace by rememberUpdatedState { grown: Float, from: Float ->
         if (resting && !page.snapshot.detached) list.requestScrollToItem(counted(page))
         else if (from < top.floatValue) list.dispatchRawDelta(grown)
+    }
+    val newest = onTheirWay.lastOrNull()
+    LaunchedEffect(newest?.key) {
+        if (newest == null || !resting || page.snapshot.detached) return@LaunchedEffect
+        delay(SHOWN_AFTER)
+        list.requestScrollToItem(counted(page))
     }
     ShowVisuals(visuals)
     val running = works || session.state == SessionState.NEEDS_YOU
@@ -325,10 +354,17 @@ internal fun Conversation(
                 ?.takeIf { session.archivedAt == null }
                 ?.let { { text: String -> it.ask(Excerpt(ExcerptKind.QUOTE, agent, text)) } }
         }
-    Box(Modifier.fillMaxSize()) {
+    val density = LocalDensity.current
+    val keyboard = WindowInsets.ime
+    val side = LocalSideChat.current?.sheet
+    Box(
+        Modifier.fillMaxSize().pullsUp(side) {
+            !list.canScrollForward && !page.snapshot.detached && keyboard.getBottom(density) == 0
+        }
+    ) {
         MessageText {
             LazyColumn(
-                Modifier.fillMaxSize().testTag("timeline").onGloballyPositioned {
+                Modifier.fillMaxSize().lifts(side).testTag("timeline").onGloballyPositioned {
                     top.floatValue = it.positionInWindow().y
                 },
                 state = list,
@@ -415,21 +451,36 @@ internal fun Conversation(
                                     ?.let { { opened = it.key } },
                         )
                     }
-                item { Spacer(Modifier.height(0.dp)) }
+                item {
+                    Column(
+                        Modifier.onSizeChanged {
+                            if (resting && !page.snapshot.detached)
+                                list.requestScrollToItem(counted(page))
+                        }
+                    ) {
+                        for (message in onTheirWay) key(message.key) {
+                            SendingMessage(message, connected) { controls?.sent = null }
+                        }
+                        Spacer(Modifier.height(roomBelow))
+                    }
+                }
             }
         }
-        if (state.detached || !near && !returning) {
-            val fresh = if (state.detached) 0L else (state.appended - seen).coerceAtLeast(0)
-            val enabled = !state.detached || connected
-            JumpButton(
-                fresh,
-                enabled,
-                Modifier.align(Alignment.BottomEnd).padding(horizontal = 16.dp, vertical = 12.dp),
-            ) {
-                if (state.detached) {
-                    returning = true
-                    scope.launch { store.returnToLatest() }
-                } else list.requestScrollToItem(counted(page))
+        if (side != null) PullHint(side, Modifier.align(Alignment.BottomCenter))
+        val toOwn = rememberWayToOwnMessage(list, rows, store, state, canFetch)
+        Row(
+            Modifier.align(Alignment.BottomEnd).padding(horizontal = 16.dp, vertical = 12.dp),
+            Arrangement.spacedBy(8.dp),
+        ) {
+            if (toOwn != null) OwnMessageButton(toOwn)
+            if (state.detached || !near && !returning) {
+                val fresh = if (state.detached) 0L else (state.appended - seen).coerceAtLeast(0)
+                JumpButton(fresh, enabled = !state.detached || connected) {
+                    if (state.detached) {
+                        returning = true
+                        scope.launch { store.returnToLatest() }
+                    } else list.requestScrollToItem(counted(page))
+                }
             }
         }
     }
@@ -440,6 +491,7 @@ internal fun Conversation(
             when (shown.part) {
                 RowPart.STEPS -> StepsSheet(shown, close)
                 RowPart.CHANGES -> ChangesSheet(shown.steps, close)
+                RowPart.TOGETHER -> FilesSheet(shown.steps, close)
                 else ->
                     (shown.item.content as? ItemContent.Request)?.let {
                         RecordSheet(
@@ -494,14 +546,13 @@ private fun rememberJumpArrival(): State<Float> {
 private fun JumpButton(
     fresh: Long,
     enabled: Boolean,
-    modifier: Modifier,
     jump: () -> Unit,
 ) {
     val name = if (fresh > 0) "Jump to latest, $fresh new" else "Jump to latest"
     val colors = MaterialTheme.colorScheme
     val arrival by rememberJumpArrival()
     Box(
-        modifier.size(touchTarget).graphicsLayer {
+        Modifier.size(touchTarget).graphicsLayer {
             compositingStrategy = CompositingStrategy.ModulateAlpha
             alpha = 0.25f + 0.75f * arrival
         }

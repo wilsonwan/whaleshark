@@ -24,6 +24,7 @@ import { noArchived, noCapabilities } from "./data";
 import { createMockSource } from "./mock";
 import {
   alreadySentText,
+  leftQueueText,
   appFailures,
   nameRule,
   pathRule,
@@ -357,7 +358,7 @@ describe("projects", () => {
       epoch: "e1",
       seq: 1,
       reset: true,
-      entities: [projectEntity("p1", "One", 1, { icon: "whale", trust: "trusted" })],
+      entities: [projectEntity("p1", "One", 1, { colour: "blue", trust: "trusted" })],
     });
     await flush();
     expect(source.getState()?.projects).toEqual([
@@ -1203,6 +1204,13 @@ describe("answering and the other actions", () => {
       { session: "s1", mode: "accept-edits" },
     ],
     [
+      "setProjectChoices",
+      (s: ReturnType<typeof createServerSource>) =>
+        s.setProjectChoices("p1", { startMode: null, icon: "" }),
+      "projects.setChoices",
+      { project: "p1", startMode: null, icon: "" },
+    ],
+    [
       "setProjectTrust",
       (s: ReturnType<typeof createServerSource>) => s.setProjectTrust("p1", "trusted"),
       "projects.setTrust",
@@ -1536,7 +1544,23 @@ describe("the queue, models, compaction and the session's new fields", () => {
     expect(await result).toEqual({ ok: true, value: undefined });
   });
 
-  test("unqueue of an entry the server no longer holds says it was already sent", async () => {
+  test.each([
+    ["moveQueued", { before: "q2" }],
+    ["sendQueued", {}],
+    ["restoreQueued", {}],
+  ] as const)("%s calls the method of its name with the entry", async (name, rest) => {
+    const { fake, result } = await call((source) =>
+      name === "moveQueued" ? source.moveQueued("s1", "q1", "q2") : source[name]("s1", "q1"),
+    );
+    expect(fake.requests[0]).toMatchObject({
+      method: `sessions.${name}`,
+      params: { session: "s1", entry: "q1", ...rest },
+    });
+    reply(fake);
+    expect(await result).toEqual({ ok: true, value: undefined });
+  });
+
+  test("unqueue of an entry the server no longer holds says that it is not waiting", async () => {
     const { fake, source } = await connected();
     fake.subscribed(1, { epoch: "e1", seq: 1, reset: true, entities: [sessionEntity("s1", 1)] });
     await flush();
@@ -1544,7 +1568,7 @@ describe("the queue, models, compaction and the session's new fields", () => {
     refuse(fake, "not_found", "The session has no queued message with the id q1");
     expect(await result).toEqual({
       ok: false,
-      failure: { code: "not_found", message: alreadySentText },
+      failure: { code: "not_found", message: leftQueueText },
     });
   });
 

@@ -61,6 +61,7 @@ import {
   connectionChoices,
   projectChoice,
   projectGroups,
+  projectPageGroups,
   settingChoice,
   stepCommand,
   stepOf,
@@ -302,6 +303,7 @@ export function CommandPalette() {
   const filters = filterCommands(state, machines);
   const steps = [
     stepCommand("new-session", (state?.projects.length ?? 0) > 0),
+    stepCommand("project", (state?.projects.length ?? 0) > 0),
     stepCommand("appearance", true),
     stepCommand("automation", automations.any),
     stepCommand("connection", filters.length > 0),
@@ -324,18 +326,20 @@ export function CommandPalette() {
     const chosen =
       step === "new-session"
         ? projectGroups(state)
-        : step === "appearance"
-          ? [{ value: "Colour mode", choices: appearanceChoices() }]
-          : step === "automation"
-            ? [
-                {
-                  value: "Automations",
-                  choices: automations.names.map((name) => automationChoice(state, name)),
-                },
-              ]
-            : step === "snooze"
-              ? [{ value: "Snooze", choices: snoozeChoiceList() }]
-              : [{ value: "Connections", choices: connectionChoices(state, machines) }];
+        : step === "project"
+          ? projectPageGroups(state)
+          : step === "appearance"
+            ? [{ value: "Colour mode", choices: appearanceChoices() }]
+            : step === "automation"
+              ? [
+                  {
+                    value: "Automations",
+                    choices: automations.names.map((name) => automationChoice(state, name)),
+                  },
+                ]
+              : step === "snooze"
+                ? [{ value: "Snooze", choices: snoozeChoiceList() }]
+                : [{ value: "Connections", choices: connectionChoices(state, machines) }];
     for (const { value, choices } of chosen) {
       const shown = choices.filter((choice) => choiceMatches(choice, text));
       if (shown.length) groups.push({ value, items: choiceItems(shown) });
@@ -409,6 +413,8 @@ export function CommandPalette() {
   }
   const notes = insideNotes(inside);
   const stillSearching = searching && (settled !== text || inside.waiting);
+  const readingAutomations =
+    automations.searching && (step === "automation" || (searching && text !== ""));
   const notSearched = searching && text ? unreachable(state) : [];
   const choose = (item: PaletteItem) => {
     if (item.kind === "file") {
@@ -552,7 +558,7 @@ export function CommandPalette() {
           )}
           {!files ? (
             <Autocomplete.Empty className="px-2.5 py-6 text-center text-muted empty:hidden">
-              {groups.length === 0 && !stillSearching ? empty : null}
+              {groups.length === 0 && !stillSearching && !readingAutomations ? empty : null}
             </Autocomplete.Empty>
           ) : null}
           <Autocomplete.List aria-label={fileMode ? "Files" : undefined}>
@@ -579,11 +585,9 @@ export function CommandPalette() {
               </Autocomplete.Group>
             )}
           </Autocomplete.List>
-          {(automations.searching && (step === "automation" || (searching && text))) ||
-          notes.length ||
-          notSearched.length ? (
+          {readingAutomations || notes.length || notSearched.length ? (
             <div role="status" className="px-2.5 py-1 text-small text-subtle">
-              {automations.searching ? <p>Searching automations…</p> : null}
+              {readingAutomations ? <p>Searching automations…</p> : null}
               {notes.map((note) => (
                 <p key={note}>{note}</p>
               ))}

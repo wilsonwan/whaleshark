@@ -4,6 +4,7 @@ import {
   maxProjectNameLength,
   type FolderEntry,
   type GitFolders,
+  type Result,
 } from "@whaleshark/protocol";
 import {
   checkPath,
@@ -174,6 +175,10 @@ export interface MockFolders {
   repositories(now: number, place?: "windows"): Outcome<GitFolders>;
   /** The same for a folder that gets a new project: without a path `projects` at home, which it makes. */
   checkParent(path?: string): Outcome<string>;
+  /** The folders below home with an agent's folder in them count as worked in before. */
+  places(now: number, usual: string): Outcome<Result<"projects.places">>;
+  /** Whether the folder holds a `CLAUDE.md` or an `AGENTS.md`. */
+  holdsInstructions(path: string): boolean;
 }
 
 const windowsHomes = "/mnt/c/Users";
@@ -216,6 +221,16 @@ export function mockFolders(
       readable,
       ...(project === undefined ? {} : { project }),
     };
+  }
+
+  function childrenOf(path: string): string[] {
+    const found = lookup(root, path, true);
+    if ("error" in found || found.node.kind !== "folder" || found.node.locked) return [];
+    return Object.entries(found.node.entries)
+      .filter(([name, entry]) => entry.kind === "folder" && !name.startsWith("."))
+      .map(([name]) => entryPath(found.real, name))
+      .filter((child) => projectAt(child) === undefined)
+      .sort();
   }
 
   function repositoriesIn(path: string, node: TreeEntry, levels: number): string[] {
@@ -295,6 +310,30 @@ export function mockFolders(
         ...(project === undefined ? {} : { project }),
         entries,
         truncated,
+      });
+    },
+
+    holdsInstructions(path) {
+      const found = lookup(root, path, true);
+      if ("error" in found || found.node.kind !== "folder") return false;
+      const { entries } = found.node;
+      return ["CLAUDE.md", "AGENTS.md"].some((name) => own(entries, name));
+    },
+
+    places(now, usual) {
+      const inUsual = childrenOf(expandHome(usual, home));
+      const before = [home, entryPath(home, "code")]
+        .flatMap(childrenOf)
+        .filter((path) => !inUsual.includes(path) && this.holdsInstructions(path));
+      return ok({
+        home: realHome(),
+        before: before.map((path, index) => ({
+          path,
+          used: now - daysSinceUse[index % daysSinceUse.length]! * 86_400_000,
+        })),
+        usual,
+        inUsual: inUsual.map((path) => ({ path, used: null })),
+        complete: true,
       });
     },
 

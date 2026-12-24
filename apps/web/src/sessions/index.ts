@@ -15,11 +15,13 @@ export {
   type Copied,
   type Delivery,
   type ForgeSignInSource,
+  type IconChoice,
   type MachineSettings,
   type Model,
   type MoveResult,
   noCapabilities,
   projectName,
+  type ProjectChoices,
   type QueueEntry,
   type SessionSource,
   type MessagePicture,
@@ -44,9 +46,10 @@ export {
   type WorktreeDetails,
 } from "./data";
 export { type FoundInside, type InsideAnswer, placesOf } from "./conversation-search";
+export { moved, putBack, type Removed, removedFrom } from "./queue-order";
 export { arrivedAt, openSessionAt, useShownPlace } from "./shown-place";
 export { HeaderTitle } from "./HeaderTitle";
-export { entryOf, type JoinedProject, joinProjects, projectOn } from "./joined";
+export { entryNamed, entryOf, type JoinedProject, joinProjects, projectOn } from "./joined";
 export { defaultMachine } from "./default-machine";
 export { linkIssue, rememberIssue } from "./issue-link";
 export { type LinkedItem, linkedItemIcons, useLinkedItems } from "./linked-items";
@@ -62,6 +65,7 @@ export {
   type Session,
   type SessionState,
 } from "./model";
+export { showDetails, useAskedDetails } from "./details";
 export { Dot, sentenceOf, states, stateText, TitleText } from "./look";
 export { useMinuteClock } from "./minute-clock";
 export { openSession } from "./open";
@@ -71,6 +75,7 @@ export {
   entryPath,
   expiredAttachmentText,
   failed,
+  mayHaveArrived,
   type Failure,
   type FolderEntry,
   type FolderListing,
@@ -78,7 +83,8 @@ export {
   type Outcome,
 } from "./project-actions";
 export { linkedPullColor, pullRequestIcons, pullRequestLook } from "./pull-request-look";
-export { ready } from "./ready";
+export { hasFeature, ready } from "./ready";
+export { newKey } from "./message-key";
 export { matchingSessions, type SessionMatch } from "./search";
 export { timelineItem } from "./server-items";
 export { families, type Families, runningBelow, sessionTitle } from "./subagents";

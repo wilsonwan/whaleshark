@@ -129,7 +129,7 @@ const id = z.object({ clone: z.uuid() });
 const empty = z.object({});
 export const cloneMethods = {
   /**
-    Without `parent` the folder goes into `newProjectsFolder`, which is made when it is missing.
+    Without `parent` the folder goes into the folder for new projects, which is made when it is missing.
     Without `name` it gets the repository's name, or the first of `name-2`, `name-3` and so on that
     is free. Only for servers with the feature `github-repositories`; others need both.
   */

@@ -9,7 +9,7 @@ import { duration, resetTime } from "./LimitStop";
 import { createMockSource, sampleAgents } from "../sessions/mock";
 import { renderApp } from "../test/app";
 import { project, session, T0, useFakeClock, hour, day } from "../test/sessions";
-import { ok } from "../sessions";
+import { failed, ok } from "../sessions";
 import { restoreRealTimers } from "../test/timers";
 
 test("Usage hides the account until requested, requires reset confirmation, separates history from limits and totals the cost", async () => {
@@ -114,6 +114,50 @@ test("the same signed-in plan on two connected machines renders one card and one
   expect(screen.getAllByRole("button", { name: "Reset" })).toHaveLength(1);
 });
 
+test("the breakdown names a model and a project once for all computers, with the most first", async () => {
+  const { user } = renderApp({ workspace: createWorkspace({}) });
+  const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+  const names = () =>
+    [
+      ...screen
+        .getByRole("heading", { name: "Breakdown" })
+        .closest("article")!
+        .querySelectorAll("[title]"),
+    ].map((name) => name.textContent);
+  await click("Usage");
+  await screen.findByRole("heading", { name: "Breakdown" });
+  expect(names()).toEqual(["Atlas", "Reef", "Deep"]);
+  await user.click(screen.getByRole("combobox", { name: "Breakdown" }));
+  await user.click(await screen.findByRole("option", { name: "Project" }));
+  await waitFor(() => expect(names()).toEqual(["api-gateway", "whaleshark"]));
+  await click("Limits");
+  await click("Cost");
+  await screen.findByRole("heading", { name: "Breakdown" });
+  expect(names()).toEqual(["api-gateway", "whaleshark"]);
+});
+
+test("Usage names the computers it could not ask, and does not say that they used nothing", async () => {
+  const { user } = renderApp({ workspace: createWorkspace({}) });
+  await user.click(await screen.findByRole("button", { name: "Usage" }));
+  await screen.findByRole("heading", { name: "Breakdown" });
+  expect(screen.getByText("Without vps-eu, which is not connected.")).toBeTruthy();
+  await user.click(screen.getByRole("combobox", { name: "Usage connection" }));
+  await user.click(await screen.findByRole("option", { name: "vps-eu" }));
+  await waitFor(() => expect(screen.queryByRole("heading", { name: "Breakdown" })).toBeNull());
+  await waitFor(() => expect(screen.queryByText("Reading usage…")).toBeNull());
+  expect(screen.getByText("Without vps-eu, which is not connected.")).toBeTruthy();
+  expect(screen.queryByText("No usage in this period")).toBeNull();
+});
+
+test("a report that could not be read is not told as no usage", async () => {
+  const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
+  vi.spyOn(source, "usageReport").mockResolvedValue(failed("The disk is full."));
+  const { user } = renderApp({ source });
+  await user.click(await screen.findByRole("button", { name: "Usage" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("The disk is full.");
+  expect(screen.queryByText("No usage in this period")).toBeNull();
+});
+
 test("Claude shows reported credit types, filters expired grants across refreshes, and usage windows alone imply no credits", async () => {
   const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
   const spend = vi.spyOn(source, "spendReset");
@@ -198,6 +242,7 @@ test("Claude shows reported credit types, filters expired grants across refreshe
   );
   await user.click(screen.getByRole("button", { name: "Refresh usage" }));
   expect(await screen.findByText("Weekly · Fable")).toBeTruthy();
+  expect(screen.getByText("Weekly · All models")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
   expect(screen.queryByText("Reset credits")).toBeNull();
   expect(screen.queryByText(/reset$/)).toBeNull();
@@ -417,14 +462,14 @@ test("recorded limits, the server notice, automatic messages and another session
   vi.spyOn(source, "listAgents").mockResolvedValue(ok([agentWith(sampleAgents[0]!.id, {})]));
   await act(async () => listAgents(source, true));
   const failures = screen.getAllByRole("article", { name: "Failed" });
-  expect(failures[0]?.textContent).toBe("FailedOrdinary failureOpen Sample agent in Settings");
+  expect(failures[0]?.textContent).toBe("The agent stopped because of an error.Details");
   expect(failures[1]?.textContent).toContain(
-    "A usage limit stopped this turn. The reset time is not known.",
+    "The usage limit is reached. The agent did not say when it ends.",
   );
   expect(failures[1]?.textContent).not.toContain("Request refused");
-  fireEvent.click(within(failures[1]!).getByRole("button", { name: /A usage limit stopped/ }));
+  fireEvent.click(within(failures[1]!).getByRole("button", { name: "Details" }));
   expect(failures[1]?.textContent).toContain("Request refused");
-  expect(failures[2]?.textContent).toContain("Resets at 13:00 (in 1h)");
+  expect(failures[2]?.textContent).toContain("It ends at 13:00, in 1h.");
   const label = "Sent by Whaleshark after the limit reset";
   const automatic = screen.getByRole("article", { name: label });
   expect(automatic.textContent).toContain(label);
@@ -455,17 +500,13 @@ test("the composer follows server actions and a cleared wait without sending or 
         ],
       }),
     );
-    const continues = screen.queryByText(
-      "Continuation scheduled one minute after the reset. Sending a message cancels it.",
-    );
     const snoozed = screen.queryByText("Snoozed until the limit resets.");
-    expect([!!continues, !!snoozed]).toEqual([action === "continue", action === "snooze"]);
-    expect(screen.queryByText(/A usage limit stopped/)).toBeNull();
+    expect(!!snoozed).toBe(action === "snooze");
   }
   act(() =>
     source.put({ sessions: [session("s", { state: "working", snoozedUntil: T0 + hour })] }),
   );
-  expect(screen.queryByText(/Continuation scheduled|Snoozed until the limit/)).toBeNull();
+  expect(screen.queryByText(/Snoozed until the limit/)).toBeNull();
   expect(send).not.toHaveBeenCalled();
   expect(snooze).not.toHaveBeenCalled();
 });

@@ -1,0 +1,128 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.ItemContent
+import io.github.wilsonwan.whaleshark.sessions.TimelineRetry
+import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
+import io.github.wilsonwan.whaleshark.sessions.TimelineStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.runningFold
+import kotlinx.coroutines.launch
+
+private class SideRows(val snapshot: TimelineSnapshot, before: Set<String> = emptySet()) {
+    val rows = conversationRows(snapshot.items, before)
+    val keys = rows.mapTo(HashSet()) { it.key }
+    val working = working(snapshot.items)
+    val asked = snapshot.items.count { it.content is ItemContent.User }
+}
+
+/** The questions and answers of a side chat. It stays at its end while the person is there. */
+@Composable
+internal fun SideConversation(store: TimelineStore, works: Boolean, agent: String) {
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val near = with(LocalDensity.current) { 48.dp.roundToPx() }
+    var page by remember(store) { mutableStateOf(SideRows(TimelineSnapshot())) }
+    var opened by rememberSaveable { mutableStateOf<String?>(null) }
+    fun atEnd() = list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset <= near
+    LaunchedEffect(store, list) {
+        store.snapshot
+            .runningFold(SideRows(TimelineSnapshot())) { before, next ->
+                SideRows(next, before.keys)
+            }
+            .drop(1)
+            .flowOn(Dispatchers.Default)
+            .conflate()
+            .collect { next ->
+                if (atEnd() || next.asked > page.asked) list.requestScrollToItem(0)
+                page = next
+            }
+    }
+    LaunchedEffect(works) { if (atEnd()) list.requestScrollToItem(0) }
+    val state = page.snapshot
+    LaunchedEffect(store, state.older, state.loadingOlder, state.problem) {
+        if (state.older && !state.loadingOlder && state.problem == null)
+            snapshotFlow { list.canScrollForward }.collect { if (!it) store.loadOlder() }
+    }
+    val rows = remember(page, works) { page.rows.shown(connected = false, works).asReversed() }
+    val closing = remember(rows, works) { rows.asReversed().closingAnswers(works) }
+    val folder = LocalSessionFolder.current.path
+    val cache =
+        remember(store, state.cursor?.epoch) {
+            MarkdownCache({ parseMarkdown(it, pictures = false) })
+        }
+    Column(Modifier.fillMaxSize()) {
+        state.problem?.let { problem ->
+            SlimLine(problem.message, "Try again", "retry-side-chat") {
+                scope.launch {
+                    if (problem.retry == TimelineRetry.PAGE) store.loadOlder()
+                    else store.retrySubscription()
+                }
+            }
+        }
+        MessageText {
+            LazyColumn(
+                Modifier.weight(1f).testTag("side-timeline"),
+                list,
+                PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                reverseLayout = true,
+                verticalArrangement = Arrangement.Top,
+            ) {
+                if (works)
+                    item("working") {
+                        val working = page.working
+                        val step = working?.step?.line(folder = folder)
+                        WorkingLine(
+                            remember(working, folder) {
+                                Working(
+                                    step?.title ?: working?.words ?: "Working",
+                                    working?.since ?: System.currentTimeMillis(),
+                                    endsWithPath = step?.endsWithPath == true,
+                                )
+                            },
+                            open = null,
+                        )
+                    }
+                items(
+                    rows,
+                    key = { it.key },
+                    contentType = {
+                        if (it.part == RowPart.ITEM) it.item.content::class else it.part
+                    },
+                ) { row ->
+                    ConversationItem(
+                        row,
+                        agent,
+                        cache,
+                        open = { opened = it },
+                        lastAnswer = row.key in closing,
+                    )
+                }
+            }
+        }
+    }
+    val steps = opened?.let { key -> page.rows.find { it.key == key } }
+    if (steps?.part == RowPart.STEPS) MessageText { StepsSheet(steps) { opened = null } }
+}

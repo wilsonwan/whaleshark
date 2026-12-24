@@ -102,6 +102,11 @@ export class ClaudeCodeTasks {
     };
   }
 
+  /** The key of the item of the task with this id. */
+  keyOf(id: string): string | undefined {
+    return this.#tasks.get(id)?.key;
+  }
+
   hold(tool: string, show: () => void): boolean {
     if (this.#pairs.has(tool)) return true;
     if (this.#calls.size >= maxSubagents) return false;

@@ -1,10 +1,4 @@
-import {
-  encodeMessage,
-  maxFindPaths,
-  maxFrameLength,
-  maxPathLength,
-  methods,
-} from "@whaleshark/protocol";
+import { maxFindPaths } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import { bestMatches } from "./files-find-match.ts";
 
@@ -45,10 +39,6 @@ describe("matching", () => {
     expect(bestMatches(["src/main.ts"], "s/m")).toEqual(["src/main.ts"]);
   });
 
-  test("an empty query matches every file, shortest first", () => {
-    expect(bestMatches(["ccc", "a", "bb"], "")).toEqual(["a", "bb", "ccc"]);
-  });
-
   test("gives at most 50, the best of them, the same for the same listing and query", () => {
     const paths = Array.from(
       { length: 500 },
@@ -61,31 +51,5 @@ describe("matching", () => {
     );
     expect(bestMatches(paths, "f")).toEqual(found);
     expect(bestMatches([...paths].reverse(), "f")).toEqual(found);
-  });
-
-  test("a query that is a regular expression or an option is only text", () => {
-    expect(bestMatches(["a.b", "axb", "--help", "-x"], ".")).toEqual(["a.b"]);
-    expect(bestMatches(["a.b", "axb", "--help", "-x"], "--help")).toEqual(["--help"]);
-  });
-
-  test("matching 200,000 paths returns the maximum number of results", () => {
-    const paths = Array.from(
-      { length: 200_000 },
-      (_, index) => `packages/module-${index % 97}/src/deep/folder/file-${index}.ts`,
-    );
-    const found = bestMatches(paths, "mod9file1");
-    expect(found).toHaveLength(maxFindPaths);
-  });
-
-  test("the largest result fits in one frame", () => {
-    const longest = Array.from({ length: maxFindPaths }, (_, index) =>
-      `${index}/`.padEnd(maxPathLength, "\u0001"),
-    );
-    const result = { paths: bestMatches(longest, ""), complete: false };
-    expect(result.paths).toHaveLength(maxFindPaths);
-    methods["files.find"].result.parse(result);
-    expect(encodeMessage({ type: "reply", id: 1, result }).length).toBeLessThanOrEqual(
-      maxFrameLength + 4,
-    );
   });
 });

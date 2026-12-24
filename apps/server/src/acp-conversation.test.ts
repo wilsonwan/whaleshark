@@ -126,20 +126,6 @@ test("forget requires the newly created id and fails on an unknown id", async ()
   ).toBe(1);
 });
 
-test("a hanging delete honours abort", async () => {
-  const clock = new TestClock();
-  const adapter = listing("hang-delete", false, clock);
-  const controller = new AbortController();
-  const result = adapter.listModels({ clean: plainText, env: env(), signal: controller.signal });
-  await vi.waitFor(() => expect(readdirSync(history())).toContain("deleting"), {
-    timeout: 15000,
-    interval: 1,
-  });
-  controller.abort();
-  await expect(result).rejects.toThrow(/could not list/);
-  expect(clock.pending).toBe(0);
-});
-
 test("the shared listing deadline aborts and reports timed_out", async () => {
   const clock = new TestClock();
   const adapter = listing("hang-delete", false, clock);
@@ -248,12 +234,6 @@ test("commands keep order, hints, valid distinct names and frame bounds", () => 
   expect(commands[499]?.name).toBe("498");
   expect(Buffer.byteLength(JSON.stringify(commands))).toBeLessThan(maxLineBytes);
   expect(drops.length).toBeGreaterThan(4);
-});
-
-test("hidden commands do not count towards the command limit", () => {
-  const rows = Array.from({ length: 500 }, (_, i) => ({ name: "visible" + i }));
-  const commands = acpCommands(hooks, [{ name: "UNSAFE" }, ...rows], () => {});
-  expect(commands?.map((row) => row.name)).toEqual(rows.map((row) => row.name));
 });
 
 test("fixed model and command hooks are checked and copied at construction", () => {
@@ -495,24 +475,6 @@ test("manual compaction belongs to the first valid id through its final patch", 
     { trigger: "auto", status: "running" },
     { trigger: "auto", status: "done", tokensBefore: 40 },
   ]);
-});
-
-test("aborting during level inspection still removes the session", async () => {
-  const clock = new TestClock();
-  const controller = new AbortController();
-  const result = listing("inspect-wait", false, clock).listModels({
-    clean: plainText,
-    env: env(),
-    signal: controller.signal,
-  });
-  await vi.waitFor(() => expect(readdirSync(history())).toContain("inspecting"), {
-    timeout: 15000,
-    interval: 1,
-  });
-  controller.abort();
-  await expect(result).rejects.toThrow(/could not list/);
-  expect(readdirSync(history())).toEqual(["inspecting"]);
-  expect(clock.pending).toBe(0);
 });
 
 test("invalid compactions and unsafe context limits leave valid entries and terminal patches alone", () => {

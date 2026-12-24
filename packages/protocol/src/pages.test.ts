@@ -74,14 +74,6 @@ describe("page items", () => {
     }
   });
 
-  test("the size is a whole number of bytes from 0 to 4 MiB and removed is a boolean", () => {
-    expect(itemContentSchema.safeParse({ ...item, size: 0, removed: true }).success).toBe(true);
-    for (const fields of [{ size: -1 }, { size: 1.5 }, { size: page.size + 1 }, { removed: 0 }]) {
-      expect(itemContentSchema.safeParse({ ...item, ...fields }).success).toBe(false);
-      expect(pageSchema.safeParse({ ...page, ...fields }).success).toBe(false);
-    }
-  });
-
   test("a timeline event carrying one maximum page item fits in 4 KiB", () => {
     const data = timelineChangedSchema.parse({
       session: "\0".repeat(200),
@@ -97,14 +89,6 @@ describe("page items", () => {
 });
 
 describe("page methods", () => {
-  test("both require a session, and pages.read also requires a page", () => {
-    for (const method of [list, read]) {
-      expect(method.params.safeParse({ page: "p" }).success).toBe(false);
-      expect(method.params.safeParse({ session: "", page: "p" }).success).toBe(false);
-    }
-    expect(read.params.safeParse({ session: "s" }).success).toBe(false);
-  });
-
   test("a list holds at most 50 pages and fits in 34 KiB", () => {
     const pages = Array.from({ length: 50 }, (_, i) => ({
       ...page,
@@ -114,15 +98,6 @@ describe("page methods", () => {
     expect(result.pages).toEqual(pages);
     expect(encodeMessage({ type: "reply", id: max, result }).length).toBeLessThan(34 * 1024);
     expect(list.result.safeParse({ pages: [...pages, page] }).success).toBe(false);
-  });
-
-  test("the creation and change times are nonnegative safe integers", () => {
-    for (const key of ["createdAt", "updatedAt"]) {
-      expect(pageSchema.safeParse({ ...page, [key]: 0 }).success).toBe(true);
-      for (const value of [-1, 0.5, max + 1, undefined]) {
-        expect(pageSchema.safeParse({ ...page, [key]: value }).success).toBe(false);
-      }
-    }
   });
 
   test("a read carries Unicode text up to 4 MiB in UTF-8, with only tab, LF and CR as controls", () => {

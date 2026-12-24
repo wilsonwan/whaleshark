@@ -379,3 +379,11 @@ test("a link of a guest keeps its address, and one that a browser opened with a 
   ]);
   expect(db.prepare("SELECT id FROM guest_suggestions").all()).toEqual([]);
 });
+
+test("a project from before follows its computer", () => {
+  const db = databaseAt(49);
+  db.prepare("INSERT INTO projects (id, name, path) VALUES ('p', 'api', '/srv/api')").run();
+  migrations[49]!.run(db);
+  const choices = () => db.prepare("SELECT start_agent, start_mode, icon FROM projects").get();
+  expect(choices()).toEqual({ start_agent: null, start_mode: null, icon: null });
+});

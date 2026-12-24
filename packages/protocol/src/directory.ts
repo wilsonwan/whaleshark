@@ -6,7 +6,7 @@ import { titleApiSchema } from "./title-api.ts";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
 import { maxModeIdLength, projectTrustReadSchema } from "./permissions.ts";
-import { requestIdSchema } from "./timeline.ts";
+import { itemIdSchema, requestIdSchema } from "./timeline.ts";
 
 export { agentIdSchema, maxAgentIdLength } from "./agent-identity.ts";
 
@@ -18,6 +18,9 @@ export const maxEpochLength = 100;
 export const maxMachineNameLength = 255;
 export const maxDisplayNameLength = 64;
 export const maxMachineIconLength = 32;
+
+/** The most bytes of the path of a project's icon. */
+export const maxProjectIconLength = 1024;
 
 /** The pictures a machine can have. A later version may add some. */
 export const machineIcons = [
@@ -364,6 +367,37 @@ export const sessionHoldSchema = z.object({
 
 export type SessionHold = z.output<typeof sessionHoldSchema>;
 
+const maxBackgroundKindLength = 32;
+/** The most entries of a session's `background`, those that ended among them. */
+export const maxBackgroundEntries = 32;
+/** The longest `text` of an entry of a session's `background`, in characters. */
+export const maxBackgroundTextLength = 200;
+
+/**
+ * Something the agent runs beside the conversation, also while no turn runs. `kind` is `command`,
+ * `subagent` or `other`, and a later server may send another: read it as `other`.
+ */
+export const sessionBackgroundSchema = z.object({
+  /** Names it to `sessions.stopBackground`. */
+  id: entityIdSchema,
+  kind: boundedText(maxBackgroundKindLength),
+  /** The command, or what the agent calls it. */
+  text: boundedText(maxBackgroundTextLength),
+  /** When it started, in milliseconds since the epoch. */
+  since: safeCount(),
+  /** The subagent's item in the session's timeline, where it has one. */
+  item: itemIdSchema.optional(),
+  /** Whether `sessions.stopBackground` can stop it alone. */
+  canStop: z.boolean(),
+  /**
+   * Absent while it runs. `how` is `done`, `failed` or `stopped`, and a later server may send
+   * another. The server keeps only the few that ended last, and none once the agent is closed.
+   */
+  end: z.object({ at: safeCount(), how: boundedText(maxBackgroundKindLength) }).optional(),
+});
+
+export type SessionBackground = z.output<typeof sessionBackgroundSchema>;
+
 /** The most agents a session's `earlierAgents` names. */
 export const maxEarlierAgents = 3;
 
@@ -373,11 +407,13 @@ export const maxSessionLineLength = 160;
 /**
  * What is going on in a session: `request` is what it asks of the person, `step` what the agent
  * does now, and `answer` how the agent's last answer starts, or why the last turn failed. The text
- * is one line of plain text.
+ * is one line of plain text. `files` is there when a `request` line speaks for several requests that
+ * each only read, or only edit, files: how many files they are about together.
  */
 export const sessionLineSchema = z.object({
   kind: z.enum(["request", "step", "answer"]),
   text: boundedText(maxSessionLineLength),
+  files: safeCount().min(2).optional(),
 });
 
 export type SessionLine = z.output<typeof sessionLineSchema>;
@@ -478,6 +514,18 @@ export const entityKinds = {
         address: boundedText(2048).optional(),
         /** True when the person keeps apart those with this `sharedKey`. */
         apart: z.literal(true).optional(),
+        /**
+         * The agent and model chosen for its new sessions, on all of the person's computers. Absent
+         * while they follow the settings of the machine, and from older servers.
+         */
+        startAgent: newSessionAgentSchema.optional(),
+        /** The permission mode chosen for its new sessions on this machine: an open string. */
+        startMode: boundedText(maxModeIdLength).optional(),
+        /**
+         * The icon chosen, by its path in the project, and empty for the project's letter. Absent
+         * while it has the one `projects.icon` finds, and from older servers.
+         */
+        icon: z.string().max(maxProjectIconLength).optional(),
       }),
     ]),
   },
@@ -545,6 +593,11 @@ export const entityKinds = {
          * since the epoch. Otherwise null. Absent from older servers.
          */
         hold: sessionHoldSchema.nullable().optional(),
+        /**
+         * What the agent put in the background, the oldest first. It does not make the session
+         * `working`. Absent while there is nothing, and from older servers.
+         */
+        background: z.array(sessionBackgroundSchema).max(maxBackgroundEntries).optional(),
         /** Whether there is something the user has not seen. Absent from older servers: read as false. */
         unread: z.boolean().optional(),
         /** When it was pinned, in milliseconds since the epoch. Absent from older servers: read as null. */
@@ -593,6 +646,8 @@ export const entityKinds = {
       titleApi: titleApiSchema.nullable().optional(),
       /** The folder new worktrees go into, or null for the default. Absent from older servers. */
       worktreeFolder: boundedText(maxPathLength).nullable().optional(),
+      /** The folder for new projects. Null for `newProjectsFolder`. Absent from older servers. */
+      projectsFolder: boundedText(maxPathLength).nullable().optional(),
       /** The prefix of the branch names the server forms. Absent from older servers. */
       branchPrefix: z.string().max(maxPathLength).optional(),
       /** How the server forms branch names. Absent from older servers. */

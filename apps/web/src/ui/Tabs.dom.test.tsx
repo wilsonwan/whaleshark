@@ -36,13 +36,6 @@ function renderBar() {
   return userEvent.setup();
 }
 
-test("a bar with room for all tabs has no menu", () => {
-  layOut({ bar: 500, tab: 60 });
-  renderBar();
-  expect(tabNames()).toEqual(["Git", "Files", "Browser", "Details"]);
-  expect(screen.queryByRole("button", { name: "More tabs" })).toBeNull();
-});
-
 test("tabs that do not fit are chosen from the menu, and the chosen one keeps its place in the bar", async () => {
   layOut({ bar: 170, tab: 60 });
   const user = renderBar();

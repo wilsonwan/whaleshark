@@ -59,6 +59,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.connection.PageOrigin
 import io.github.wilsonwan.whaleshark.connection.PageProblem
+import io.github.wilsonwan.whaleshark.protocol.hideKeys
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 private val pageCorner = 16.dp
@@ -73,6 +74,10 @@ internal fun BrowserRoute(
     back: () -> Unit,
 ) {
     val browser = remember(sessions, id) { sessions.browser(id) }
+    val address = rememberLeftOff { browser.address?.withoutSecrets() } as String?
+    LaunchedEffect(browser, address) {
+        if (address != null && browser.address == null && browser.needs == null) browser.go(address)
+    }
     val connection = sessions.link.state.collectAsState().value as? Connected
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(browser, active, connection, lifecycle) {
@@ -81,6 +86,9 @@ internal fun BrowserRoute(
     }
     BrowserScreen(browser, sessions, connection, back)
 }
+
+/** Leaves out what follows the path, where pages of local programs carry their sign-in. */
+private fun String.withoutSecrets() = hideKeys(substringBefore('?').substringBefore('#'))
 
 @Composable
 internal fun BrowserScreen(

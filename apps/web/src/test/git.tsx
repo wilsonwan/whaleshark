@@ -9,7 +9,7 @@ import { updateLayout, withTools } from "../layout/layout";
 import { renderApp } from "./app";
 import { project, session } from "./sessions";
 import { toolItem, userItem } from "./timeline";
-import type { MockFile, MockRepositoryInit } from "../git/mock-repository";
+import { createRepository, type MockFile, type MockRepositoryInit } from "../git/mock-repository";
 import { createMockGitSource, type MockGitOptions, type MockGitSource } from "../git/mock-source";
 
 export const head = "1".repeat(40);
@@ -41,6 +41,16 @@ export function repositoryOf(change: MockRepositoryInit = {}): MockRepositoryIni
     ...change,
   };
 }
+
+/** Puts other files into the repository of a session, as an agent does. */
+export const replaceRepository = (
+  git: MockGitSource,
+  session: string,
+  change: MockRepositoryInit,
+) =>
+  git.edit(session, (repository) =>
+    Object.assign(repository, createRepository(repositoryOf(change))),
+  );
 
 export interface GitApp {
   git: MockGitSource;

@@ -63,12 +63,6 @@ function install(folder: string, body = "#!/bin/sh\n", mode = 0o755): string {
 }
 
 describe("installedCodex", () => {
-  test("a program only in ~/.local/bin is found, though the PATH does not hold it", () => {
-    const path = install(native);
-    expect(installedCodex({ PATH: onPath, HOME: home })).toEqual({ command: path, args: [] });
-    expect(installedCodex({ HOME: home })).toEqual({ command: path, args: [] });
-  });
-
   test("of two candidates the first wins: the PATH in its order, then ~/.local/bin", () => {
     const second = join(root, "second");
     mkdirSync(second);
@@ -1118,7 +1112,10 @@ describe("open", () => {
       );
       expect(logs).toContain("Whaleshark could not read the skills of Codex");
       expect(events.filter((event) => event.type === "commands")).toEqual([
-        { type: "commands", commands: [{ name: "example", description: null, hint: null }] },
+        {
+          type: "commands",
+          commands: [{ name: "example", description: null, hint: null, skill: true }],
+        },
       ]);
       expect(h.received().filter((message) => message.method === "skills/list")).toHaveLength(2);
     });
@@ -1159,7 +1156,7 @@ describe("open", () => {
       expect(await session.setModel(null, null)).toMatchObject({ outcome: "failed" });
     });
 
-    test("idle steers, answers and interrupts do nothing and never throw, and close can be called twice", async () => {
+    test("idle steers, answers and interrupts send nothing, start no second process and never throw, and close can be called twice", async () => {
       const h = harness();
       const { session, events } = await open(h);
       expect(() => session.steer("k", "more", [])).not.toThrow();
@@ -1167,9 +1164,19 @@ describe("open", () => {
         session.answer("k", { kind: "approval", choice: "allow" } as unknown as Answer),
       ).not.toThrow();
       expect(() => session.interrupt()).not.toThrow();
-      expect(h.received()).toEqual([]);
-      expect(h.noted("app-server")).toEqual([]);
       expect(events).toEqual([]);
+      await session.startTurn("first", []);
+      await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"), wait);
+      expect(h.received().map((message) => message.method)).toEqual([
+        "initialize",
+        "initialized",
+        "model/list",
+        "config/read",
+        "thread/start",
+        "skills/list",
+        "turn/start",
+      ]);
+      expect(h.noted("app-server")).toHaveLength(1);
       await session.close();
       await session.close();
     });

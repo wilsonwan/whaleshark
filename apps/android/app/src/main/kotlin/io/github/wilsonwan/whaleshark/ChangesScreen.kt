@@ -15,6 +15,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -27,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.GitRepository
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import kotlinx.coroutines.flow.first
 
 private fun GitRepository.title(): String {
     val files = entries.size + unlisted
@@ -48,6 +53,24 @@ internal fun ChangesPage(
     close: (request: String?) -> Unit,
 ) {
     val list = rememberLazyListState()
+    DisposableEffect(changes, list) {
+        changes.place = {
+            ReviewPlace(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
+        }
+        onDispose { changes.place = { ReviewPlace() } }
+    }
+    val readAll = changes.total != null
+    LaunchedEffect(changes, readAll) {
+        val place = changes.returning ?: return@LaunchedEffect
+        if (!readAll) return@LaunchedEffect
+        withFrameNanos {}
+        list.scrollToItem(place.row, place.above)
+        changes.returning = null
+    }
+    LaunchedEffect(changes, list) {
+        snapshotFlow { list.isScrollInProgress }.first { it }
+        changes.returning = null
+    }
     val comments = changes.comments
     ForgetsRemoved(comments)
     Page(

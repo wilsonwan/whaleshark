@@ -12,15 +12,14 @@ import type { AdapterEvent, AdapterSession, AgentAdapter, UsageEvent } from "../
 import type { AgentEnvironment } from "../agent-environment.ts";
 import type { AgentProcessRecorder } from "../agent-records.ts";
 import { TextCleaner } from "../clean-text.ts";
+import { noErrorGiven, unexpectedExit } from "../failure-words.ts";
 import { GivenSecrets } from "../given-secrets.ts";
 import { MethodError } from "../method-error.ts";
 import type { RawLogWriter } from "../raw-log.ts";
 import {
   idleCloseMs,
-  noErrorGiven,
   settlement,
   stopTimeoutMs,
-  unexpectedExit,
   type SideChatSource,
   type TurnOutcome,
 } from "../sessions.ts";
@@ -479,6 +478,7 @@ export class SideChats {
     live.copiedAt = session.seq;
     live.reference = undefined;
     const inherited = await options.environment();
+    const trusted = await source.trusted();
     if (generation !== live.generation) return undefined;
     const variables = options.variables(agent);
     const ofProject = options.projectVariables(session.project);
@@ -493,7 +493,7 @@ export class SideChats {
         model: same ? session.model : null,
         thinkingLevel: same ? session.thinkingLevel : null,
         ...(same && session.fast && { fast: true }),
-        trusted: source.trusted,
+        trusted,
         reference,
         ...(reference === undefined &&
           session.reference !== undefined && { copyOf: { reference: session.reference } }),

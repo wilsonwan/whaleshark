@@ -75,6 +75,8 @@ object ProtocolLimits {
     const val MAX_FOUND_LINE_LENGTH = 400
     const val MAX_SNOOZE_MS = 366L * 24 * 60 * 60 * 1000
     const val MAX_HOLD_REASON_LENGTH = 80
+    const val MAX_BACKGROUND_ENTRIES = 32
+    const val MAX_BACKGROUND_TEXT_LENGTH = 200
     const val MAX_SECRET_LABEL_LENGTH = 100
     const val MAX_SECRET_REASON_LENGTH = 1000
     const val MIN_SECRET_LENGTH = 4
@@ -141,6 +143,7 @@ object ProtocolLimits {
     const val SEARCH_CONTEXT_BEFORE = 100
     const val MAX_FIND_QUERY_LENGTH = 200
     const val MAX_FIND_PATHS = 50
+    const val MAX_LOCATED_NAMES = 100
     const val MAX_MESSAGE_LENGTH = 100_000
     const val MAX_PAGE_ERROR_LENGTH = 300
     const val MAX_PAGE_ERRORS = 5

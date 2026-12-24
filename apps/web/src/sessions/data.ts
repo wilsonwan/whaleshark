@@ -7,6 +7,7 @@ import type {
   Agent as ProtocolAgent,
   BranchNamingChoice,
   KnownEvent,
+  ListedRepository,
   MachineIcon,
   NewSessionAgent,
   TitleApi,
@@ -27,9 +28,11 @@ import type {
   GitFolders,
   GitTarget,
   SessionsCommandsResult,
+  SkillsListResult,
   KeptWorktrees,
   ProjectRemoval,
   ProjectRepository,
+  SessionPort,
   SideChat,
 } from "@whaleshark/protocol";
 import {
@@ -61,6 +64,7 @@ export interface MachineSettings {
   titleWriter?: TitleWriter | null;
   titleApi?: TitleApi | null;
   worktreeFolder?: string | null;
+  projectsFolder?: string | null;
   branchPrefix?: string;
   branchNaming?: BranchNamingChoice;
   branchInstructions?: string;
@@ -125,6 +129,7 @@ export type SettingsChange = {
   | { titleApi: TitleApi | null }
   | { agentPreferences: AgentPreferences; onlyModels?: OnlyModels }
   | { worktreeFolder: string | null }
+  | { projectsFolder: string | null }
   | { branchPrefix: string }
   | { branchNaming: BranchNamingChoice }
   | { branchInstructions: string }
@@ -215,6 +220,7 @@ export type RowAction =
   | "rename"
   | "snooze"
   | "wake"
+  | "go on"
   | "archive"
   | "unarchive"
   | "mark as read"
@@ -395,6 +401,8 @@ export interface StartRequest {
   agent: string;
   /** The first message, already trimmed. */
   text: string;
+  /** The first message's own key, as in `SessionSource.send`. */
+  key?: string;
   attachments?: string[];
   /** Null to let the source choose, as for an agent that offers no modes. */
   mode: PermissionMode | null;
@@ -430,6 +438,13 @@ export interface MessagePicture {
   item: string;
   /** The id of the attachment sent, the address as the Markdown of the reply gives it, or a path. */
   id: string;
+}
+
+export type ProjectChoices = Omit<Params<"projects.setChoices">, "project">;
+
+export interface IconChoice {
+  path: string;
+  url: string;
 }
 
 export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
@@ -508,6 +523,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Hides the session until the time, in milliseconds since the epoch. */
   snooze: (id: string, until: number) => Promise<Outcome<void>>;
   wake: (id: string) => Promise<Outcome<void>>;
+  /** Continues the session by itself once its usage limit resets, or takes that back. */
+  goOn: (id: string, on: boolean) => Promise<Outcome<void>>;
   archive: (id: string) => Promise<Outcome<void>>;
   unarchive: (id: string) => Promise<Outcome<void>>;
   /** Marks the session read, whatever made it unread. */
@@ -540,6 +557,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
 
   switchAgent: (session: string, agent: string) => Promise<Outcome<void>>;
   listCommands: (session: string) => Promise<Outcome<SessionsCommandsResult>>;
+  /** The skills of the person and of the project, also before the agent has started. */
+  listSkills: (agent: string, target: GitTarget) => Promise<Outcome<SkillsListResult>>;
   findFiles: (target: GitTarget, query: string) => Promise<Outcome<FilesFindResult>>;
   upload: (
     ...args: [...T, name: string, bytes: Uint8Array, signal: AbortSignal]
@@ -559,10 +578,25 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     attachments?: string[],
     /** Whether it is an earlier message, whose attachments go along again. */
     again?: boolean,
+    /** Only for a server with `message-keys`: the same key again adds nothing. */
+    key?: string,
   ) => Promise<Outcome<void>>;
   /** The session's queue, oldest first. */
   queue: (session: string) => Promise<Outcome<readonly QueueEntry[]>>;
   unqueue: (session: string, entry: string) => Promise<Outcome<void>>;
+  /** Changes a waiting message in its place. `attachments` are all it carries from now on. */
+  editQueued: (
+    session: string,
+    entry: string,
+    text: string,
+    attachments: string[],
+  ) => Promise<Outcome<void>>;
+  /** Puts a waiting message right before another one, or at the end for null. */
+  moveQueued: (session: string, entry: string, before: string | null) => Promise<Outcome<void>>;
+  /** Sends a waiting message ahead of the others, into the running turn if there is one. */
+  sendQueued: (session: string, entry: string) => Promise<Outcome<void>>;
+  /** Puts a message that `unqueue` removed a moment ago back in its place. */
+  restoreQueued: (session: string, entry: string) => Promise<Outcome<void>>;
   /** The agent's models, in the agent's order. Without `refresh` they may be 10 minutes old. */
   listModels: (
     ...args: [...T, agent: string, refresh?: ModelsRefresh]
@@ -583,6 +617,10 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** The mock source ignores it unless one is running. */
   stop: (session: string) => Promise<Outcome<void>>;
   stopSubagent: (session: string, item: string) => Promise<Outcome<void>>;
+  /** Stops one entry of the session's `background`. */
+  stopBackground: (session: string, id: string) => Promise<Outcome<void>>;
+  /** The ports that the programs of the session's folder listen on. */
+  listPorts: (session: string) => Promise<Outcome<readonly SessionPort[]>>;
   /**
     The session's side chat, made when there is none, with its agent readied for the next
     question. With `fresh` a new one takes its place. Its id takes the place of a session's in
@@ -644,6 +682,12 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<Result<"forge.repositories">>>;
   /** The projects that are clones of a repository on GitHub. */
   projectRepositories: (...args: T) => Promise<Outcome<readonly ProjectRepository[]>>;
+  /** The folders of the computer where projects may come from. */
+  projectPlaces: (...args: T) => Promise<Outcome<Result<"projects.places">>>;
+  /** One repository as GitHub shows it to the computer's account, also one of somebody else. */
+  readRepository: (
+    ...args: [...T, repository: { owner: string; name: string }]
+  ) => Promise<Outcome<ListedRepository>>;
   addProject: (...args: [...T, path: string]) => Promise<Outcome<Project>>;
   /** Makes a folder and adds it as a project. Without a parent the server chooses where it goes. */
   createProject: (...args: [...T, input: Params<"projects.create">]) => Promise<Outcome<Project>>;
@@ -654,6 +698,12 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Keeps a project apart from those with the same folder name on other computers, or joins them. */
   setProjectApart: (id: string, apart: boolean) => Promise<Outcome<void>>;
   renameProject: (id: string, name: string) => Promise<Outcome<void>>;
+  /** Whether the project's folder holds something that agents read by themselves. */
+  holdsSomethingToTrust: (id: string) => Promise<Outcome<boolean>>;
+  /** Null lets the project follow its computer again. What is left out stays. */
+  setProjectChoices: (id: string, change: ProjectChoices) => Promise<Outcome<void>>;
+  /** The pictures in the project that may be its icon, the best first, each as a `data:` URL. */
+  listProjectIcons: (id: string) => Promise<Outcome<readonly IconChoice[]>>;
   setProjectTrust: (id: string, trust: ProjectTrust) => Promise<Outcome<void>>;
   /** `changed` names the variables to change or remove; the project's others stay as they are. */
   setProjectVariables: (

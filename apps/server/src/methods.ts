@@ -1,9 +1,11 @@
 import type { ForwardSocketFactory } from "./forward-socket.ts";
+import { skillsHandlers } from "./skills/handlers.ts";
 import { PortForwards } from "./port-forwards.ts";
 import {
   errorCode,
   grownItemsFeature,
   maxTimelineSubscriptions,
+  newProjectsFolder,
   type DirectoryChanged,
   type TimelineChanged,
   type Entity,
@@ -103,6 +105,9 @@ import type { PhonesOptions } from "./phones/phones.ts";
 import { planForClient } from "./usage/plan-for-client.ts";
 import { PlanLimits } from "./usage/limits.ts";
 import { usageReport } from "./usage/report.ts";
+import { NativeHistory } from "./usage/native.ts";
+import { projectPlaces } from "./project-places.ts";
+import { holdsSomethingToTrust } from "./to-trust.ts";
 import { systemFiles } from "./files-system.ts";
 import { VisualChecks } from "./visual-checks.ts";
 import { worktreeFolder, Worktrees } from "./worktrees.ts";
@@ -236,6 +241,7 @@ export function createProjectHandlers(
   options: Pick<HandlerOptions, "maxProjects" | "reader" | "clock"> & {
     defaultTrust: () => ProjectTrust;
     worktreeFolder?: () => string;
+    projectsFolder?: () => string;
   },
 ): {
   projects: Projects;
@@ -254,6 +260,7 @@ export function createProjectHandlers(
     dataDir: parts.dataDir,
     projectAt: (path) => projects.at(path)?.id,
     ...(options.worktreeFolder ? { worktreeFolder: options.worktreeFolder } : {}),
+    ...(options.projectsFolder ? { projectsFolder: options.projectsFolder } : {}),
     ...(options.reader ? { reader: options.reader } : {}),
     ...(options.clock ? { clock: options.clock } : {}),
     windowsHomes: windowsHomes(),
@@ -366,10 +373,12 @@ function serverHandlers(
     directory: parts.directory,
     log: parts.log,
   });
+  const projectsFolder = () => settings.values.projectsFolder ?? newProjectsFolder;
   const { projects, folders, handlers } = createProjectHandlers(parts, {
     ...options,
     defaultTrust: () => settings.values.defaultProjectTrust,
     worktreeFolder: () => worktreeFolder(settings.values.worktreeFolder, parts.dataDir),
+    projectsFolder,
   });
   const projectVariables = new Variables({
     dataDir: parts.dataDir,
@@ -414,8 +423,12 @@ function serverHandlers(
     notify: (notice) => notifications.say(notice),
   });
   parts.onStop(() => hub.stop());
-  const notifications = notificationHandlers(parts.directory, sessionClock, parts.log, (notice) =>
-    hub.made(notice),
+  const notifications = notificationHandlers(
+    parts.directory,
+    sessionClock,
+    parts.log,
+    (notice) => hub.made(notice),
+    (session) => sessions.restsAfterOwnTurn(session),
   );
   const { sleepBlock } = options;
   const awake = sleepBlock && keepAwake(parts, sessionClock, settings, sleepBlock);
@@ -518,6 +531,7 @@ function serverHandlers(
     },
     limits,
     limitSettings: () => settings.values,
+    computerName: () => parts.machine.shown.name,
     titleWriter: () => settings.values.titleWriter,
     titleApi,
     writerChecks: checks,
@@ -533,6 +547,7 @@ function serverHandlers(
     adapters: options.adapters,
     limit: options.maxSessions,
     projects,
+    holdsSomethingToTrust: (folder) => holdsSomethingToTrust(folder, parts.home),
     modes,
     defaultMode: () => settings.values.defaultPermissionMode,
     log: parts.log,
@@ -618,6 +633,7 @@ function serverHandlers(
     projects,
     shared,
     folders,
+    projectsFolder,
     clones,
     gitHub: cloneWays,
     runGit,
@@ -974,7 +990,7 @@ function serverHandlers(
     hub: hubServers,
     used: (server) => hub.mcpUsed(server),
     folder: (session) => gitTargets.workingFolder({ session }),
-    trusted: (project) => projects.get(project)?.trust === "trusted",
+    trusted: (project, session) => sessions.isTrusted(project, session),
     notice: (session, text) => sessions.addNotice(session, text),
     processes: parts.processes,
     log: parts.log,
@@ -1067,6 +1083,7 @@ function serverHandlers(
         await createProject(params, {
           home: parts.home,
           folders,
+          projectsFolder,
           projects,
           runGit,
           clock: sessionClock,
@@ -1080,6 +1097,19 @@ function serverHandlers(
     },
     "projects.clone": (params) => clones.start(params),
     "projects.bring": (params) => bringer.bring(params),
+    "projects.places": () =>
+      projectPlaces({
+        db: parts.db,
+        folders,
+        usual: projectsFolder(),
+        history: (sessions.usage.native ??= new NativeHistory()),
+        projects: projects.list(),
+      }),
+    "projects.toTrust": async ({ project }) => {
+      const found = projects.get(project);
+      if (!found) throw new MethodError(errorCode.notFound, "There is no such project.");
+      return { holds: await holdsSomethingToTrust(found.path, parts.home) };
+    },
     "projects.rename": async (params) => ({ project: clientProject(await shared.rename(params)) }),
     "projects.setApart": async (params) => {
       await shared.setApart(params);
@@ -1163,13 +1193,19 @@ function serverHandlers(
     "sessions.send": send,
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.stopSubagent": (params) => sessions.stopSubagent(params),
+    "sessions.stopBackground": (params) => sessions.stopBackground(params),
     "sessions.answer": (params) => sessions.answer(params),
     "sessions.queue": (params) => sessions.queue(params),
     "sessions.unqueue": (params) => sessions.unqueue(params),
     "sessions.editQueued": (params) => sessions.editQueued(params),
+    "sessions.moveQueued": (params) => sessions.moveQueued(params),
+    "sessions.sendQueued": (params) =>
+      sessions.inWorktree(params.session, () => sessions.sendQueued(params).pending ?? {}),
+    "sessions.restoreQueued": (params) => sessions.restoreQueued(params),
     "sessions.rename": (params) => sessions.rename(params),
     "sessions.pin": (params) => sessions.pin(params),
     "sessions.snooze": (params) => sessions.snooze(params),
+    "sessions.goOn": (params) => sessions.goOn(params),
     "sessions.archive": (params) => sessions.archive(params),
     "sessions.markRead": (params) => sessions.markRead(params),
     "sessions.markUnread": (params) => sessions.markUnread(params),
@@ -1282,6 +1318,7 @@ function serverHandlers(
     },
     "forge.account": (params) => forges.account(params),
     "forge.repositories": (params) => gitHub.listRepositories(params, forges.request()),
+    "forge.repository": (params) => gitHub.readRepository(params, forges.request()),
     "projects.repositories": () =>
       projectRepositories({
         projects,
@@ -1324,10 +1361,22 @@ function serverHandlers(
     "ports.list": async ({ session }) => {
       const { path } = await gitTargets.workingFolder({ session });
       const agents = join(parts.dataDir, agentRecordsFolder);
-      return { ports: await listSessionPorts({ folder: path, agents }) };
+      const background = sessions.backgroundCommands(session);
+      return { ports: await listSessionPorts({ folder: path, agents, background }) };
     },
     ...recordHandlers(parts.dataDir, receiver),
+    ...skillsHandlers({
+      adapters: options.adapters,
+      home: parts.home,
+      environment: () => environments.get(),
+      variables: readVariables,
+      folder: async (target) => {
+        const { path, project } = await gitTargets.workingFolder(target);
+        return { path, trusted: projects.get(project)?.trust === "trusted" };
+      },
+    }),
     "files.find": (params) => files.find(params),
+    "files.locate": (params) => files.locate(params),
     "worktrees.bases": (params) => worktrees.bases(params),
     "sessions.moveToWorktree": (params) => sessionWorktrees.move(params),
     "sessions.worktree": (params) => sessionWorktrees.details(params),
@@ -1336,6 +1385,11 @@ function serverHandlers(
     "worktrees.cleanupPlan": () => cleanup.plan(),
     "worktrees.cleanUp": (params) => cleanup.cleanUp(params),
     "projects.icon": (params) => projectIcons.read(params),
+    "projects.icons": (params) => projectIcons.choices(params),
+    "projects.setChoices": async (params) => {
+      await shared.setChoices(params);
+      return {};
+    },
     "projects.setWorktreeSettings": async (params) => {
       await shared.setWorktreeSettings(params);
       return {};

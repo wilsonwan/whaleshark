@@ -1,16 +1,16 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
 import { createMockSource, fakeDesktopWindow, renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
 
-function start() {
+function start(width = 480) {
   const source = createMockSource({
     projects: [project("p1", "whaleshark")],
     sessions: [session("a", { title: "Alpha" })],
   });
   return renderApp({
     source,
-    width: 480,
+    width,
     height: 480,
     desktop: { window: fakeDesktopWindow().window },
   });
@@ -44,4 +44,46 @@ test("it opens over the conversation, and goes by Escape, a click beside it, or 
   expect(sidebar()).toBeNull();
   expect(scrim()).toBeNull();
   expect(screen.getByRole("main", { name: "Main" }).textContent).toContain("Alpha");
+});
+
+test("the tools button is left out where it does nothing", async () => {
+  const { user } = start();
+  expect(screen.getByRole("button", { name: "Tools pane" })).toBeTruthy();
+  await user.click(toggle());
+  await user.click(screen.getByRole("button", { name: "Automations" }));
+  expect(screen.queryByRole("button", { name: "Tools pane" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Bottom pane" })).toBeTruthy();
+});
+
+test("in the narrowest window the menu of a session opens the panes, and the focus comes back to it", async () => {
+  const { user } = start(360);
+  await user.click(toggle());
+  await user.click(screen.getByRole("button", { name: /^Alpha,/ }));
+  const main = within(screen.getByRole("main", { name: "Main" }));
+  expect(main.queryByRole("button", { name: "Tools pane" })).toBeNull();
+  expect(main.queryByRole("button", { name: "Bottom pane" })).toBeNull();
+  expect(main.getByRole("button", { name: "Close" })).toBeTruthy();
+  await user.click(main.getByRole("button", { name: "Session menu" }));
+  await screen.findByRole("menu");
+  expect(
+    screen
+      .getAllByRole("menuitem")
+      .slice(0, 6)
+      .map((item) => item.textContent),
+  ).toEqual([
+    "Changes",
+    "Files",
+    "Terminal",
+    "Browser",
+    "Tools paneCtrl+Alt+B",
+    "Linked PRs and issues",
+  ]);
+  await user.click(screen.getByRole("menuitem", { name: /^Tools pane/ }));
+  const tools = await screen.findByRole("complementary", { name: "Tools" });
+  await waitFor(() => expect(tools.contains(document.activeElement)).toBe(true));
+  expect(within(tools).getByRole("button", { name: "Tools pane" })).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(document.activeElement).toBe(main.getByRole("button", { name: "Session menu" })),
+  );
 });

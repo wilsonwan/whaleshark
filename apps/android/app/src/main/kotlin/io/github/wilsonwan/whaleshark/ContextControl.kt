@@ -1,8 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -11,7 +9,9 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import java.util.Locale
 
 internal fun Long.grouped() = String.format(Locale.US, "%,d", this)
@@ -19,84 +19,50 @@ internal fun Long.grouped() = String.format(Locale.US, "%,d", this)
 internal val SessionContext.percent
     get() = (used * 100 + limit / 2) / limit
 
-/**
- * The session menu's entry for the context, or null when [agent] neither reports nor compacts it.
- */
-internal fun contextEntry(
-    controls: ComposerState,
-    agent: Agent,
-    session: EntityData.Session,
-    divided: Boolean,
-): MenuEntry? {
-    if (!agent.contextUsage && !agent.compact) return null
-    val usage = session.context.takeIf { agent.contextUsage }
-    return MenuEntry(
-        when {
-            !agent.contextUsage -> "Compact"
-            usage == null -> "Context"
-            else -> "Context · ${usage.percent}%"
-        },
-        if (agent.contextUsage) LineIcons.gauge else LineIcons.shrink,
-        divided,
-        enabled = agent.contextUsage || controls.canCompact(session),
-        alert = usage.share >= NEARLY_FULL,
-        tag = "context",
-    ) {
-        controls.showContext(agent.id)
-    }
-}
-
 private fun ComposerState.canCompact(session: EntityData.Session) =
     !busy(Operation.COMPACT) && session.canCompact
 
+/** How full the context is, with the button that compacts it for an agent that can. */
 @Composable
-internal fun ContextSheet(
-    controls: ComposerState,
-    connection: Connected,
-    agent: Agent,
+internal fun ContextPart(
+    usage: SessionContext?,
     session: EntityData.Session,
+    agent: Agent?,
+    controls: ComposerState?,
+    connection: Connected?,
 ) {
-    if (controls.contextFor != agent.id || !agent.contextUsage && !agent.compact) return
-    val usage = session.context.takeIf { agent.contextUsage }
-    Sheet(if (agent.contextUsage) "Context" else "Compact", { controls.showContext(null) }) {
-        Column(
-            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(16.dp),
-            Arrangement.spacedBy(12.dp),
-        ) {
-            if (usage != null) {
-                Text(
-                    "${usage.percent}% of the context used",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                LinearProgressIndicator({ usage.share }, Modifier.fillMaxWidth())
-                Text("${usage.used.grouped()} of ${usage.limit.grouped()} tokens")
-            } else if (agent.contextUsage) Text("Shown after the agent's first reply")
-            if (agent.compact) {
-                Text(
-                    "Compacting summarises the conversation to free context.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (controls.busy(Operation.COMPACT))
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                controls.compactFailure?.let { MessageLine(it) }
-                Action(
-                    "Compact",
-                    "compact",
-                    enabled = controls.canCompact(session),
-                    look = Look.FILLED,
-                    icon = LineIcons.shrink,
-                ) {
-                    controls.compact(connection, agent.id)
-                }
-            }
-        }
+    if (usage != null)
+        Meter(
+            "Context",
+            "${usage.percent}% used",
+            usage.share,
+            if (usage.nearlyFull) LocalWhalesharkColors.current[ColorTokens.highlightIcon]
+            else LocalWhalesharkColors.current[ColorTokens.textMuted],
+            usage.nearlyFull,
+            "${usage.used.grouped()} of ${usage.limit.grouped()} tokens",
+        )
+    if (agent?.compact != true || controls == null) return
+    Muted("Compacting summarises the conversation to free context.")
+    if (controls.busy(Operation.COMPACT)) LinearProgressIndicator(Modifier.fillMaxWidth())
+    controls.compactFailure?.let { MessageLine(it) }
+    Action(
+        "Compact",
+        "compact",
+        enabled = connection != null && controls.canCompact(session),
+        look = Look.FILLED,
+        icon = LineIcons.shrink,
+    ) {
+        if (connection != null) controls.compact(connection, agent.id)
     }
 }
 
 private const val NEARLY_FULL = 0.9f
 
-private val SessionContext?.share
-    get() = if (this == null) 0f else (used.toFloat() / limit).coerceAtMost(1f)
+private val SessionContext.share
+    get() = (used.toFloat() / limit).coerceAtMost(1f)
+
+internal val SessionContext.nearlyFull
+    get() = share >= NEARLY_FULL
 
 @Composable
 internal fun CompactionRecord(content: ItemContent.Compaction) {

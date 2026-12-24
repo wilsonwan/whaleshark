@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import {
   addressKey,
   canShareKey,
@@ -8,6 +9,9 @@ import {
   folderNameSchema,
   folderOfKey,
   followedLists,
+  type NewSessionAgent,
+  newSessionAgentUpdateSchema,
+  projectIconSchema,
   projectNameSchema,
   readAddress,
   writeAddress,
@@ -48,8 +52,8 @@ interface SharedValue<Value> {
 }
 
 /**
- * Tells which projects are the same as ones on the person's other computers, and keeps their name
- * and how their sessions start the same. Nothing that decides what an agent may do is among it.
+ * Tells which projects are the same as ones on the person's other computers, and keeps their name,
+ * their icon and how their sessions start the same. Nothing that decides what an agent may do is among it.
  */
 export class SharedProjects {
   readonly #options: Options;
@@ -78,7 +82,23 @@ export class SharedProjects {
       use: (value, { id }) =>
         projects.setWorktreeSettings({ project: id, worktreeByDefault: value }),
     };
-    this.#values = [name, worktree] as SharedValue<unknown>[];
+    const agent: SharedValue<NewSessionAgent | false> = {
+      list: followedLists.projectAgents,
+      read: (kept) => (kept === false ? kept : newSessionAgentUpdateSchema.safeParse(kept).data),
+      here: ({ choices }) => choices?.startAgent ?? false,
+      isOwnDefault: (value) => value === false,
+      use: (value, { id }) =>
+        void projects.setChoices({ project: id, startAgent: value === false ? null : value }),
+    };
+    const icon: SharedValue<string | false> = {
+      list: followedLists.projectIcons,
+      read: (kept) => (kept === false ? kept : projectIconSchema.safeParse(kept).data),
+      here: ({ choices }) => choices?.icon ?? false,
+      isOwnDefault: (value) => value === false,
+      use: (value, { id }) =>
+        void projects.setChoices({ project: id, icon: value === false ? null : value }),
+    };
+    this.#values = [name, worktree, agent, icon] as SharedValue<unknown>[];
   }
 
   start(): void {
@@ -162,6 +182,16 @@ export class SharedProjects {
     const project = projects.get(params.project);
     if (project && params.worktreeByDefault !== undefined)
       this.#give(followedLists.projectWorktrees, project, params.worktreeByDefault);
+  }
+
+  /** The permission mode is not among what the other computers are given. */
+  async setChoices(params: ParsedParams<"projects.setChoices">): Promise<void> {
+    await this.ready();
+    const project = this.#options.projects.setChoices(params);
+    if (params.startAgent !== undefined)
+      this.#give(followedLists.projectAgents, project, params.startAgent ?? false);
+    if (params.icon !== undefined)
+      this.#give(followedLists.projectIcons, project, params.icon ?? false);
   }
 
   async setApart({ project: id, apart }: ParsedParams<"projects.setApart">): Promise<void> {
@@ -277,13 +307,13 @@ export class SharedProjects {
     if (shared?.key === undefined || shared.apart) return false;
     const kept = value.read(parts.get(shared.key));
     if (kept === undefined) return false;
-    if (value.here(project) !== kept) value.use(kept, project);
+    if (!isDeepStrictEqual(value.here(project), kept)) value.use(kept, project);
     return true;
   }
 
   #give(list: ProjectList, { shared }: StoredProject, value: unknown): void {
     if (shared?.key === undefined || shared.apart) return;
-    if (this.#options.saved.parts(list).get(shared.key) !== value)
+    if (!isDeepStrictEqual(this.#options.saved.parts(list).get(shared.key), value))
       this.#change(list, shared.key, value);
   }
 

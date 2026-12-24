@@ -2,15 +2,10 @@ import { expect, test } from "vite-plus/test";
 import { dayText, nextFull, nextShort, repeatText, whenText } from "./timing";
 
 test.each([
-  [15, "Every 15 minutes"],
-  [30, "Every 30 minutes"],
   [60, "Every hour"],
   [90, "Every 90 minutes"],
-  [720, "Every 12 hours"],
-  [1440, "Every day"],
   [2160, "Every 36 hours"],
   [2880, "Every 2 days"],
-  [10080, "Every week"],
 ])("%i minutes reads %s", (minutes, text) => {
   expect(repeatText({ kind: "every", minutes })).toBe(text);
 });

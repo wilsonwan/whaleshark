@@ -84,7 +84,9 @@ import { socketCarrier } from "./socket-carrier";
 import { askToQuit, showTray, tellWhere, trayImage } from "./tray";
 import {
   installPermissions,
+  sizeWithoutScreen,
   windowOptions,
+  workAreas,
   guardNavigation,
   placeSwitch,
   readPlace,
@@ -417,20 +419,15 @@ async function openWindow() {
   await prepared;
   Menu.setApplicationMenu(Menu.buildFromTemplate(keyMenu(!app.isPackaged)));
   const userData = app.getPath("userData");
-  const { workArea } = screen.getPrimaryDisplay();
+  const areas = workAreas([screen.getPrimaryDisplay(), ...screen.getAllDisplays()]);
   const place =
     readPlace(app.commandLine.getSwitchValue(placeSwitch)) ??
-    (smoke
-      ? undefined
-      : rememberedPlace(userData, [
-          workArea,
-          ...screen.getAllDisplays().map((display) => display.workArea),
-        ]));
+    (smoke ? undefined : rememberedPlace(userData, areas));
   const window = new BrowserWindow(
     windowOptions(
       join(__dirname, "preload.cjs"),
       smoke,
-      workArea,
+      areas[0],
       {
         instance:
           instance.kind === "default" ? instance : { kind: instance.kind, label: instance.label },
@@ -449,6 +446,7 @@ async function openWindow() {
       place?.bounds,
     ),
   );
+  if (!areas.length) sizeWithoutScreen(window, place?.bounds);
   if (place) {
     const restore = () => restoreState(window, place.state);
     if (startsHidden) window.once("show", restore);

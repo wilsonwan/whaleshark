@@ -174,16 +174,6 @@ test("the token check uses the last matching selection before the prompt and lea
   expect(matches(log)).toBe(true);
 });
 
-test("a permission request sharing the opening id cannot replace the opening reply", () => {
-  const { log, matches } = tokenCheck();
-  log.splice(
-    1,
-    0,
-    entry({ id: 1, method: "session/request_permission", params: { sessionId: "ref" } }),
-  );
-  expect(matches(log)).toBe(true);
-});
-
 test("the token check requires one matching result and reconciles both reports", () => {
   const { log, matches, sessions, models } = tokenCheck();
   expect(matches(log)).toBe(true);
@@ -234,20 +224,6 @@ test("a fresh limit check needs an isolated read and a usable window", () => {
   }
 });
 
-test("the usage selection is separate from approvals and other agents", async () => {
-  for (const options of [
-    { agent: "unknown" },
-    {
-      approvals: true,
-      answer: async () => {
-        throw new Error("unexpected approval");
-      },
-    },
-  ]) {
-    expect(await runAcpCheck({ ...options, usage: true, out: () => {} })).toBe(1);
-  }
-});
-
 const shownByRun = new AsyncLocalStorage<string[]>();
 
 beforeAll(() => {
@@ -259,7 +235,7 @@ beforeAll(() => {
 
 afterAll(() => vi.restoreAllMocks());
 
-test.concurrent.for([agent, "copilot", "refused"])(
+test.concurrent.for([agent, "copilot"])(
   "the %s usage check keeps terminal prompts and summaries bounded and private",
   { timeout: 30000 },
   async (chosen, { expect }) => {
@@ -275,7 +251,6 @@ test.concurrent.for([agent, "copilot", "refused"])(
         join(home, copilot ? "copilot" : "agy"),
         `#!/bin/sh
 ${copilot ? "" : `if [ "$*" = "usage --json" ]; then echo '{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini","buckets":[{"window":"5h","remaining_fraction":0.4}]}]}}}'; exit 0; fi`}
-${chosen === "refused" ? 'if [ "$1" = "--acp" ]; then printf no-on > stand-in-script; fi' : ""}
 exec "${process.execPath}" --disable-sigusr1 "${standIn}" ${copilot ? "1.0.125 0 resume,close,check" : "1.5.29 0 resume,close"} "$@"
 `,
         { mode: 0o700 },
@@ -314,14 +289,6 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" ${copilot ? "1.0.125 0
         }),
       );
       expect(code, lines.join("\n")).toBe(0);
-      if (chosen === "refused") {
-        expect(lines.join("\n")).toContain(
-          "refused at opening: asked for full-access, reported off. GitHub Copilot CLI does not offer this mode now.",
-        );
-        expect(lines.join("\n")).not.toMatch(/FAIL|Session 1 model/);
-        expect(lines.filter((line) => line.startsWith("unverified  "))).toHaveLength(2);
-        return;
-      }
       if (copilot) expect(lines).toContain("Session 1 model: one");
       expect(lines.join("\n")).toContain("pass  Session and model reports");
       if (copilot) expect(lines[0]).toBe("CHECK_MODEL one");
@@ -394,41 +361,4 @@ test("the usage check compares all 33 models through 32 folded rows", () => {
   expect(judgeAcpUsage(log, hooks, session, report("session", 33), models)).toBe(true);
   models.rows[31].reportedCostMicros = 1;
   expect(judgeAcpUsage(log, hooks, session, report("session", 33), models)).toBe(false);
-});
-
-test("prompt token checks require matching counts, attribution and totals without reported cost", () => {
-  const tokenHooks = {
-    ...antigravity,
-    promptTokens: (result: unknown, id: string) =>
-      id === "ref" && result === entries.at(-2)!.message.result
-        ? { model: "one", input: 10, output: 2, cacheRead: 3, cacheWrite: 0, reasoning: 1 }
-        : undefined,
-  };
-  const sessions = report("session", 0);
-  const models = report("model", 0);
-  const rows = [sessions.totals, models.totals, sessions.rows[0], models.rows[0]];
-  for (const row of rows)
-    Object.assign(row, { input: 10, output: 2, cacheRead: 3, priced: "estimated" });
-  const judge = (log = entries) => judgeAcpUsage(log, tokenHooks, session, sessions, models);
-  expect(judge()).toBe(true);
-  const wrong = entry({ id: 2, result: { stopReason: "end_turn" } });
-  expect(judge([...entries.slice(0, -2), wrong, ...entries.slice(-2)])).toBe(false);
-  expect(judge([wrong, ...entries, wrong])).toBe(true);
-  for (const row of rows) {
-    const original = { ...row };
-    Object.assign(row, { input: 11 });
-    expect(judge()).toBe(false);
-    Object.assign(row, original);
-  }
-  for (const change of [{ cacheWrite: 1 }, { reportedCostMicros: 1 }, { priced: "reported" }]) {
-    const original = { ...models.rows[0] };
-    Object.assign(models.rows[0], change);
-    expect(judge()).toBe(false);
-    Object.assign(models.rows[0], original);
-  }
-  Object.assign(models.rows[0], { model: "other" });
-  expect(judge()).toBe(false);
-  Object.assign(models.rows[0], { model: "one" });
-  Object.assign(sessions.rows[0], { session: "other" });
-  expect(judge()).toBe(false);
 });

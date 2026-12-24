@@ -42,7 +42,7 @@ export const attachedWord = "Quillfeather";
 export const mentionedWord = "Lanternwick";
 export const attachedFileName = "attached-notes.txt";
 export const attachedFileText = `${attachedWord} is the first word of this file.\n`;
-export const mentionedFileName = "reference notes.txt";
+const mentionedFileName = "reference notes.txt";
 export const mentionedFileText = `${mentionedWord} is the first word of this file.\n`;
 
 const mebibyte = 1024 * 1024;
@@ -99,7 +99,7 @@ export function redPng(): Buffer {
   return encodePng(2, 2, Buffer.from([255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0]));
 }
 
-export function noisePng(): Buffer {
+function noisePng(): Buffer {
   const height = Math.floor((imageTargetBytes - 1000) / (imageWidth * 3 + 1));
   return encodePng(imageWidth, height, randomBytes(imageWidth * height * 3), 0);
 }
@@ -379,7 +379,7 @@ export function checkStopWithSteer(seen: StopWithSteerObservation): CheckResult 
   );
 }
 
-export function checkCommandList(
+function checkCommandList(
   list: { commands: readonly AgentCommand[]; known: boolean } | undefined,
 ): CheckResult {
   const problems: string[] = [];

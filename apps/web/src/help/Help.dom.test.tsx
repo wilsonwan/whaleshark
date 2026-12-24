@@ -12,7 +12,9 @@ afterEach(() => {
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 
-test("Ctrl+/ opens the shortcuts sheet from anywhere, its search finds the terminal, and Esc closes it; a plain browser's help menu has no logs folder", async () => {
+test("Ctrl+/ opens the shortcuts sheet from anywhere, its search finds the terminal, and Esc closes it; a plain browser's help menu opens the documentation and has no logs folder", async () => {
+  const opened = vi.fn();
+  vi.stubGlobal("open", opened);
   const { user } = renderApp();
   act(() => {
     fireEvent.keyDown(document.body, { key: "/", code: "Slash", ctrlKey: true });
@@ -28,6 +30,10 @@ test("Ctrl+/ opens the shortcuts sheet from anywhere, its search finds the termi
   await user.click(await screen.findByRole("button", { name: /^Help/ }));
   await screen.findByRole("menuitem", { name: "Getting started" });
   expect(screen.queryByRole("menuitem", { name: "Open logs folder" })).toBeNull();
+  await user.click(screen.getByRole("menuitem", { name: "Documentation" }));
+  expect(opened.mock.lastCall![0]).toBe(
+    "https://github.com/wilsonwan/whaleshark/blob/main/docs/README.md",
+  );
 });
 
 test("after an update the help icon has a dot and What's new is marked New until it is opened", async () => {
@@ -67,6 +73,31 @@ test("a report opens a filled-in new issue only when Open on GitHub is chosen", 
   expect(url.searchParams.get("body")).toContain(details);
 });
 
+test("a report typed so far is still there when it is opened again, until it is copied or opened on GitHub", async () => {
+  const { user } = renderApp();
+  const reopen = async () => {
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click(button(/^Help/));
+    await user.click(await screen.findByRole("menuitem", { name: "Report a problem…" }));
+    await screen.findByRole("dialog", { name: "Report a problem" });
+  };
+  const typed = () =>
+    [/^What happened/, /^What you expected/].map(
+      (label) => screen.getByLabelText<HTMLTextAreaElement>(label).value,
+    );
+  await reopen();
+  await user.type(screen.getByLabelText("What happened"), "The list froze");
+  await user.type(screen.getByLabelText(/^What you expected/), "It moves");
+  await reopen();
+  expect(typed()).toEqual(["The list froze", "It moves"]);
+  await user.click(button("Copy report"));
+  await screen.findByText("The report is on the clipboard.");
+  expect(typed()).toEqual(["The list froze", "It moves"]);
+  await reopen();
+  expect(typed()).toEqual(["", ""]);
+});
+
 test("on a first install the help icon has no dot, and the help menu opens the logs folder, showing About with the reason when it fails", async () => {
   const open = vi.fn().mockResolvedValueOnce("").mockResolvedValueOnce("No such folder");
   const { user } = renderApp({ desktop: { app: { version: "1.2.3" }, logs: { open } } });
@@ -83,15 +114,4 @@ test("on a first install the help icon has no dot, and the help menu opens the l
     ).toBe(true),
   );
   expect(within(about).getByText("No such folder")).toBeTruthy();
-});
-
-test("Documentation opens the guide's start page", async () => {
-  const opened = vi.fn();
-  vi.stubGlobal("open", opened);
-  const { user } = renderApp();
-  await user.click(button("Help"));
-  await user.click(await screen.findByRole("menuitem", { name: "Documentation" }));
-  expect(opened.mock.lastCall![0]).toBe(
-    "https://github.com/wilsonwan/whaleshark/blob/main/docs/README.md",
-  );
 });

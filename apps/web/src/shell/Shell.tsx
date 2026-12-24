@@ -1,4 +1,4 @@
-import { AwayBar } from "../composer";
+import { AwayBar, useAsk } from "../composer";
 import { UsageWorkspace } from "../usage";
 import { overlayOpen, useOverlays } from "./overlays";
 import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
@@ -43,6 +43,7 @@ import {
   bottomHeights,
   getLayout,
   paneSizes,
+  panesInMenu,
   closeSidebarOver,
   sidebarOverlay,
   sidebarShown,
@@ -64,9 +65,12 @@ import {
   SourceProvider,
   type SessionSource,
   useSourceState,
+  type Session,
 } from "../sessions";
+import { ProjectPage } from "../project-page";
+import { showProject } from "../projects";
 import { HeaderTitle } from "../sessions";
-import { SessionLists } from "../sessions/SessionLists";
+import { ProjectSessions, SessionLists } from "../sessions/SessionLists";
 import { SessionMenu } from "../sessions/SessionMenu";
 import { cx, openInSidebar } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
@@ -260,24 +264,36 @@ function Region({
 function ControlCluster({
   tools,
   toolsFit,
+  small,
+  inMenu,
   bottom,
   desktopWindow,
 }: {
   tools: boolean;
   toolsFit: boolean;
+  /** Leaves out the tools button where it does nothing. */
+  small: boolean;
+  /** Whether the menu of the session holds the buttons of the panes. */
+  inMenu: boolean;
   bottom: boolean;
   desktopWindow?: DesktopWindow;
 }) {
   return (
     <div className="flex shrink-0 items-center gap-1">
-      <RegionToggle region="bottom" label="Bottom pane" icon={<PanelBottom />} shown={bottom} />
-      <RegionToggle
-        region="tools"
-        label="Tools pane"
-        icon={<PanelRight />}
-        shown={tools}
-        unavailable={toolsFit ? undefined : "The tools pane is for sessions"}
-      />
+      {!inMenu && (
+        <>
+          <RegionToggle region="bottom" label="Bottom pane" icon={<PanelBottom />} shown={bottom} />
+          {(toolsFit || !small) && (
+            <RegionToggle
+              region="tools"
+              label="Tools pane"
+              icon={<PanelRight />}
+              shown={tools}
+              unavailable={toolsFit ? undefined : "The tools pane is for sessions"}
+            />
+          )}
+        </>
+      )}
       {desktopWindow ? (
         <>
           <div aria-hidden className="mx-1 w-px" />
@@ -410,7 +426,7 @@ function useShownSession() {
   return session ? { session, project: projectName(state, session.project) } : null;
 }
 
-function viewTitle(view: View) {
+function viewTitle(view: Exclude<View, { kind: "project" }>) {
   switch (view.kind) {
     case "forge":
       return "Forge";
@@ -441,9 +457,11 @@ function useFocusRescue(
     const hidden = active?.closest("[inert][data-region]");
     const region = hidden ? (hidden.getAttribute("data-region") as Toggle) : pending;
     if (!root.current || !region) return;
-    const toggle = [
-      ...root.current.querySelectorAll<HTMLElement>(`[data-toggle="${region}"]`),
-    ].find((element) => !element.closest("[inert]"));
+    const seen = (selector: string) =>
+      [...root.current!.querySelectorAll<HTMLElement>(selector)].find(
+        (element) => !element.closest("[inert]"),
+      );
+    const toggle = seen(`[data-toggle="${region}"]`) ?? seen("[data-session-menu]");
     if (!toggle || toggle === active) return;
     noteReturnedFocus(toggle);
     toggle.focus();
@@ -455,6 +473,10 @@ function useFocusRescue(
     pane.addEventListener("transitionend", focusOnceSeen, { once: true });
     return () => pane.removeEventListener("transitionend", focusOnceSeen);
   }, [root, sidebar, tools, bottom, sidebarOver]);
+}
+
+function AskingTerminals({ session }: { session: Session | null }) {
+  return <TerminalPane session={session} ask={useAsk(session)} />;
 }
 
 export function Shell({
@@ -535,6 +557,8 @@ export function Shell({
     <ControlCluster
       tools={tools}
       toolsFit={toolsFit}
+      small={small}
+      inMenu={!!shown && !tools && panesInMenu(window)}
       bottom={state.bottom}
       desktopWindow={desktopWindow}
     />
@@ -613,10 +637,18 @@ export function Shell({
                   <>
                     <PageTitle
                       title={<HeaderTitle session={shown.session} />}
-                      belongsTo={shown.project}
+                      belongsTo={
+                        <button
+                          type="button"
+                          className="max-w-full truncate rounded-row hover:text-primary"
+                          onClick={() => showProject(shown.session.project)}
+                        >
+                          {shown.project}
+                        </button>
+                      }
                     />
                   </>
-                ) : (
+                ) : view.kind === "project" ? null : (
                   <PageTitle title={viewTitle(view)} />
                 )}
                 <div ref={header.setBelongsTo} className="flex min-w-0 empty:hidden" />
@@ -658,6 +690,13 @@ export function Shell({
               ) : view.kind === "usage" ? (
                 <SourceProvider source={directory ?? scope}>
                   <UsageWorkspace />
+                </SourceProvider>
+              ) : view.kind === "project" ? (
+                <SourceProvider source={directory ?? scope}>
+                  <ProjectPage
+                    view={view}
+                    sessions={(entry) => <ProjectSessions entry={entry} />}
+                  />
                 </SourceProvider>
               ) : view.kind === "coming-soon" ? (
                 <Bots />
@@ -736,7 +775,7 @@ export function Shell({
           size={sizes.bottomHeight}
           sheet
         >
-          {state.bottom ? <TerminalPane session={shown?.session ?? null} /> : null}
+          {state.bottom ? <AskingTerminals session={shown?.session ?? null} /> : null}
         </Region>
       </div>
     </div>

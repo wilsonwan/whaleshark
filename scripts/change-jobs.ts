@@ -10,9 +10,16 @@ export interface PathJobs {
   release: boolean;
 }
 
-export function mergedJobFlags(jobs: PathJobs) {
+export const eventOf = (env: NodeJS.ProcessEnv) => ({
+  pullRequest: env.GITHUB_EVENT_NAME === "pull_request",
+});
+
+/** Only a pull request rehearses the release, and that builds and checks the phone app's release too. */
+export function mergedJobFlags(jobs: PathJobs, { pullRequest }: { pullRequest: boolean }) {
+  const rehearsed = pullRequest && jobs.release;
   return {
     ...jobs,
+    android_release: jobs.android && !rehearsed,
     build_job: jobs.lint || jobs.build,
     package_job: jobs.package || jobs.bundle,
     bundle_only: jobs.bundle && !jobs.package,
@@ -112,6 +119,8 @@ const androidInputs = new Set([
   "apps/desktop/src/update/signature.ts",
   "apps/desktop/src/update/signed-list.ts",
   "apps/server/src/phones/authorized-keys-cases.json",
+  "apps/web/package.json",
+  "apps/web/src/new-session/pi.svg",
   "apps/web/src/schedules/sentence-examples.json",
   "apps/web/src/schedules/template-list.ts",
 ]);

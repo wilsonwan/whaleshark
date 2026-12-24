@@ -945,8 +945,25 @@ test("while disconnected the list and the details last read stay, without button
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(requests()).toHaveLength(asked);
 });
-test("the page's button lies in the header, beside its title", async () => {
-  await start();
-  const header = document.querySelector("[data-page-title]")!.closest("main > *")!;
-  expect(header.contains(button("New automation"))).toBe(true);
+
+test("where the list is alone, one button beside the search creates, and an open automation has none", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(344);
+  const source = createMockSource({ projects: [project("p1")], sessions: [session("s")] });
+  const { user } = renderApp({ source });
+  open();
+  const row = await screen.findByRole("button", { name: /^Daily project check, / });
+  expect(screen.queryByRole("button", { name: "Create with agent" })).toBeNull();
+  const creator = button("New automation");
+  expect(creator.parentElement!.contains(screen.getByLabelText("Search automations"))).toBe(true);
+  await blank(user);
+  await screen.findByRole("dialog", { name: "New automation" });
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(button("New automation")));
+  await user.click(row);
+  await screen.findByRole("heading", { name: "Daily project check" });
+  expect(screen.queryByRole("button", { name: "New automation" })).toBeNull();
+  await user.click(button("Show list"));
+  await user.click(button("New automation"));
+  await user.click(await screen.findByRole("menuitem", { name: "Create with agent" }));
+  expect(view()).toMatchObject({ kind: "new", automation: true });
 });

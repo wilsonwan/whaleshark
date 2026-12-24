@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 data class Cursor(val epoch: String, val seq: Long)
@@ -41,13 +42,19 @@ sealed interface EntityData {
 
     /**
      * [trust] is null when an older server sends none. [variables] are the names of the project's
-     * environment variables, plain and secret, in the server's order.
+     * environment variables, plain and secret, in the server's order. [sharedKey] is the same for
+     * one project on every computer. It is null for a project that stays alone, and when an older
+     * server sends none. [address] is where its repository is, without a secret. [apart] tells that
+     * the person keeps it apart from others with the same key.
      */
     data class Project(
         val name: String,
         val path: String,
         val trust: ProjectTrust?,
         val variables: List<String> = emptyList(),
+        val sharedKey: String? = null,
+        val address: String? = null,
+        val apart: Boolean = false,
     ) : EntityData {
         override val kind: String
             get() = "project"
@@ -69,7 +76,9 @@ sealed interface EntityData {
      * when nothing is linked and when an older server sends none. [line] is null when an older
      * server sends none. [parent] is the session whose agent started this one, if any.
      * [workingSince] is when the turn started, moved on by the time it waited for answers. It is
-     * null while no turn works and when an older server sends none.
+     * null while no turn works and when an older server sends none. [background] is what the agent
+     * runs beside the conversation, with the few that ended last. It is null when there is nothing
+     * and when an older server sends none.
      */
     data class Session(
         val project: String,
@@ -100,6 +109,9 @@ sealed interface EntityData {
         val workingSince: Long? = null,
         val startedBy: String? = null,
         val schedule: String? = null,
+        val background: List<SessionBackground>? = null,
+        /** Null unless a usage limit stopped the session's last turn. */
+        val limitAction: LimitAction? = null,
     ) : EntityData {
         override val kind: String
             get() = "session"
@@ -114,8 +126,8 @@ sealed interface EntityData {
     /**
      * [defaultPermissionMode] is an open string. [displayName] is null or empty while the machine
      * goes by its host name. Every other nullable value is null when an older server sends none,
-     * apart from [newSessionAgent], which is also null while none is set, and [worktreeFolder],
-     * which is also null for the default folder.
+     * apart from [newSessionAgent], which is also null while none is set, and [worktreeFolder] and
+     * [projectsFolder], which are also null for the default folder.
      */
     data class Settings(
         val defaultPermissionMode: String,
@@ -126,6 +138,7 @@ sealed interface EntityData {
         val titleWriter: TitleWriter? = null,
         val titleApi: TitleApi? = null,
         val worktreeFolder: String? = null,
+        val projectsFolder: String? = null,
         val branchPrefix: String? = null,
         val branchNaming: BranchNaming? = null,
         val branchInstructions: String? = null,
@@ -205,8 +218,18 @@ enum class SessionLineKind(val wire: String) {
     ANSWER("answer"),
 }
 
-/** One sentence about what goes on in a session. */
-data class SessionLine(val kind: SessionLineKind, val text: String)
+/**
+ * One sentence about what goes on in a session. [files] is set when it speaks for several requests
+ * that each only read, or only edit, files: how many files they are about together.
+ */
+data class SessionLine(val kind: SessionLineKind, val text: String, val files: Long? = null)
+
+/** What the server does with a session when its usage limit ends. */
+enum class LimitAction {
+    CONTINUE,
+    SNOOZE,
+    NONE,
+}
 
 data class SessionContext(val used: Long, val limit: Long)
 
@@ -299,6 +322,10 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                         data.nullable("worktreeFolder") { value, path ->
                             readText(value, path, ProtocolLimits.MAX_PATH_LENGTH)
                         },
+                    projectsFolder =
+                        data.nullable("projectsFolder") { value, path ->
+                            readText(value, path, ProtocolLimits.MAX_PATH_LENGTH)
+                        },
                     branchPrefix =
                         data.optional("branchPrefix") { value, path ->
                             readBounded(value, path, ProtocolLimits.MAX_PATH_LENGTH)
@@ -340,6 +367,9 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
         "mcp" to ::readMcp,
     )
 
+/** The most characters of a `sharedKey`, which are more than an address has. */
+private const val MAX_ADDRESS = 2100
+
 internal fun readProject(data: Fields) =
     EntityData.Project(
         name = data.text("name", ProtocolLimits.MAX_PROJECT_NAME_LENGTH),
@@ -354,6 +384,10 @@ internal fun readProject(data: Fields) =
                     }
                 }
             } ?: emptyList(),
+        sharedKey =
+            data.optional("sharedKey") { value, path -> readText(value, path, MAX_ADDRESS) },
+        address = data.optional("address") { value, path -> readText(value, path, MAX_ADDRESS) },
+        apart = data.optional("apart", ::readBoolean) == true,
     )
 
 internal fun readSession(data: Fields): EntityData.Session {
@@ -432,16 +466,23 @@ internal fun readSession(data: Fields): EntityData.Session {
             data.nullable("schedule") { value, path ->
                 readText(value, path, ProtocolLimits.MAX_ENTITY_ID_LENGTH)
             },
+        background = readBackground(data),
+        limitAction =
+            data.nullable("limitWait") { value, path ->
+                val action = Fields(readObject(value, path), path).string("action")
+                LimitAction.entries.find { it.name.lowercase() == action } ?: LimitAction.NONE
+            },
     )
 }
 
 /** Null for a line this version does not know. */
 private fun readSessionLine(value: JsonElement?): SessionLine? {
-    fun word(name: String) =
-        ((value as? JsonObject)?.get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content
+    fun field(name: String) = (value as? JsonObject)?.get(name) as? JsonPrimitive
+    fun word(name: String) = field(name)?.takeIf { it.isString }?.content
     val kind = SessionLineKind.entries.find { it.wire == word("kind") } ?: return null
     val text = word("text")?.takeIf { it.length in 1..MAX_SESSION_LINE_LENGTH } ?: return null
-    return SessionLine(kind, text)
+    val files = field("files")?.takeUnless { it.isString }?.longOrNull
+    return SessionLine(kind, text, files?.takeIf { it >= 2 })
 }
 
 private fun readSessionRequest(value: JsonElement, path: String): SessionRequest {

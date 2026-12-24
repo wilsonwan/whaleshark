@@ -9,6 +9,14 @@ const kinds = {
   },
   /** Comments on lines, which name their places themselves. */
   comments: { write: ({ text }: Excerpt) => text },
+  /** Lines of a terminal, in a fence that nothing in them can close. */
+  terminal: {
+    write: ({ source, text }: Excerpt) => {
+      const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+      const fence = "`".repeat(longest + 1);
+      return `From ${source}:\n\n${fence}\n${text}\n${fence}`;
+    },
+  },
 };
 
 export type ExcerptKind = keyof typeof kinds;

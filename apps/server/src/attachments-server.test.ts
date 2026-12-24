@@ -303,7 +303,11 @@ describe("on one server", () => {
       [first.id]: "queued",
       [second.id]: "queued",
     });
-    await client.client.call("sessions.unqueue", { session, entry: entry?.id as string });
+    const removal = { session, entry: entry?.id as string };
+    await client.client.call("sessions.unqueue", removal);
+    await client.client.call("sessions.restoreQueued", removal);
+    expect(await queueOf(client, session)).toEqual([entry]);
+    await client.client.call("sessions.unqueue", removal);
     expect(statesOf([first.id, second.id])).toEqual({
       [first.id]: "pending",
       [second.id]: "pending",

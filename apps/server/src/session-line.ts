@@ -29,7 +29,10 @@ export class LineFeed {
   offer(line: SessionLine | null): boolean {
     const shown = this.#shown;
     const now = this.#clock.now();
-    const same = shown?.line?.kind === line?.kind && shown?.line?.text === line?.text;
+    const same =
+      shown?.line?.kind === line?.kind &&
+      shown?.line?.text === line?.text &&
+      shown?.line?.files === line?.files;
     if (shown && !same && line?.kind === "step" && shown.line?.kind === "step") {
       const wait = Math.min(shown.at + stepIntervalMs - now, stepIntervalMs);
       if (wait > 0) {
@@ -67,7 +70,7 @@ export class RestingLines {
   constructor(db: DatabaseSync) {
     this.#answer = db.prepare(lastAnswerQuery);
     this.#failure = db.prepare(
-      `SELECT substr(json_extract(body, '$.error'), 1, 4000) AS text FROM timeline_items
+      `SELECT substr(coalesce(json_extract(body, '$.why'), json_extract(body, '$.error')), 1, 4000) AS text FROM timeline_items
        WHERE session_id = ? AND json_extract(body, '$.kind') = 'turn-end'
        ORDER BY seq DESC LIMIT 1`,
     );

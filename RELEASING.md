@@ -87,6 +87,10 @@ Review all four values in a pull request. Check that **Release rehearsal: stable
 both server archives, the AppImage, the Windows installer and a throwaway-signed
 test APK, then checks the draft files. Its one-day artefacts are for testing only.
 
+Run `pnpm test:deep` on the commit to release, on Linux and with nothing else heavy on the
+computer. It runs the second group of tests, which the checks on GitHub leave out, and ends with
+a list of what failed. Do not tag before that list is empty.
+
 ## Make a draft
 
 After both public files and the intended version reach `main` and checks pass,
@@ -154,13 +158,13 @@ newest nightly. A failed run needs no clean-up: the next run removes what it lef
 switches a schedule off after 60 days without activity in a public repository; enable the
 workflow again on its page.
 
-A push to `main` runs only the `check` jobs that its files need. A commit therefore counts as
-checked only when the newest result of every job on `main`, up to that commit, is a success. A
-job that failed, was cancelled or is still running blocks nightlies until it passes in a later
-run on `main` or is run again. The summary names the job and the commit: open that commit's
-`check` run and run its failed jobs again, or merge a repair. The search goes back to the
-newest nightly, and at most 100 commits. A change to `.github/workflows/check.yml` runs every
-job.
+A push to `main` runs every `check` job, one run at a time: a run that waits gives its place to a
+newer one, which also checks the commits of the run it replaced. A commit counts as checked only
+when its own run passed and the newest result of every job on `main`, up to that commit, is a
+success. A job that failed, was cancelled or is still running blocks nightlies until it passes in
+a later run on `main` or is run again. The summary names the job and the commit: open that
+commit's `check` run and run its failed jobs again, or merge a repair. The search goes back to
+the newest nightly, and at most 100 commits.
 
 ### Set up nightlies once
 

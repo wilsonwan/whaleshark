@@ -1,5 +1,6 @@
 import { maxSubagents, omittedSubagents, SubagentProgress } from "./subagent-progress.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PermissionMode } from "@whaleshark/protocol";
 import type {
@@ -127,6 +128,10 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
       files: true,
       audio: false,
       commands: true,
+    },
+    skills: {
+      folders: (home, _env, within) =>
+        [home, ...within].map((folder) => join(folder, ".fake/skills")),
     },
     tools: "http",
     title: (request) => fakeTitle(request, options.titleAnswer ?? "normal", "--title", options),

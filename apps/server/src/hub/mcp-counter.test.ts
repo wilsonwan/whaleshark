@@ -265,6 +265,24 @@ test("removing a computer stops its call at once and leaves the others alone", a
   await expect.poll(() => late.closed).toBe(true);
 });
 
+test("a call on an open connection reaches no server once the line of its computer does not count", async () => {
+  const server = add("tickets", http());
+  let calls = 0;
+  docs.handle = (request: Received, response) => {
+    if (request.body?.method === "tools/call") calls++;
+    serveDocs(request, response);
+  };
+  const [lamp, desk] = [join1(lampId), join1(deskId)];
+  lamp.send(call(1, server));
+  expect(await lamp.answer(1)).toMatchObject({ is: "result" });
+  db.prepare("DELETE FROM hub_members WHERE computer = ?").run(lampId);
+  lamp.send(call(2, server));
+  await expect.poll(() => lamp.closed).toBe(true);
+  desk.send(call(1, server));
+  expect(await desk.answer(1)).toMatchObject({ is: "result" });
+  expect(calls).toBe(2);
+});
+
 test("what is not a request, the number of a running call or too much ends the connection", async () => {
   const server = add("tickets", http());
   docs.handle = (request: Received, response) => {

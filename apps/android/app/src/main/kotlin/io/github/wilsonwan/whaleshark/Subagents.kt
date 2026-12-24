@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.runtime.*
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.SessionActions
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
 import kotlinx.coroutines.launch
@@ -113,17 +114,6 @@ internal fun subagentList(
     }
 }
 
-/** What to say about those that go on, or null when none does. */
-internal fun List<Subagent>.goingOn(): String? {
-    val asking = count { it.state == SubagentState.ASKS }
-    val running = count { it.state == SubagentState.RUNNING }
-    return when {
-        asking == 1 -> "1 subagent needs you"
-        asking > 1 -> "$asking subagents need you"
-        else -> runningSubagents(running)
-    }
-}
-
 internal fun runningSubagents(count: Int) =
     when (count) {
         0 -> null
@@ -158,6 +148,32 @@ internal fun List<HomeRow>.nested(): List<HomeRow> {
     }
 }
 
+/** The stops that the person asked for, by the key of what stops. */
+@Stable
+internal class Stops(private val machine: MachineSessions) {
+    private val running = mutableStateMapOf<String, Unit>()
+    private val problems = mutableStateMapOf<String, String>()
+
+    fun stopping(key: String) = key in running
+
+    fun problem(key: String) = problems[key]
+
+    fun stop(key: String, stop: suspend SessionActions.Writes.() -> SessionResult<Unit>) {
+        val connection = machine.connection ?: return
+        if (key in running) return
+        running[key] = Unit
+        problems -= key
+        machine.scope.launch {
+            try {
+                val result = machine.actions.write(connection, stop)
+                if (result is SessionResult.Failure) problems[key] = result.message
+            } finally {
+                running -= key
+            }
+        }
+    }
+}
+
 private const val PAGES_PER_LOOK = 5
 
 /**
@@ -165,8 +181,7 @@ private const val PAGES_PER_LOOK = 5
  */
 @Stable
 internal class SubagentBook(private val machine: MachineSessions, val session: String) {
-    private val stops = mutableStateMapOf<String, Unit>()
-    private val problems = mutableStateMapOf<String, String>()
+    val stops = Stops(machine)
 
     var older by mutableStateOf<List<TimelineItem>>(emptyList())
         private set
@@ -180,31 +195,17 @@ internal class SubagentBook(private val machine: MachineSessions, val session: S
     private var next by mutableStateOf<Long?>(null)
     private var ended by mutableStateOf(false)
 
-    fun stopping(subagent: Subagent) = subagent.key in stops
+    fun stopping(subagent: Subagent) = stops.stopping(subagent.key)
 
-    fun problem(subagent: Subagent) = problems[subagent.key]
+    fun problem(subagent: Subagent) = stops.problem(subagent.key)
 
-    fun stop(subagent: Subagent) {
-        val key = subagent.key
-        val connection = machine.connection ?: return
-        if (key in stops) return
-        stops[key] = Unit
-        problems -= key
-        machine.scope.launch {
-            try {
-                val result =
-                    machine.actions.write(connection) {
-                        when (subagent) {
-                            is Subagent.Child -> stop(key)
-                            is Subagent.Task -> stopSubagent(session, key)
-                        }
-                    }
-                if (result is SessionResult.Failure) problems[key] = result.message
-            } finally {
-                stops -= key
+    fun stop(subagent: Subagent) =
+        stops.stop(subagent.key) {
+            when (subagent) {
+                is Subagent.Child -> stop(subagent.key)
+                is Subagent.Task -> stopSubagent(session, subagent.key)
             }
         }
-    }
 
     fun hasOlder(snapshot: TimelineSnapshot) =
         if (next == null) snapshot.older && snapshot.items.isNotEmpty() else !ended
