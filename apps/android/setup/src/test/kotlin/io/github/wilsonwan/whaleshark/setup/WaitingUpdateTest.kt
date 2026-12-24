@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
@@ -32,6 +33,8 @@ class WaitingUpdateTest : SetupFixture() {
     private lateinit var link: ScriptedServer.Link
     @Volatile private var login: suspend (SignInHandler) -> Unit = {}
     @Volatile private var channel: suspend () -> Unit = {}
+    @Volatile private var closing: suspend (Int) -> Unit = {}
+    private val opened = AtomicInteger()
     @Volatile private var permission = true
     @Volatile private var verification: LaunchPause? = null
 
@@ -44,6 +47,7 @@ class WaitingUpdateTest : SetupFixture() {
             val opened = client.connect(address, type, trusts)
             if (opened !is SshConnectResult.Connected) return@SshClient opened
             val remote = opened.connection
+            val number = this.opened.incrementAndGet()
             SshConnectResult.Connected(
                 object : SshConnection by remote {
                     override suspend fun signIn(
@@ -61,6 +65,11 @@ class WaitingUpdateTest : SetupFixture() {
                     override suspend fun run(command: String): SshCommand? {
                         if (command == "sh -s") channel()
                         return remote.run(command)
+                    }
+
+                    override suspend fun close() {
+                        closing(number)
+                        remote.close()
                     }
                 }
             )
@@ -113,6 +122,29 @@ class WaitingUpdateTest : SetupFixture() {
         assertTrue(server.sessionsOpened.get() >= opened + 3)
         assertFalse(setup.progress.value.canCancel)
         assertEquals("There is no waiting update.", setup.cancelUpdate().refusal().message)
+    }
+
+    @Test
+    fun theNewServerIsReadWhileTheOldLinkStillCloses() = loopback {
+        live()
+        val firstOpened = 1
+        val closes = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        closing = { number ->
+            if (number == firstOpened) {
+                closes.complete(Unit)
+                release.await()
+            }
+        }
+        scripts.before = { command, _ -> if (command == "install") login = { closes.await() } }
+        try {
+            assertEquals(Outcome.Installed("1.2.3"), setup.update(true))
+            assertNull(setup.progress.value.refreshFailure)
+        } finally {
+            release.complete(Unit)
+        }
+        machine.state.first { it !is MachineState.Connected }
+        machine.state.first { it is MachineState.Connected }
     }
 
     @Test
