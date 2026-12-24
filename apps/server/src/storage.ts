@@ -31,10 +31,10 @@ import {
   type DatabaseInfo,
 } from "./database.ts";
 import { ExitError, exitCode, osReason, unusable } from "./exit.ts";
+import { PatientDatabase } from "./full-disk.ts";
 import { log } from "./log.ts";
 import { runMigrations } from "./migrate.ts";
 import { latestVersion, type Migration } from "./migrations.ts";
-import { MeasuredDatabase } from "./record/statements.ts";
 
 export interface StorageOptions {
   /** The data folder, by its real path. The caller holds its lock. */
@@ -46,7 +46,7 @@ export interface StorageOptions {
 
 /** The open database, and whether a stop signal ended the start before it was ready. */
 export interface Storage {
-  db: DatabaseSync;
+  db: PatientDatabase;
   path: string;
   backupsFolder: string;
   /** A stop signal arrived before the database reached the server's version. */
@@ -77,9 +77,9 @@ export async function openStorage(options: StorageOptions): Promise<Storage> {
   }
   if (!existing.db) createDatabaseFile(path);
 
-  let db: DatabaseSync;
+  let db: PatientDatabase;
   try {
-    db = openDatabase(path, MeasuredDatabase);
+    db = openDatabase(path, PatientDatabase) as PatientDatabase;
   } catch (error) {
     throw openFailure(error, path, `open the database ${path}`, backupNote);
   }

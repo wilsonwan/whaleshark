@@ -282,7 +282,11 @@ export function checkChange(info: Report, state: ConnectionState, update: boolea
   const installed = info.system ? info.current : (running ?? info.current);
   const newer = [info.current, running].some((v) => version(v) && compare(v, info.version!) > 0);
   if (newer || (state.state === "incompatible" && !tooOld(state)))
-    throw new SetupError("The server is newer than this app. Update this app.");
+    throw new SetupError(
+      tooOld(state)
+        ? "This app has no newer server for it. Update this app."
+        : "The server is newer than this app. Update this app.",
+    );
   const older = tooOld(state) || (version(installed) && compare(installed, info.version) < 0);
   if (update ? !older : !!installed || tooOld(state))
     throw new SetupError("The installed server changed. Check again.");

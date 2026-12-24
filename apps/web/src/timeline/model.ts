@@ -127,6 +127,8 @@ export interface ToolCall extends ItemFields {
   status: ToolStatus;
   /** How long it ran in milliseconds, once it is no longer running. Or null. */
   duration: number | null;
+  /** How long it waited for answers so far, in milliseconds. Present only while it runs. */
+  waited?: number;
 }
 
 /**

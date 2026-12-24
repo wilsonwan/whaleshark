@@ -7,6 +7,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalFocusManager
@@ -14,18 +15,23 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 @Composable
-internal fun MessageLine(message: String, align: TextAlign? = null) {
+internal fun MessageLine(
+    message: String,
+    align: TextAlign? = null,
+    color: Color = MaterialTheme.colorScheme.error,
+) {
     Text(
         message,
         Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.error,
+        color = color,
         textAlign = align,
     )
 }
@@ -35,11 +41,12 @@ internal fun Composer(
     controls: ComposerState,
     session: EntityData.Session,
     name: String,
-    connection: Connected?,
+    state: MachineState?,
     room: Dp,
     ask: Ask? = null,
     after: () -> Long = { 0 },
 ) {
+    val connection = state as? Connected
     val draft = controls.draft
     val hold = session.hold
     val agents = controls.machine.agents
@@ -50,7 +57,7 @@ internal fun Composer(
         else draft.attachmentProblem(agent)
     val reserved = controls.reserved
     var confirm by remember(controls, hold, connection, session.running) { mutableStateOf(false) }
-    val offline = if (connection == null) "Not connected to $name." else null
+    val offline = offline(name, state)
     val warning = draft.warning("Messages", ProtocolLimits.MAX_MESSAGE_LENGTH)
     val sending = controls.busy(Operation.SEND)
     val stopping = controls.busy(Operation.STOP)
@@ -142,7 +149,7 @@ internal fun Composer(
             "send",
             disabled =
                 when {
-                    offline != null -> offline
+                    offline != null -> offline.text
                     reserved -> "Updating the queued message."
                     sending -> if (editing) "Saving the message." else "Sending the message."
                     controls.sendsWhenWritten -> "Writing the last words, then sending."
@@ -196,7 +203,7 @@ internal fun Composer(
                     EndLook.STOP,
                     "Stop",
                     "stop",
-                    disabled = offline ?: "Stopping the agent.".takeIf { stopping },
+                    disabled = offline?.text ?: "Stopping the agent.".takeIf { stopping },
                     act = stop,
                 )
             action == null || talking && !something -> null
@@ -238,7 +245,7 @@ internal fun Composer(
             if (sending || stopping || controls.busy(Operation.UNQUEUE))
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             warning?.let { MessageLine(it) }
-            offline?.let { MessageLine(it) }
+            offline?.let { OfflineLine(it) }
             controls.failure?.let { MessageLine(it) }
             if (controls.failure != null && controls.tooOldToSwitch) UpdateHere(controls.machine)
             controls.request

@@ -199,6 +199,29 @@ class ServerUpdateTest : SetupFixture() {
     }
 
     @Test
+    fun aNewerServerThatWaitsForARestartIsNotCalledOlder() = loopback {
+        computer("1.0.0")
+        scripts.probe = scripts.probe.replace(Regex("current=.*"), "current=1.3.0")
+        open()
+        val ready = setup.setupState.first { it is SetupState.Ready } as SetupState.Ready
+        assertEquals(Status.NEWER, ready.status)
+        assertNull(ready.message)
+        assertEquals(UpdateStage.None, update.stage.first { it == UpdateStage.None })
+    }
+
+    @Test
+    fun aServerTooOldForTheAppIsNeverCalledNewer() = loopback {
+        computer("1.3.0", major = 0)
+        open()
+        val ready = setup.setupState.first { it is SetupState.Ready } as SetupState.Ready
+        assertEquals(
+            "This app has no newer server for ${machine.name}. Update this app.",
+            ready.message,
+        )
+        assertEquals(UpdateStage.None, update.stage.first { it == UpdateStage.None })
+    }
+
+    @Test
     fun twoAppsShareOneUpdateAndTheNewerVersionWins() = loopback {
         computer()
         scripts.told(update = "$OTHER person wait 1.2.3")

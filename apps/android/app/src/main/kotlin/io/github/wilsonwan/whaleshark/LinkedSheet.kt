@@ -239,8 +239,10 @@ internal fun LinkedSheet(
     dismiss: () -> Unit,
 ) {
     val book = rememberLinkBook(machine, view.session)
-    val connection = machine.link.state.collectAsState().value as? Connected
+    val state = machine.link.state.collectAsState().value
+    val connection = state as? Connected
     val online = connection != null
+    val offline = offline(machine.name, state)
     LaunchedEffect(book, connection) { book.refresh(force = false) }
     val close = {
         book.settleNotes()
@@ -283,14 +285,14 @@ internal fun LinkedSheet(
                 Box(Modifier.weight(1f)) { MessageLine(notSignedIn(machine.name)) }
                 GitHubSignInButton(machine.gitHub, "links-sign-in")
             }
-        if (links != null && !online) Notice { MessageLine("Not connected to ${machine.name}.") }
+        offline?.takeIf { links != null }?.let { Notice { OfflineLine(it) } }
         val refresh =
             if (links != null && online) Refresh(book.refreshing) { book.refresh(force = true) }
             else null
         Box(Modifier.weight(1f, fill = false)) {
             PullArea(refresh, Modifier.fillMaxWidth()) {
                 val pieces = remember(links) { links?.pieces().orEmpty() }
-                if (pieces.isEmpty()) NoLinks(book, online, machine.name)
+                if (pieces.isEmpty()) NoLinks(book, offline)
                 else
                     LazyColumn(
                         Modifier.fillMaxWidth().testTag("links").refreshes(refresh),
@@ -359,13 +361,13 @@ private fun Unlinked(book: LinkBook, link: SessionLink, modifier: Modifier) {
 }
 
 @Composable
-private fun NoLinks(book: LinkBook, online: Boolean, name: String) {
+private fun NoLinks(book: LinkBook, offline: Offline?) {
     val failure = book.failure
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         when {
             book.links != null ->
                 Quiet(LineIcons.gitPullRequest, "Nothing is linked to this session.")
-            !online -> Quiet(LineIcons.circleAlert, "Not connected to $name.")
+            offline != null -> Quiet(LineIcons.circleAlert, offline.text)
             failure != null -> {
                 Quiet(LineIcons.circleAlert, failure.shortenPulls())
                 Action("Try again", "retry-links", Modifier.padding(bottom = 24.dp)) {

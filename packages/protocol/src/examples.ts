@@ -3021,6 +3021,7 @@ export const itemExamples: readonly unknown[] = [
     tool: { kind: "read", path: "README.md", lines: null },
     status: "running",
     duration: null,
+    waited: 9000,
   },
   {
     ...envelope(14, 15),

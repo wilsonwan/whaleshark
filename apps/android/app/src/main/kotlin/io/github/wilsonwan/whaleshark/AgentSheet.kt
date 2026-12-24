@@ -71,10 +71,6 @@ internal fun AgentSheet(
     val stuck = choices.offered.any { it.id == looked && it.state != AgentState.READY }
     LaunchedEffect(lists, looked) { if (stuck) lists.checkAgents() }
 
-    fun startWith(ref: ModelRef, before: ModelRef?) {
-        val next = choices.shortListBasis(ref, lists.recent)
-        state.basis = next.copy(recent = listOfNotNull(before) + next.recent)
-    }
     fun pick(ref: ModelRef) {
         if (busy) return
         val models = choices.models
@@ -99,10 +95,7 @@ internal fun AgentSheet(
             }
             else -> return
         }
-        if (page == SheetPage.ALL) {
-            startWith(ref, current)
-            state.page = SheetPage.MODEL
-        }
+        close()
     }
     fun back() {
         state.page = if (page == SheetPage.SWITCH) state.askedOn else SheetPage.MODEL
@@ -114,10 +107,7 @@ internal fun AgentSheet(
     LaunchedEffect(page, choices.agentId, target == null) {
         if (page != SheetPage.SWITCH) return@LaunchedEffect
         val ref = state.asked
-        if (ref != null && ref.agent == choices.agentId) {
-            startWith(ref, basis.current)
-            state.page = SheetPage.MODEL
-        } else if (target == null) back()
+        if (ref != null && ref.agent == choices.agentId) close() else if (target == null) back()
     }
 
     Sheet(title, close, heading = false, middle = true) {
@@ -136,7 +126,7 @@ internal fun AgentSheet(
                             choices,
                             running,
                             choices.shortList(basis),
-                            automatic,
+                            automatic?.then(close),
                             options,
                             { pick(it) },
                             all = {

@@ -74,6 +74,7 @@ import {
   selectTarget,
   useMemory,
 } from "./memory";
+import { lastUsed } from "./last-used";
 import { carriedText, modeToStart, startingChoice, useModelsOf, usePreset } from "./starting";
 import { useWorktreeChoice } from "./WorktreeChoice";
 import { automationRequest, chooseTarget, startNewSession } from "./start";
@@ -177,7 +178,16 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   }, [inputs, project]);
   const agents = list.status === "listed" ? pickable(list.agents, insisted) : [];
   const preset = usePreset(source, list.status === "listed" ? list.agents : null);
-  const choice = startingChoice(agents, picked.model, preset);
+  const sessions = state?.sessions;
+  const machineId = source.forMachine ? target?.id : undefined;
+  const used = useMemo(
+    () =>
+      lastUsed(
+        (sessions ?? []).filter((row) => machineId === undefined || row.machine === machineId),
+      ),
+    [sessions, machineId],
+  );
+  const choice = startingChoice(agents, picked.model, preset, used);
   const agent = choice?.agent ?? null;
   const chosenAgent = agents.find((entry) => entry.id === agent);
   const unable = automation && chosenAgent?.tools === false;

@@ -256,14 +256,7 @@ private fun ForgeRow.badges(): List<ForgeState> =
 
 private fun ForgeRow.details(): String =
     when (this) {
-        is ForgePull ->
-            "#$number · ${author?.login ?: "ghost"} · $head into $base · " +
-                listOfNotNull(
-                        "+$additions".takeIf { additions > 0 },
-                        "−$deletions".takeIf { deletions > 0 },
-                        "in ${plural(changedFiles, "file")}",
-                    )
-                    .joinToString(" ")
+        is ForgePull -> "#$number · ${author?.login ?: "ghost"} · $head into $base"
         is ForgeIssue -> "#$number · ${author?.login ?: "ghost"} · ${plural(comments, "comment")}"
         is ForgeDetail -> "#$number · ${author?.login ?: "ghost"} · ${plural(comments, "comment")}"
         is ForgeRun ->
@@ -309,10 +302,24 @@ internal fun ForgeHeader(row: ForgeRow, now: Long, modifier: Modifier = Modifier
                 style = MaterialTheme.typography.titleLarge,
             )
         }
+        val counts = LocalWhalesharkColors.current
         Text(
-            revealHidden(
-                (row.details() + " · updated " + ago(row.updatedAt, now)).forgePlain().oneLine()
-            ),
+            buildAnnotatedString {
+                append(revealHidden(row.details().forgePlain().oneLine()))
+                if (row is ForgePull) {
+                    append(" · ")
+                    if (row.additions > 0)
+                        withStyle(SpanStyle(counts[ColorTokens.diffAddFg])) {
+                            append("+${row.additions} ")
+                        }
+                    if (row.deletions > 0)
+                        withStyle(SpanStyle(counts[ColorTokens.diffDelFg])) {
+                            append("−${row.deletions} ")
+                        }
+                    append("in ${plural(row.changedFiles, "file")}")
+                }
+                append(" · updated ${ago(row.updatedAt, now)}")
+            },
             inlineContent = marks,
             color = colors.onSurfaceVariant,
             style = MaterialTheme.typography.bodyMedium,

@@ -458,6 +458,8 @@ describe("choosing the machine", () => {
   test("a picked model, level and permission mode go along to another connection that has them, and a line says when one does not", async () => {
     const { local, remote, there, user, chooseEffort, expectChoices } = await sample();
     await local();
+    await expectChoices({ mode: "Full access", model: "Sample large", effort: "High" });
+    await chooseModel(user, /^Sample small/);
     await chooseModel(user, /^Sample large/);
     await chooseEffort("High");
     await chooseMode(user, "Ask for everything");

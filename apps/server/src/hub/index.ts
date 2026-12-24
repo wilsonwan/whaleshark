@@ -73,6 +73,7 @@ export interface HubOptions {
   notify: (notice: ChangeNotice) => void;
   inWsl?: boolean;
   deliver?: typeof deliver;
+  network?: () => string;
 }
 
 /** The part of the server that shares sessions with guests, as far as the hub has to ask it. */
@@ -138,6 +139,7 @@ export class Hub {
       automationName: options.automationName,
       takeOwn: (notices) => this.#keeper.take(id, notices),
       deliver: options.deliver,
+      network: options.network,
     });
     this.#use();
     options.saved.onKept(setting, () => {

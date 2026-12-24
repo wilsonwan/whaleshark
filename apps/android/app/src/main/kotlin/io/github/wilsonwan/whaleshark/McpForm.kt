@@ -82,7 +82,8 @@ internal fun McpFormPage(
         return found.copy(inputs = found.inputs + (McpInput.NAME to name))
     }
     val problems = if (form.checked) check() else McpProblems()
-    val connected = machine.state() is MachineState.Connected
+    val state = machine.state()
+    val connected = state is MachineState.Connected
     val saving = book.busy(McpBook.FORM) || hubBook?.changes?.busy(HubMcpBook.ADD) == true
     fun edit(change: McpDraft.() -> McpDraft) {
         if (!saving) form.draft = form.draft.change()
@@ -105,7 +106,8 @@ internal fun McpFormPage(
         detail = ofComputer(machine, machines),
         bottom = {
             Column(side.padding(vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
-                if (!connected) MessageLine("Not connected to ${sessions.name}.")
+                val offline = offline(sessions.name, state)
+                if (offline != null) OfflineLine(offline)
                 else
                     (hubBook?.changes?.problem(HubMcpBook.ADD) ?: book.problem(McpBook.FORM))?.let {
                         McpProblem(it, sessions)

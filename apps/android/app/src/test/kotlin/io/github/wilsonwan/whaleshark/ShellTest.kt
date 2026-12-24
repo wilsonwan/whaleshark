@@ -265,7 +265,7 @@ internal fun SemanticsNodeInteractionsProvider.dismissSheet(title: String) {
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = ScriptedApp::class, qualifiers = "w400dp-h900dp")
-abstract class ShellFixture(private val setupShown: Boolean = true) {
+abstract class ShellFixture {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     internal val app
         get() = compose.activity.application as ScriptedApp
@@ -293,7 +293,6 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
     fun loaded() {
         awaitTag("add")
         compose.waitUntil(10000) { app.watch.settingsLoaded }
-        if (setupShown) compose.runOnIdle { app.watch.updateSetup { copy(shown = true) } }
     }
 
     internal fun dismissSheet(title: String) = compose.dismissSheet(title)

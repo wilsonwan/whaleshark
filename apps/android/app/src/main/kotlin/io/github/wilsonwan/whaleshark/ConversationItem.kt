@@ -297,6 +297,8 @@ internal fun UserText(
     }
 }
 
+private const val MOST_LINES = 6
+
 internal val disclosureMotion = tween<Float>(160)
 
 private fun Modifier.reveal(progress: State<Float>?): Modifier =
@@ -314,15 +316,18 @@ internal fun Disclosure(
     icon: ImageVector,
     line: ToolLine,
     hasDetails: Boolean = true,
+    face: StepFace? = null,
+    startsOpen: Boolean = false,
     detail: @Composable () -> Unit,
 ) {
-    var expanded by rememberSaveable(hasDetails) { mutableStateOf(false) }
+    var expanded by rememberSaveable(hasDetails, startsOpen) { mutableStateOf(startsOpen) }
     DisclosureRow(
         label,
         icon,
         line,
         expanded && hasDetails,
         "disclosure",
+        face ?: StepFace(line.title, end = line.end),
         if (hasDetails) ({ expanded = !expanded }) else null,
         detail,
     )
@@ -335,6 +340,7 @@ private fun DisclosureRow(
     line: ToolLine,
     expanded: Boolean,
     tag: String,
+    face: StepFace,
     toggle: (() -> Unit)?,
     detail: (@Composable () -> Unit)? = null,
 ) {
@@ -365,35 +371,25 @@ private fun DisclosureRow(
         if (line.status == "running") RunningMark(size = 20.dp)
         else
             Icon(
-                icon,
+                if (line.problem) LineIcons.circleX else icon,
                 contentDescription = null,
                 Modifier.size(20.dp),
                 tint = if (line.problem) error else muted,
             )
         Text(
-            remember(line.title) { revealHidden(line.title) },
+            rememberFaceTitle(face, muted),
             Modifier.weight(1f),
-            maxLines = 1,
-            overflow = cutOf(line.endsWithPath, lines = 1),
+            maxLines = if (expanded) MOST_LINES else 1,
+            overflow =
+                cutOf(
+                    line.endsWithPath && face.folder.isEmpty(),
+                    lines = if (expanded) MOST_LINES else 1,
+                ),
             inlineContent = marks,
             style = quietText,
         )
-        val end =
-            listOf(
-                    line.status
-                        .takeUnless { it == "running" || it == "done" || it == WAITING }
-                        .orEmpty()
-                        .replaceFirstChar(Char::uppercase),
-                    line.end,
-                )
-                .filter(String::isNotEmpty)
-                .joinToString(" · ")
-        if (end.isNotEmpty())
-            Text(
-                end,
-                color = if (line.problem) error else muted,
-                style = quietText,
-            )
+        if (face.lines != null) Row(horizontalArrangement = countGap) { ChangeCounts(face.lines) }
+        if (face.end.isNotEmpty()) Text(face.end, color = muted, style = quietText)
         if (toggle != null)
             Icon(
                 LineIcons.chevronRight,
@@ -406,7 +402,7 @@ private fun DisclosureRow(
     }
     if (expanded && detail != null)
         Surface(
-            Modifier.fillMaxWidth().padding(bottom = 8.dp).reveal(progress),
+            Modifier.fillMaxWidth().padding(start = 36.dp, bottom = 8.dp).reveal(progress),
             MaterialTheme.shapes.medium,
             MaterialTheme.colorScheme.surfaceContainer,
         ) {
@@ -420,20 +416,21 @@ private fun DisclosureRow(
 private fun ToolRecord(run: ItemContent.ToolRun, waits: Boolean, onParsed: () -> Unit) {
     val folder = LocalSessionFolder.current.path
     val line = remember(run, waits, folder) { run.line(waits, folder) }
+    val face = remember(run, line, folder) { run.face(line, folder) }
     val tool = run.tool
     val hasDetails =
         tool !is Tool.Other ||
             !tool.input.isNullOrEmpty() ||
             !tool.output.output.isNullOrEmpty() ||
             tool.output.outputTruncated
-    Disclosure(line.name, tool.icon, line, hasDetails) {
+    Disclosure(line.name, tool.icon, line, hasDetails, face, run.startsOpen) {
         when (tool) {
-            is Tool.Edit -> ConversationDiff(tool)
+            is Tool.Edit -> ConversationDiff(tool, named = tool.changes.size == 1)
             is Tool.Read -> Revealed(tool.subject())
             is Tool.Command -> {
-                Monospace(tool.command)
+                if (tool.needsRoom || tool.output.output.isNullOrEmpty()) Monospace(tool.command)
                 tool.exitCode?.takeIf { it != 0L }?.let { Text("Exit $it") }
-                Output(tool.output, onParsed)
+                Output(tool.output, onParsed, short = run.failed)
             }
             is Tool.Search -> {
                 Revealed(tool.subject())
@@ -452,7 +449,8 @@ private fun ToolRecord(run: ItemContent.ToolRun, waits: Boolean, onParsed: () ->
 }
 
 @Composable
-private fun Output(output: ToolOutput, onParsed: () -> Unit) {
+private fun Output(output: ToolOutput, onParsed: () -> Unit, short: Boolean = false) {
+    var all by rememberSaveable { mutableStateOf(false) }
     val afterParsing by rememberUpdatedState(onParsed)
     val hadOutputOnOpen = remember { !output.output.isNullOrEmpty() }
     if (output.outputTruncated) Text("Output cut by the server")
@@ -464,8 +462,10 @@ private fun Output(output: ToolOutput, onParsed: () -> Unit) {
             if (update) afterParsing()
         }
     lines?.let {
-        if (it.hidden > 0) Text("${it.hidden} earlier lines not shown")
-        Copyable(raw) { Monospace(it.text) }
+        val end = remember(it, short, all) { if (short && !all) it.end() else null }
+        if (end != null) Action("Show all output", "show-output") { all = true }
+        else if (it.hidden > 0) Text("${it.hidden} earlier lines not shown")
+        Copyable(raw) { Monospace(end ?: it.text) }
     }
 }
 

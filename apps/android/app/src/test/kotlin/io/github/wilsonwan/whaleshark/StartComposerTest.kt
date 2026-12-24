@@ -400,6 +400,8 @@ class StartComposerTest : ShellFixture() {
         }
         tag("agent-older").performScrollTo().performClick()
         tap("model-default")
+        testScheduler.runCurrent()
+        tap("model")
         tag("sheet-mode").assertDoesNotExist()
         dismissSheet("Model")
         tag("message").performTextReplacement("go")

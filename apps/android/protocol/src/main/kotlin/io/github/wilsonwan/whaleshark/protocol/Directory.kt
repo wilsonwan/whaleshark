@@ -98,6 +98,8 @@ sealed interface EntityData {
         val line: SessionLine? = null,
         val parent: String? = null,
         val workingSince: Long? = null,
+        val startedBy: String? = null,
+        val schedule: String? = null,
     ) : EntityData {
         override val kind: String
             get() = "session"
@@ -422,6 +424,14 @@ internal fun readSession(data: Fields): EntityData.Session {
             },
         line = readSessionLine(data.json["line"]),
         workingSince = if ("workingSince" in data.json) data.count("workingSince") else null,
+        startedBy =
+            data.nullable("startedBy") { value, path ->
+                readText(value, path, ProtocolLimits.MAX_ENTITY_ID_LENGTH)
+            },
+        schedule =
+            data.nullable("schedule") { value, path ->
+                readText(value, path, ProtocolLimits.MAX_ENTITY_ID_LENGTH)
+            },
     )
 }
 
