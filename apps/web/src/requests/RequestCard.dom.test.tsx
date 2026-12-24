@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi, onTestFinished } from "vite-plus/test";
 import type { FileChange } from "../diff";
-import type { ConnectionStatus, Outcome, Session } from "../sessions";
+import { failed, type ConnectionStatus, type Outcome, type Session } from "../sessions";
 import { errorCode, sayInsteadFeature } from "@whaleshark/protocol";
 import {
   createMockDictationSource,
@@ -14,6 +14,7 @@ import {
   showView,
   toggleSidebar,
 } from "../test/app";
+import { deferred, done } from "../test/agents";
 import { approvalRequest, questionRequest, secretRequest, trustRequest } from "../test/requests";
 import { minute, needing, openItem, project, session, T0 } from "../test/sessions";
 import { approvalChoices, requestClosedText, type Request } from "./model";
@@ -1064,6 +1065,67 @@ describe("dictating an answer from another page", () => {
     expect(away.queryByRole("button", { name: "Go back" })).toBeNull();
     await user.click(away.getByRole("button", { name: "Copy text" }));
     expect(await navigator.clipboard.readText()).toBe("Ports first");
+  });
+});
+
+describe("a written answer that nothing took", () => {
+  const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  const inBox = " What you wrote is in the box.";
+
+  test.each([
+    ["Your answer", questionRequest(), "The question no longer waits for an answer."],
+    ["What to do instead", approvalRequest(), "The request no longer waits for an answer."],
+  ])(
+    "%s stands in the message box when the request closes elsewhere",
+    async (name, request, why) => {
+      const { user, source } = start([asking(request)]);
+      await open();
+      await user.type(box(), "Follow up");
+      await user.type(await screen.findByRole("textbox", { name }), "Ports first");
+      act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+      expect(box().value).toBe("Follow up\nPorts first");
+      expect(screen.getByText(why + inBox)).toBeTruthy();
+    },
+  );
+
+  test("it stands there too when the request had closed as it was sent, but not once it was taken", async () => {
+    const { user, source } = start([asking(questionRequest())]);
+    const closed = failed<void>(requestClosedText, errorCode.requestClosed);
+    const answer = vi.spyOn(source, "answer").mockResolvedValueOnce(closed);
+    const send = async (words: string) => {
+      await user.type(await screen.findByRole("textbox", { name: "Your answer" }), words);
+      await user.click(screen.getByRole("checkbox", { name: /Tests/ }));
+      await user.click(screen.getByRole("button", { name: "Send answers" }));
+    };
+    await open();
+    await send("Too late");
+    await screen.findByText(requestClosedText);
+    act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+    expect(box().value).toBe("Too late");
+
+    const reply = deferred<Outcome<void>>();
+    answer.mockReturnValueOnce(reply.promise);
+    await user.clear(box());
+    ask(source, asking(questionRequest("r3"), "a", T0));
+    await send("At once");
+    act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+    expect(box().value).toBe("");
+    await act(async () => reply.resolve(closed));
+    expect(box().value).toBe("At once");
+
+    await user.clear(box());
+    ask(source, asking(questionRequest("r2"), "a", T0));
+    answer.mockResolvedValueOnce(done());
+    await send("In time");
+    await waitFor(() => expect(answer).toHaveBeenCalledTimes(3));
+    const away = { ...source.getConnection(), source: "server", state: { state: "waiting" } };
+    const connection = vi.spyOn(source, "getConnection");
+    connection.mockReturnValue(away as unknown as ConnectionStatus);
+    act(() => source.put({ sessions: [asking(questionRequest("r2"), "a", T0)] }));
+    connection.mockRestore();
+    act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+    expect(queryCard()).toBeNull();
+    expect(box().value).toBe("");
   });
 });
 
