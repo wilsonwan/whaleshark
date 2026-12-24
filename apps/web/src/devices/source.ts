@@ -33,6 +33,8 @@ export interface DevicePort {
     quality: DeviceQuality,
     receive: (message: ScreenMessage) => void,
   ): ShownScreen;
+  /** Lets the agent go on that waits because the person used the device. */
+  giveBack(device: string): void;
 }
 
 /** The devices behind one connection. */
@@ -78,6 +80,9 @@ export function createDeviceServerSource(server: DesktopServer): DeviceSource {
           stop();
           void call("devices.unwatch", {});
         };
+      },
+      giveBack(device) {
+        void call("devices.giveBack", { device });
       },
       show(device, quality, receive) {
         const transfer = reserve(server);

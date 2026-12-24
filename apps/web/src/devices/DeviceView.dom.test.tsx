@@ -355,3 +355,61 @@ test("closing the window ends the view, and the tab says where the device is unt
   expect(screen.queryByText("The device has a window of its own")).toBeNull();
   expect(at.requests("devices.detach")).toHaveLength(2);
 });
+
+test("under the device stands what the agent does, and the person can give the device back", async () => {
+  const at = await start(["devices", "device-input", "device-use"]);
+  await openTab(at.user);
+  await at.list({ tools: "ready", devices: [pixel] });
+  await at.attached();
+  const used = (use: Device["use"]) =>
+    at.changed({ tools: "ready", devices: [{ ...pixel, ...(use && { use }) }] });
+  await used({ session: "s1", act: "type" });
+  screen.getByText("types");
+  screen.getByText("The agent uses the device");
+  expect(screen.queryByRole("button", { name: "Give back" })).toBeNull();
+
+  await used({ session: "s1", person: {} });
+  screen.getByText("The agent waits while you use it");
+  await used({ session: "s1", person: { goesOnIn: 9 } });
+  screen.getByText("goes on in 9 s");
+  screen.getByText("The agent goes on soon");
+  await at.user.click(screen.getByRole("button", { name: "Give back" }));
+  expect(at.requests("devices.giveBack").map(({ params }) => params)).toEqual([
+    { device: pixel.id },
+  ]);
+  await used({ session: "s1" });
+  screen.getByText("uses the device");
+  await used(undefined);
+  expect(screen.queryByText("uses the device")).toBeNull();
+});
+
+test("a server that does not say who uses a device has no line for it", async () => {
+  const at = await start(["devices", "device-input"]);
+  await openTab(at.user);
+  await at.list({ tools: "ready", devices: [{ ...pixel, use: { session: "s1", act: "tap" } }] });
+  await at.attached();
+  expect(screen.queryByText("taps")).toBeNull();
+});
+
+test("the agent of another session is named, under the device and in the list", async () => {
+  const at = await start(["devices", "device-use"]);
+  await act(async () => {
+    at.fake.changed(1, "e", 3, 4, [sessionEntity("s2", 4, { title: "Check the dark colours" })]);
+    await flush();
+  });
+  await openTab(at.user);
+  const use = { session: "s2", act: "tap" } as const;
+  await at.list({ tools: "ready", devices: [{ ...pixel, use }] });
+  const isSaid = (words: string) =>
+    expect(screen.getAllByRole("status").map(({ textContent }) => textContent)).toContain(words);
+  isSaid("The agent of “Check the dark colours” uses the device");
+  await at.changed({ tools: "ready", devices: [{ ...pixel, use: { session: "s9" } }] });
+  isSaid("Another agent uses the device");
+
+  const own = { ...tablet, use: { session: "s1" } };
+  await at.changed({ tools: "ready", devices: [{ ...pixel, use }, own] });
+  await at.user.click(screen.getByRole("button", { name: /Show all devices/ }));
+  const rows = within(screen.getByRole("list", { name: "Devices" })).getAllByRole("listitem");
+  expect(rows[0]!.textContent).toContain("Android 17 · “Check the dark colours” uses it");
+  expect(rows[1]!.textContent).toContain("Android 16 · the agent uses it");
+});

@@ -172,12 +172,7 @@ describe("an action of an agent", () => {
           title: "Allow this action on Pixel 9?",
           subject: {
             name: "device_act",
-            input: previewJson({
-              action: "tap",
-              ref: 1,
-              replace: false,
-              item: "button Delete all",
-            }),
+            input: previewJson({ action: "tap", item: "button Delete all" }),
           },
         },
       });

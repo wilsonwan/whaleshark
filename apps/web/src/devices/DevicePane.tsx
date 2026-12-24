@@ -1,11 +1,17 @@
 import { useRef, useState, type ReactNode } from "react";
-import { deviceInputFeature, type Device, type DeviceInput } from "@whaleshark/protocol";
+import {
+  deviceInputFeature,
+  deviceUseFeature,
+  type Device,
+  type DeviceInput,
+} from "@whaleshark/protocol";
 import { ArrowLeft, Camera, Circle, RotateCwSquare } from "lucide-react";
 import { useAttach } from "../composer";
 import { hasFeature, useConnection, type Session } from "../sessions";
 import { IconButton } from "../ui/IconButton";
 import { Bar } from "./Bar";
 import { DeviceScreen, type ScreenHandle } from "./DeviceScreen";
+import { DeviceUseLine } from "./DeviceUseLine";
 import { photograph } from "./photo";
 import type { DevicePort } from "./source";
 
@@ -37,7 +43,8 @@ export function DevicePane({
   const [isLive, setLive] = useState(false);
   const [isTaking, setTaking] = useState(false);
   const attach = useAttach(session);
-  const takesInput = hasFeature(useConnection(), deviceInputFeature);
+  const connection = useConnection();
+  const takesInput = hasFeature(connection, deviceInputFeature);
   const take = async () => {
     setTaking(true);
     const name = `Screen of ${device.name}.png`;
@@ -76,6 +83,13 @@ export function DevicePane({
         takesInput={takesInput}
         onLive={setLive}
       />
+      {hasFeature(connection, deviceUseFeature) && (
+        <DeviceUseLine
+          use={device.use}
+          session={session}
+          giveBack={() => port.giveBack(device.id)}
+        />
+      )}
     </>
   );
 }

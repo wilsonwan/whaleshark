@@ -106,7 +106,7 @@ function Devices({
   if (!device)
     return (
       <Words {...place}>
-        <DeviceRows list={list} computer={computer} choose={choose} />
+        <DeviceRows list={list} session={session} computer={computer} choose={choose} />
       </Words>
     );
   return (

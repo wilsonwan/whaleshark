@@ -288,8 +288,9 @@ Agents can use the emulator too. Ask one to try your app: it installs and opens 
 reads the screen and the log, and looks at pictures of it. In the modes **Ask for everything** and
 **Accept edits** it asks you before each action. One agent at a time uses an emulator, and another one waits.
 
-You always come first. When you touch the emulator, the agent waits until 30 seconds after your last
-touch. It still sees the screen meanwhile.
+The line under the emulator says what the agent does there. You always come first: when you touch the
+emulator, the agent waits. Press **Give back** to let it go on. It also goes on by itself 30 seconds
+after your last touch. It still sees the screen meanwhile.
 
 ## Worktrees
 
