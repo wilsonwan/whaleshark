@@ -228,6 +228,7 @@ class ConversationTest {
                 37 to "Edit 2 files\nAllowed: Allow for this session",
                 371 to "Run a command\nWaiting for you",
                 372 to "Run a command\nDenied: Deny",
+                373 to "Run a command\nWaiting for you",
                 39 to "Use lookup_issue\nWaiting for you",
                 42 to "Use lookup_issue\nCancelled",
                 52 to "Declined rm -rf build",
