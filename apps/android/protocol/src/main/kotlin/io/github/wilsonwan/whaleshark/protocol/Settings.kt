@@ -119,6 +119,8 @@ data class SettingsChange(
     val titleWriter: TitleWriter? = null,
     val titleApi: TitleApi? = null,
     val clearTitleApi: Boolean = false,
+    val projectsFolder: String? = null,
+    val clearProjectsFolder: Boolean = false,
     val branchPrefix: String? = null,
     val branchNaming: BranchNaming? = null,
     val branchInstructions: String? = null,
@@ -184,6 +186,8 @@ data class SettingsChange(
                     },
                 )
         }
+        if (clearProjectsFolder) put("projectsFolder", JsonNull)
+        projectsFolder?.let { put("projectsFolder", it) }
         branchPrefix?.let { put("branchPrefix", it) }
         branchNaming?.let { put("branchNaming", it.wire) }
         branchInstructions?.let { put("branchInstructions", it) }
@@ -211,6 +215,8 @@ fun changeSettings(change: SettingsChange): SessionCall<Unit> {
     require(!(change.clearTitleApi && change.titleApi != null))
     require(params.isNotEmpty()) { "expected at least one setting" }
     require(!(change.clearNewSessionAgent && change.newSessionAgent != null))
+    require(!(change.clearProjectsFolder && change.projectsFolder != null))
+    change.projectsFolder?.let { require(validClientPath(it)) }
     change.worktreeIdleDays?.let { require(it in 1..365) }
     change.newSessionAgent?.let { require(agentId.matches(it.agent)) }
     change.agentPreferences?.let(::checkAgentPreferences)

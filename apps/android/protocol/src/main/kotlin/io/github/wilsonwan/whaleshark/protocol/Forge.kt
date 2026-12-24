@@ -29,6 +29,7 @@ object Forge {
     val signIn = SessionMethod("forge.signIn") { it.runId("run") }
     val signInStop = SessionMethod("forge.signInStop") { Unit }
     val repositories = SessionMethod("forge.repositories", ::readRepositoryPage)
+    val repository = SessionMethod("forge.repository", ::readListedRepository)
 }
 
 enum class ForgeTab(val method: SessionMethod<ForgePage>) {

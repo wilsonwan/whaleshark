@@ -59,6 +59,7 @@ export const lucideIcons = {
   file: "file",
   fileDiff: "file-diff",
   folder: "folder",
+  folderPlus: "folder-plus",
   funnel: "funnel",
   gauge: "gauge",
   gitBranch: "git-branch",
@@ -69,6 +70,7 @@ export const lucideIcons = {
   gitPullRequestDraft: "git-pull-request-draft",
   globe: "globe",
   gripVertical: "grip-vertical",
+  house: "house",
   image: "image",
   images: "images",
   info: "info",
@@ -692,13 +694,13 @@ function kotlinFloat(value: number): string {
   return `${value}f`;
 }
 
-export function marksKotlin(marks: Record<string, Mark>): string {
+export function marksKotlin(marks: Record<string, Mark>, gitHub: SolidMark): string {
   const path = ({ data, fill }: SolidMark["paths"][number]) =>
     `"${data}" to ${fill ? `Color(0xFF${fill})` : "null"}`;
+  const solid = (id: string, mark: SolidMark) =>
+    `agentMark("${id}", ${mark.size}f, ${mark.paths.map(path).join(", ")})`;
   const entry = (id: string, mark: Mark) => {
-    if (!("outline" in mark)) {
-      return `  "${id}" to agentMark("${id}", ${mark.size}f, ${mark.paths.map(path).join(", ")}),`;
-    }
+    if (!("outline" in mark)) return `  "${id}" to ${solid(id, mark)},`;
     const layers = mark.layers.map((layer) =>
       [
         "    RadialLayer(",
@@ -721,6 +723,8 @@ export function marksKotlin(marks: Record<string, Mark>): string {
     "",
     "import androidx.compose.ui.graphics.Color",
     "",
+    `val gitHubMark = ${solid("github", gitHub)}`,
+    "",
     "val agentMarks = mapOf(",
     ...Object.entries(marks).map(([id, mark]) => entry(id, mark)),
     ")",
@@ -730,13 +734,14 @@ export function marksKotlin(marks: Record<string, Mark>): string {
 
 export function writeMarks(outPath: string) {
   const web = createRequire(new URL("../apps/web/package.json", import.meta.url));
+  const installed = (file: string) =>
+    readMark(readFileSync(web.resolve(`@lobehub/icons-static-svg/icons/${file}.svg`), "utf8"));
   const marks: Record<string, Mark> = {};
-  for (const [id, file] of Object.entries(agentMarks)) {
-    const path = web.resolve(`@lobehub/icons-static-svg/icons/${file}.svg`);
-    marks[id] = readMark(readFileSync(path, "utf8"));
-  }
+  for (const [id, file] of Object.entries(agentMarks)) marks[id] = installed(file);
+  const gitHub = installed("github");
+  if ("outline" in gitHub) throw new Error("GitHub's mark is not of one colour");
   const pi = new URL("../apps/web/src/new-session/pi.svg", import.meta.url);
   marks.pi = readMark(readFileSync(pi, "utf8"));
   mkdirSync(dirname(outPath), { recursive: true });
-  writeFileSync(outPath, marksKotlin(marks));
+  writeFileSync(outPath, marksKotlin(marks, gitHub));
 }

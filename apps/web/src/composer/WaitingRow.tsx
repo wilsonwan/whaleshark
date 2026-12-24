@@ -153,12 +153,20 @@ function SendNow({
   return blocked ? <Tooltip content={blocked}>{button}</Tooltip> : button;
 }
 
-export function RemovedRow({ onUndo, onEnd }: { onUndo: () => void; onEnd: () => void }) {
+export function RemovedRow({
+  onUndo,
+  onEnd,
+  className,
+}: {
+  onUndo: () => void;
+  onEnd: () => void;
+  className?: string;
+}) {
   const [held, setHeld] = useState(false);
   useUndoTime(held, onEnd);
   return (
     <li
-      className={cx(rowLook, "text-muted")}
+      className={cx(rowLook, "text-muted", className)}
       onPointerEnter={() => setHeld(true)}
       onPointerLeave={() => setHeld(false)}
       onFocus={() => setHeld(true)}

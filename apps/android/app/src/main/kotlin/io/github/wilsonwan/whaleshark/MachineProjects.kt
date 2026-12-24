@@ -6,8 +6,10 @@ import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal fun DirectorySnapshot.project(id: String) =
     entities[EntityKey("project", id)]?.data as? EntityData.Project
@@ -64,25 +66,22 @@ internal class MachineProjects(private val machine: MachineSessions) {
     var editor by mutableStateOf<ProjectEditor?>(null)
         private set
 
-    var browser by mutableStateOf<FolderBrowser?>(null)
+    /** The open page that adds a project. */
+    var adder by mutableStateOf<ProjectAdder?>(null)
         private set
+
+    /** Whether the open page is on its way to a project, or asks about the trust of a new one. */
+    val addsNow
+        get() = adding || adder?.goesOn == true
 
     var removal by mutableStateOf<RemovalDialog?>(null)
         private set
-
-    var highlight by mutableStateOf<String?>(null)
-        private set
-
-    fun forgetHighlight() {
-        highlight = null
-    }
 
     private var epoch: String? = null
 
     fun observe() {
         val snapshot = directory
         val current = snapshot.cursor?.epoch
-        if (current != epoch) highlight = null
         epoch = current
         editor?.let {
             if (it.epoch != current || snapshot.project(it.id) == null) editor = null
@@ -92,8 +91,19 @@ internal class MachineProjects(private val machine: MachineSessions) {
             else if (it.counted != null && it.counted != snapshot.sessionsOf(it.id))
                 machine.connection?.let { connection -> count(it, connection) }
         }
-        browser?.observe()
+        adder?.folders?.observe()
+        observeTrust()
         bringAdded()
+    }
+
+    private fun observeTrust() {
+        val view = adder ?: return
+        val project = view.trusting ?: return
+        when (directory.project(project)?.trust) {
+            ProjectTrust.ASK -> Unit
+            null -> view.trusting = null
+            else -> goTo(project)
+        }
     }
 
     private fun bringAdded() {
@@ -115,41 +125,55 @@ internal class MachineProjects(private val machine: MachineSessions) {
                 sheet.error = null
             }
             sheet != null -> editor = null
-            browser != null -> closeBrowser()
-            else -> {
-                highlight = null
-                return false
-            }
+            adder?.goesBack() == true -> Unit
+            adder != null -> closeAdder()
+            else -> return false
         }
         return true
     }
 
     /** Goes on adding a project on the computer of [other]. */
-    fun browseOn(other: MachineProjects) {
-        val way = browser?.chosen
-        val next = forSession
-        closeBrowser()
-        other.browse(way, next)
+    fun addOn(other: MachineProjects) {
+        val view = adder
+        closeAdder()
+        other.add(view?.opensSession ?: true, view?.finder?.text?.text?.toString().orEmpty())
     }
 
-    private fun closeBrowser() {
-        browser?.close()
-        browser?.repositories?.leavePlace()
-        browser = null
-        forSession = false
+    fun closeAdder() {
+        adder?.folders?.close()
+        adder = null
     }
 
-    /** Leaves the ways to add a project for [project], chosen for the next session. */
+    /** Leaves the page that adds a project for [project], chosen for the next session. */
     fun goTo(project: String) {
-        startsSession = forSession
-        closeBrowser()
-        highlight = project
+        startsSession = adder?.opensSession == true
+        closeAdder()
         machine.newSession.startIn(project)
+    }
+
+    /**
+     * Goes to the project [id] that was just added, once the directory lists it. Asks about trust
+     * before where its folder holds something to trust.
+     */
+    suspend fun arrive(connection: Connected, id: String) {
+        val view = adder ?: return
+        val listed =
+            withTimeoutOrNull(LONGEST_WAIT_MS) {
+                machine.link.directory.snapshot.first { it.project(id) != null }.project(id)
+            }
+        if (listed?.trust == ProjectTrust.ASK && PROJECT_PLACES in connection.features) {
+            val holds = machine.actions.clones(connection, projectToTrust(id))
+            if (view !== adder) return
+            if (holds is SessionResult.Success && holds.value) {
+                view.trusting = id
+                return observeTrust()
+            }
+        }
+        if (view === adder) goTo(id)
     }
 
     fun open(id: String, epoch: String) {
         if (directory.cursor?.epoch != epoch || directory.project(id) == null) return
-        highlight = null
         editor = ProjectEditor(id, epoch)
     }
 
@@ -239,20 +263,11 @@ internal class MachineProjects(private val machine: MachineSessions) {
     /** True once a project was added for a new session, until that shows. */
     var startsSession by mutableStateOf(false)
 
-    private var forSession = false
-
-    /** Opens the ways to add a project. With [forSession] New session follows it. */
-    fun browse(way: AddWay? = null, forSession: Boolean = false) {
-        browser?.let { open ->
-            way?.let(open::choose)
-            this.forSession = forSession
-        }
-        if (browser != null || machine.connection == null || directory.cursor == null) return
-        highlight = null
+    /** Opens the page that adds a project. New session follows it with [opensSession]. */
+    fun add(opensSession: Boolean = true, typed: String = "") {
+        if (adder != null || machine.connection == null || directory.cursor == null) return
         editor = null
-        this.forSession = forSession
-        browser = FolderBrowser(machine, way)
-        browser?.observe()
+        adder = ProjectAdder(machine, opensSession, typed).also { it.folders.observe() }
     }
 
     /** Renames the project here, and in the [others] where it is on another computer too. */
@@ -329,30 +344,66 @@ internal class MachineProjects(private val machine: MachineSessions) {
         }
     }
 
-    fun create(view: FolderBrowser, connection: Connected) {
+    /** Makes a folder called [name] and adds it. */
+    fun create(connection: Connected, name: String) {
+        val finder = adder?.finder ?: return
+        make(connection, createProject(name)) {
+            finder.refused(
+                if (it.code == ErrorCodes.ALREADY_EXISTS)
+                    "There is already something named $name in ${finder.usual}. Choose another name."
+                else it.projectMessage()
+            )
+        }
+    }
+
+    /** Adds the folder at [path], and on the computers of the connections [others] too. */
+    fun addFound(connection: Connected, path: String, others: List<String>) {
+        val finder = adder?.finder ?: return
+        make(connection, addProject(path), others) { finder.refused(it.projectMessage()) }
+    }
+
+    /** Adds the folder at [path] that the browser of folders shows. */
+    fun addShown(connection: Connected, path: String, others: List<String>) {
+        val view = adder?.folders ?: return
+        val lookup = view.lookup
+        val epoch = directory.cursor?.epoch
+        fun eligible() = lookup == view.lookup && view.canAdd(connection, directory, path)
+        if (adding || !eligible()) return
+        view.dismissAddError()
+        make(connection, addProject(path), others, ::eligible) {
+            if (it.replyLost || lookup == view.lookup && epoch == directory.cursor?.epoch)
+                view.refused(path, it)
+        }
+    }
+
+    private fun make(
+        connection: Connected,
+        call: SessionCall<Project>,
+        others: List<String> = emptyList(),
+        eligible: () -> Boolean = { true },
+        refused: (SessionResult.Failure) -> Unit,
+    ) {
+        val view = adder ?: return
         val epoch = directory.cursor?.epoch ?: return
-        val draft = view.newName
-        val name = folderName(draft.text) ?: return
-        fun eligible() =
-            view === browser &&
-                draft === view.newName &&
+        fun current() =
+            view === adder &&
                 editor == null &&
                 connection === machine.connection &&
-                directory.cursor?.epoch == epoch
-        if (adding || !eligible()) return
+                directory.cursor?.epoch == epoch &&
+                eligible()
+        if (adding || !current()) return
         adding = true
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val result =
-                    machine.actions.changeProject(connection, createProject(name), ::eligible)
-                if (result is SessionResult.Success) machine.newSession.startIn(result.value.id)
-                if (view !== browser) return@launch
-                when (result) {
+                when (val result = machine.actions.changeProject(connection, call, ::current)) {
                     is SessionResult.Success -> {
-                        closeBrowser()
-                        highlight = result.value.id
+                        val id = result.value.id
+                        machine.newSession.startIn(id)
+                        alsoOn[id] = others
+                        bringAdded()
+                        if (view === adder) arrive(connection, id)
                     }
-                    is SessionResult.Failure -> view.refusedNew(name, result)
+                    is SessionResult.Failure -> if (view === adder) refused(result)
                     null -> Unit
                 }
             } finally {
@@ -361,51 +412,7 @@ internal class MachineProjects(private val machine: MachineSessions) {
         }
     }
 
-    /** [others] are the connections whose computers get the project too. */
-    fun add(
-        view: FolderBrowser,
-        connection: Connected,
-        path: String,
-        others: List<String> = emptyList(),
-    ) {
-        val epoch = directory.cursor?.epoch ?: return
-        val lookup = view.lookup
-        fun eligible() =
-            view === browser &&
-                lookup == view.lookup &&
-                editor == null &&
-                connection === machine.connection &&
-                directory.cursor?.epoch == epoch &&
-                view.canAdd(connection, directory, path)
-        if (adding || !eligible()) return
-        adding = true
-        view.dismissAddError()
-        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                val result = machine.actions.changeProject(connection, addProject(path), ::eligible)
-                if (result is SessionResult.Success) {
-                    machine.newSession.startIn(result.value.id)
-                    alsoOn[result.value.id] = others
-                    bringAdded()
-                }
-                if (view !== browser) return@launch
-                if (result is SessionResult.Failure && result.replyLost) {
-                    view.refused(path, result)
-                    return@launch
-                }
-                if (epoch != directory.cursor?.epoch || lookup != view.lookup || editor != null)
-                    return@launch
-                when (result) {
-                    is SessionResult.Success -> {
-                        closeBrowser()
-                        highlight = result.value.id
-                    }
-                    is SessionResult.Failure -> view.refused(path, result)
-                    null -> Unit
-                }
-            } finally {
-                adding = false
-            }
-        }
+    private companion object {
+        const val LONGEST_WAIT_MS = 5000L
     }
 }

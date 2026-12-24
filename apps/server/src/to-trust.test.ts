@@ -40,6 +40,8 @@ test.each([
   ".vscode/mcp.json",
   ".agents/skills/a/SKILL.md",
   ".agent/rules/a.md",
+  "_agents/rules/a.md",
+  "_agent/rules/a.md",
   ".gemini/settings.json",
   ".grok/settings.json",
   ".pi/settings.json",
@@ -48,6 +50,7 @@ test.each([
   ".github/copilot-instructions.md",
   ".github/instructions/a.instructions.md",
   ".github/hooks/a.json",
+  ".github/lsp.json",
 ])("%s is something to trust", async (name) => {
   put(join(folder, "README.md"));
   put(join(folder, ".github/workflows/ci.yml"));
@@ -66,6 +69,19 @@ test("folders above count up to the top of the repository", async () => {
   expect(await holds(inside)).toBe(false);
   put(join(folder, "CLAUDE.md"));
   expect(await holds(inside)).toBe(true);
+});
+
+test("what Codex reads in the main checkout counts in a linked worktree", async () => {
+  const main = join(home, "main");
+  put(join(main, "api/README.md"));
+  put(join(folder, "api/README.md"));
+  writeFileSync(join(folder, ".git"), `gitdir: ${main}/.git/worktrees/atlas\n`);
+  expect(await holds(join(folder, "api"))).toBe(false);
+  put(join(main, "CLAUDE.md"));
+  expect(await holds(join(folder, "api"))).toBe(false);
+  put(join(main, "api/.codex/hooks.json"));
+  expect(await holds(join(folder, "api"))).toBe(true);
+  expect(await holds()).toBe(false);
 });
 
 test("the .git file of a worktree or a submodule does not end the search", async () => {

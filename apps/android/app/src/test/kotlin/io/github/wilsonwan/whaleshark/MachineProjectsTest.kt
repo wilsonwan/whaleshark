@@ -25,7 +25,7 @@ class MachineProjectsTest {
         get() = fake.directory.snapshot.value
 
     private val view
-        get() = checkNotNull(projects.browser)
+        get() = checkNotNull(projects.adder).folders
 
     private suspend fun TestScope.start(link: (FakeMachine) -> MachineLink = { it }) {
         fake = FakeMachine(backgroundScope)
@@ -41,9 +41,9 @@ class MachineProjectsTest {
 
     private fun TestScope.prepare(method: String): () -> Unit {
         if (method == "projects.add") {
-            projects.browse()
+            projects.add()
             testScheduler.runCurrent()
-            return { projects.add(view, connection, "/home") }
+            return { projects.addShown(connection, "/home", emptyList()) }
         }
         projects.open("p", fake.epoch)
         val sheet = checkNotNull(projects.editor)
@@ -118,7 +118,7 @@ class MachineProjectsTest {
     fun navigationsCancelTheWaitAndPreserveEditsAcrossRepliesAndReconnect() = runTest {
         start()
         val first = fake.hold("folders.list")
-        projects.browse()
+        projects.add()
         testScheduler.runCurrent()
         val second = fake.hold("folders.list")
         view.navigate("/next")
@@ -150,7 +150,7 @@ class MachineProjectsTest {
         testScheduler.runCurrent()
         val old = view
         projects.back()
-        projects.browse()
+        projects.add()
         testScheduler.runCurrent()
         assertEquals(2, fake.cancelledListings)
         late.complete(Unit)
@@ -179,9 +179,8 @@ class MachineProjectsTest {
             testScheduler.runCurrent()
             for (owner in listOf(machine, original)) {
                 val state = owner.projects
-                assertNull(state.highlight)
                 when (method) {
-                    "projects.add" -> assertNotNull(state.browser)
+                    "projects.add" -> assertNotNull(state.adder)
                     "projects.rename" -> assertNotNull(state.editor?.rename)
                     else -> assertNotNull(state.editor)
                 }
@@ -193,19 +192,18 @@ class MachineProjectsTest {
     }
 
     @Test
-    fun addWaitsForNoEventAndOnlyHighlightsTheReturnedId() = runTest {
+    fun addingWaitsForTheProjectToBeListedBeforeItGoesThere() = runTest {
         start()
         fake.publishProjects = false
         prepare("projects.add")()
         testScheduler.runCurrent()
-        assertNull(projects.browser)
-        assertEquals("added-3", projects.highlight)
-        assertNull(directory.project("added-3"))
+        assertTrue(projects.adding)
+        assertFalse(projects.startsSession)
         fake.change(FakeMachine.project("added-3", "home", "/home"))
         testScheduler.runCurrent()
-        assertEquals(1, directory.projects().count { it.id == projects.highlight })
-        projects.browse()
-        assertNull(projects.highlight)
+        assertNull(projects.adder)
+        assertTrue(projects.startsSession)
+        projects.add()
         testScheduler.runCurrent()
         assertFalse(view.canAdd(connection, directory, "/home"))
     }
@@ -254,14 +252,14 @@ class MachineProjectsTest {
         testScheduler.runCurrent()
         assertEquals("q", projects.editor?.id)
         projects.back()
-        projects.browse()
+        projects.add()
         testScheduler.runCurrent()
         view.edit("/other")
-        projects.add(view, connection, "/other")
-        projects.add(view, connection, "/home")
+        projects.addShown(connection, "/other", emptyList())
+        projects.addShown(connection, "/home", emptyList())
         view.edit("/home")
         view.edit("/" + "x".repeat(4096))
-        projects.add(view, connection, "/home")
+        projects.addShown(connection, "/home", emptyList())
         view.go()
         view.navigate("/" + "x".repeat(4096))
         testScheduler.runCurrent()
@@ -322,7 +320,7 @@ class MachineProjectsTest {
         testScheduler.runCurrent()
         val closed = view
         projects.back()
-        projects.browse()
+        projects.add()
         testScheduler.runCurrent()
         fake.drop()
         gate.complete(Unit)
@@ -380,7 +378,7 @@ class MachineProjectsTest {
         runTest {
             lateinit var link: DirectoryLink
             start { DirectoryLink(it).also { value -> link = value } }
-            projects.browse()
+            projects.add()
             testScheduler.runCurrent()
             val previous = view.lookup
             val gate = fake.hold("folders.list")

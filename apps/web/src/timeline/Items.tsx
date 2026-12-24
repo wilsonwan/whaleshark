@@ -14,6 +14,7 @@ import {
   Check,
   Copy,
   Reply,
+  BookBookmark,
 } from "lucide-react";
 import { memo, useContext, useState, useEffect, type ReactNode } from "react";
 import { Markdown } from "../markdown";
@@ -29,6 +30,7 @@ import {
   type UserMessage,
 } from "./model";
 import { FailedEnd, LimitEnd } from "./FailedEnd";
+import { offerPrompt } from "../composer";
 import { AgentSwitchLine } from "./AgentSwitchLine";
 import { AskContext, sourceOf } from "./selection";
 import { SignedOutEnd } from "./SignedOutEnd";
@@ -146,6 +148,17 @@ function MessageMeta({ item, now }: MessageProps<UserMessage | AgentMessage>) {
           }
         >
           <Reply className="size-3.5" />
+        </button>
+      )}
+      {item.kind === "user" && !item.automatic && !item.from && item.text && (
+        <button
+          type="button"
+          title="Save as prompt"
+          aria-label="Save as prompt"
+          className="rounded-mark p-1 hover:bg-hover hover:text-primary"
+          onClick={() => offerPrompt(item.text)}
+        >
+          <BookBookmark className="size-3.5" />
         </button>
       )}
       {status === "failed" && <span role="alert">Could not copy</span>}

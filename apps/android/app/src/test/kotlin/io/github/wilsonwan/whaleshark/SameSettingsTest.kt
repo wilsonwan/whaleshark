@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.protocol.PROJECT_PLACES
 import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.runBlocking
@@ -12,6 +13,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 private const val ON_FORGE = "server-00000000-0000-4000-8000-00000000000f-00000000"
@@ -116,6 +118,39 @@ class SameSettingsTest : ShellFixture() {
         flush()
         assertEquals("semantic", forge.updates().last()["branchNaming"]?.jsonPrimitive?.content)
         tag("branch-prefix").assertDoesNotExist()
+    }
+
+    @Test
+    fun theFolderForProjectsIsChosenForEachComputer() = runTest {
+        val forge = computer()
+        forge.features = forge.features + PROJECT_PLACES
+        forge.folders[null] = folderResult("/srv/work")
+        val kiln = computer()
+        open("forge" to forge, "kiln" to kiln)
+        openSettings("new-sessions")
+        flush()
+        tag("projects-folder").assertDoesNotExist()
+        tap("choose-connection")
+        tap("connection-kiln")
+        flush()
+        tag("projects-folder").assertDoesNotExist()
+        tap("choose-connection")
+        tap("connection-forge")
+        flush()
+        tag("projects-folder").performScrollTo().assert(hasText("~/projects"))
+        tap("projects-folder")
+        flush()
+        tag("projects-folder-usual").assertDoesNotExist()
+        tap("place-use")
+        flush()
+        assertEquals(change("projectsFolder" to "/srv/work"), forge.updates().single())
+        tag("projects-folder").assert(hasText("/srv/work"))
+        tap("projects-folder")
+        flush()
+        tap("projects-folder-usual")
+        flush()
+        assertEquals(JsonObject(mapOf("projectsFolder" to JsonNull)), forge.updates().last())
+        assertTrue(kiln.updates().isEmpty())
     }
 
     @Test
