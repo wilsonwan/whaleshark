@@ -131,17 +131,17 @@ class HomePaneTest : ShellFixture() {
     }
 
     @Test
-    fun aConnectionInTroubleKeepsItsSessions() {
+    fun aConnectionInTroubleKeepsItsSessionsAndTheirColoursAndIsNamed() {
         val away = MachineState.Reconnecting(0, "offline")
         val row = "s" to session(SessionState.WORKING, 10, title = "Last")
         show(source("studio", project), source("attic", project, row, state = away))
         compose
             .onNodeWithContentDescription(
-                "\u2068Last\u2069, app, agent, Working, on attic, not up to date"
+                "\u2068Last\u2069, app, agent, Working, attic is not connected"
             )
             .assertIsDisplayed()
-        mark("row-working").assertDoesNotExist()
-        compose.onNodeWithText("now", useUnmergedTree = true).assertExists()
+        mark("row-working").assertExists()
+        mark("row-away").assert(hasAnyDescendant(hasText("attic")))
     }
 
     @Test

@@ -425,7 +425,7 @@ class NewSessionTest {
     }
 
     @Test
-    fun lostSendKeepsBothDraftsWhenOccupiedAndNeverReplays() = runTest {
+    fun aLostSendIsNotRepeatedAndLeavesEachDraftAlone() = runTest {
         val chips = listOf(Attachment("a", AttachmentKind.FILE, "log", 123, null))
         val cases =
             listOf(Draft() to false, Draft("existing") to true, Draft(attachments = chips) to true)
@@ -446,16 +446,13 @@ class NewSessionTest {
             testScheduler.runCurrent()
             assertEquals("s-3", machine.newSession.destination)
             val composer = machine.composer!!
-            assertEquals(if (occupied) existing.text else "first", composer.draft.text)
+            assertEquals(if (occupied) existing.text else "", composer.draft.text)
             assertEquals(existing.attachments, composer.draft.attachments)
-            assertEquals(if (occupied) "first" else "", machine.choices().draft.text)
-            if (occupied)
-                assertTrue(machine.newSession.failure!!.contains("still in Start a session"))
-            assertTrue(
-                composer.failure!!.contains(
-                    "The message may have arrived. Check the conversation before sending again."
-                )
-            )
+            assertEquals("", machine.choices().draft.text)
+            assertNull(composer.failure)
+            val message = composer.held.rows(emptyList()).single()
+            assertEquals("first", message.text)
+            assertEquals(UnsentState.UNSURE, message.state)
             assertEquals(1, fake.params("sessions.start").size)
             assertEquals(1, fake.params("sessions.send").size)
         }

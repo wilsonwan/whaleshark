@@ -1427,13 +1427,12 @@ class ShellTest : ShellFixture() {
             testScheduler.runCurrent()
             tag(field).assertTextContains(written)
         }
-        for (method in listOf("sessions.setMode", "sessions.send", "sessions.stop")) {
+        for (method in listOf("sessions.setMode", "sessions.stop")) {
             val gate = fake.hold(method)
             fake.failNext(method, "internal", "try later")
             val button =
                 when (method) {
                     "sessions.setMode" -> "sheet-mode"
-                    "sessions.send" -> "send"
                     else -> {
                         fake.play("s1", Turn.QUESTION)
                         testScheduler.runCurrent()

@@ -84,14 +84,13 @@ internal class Draft(
         )
 
     fun saved() = SavedText(text, chips.mapNotNull { it.saved }, excerpts)
-
-    fun without(ids: Set<String>) = withChips(chips.filterNot { it.ready?.id in ids })
 }
 
 /** What the person wrote and has not sent, on every connection. [files] keeps it on the phone. */
 internal class Drafts(
     private val files: DraftFiles? = null,
     val automations: AutomationForms = AutomationForms(),
+    val outbox: Outbox = Outbox(),
 ) {
     val answers = HalfAnswers()
     val work = HalfWork()
@@ -179,7 +178,7 @@ internal class Drafts(
         origins =
             back.mapNotNull { it.origin?.let { origin -> it.key to origin } }.toMap() + origins
         restored += back.map { it.key }
-        for (draft in back) if (draft.hidden) warnings[draft.key] = HIDDEN_KEY
+        for (draft in back) if (draft.hidden) warnings[draft.key] = HIDDEN_IN_DRAFT
     }
 
     /** Saves each change from here on, shortly after it was made. Call it after [load]. */
@@ -311,6 +310,7 @@ internal class Drafts(
         answers.removeMachine(id)
         work.removeMachine(id)
         automations.removeMachine(id)
+        outbox.removeMachine(id)
         asides.keys.filter { it.machine == id }.forEach(::dropAside)
         entries
             .filterKeys { it.machine == id }
@@ -340,7 +340,7 @@ internal class Drafts(
                 }
                 else -> next + (key to draft)
             }
-        if (draft.empty && warnings[key] == HIDDEN_KEY) warnings.remove(key)
+        if (draft.empty && warnings[key] == HIDDEN_IN_DRAFT) warnings.remove(key)
         this[key].chips.filterNot { it in draft.chips }.forEach(UploadChip::discard)
         if (key.session == null) newEdits[key.machine] = editVersion(key) + 1
         entries = updated
@@ -349,5 +349,5 @@ internal class Drafts(
 
 internal const val MOST_DRAFTS = 100
 private const val SAVE_PAUSE = 300L
-private const val HIDDEN_KEY =
+internal const val HIDDEN_IN_DRAFT =
     "A key in this message was not kept. Add it again before you send it."

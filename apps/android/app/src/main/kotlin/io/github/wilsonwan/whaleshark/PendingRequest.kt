@@ -83,7 +83,8 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     /** The id of the choice that says how far a yes reaches, once one was picked. */
     var reach by mutableStateOf<String?>(null)
     val instead = InsteadBox(composer, this)
-    private val saved = AnswerKey(machine.machineId, composer.id, composer.epoch, summary)
+    private val saved =
+        AnswerKey(machine.machineId, composer.id, checkNotNull(composer.epoch), summary)
     var sheet by mutableStateOf<RequestDetails.Secret?>(null)
         private set
 

@@ -236,7 +236,7 @@ class ConversationHistoryTest : ConversationFixture() {
         machine.disconnect(MachineState.Connecting(person = false))
         settle()
         text("Not up to date").assertDoesNotExist()
-        text("Connecting to test…").assertIsDisplayed()
+        text("Waiting for connection").assertIsDisplayed()
         text("message 1").assertIsDisplayed()
         machine.publish("s", row(2))
         machine.connect()

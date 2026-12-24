@@ -14,6 +14,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hello
+import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.PREAMBLE
 import io.github.wilsonwan.whaleshark.protocol.ParsedMessage
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
@@ -221,6 +222,7 @@ class FakeMachine(
     private val subscriptions = mutableSetOf<String>()
     private val failures = mutableMapOf<String, ReplyError>()
     private val holds = mutableMapOf<String, ArrayDeque<CompletableDeferred<Unit>>>()
+    private val stalls = mutableMapOf<String, CompletableDeferred<Unit>>()
     private val scripts = ArrayDeque<Turn>()
     var inspectSecret: (JsonElement) -> Unit = {}
 
@@ -412,6 +414,9 @@ class FakeMachine(
     private val queues = mutableMapOf<String, List<JsonObject>>()
     private val unqueued = mutableMapOf<String, Pair<JsonObject, List<JsonObject>>>()
 
+    /** The keys of the messages it has. */
+    private val taken = mutableSetOf<String>()
+
     fun waiting(id: String) = queues[id].orEmpty()
 
     val folders = mutableMapOf<String?, JsonObject>()
@@ -468,6 +473,11 @@ class FakeMachine(
     fun hold(method: String) =
         CompletableDeferred<Unit>().also { holds.getOrPut(method) { ArrayDeque() }.add(it) }
 
+    /**
+     * The next [method] stays untaken until this completes, and for good if the connection ends.
+     */
+    fun stall(method: String) = CompletableDeferred<Unit>().also { stalls[method] = it }
+
     suspend fun connect() {
         check(peer == null)
         lateinit var client: ClientConnection
@@ -483,7 +493,9 @@ class FakeMachine(
                             calls.add(recorded)
                             val gate = holds[message.method]?.removeFirstOrNull()
                             val error = failures.remove(message.method)
+                            val stall = stalls.remove(message.method)
                             scope.launch {
+                                stall?.await()
                                 if (peer !== client) return@launch
                                 val reply =
                                     if (error != null) Reply.Failure(recorded.id, error)
@@ -1517,6 +1529,8 @@ class FakeMachine(
                 setQueue(id, rows.map { if (it === row) changed else it })
             }
             "sessions.send" -> {
+                val key = params["key"]?.jsonPrimitive?.content?.takeIf { MESSAGE_KEYS in features }
+                if (key != null && key in taken) return ok()
                 val restore = isArchived(id)
                 if (restore && full()) return refused("too_many_sessions")
                 val ids =
@@ -1549,11 +1563,12 @@ class FakeMachine(
                         return refused("unsupported")
                     val row = buildJsonObject {
                         put("kind", if (delivery == "steer") "steer" else "follow-up")
-                        put("id", "entry-${directorySeq+1}")
+                        put("id", key ?: "entry-${directorySeq+1}")
                         put("at", directorySeq)
                         message()
                     }
                     ids.forEach { pendingFiles.remove(it) }
+                    key?.let(taken::add)
                     if (
                         data(id)["unread"] == JsonPrimitive(true) ||
                             data(id)["snoozedUntil"]?.let { it != JsonNull } == true
@@ -1563,7 +1578,8 @@ class FakeMachine(
                     return ok()
                 }
                 ids.forEach { pendingFiles.remove(it) }
-                append(id, "user") { message() }
+                key?.let(taken::add)
+                append(id, "user", key) { message() }
                 update(id) {
                     sent(id)
                     if (restore) put("archivedAt", JsonNull)
@@ -1721,11 +1737,12 @@ class FakeMachine(
     private suspend fun append(
         id: String,
         kind: String,
+        key: String? = null,
         block: JsonObjectBuilder.() -> Unit,
     ): JsonObject {
         val seq = seq(id) + 1
         val row = buildJsonObject {
-            put("id", "item-$seq")
+            put("id", key ?: "item-$seq")
             put("time", seq)
             put("seq", seq)
             put("rev", seq)

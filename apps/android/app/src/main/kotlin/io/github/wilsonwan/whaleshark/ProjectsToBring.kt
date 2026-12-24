@@ -17,11 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 internal data class BringFailure(val message: String, val code: String? = null)
@@ -146,8 +143,6 @@ private fun Bringing.json() = buildJsonObject {
     }
 }
     .toString()
-
-private fun JsonObject.text(name: String) = get(name)?.jsonPrimitive?.contentOrNull
 
 private fun readBringing(text: String): Bringing? =
     try {
