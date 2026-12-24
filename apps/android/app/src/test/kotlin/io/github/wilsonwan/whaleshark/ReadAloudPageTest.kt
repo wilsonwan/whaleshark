@@ -239,7 +239,7 @@ class ReadAloudPageTest : ShellFixture() {
     private fun TestScope.openSession() {
         tap("session-s")
         flush()
-        awaitTag("item-a2")
+        awaitTag("read-aloud")
     }
 
     @Test

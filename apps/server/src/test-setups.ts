@@ -4,7 +4,7 @@ import { payloadBytes, recordReply } from "./test-load.ts";
 import { setupAdapter } from "./agent-setup/test-adapter.ts";
 import { scaledClock, TestClock } from "./test-sessions.ts";
 import type { SessionClock } from "./timeline.ts";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -560,8 +560,15 @@ function withMigrations(list: readonly Migration[]): ServerSetup {
 }
 
 /** The file the `host-name-file` setup reads the host name from, next to the data folder. */
-export function hostNameFile(dataDir: string): string {
+function hostNameFile(dataDir: string): string {
   return join(dirname(dataDir), "host-name");
+}
+
+/** Changes the name in one step, because a running server may read it at any moment. */
+export function writeHostName(dataDir: string, name: string): void {
+  const file = hostNameFile(dataDir);
+  writeFileSync(file + ".new", name);
+  renameSync(file + ".new", file);
 }
 
 const hostNameFromFile: HostNameSetup = {

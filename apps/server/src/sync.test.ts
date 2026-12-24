@@ -1,10 +1,9 @@
-import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Cursor, DirectorySubscribeResult, KnownEvent } from "@whaleshark/protocol";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { detectMachineIcon } from "./machine-icon.ts";
 import { machineName, readMachineName } from "./machine.ts";
-import { hostNameFile } from "./test-setups.ts";
+import { writeHostName } from "./test-setups.ts";
 import {
   connectProtocolClient,
   killStartedServers,
@@ -179,7 +178,7 @@ describe("the machine's names", () => {
   let server: ServerProcess;
 
   beforeAll(async () => {
-    writeFileSync(hostNameFile(dataDir), "first-name\n");
+    writeHostName(dataDir, "first-name\n");
     server = await startWithHostNameFile();
   });
 
@@ -203,7 +202,7 @@ describe("the machine's names", () => {
     const away = await subscribe();
     away.client.close();
 
-    writeFileSync(hostNameFile(dataDir), "second-name");
+    writeHostName(dataDir, "second-name");
     const event = await watching.client.waitForEvent(isChange, 2000);
     const machine = watching.result.entities[0];
     expect(event).toEqual({
@@ -285,7 +284,7 @@ describe("the machine's names", () => {
       },
     });
 
-    writeFileSync(hostNameFile(dataDir), "third-name");
+    writeHostName(dataDir, "third-name");
     await server.waitForLog(/host name changed from "second-name" to "third-name"/);
     expect(machineOf((await subscribe()).result)).toMatchObject(named("Studio", "third-name"));
     expect(server.stderr()).not.toContain("Studio");
