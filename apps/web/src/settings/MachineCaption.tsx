@@ -57,7 +57,7 @@ export function LeftOut() {
   const [sameEverywhere] = useSavedSetting("sameEverywhere");
   const names = machines
     .filter((machine) => !ready(machine.connection))
-    .map((machine) => inSentence(machine.name));
+    .map(({ name }, index) => (index === 0 ? name : inSentence(name)));
   const shown = all ? undefined : (machines.find(({ id }) => id === chosen) ?? machines[0]);
   if (shown?.connection.source === "server" && shown.connection.tooOld)
     return (
