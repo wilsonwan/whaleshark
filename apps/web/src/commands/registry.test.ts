@@ -37,6 +37,7 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Move to worktree…", undefined],
   ["Show changes", undefined],
   ["Show subagents", undefined],
+  ["Side chat", "Ctrl+Shift+S"],
   ["Archive this session", undefined],
   ["Stop the agent", undefined],
   ["Switch agent…", undefined],

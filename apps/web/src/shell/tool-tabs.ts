@@ -5,6 +5,7 @@ import {
   GitBranch,
   GitPullRequest,
   Globe,
+  MessagesSquare,
   type LucideIcon,
 } from "lucide-react";
 import { useSyncExternalStore } from "react";
@@ -16,6 +17,7 @@ export const toolTabs = [
   "files",
   "browser",
   "subagents",
+  "side-chat",
 ] as const;
 export type ToolTab = (typeof toolTabs)[number];
 
@@ -26,6 +28,7 @@ export const toolTabLabels: Record<ToolTab, string> = {
   files: "Files",
   browser: "Browser",
   subagents: "Subagents",
+  "side-chat": "Side chat",
 };
 
 export const toolTabIcons: Record<ToolTab, LucideIcon> = {
@@ -35,6 +38,7 @@ export const toolTabIcons: Record<ToolTab, LucideIcon> = {
   files: Folder,
   browser: Globe,
   subagents: Bot,
+  "side-chat": MessagesSquare,
 };
 
 export const toolTabKeys: Record<ToolTab, string> = {
@@ -44,6 +48,7 @@ export const toolTabKeys: Record<ToolTab, string> = {
   files: "F",
   browser: "B",
   subagents: "S",
+  "side-chat": "A",
 };
 
 /** The tab a letter key opens, matched without regard to case. */

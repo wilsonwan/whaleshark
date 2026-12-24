@@ -51,6 +51,7 @@ test("the header offers what the row in the sidebar offers, and the items of its
     "What to show",
     "Your messages",
     "Show subagents",
+    "Side chatCtrl+Shift+S",
     "Mark as unread",
     "Move to worktree…",
     "Archive",

@@ -253,6 +253,7 @@ function agentOf({
           spendReset: capabilities.spendReset ?? false,
           subagents: capabilities.subagents ?? false,
           stopSubagent: capabilities.stopSubagent ?? false,
+          sideChat: capabilities.sideChat ?? false,
         }
       : noCapabilities,
   };
@@ -444,6 +445,7 @@ export function createServerSource(
   }
 
   const follows = new Map<string, Follow>();
+  const sideChats = new Map<string, Set<(chat: EventData<"sideChats.changed">) => void>>();
   const kept = new KeptTimelines();
 
   const nameOf = (agent: string) => names.get(agent) ?? agent;
@@ -1264,6 +1266,10 @@ export function createServerSource(
       if (follow) judgeTimeline(event.data.session, follow, event.data);
       return;
     }
+    if (event.kind === "event" && event.name === "sideChats.changed") {
+      for (const listener of sideChats.get(event.data.id) ?? []) listener(event.data);
+      return;
+    }
     if (event.kind === "event" && event.name === "notifications.sent")
       return notifications.sent(event.data);
     if (event.kind === "invalid") followAll();
@@ -1797,6 +1803,20 @@ export function createServerSource(
         return failed("Wait for the conversation to catch up.", errorCode.sessionBusy);
       return connectionCall("sessions.stopSubagent", params.data, done);
     },
+    openSideChat: (session, fresh) =>
+      call("sideChats.open", fresh ? { session, fresh } : { session }, ({ chat }) => chat),
+    askSideChat: (chat, text) => call("sideChats.send", { chat, text }, done),
+    stopSideChat: (chat) => call("sideChats.stop", { chat }, done),
+    deleteSideChat: (chat) => call("sideChats.delete", { chat }, done),
+    restoreSideChat: (chat) => call("sideChats.restore", { chat }, (result) => result.chat),
+    watchSideChat: (chat, listener) => {
+      const listeners = sideChats.get(chat) ?? new Set();
+      sideChats.set(chat, listeners.add(listener));
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) sideChats.delete(chat);
+      };
+    },
     answer: (session, request, answer) => {
       if (answer.kind === "secret")
         return ask("sessions.answer", { session, request, answer }).then(secretAnswerOutcome);
@@ -1919,7 +1939,7 @@ export function createServerSource(
           marked: undefined,
           marking: undefined,
           opening:
-            before || connection === undefined
+            before || connection === undefined || sideChats.has(session)
               ? undefined
               : measuring.start("app_open_session", session),
         };
