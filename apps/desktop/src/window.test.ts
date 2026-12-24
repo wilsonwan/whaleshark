@@ -1,6 +1,13 @@
 import type { WebContents, Session } from "electron";
-import { describe, expect, test } from "vite-plus/test";
-import { allowPermission, installPermissions, windowOptions } from "./window";
+import { describe, expect, test, vi } from "vite-plus/test";
+import {
+  allowPermission,
+  installPermissions,
+  readPlace,
+  restoreState,
+  windowOptions,
+  windowPlace,
+} from "./window";
 
 const largeScreen = { width: 2560, height: 1440 };
 
@@ -96,4 +103,35 @@ test("installed media handlers require the owning window and its main frame", ()
       expect(answer).toBe(allowed);
     }
   }
+});
+
+describe("the place of the window across a new start", () => {
+  const bounds = { x: -120, y: 40, width: 1111, height: 777 };
+  const window = (on?: "maximised" | "fullscreen" | "minimised") => ({
+    getNormalBounds: () => bounds,
+    isMaximized: () => on === "maximised",
+    isFullScreen: () => on === "fullscreen",
+    isMinimized: () => on === "minimised",
+  });
+
+  test.each([undefined, "maximised", "fullscreen", "minimised"] as const)(
+    "is told and restored: %s",
+    (state) => {
+      const place = readPlace(windowPlace(window(state)));
+      expect(place).toEqual({ bounds, state: state ?? "normal" });
+      expect(
+        windowOptions("/p.cjs", false, largeScreen, undefined, undefined, false, place!.bounds),
+      ).toMatchObject(bounds);
+      const next = { maximize: vi.fn(), minimize: vi.fn(), setFullScreen: vi.fn() };
+      restoreState(next, place!.state);
+      expect(next.maximize).toHaveBeenCalledTimes(state === "maximised" ? 1 : 0);
+      expect(next.setFullScreen).toHaveBeenCalledTimes(state === "fullscreen" ? 1 : 0);
+      expect(next.minimize).toHaveBeenCalledTimes(state === "minimised" ? 1 : 0);
+    },
+  );
+
+  test.each(["", "1,2,3,4", "1,2,-3,4,normal", "1,2,3,4,other", "a,2,3,4,normal"])(
+    "is left out when it cannot be read: %s",
+    (text) => expect(readPlace(text)).toBeUndefined(),
+  );
 });

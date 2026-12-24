@@ -7,10 +7,13 @@ import {
   openSync,
   linkSync,
   lstatSync,
+  readdirSync,
+  renameSync,
+  rmSync,
   unlinkSync,
 } from "node:fs";
 import { open } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { limits, payload } from "../../../../scripts/release-manifest";
 import { newer, type Offer } from "./feed";
 import { identity, linuxImage, linuxPath, ownedFile, type LinuxImage } from "./installation";
@@ -19,9 +22,83 @@ import type { Attempt, UpdateStore } from "./store";
 
 export class Mismatch extends Error {}
 export class Collision extends Error {}
+export class NotStarted extends Error {}
 
-function target(image: LinuxImage, version: string) {
-  return linuxPath(join(image.folder, payload(version)[0].name));
+/** The name an image gets for good when its own has a version in it. */
+export const lastingName = "Whaleshark-x86_64.AppImage";
+
+function versioned(name: string) {
+  return /\d+\.\d+\.\d+/.test(name);
+}
+
+function target(image: LinuxImage) {
+  const lasting = join(image.folder, lastingName);
+  return versioned(basename(image.path)) && !lstatSync(lasting, { throwIfNoEntry: false })
+    ? linuxPath(lasting)
+    : image.path;
+}
+
+/** Where the version before is kept until the one in its place has shown its window. `AppRun` knows this name. */
+export function keptPath(path: string) {
+  return join(dirname(path), `.${basename(path)}.before`);
+}
+
+function exists(path: string) {
+  return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+}
+
+function place(image: LinuxImage, temp: string, destination: string) {
+  if (destination !== image.path) {
+    linkSync(temp, destination);
+    try {
+      unlinkSync(temp);
+    } catch (error) {
+      unlinkSync(destination);
+      throw error;
+    }
+    return;
+  }
+  const kept = keptPath(image.path);
+  if (exists(kept)) {
+    ownedFile(kept, image.uid);
+    unlinkSync(kept);
+  }
+  linkSync(image.path, kept);
+  try {
+    if (identity(ownedFile(image.path, image.uid)) !== image.original) throw Error();
+    renameSync(temp, image.path);
+  } catch (error) {
+    unlinkSync(kept);
+    throw error;
+  }
+}
+
+function putBack(image: LinuxImage, destination: string, attempt: Attempt) {
+  if (destination !== image.path) return cleanup(image, destination, attempt);
+  match(image, image.path, attempt);
+  const kept = keptPath(image.path);
+  if (identity(ownedFile(kept, image.uid)) !== image.original) throw Error();
+  renameSync(kept, image.path);
+}
+
+/** Forgets the version that was kept when the one at `path` took its place. */
+export function forgetKept(path: string, uid: number) {
+  const kept = keptPath(path);
+  rmSync(kept + ".tried", { force: true });
+  if (!exists(kept)) return;
+  ownedFile(kept, uid);
+  unlinkSync(kept);
+}
+
+function removeReplaced(image: LinuxImage, attempt: Attempt) {
+  for (const name of readdirSync(image.folder)) {
+    if (!versioned(name)) continue;
+    const path = join(image.folder, name);
+    const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (!file || identity(file) !== attempt.original) continue;
+    ownedFile(path, image.uid);
+    unlinkSync(path);
+  }
 }
 
 function match(image: LinuxImage, path: string, attempt: Attempt) {
@@ -93,12 +170,12 @@ export async function recover(
 ) {
   const { attempt } = store.read();
   if (!attempt) return "normal";
-  const destination = target(image, attempt.version);
-  if (attempt.pending && destination === image.path && attempt.version === running) {
-    await verifyFile(image, destination, attempt);
+  if (attempt.pending && image.original === attempt.file && attempt.version === running) {
+    await verifyFile(image, image.path, attempt);
     recorded(store, attempt);
     if (!loaded()) throw Error();
     store.save({ attempt: undefined, installed: running });
+    removeReplaced(image, attempt);
     return "installed";
   }
   if (
@@ -107,10 +184,11 @@ export async function recover(
     newer(attempt.version, running)
   ) {
     cleanup(image, linuxPath(join(image.folder, attempt.name)), attempt);
-    if (attempt.pending) {
-      const verified = await verifyFile(image, destination, attempt).catch(() => undefined);
+    for (const name of attempt.pending ? [lastingName, payload(attempt.version)[0].name] : []) {
+      const placed = linuxPath(join(image.folder, name));
+      const verified = await verifyFile(image, placed, attempt).catch(() => undefined);
       recorded(store, attempt);
-      if (verified) cleanup(image, destination, attempt);
+      if (verified) cleanup(image, placed, attempt);
     }
     recorded(store, attempt);
     store.save({ attempt: undefined });
@@ -124,7 +202,8 @@ export interface Handoff {
   quiet: () => Promise<void>;
   verifying: () => void;
   guard: () => boolean;
-  restart: (path: string, token?: string) => void;
+  /** Rejects with `NotStarted` when the new version did not start. */
+  restart: (path: string, token?: string) => void | Promise<void>;
 }
 
 export async function applyImage(
@@ -143,12 +222,10 @@ export async function applyImage(
       throw Error();
   };
   eligible();
-  const destination = target(image, offer.version);
-  if (lstatSync(destination, { throwIfNoEntry: false })) throw new Collision();
   const name = ".whaleshark-" + randomUUID() + ".part";
   const temp = linuxPath(join(image.folder, name));
   let attempt: Attempt | undefined;
-  let placed = false;
+  let destination: string | undefined;
   try {
     const file = await open(temp, "wx", 0o600);
     const hash = createHash("sha256");
@@ -195,21 +272,16 @@ export async function applyImage(
     } finally {
       closeSync(verifiedFile);
     }
-    try {
-      linkSync(temp, destination);
-      placed = true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Collision();
-      throw error;
-    }
-    discard(image, temp, attempt);
+    const chosen = target(image);
+    place(image, temp, chosen);
+    destination = chosen;
     recorded(store, attempt);
     if (match(image, destination, attempt).nlink !== 1n) throw Error();
-    actions.restart(destination);
+    await actions.restart(destination);
   } catch (error) {
     if (attempt) {
       cleanup(image, temp, attempt);
-      if (placed) cleanup(image, destination, attempt);
+      if (destination) putBack(image, destination, attempt);
       if (store.read().attempt?.file === attempt.file) store.save({ attempt: undefined });
     }
     throw error;

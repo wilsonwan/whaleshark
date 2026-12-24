@@ -26,6 +26,7 @@ import {
   packageEnv,
   refusedSandbox,
 } from "./package-check.ts";
+import { mountsOf } from "./package-restart-check.ts";
 import { sandboxMessage } from "../apps/desktop/src/instance.ts";
 
 test("Node loads the package check without a bundler", () => {
@@ -280,4 +281,18 @@ test("the refusal to run without a sandbox counts in either output, but only wit
     expect(refusedSandbox({ status, stdout: said, stderr: said })).toBe(false);
   expect(refusedSandbox({ status: 1, stdout: "", stderr: "Another error" })).toBe(false);
   expect(refusedSandbox({ status: 1, stdout: null, stderr: null })).toBe(false);
+});
+
+test("an app that runs from an AppImage is found by the name of the image", () => {
+  const mounts = [
+    "pin-1.AppImage /tmp/.mount_pin-1abc fuse.pin-1.AppImage ro 0 0",
+    "pin-1.AppImage /tmp/.mount_pin-1def fuse.pin-1.AppImage ro 0 0",
+    "pin-12.AppImage /tmp/.mount_pin-12x fuse.pin-12.AppImage ro 0 0",
+    "pin-1.AppImage /elsewhere ext4 rw 0 0",
+    "",
+  ].join("\n");
+  expect(mountsOf("pin-1.AppImage", mounts)).toEqual([
+    "/tmp/.mount_pin-1abc",
+    "/tmp/.mount_pin-1def",
+  ]);
 });

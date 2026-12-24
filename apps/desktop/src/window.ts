@@ -5,6 +5,57 @@ import { startupSwitch, type Startup } from "./server-channels";
 export const defaultSize = { width: 1920, height: 1080 } as const;
 export const minimumSize = { width: 720, height: 480 } as const;
 
+/** Tells a new start where the window of the one before it was. */
+export const placeSwitch = "window-place";
+const states = ["normal", "maximised", "fullscreen", "minimised"] as const;
+
+export interface WindowPlace {
+  bounds: { x: number; y: number; width: number; height: number };
+  state: (typeof states)[number];
+}
+
+type PlacedWindow = Pick<
+  BrowserWindow,
+  | "getNormalBounds"
+  | "isMaximized"
+  | "isMinimized"
+  | "isFullScreen"
+  | "maximize"
+  | "minimize"
+  | "setFullScreen"
+>;
+
+export function windowPlace(
+  window: Pick<PlacedWindow, "getNormalBounds" | "isMaximized" | "isMinimized" | "isFullScreen">,
+): string {
+  const { x, y, width, height } = window.getNormalBounds();
+  const state = window.isMinimized()
+    ? "minimised"
+    : window.isFullScreen()
+      ? "fullscreen"
+      : window.isMaximized()
+        ? "maximised"
+        : "normal";
+  return [x, y, width, height, state].join();
+}
+
+export function readPlace(text: string): WindowPlace | undefined {
+  const match = /^(-?\d{1,5}),(-?\d{1,5}),(\d{1,5}),(\d{1,5}),([a-z]+)$/.exec(text);
+  const state = states.find((name) => name === match?.[5]);
+  if (!match || !state) return;
+  const [x, y, width, height] = match.slice(1, 5).map(Number) as [number, number, number, number];
+  return { bounds: { x, y, width, height }, state };
+}
+
+export function restoreState(
+  window: Pick<PlacedWindow, "maximize" | "minimize" | "setFullScreen">,
+  state: WindowPlace["state"],
+): void {
+  if (state === "maximised") window.maximize();
+  if (state === "fullscreen") window.setFullScreen(true);
+  if (state === "minimised") window.minimize();
+}
+
 /**
   It opens at its default size, or at the size of the screen's work area when that is smaller.
 */
@@ -15,10 +66,12 @@ export function windowOptions(
   startup?: Startup,
   icon?: string,
   hidden = false,
+  bounds?: WindowPlace["bounds"],
 ): BrowserWindowConstructorOptions {
   return {
     width: Math.min(defaultSize.width, workArea.width),
     height: Math.min(defaultSize.height, workArea.height),
+    ...bounds,
     minWidth: minimumSize.width,
     minHeight: minimumSize.height,
     title:

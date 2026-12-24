@@ -127,6 +127,8 @@ test("the notice shows wait, progress with and without total, cancellation, retr
   expect(raw.download).toHaveBeenLastCalledWith("1.0.1", 2);
   fireEvent.click(button("Later"));
   expect(screen.queryByText(failures.checksum)).toBeNull();
+  emit({ kind: "failed", reason: "start", offerId: 2 });
+  expect(screen.getByText(failures.start)).toBeTruthy();
   emit({ kind: "failed", reason: "checksum", offerId: 3 });
   expect(screen.getByText(failures.checksum)).toBeTruthy();
   emit({ kind: "ready" });

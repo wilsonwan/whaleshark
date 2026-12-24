@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { Updates, type UpdateState } from "./controller";
 import { linuxImage } from "./installation";
-import { recover } from "./images";
+import { forgetKept, keptPath, lastingName, NotStarted, recover } from "./images";
 import { UpdateStore } from "./store";
 import { Unsigned, type releaseFeed } from "./feed";
 import { Unreadable } from "./requests";
@@ -46,6 +46,8 @@ let root: string;
 let store: UpdateStore;
 let old: string;
 let next: string;
+/** Whether the test lets the new version take the place of the old one for good. */
+let replaced: boolean;
 const refresh = vi.fn();
 const restart = vi.fn();
 const eligible = vi.fn(() => true);
@@ -83,11 +85,12 @@ const start = async () => {
 };
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "updates-"));
-  old = join(root, "original");
-  next = join(root, "Whaleshark-1.2.3-x86_64.AppImage");
+  old = join(root, "Whaleshark-1.2.2-x86_64.AppImage");
+  next = join(root, lastingName);
   writeFileSync(old, "previous", { mode: 0o700 });
   store = new UpdateStore(join(root, "profile"));
   mkdirSync(store.folder);
+  replaced = false;
   vi.resetAllMocks();
   feed.check.mockResolvedValue(offer);
   feed.image.mockImplementation(async (_offer, _signal, receive) =>
@@ -98,7 +101,7 @@ afterEach(() => {
   for (const app of instances.splice(0)) app.stop();
   vi.useRealTimers();
   vi.restoreAllMocks();
-  expect(readFileSync(old, "utf8")).toBe("previous");
+  if (!replaced) expect(readFileSync(old, "utf8")).toBe("previous");
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -298,15 +301,18 @@ test("A copy without an install target refuses the download; repeated Linux chec
   expect(lstatSync(next).mode & 0o777).toBe(0o700);
   expect(store.read().attempt?.pending).toBe(true);
   expect(refresh).not.toHaveBeenCalled();
+  expect(existsSync(old)).toBe(true);
+  replaced = true;
   await launch(next, version);
   expect(refresh).toHaveBeenCalledOnce();
   expect(store.read()).toEqual({ automatic: true, installed: version });
+  expect(readdirSync(root).sort()).toEqual([lastingName, "profile"]);
 });
 
 test("a nightly build installs a newer nightly image and is current when offered anything else", async () => {
   const running = "0.0.1-nightly.20261221.1";
   const later = "0.0.1-nightly.20261222.1";
-  const image = join(root, payload(later)[0].name);
+  replaced = true;
   const { updates } = await launch(old, running);
   for (const version of ["0.0.2", "0.0.1-nightly.20261220.1", running]) {
     feed.check.mockResolvedValueOnce({ ...offer, version });
@@ -319,9 +325,9 @@ test("a nightly build installs a newer nightly image and is current when offered
   await updates.check();
   expect(updates.snapshot()).toMatchObject({ kind: "available", version: later });
   await updates.download(later, updates.snapshot().offerId);
-  expect(restart).toHaveBeenCalledExactlyOnceWith(image);
-  expect(readFileSync(image)).toEqual(bytes);
-  await launch(image, later);
+  expect(restart).toHaveBeenCalledExactlyOnceWith(next);
+  expect(readFileSync(next)).toEqual(bytes);
+  await launch(next, later);
   expect(refresh).toHaveBeenCalledOnce();
   expect(store.read()).toEqual({ automatic: true, installed: later });
 });
@@ -376,8 +382,6 @@ test.each([
   "changed",
   "checksum",
   "disk",
-  "collision",
-  "race",
   "restart",
   "record",
   "unknown",
@@ -393,7 +397,6 @@ test.each([
     },
   );
   if (failure === "eligibility") eligible.mockReturnValueOnce(false);
-  if (failure === "collision") writeFileSync(next, "other");
   if (failure === "restart")
     restart.mockImplementationOnce(() => {
       throw Error();
@@ -403,7 +406,6 @@ test.each([
     if (failure === "lost") other.detach();
     if (failure === "disk") throw Error("disk");
     if (failure === "readonly") chmodSync(root, 0o500);
-    if (failure === "race") writeFileSync(next, "other");
     const data = failure === "checksum" ? Buffer.from("substituted") : bytes;
     await receive(data, data.length);
     if (failure === "changed") writeFileSync(join(root, store.read().attempt!.name), "changed");
@@ -414,10 +416,7 @@ test.each([
   live = true;
   if (failure === "restart") expect(restart).toHaveBeenCalledOnce();
   else expect(restart).not.toHaveBeenCalled();
-  if (failure === "collision" || failure === "race") {
-    expect(readFileSync(next, "utf8")).toBe("other");
-    expect(updates.snapshot().reason).toBe("exists");
-  } else expect(existsSync(next)).toBe(false);
+  expect(existsSync(next)).toBe(false);
   if (failure === "checksum" || failure === "changed")
     expect(updates.snapshot().reason).toBe("checksum");
   expect(page.busy("dictation", true)).toBe(true);
@@ -508,9 +507,10 @@ test("only the verified image with a loaded page refreshes the managed launcher 
   expect(readFileSync(entry, "utf8")).toBe(previous);
   await launch(next, "1.2.5");
   expect(readFileSync(entry, "utf8")).toBe(previous);
+  replaced = true;
   await launch(next, version);
   expect(readFileSync(entry, "utf8")).toContain('Exec="' + next + '" %U');
-  expect(readFileSync(old, "utf8")).toBe("previous");
+  expect(existsSync(old)).toBe(false);
 });
 
 test("busy activity starting during the final read requires a fresh digest after it ends", async () => {
@@ -573,6 +573,7 @@ test.each(["another copy", "a replacement", "a wrong-version start"])(
       else renameSync(old, join(root, "backup"));
       writeFileSync(path, "previous", { mode: 0o700 });
     }
+    const { original } = linuxImage(path, process.getuid!());
     const app = await launch(path, current);
     expect(app.updates.snapshot().problem).toBe("interrupted");
     expect(refresh).not.toHaveBeenCalled();
@@ -581,11 +582,11 @@ test.each(["another copy", "a replacement", "a wrong-version start"])(
     await app.updates.download(retry, app.updates.snapshot().offerId);
     expect(feed.image).toHaveBeenCalledTimes(2);
     expect(restart).toHaveBeenCalledTimes(2);
-    expect(restart).toHaveBeenLastCalledWith(next.replace(version, retry));
+    expect(restart).toHaveBeenLastCalledWith(scenario === "a replacement" ? next : path);
     expect(store.read().attempt).toMatchObject({
       version: retry,
       pending: true,
-      original: linuxImage(path, process.getuid!()).original,
+      original,
     });
     expect(readFileSync(preserved)).toEqual(bytes);
   },
@@ -899,3 +900,91 @@ test.each(["{", '{"version":"9.9","checked":1}', '{"version":"1.2.3"}'])(
     expect(updates.snapshot().problem).toBeUndefined();
   },
 );
+
+const pin = () => {
+  replaced = true;
+  const path = join(root, "my-pin.AppImage");
+  renameSync(old, path);
+  return path;
+};
+
+const images = () => readdirSync(root).filter((name) => name !== "profile");
+
+test("a name without a version keeps its path, and the version before goes once the new one is there", async () => {
+  const path = pin();
+  const { updates } = await launch(path);
+  await updates.check();
+  restart.mockImplementationOnce(() => {
+    expect(readFileSync(path)).toEqual(bytes);
+    expect(readFileSync(keptPath(path), "utf8")).toBe("previous");
+  });
+  await updates.download(version, 1);
+  expect(restart).toHaveBeenCalledExactlyOnceWith(path);
+  expect(updates.snapshot().kind).toBe("ready");
+  const after = await launch(path, version);
+  expect(after.updates.snapshot().problem).toBeUndefined();
+  expect(refresh).toHaveBeenCalledOnce();
+  writeFileSync(keptPath(path) + ".tried", "1");
+  forgetKept(path, process.getuid!());
+  expect(images()).toEqual(["my-pin.AppImage"]);
+  forgetKept(path, process.getuid!());
+  expect(() => linuxImage(path, process.getuid!())).not.toThrow();
+});
+
+test("a versioned name keeps its path when the lasting name is taken", async () => {
+  replaced = true;
+  writeFileSync(next, "mine");
+  const { updates } = await start();
+  await updates.download(version, 1);
+  expect(restart).toHaveBeenCalledExactlyOnceWith(old);
+  expect(readFileSync(old)).toEqual(bytes);
+  await launch(old, version);
+  expect(readFileSync(next, "utf8")).toBe("mine");
+});
+
+test.each(["my-pin.AppImage", "a versioned name"])(
+  "a new version that does not start leaves the old one at %s, usable",
+  async (name) => {
+    const path = name === "my-pin.AppImage" ? pin() : old;
+    const before = images();
+    const { updates, page } = await launch(path);
+    await updates.check();
+    restart.mockRejectedValueOnce(new NotStarted());
+    await updates.download(version, 1);
+    expect(updates.snapshot()).toMatchObject({ kind: "failed", reason: "start", version });
+    expect(images()).toEqual(before);
+    expect(readFileSync(path, "utf8")).toBe("previous");
+    expect(store.read().attempt).toBeUndefined();
+    expect(page.busy("upload", true)).toBe(true);
+    page.busy("upload", false);
+    await updates.download(version, updates.snapshot().offerId);
+    expect(updates.snapshot().kind).toBe("ready");
+  },
+);
+
+test("something else under the name for the version before stops the update", async () => {
+  const path = pin();
+  mkdirSync(keptPath(path));
+  const { updates } = await launch(path);
+  await updates.check();
+  await updates.download(version, 1);
+  expect(updates.snapshot()).toMatchObject({ kind: "failed", reason: "download" });
+  expect(readFileSync(path, "utf8")).toBe("previous");
+  expect(restart).not.toHaveBeenCalled();
+});
+
+test("the first start after an update of an earlier version removes only the file it came from", async () => {
+  replaced = true;
+  const older = join(root, "Whaleshark-1.2.1-x86_64.AppImage");
+  writeFileSync(older, "older", { mode: 0o700 });
+  const { updates } = await start();
+  await updates.download(version, 1);
+  const beside = join(root, payload(version)[0].name);
+  renameSync(next, beside);
+  const after = await launch(beside, version);
+  expect(after.updates.snapshot().problem).toBeUndefined();
+  expect(images().sort()).toEqual([
+    "Whaleshark-1.2.1-x86_64.AppImage",
+    "Whaleshark-1.2.3-x86_64.AppImage",
+  ]);
+});

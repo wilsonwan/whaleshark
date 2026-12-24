@@ -18,6 +18,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { verifyPackage } from "../apps/desktop/src/update/inventory.ts";
+import { checkDisplay, onDisplay } from "./electron-process.ts";
 import { bundleDir } from "./server-bundle.ts";
 import { describeFile } from "./server-release.ts";
 import { parseServerRelease, releaseListFileName } from "../apps/server/src/bundle/release.ts";
@@ -201,6 +202,16 @@ function checkSandbox(executable: string, root: string, env: NodeJS.ProcessEnv) 
   if (!refusedSandbox(result)) throw new Error("Expected a sandbox refusal with exit code 1");
 }
 
+function checkRestartOnDisplay(image: string, root: string) {
+  const env = packageEnv(root, process.env);
+  const [command, args] = onDisplay(
+    process.execPath,
+    [join(import.meta.dirname, "check-package-restart.ts"), image, root],
+    checkDisplay(env),
+  );
+  execFileSync(command, args, { cwd: root, env, stdio: "inherit" });
+}
+
 export async function checkPackage(file?: string) {
   if (process.platform === "win32") return checkWindowsPackage(file);
   const image = file ? resolve(file) : newestImage(packageDir);
@@ -209,6 +220,7 @@ export async function checkPackage(file?: string) {
   const root = fixed || mkdtempSync(join(tmpdir(), "ws-package-"));
   if (fixed) mkdirSync(root, { mode: 0o700 });
   try {
+    checkRestartOnDisplay(image, root);
     const env = packageEnv(root, process.env);
     execFileSync(image, ["--appimage-extract"], {
       cwd: root,

@@ -4,6 +4,9 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 
+/** Given to a new start of the app that takes the place of the running one. `AppRun` knows this name. */
+export const takeOverSwitch = "takes-over";
+
 export type Instance = { kind: "default" } | { kind: "other"; id: string; label: string };
 
 function canonical(path: string) {
@@ -41,6 +44,19 @@ type InstanceApp = Pick<
   commandLine: Pick<App["commandLine"], "appendSwitch" | "hasSwitch" | "getSwitchValue">;
 };
 
+const lockMs = 100;
+const lockTries = 600;
+
+/** Asks for the lock until the app that runs now has ended. Each time, that app is told about this start. */
+function takeOver(app: InstanceApp) {
+  const still = new Int32Array(new SharedArrayBuffer(4));
+  for (let tries = 0; tries < lockTries; tries++) {
+    if (app.requestSingleInstanceLock()) return true;
+    Atomics.wait(still, 0, 0, lockMs);
+  }
+  return false;
+}
+
 export function startInstance(
   app: InstanceApp,
   instance: Instance,
@@ -74,7 +90,8 @@ export function startInstance(
     app.setDesktopName(name);
     command.appendSwitch("class", name);
   }
-  if (!app.requestSingleInstanceLock()) exit(0);
+  if (!(command.hasSwitch(takeOverSwitch) ? takeOver(app) : app.requestSingleInstanceLock()))
+    exit(0);
   app.on("second-instance", (_event, args) => startedAgain(args));
   return sandboxOff;
 }

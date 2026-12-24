@@ -23,6 +23,15 @@ Then delete `$share/whaleshark/`, the generated `$share/applications/whaleshark.
 `$share/icons/hicolor/512x512/apps/whaleshark.png` and the AppImage.
 Your server data stays in `~/.whaleshark`.
 
+### Updates
+
+An update takes the place of the AppImage, at the same path. The first one gives a file with a
+version in its name the name `Whaleshark-x86_64.AppImage`, unless another file has that name. From
+then on the path stays, so a pin or a script goes on working.
+
+The version before is kept until the new one has shown its window. If the new one does not get that
+far, open Whaleshark once more to get the version before back.
+
 ## Windows
 
 The app needs Windows 11 x64.

@@ -1,6 +1,6 @@
 import { applyWindows, type WindowsUpdate } from "./windows";
 import { newer, release, Unsigned, type Offer, type releaseFeed } from "./feed";
-import { applyImage, Collision, Mismatch, recover, type Handoff } from "./images";
+import { applyImage, Collision, Mismatch, NotStarted, recover, type Handoff } from "./images";
 import type { LinuxImage } from "./installation";
 import { Unreadable } from "./requests";
 import type { UpdateStore } from "./store";
@@ -25,7 +25,7 @@ export interface UpdateState {
   total?: number;
   checked?: number;
   result?: "current" | "available" | "failed";
-  reason?: "offline" | "unreadable" | "unsigned" | "checksum" | "exists" | "download";
+  reason?: "offline" | "unreadable" | "unsigned" | "checksum" | "exists" | "download" | "start";
   problem?: "storage" | "interrupted";
 }
 
@@ -85,15 +85,16 @@ export class Updates {
     void this.check(true);
   };
 
-  async loaded(refresh: () => void) {
+  /** Call once the page is there. Returns whether what an earlier start left is settled. */
+  async loaded(refresh: () => void): Promise<boolean> {
     const { image, windows, store, version } = this.options;
     try {
       if (windows) {
         const local = await windows.local(new AbortController().signal);
-        if (this.stopped) return;
+        if (this.stopped) return false;
         if (!local) {
           if (this.pending) throw Error();
-          return;
+          return true;
         }
         const result = windows.install.recover(
           store,
@@ -117,13 +118,14 @@ export class Updates {
         windows.install.version !== windows.install.initial
       ) {
         this.stop();
-        this.options.restart(windows.install.entry);
+        await this.options.restart(windows.install.entry);
       }
     } finally {
       this.starting = false;
       this.restore();
       if (!this.timer) this.tick();
     }
+    return this.state.problem !== "interrupted";
   }
 
   private restore() {
@@ -392,8 +394,7 @@ export class Updates {
         },
         restart: (path, token) => {
           this.change({ kind: "ready" });
-          if (token) restart(path, token);
-          else restart(path);
+          return token ? restart(path, token) : restart(path);
         },
       };
       if (windows) {
@@ -417,7 +418,9 @@ export class Updates {
             ? "checksum"
             : error instanceof Collision
               ? "exists"
-              : "download",
+              : error instanceof NotStarted
+                ? "start"
+                : "download",
       });
     }
   }
