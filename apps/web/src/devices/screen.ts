@@ -1,4 +1,4 @@
-import { DevicePictures, type DeviceEnding } from "@whaleshark/protocol";
+import { DevicePictures, type DeviceEnding, type DeviceInput } from "@whaleshark/protocol";
 import { canDecode, ScreenDecoder } from "./decoder";
 import type { DevicePort, ScreenMessage, ShownScreen } from "./source";
 
@@ -8,28 +8,34 @@ const maxBreaks = 3;
 export interface ScreenView {
   /** The size of the pictures that follow, in pixels. */
   size(width: number, height: number): void;
-  drawn(): void;
+  /** The device takes input only while it sends video. */
+  drawn(isVideo: boolean): void;
   ended(reason: DeviceEnding | "refused", message?: string): void;
 }
 
-/** Shows the screen of a device on a canvas until the returned function is called. */
+export interface OpenScreen {
+  act(input: DeviceInput): void;
+  close(): void;
+}
+
+/** Shows the screen of a device on a canvas until it is closed. */
 export function showScreen(
   port: DevicePort,
   device: string,
   canvas: HTMLCanvasElement,
   view: ScreenView,
-): () => void {
+): OpenScreen {
   const context = canvas.getContext("2d", { alpha: false });
   let shown: ShownScreen | undefined;
   let isClosed = false;
   let breaks = 0;
   let attempt = 0;
 
-  const draw = (image: CanvasImageSource, width: number, height: number) => {
+  const draw = (image: CanvasImageSource, width: number, height: number, isVideo: boolean) => {
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
     context?.drawImage(image, 0, 0);
-    view.drawn();
+    view.drawn(isVideo);
   };
 
   const start = () => {
@@ -39,13 +45,14 @@ export function showScreen(
     let received = 0;
     const again = () => {
       if (!isCurrent()) return;
-      if (++breaks > maxBreaks * 2) return view.ended("failed");
       shown?.close();
       decoder.close();
-      start();
+      if (++breaks <= maxBreaks * 2) return start();
+      attempt++;
+      view.ended("failed");
     };
     const decoder = new ScreenDecoder(
-      (frame) => draw(frame, frame.displayWidth, frame.displayHeight),
+      (frame) => draw(frame, frame.displayWidth, frame.displayHeight, true),
       (isBroken) => {
         if (isBroken && ++breaks >= maxBreaks) again();
         else shown?.answer({ type: "renew" });
@@ -70,7 +77,7 @@ export function showScreen(
       }
       if (!whole.isImage) return decoder.decode(whole);
       createImageBitmap(new Blob([Uint8Array.from(whole.bytes)])).then((image) => {
-        if (isCurrent()) draw(image, image.width, image.height);
+        if (isCurrent()) draw(image, image.width, image.height, false);
         image.close();
       }, again);
     };
@@ -83,9 +90,12 @@ export function showScreen(
   };
   let closeDecoder = () => {};
   start();
-  return () => {
-    isClosed = true;
-    shown?.close();
-    closeDecoder();
+  return {
+    act: (input) => shown?.act(input),
+    close() {
+      isClosed = true;
+      shown?.close();
+      closeDecoder();
+    },
   };
 }

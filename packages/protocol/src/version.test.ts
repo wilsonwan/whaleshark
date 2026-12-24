@@ -54,6 +54,7 @@ describe("compatibility", () => {
       "side-chats",
       "terminal-read",
       "devices",
+      "device-input",
       "file-names",
       "go-on",
       "project-places",

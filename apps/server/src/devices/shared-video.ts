@@ -1,4 +1,4 @@
-import type { DevicePicture } from "@whaleshark/protocol";
+import type { DeviceInput, DevicePicture } from "@whaleshark/protocol";
 import type { SessionClock } from "../timeline.ts";
 import type { PictureLine } from "./picture-line.ts";
 import type { Video, VideoSink } from "./platform.ts";
@@ -75,6 +75,10 @@ export class SharedVideo {
       clock.clearTimeout(this.#restTimer);
       this.#video?.renew();
     }, at - now);
+  }
+
+  act(input: DeviceInput): void {
+    this.#video?.act?.(input);
   }
 
   stop(): void {

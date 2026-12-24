@@ -8,7 +8,7 @@ import { connectionId, useConnection, type Outcome, type Session } from "../sess
 import { Revealed } from "../ui/Revealed";
 import { useDeviceSource } from "./context";
 import { DeviceRows } from "./DeviceList";
-import { DeviceScreen } from "./DeviceScreen";
+import { DevicePane } from "./DevicePane";
 import { useShowsDevices } from "./offered";
 import type { DevicePort } from "./source";
 import { systemOf } from "./words";
@@ -35,13 +35,22 @@ export function DeviceView({ session }: { session: Session | null }) {
     <Devices
       key={`${session.machine}:${session.id}:${connection}`}
       port={port}
-      place={`${session.machine}:${session.id}`}
+      session={session}
       computer={!machine || machine.id === localMachine ? "this computer" : machine.name}
     />
   );
 }
 
-function Devices({ port, place, computer }: { port: DevicePort; place: string; computer: string }) {
+function Devices({
+  port,
+  session,
+  computer,
+}: {
+  port: DevicePort;
+  session: Session;
+  computer: string;
+}) {
+  const place = `${session.machine}:${session.id}`;
   const [outcome, setOutcome] = useState<Outcome<DeviceList>>();
   const [choice, setChoice] = useState(chosen.get(place));
   useEffect(() => port.watch(setOutcome), [port]);
@@ -63,21 +72,18 @@ function Devices({ port, place, computer }: { port: DevicePort; place: string; c
     (choice !== wholeList && ready.length === 1 ? ready[0] : undefined);
   if (!device) return <DeviceRows list={list} computer={computer} choose={choose} />;
   return (
-    <>
-      <div className="flex min-h-9 min-w-0 items-center px-2.5">
-        <Button
-          aria-label={`${device.name}, ${systemOf(device)}. Show all devices`}
-          onClick={() => choose(wholeList)}
-          className="flex min-h-8 min-w-0 items-center gap-1.5 rounded-row px-1.5 text-ui transition-colors hover:bg-hover"
-        >
-          <span className="truncate font-medium">
-            <Revealed text={device.name} />
-          </span>
-          <span className="shrink-0 text-muted">{systemOf(device)}</span>
-          <ChevronDown aria-hidden className="size-4 shrink-0 stroke-[1.75] text-muted" />
-        </Button>
-      </div>
-      <DeviceScreen key={device.id} port={port} device={device} />
-    </>
+    <DevicePane key={device.id} port={port} device={device} session={session}>
+      <Button
+        aria-label={`${device.name}, ${systemOf(device)}. Show all devices`}
+        onClick={() => choose(wholeList)}
+        className="flex min-h-8 min-w-0 items-center gap-1.5 rounded-row px-1.5 text-ui transition-colors hover:bg-hover"
+      >
+        <span className="truncate font-medium">
+          <Revealed text={device.name} />
+        </span>
+        <span className="shrink-0 text-muted">{systemOf(device)}</span>
+        <ChevronDown aria-hidden className="size-4 shrink-0 stroke-[1.75] text-muted" />
+      </Button>
+    </DevicePane>
   );
 }

@@ -8,6 +8,7 @@ export { ExcerptChips } from "./ExcerptChips";
 export { Draft, draftFor, keepWords, machineOf, sessionDraft, uploaded } from "./drafts";
 export { joinExcerpts, withExcerpts, type Excerpt } from "./excerpts";
 export { useAsk } from "./ask";
+export { useAttach } from "./attach";
 export { composerOf, focusComposer } from "./focus";
 export { composerColumn } from "./MessageField";
 export { DictationControls } from "./DictationControls";

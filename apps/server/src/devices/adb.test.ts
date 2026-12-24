@@ -17,7 +17,9 @@ describe("adb", () => {
     fake.set({ serial: "emulator-5554", state: "device", shell: (command) => `ran ${command}` });
     expect((await adb.run("emulator-5554", "id")).toString()).toBe("ran id");
     await expect(adb.run("emulator-5554", "id", 3)).rejects.toThrow("answered too much");
-    await expect(adb.run("emulator-5556", "id")).rejects.toThrow("'emulator-5556' not found");
+    await expect(adb.run("emulator-5556", "id")).rejects.toThrow(
+      new AdbRefused("adb or the device refused"),
+    );
     await expect(adb.device("emulator-5554", "localabstract:none")).rejects.toThrow(AdbRefused);
     await until(() => fake.openSockets === 0, "every connection to end");
   });

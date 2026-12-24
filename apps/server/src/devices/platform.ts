@@ -1,4 +1,4 @@
-import type { Device, DevicePicture } from "@whaleshark/protocol";
+import type { Device, DeviceInput, DevicePicture } from "@whaleshark/protocol";
 import type { ScreenSize } from "./scrcpy-stream.ts";
 
 export type VideoQuality = "high" | "low";
@@ -13,6 +13,8 @@ export interface VideoSink {
 export interface Video {
   /** Asks for a new full picture. */
   renew(): void;
+  /** Does it on the device. Absent when the video takes no input. */
+  act?(input: DeviceInput): void;
   stop(): void;
 }
 
