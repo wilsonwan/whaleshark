@@ -308,6 +308,25 @@ describe("on one server", () => {
 describe("on a server of its own", () => {
   useSessionServers();
 
+  test("a project's own mode counts for its new sessions until it is taken back, also after a restart", async () => {
+    const first = await start();
+    const one = await connect();
+    const project = await addProject(one);
+    const modeIn = async (client: ProtocolClient) =>
+      (await entityData(client, "session", await startSession(client, "fake", project))).mode;
+    expect(await modeIn(one)).toBe("full-access");
+    await one.client.call("projects.setChoices", { project, startMode: "ask" });
+    expect(await entityData(one, "project", project)).toMatchObject({ startMode: "ask" });
+    expect(await modeIn(one)).toBe("ask");
+    await stop(first);
+
+    await start();
+    const later = await connect();
+    expect(await modeIn(later)).toBe("ask");
+    await later.client.call("projects.setChoices", { project, startMode: null });
+    expect(await modeIn(later)).toBe("full-access");
+  });
+
   test("a settings update changes the settings entity for every subscriber, and a restart keeps it", async () => {
     const first = await start();
     const one = await connect();

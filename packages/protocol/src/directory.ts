@@ -19,6 +19,9 @@ export const maxMachineNameLength = 255;
 export const maxDisplayNameLength = 64;
 export const maxMachineIconLength = 32;
 
+/** The most bytes of the path of a project's icon. */
+export const maxProjectIconLength = 1024;
+
 /** The pictures a machine can have. A later version may add some. */
 export const machineIcons = [
   "server",
@@ -509,6 +512,18 @@ export const entityKinds = {
         address: boundedText(2048).optional(),
         /** True when the person keeps apart those with this `sharedKey`. */
         apart: z.literal(true).optional(),
+        /**
+         * The agent and model chosen for its new sessions, on all of the person's computers. Absent
+         * while they follow the settings of the machine, and from older servers.
+         */
+        startAgent: newSessionAgentSchema.optional(),
+        /** The permission mode chosen for its new sessions on this machine: an open string. */
+        startMode: boundedText(maxModeIdLength).optional(),
+        /**
+         * The icon chosen, by its path in the project, and empty for the project's letter. Absent
+         * while it has the one `projects.icon` finds, and from older servers.
+         */
+        icon: z.string().max(maxProjectIconLength).optional(),
       }),
     ]),
   },

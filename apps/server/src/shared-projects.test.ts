@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   folderKey,
+  letterIcon,
   nextStamp,
   serverSettingName,
   type ProjectList,
@@ -154,7 +155,9 @@ test("permissions, trust, variables and what worktrees copy stay with their comp
     defaultBase: null,
     worktreeByDefault: true,
   });
+  await shared.setChoices({ project: here, startMode: "full-access" });
   carry(office, laptop);
+  expect(office.project(here).choices).toEqual({ startMode: "full-access" });
   expect(office.kept().map(({ name, value }) => [name, value])).toEqual([
     [serverSettingName("projectNames", atlas), "Maps"],
     [serverSettingName("projectWorktrees", atlas), true],
@@ -167,6 +170,19 @@ test("permissions, trust, variables and what worktrees copy stay with their comp
     ["projectWorktrees", "trusted"],
     ["projectTrust", "trusted"],
     ["projectPermissions", "full"],
+    ["projectModes", "full-access"],
+    ["projectAgents", { startMode: "full-access" }],
+    [
+      "projectAgents",
+      {
+        agent: "claudecode",
+        model: null,
+        thinkingLevel: null,
+        fast: false,
+        startMode: "full-access",
+      },
+    ],
+    ["projectIcons", "../../secret.png"],
   ] as const)
     laptop.put([
       {
@@ -176,6 +192,47 @@ test("permissions, trust, variables and what worktrees copy stay with their comp
       },
     ]);
   expect(laptop.project(there)).toEqual({ ...before, name: "Maps" });
+});
+
+const opus = { agent: "claudecode", model: "opus", thinkingLevel: null, fast: false };
+
+test("the agent, the model and the icon count on every computer, and so does taking them back", async () => {
+  const [office, laptop] = [computer(), computer()];
+  const here = await office.add("atlas", "https://github.com/acme/atlas");
+  const there = await laptop.add("atlas", "https://github.com/acme/atlas");
+  await laptop.shared.setChoices({ project: there, startMode: "ask" });
+  await office.shared.setChoices({ project: here, startAgent: opus, icon: "public/logo.png" });
+  carry(office, laptop);
+  expect(laptop.project(there).choices).toEqual({
+    startAgent: opus,
+    startMode: "ask",
+    icon: "public/logo.png",
+  });
+  await laptop.shared.setChoices({ project: there, startAgent: null, icon: letterIcon });
+  carry(office, laptop);
+  expect(office.project(here).choices).toEqual({ icon: letterIcon });
+
+  await office.restart();
+  expect(office.project(here).choices).toEqual({ icon: letterIcon });
+  const settled = office.kept();
+  carry(office, laptop);
+  expect(office.kept()).toEqual(settled);
+  expect(laptop.kept()).toEqual(settled);
+});
+
+test("a computer that gets the project later has its agent, model and icon", async () => {
+  const [office, laptop] = [computer(), computer()];
+  const here = await office.add("atlas", "https://github.com/acme/atlas");
+  await office.shared.setChoices({
+    project: here,
+    startAgent: opus,
+    startMode: "ask",
+    icon: "a.png",
+  });
+  carry(office, laptop);
+  const there = await laptop.add("atlas", "https://github.com/acme/atlas");
+  expect(laptop.project(there).choices).toEqual({ startAgent: opus, icon: "a.png" });
+  expect(laptop.entity(there)).toMatchObject({ startAgent: opus, icon: "a.png" });
 });
 
 test("where computers meet with different names, the one the person chose wins over a folder's", async () => {

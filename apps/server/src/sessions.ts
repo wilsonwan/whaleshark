@@ -286,7 +286,9 @@ export interface SideChatSource {
 }
 
 export interface SessionsProjects {
-  get(id: string): { path: string; trust: ProjectTrust } | undefined;
+  get(
+    id: string,
+  ): { path: string; trust: ProjectTrust; choices?: { startMode?: PermissionMode } } | undefined;
   writeTrust(id: string, trust: ProjectTrust): void;
   trustStored(id: string, trust: ProjectTrust): boolean;
 }
@@ -1040,7 +1042,8 @@ export class Sessions implements ToolSessions {
     const schedule = scheduled(params);
     if (schedule && !params.worktree && this.#movingSource(project.path))
       throw new DeliveryBlockedByMove();
-    const mode = schedule?.mode?.() ?? this.#startMode(params.agent, params.mode);
+    const mode =
+      schedule?.mode?.() ?? this.#startMode(params.agent, params.mode, project.choices?.startMode);
     this.#checkCap();
     return { adapter, mode };
   }
@@ -2787,7 +2790,11 @@ export class Sessions implements ToolSessions {
     return adapter;
   }
 
-  #startMode(agent: string, requested: PermissionMode | undefined): PermissionMode {
+  #startMode(
+    agent: string,
+    requested: PermissionMode | undefined,
+    ofProject: PermissionMode | undefined,
+  ): PermissionMode {
     const { modes, defaultMode } = this.#options;
     if (requested !== undefined) {
       if (!modes.offers(agent, requested)) {
@@ -2796,7 +2803,7 @@ export class Sessions implements ToolSessions {
       return requested;
     }
     const offered = modes.offered(agent).map((offer) => offer.mode);
-    const mode = chooseMode(offered, defaultMode());
+    const mode = chooseMode(offered, ofProject ?? defaultMode());
     if (mode === undefined && offered.length) {
       throw new MethodError(errorCode.modeUnavailable, defaultModeNotOffered);
     }
