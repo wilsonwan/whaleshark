@@ -185,6 +185,9 @@ export function openSetting({ page, name, opens }: SettingsItem) {
   else openSettings(page, name);
 }
 
+/** Without its last e, "archive" is also found in "archiving". */
+const stem = (word: string) => (word.length > 4 ? word.replace(/e$/, "") : word);
+
 /**
   The items that exist on the system and whose name or other words hold every word of the query, in
   their listed order. The system is undefined in a browser.
@@ -196,7 +199,7 @@ export function findSettings(query: string, system: DesktopPlatform | undefined)
   return settingsItems.filter((item) => {
     if (!pages.has(item.page) || !existsOn(item.systems, system)) return false;
     const text = `${item.name} ${item.terms ?? ""}`.toLowerCase();
-    return words.every((word) => text.includes(word));
+    return words.every((word) => text.includes(stem(word)));
   });
 }
 
