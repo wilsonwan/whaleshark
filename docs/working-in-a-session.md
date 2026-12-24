@@ -25,10 +25,17 @@ should be and what must stay as it is.
   new session, the first thing you say starts it. In **Settings**, then **Read aloud**, choose what
   reads: a model on a computer, a cloud service, or this device's voice.
 
+## Ask about a part of an answer
+
+Select some words of an answer. On the phone, hold a word and pull the handles, also across
+paragraphs. Above the words you find **Copy** and **Ask about this**. The second puts the words into the
+message box as a small label. Add more if you want, write your question and send. The agent gets the
+words as a quote above your question. Press the cross on a label to leave it out.
+
 ## Listen to an answer
 
-On the phone, press **Read aloud** below the last answer. For an earlier one, hold its text and choose
-**Read aloud**. The first time, **Settings**, then **Read aloud** opens, where you choose a voice.
+On the phone, press **Read aloud** below an answer, beside **Copy** and **Share**. The first time,
+**Settings**, then **Read aloud** opens, where you choose a voice.
 
 - A bar at the top goes back, pauses, goes on to the next paragraph, changes the speed and stops.
 - It goes on when you open another page, leave the app or lock the phone. The lock screen has the same

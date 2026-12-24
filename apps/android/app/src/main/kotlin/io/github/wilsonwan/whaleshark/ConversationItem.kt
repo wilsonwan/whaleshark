@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -80,7 +81,7 @@ internal fun ConversationItem(
                 ) {
                     Column(Modifier.padding(16.dp), Arrangement.spacedBy(6.dp)) {
                         Mark(LineIcons.info, "Message from $agent")
-                        Markdown(checkNotNull(row.markdown), cache, onParsed)
+                        Selectable { Markdown(checkNotNull(row.markdown), cache, onParsed) }
                     }
                 }
             is ItemContent.Compaction -> CompactionRecord(content)
@@ -118,15 +119,15 @@ private fun Answer(
     onParsed: () -> Unit,
 ) {
     val blocks = rememberMarkdown(source, cache, onParsed)
-    Copyable(source.text, markdown = true, speech) { Markdown(source, blocks) }
-    if (speech != null && last && blocks.isNotEmpty())
-        QuietLine(
-            speech.label,
-            "read-aloud",
-            icon = if (speech.on) LineIcons.square else LineIcons.volume2,
-            opens = false,
-            open = speech.toggle,
-        )
+    val context = LocalContext.current
+    Selectable(
+        remember(context, source.text, speech) {
+            Modifier.answerActions(context, source.text, speech)
+        }
+    ) {
+        Markdown(source, blocks)
+    }
+    if (last && blocks.isNotEmpty() && !source.streaming) AnswerActions(source.text, speech)
 }
 
 /** One step with what came out of it. */
@@ -200,12 +201,12 @@ internal fun UserText(
             ?: message.from?.let {
                 revealHidden("From ${sessionTitle(it) ?: "another session"}").text
             }
-    val text =
+    val (quotes, text) =
         remember(message.text, watch == null, author == null) {
             when {
-                watch != null -> revealHidden(message.text.forgePlain()).text
-                author != null -> revealHidden(message.text).text
-                else -> message.text
+                watch != null -> SentText(emptyList(), revealHidden(message.text.forgePlain()).text)
+                author != null -> SentText(emptyList(), revealHidden(message.text).text)
+                else -> message.text.sentText()
             }
         }
     val pictures = LocalSessionPictures.current
@@ -225,6 +226,7 @@ internal fun UserText(
         }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var overflow by remember { mutableStateOf(false) }
+    var quoteOverflow by remember { mutableStateOf(false) }
     val style = conversationText
     val limit =
         with(LocalDensity.current) { (longestMessage.toPx() / style.lineHeight.toPx()).toInt() }
@@ -249,7 +251,7 @@ internal fun UserText(
                 )
             if (pictures != null && id != null && sent.isNotEmpty()) {
                 SentPictures(pictures, id, sent)
-                if (text.isNotEmpty() || files.isNotEmpty()) Spacer(Modifier.height(8.dp))
+                if (message.text.isNotEmpty() || files.isNotEmpty()) Spacer(Modifier.height(8.dp))
             }
             for ((index, file) in files.withIndex()) {
                 Box(
@@ -260,7 +262,10 @@ internal fun UserText(
                     Revealed(file.description())
                 }
             }
-            if (text.isNotEmpty() || message.attachments.isEmpty())
+            quotes.forEachIndexed { index, quote ->
+                SentQuote(quote, index, expanded) { quoteOverflow = true }
+            }
+            if (text.isNotEmpty() || (message.attachments.isEmpty() && quotes.isEmpty()))
                 Text(
                     text,
                     Modifier.semantics { contentDescription = label },
@@ -272,7 +277,7 @@ internal fun UserText(
                         overflow = it.hasVisualOverflow || it.isLineEllipsized(it.lineCount - 1)
                     },
                 )
-            if (!expanded && overflow)
+            if (!expanded && (overflow || quoteOverflow))
                 Text(
                     "Show all",
                     Modifier.clip(MaterialTheme.shapes.small)
@@ -287,7 +292,7 @@ internal fun UserText(
     }
     BoxWithConstraints(Modifier.fillMaxWidth(), Alignment.CenterEnd) {
         Box(Modifier.widthIn(max = maxWidth * WIDEST_MESSAGE)) {
-            if (text.isEmpty()) Body() else Copyable(message.text) { Body() }
+            if (message.text.isEmpty()) Body() else Copyable(message.text) { Body() }
         }
     }
 }

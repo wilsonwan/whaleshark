@@ -526,7 +526,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                     machine.actions.start(
                         project = project,
                         agent = agent.id,
-                        text = sent.draft.text,
+                        text = sent.draft.message,
                         attachments = sent.draft.attachments,
                         mode = sent.mode,
                         connection = connection,

@@ -1,6 +1,6 @@
 import { AgentPicker } from "../agent-line";
 import { waitAction } from "../usage";
-import { quotedReply } from "./quote";
+import { joinExcerpts, withExcerpts, type Excerpt } from "./excerpts";
 import { waitingWord } from "./waiting-word";
 import { maxMessageLength, type Attachment } from "@whaleshark/protocol";
 import { Square } from "lucide-react";
@@ -86,7 +86,7 @@ export function Composer({
   children?: ReactNode;
 }) {
   const source = useSource();
-  const { draft, machine, text, quote, chips, taking, dictation, outgoing } = useDraft(
+  const { draft, machine, text, excerpts, chips, taking, dictation, outgoing } = useDraft(
     session.id,
     session.project,
   );
@@ -194,10 +194,10 @@ export function Composer({
     delivery: Delivery,
     files: readonly Attachment[],
     spans?: readonly Span[],
-    quote?: string,
+    excerpts: readonly Excerpt[] = [],
     message?: Outgoing,
   ) => {
-    const outgoing = quotedReply(quote, text);
+    const outgoing = withExcerpts(excerpts, text);
     onSent();
     const sentAt = Date.now();
     const sent = files.length
@@ -227,21 +227,15 @@ export function Composer({
       }
       const current = draft.read();
       const recording = activeRecording(draft);
-      const back = current.quote ? quotedReply(quote, text) : text;
-      const inBack = back.length - text.length;
-      const shift = back ? back.length + 1 : 0;
+      const shift = text ? text.length + 1 : 0;
       draft.update({
         ...(recording?.send && { dictation: { ...recording, send: undefined } }),
         outgoing,
-        quote: current.quote ?? quote,
-        insertion: back && current.text ? recording?.prepend(back, spans ?? []) : undefined,
-        text: [back, current.text].filter(Boolean).join("\n"),
+        excerpts: joinExcerpts(excerpts, current.excerpts),
+        insertion: text && current.text ? recording?.prepend(text, spans ?? []) : undefined,
+        text: [text, current.text].filter(Boolean).join("\n"),
         spans: [
-          ...(spans ?? []).map((span) => ({
-            ...span,
-            start: span.start + inBack,
-            end: span.end + inBack,
-          })),
+          ...(spans ?? []),
           ...current.spans.map((span) => ({
             ...span,
             start: span.start + shift,
@@ -255,25 +249,25 @@ export function Composer({
   };
 
   const send = (delivery: Delivery) => {
-    const { text, chips, spans, quote } = draft.read();
+    const { text, chips, spans, excerpts } = draft.read();
     const current = messageText(text);
     if (!canSend() || (!current && !usableChips(chips).length) || blockedBy(chips, capabilities))
       return;
     const files = readyFiles(chips);
-    if (quote && Array.from(quotedReply(quote, current)).length > maxMessageLength) {
+    if (excerpts.length && Array.from(withExcerpts(excerpts, current)).length > maxMessageLength) {
       draft.update({
-        failure: "The quote and reply are too long. Shorten the reply or remove the quote.",
+        failure: "This is too long with the words you added. Remove some of them.",
       });
       return;
     }
     const outgoing: Outgoing = {
       text: current,
-      quote,
+      excerpts,
       chips: chips.filter((chip) => chip.state === "ready"),
     };
     draft.update({
       text: "",
-      quote: undefined,
+      excerpts: [],
       chips: [],
       failure: null,
       outgoing: [...draft.read().outgoing, outgoing],
@@ -291,7 +285,7 @@ export function Composer({
           end: Math.min(current.length, span.end - trim),
         }))
         .filter((span) => span.start < span.end),
-      quote,
+      excerpts,
       outgoing,
     );
   };
@@ -339,7 +333,7 @@ export function Composer({
           failure: outcome.failure.message,
         });
       } else if (action === "send" && here && canSend()) {
-        const message = { text: entry.text, chips: uploaded(entry.attachments) };
+        const message = { text: entry.text, excerpts: [], chips: uploaded(entry.attachments) };
         draft.update({ outgoing: [...draft.read().outgoing, message] });
         deliver(entry.text, "start", entry.attachments ?? [], undefined, undefined, message);
       } else if (action !== "remove") {
@@ -375,7 +369,15 @@ export function Composer({
   const stopLabel = below.length ? "Stop the agent and running subagents" : "Stop";
   const talks =
     !!startConversation &&
-    !(sendable || quote || outgoing.length || reasonNotToWrite || archived || conversing || taking);
+    !(
+      sendable ||
+      excerpts.length ||
+      outgoing.length ||
+      reasonNotToWrite ||
+      archived ||
+      conversing ||
+      taking
+    );
   const end: EndAction =
     stoppable && !sendable
       ? { kind: "stop", label: stopLabel }

@@ -33,10 +33,10 @@ function fromAnotherWindow(id: string, change: (draft: Draft) => void) {
 }
 
 describe("after the app starts again", () => {
-  test("a message has its text, quote and files, and a new session its issue and base", () => {
+  test("a message has its text, excerpts and files, and a new session its issue and base", () => {
     a().update({
       text: "Look at @src/a.ts",
-      quote: "Said before",
+      excerpts: [{ kind: "quote", source: "You", text: "Said before" }],
       chips: [{ state: "ready", file, since: Date.now() }],
     });
     draftFor("a", "other").update({ text: "elsewhere" });
@@ -47,7 +47,7 @@ describe("after the app starts again", () => {
     reload();
     expect(a().read()).toMatchObject({
       text: "Look at @src/a.ts",
-      quote: "Said before",
+      excerpts: [{ kind: "quote", source: "You", text: "Said before" }],
       chips: [{ state: "ready", file }],
       failure: null,
     });
@@ -57,6 +57,17 @@ describe("after the app starts again", () => {
       from,
       base,
       issue,
+    });
+  });
+
+  test("a quote saved by an older version of the app comes back as an excerpt", () => {
+    localStorage.setItem(
+      storageKey(),
+      JSON.stringify({ at: 1, text: "And now?", quote: "Before" }),
+    );
+    expect(a().read()).toMatchObject({
+      text: "And now?",
+      excerpts: [{ kind: "quote", text: "Before" }],
     });
   });
 
@@ -74,13 +85,16 @@ describe("after the app starts again", () => {
 
   test("a key is masked in what is stored, and the person is told", () => {
     const key = "ghp_" + "a1B2".repeat(9);
-    a().update({ text: `Use ${key} here`, quote: key });
+    a().update({
+      text: `Use ${key} here`,
+      excerpts: [{ kind: "quote", source: "You", text: key }],
+    });
     expect(a().read().text).toContain(key);
     expect(JSON.stringify(localStorage)).not.toContain(key);
     reload();
     expect(a().read()).toMatchObject({
       text: "Use ghp_••••••••a1B2 here",
-      quote: "ghp_••••••••a1B2",
+      excerpts: [{ text: "ghp_••••••••a1B2" }],
       failure: hiddenKeyText,
     });
   });

@@ -1,6 +1,6 @@
 import { Button as BaseButton } from "@base-ui/react/button";
 import { matchKey, maxMessageLength, type GitTarget } from "@whaleshark/protocol";
-import { BookMarked, Paperclip, Plus, Quote, X } from "lucide-react";
+import { BookMarked, Paperclip, Plus } from "lucide-react";
 import {
   useCallback,
   useLayoutEffect,
@@ -20,6 +20,7 @@ import { addFiles } from "./attachments";
 import { ongoingSound, useUnheard } from "../dictation";
 import { activeRecording, hearsMicrophone } from "./dictate";
 import type { Draft } from "./drafts";
+import { ExcerptChips } from "./ExcerptChips";
 import { LiveWords, useLiveWords } from "./LiveWords";
 import { useSuggestions } from "./Suggestions";
 import { registerComposer } from "./focus";
@@ -72,7 +73,7 @@ export function MessageField({
   const own = useRef<HTMLTextAreaElement | null>(null);
   const field = fieldRef ?? own;
   const source = useSource();
-  const { chips, taking, failure, insertion, quote, dictation } = draft.read();
+  const { chips, taking, failure, insertion, excerpts, dictation } = draft.read();
   const preview = activeRecording(draft)?.preview;
   const hears = hearsMicrophone(dictation);
   const unheard = useUnheard(ongoingSound, hears);
@@ -227,26 +228,17 @@ export function MessageField({
         }}
       >
         {dragging && <span className="px-2 text-small text-accent">Drop to attach</span>}
-        {quote && (
-          <div
-            className="flex min-w-0 items-start gap-2 rounded-card bg-fill px-2 py-1 text-small text-muted"
-            role="group"
-            aria-label="Quoted message"
-          >
-            <Quote aria-hidden className="mt-1.5 size-3.5 shrink-0" />
-            <blockquote className="max-h-24 min-w-0 flex-1 overflow-auto py-1 wrap-anywhere whitespace-pre-wrap select-text">
-              <Revealed text={quote} controls />
-            </blockquote>
-            <IconButton
-              label="Remove quote"
-              icon={<X />}
-              onClick={() => {
-                draft.update({ quote: undefined, failure: null });
-                field.current?.focus();
-              }}
-            />
-          </div>
-        )}
+        <ExcerptChips
+          excerpts={excerpts}
+          disabled={readOnly}
+          remove={(excerpt) => {
+            draft.update({
+              excerpts: excerpts.filter((other) => other !== excerpt),
+              failure: null,
+            });
+            field.current?.focus();
+          }}
+        />
         <AttachmentChips
           chips={chips}
           disabled={readOnly}

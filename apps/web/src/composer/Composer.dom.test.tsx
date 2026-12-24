@@ -34,7 +34,7 @@ import { hoverForTooltip } from "../test/tooltip";
 import { getDraft } from "./drafts";
 import { focusComposer, registerComposer, resetComposerFocus } from "./focus";
 import { fullTextLimit, rowTextLimit, waitingLine } from "./QueueList";
-import { quotedReply } from "./quote";
+import { withExcerpts } from "./excerpts";
 
 const quietAgent: MockOptions = { agent: { reply: () => [], followUp: () => [] } };
 const withSteer = agentWith("sample-ready", allCapabilities);
@@ -1154,20 +1154,30 @@ describe("quote reply", () => {
   }
 
   test("quote reply keeps the typed text, focuses the field, comes back separately after a failed delivery, and sends a Markdown quote", async () => {
-    expect(quotedReply("one\r\n\r\ntwo", "yes")).toBe("> one\n> \n> two\n\nyes");
+    expect(
+      withExcerpts(
+        [
+          { kind: "quote", source: "You", text: "one\r\n\r\ntwo" },
+          { kind: "quote", source: "You", text: "three" },
+        ],
+        "yes",
+      ),
+    ).toBe("> one\n> \n> two\n\n> three\n\nyes");
     const { send, user, reply } = await setup();
+    const waits = () => screen.getByRole("group", { name: "Words from You" }).textContent;
     await user.type(messageField(), "My reply");
+    await user.click(reply());
     await user.click(reply());
     expect(document.activeElement).toBe(messageField());
     expect(messageField().value).toBe("My reply");
-    expect(screen.getByRole("group", { name: "Quoted message" }).textContent).toBe("First\nSecond");
+    expect(waits()).toContain("First");
     expect(send).not.toHaveBeenCalled();
 
     send.mockResolvedValueOnce(failed("Try later", "busy"));
     await user.keyboard("{Enter}");
     await screen.findByText("Try later");
     expect(messageField().value).toBe("My reply");
-    expect(screen.getByRole("group", { name: "Quoted message" }).textContent).toBe("First\nSecond");
+    expect(waits()).toContain("Second");
 
     await user.click(messageField());
     await user.keyboard("{Enter}");
@@ -1178,28 +1188,59 @@ describe("quote reply", () => {
           ?.textContent,
       ).toContain("Second"),
     );
-    expect(screen.queryByRole("button", { name: "Remove quote" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove these words" })).toBeNull();
   });
 
-  test("selection quotes only the excerpt and removal keeps the draft across navigation", async () => {
-    const { user, send } = await setup();
-    await user.type(messageField(), "My draft");
-    const part = screen.getByText("small");
+  function select(change: (range: Range) => void) {
     const range = document.createRange();
-    range.selectNodeContents(part);
+    range.getBoundingClientRect = () => new DOMRect();
+    change(range);
     const selection = document.getSelection()!;
     selection.removeAllRanges();
     selection.addRange(range);
+    fireEvent(document, new Event("selectionchange"));
+  }
+
+  test("selected words stay out of the message box until they are asked about", async () => {
+    const { user, send } = await setup();
+    const waits = () => screen.queryByRole("group", { name: /^Words from/ });
+    await user.type(messageField(), "My draft");
+    const part = screen.getByText("small");
+    fireEvent.pointerDown(part, { button: 0, pointerType: "mouse" });
+    select((range) => range.selectNodeContents(part));
+    expect(screen.queryByRole("toolbar", { name: "Selected words" })).toBeNull();
     fireEvent.pointerUp(part, { button: 0 });
-    expect(screen.getByRole("group", { name: "Quoted message" }).textContent).toBe("small");
-    selection.removeAllRanges();
+    expect(screen.getByRole("toolbar", { name: "Selected words" })).toBeTruthy();
+    expect(waits()).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Ask about this" }));
+    expect(waits()?.textContent).toBe("small");
+    expect(document.activeElement).toBe(messageField());
+    expect(screen.queryByRole("toolbar", { name: "Selected words" })).toBeNull();
+
     await openSession("b");
-    expect(screen.queryByRole("group", { name: "Quoted message" })).toBeNull();
+    expect(waits()).toBeNull();
     await openSession("a");
-    await user.click(screen.getByRole("button", { name: "Remove quote" }));
+    await user.click(screen.getByRole("button", { name: "Remove these words" }));
     expect(messageField().value).toBe("My draft");
-    expect(screen.queryByRole("group", { name: "Quoted message" })).toBeNull();
+    expect(waits()).toBeNull();
     expect(send).not.toHaveBeenCalled();
+  });
+
+  test("selected words can be copied, and words of two messages have no bar", async () => {
+    const { user } = await setup();
+    const part = screen.getByText("small");
+    const [mine] = screen.getAllByRole("article", { name: "You" });
+    select((range) => {
+      range.setStartBefore(mine!);
+      range.setEndAfter(part);
+    });
+    expect(screen.queryByRole("toolbar", { name: "Selected words" })).toBeNull();
+    select((range) => range.selectNodeContents(part));
+    await user.click(screen.getByRole("button", { name: "Copy" }));
+    expect(await navigator.clipboard.readText()).toBe("small");
+    expect(screen.queryByRole("toolbar", { name: "Selected words" })).toBeNull();
+    expect(document.getSelection()!.isCollapsed).toBe(true);
   });
 });
 

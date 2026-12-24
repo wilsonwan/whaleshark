@@ -262,7 +262,7 @@ class ReadAloudPageTest : ShellFixture() {
         assertEquals("a2", player.target?.item)
         awaitSound()
         assertEquals(1, app.speakers.played.size)
-        tag("read-aloud").assertTextEquals("Stop reading")
+        tag("read-aloud").assertContentDescriptionEquals("Stop reading")
         press("reading-pause")
         assertTrue(app.speakers.paused)
         compose.onNodeWithText("Paused").assertExists()
@@ -277,7 +277,7 @@ class ReadAloudPageTest : ShellFixture() {
     }
 
     @Test
-    fun anEarlierAnswerIsReadFromItsMenuAndByAScreenReader() = runTest {
+    fun anEarlierAnswerIsReadByAScreenReader() = runTest {
         connected()
         openSession()
         val action =

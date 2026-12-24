@@ -1,4 +1,3 @@
-import { QuoteContext, selectedMessage } from "../composer/quote";
 import { useScheduleLabel } from "../schedules/Links";
 import { LimitStop } from "../usage";
 import { OriginLine, useOrigin, useSource } from "../sessions";
@@ -33,6 +32,7 @@ import {
 import { openAgentSettings } from "../agents/open";
 import { AgentSwitchLine } from "./AgentSwitchLine";
 import { useSessionAgent } from "./session-agent";
+import { AskContext, sourceOf } from "./selection";
 import { SignedOutEnd } from "./SignedOutEnd";
 import { UntrustedEnd } from "./UntrustedEnd";
 import { DisclosureButton, useDisclosure } from "./Disclosure";
@@ -98,7 +98,7 @@ interface MessageProps<Item> {
 }
 
 function MessageMeta({ item, now }: MessageProps<UserMessage | AgentMessage>) {
-  const quote = useContext(QuoteContext);
+  const ask = useContext(AskContext);
   const [status, setStatus] = useState<"copied" | "failed" | null>(null);
   useEffect(() => {
     if (!status) return;
@@ -138,18 +138,15 @@ function MessageMeta({ item, now }: MessageProps<UserMessage | AgentMessage>) {
       {item.kind === "agent" && !item.streaming && item.text && (
         <ReadAloudButton item={item.id} text={item.text} />
       )}
-      {quote && item.text && (
+      {ask && item.text && (
         <button
           type="button"
           title="Quote reply"
           aria-label="Quote reply"
           className="rounded-mark p-1 hover:bg-hover hover:text-primary"
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={(event) => {
-            const article = event.currentTarget.closest("article");
-            const selected = article && selectedMessage(article);
-            quote(selected?.text ?? item.text, true);
-          }}
+          onClick={(event) =>
+            ask({ kind: "quote", source: sourceOf(event.currentTarget), text: item.text })
+          }
         >
           <Reply className="size-3.5" />
         </button>
