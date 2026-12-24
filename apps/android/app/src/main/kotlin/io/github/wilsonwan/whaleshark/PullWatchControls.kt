@@ -118,12 +118,18 @@ private fun WatchControl(
     }
 }
 
+internal val WatchSummary?.waitsForSignIn
+    get() = this?.state == "paused" && reason == "signed-out"
+
+/** Whether the watch of the pull request of [row] waits for a sign-in that the app offers. */
+internal fun MachineSessions.waitsForSignIn(row: SessionRow) =
+    row.session.archivedAt == null && gitHub.offered && watching.rowWatch(row).waitsForSignIn
+
 /** The way out of a watch that pauses because GitHub is not signed in. */
 @Composable
 private fun WatchSignIn(machine: MachineSessions, watch: WatchSummary?, read: () -> Unit) {
     AfterGitHubSignIn(machine.gitHub.succeeded, read)
-    if (watch?.state == "paused" && watch.reason == "signed-out")
-        GitHubSignInButton(machine.gitHub, "watch-sign-in")
+    if (watch.waitsForSignIn) GitHubSignInButton(machine.gitHub, "watch-sign-in")
 }
 
 @Composable
@@ -137,75 +143,6 @@ internal fun WatchFailure(actions: PullWatchActions) {
         }
         if (actions.old) UpdateHere(actions.machine)
     }
-}
-
-@Composable
-internal fun MenuWatch(row: SessionRow, name: String, target: RowTarget?, enabled: Boolean) {
-    val pull = row.session.pullRequest ?: return
-    if (!pull.watchable || row.session.archivedAt != null) return
-    val machine = target?.machine
-    val actions = machine?.watching
-    if (actions != null) {
-        DisposableEffect(actions) {
-            actions.menu = true
-            onDispose { actions.menu = false }
-        }
-        WatchFailure(actions)
-    }
-    val link =
-        remember(target, row) {
-            target?.let { WatchTarget(it.machine, row, it.connection, it.epoch) }
-        }
-    var revision by remember { mutableIntStateOf(0) }
-    var reading by remember(link, revision) { mutableStateOf<SessionResult<PullReading>?>(null) }
-    var foreground by remember { mutableStateOf<(() -> Boolean)?>(null) }
-    WatchForeground(link, { true }) { foreground = it }
-    LaunchedEffect(link, revision) {
-        if (link != null && link.current()) {
-            val result = link.machine.actions.pullRequest(link.connection, row.id, link::current)
-            if (link.current()) {
-                if (result is SessionResult.Success)
-                    link.machine.watching.acceptReading(link, result.value)
-                reading = result
-            }
-        }
-    }
-    val result = reading
-    val value = (result as? SessionResult.Success)?.value
-    val repository = value?.linkedRepository
-    if (value?.supportsWatch == false) return
-    val matches = value != null && link?.matches(value) == true
-    if (repository != null) Revealed("${repository.owner}/${repository.name}".forgePlain())
-    if (result is SessionResult.Failure) {
-        Announcement(result.watchMessage().shortenPulls())
-        if (result.code == "unknown_method" && machine != null) UpdateHere(machine)
-    } else if (value != null && !matches) Text("The linked PR changed.")
-    val watch = if (actions != null) actions.position(row, repository) else pull.watch
-    val check = foreground
-    WatchControl(
-        name,
-        "Watch PR #${pull.number}",
-        "menu-watch",
-        watch,
-        enabled &&
-            matches &&
-            repository != null &&
-            actions?.busy(row.id) == false &&
-            link.current() &&
-            check != null,
-    ) {
-        if (actions != null && link != null && repository != null && matches && check != null)
-            actions.change(
-                link,
-                repository,
-                watch,
-                { foreground === check && check() && reading === result },
-                { foreground?.invoke() == true },
-            ) {
-                revision++
-            }
-    }
-    if (target != null) WatchSignIn(target.machine, watch) { revision++ }
 }
 
 @Composable

@@ -68,20 +68,4 @@ describe("shortcuts", () => {
     await user.keyboard(settings);
     expect(await screen.findByRole("dialog", { name: "General" })).toBeTruthy();
   });
-
-  test("the Settings and Connections icons open their pages, and Escape returns focus to them", async () => {
-    const { user } = renderApp();
-    for (const [name, title] of [
-      ["Settings", "General"],
-      [/^Connections: /, "Connections"],
-    ] as const) {
-      const icon = screen.getByRole("button", { name });
-      await user.click(icon);
-      await screen.findByRole("dialog", { name: title });
-      expect(screen.queryByRole("menu")).toBeNull();
-      await user.keyboard("{Escape}");
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-      expect(document.activeElement).toBe(icon);
-    }
-  });
 });

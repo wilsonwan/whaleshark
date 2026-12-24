@@ -253,6 +253,7 @@ object SessionMethods {
     val get = SessionMethod("sessions.get", ::readSessions)
     val search = SessionMethod("sessions.search", ::readFoundPlaces)
     val snooze = SessionMethod("sessions.snooze") { Unit }
+    val goOn = SessionMethod("sessions.goOn") { Unit }
     val markRead = SessionMethod("sessions.markRead") { Unit }
     val markUnread = SessionMethod("sessions.markUnread") { Unit }
     val stop = SessionMethod("sessions.stop") { Unit }
@@ -426,6 +427,7 @@ object SessionMethods {
                 get,
                 search,
                 snooze,
+                goOn,
                 markRead,
                 markUnread,
                 stop,
@@ -626,6 +628,7 @@ fun sendMessage(
     delivery: Delivery? = null,
     attachments: List<String>? = null,
     again: Boolean = false,
+    key: String? = null,
 ) =
     SessionCall(
         SessionMethods.send,
@@ -637,6 +640,7 @@ fun sendMessage(
                 put("attachments", JsonArray(attachments.map(::JsonPrimitive)))
             }
             if (again) put("again", true)
+            if (key != null) put("key", key)
             put("session", entityId(session))
             put("text", text)
         },

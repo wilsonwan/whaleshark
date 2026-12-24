@@ -11,6 +11,14 @@ export const testFilePatterns = [
 
 export const domTestPattern = "apps/*/src/**/*.dom.test.{ts,tsx}";
 
+/** Tests of the second group, which `pnpm test:deep` runs and the checks on GitHub do not. */
+export const deepTestPatterns = testFilePatterns.map((pattern) =>
+  pattern.replace("*.test.", "*.deep.test."),
+);
+
+export const testGroupVariable = "WHALESHARK_TEST_GROUP";
+export const deepGroup = "deep";
+
 /** How many jobs of the pull request checks share the tests. */
 export const testJobCount = 6;
 
@@ -42,11 +50,19 @@ export function normalizeTestPath(filePath: string, root = process.cwd()): strin
   return rel.replaceAll("\\", "/").replace(/^\.\//, "");
 }
 
-export function discoverTestFiles(root = process.cwd()): string[] {
-  const files = globSync([...testFilePatterns], { cwd: root }).map((file) =>
-    normalizeTestPath(file, root),
-  );
+function discover(patterns: readonly string[], root: string): string[] {
+  const files = globSync(patterns, { cwd: root }).map((file) => normalizeTestPath(file, root));
   return [...new Set(files)].sort(comparePaths);
+}
+
+export function discoverDeepTestFiles(root = process.cwd()): string[] {
+  return discover(deepTestPatterns, root);
+}
+
+/** The test files that the checks on GitHub run. */
+export function discoverTestFiles(root = process.cwd()): string[] {
+  const deep = new Set(discoverDeepTestFiles(root));
+  return discover(testFilePatterns, root).filter((file) => !deep.has(file));
 }
 
 export function parseShardSpec(spec: string): { index: number; count: number } {

@@ -111,6 +111,7 @@ describe("client connection", () => {
           "queue-actions",
           "file-names",
           "message-keys",
+          "go-on",
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

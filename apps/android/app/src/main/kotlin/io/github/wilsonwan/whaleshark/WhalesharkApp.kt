@@ -164,6 +164,7 @@ open class WhalesharkApp : Application() {
         Drafts(
             DraftFiles { noBackupFilesDir },
             AutomationForms(AutomationFormFile { noBackupFilesDir }),
+            Outbox(OutboxFiles { noBackupFilesDir }),
         )
     private val recentModels = RecentModels(scope, this)
     private val keptChoices = KeptChoices(scope, this)
@@ -272,6 +273,7 @@ open class WhalesharkApp : Application() {
         scope.launch {
             drafts.load()
             launch { drafts.keep() }
+            drafts.outbox.load()
             drafts.automations.load()
             launch { drafts.automations.keep() }
             shell.load()

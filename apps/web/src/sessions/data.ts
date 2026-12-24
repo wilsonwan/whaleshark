@@ -30,6 +30,7 @@ import type {
   KeptWorktrees,
   ProjectRemoval,
   ProjectRepository,
+  SessionPort,
   SideChat,
 } from "@whaleshark/protocol";
 import {
@@ -215,6 +216,7 @@ export type RowAction =
   | "rename"
   | "snooze"
   | "wake"
+  | "go on"
   | "archive"
   | "unarchive"
   | "mark as read"
@@ -510,6 +512,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Hides the session until the time, in milliseconds since the epoch. */
   snooze: (id: string, until: number) => Promise<Outcome<void>>;
   wake: (id: string) => Promise<Outcome<void>>;
+  /** Continues the session by itself once its usage limit resets, or takes that back. */
+  goOn: (id: string, on: boolean) => Promise<Outcome<void>>;
   archive: (id: string) => Promise<Outcome<void>>;
   unarchive: (id: string) => Promise<Outcome<void>>;
   /** Marks the session read, whatever made it unread. */
@@ -600,6 +604,10 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** The mock source ignores it unless one is running. */
   stop: (session: string) => Promise<Outcome<void>>;
   stopSubagent: (session: string, item: string) => Promise<Outcome<void>>;
+  /** Stops one entry of the session's `background`. */
+  stopBackground: (session: string, id: string) => Promise<Outcome<void>>;
+  /** The ports that the programs of the session's folder listen on. */
+  listPorts: (session: string) => Promise<Outcome<readonly SessionPort[]>>;
   /**
     The session's side chat, made when there is none, with its agent readied for the next
     question. With `fresh` a new one takes its place. Its id takes the place of a session's in

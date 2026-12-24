@@ -89,7 +89,9 @@ test("every Android job restores the downloads, the libraries and its own build 
 test("each Android job saves its own build results, and only the lint job saves what all share", () => {
   for (const name of androidJobs) {
     const { if: condition, steps = [] } = jobs[`android-${name}`]!;
-    expect(condition).toBe("needs.changes.outputs.android == 'true'");
+    expect(condition).toBe(
+      `needs.changes.outputs.${name === "release" ? "android_release" : "android"} == 'true'`,
+    );
     expect(steps.find(({ id }) => id === "android")).toMatchObject({
       uses: "./.github/actions/android",
       with: { "build-cache": name },
@@ -133,10 +135,17 @@ test("each Android job saves its own build results, and only the lint job saves 
   }
 });
 
-test("the lint job runs every check but the app tests, which two jobs share", () => {
+test("the lint job runs every check but the app tests, which three jobs share", () => {
   const appTests = ":app:testDebugUnitTest";
-  expect(gradleTasks["tests-1"]).toEqual([appTests, "-Pwhaleshark.appTestPart=1"]);
-  expect(gradleTasks["tests-2"]).toEqual([appTests, "-Pwhaleshark.appTestPart=2"]);
+  const appBuild = readFileSync("apps/android/app/build.gradle.kts", "utf8");
+  const parts = Number(/^val appTestParts = (\d+)$/m.exec(appBuild)![1]);
+  const testJobs = Object.entries(gradleTasks).filter(([job]) => job.startsWith("tests-"));
+  expect(testJobs).toEqual(
+    Array.from({ length: parts }, (_, index) => [
+      `tests-${index + 1}`,
+      [appTests, `-Pwhaleshark.appTestPart=${index + 1}`],
+    ]),
+  );
   expect(gradleTasks.lint.slice(0, 2)).toEqual(["check", "assembleDebug"]);
   expect(gradleTasks.lint.filter((_, index, all) => all[index - 1] === "--exclude-task")).toEqual([
     appTests,

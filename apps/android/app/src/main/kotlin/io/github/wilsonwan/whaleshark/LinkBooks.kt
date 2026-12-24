@@ -52,6 +52,17 @@ internal class LinkBooks(private val machine: MachineSessions) {
         if (sheet?.session != session) sheet = LinkedView(session)
     }
 
+    /**
+     * Shows everything linked to [row], or the one pull request where the server keeps only that.
+     */
+    fun openAll(row: SessionRow) {
+        if (supported) open(row.id)
+        else
+            row.session.pullRequest?.let {
+                chosen = LinkVisit(row.id, LinkedKind.PULL, it.number.toInt())
+            }
+    }
+
     fun close() {
         sheet = null
         chosen = null
@@ -138,7 +149,9 @@ internal class LinkBook(private val machine: MachineSessions, val session: Strin
     fun problem(key: LinkKey) = unreadable[key]
 
     val signedOut
-        get() = unreadable.values.any { it.code == "forge_signed_out" }
+        get() =
+            unreadable.values.any { it.code == "forge_signed_out" } ||
+                links?.pulls.orEmpty().any { it.watch?.summary.waitsForSignIn }
 
     fun busy(key: LinkKey) = key in watching || key in removing
 

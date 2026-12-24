@@ -390,7 +390,11 @@ internal class VoiceConversation(
             if (draft.text.isBlank()) continue
             val before = lastAgentSeq(composer)
             composer.send(connection, draft, session.agent, SendAction.SEND)
-            snapshotFlow { composer.sending }.first { !it }
+            merge(
+                    snapshotFlow { !machine.unsent.sends(composer.id) },
+                    machine.link.state.map { it !== connection },
+                )
+                .first { it }
             composer.failure?.let {
                 note = it
                 return

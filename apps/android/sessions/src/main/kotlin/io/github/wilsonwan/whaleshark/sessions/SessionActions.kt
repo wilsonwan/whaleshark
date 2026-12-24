@@ -15,6 +15,7 @@ import io.github.wilsonwan.whaleshark.protocol.ForgeRepository
 import io.github.wilsonwan.whaleshark.protocol.ForgeWrites
 import io.github.wilsonwan.whaleshark.protocol.GitSide
 import io.github.wilsonwan.whaleshark.protocol.ImageSource
+import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.McpMethods
 import io.github.wilsonwan.whaleshark.protocol.ModelsRefresh
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
@@ -229,8 +230,11 @@ class SessionActions(
     /** Drops the timelines that were left. */
     suspend fun forgetLeft() = withContext(dispatcher) { timelines.forgetLeft() }
 
-    /** The page of the conversation right before [before], apart from what an open store holds. */
-    suspend fun timelinePage(connection: Connected, session: String, before: Long) =
+    /**
+     * The page of the conversation right before [before], or the last one, apart from what an open
+     * store holds.
+     */
+    suspend fun timelinePage(connection: Connected, session: String, before: Long?) =
         withContext(dispatcher) {
             client.call(fetchTimeline(session, before), waitForSlotOn = connection)
         }
@@ -486,6 +490,7 @@ class SessionActions(
         ultracode: Boolean = false,
         attachments: List<Attachment> = emptyList(),
         from: StartedFrom? = null,
+        key: String? = null,
         onCreated: (String) -> Unit = {},
         projectCurrent: (String) -> Boolean = { true },
         eligible: () -> Boolean = { true },
@@ -538,7 +543,15 @@ class SessionActions(
                                     Failure(
                                         "Check the session choices before sending the first message."
                                     )
-                                else -> Writes(connection).send(id, text, attachments = attachments)
+                                else ->
+                                    Writes(connection)
+                                        .send(
+                                            id,
+                                            text,
+                                            attachments = attachments,
+                                            key =
+                                                key.takeIf { MESSAGE_KEYS in connection.features },
+                                        )
                             }
                         StartResult.Started(id, sent as? Failure)
                     }
@@ -614,6 +627,7 @@ class SessionActions(
             delivery: Delivery? = null,
             attachments: List<Attachment> = emptyList(),
             again: Boolean = false,
+            key: String? = null,
         ): SessionResult<Unit> {
             if (!validMessage(text, attachments.isNotEmpty())) return invalidText
             if (!validAttachments(attachments)) return Failure("Check the message attachments.")
@@ -621,7 +635,7 @@ class SessionActions(
             val sending = client.measure(AppOperation.SEND, session)
             return client
                 .call(
-                    sendMessage(session, text, delivery, ids, again),
+                    sendMessage(session, text, delivery, ids, again, key),
                     writeOn = connection,
                     work = sending,
                 )

@@ -29,6 +29,7 @@ export const newFolderFeature = "new-folder";
 export const gitFoldersFeature = "git-folders";
 export const queueEditsFeature = "queue-edits";
 export const sayInsteadFeature = "say-instead";
+export const goOnFeature = "go-on";
 export const messageKeysFeature = "message-keys";
 export const changedVariablesFeature = "changed-variables";
 export const changedSettingsFeature = "changed-settings";
@@ -75,6 +76,7 @@ export const supportedFeatures: readonly string[] = [
   queueActionsFeature,
   fileNamesFeature,
   messageKeysFeature,
+  goOnFeature,
 ];
 
 /**
@@ -124,6 +126,7 @@ export const androidAppName = "whaleshark-android";
  * `diagnostics`: it says what was slow or failed with `record.report`.
  * `queue-edits`: it changes a queued message in its place with `sessions.editQueued`.
  * `say-instead`: an answer that refuses an approval may carry what to do instead.
+ * `go-on`: `sessions.goOn` continues one session after its usage limit resets.
  * `message-keys`: `sessions.send` takes `key`, so that a message sent twice arrives once.
  * `changed-variables`: `projects.setVariables` takes `changed`, so that two apps can change
  * different variables at once. `changed-settings`: `settings.update` takes `changed` for its lists.
@@ -198,6 +201,7 @@ export const serverFeatures: readonly string[] = [
   sideChatsFeature,
   terminalReadFeature,
   fileNamesFeature,
+  goOnFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

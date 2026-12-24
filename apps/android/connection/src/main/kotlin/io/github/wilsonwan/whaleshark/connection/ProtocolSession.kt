@@ -24,6 +24,7 @@ import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.HubMcp
 import io.github.wilsonwan.whaleshark.protocol.IMAGE_READ
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
+import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.PageRead
@@ -135,6 +136,7 @@ internal class ProtocolSession(
             QUEUE_EDITS,
             TERMINAL_READ,
             QUEUE_ACTIONS,
+            MESSAGE_KEYS,
             visuals?.let { VisualChecks.FEATURE },
         ),
 ) {

@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.GITHUB_SIGN_IN
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedLinks
 import io.github.wilsonwan.whaleshark.sessions.ScriptedLinks.Companion.checks
@@ -34,6 +35,7 @@ class LinkedSheetTest : ShellFixture() {
     private suspend fun TestScope.start(
         links: ScriptedLinks?,
         timeline: List<JsonObject> = emptyList(),
+        features: List<String> = emptyList(),
         first: () -> Unit = {},
     ) {
         fake =
@@ -43,6 +45,7 @@ class LinkedSheetTest : ShellFixture() {
                 timelines = mapOf("s1" to timeline),
             )
         links?.let { fake.sessionLinks(it, "s1") }
+        fake.features += features
         val own = JsonObject(ScriptedLinks.repository - "host")
         val reading = JsonObject(fake.forge.example("pullRequests.get") + ("repository" to own))
         fake.forge.enqueue("pullRequests.get", *Array(5) { reading })
@@ -177,6 +180,32 @@ class LinkedSheetTest : ShellFixture() {
     }
 
     @Test
+    fun theMenuInTheListSaysHowManyAreLinkedAndOpensThem() = runTest {
+        start(ScriptedLinks(listOf(pull(216), pull(217)), listOf(issue(206))))
+        press("back")
+        more("s1")
+        tag("menu-links").assertTextEquals("Linked PRs and issues", "3")
+        press("menu-links")
+        tag("conversation").assertExists()
+        awaitTag("link-shop-web-216")
+    }
+
+    @Test
+    fun aWatchThatWaitsForTheSignInOffersItInTheSheet() = runTest {
+        val paused =
+            ScriptedLinks.watch +
+                mapOf("state" to "paused", "reason" to "signed-out").mapValues {
+                    JsonPrimitive(it.value)
+                }
+        val links = ScriptedLinks(listOf(pull(216) { put("watch", JsonObject(paused)) }))
+        start(links, features = listOf(GITHUB_SIGN_IN))
+        press("back")
+        more("s1")
+        press("menu-links")
+        awaitTag("links-sign-in")
+    }
+
+    @Test
     fun issuesOnlyHaveTheirIconAndCountInTheHeader() = runTest {
         start(ScriptedLinks(issues = listOf(issue(206), issue(203))))
         assertEquals("Linked: 2 issues", description("session-links"))
@@ -215,7 +244,9 @@ class LinkedSheetTest : ShellFixture() {
         compose
             .onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag("conversation")))
             .performClick()
-        gone("menu-links")
+        press("menu-links")
+        awaitTag("forge-title")
+        assertTrue(fake.calls.none { it.method.startsWith("links.") })
     }
 
     @Test

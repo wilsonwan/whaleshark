@@ -2614,6 +2614,14 @@ const sessionsSnooze = {
   result: [{}],
 };
 
+const sessionsGoOn = {
+  params: [
+    { session: sessionId, on: true },
+    { session: sessionId, on: false },
+  ],
+  result: [{}],
+};
+
 const sessionsArchive = {
   params: [
     { session: sessionId, archived: true },
@@ -3495,6 +3503,14 @@ export const itemExamples: readonly unknown[] = [
     error:
       "Codex cannot run in a project that is not trusted yet. Trust the project, then send the message again.",
     untrusted: true,
+  },
+  {
+    ...envelope(783),
+    kind: "turn-end",
+    outcome: "failed",
+    error:
+      "The agent was stopped from outside, most likely because the computer ran out of memory (signal SIGKILL)",
+    why: "The agent was stopped, most likely because office ran out of memory.",
   },
   {
     ...envelope(79),
@@ -5048,7 +5064,10 @@ const portExamples = {
     params: [{ session: sessionId }],
     result: [
       {
-        ports: [{ port: 5173, program: "vite" }, { port: 8000 }],
+        ports: [
+          { port: 5173, program: "vite", background: "b0a1c2d3-0001-4000-8000-000000000001" },
+          { port: 8000 },
+        ],
       },
       { ports: [] },
     ],
@@ -5996,6 +6015,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.rename", 1000, sessionsRename.params),
     ...requests("sessions.pin", 1010, sessionsPin.params),
     ...requests("sessions.snooze", 1020, sessionsSnooze.params),
+    ...requests("sessions.goOn", 1025, sessionsGoOn.params),
     ...requests("sessions.archive", 1030, sessionsArchive.params),
     ...requests("sessions.markRead", 1040, sessionsMarkRead.params),
     ...requests("sessions.markUnread", 1050, sessionsMarkUnread.params),
@@ -6181,6 +6201,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(1000, sessionsRename.result),
     ...replies(1010, sessionsPin.result),
     ...replies(1020, sessionsSnooze.result),
+    ...replies(1025, sessionsGoOn.result),
     ...replies(1030, sessionsArchive.result),
     ...replies(1040, sessionsMarkRead.result),
     ...replies(1050, sessionsMarkUnread.result),
@@ -7312,6 +7333,7 @@ export const methodExamples: Record<
   "sessions.rename": sessionsRename,
   "sessions.pin": sessionsPin,
   "sessions.snooze": sessionsSnooze,
+  "sessions.goOn": sessionsGoOn,
   "sessions.archive": sessionsArchive,
   "sessions.markRead": sessionsMarkRead,
   "sessions.markUnread": sessionsMarkUnread,
