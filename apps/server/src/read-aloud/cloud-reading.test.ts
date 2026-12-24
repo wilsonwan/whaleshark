@@ -118,7 +118,7 @@ test("the speed is kept with every service, also when it changes", async () => {
   expect(asked.every(({ body }) => !("speed" in body!))).toBe(true);
 });
 
-test.each(["withdraw", "remove"] as const)(
+test.each(["stop", "withdraw", "remove"] as const)(
   "%s ends the request that is open at once",
   async (how) => {
     let closed = false;
@@ -130,7 +130,8 @@ test.each(["withdraw", "remove"] as const)(
     const { reading } = readAloud.start(owner, { text: "One. Two.", cloud: eve, speed: 1 }, onEnd);
     const next = readAloud.next(owner, reading, undefined);
     await expect.poll(() => asked.length).toBe(1);
-    if (how === "withdraw") readAloud.consent({ service: "xai", given: false });
+    if (how === "stop") readAloud.stop(owner, reading);
+    else if (how === "withdraw") readAloud.consent({ service: "xai", given: false });
     else readAloud.removeKey("xai");
     await expect(next).rejects.toMatchObject({ code: "not_found" });
     await expect.poll(() => closed).toBe(true);

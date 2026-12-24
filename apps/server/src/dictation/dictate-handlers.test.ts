@@ -1,5 +1,5 @@
 import { errorCode } from "@whaleshark/protocol";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import {
@@ -10,6 +10,7 @@ import {
   setup,
   silence,
   speech,
+  until,
   type SetupOptions,
 } from "./dictate-support.ts";
 import { StepServer, waitGone } from "./engine-test-support.ts";
@@ -37,6 +38,20 @@ describe("on one loaded engine", () => {
   function onOneEngine() {
     return { ...shared, client: shared.connect() };
   }
+
+  test("beginning gives the id, the model that is chosen and whether it offers live text, at once", async () => {
+    const { client } = onOneEngine();
+    const started = begin(client);
+    expect(started.result).toEqual({
+      dictation: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      model: "small",
+      liveText: false,
+    });
+    const live = world({ model: "live" }).client;
+    expect(live.call("dictation.begin").result).toMatchObject({ model: "live", liveText: true });
+    started.cancel();
+    await started.untilEnded();
+  });
 
   test("beginning a second dictation, from the same or another connection, is dictation_busy", async () => {
     const { client, connect } = onOneEngine();
@@ -77,6 +92,17 @@ describe("on one loaded engine", () => {
     ] as const) {
       expect(error(client.call(method, body))).toBe(errorCode.notFound);
     }
+  });
+
+  test("a call on a dictation: audio after a finish is not_found, and the finish still ends", async () => {
+    const { client } = onOneEngine();
+    const dictation = begin(client);
+    dictation.send(speech(1000));
+    expect(dictation.finish().result).toEqual({});
+    const reply = client.call("dictation.audio", audioParams(dictation.id, 5, base64(speech(200))));
+    expect(error(reply)).toBe(errorCode.notFound);
+    expect((await dictation.untilEnded()).reason).toBe("finished");
+    expect(dictation.texts()).toHaveLength(1);
   });
 
   test("a call on a dictation: a bad chunk is invalid_params and leaves the dictation running", async () => {
@@ -153,6 +179,19 @@ describe("beginning", () => {
     });
     expect(dictation.state().dictating).toBe(false);
     expect(pids()).toEqual([]);
+  });
+
+  test("a model that is gone by the time it loads ends the dictation as failed", async () => {
+    const { client, dataDir } = world();
+    const dictation = begin(client);
+    rmSync(join(dataDir, "dictation", "models"), { recursive: true });
+    dictation.send(speech(1000));
+    dictation.finish();
+    const ended = await dictation.untilEnded();
+    expect(ended).toMatchObject({
+      reason: "failed",
+      message: "The model Small model is not downloaded",
+    });
   });
 });
 
@@ -231,6 +270,46 @@ describe("a failure of the engine", () => {
     expect((await second.untilEnded()).reason).toBe("finished");
     expect(second.pieces()).toEqual(["piece 1: 1000 ms"]);
   });
+
+  test("a model that cannot load ends the dictation as failed, also with audio held", async () => {
+    const { client, dictation: machine } = world({
+      scripts: [{ name: "crash-on-load" }, { name: "echo" }],
+    });
+    const first = begin(client);
+    first.send(speech(1000));
+    const ended = await first.untilEnded();
+    expect(ended.reason).toBe("failed");
+    expect(machine.state().dictating).toBe(false);
+    const second = begin(client);
+    second.send(speech(1000));
+    second.finish();
+    expect((await second.untilEnded()).reason).toBe("finished");
+  });
+
+  test("a GPU that crashes marks the GPU failed, the dictation goes on, and the next one uses the CPU", async () => {
+    const {
+      client,
+      dictation: machine,
+      logs,
+      dataDir,
+    } = world({
+      scripts: [{ name: "gpu-crashes" }],
+      device: "auto",
+    });
+    const first = begin(client);
+    first.send(speech(1000));
+    first.finish();
+    expect((await first.untilEnded()).reason).toBe("finished");
+    expect(first.pieces()).toHaveLength(1);
+    expect(existsSync(join(dataDir, "dictation", "gpu.json"))).toBe(true);
+    expect(machine.state()).toMatchObject({ using: "cpu", gpu: { state: "failed" } });
+    const second = begin(client);
+    second.send(speech(1000));
+    second.finish();
+    expect((await second.untilEnded()).reason).toBe("finished");
+    expect(logs.filter((line) => line.startsWith("The GPU failed"))).toHaveLength(1);
+    expect(machine.state().using).toBe("cpu");
+  });
 });
 
 describe("the server stops", () => {
@@ -263,5 +342,17 @@ describe("the server stops", () => {
     } finally {
       await steps.stop();
     }
+  });
+
+  test("with the connection closed first, the dictation is cancelled and the engine ends", async () => {
+    const { client, stops, pids, dictation: machine, recording } = world();
+    const dictation = begin(client);
+    dictation.send(speech(1000));
+    await until(() => expect(pids()).toHaveLength(1));
+    client.connection.stop(true);
+    expect(recording()).toBeUndefined();
+    await Promise.all(stops.map((stop) => stop()));
+    expect(machine.state().engine.state).toBe("stopped");
+    for (const pid of pids()) await waitGone(pid);
   });
 });

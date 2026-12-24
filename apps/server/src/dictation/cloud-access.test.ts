@@ -71,8 +71,8 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-test("private keys and consent survive a restart under any umask", () => {
-  process.umask(0o777);
+test.each([0, 0o777])("private keys and consent survive a restart with umask %i", (umask) => {
+  process.umask(umask);
   const secret = randomUUID();
   expect(access.readKey("groq") === undefined).toBe(true);
   access.removeKey("groq");
@@ -144,6 +144,8 @@ test("a bad key cannot replace a working one", () => {
 });
 
 test.each([
+  "file mode",
+  "folder mode",
   "extra file bits",
   "extra folder bits",
   "symbolic link",
@@ -157,6 +159,12 @@ test.each([
   access.setKey("groq", secret);
   const other = join(root, "other");
   switch (fault) {
+    case "file mode":
+      chmodSync(path, 0o644);
+      break;
+    case "folder mode":
+      chmodSync(keys, 0o755);
+      break;
     case "extra file bits":
       chmodSync(path, 0o4600);
       break;
@@ -234,6 +242,18 @@ test("a key over 4 KiB is rejected before reading its contents", () => {
   writeFileSync(path, Buffer.alloc(4096));
   expect(access.readKey("groq") === undefined).toBe(true);
   expect(vi.mocked(readSync).mock.calls.length).toBeGreaterThan(0);
+});
+
+test("a bad file logs once until it is repaired", () => {
+  access.setKey("groq", randomUUID());
+  for (let i = 0; i < 2; i++) {
+    writeFileSync(path, randomUUID() + "\n");
+    expect(access.readKey("groq") === undefined).toBe(true);
+    expect(access.readKey("groq") === undefined).toBe(true);
+    expect(logs.length).toBe(i + 1);
+    access.setKey("groq", randomUUID());
+    expect(access.readKey("groq") !== undefined).toBe(true);
+  }
 });
 
 test("only the saved provider and exact custom address have consent on this machine", () => {

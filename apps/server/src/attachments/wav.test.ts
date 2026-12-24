@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { wavDurationMs } from "./wav.ts";
+import { isWav, wavDurationMs } from "./wav.ts";
 
 function wav(seconds: number, { rate = 16000, extra = 0 } = {}) {
   const data = rate * 2 * seconds;
@@ -23,6 +23,12 @@ function wav(seconds: number, { rate = 16000, extra = 0 } = {}) {
 }
 
 describe("a WAV recording", () => {
+  test("is known by RIFF and WAVE, and not by RIFF alone", () => {
+    expect(isWav(wav(0))).toBe(true);
+    expect(isWav(Buffer.from("RIFF\u0024\0\0\0WEBPVP8 ", "latin1"))).toBe(false);
+    expect(isWav(Buffer.from("RIFF", "latin1"))).toBe(false);
+  });
+
   test("its length comes from the byte rate and the sound, past a longer format chunk", () => {
     expect(wavDurationMs(wav(2), wav(2).length)).toBe(2000);
     const longer = wav(1, { rate: 8000, extra: 2 });

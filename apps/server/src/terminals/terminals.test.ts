@@ -373,6 +373,40 @@ function hostLog(dataDir: string): string {
 }
 
 describe("a host the server lost its connection to", () => {
+  test("is reached again by the next create, with its earlier terminal", async () => {
+    const module = start();
+    await module.settled();
+    const shell = join(root, "bin", "test-shell");
+    const env = { HOME: join(root, "home"), PATH: "/usr/bin:/bin" };
+    const host = startHost(join(root, "data"), env);
+    const earlier = await HostClient.connect(join(root, "data", terminalsSocketName));
+    const { terminal } = await earlier.result<{ terminal: HostTerminal }>({
+      op: "create",
+      target: { project: "p1" },
+      name: "Terminal 1",
+      folder: root,
+      shell,
+      env,
+      startedBy: "user",
+      cols: 80,
+      rows: 24,
+    });
+    await earlier.waitForText(terminal.number, "ws$ ");
+    earlier.close();
+    await until(
+      () => hostLog(join(root, "data")).includes("The server disconnected"),
+      "the host to see the earlier connection close",
+    );
+
+    const next = await module.create({ project: "p1" }, { cols: 80, rows: 24 }, "user");
+    expect(module.list().map(({ id }) => id)).toEqual([terminal.id, next.id]);
+    expect(next.name).toBe("Terminal 2");
+    expect(log).toContain(`Adopted the terminal host, pid ${host.pid}, with 1 terminals`);
+    expect(log.some((line) => line.startsWith("Started the terminal host"))).toBe(false);
+    await module.input(terminal.id, "still here\r", "user");
+    await module.waitFor(terminal.id, { kind: "text", text: "got still here", after: 0 }, 10_000);
+  });
+
   test("gives back the terminals lost with the connection", async () => {
     const hostData = join(root, "host");
     mkdirSync(hostData, { mode: 0o700 });

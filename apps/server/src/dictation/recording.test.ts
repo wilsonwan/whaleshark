@@ -184,11 +184,44 @@ describe("every way a dictation ends releases the hold once and holds no audio",
       "cancelled",
     ],
     [
+      "the longest recording",
+      async (world) => {
+        for (let chunk = 0; chunk < 600; chunk++) {
+          world.recording.audio(chunk, silence(1000));
+          await settle();
+        }
+        await settle();
+      },
+      "limit",
+    ],
+    [
+      "audio the engine cannot keep up with",
+      async (world) => {
+        world.hold.pause();
+        for (let chunk = 0; chunk <= 120; chunk++) world.recording.audio(chunk, silence(1000));
+        world.hold.resume();
+        await settle();
+      },
+      "too_slow",
+    ],
+    [
       "a failure of the engine",
       async (world) => {
         world.hold.failOn("transcribe", new Error("The speech engine ended with exit code 9"));
         world.send(speech(2000));
         world.recording.finish();
+        await settle();
+      },
+      "failed",
+    ],
+    [
+      "a finish that takes too long",
+      async (world) => {
+        world.hold.hangOn("transcribe");
+        world.send(speech(2000));
+        world.recording.finish();
+        await settle();
+        world.clock.advance(finishLimitMs);
         await settle();
       },
       "failed",
@@ -246,6 +279,18 @@ describe("every way a dictation ends releases the hold once and holds no audio",
     world.send(join(speech(4000), silence(700), speech(4000), silence(700), speech(4000)));
     await settle();
     expect(world.recording.heldSamples).toBeGreaterThan(2 * 4000 * 16);
+    world.recording.cancel();
+    expect(world.recording.heldSamples).toBe(0);
+  });
+
+  test("a cancel during voice detection drops the audio being detected", async () => {
+    const world = make();
+    await settle();
+    world.hold.pause();
+    world.send(speech(1000));
+    await settle();
+    expect(world.hold.count("detectVoice")).toBe(1);
+    expect(world.recording.heldSamples).toBe(1000 * 16);
     world.recording.cancel();
     expect(world.recording.heldSamples).toBe(0);
   });
@@ -322,6 +367,19 @@ describe("the end of a dictation", () => {
 });
 
 describe("the chunks", () => {
+  test("a chunk out of order cancels the dictation and fails", async () => {
+    const world = make();
+    world.recording.audio(0, speech(200));
+    expect(() => world.recording.audio(2, speech(200))).toThrowError(
+      expect.objectContaining({ code: errorCode.audioOutOfOrder }),
+    );
+    await settle();
+    expect(world.named("dictation.ended")).toEqual([
+      { dictation: "d1", cleanUp: null, reason: "cancelled", message: null },
+    ]);
+    expect(world.hold.releases).toBe(1);
+  });
+
   test("a chunk repeated is refused and ends the recording", () => {
     const world = make();
     world.recording.audio(0, speech(200));
@@ -458,6 +516,24 @@ describe("the limits", () => {
     ]);
     expect(world.clock.pending).toBe(0);
   });
+
+  test("a finish that ends in time leaves no timer", async () => {
+    const world = make();
+    world.send(speech(2000));
+    world.recording.finish();
+    await settle();
+    expect(world.clock.pending).toBe(0);
+  });
+});
+
+describe("the text of a piece", () => {
+  test("is transcribed with an empty word list", async () => {
+    const world = make();
+    world.send(speech(2000));
+    world.recording.finish();
+    await settle();
+    expect(world.hold.transcribed).toEqual([{ samples: 2000 * 16, wordList: [] }]);
+  });
 });
 
 describe("previews", () => {
@@ -478,6 +554,21 @@ describe("previews", () => {
     world.send(speech(200));
     await settle();
     expect(world.named("dictation.preview")).toEqual([]);
+  });
+
+  test("an open stream is ended when previews stop", async () => {
+    const world = make({ liveText: true });
+    world.send(speech(400));
+    await settle();
+    expect(world.hold.count("startPreview")).toBe(1);
+    const ended = world.hold.count("endPreview");
+    world.hold.pause();
+    world.send(speech(3300), 16_000);
+    await settle();
+    world.hold.resume();
+    await settle();
+    expect(world.hold.count("endPreview")).toBe(ended + 1);
+    expect(world.named("dictation.preview")).toHaveLength(1);
   });
 
   test("start again with the next piece, from the audio held for it", async () => {
@@ -573,33 +664,42 @@ function withCleanUp(safe = () => true) {
   return { ...world, calls };
 }
 
-test("a finish whose clean-up is all that is left at 60 seconds still ends as finished", async () => {
-  const world = withCleanUp();
-  world.hold.pause();
-  world.send(speech(1000), 16000);
-  world.recording.finish();
-  await settle();
-  world.clock.advance(50_000);
-  world.hold.resume();
-  await settle();
-  expect(world.calls[0].sent).toBe(50_000);
-  expect(world.named("dictation.text")).toHaveLength(1);
-  world.clock.advance(9999);
-  expect(world.ended()).toEqual([]);
-  expect(world.calls[0].signal.aborted).toBe(false);
-  world.clock.advance(1);
-  await settle();
-  expect(world.calls[0].signal.aborted).toBe(true);
-  expect(world.named("dictation.ended")).toEqual([
-    {
-      dictation: "d1",
-      reason: "finished",
-      message: null,
-      cleanUp: { revised: 0, skipped: 1, discarded: 0, unchanged: 0, failure: null },
-    },
-  ]);
-  expect(world.hold.releases).toBe(1);
-});
+test.each(["finished", "limit"])(
+  "at 60 seconds only clean-up is left, so the original end is %s",
+  async (reason) => {
+    const world = withCleanUp();
+    if (reason === "limit") {
+      for (let chunk = 0; chunk < 599; chunk++) {
+        world.send(silence(1000), 16000);
+        await settle();
+      }
+    }
+    world.hold.pause();
+    world.send(speech(1000), 16000);
+    if (reason === "finished") world.recording.finish();
+    await settle();
+    world.clock.advance(50_000);
+    world.hold.resume();
+    await settle();
+    expect(world.calls[0].sent).toBe(50_000);
+    expect(world.named("dictation.text")).toHaveLength(1);
+    world.clock.advance(9999);
+    expect(world.ended()).toEqual([]);
+    expect(world.calls[0].signal.aborted).toBe(false);
+    world.clock.advance(1);
+    await settle();
+    expect(world.calls[0].signal.aborted).toBe(true);
+    expect(world.named("dictation.ended")).toEqual([
+      {
+        dictation: "d1",
+        reason,
+        message: reason === "finished" ? null : "Dictation stops after 10 minutes",
+        cleanUp: { revised: 0, skipped: 1, discarded: 0, unchanged: 0, failure: null },
+      },
+    ]);
+    expect(world.hold.releases).toBe(1);
+  },
+);
 
 test.each([
   { sent: 0, deadline: 20_000 },

@@ -58,6 +58,10 @@ test("a file that is not JSON throws an error that says so", () => {
   expect(() => readJsonFile(path)).toThrow(/bad\.json is not valid JSON/);
 });
 
+test("a file that cannot be read throws an error that says so", () => {
+  expect(() => readJsonFile(folder)).toThrow(/Cannot read .*:/);
+});
+
 test("a file of 1 MiB is read, and a file of one byte more is not", () => {
   const path = join(folder, "big.json");
   const json = (bytes: number) => `"${"a".repeat(bytes - 2)}"`;

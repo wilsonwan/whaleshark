@@ -126,6 +126,23 @@ test("a 4,000 character piece compares only candidates with a shared code among 
   }
 });
 
+test("1,000 long terms sharing one code do bounded work on a 4,000 character piece", () => {
+  const terms = Array.from({ length: 1000 }, (_, i) => ({
+    term: "a" + "0".repeat(60) + String(i).padStart(3, "0"),
+    heardAs: [],
+  }));
+  const { correct } = vocabulary(terms);
+  const piece = ("a" + "9".repeat(14) + " ").repeat(250);
+  expect(piece).toHaveLength(4000);
+  const spy = vi.spyOn(distance, "editDistance");
+  try {
+    expect(correct(piece)).toBe(piece);
+    expect(spy.mock.calls.length).toBe(0);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
 test.each([32, 33, 64])("distance counts edits across the bits of a %i-point term", (length) => {
   const points = Array.from("a".repeat(30) + "𐐀" + "b".repeat(length - 31));
   const pattern = distance.patternOf(points);

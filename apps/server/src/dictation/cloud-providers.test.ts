@@ -105,10 +105,25 @@ test.each([
   },
 );
 
+test("a term that would exceed 600 characters ends the prompt even when later terms fit", async () => {
+  let prompt: FormDataEntryValue | null = null;
+  const { send } = await setup(async (request, response) => {
+    const form = await new Response(await buffer(request), {
+      headers: { "Content-Type": request.headers["content-type"]! },
+    }).formData();
+    prompt = form.get("prompt");
+    response.end('{"text":""}');
+  });
+  expect(await send(["a", "b".repeat(591), "c"])).toBe("");
+  expect(prompt).toBe("Terms: a");
+});
+
 test.each([
   [401, "Custom refused the key. Set a new key in Dictation settings."],
   [403, "Custom refused the key. Set a new key in Dictation settings."],
   [413, "Custom refused the audio as too large."],
+  [429, "Custom is limiting requests. Try again in a while."],
+  [400, "Custom refused the request: Bad audio"],
   [503, "Custom failed: Bad audio"],
   [201, unreadable],
 ])("%i gives a single failure without a retry", async (status, message) => {
@@ -130,12 +145,15 @@ test("a redirect to the same server is not followed", async () => {
   expect(server.requests).toBe(1);
 });
 
-test.each(["not JSON", "null", '{"text":false}'])("refuses %j", async (body) => {
-  const { send } = await setup((_, response) => {
-    response.end(body);
-  });
-  await expect(send()).rejects.toThrow(unreadable);
-});
+test.each(["not JSON", "null", "{}", '{"text":false}', '{"text":null}', ""])(
+  "refuses %j",
+  async (body) => {
+    const { send } = await setup((_, response) => {
+      response.end(body);
+    });
+    await expect(send()).rejects.toThrow(unreadable);
+  },
+);
 
 test("rejects invalid UTF-8 even within a string", async () => {
   const { send } = await setup((_, response) => {
@@ -211,26 +229,30 @@ test("a dropped connection in the middle of a valid JSON body is a network failu
   expect(server.requests).toBe(1);
 });
 
-test("the 30-second limit aborts a response that stalls in its body", async () => {
-  let started!: () => void;
-  let closed!: Promise<unknown>;
-  const waiting = new Promise<void>((resolve) => {
-    started = resolve;
-  });
-  const { send, clock, server } = await setup((_, response) => {
-    closed = once(response, "close");
-    response.write('{"text":"', started);
-  });
-  const result = send();
-  await waiting;
-  clock.advance(29_999);
-  expect(clock.pending).toBe(1);
-  clock.advance(1);
-  await expect(result).rejects.toThrow("Custom did not answer within 30 seconds.");
-  await closed;
-  expect(clock.pending).toBe(0);
-  expect(server.requests).toBe(1);
-});
+test.each(["headers", "body"])(
+  "the 30-second limit aborts a stalled response before the %s",
+  async (stage) => {
+    let started!: () => void;
+    let closed!: Promise<unknown>;
+    const waiting = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const { send, clock, server } = await setup((_, response) => {
+      closed = once(response, "close");
+      if (stage === "body") response.write('{"text":"', started);
+      else started();
+    });
+    const result = send();
+    await waiting;
+    clock.advance(29_999);
+    expect(clock.pending).toBe(1);
+    clock.advance(1);
+    await expect(result).rejects.toThrow("Custom did not answer within 30 seconds.");
+    await closed;
+    expect(clock.pending).toBe(0);
+    expect(server.requests).toBe(1);
+  },
+);
 
 test("a cancelled request never starts, even if cancelled while the body is prepared", async () => {
   const { send, controller, server } = await setup((_, response) => {
@@ -280,4 +302,20 @@ test("a custom hostname cannot point back to a local server after it was saved a
     code: "invalid_params",
   });
   expect(server.requests).toBe(0);
+});
+
+test("a DNS error during a request is a network failure", async () => {
+  const client = createCloudTranscriber({
+    provider: "custom",
+    model: "model",
+    key: () => randomUUID(),
+    clock: new TestClock(),
+    customAddress: "https://speech.example",
+    resolve: async () => {
+      throw new Error("DNS failed");
+    },
+  });
+  await expect(client.transcribe(pcm, [], new AbortController().signal)).rejects.toThrow(
+    unreachable,
+  );
 });

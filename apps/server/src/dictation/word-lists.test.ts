@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, test } from "vite-plus/test";
-import { wordListTermSchema } from "@whaleshark/protocol";
+import { followedLists, wordListTermSchema } from "@whaleshark/protocol";
 import { setupConnection } from "../test-connection.ts";
 import { migrations } from "../migrations.ts";
 import { openStorage } from "../storage.ts";
@@ -14,6 +15,7 @@ import {
   temporaryFolder,
   until,
 } from "./dictate-support.ts";
+import { vocabulary } from "./correction.ts";
 import { SavedSettings } from "../saved-settings/index.ts";
 import { WordLists } from "./word-lists.ts";
 
@@ -116,6 +118,20 @@ test.each(["term", "heardAs"])("the server normalises and checks %s", (field) =>
   }
 });
 
+test("spellings outside a word window are stored but cannot match", () => {
+  const { connect, db, clock } = setup();
+  const heardAs = ["C++", ".net", "R&D"];
+  const client = connect();
+  client.call("dictation.addTerm", { project: null, term: "Other", heardAs });
+  const entries = new WordLists(
+    { db, log: () => {} },
+    new SavedSettings(db, () => clock.now()),
+    clock,
+  ).merged();
+  expect(entries[0].heardAs).toEqual(heardAs);
+  expect(vocabulary(entries).correct("C++ .net R&D")).toBe("C++ .net R&D");
+});
+
 test("readers follow just their lists until close and writes never log spellings", () => {
   const { connect, db, clock, logs } = setup();
   project(db);
@@ -204,21 +220,25 @@ test("each list holds 500 entries, merged newest first with project priority", (
   const { connect, db, clock } = setup();
   project(db);
   const client = connect();
-  const lists = new WordLists(
-    { db, log: () => {} },
-    new SavedSettings(db, () => clock.now()),
-    clock,
-  );
-  for (const list of [null, "p"]) {
-    for (let i = 0; i < 500; i++) {
-      clock.advance(1);
-      const heardAs = i === 0 ? (list ? ["shared"] : ["shared", "p1", "other"]) : [];
-      lists.write({ project: list, term: (list ?? "home") + i, heardAs });
-    }
+  const saved = new SavedSettings(db, () => clock.now());
+  const lists = new WordLists({ db, log: () => {} }, saved, clock);
+  const personal = Array.from({ length: 499 }, (_, i) => {
+    clock.advance(1);
+    const heardAs = i === 0 ? ["shared", "p1", "other"] : [];
+    return { id: `home-${i}`, term: `home${i}`, heardAs, updated: clock.now() };
+  });
+  const partOf = (term: string) => createHash("sha256").update(term).digest("hex").slice(0, 32);
+  saved.change(followedLists.words, new Map(personal.map((entry) => [partOf(entry.term), entry])));
+  clock.advance(1);
+  lists.write({ project: null, term: "home499", heardAs: [] });
+  for (let i = 0; i < 500; i++) {
+    clock.advance(1);
+    lists.write({ project: "p", term: `p${i}`, heardAs: i === 0 ? ["shared"] : [] });
+  }
+  for (const list of [null, "p"])
     expect(
       client.call("dictation.addTerm", { project: list, term: "extra", heardAs: [] }).error?.code,
     ).toBe("word_list_full");
-  }
   const merged = lists.merged("p");
   expect(merged).toHaveLength(1000);
   expect(merged[0].term).toBe("p499");
@@ -264,28 +284,33 @@ test("live previews keep the heard spelling until the piece is final", async () 
   expect(recording.pieces()).toEqual(["piece 1: 1000 milliseconds"]);
 });
 
-test("a failed transcription reports only the kind of failure", async () => {
-  const { connect, logs, dataDir, dictation } = setup({
-    device: "gpu",
-    scripts: [{ name: "words", supported: true, fail: true }],
-  });
-  const client = connect();
-  client.call("dictation.addTerm", { project: null, term: "PrivateName", heardAs: [] });
-  const recording = begin(client);
-  recording.send(speech(1000));
-  recording.finish();
-  const ended = await recording.untilEnded();
-  expect(logs.join(" ")).not.toMatch(/PrivateName|Could not encode/);
-  expect(ended).toMatchObject({
-    reason: "failed",
-    message: "The speech engine could not transcribe the audio",
-  });
-  expect(logs.join(" ")).toContain(ended.message);
-  const failure = readFileSync(join(dataDir, "dictation", "gpu.json"), "utf8");
-  expect(failure).not.toMatch(/PrivateName|Could not encode/);
-  expect(failure).toContain(ended.message);
-  expect(dictation.state().using).toBe("cpu");
-});
+test.each(["gpu", "cpu"] as const)(
+  "a failed %s transcription reports only the kind of failure",
+  async (device) => {
+    const { connect, logs, dataDir, dictation } = setup({
+      device,
+      scripts: [{ name: "words", supported: true, fail: true }],
+    });
+    const client = connect();
+    client.call("dictation.addTerm", { project: null, term: "PrivateName", heardAs: [] });
+    const recording = begin(client);
+    recording.send(speech(1000));
+    recording.finish();
+    const ended = await recording.untilEnded();
+    expect(logs.join(" ")).not.toMatch(/PrivateName|Could not encode/);
+    expect(ended).toMatchObject({
+      reason: "failed",
+      message: "The speech engine could not transcribe the audio",
+    });
+    expect(logs.join(" ")).toContain(ended.message);
+    if (device === "gpu") {
+      const failure = readFileSync(join(dataDir, "dictation", "gpu.json"), "utf8");
+      expect(failure).not.toMatch(/PrivateName|Could not encode/);
+      expect(failure).toContain(ended.message);
+      expect(dictation.state().using).toBe("cpu");
+    }
+  },
+);
 
 test("the echo passes through the snapshot taken at begin", async () => {
   const { connect, logs } = setup();

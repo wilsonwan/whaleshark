@@ -49,6 +49,15 @@ afterEach(() => {
   rmSync(data, { recursive: true, force: true });
 });
 
+test("nothing is written until the first write, and the folders then have mode 0700", () => {
+  const models = files();
+  expect(existsSync(join(data, "dictation"))).toBe(false);
+  expect(models.isPresent(file)).toBe(false);
+  models.prepare();
+  expect(statSync(join(data, "dictation")).mode & 0o777).toBe(0o700);
+  expect(statSync(models.directory).mode & 0o777).toBe(0o700);
+});
+
 test("a file is present when it is a regular file of the right size, which is not hashed", () => {
   const models = files();
   place(models, file, randomContent(content.length));
@@ -130,6 +139,15 @@ test("a folder or a link of the right size is not a file: it does not verify and
   expect(logs).toEqual([]);
 });
 
+test("a missing file does not verify, and a record of it is dropped", async () => {
+  const models = files();
+  place(models);
+  models.record(file);
+  rmSync(models.path(file));
+  expect(await models.verify(file)).toBe(false);
+  expect(readJsonFile(checkedPath(models))).toEqual({});
+});
+
 test("remove deletes the file and its record, and a missing file is fine", () => {
   const models = files();
   place(models);
@@ -173,4 +191,13 @@ test("a record that cannot be read is ignored with one log line, and replaced", 
   expect(readJsonFile(checkedPath(models))).toEqual({
     [file.file]: expect.objectContaining({ size: file.bytes }),
   });
+});
+
+test("hashing gives the SHA-256 of a file, and stops when the signal aborts", async () => {
+  const models = files();
+  place(models);
+  expect(await hashFile(models.path(file))).toBe(file.sha256);
+  const controller = new AbortController();
+  controller.abort();
+  await expect(hashFile(models.path(file), controller.signal)).rejects.toThrow();
 });

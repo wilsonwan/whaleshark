@@ -332,17 +332,28 @@ test("removing a key lets the current request finish but stops the next piece an
   expect(server.requests).toBe(1);
 });
 
-test("withdrawing consent closes the open request without a retry or fallback", async () => {
-  const { session, client, connect, first, server } = await pending(true, firstPiece, "shared");
-  const closed = new Promise<void>((resolve) => first.once("close", resolve));
-  session.send(speech(1000));
-  connect().call("dictation.consent", { provider, given: false });
-  const end = await session.untilEnded();
-  await closed;
-  expect(end.reason).toBe("cancelled");
-  expect(client.events("dictation.notice")).toHaveLength(0);
-  expect(server.requests).toBe(1);
-});
+test.each(["withdraw", "timeout"])(
+  "%s closes the open request without a retry or fallback",
+  async (reason) => {
+    const { session, client, connect, first, clock, server } = await pending(
+      reason !== "timeout",
+      firstPiece,
+      "shared",
+    );
+    const closed = new Promise<void>((resolve) => first.once("close", resolve));
+    session.send(speech(1000));
+    if (reason === "withdraw") connect().call("dictation.consent", { provider, given: false });
+    if (reason === "timeout") {
+      session.finish();
+      clock.advance(30_000);
+    }
+    const end = await session.untilEnded();
+    await closed;
+    expect(end.reason).toBe(reason === "timeout" ? "failed" : "cancelled");
+    expect(client.events("dictation.notice")).toHaveLength(0);
+    expect(server.requests).toBe(1);
+  },
+);
 
 test.each(["off", "on"])(
   "fallback %s applies to the failed piece and all later pieces",
