@@ -546,6 +546,21 @@ describe("open", () => {
   });
 
   describe("the version", () => {
+    test("a version equal to the minimum is accepted, and the process is started with its own arguments", async () => {
+      const h = harness();
+      const { logs } = await open(h, { FAKE_VERSION: "codex-cli 0.177.1" });
+      expect(h.noted("version")[0]?.args).toEqual(["--version"]);
+      await vi.waitFor(() => expect(h.noted("app-server")).toHaveLength(1), wait);
+      expect(h.noted("app-server")[0]).toEqual({
+        args: ["app-server", "--listen", "stdio://"],
+        cwd: project,
+      });
+      expect(
+        logs.some((line) => line.includes(`Starting Codex`) && line.includes(h.program.command)),
+      ).toBe(true);
+      expect(logs.every((line) => !line.includes("secret"))).toBe(true);
+    });
+
     test("an older version fails with a text that names both versions, and nothing is started", async () => {
       const h = harness();
       const given = options(h.environment({ FAKE_VERSION: "codex-cli 0.177.0" }));

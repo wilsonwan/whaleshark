@@ -143,6 +143,39 @@ function listing() {
 describe("on one server", () => {
   const shared = sharedOpenCode();
   const conversation = shared.conversation;
+  test("agents.list describes OpenCode's modes and capabilities", async () => {
+    const { client } = await shared.connected();
+    const { agents } = await client.client.call("agents.list", {});
+    expect(agents.find((agent) => agent.id === "opencode")).toMatchObject({
+      id: "opencode",
+      name: "OpenCode",
+      canWriteTitles: false,
+      setup: expect.objectContaining({ install: expect.any(Object) }),
+      tools: true,
+      permissionModes: [
+        { mode: "ask", enforcedBy: "agent" },
+        { mode: "accept-edits", enforcedBy: "agent" },
+        { mode: "full-access", enforcedBy: "agent" },
+      ],
+      capabilities: {
+        models: true,
+        compact: true,
+        contextUsage: true,
+        limits: true,
+        limitStop: true,
+        spendReset: false,
+        subagents: false,
+        stopSubagent: false,
+        relayedServers: false,
+        steer: true,
+        images: true,
+        files: true,
+        audio: false,
+        commands: true,
+      },
+    });
+  });
+
   test("only the first written title replaces the first words, even between turns", async () => {
     const { client, session } = await conversation();
     expect(await turn(client, session, "no-title")).toBe("done");
