@@ -340,3 +340,25 @@ test("a value of the computer met first replaces that of one met later", () => {
   one.put([{ name: "server.branchPrefix", value: "two/", stamp: firstMetStamp("app") }]);
   expect(one.values().branchPrefix).toBe("two/");
 });
+
+test("what was chosen while the clock was days ahead stays, and a later choice replaces it", () => {
+  onTestFinished(() => void (at = start));
+  at = start + 3 * 24 * 60 * 60 * 1000;
+  const { db, settings, favorites, words } = computer();
+  settings.update("person", { branchPrefix: "reef/", priceOverrides: [price("large")] });
+  favorites.add({ agent: "fake", model: "large", name: "Large" });
+  words.write({ project: null, term: "whaleshark", heardAs: ["wale"] });
+  at = start;
+  const right = computer(db);
+  expect(right.values()).toMatchObject({
+    branchPrefix: "reef/",
+    priceOverrides: [price("large")],
+  });
+  expect(right.models()).toEqual(["large"]);
+  expect(right.words.merged().map(({ term }) => term)).toEqual(["whaleshark"]);
+  const other = computer();
+  other.settings.update("person", { branchPrefix: "coral/" });
+  carry(right, other);
+  expect([right, other].map(({ values }) => values().branchPrefix)).toEqual(["coral/", "coral/"]);
+  expect(other.models()).toEqual(["large"]);
+});
