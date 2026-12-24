@@ -88,9 +88,9 @@ describe("the Connections button", () => {
   test("names each server state in words", async () => {
     const states: [ServerState, string][] = [
       [{ state: "connecting", ...onLocal }, "Connecting"],
-      [notRunning(false), "Server not running"],
-      [unavailable(false), "Cannot reach the server"],
-      [incompatible(2, 1), "Server incompatible"],
+      [notRunning(false), "The server is not running"],
+      [unavailable(false), "Cannot be reached"],
+      [incompatible(2, 1), "This app needs an update"],
     ];
     for (const [state, text] of states) {
       const { unmount } = await renderOnServer(state);
@@ -109,7 +109,7 @@ describe("the Connections button", () => {
       });
     });
     await flush();
-    expect(connectionText()).toBe("Server needs an update");
+    expect(connectionText()).toBe("The server needs an update");
   });
 });
 
@@ -125,7 +125,7 @@ describe("the connection notice", () => {
       });
     });
     const area = within(notice());
-    expect(area.getByText("The server on this computer is too old for this app.")).toBeTruthy();
+    expect(area.getByText("The server on this computer needs an update.")).toBeTruthy();
     expect(area.getByText("Server version 0.0.1")).toBeTruthy();
   });
 
@@ -134,7 +134,7 @@ describe("the connection notice", () => {
     noNotice();
     act(() => fake.setState(notRunning(false)));
     const area = within(notice());
-    expect(area.getByText("No Whaleshark server is running on this computer.")).toBeTruthy();
+    expect(area.getByText("The server on this computer is not running.")).toBeTruthy();
     expect(area.getByText(/A server that is updating its database also refuses/)).toBeTruthy();
     await user.click(area.getByRole("button", { name: "Try again" }));
     expect(fake.retry).toHaveBeenCalledOnce();
@@ -142,20 +142,16 @@ describe("the connection notice", () => {
 
   test("tells which side to update when the protocols differ", async () => {
     for (const [serverProtocol, appProtocol, advice] of [
-      [1, 2, "The server is too old for this app"],
-      [2, 1, "Update this app"],
+      [1, 2, "The server on this computer needs an update."],
+      [2, 1, "This app is too old for the server on this computer."],
     ] as const) {
       const { fake, user, unmount } = await noticeOnServer(
         incompatible(serverProtocol, appProtocol),
       );
       const area = within(notice());
-      expect(area.getByText("This app and the server cannot work together.")).toBeTruthy();
       expect(area.getByText(advice)).toBeTruthy();
-      expect(
-        area.getByText(
-          `The server speaks protocol ${serverProtocol}, and this app speaks protocol ${appProtocol}. Server version 3.1.0.`,
-        ),
-      ).toBeTruthy();
+      expect(area.getByText("Server version 3.1.0.")).toBeTruthy();
+      expect(area.queryByText(/protocol/)).toBeNull();
       await user.click(area.getByRole("button", { name: "Try again" }));
       expect(fake.retry).toHaveBeenCalledOnce();
       unmount();
@@ -250,10 +246,12 @@ describe("the Connections page", () => {
 
   test("when the server cannot be reached, shows the message and Try again", async () => {
     const { fake, user } = await renderOnServer(unavailable(false));
-    expect(within(notice()).getByText("Cannot reach the server.")).toBeTruthy();
+    expect(
+      within(notice()).getByText("The server on this computer cannot be reached."),
+    ).toBeTruthy();
     const page = await openPage(user);
     const row = within(page.getByRole("group", { name: "This computer" }));
-    expect(row.getByText("Cannot reach the server")).toBeTruthy();
+    expect(row.getByText("Cannot be reached")).toBeTruthy();
     expect(row.getByText(/Permission denied/)).toBeTruthy();
     expect(row.queryByText("Server version")).toBeNull();
     await user.click(row.getByRole("button", { name: "Try again" }));
@@ -264,7 +262,7 @@ describe("the Connections page", () => {
     const { user } = await renderOnServer(incompatible(2, 1));
     await openPage(user);
     const row = unfoldComputer("This computer");
-    expect(row.getByText("Server incompatible")).toBeTruthy();
+    expect(row.getByText("This app needs an update")).toBeTruthy();
     expect(row.getByText("3.1.0")).toBeTruthy();
     expect(row.queryByText(/protocol/)).toBeNull();
     expect(row.getByText(socket)).toBeTruthy();
@@ -307,56 +305,43 @@ describe("a machine reached over SSH", () => {
 
   test("the button names what the machine needs", async () => {
     const states: [ServerState, string][] = [
-      [needsPerson("auth"), "Sign-in needed"],
-      [needsPerson("host-key-changed"), "Host key changed"],
-      [sshState(forge, { state: "not-installed", reason: "old" }), "Server needs an update"],
+      [needsPerson("auth"), "Needs you to sign in"],
+      [needsPerson("host-key-changed"), "The host key changed"],
+      [sshState(forge, { state: "not-installed", reason: "old" }), "The server needs an update"],
     ];
     for (const [state, text] of states) {
       const { unmount } = await renderOnMachine(state, renderApp);
       expect(connectionText()).toBe(text);
-      expect(connectionButton().dataset.connectionTone).toBe("failed");
+      expect(connectionButton().dataset.connectionTone).toBe("needs");
       unmount();
     }
   });
 
-  test.each<[string, ServerState, string, RegExp]>([
-    [
-      "needs-person auth",
-      needsPerson("auth"),
-      "Forge needs you to sign in.",
-      /Press Connect to sign in/,
-    ],
-    [
-      "needs-person host-key-changed",
-      needsPerson("host-key-changed"),
-      "The host key of Forge has changed.",
-      /remove the old key from your known_hosts file/,
-    ],
-  ])(
-    "the notice for %s names the machine, quotes the message and tells what to do",
-    async (_n, state, title, advice) => {
-      const { machines, user } = await renderOnMachine(state);
-      const area = within(notice());
-      expect(area.getByText(title)).toBeTruthy();
-      if (state.state === "needs-person" && state.reason === "host-key-changed") {
-        expect(area.getByText(/SHA256:/).textContent).toBe(changed);
-        expect(area.queryByRole("button", { name: /trust|accept|replace|remove/i })).toBeNull();
-      } else
-        expect(area.getByText(/Permission denied \(publickey\)\./).textContent).toBe(
-          "ada@forge: Permission denied (publickey).\nTry another key.",
-        );
-      expect(area.getByText(advice)).toBeTruthy();
-      await user.click(area.getByRole("button", { name: "Connect" }));
-      expect(machines.mocks.retry).toHaveBeenCalledExactlyOnceWith(forge);
-    },
-  );
+  test("the notice for a sign-in has one sentence and the button, and not what ssh printed", async () => {
+    const { machines, user } = await renderOnMachine(needsPerson("auth"));
+    const area = within(notice());
+    expect(area.getByText("Forge needs you to sign in.")).toBeTruthy();
+    expect(area.queryByText(/Permission denied/)).toBeNull();
+    await user.click(area.getByRole("button", { name: "Sign in" }));
+    expect(machines.mocks.retry).toHaveBeenCalledExactlyOnceWith(forge);
+  });
+
+  test("the notice for a changed host key warns, and has nothing that accepts the key", async () => {
+    const { machines, user } = await renderOnMachine(needsPerson("host-key-changed"));
+    const area = within(notice());
+    expect(area.getByText("The host key of Forge changed.")).toBeTruthy();
+    expect(area.getByText(/SHA256:/).textContent).toBe(changed);
+    expect(area.queryByRole("button", { name: /trust|accept|replace|remove|copy/i })).toBeNull();
+    await user.click(area.getByRole("button", { name: "Try again" }));
+    expect(machines.mocks.retry).toHaveBeenCalledExactlyOnceWith(forge);
+  });
 
   test("the notice for a server that is missing", async () => {
     const { machines, user } = await renderOnMachine(
       sshState(forge, { state: "not-installed", reason: "missing" }),
     );
     const area = within(notice());
-    expect(area.getByText("The Whaleshark server is not installed on Forge.")).toBeTruthy();
+    expect(area.getByText("Whaleshark is not installed on Forge.")).toBeTruthy();
     expect(
       area.getByText("Install the server there. This app checks again every 5 minutes."),
     ).toBeTruthy();
@@ -383,7 +368,7 @@ describe("a machine reached over SSH", () => {
       }),
     );
     const area = within(notice());
-    expect(area.getByText("Cannot reach Forge.")).toBeTruthy();
+    expect(area.getByText("Forge cannot be reached.")).toBeTruthy();
     expect(area.getByText(/Cannot find forge\.ts\.net/).textContent).toBe(
       "Cannot find forge.ts.net\nForge is a Tailscale address.",
     );
@@ -397,16 +382,14 @@ describe("a machine reached over SSH", () => {
     const area = within(notice());
     expect(area.getByText(`The server on ssh://${forge} is starting.`)).toBeTruthy();
     expect(area.queryByRole("button")).toBeNull();
-    expect(stateSummary(state)).toEqual({ text: "Server starting", tone: "trying" });
+    expect(stateSummary(state)).toEqual({ text: "The server is starting", tone: "trying" });
   });
 
   test("a machine the list does not have is named by its address", async () => {
     const fake = fakeServer(sshState(forge, { state: "not-running", connectedBefore: false }));
     renderNotice({ source: createServerSource(fake.server), desktop: { server: fake.server } });
     await flush();
-    expect(
-      within(notice()).getByText(`No Whaleshark server is running on ssh://${forge}.`),
-    ).toBeTruthy();
+    expect(within(notice()).getByText(`The server on ssh://${forge} is not running.`)).toBeTruthy();
   });
 });
 

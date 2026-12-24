@@ -5172,6 +5172,12 @@ const forgeAccount = {
         "GitHub is not signed in on the computer with the server. Sign in to it in Whaleshark.",
     },
     {
+      state: "signed-out",
+      message:
+        "GitHub is not signed in on the computer with the server. Sign in to it in Whaleshark.",
+      expired: true,
+    },
+    {
       state: "unavailable",
       message:
         "GitHub's tool, gh, is version 2.44.0 on the computer with the server. Whaleshark needs 2.45.0 or later. Update it there.",

@@ -12,12 +12,16 @@ export const waitingForCode: ForgeSignInChange = {
 /** A server that signs in to GitHub as the test tells it to. */
 export function fakeSignIn() {
   const listeners = new Set<Parameters<ForgeSignInSource["subscribe"]>[0]>();
+  const account = vi.fn<ForgeSignInSource["account"]>(async () =>
+    ok({ state: "signed-in", login: "octocat" }),
+  );
   const start = vi.fn<ForgeSignInSource["start"]>(async () => ok("run-1"));
   const stop = vi.fn<ForgeSignInSource["stop"]>(async () => ok(undefined));
   const emit = (change: ForgeSignInChange, run = "run-1") => {
     for (const listener of listeners) listener({ run, change });
   };
   return {
+    account,
     start,
     stop,
     listeners,

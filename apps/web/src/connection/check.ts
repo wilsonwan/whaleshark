@@ -7,7 +7,7 @@ import {
 } from "../machines/interface";
 import type { MachinesStore } from "../machines/store";
 import { inSentence } from "../machines/name";
-import { sideToUpdate } from "./status";
+import { refusalOf, refusalWords } from "./words";
 
 /** How long the check waits for the attempt to connect to settle. */
 export const attemptLimitMs = 30_000;
@@ -61,6 +61,9 @@ export function attemptResults(
   machine: Pick<MachineSummary, "kind" | "name">,
 ): Partial<Record<StepId, StepResult>> {
   const where = inSentence(machine.name);
+  const refusal = refusalOf(state);
+  const refused = (advice: string) =>
+    failed(refusal ? refusalWords[refusal].sentence(machine.name) : "", advice);
   const signedIn =
     machine.kind === "ssh" ? { "sign-in": passed(`Signed in to ${machine.name}.`) } : {};
   const installed = { ...signedIn, server: passed(`The server is installed on ${where}.`) };
@@ -74,63 +77,43 @@ export function attemptResults(
     case "needs-person":
       return {
         "sign-in":
-          state.reason === "auth"
-            ? failed(
-                `${machine.name} needs you to sign in.`,
-                "Press Connect and answer the sign-in prompt, or add your key to your SSH agent.",
-              )
-            : state.reason === "host-key-unknown"
-              ? failed(
-                  `The host key of ${machine.name} is not known.`,
-                  "Press Connect to check the host key and accept it.",
-                )
-              : state.reason === "not-listed"
-                ? failed(state.message, "Remove this connection if you do not know why.")
-                : failed(
-                    `The host key of ${machine.name} has changed.`,
-                    "If you know why it changed, remove the old key from your known_hosts file in a terminal, then try again.",
-                  ),
+          refusal === "not-let-in"
+            ? refused("Close this and run the line under its name on that computer.")
+            : refusal === "sign-in"
+              ? refused("Press Sign in and answer the question, or add your key to your SSH agent.")
+              : refusal === "host-key-unknown"
+                ? refused("Press Check to compare the host key and accept it.")
+                : refusal === "not-listed"
+                  ? failed(state.message, "Remove this connection if you do not know why.")
+                  : refused(
+                      "If you know why it changed, remove the old key from your known_hosts file in a terminal, then try again.",
+                    ),
       };
     case "not-installed":
       return {
         ...signedIn,
-        server:
+        server: refused(
           state.reason === "no-linux"
-            ? failed(
-                "This computer has no Linux for the server to run in.",
-                "Set up Linux on this computer, then try again.",
-              )
+            ? "Set up Linux on this computer, then try again."
             : state.reason === "no-systemd"
-              ? failed(
-                  "Linux on this computer has systemd turned off.",
-                  "Turn it on under This computer in Connections.",
-                )
+              ? "Turn it on under This computer in Connections."
               : state.reason === "missing"
-                ? failed(
-                    `The Whaleshark server is not installed on ${where}.`,
-                    "Install the server there, then try again.",
-                  )
-                : failed(
-                    `The server on ${where} is too old for this app.`,
-                    "Update the server there.",
-                  ),
+                ? "Install the server there, then try again."
+                : "Update the server there.",
+        ),
       };
     case "not-running":
       return {
         ...installed,
-        running: failed(
-          `The server on ${where} is installed but not running.`,
+        running: refused(
           "Start it there. A server that is updating its database refuses connections until it finishes.",
         ),
       };
     case "incompatible":
       return {
         ...running,
-        versions: failed(
-          `The server speaks protocol ${state.serverProtocol}, and this app speaks protocol ${state.appProtocol}.`,
-          sideToUpdate(state.serverProtocol, state.appProtocol) === "server"
-            ? "Update the server there."
-            : "Update this app.",
+        versions: refused(
+          refusal === "server-old" ? "Update the server there." : "Update this app.",
         ),
       };
     case "unavailable":

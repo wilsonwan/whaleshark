@@ -19,16 +19,18 @@ import {
   useSetupRows,
 } from "./ServerSetup";
 import { useDesktop } from "./setup-context";
-import { noticeText, sideToUpdate, type NoticeText } from "./status";
+import { KeyHelp } from "./KeyHelp";
+import { noticeText, type NoticeText } from "./status";
+import { reasonOf, refusalOf, refusalWords, type Refusal } from "./words";
 
 function Retry({
   id,
-  needsPerson = false,
-  label = "Try again",
+  refusal,
+  label = refusal ? refusalWords[refusal].button : "Try again",
   check = true,
 }: {
   id: string;
-  needsPerson?: boolean;
+  refusal?: Refusal;
   label?: string;
   check?: boolean;
 }) {
@@ -36,7 +38,6 @@ function Retry({
   const store = useMachinesStore();
   const { machines } = useMachines();
   const inactive = machines.find((machine) => machine.id === id)?.active === false;
-  const connect = needsPerson || inactive;
   const retry = () => {
     if (!store) return source.retryConnection();
     if (inactive) store.desktop.connect(id);
@@ -44,8 +45,8 @@ function Retry({
   };
   return (
     <div className="flex flex-wrap gap-2">
-      <Button variant={connect ? "primary" : "default"} onClick={retry}>
-        {connect ? "Connect" : label}
+      <Button variant={refusal || inactive ? "primary" : "default"} onClick={retry}>
+        {inactive ? refusalWords.off.button : label}
       </Button>
       {check && <CheckConnection id={id} />}
     </div>
@@ -135,7 +136,9 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
     <Notice
       title={text?.title ?? "Server setup on " + (show && !machine.local ? machine.name : local)}
     >
-      {text ? <ConnectionDetails state={state} text={text} actions={!inLinux} /> : null}
+      {text ? (
+        <ConnectionDetails state={state} name={machine.name} text={text} actions={!inLinux} />
+      ) : null}
       {inLinux ? <LinuxActions state={state} /> : null}
       {(!text && show) ||
       (text &&
@@ -173,10 +176,12 @@ function setupNotice(setup: LinuxSetup): NoticeText {
 
 function ConnectionDetails({
   state,
+  name,
   text,
   actions,
 }: {
   state: ServerState;
+  name: string;
   text: NoticeText;
   /** Off where the buttons stand below the text. */
   actions: boolean;
@@ -197,10 +202,7 @@ function ConnectionDetails({
     case "not-running":
       return (
         <>
-          <p className="text-muted">
-            The app connects when the server starts. A server that is updating its database also
-            refuses connections until it finishes.
-          </p>
+          <p className="text-muted">{text.advice}</p>
           {actions && (
             <ServerSetup state={state}>
               <Retry id={state.machine} />
@@ -218,15 +220,7 @@ function ConnectionDetails({
     case "incompatible":
       return (
         <>
-          <p className="text-primary">
-            {sideToUpdate(state.serverProtocol, state.appProtocol) === "server"
-              ? "The server is too old for this app"
-              : "Update this app"}
-          </p>
-          <p className="text-muted">
-            The server speaks protocol {state.serverProtocol}, and this app speaks protocol{" "}
-            {state.appProtocol}. Server version {state.server.version}.
-          </p>
+          <p className="text-muted">Server version {state.server.version}.</p>
           {actions && (
             <ServerSetup state={state}>
               <Retry id={state.machine} />
@@ -234,14 +228,19 @@ function ConnectionDetails({
           )}
         </>
       );
-    case "needs-person":
+    case "needs-person": {
+      const refusal = refusalOf(state);
+      const reason = reasonOf(state);
       return (
         <>
-          <p className="text-muted [overflow-wrap:anywhere] whitespace-pre-line">{state.message}</p>
-          {text.advice ? <p className="text-muted">{text.advice}</p> : null}
-          {state.reason === "not-listed" ? null : <Retry id={state.machine} needsPerson />}
+          {reason ? (
+            <p className="text-muted [overflow-wrap:anywhere] whitespace-pre-line">{reason}</p>
+          ) : null}
+          {refusal === "not-let-in" ? <KeyHelp state={state} name={name} /> : null}
+          {state.reason === "not-listed" ? null : <Retry id={state.machine} refusal={refusal} />}
         </>
       );
+    }
     case "not-installed":
       return (
         <>

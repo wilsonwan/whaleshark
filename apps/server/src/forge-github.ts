@@ -30,7 +30,14 @@ import type {
   NewPullRequest,
   PullRequest,
 } from "./forge.ts";
-import { ExistingPullRequest, GhRunner, MinuteCache, redact, type GhOptions } from "./forge-run.ts";
+import {
+  ExistingPullRequest,
+  GhRunner,
+  GitHubSignInRefused,
+  MinuteCache,
+  redact,
+  type GhOptions,
+} from "./forge-run.ts";
 import { MethodError } from "./method-error.ts";
 
 const remotePattern =
@@ -207,7 +214,11 @@ export class GitHub extends GitHubPullWrites implements Forge {
         if (error.code === errorCode.forgeUnavailable)
           return { state: "unavailable", message: error.message };
         if (error.code === errorCode.forgeSignedOut)
-          return { state: "signed-out", message: error.message };
+          return {
+            state: "signed-out",
+            message: error.message,
+            ...(error instanceof GitHubSignInRefused && { expired: true }),
+          };
       }
       throw error;
     }

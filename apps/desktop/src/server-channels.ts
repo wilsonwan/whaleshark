@@ -30,6 +30,7 @@ export const machinesChannels = {
   reached: "machines:reached",
   trustedWay: "machines:trusted-way",
   check: "machines:check",
+  keyCommand: "machines:key-command",
   storeProblem: "machines:store-problem",
   device: "machines:device",
   join: "machines:join",

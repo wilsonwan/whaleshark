@@ -25,3 +25,10 @@ fun phoneLine(id: String, publicKey: ByteArray): String {
             $$"""exec \"$SHELL\" -c \"$SSH_ORIGINAL_COMMAND\"'"""
     return "restrict,command=\"$command\" $SSH_KEY_TYPE $key whaleshark-phone-$id"
 }
+
+/** What a person runs on a computer to let the phone in. It leaves what is in the file. */
+fun letInCommand(publicKey: ByteArray): String {
+    val line = phoneLine(phoneLineId(publicKey), publicKey).replace("'", "'\\''")
+    return "mkdir -p -m 700 ~/.ssh && printf '\\n%s\\n' '$line' >> ~/.ssh/authorized_keys && " +
+        "chmod 600 ~/.ssh/authorized_keys"
+}

@@ -154,10 +154,10 @@ test("the computer step follows the server from not running to running", async (
   const { user } = renderApp({ source: createServerSource(fake.server), fresh: true });
   await sheet();
   const area = screen.getByRole("region", { name: "This computer" });
-  expect(area.textContent).toContain("No Whaleshark server is running");
+  expect(area.textContent).toContain("The server on this computer is not running");
   act(() => fake.setState({ state: "connecting", starting: true, ...onLocal }));
   expect(within(area).getByText("The server on this computer is starting.")).toBeTruthy();
-  expect(area.textContent).not.toContain("No Whaleshark server is running");
+  expect(area.textContent).not.toContain("The server on this computer is not running");
   expect(isOff("Continue")).toBe(true);
   await act(async () => {
     fake.setState(connectedState(1));
@@ -590,6 +590,6 @@ test("the new session screen shows the connection notice when the server is not 
   await act(async () => {});
   const field = await screen.findByRole("textbox", { name: "Message" });
   const notice = screen.getByRole("region", { name: "Connection" });
-  expect(notice.textContent).toContain("No Whaleshark server is running");
+  expect(notice.textContent).toContain("The server on this computer is not running");
   expect(notice.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

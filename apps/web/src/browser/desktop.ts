@@ -3,7 +3,7 @@ import { agentIdSchema, entityIdSchema, forwardingDisabledMessage } from "@whale
 
 export const reasons = {
   offline: "Connect to forward a port.",
-  "needs-person": "Choose Connect to sign in.",
+  "needs-person": "This computer needs you. Open Settings, then Connections.",
   syncing: "Waiting for this connection’s directory and forwarding settings.",
   archived: "An archived session cannot forward ports.",
   update: "The server is too old to forward ports from Windows.",

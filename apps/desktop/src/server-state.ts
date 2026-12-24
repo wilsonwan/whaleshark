@@ -41,6 +41,8 @@ export type StateBody =
       /** `not-listed`: it is another computer than the one on the person's list. */
       reason: "auth" | "host-key-unknown" | "host-key-changed" | "not-listed";
       message: string;
+      /** The computer takes no password, only keys, and knows none of this computer's. */
+      keysOnly?: true;
     }
   /**
    * `old`: the server there cannot `attach`. `no-linux`: Windows has no Linux system to run it in.

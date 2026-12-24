@@ -1,0 +1,58 @@
+[
+  {
+    "refusal": "off",
+    "short": "Not connected",
+    "sentence": "office is not connected.",
+    "button": "Connect"
+  },
+  {
+    "refusal": "unreachable",
+    "short": "Cannot be reached",
+    "sentence": "office cannot be reached.",
+    "button": "Try again"
+  },
+  {
+    "refusal": "stopped",
+    "short": "The server is not running",
+    "sentence": "The server on office is not running.",
+    "button": "Try again"
+  },
+  {
+    "refusal": "sign-in",
+    "short": "Needs you to sign in",
+    "sentence": "office needs you to sign in.",
+    "button": "Sign in"
+  },
+  {
+    "refusal": "not-let-in",
+    "short": "Does not know this {device} yet",
+    "sentence": "office does not know this {device} yet.",
+    "button": "Try again"
+  },
+  {
+    "refusal": "host-key-unknown",
+    "short": "Has a host key to check",
+    "sentence": "office has a host key to check.",
+    "button": "Check"
+  },
+  {
+    "refusal": "host-key-changed",
+    "short": "The host key changed",
+    "sentence": "The host key of office changed."
+  },
+  {
+    "refusal": "not-installed",
+    "short": "Whaleshark is not installed",
+    "sentence": "Whaleshark is not installed on office."
+  },
+  {
+    "refusal": "server-old",
+    "short": "The server needs an update",
+    "sentence": "The server on office needs an update."
+  },
+  {
+    "refusal": "app-old",
+    "short": "This app needs an update",
+    "sentence": "This app is too old for the server on office."
+  }
+]

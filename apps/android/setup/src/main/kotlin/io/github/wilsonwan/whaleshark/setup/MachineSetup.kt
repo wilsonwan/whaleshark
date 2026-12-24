@@ -29,6 +29,7 @@ private fun Outcome.Failure?.refusedSignIn() =
     when (this?.reason) {
         NeedsPersonReason.SignInNeeded,
         NeedsPersonReason.AuthRejected,
+        NeedsPersonReason.KeyNotKnown,
         NeedsPersonReason.KeyUnreadable -> true
         else -> false
     }
