@@ -6,7 +6,7 @@ import { Dialog, DialogClose } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { ActionButton } from "./ActionButton";
 import { registerFocusTarget } from "./focus";
-import { isClean } from "./model";
+import { nothingToCommit } from "./model";
 import { hasHiddenCharacters, plainText } from "./paths";
 import { publishAvailability, publishPlan, validBase } from "./publish";
 import type { PullRequestProps } from "./PullRequestSection";
@@ -150,7 +150,7 @@ export function PublishForm({ store, snapshot, repository, moment }: PullRequest
         onCheckedChange={(draft) => store.editPublish({ draft })}
       />
       <p className="wrap-anywhere text-muted">{publishPlan(repository, form.base)}</p>
-      {isClean(repository) ? null : (
+      {nothingToCommit(repository) ? null : (
         <label>
           Commit message
           <textarea

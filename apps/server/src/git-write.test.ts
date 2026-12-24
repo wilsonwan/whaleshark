@@ -325,6 +325,29 @@ describe("git.stage", () => {
     expect(porcelain(repo)).toBe("A  .gitignore\nA  new.txt\nM  sub/inner.txt\nM  top.txt\n");
   });
 
+  test("all leaves out new files that likely hold a secret and says so, and their paths stage them", async () => {
+    write(repo, "a.txt", "x\n");
+    write(repo, "app/credentials.json", "{}\n");
+    commitAll(env, repo);
+    write(repo, "app/credentials.json", "{ }\n");
+    write(repo, "a.txt", "y\n");
+    write(repo, ".env", "KEY=1\n");
+    write(repo, "app/:(top)*.pem", "x\n");
+    write(repo, "app/notes", "-----BEGIN PRIVATE KEY-----\n");
+    write(repo, ".env.example", "KEY=\n");
+    const scene = open(join(repo, "app"));
+    const { status } = await scene.stage({ all: true });
+    expect(porcelain(repo)).toBe(
+      "A  .env.example\nM  a.txt\nM  app/credentials.json\n?? .env\n?? app/:(top)*.pem\n?? app/notes\n",
+    );
+    const left = status!.repository!.entries.filter((entry) => entry.kind === "untracked");
+    expect(left.map((entry) => entry.leftOut)).toEqual([true, true, true]);
+    await scene.stage({ paths: [".env"] });
+    await scene.stage({ all: true });
+    expect(porcelain(repo)).toMatch(/^A {2}\.env$/m);
+    expect(porcelain(repo)).toMatch(/^\?\? app\/notes$/m);
+  });
+
   test("a path that names a folder holding a change is not found, and nothing is staged", async () => {
     write(repo, "dir/a.txt", "x\n");
     write(repo, "dir/inner/b.txt", "x\n");
