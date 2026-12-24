@@ -592,23 +592,44 @@ function offeredFilters(root: ParentNode): HTMLElement[] {
   return [...options].filter((option) => option.textContent?.startsWith(filterCommand));
 }
 
-/** Shows the sessions of one connection through the palette, which must offer exactly these. */
-async function filterSessions(offered: string[], chosen: string) {
+const paletteSearch = () =>
+  popup(document, "Command palette")?.querySelector<HTMLInputElement>('input[role="combobox"]');
+
+const filterNames = () =>
+  offeredFilters(document).map((option) => option.textContent!.slice(filterCommand.length));
+
+async function searchFilters() {
   document.body.dispatchEvent(
     new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
   );
-  const search = () =>
-    popup(document, "Command palette")?.querySelector<HTMLInputElement>('input[role="combobox"]');
-  await until(() => !!search(), "the command palette");
-  typeInto(search()!, filterCommand.trim());
-  const names = () =>
-    offeredFilters(document).map((option) => option.textContent!.slice(filterCommand.length));
+  await until(() => !!paletteSearch(), "the command palette");
+  typeInto(paletteSearch()!, filterCommand.trim());
+}
+
+const paletteClosed = () =>
+  until(() => !popup(document, "Command palette"), "the command palette to close");
+
+/**
+  Shows the sessions of one connection through the palette, which must offer exactly these. Ends
+  when the page shows them: the palette offers every connection but the shown one.
+*/
+async function filterSessions(offered: string[], chosen: string) {
+  await searchFilters();
   await until(
-    () => names().join() === offered.join(),
-    () => `the palette to offer the sessions of ${offered.join()}, not "${names().join()}"`,
+    () => filterNames().join() === offered.join(),
+    () => `the palette to offer the sessions of ${offered.join()}, not "${filterNames().join()}"`,
   );
-  offeredFilters(document)[names().indexOf(chosen)]!.click();
-  await until(() => !popup(document, "Command palette"), "the command palette to close");
+  offeredFilters(document)[filterNames().indexOf(chosen)]!.click();
+  await paletteClosed();
+  await searchFilters();
+  await until(
+    () => filterNames().length > 0 && !filterNames().includes(chosen),
+    `the page to show the sessions of ${chosen}`,
+  );
+  paletteSearch()!.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  await paletteClosed();
 }
 
 function buttonWithText(root: ParentNode, text: string): HTMLButtonElement | null {
