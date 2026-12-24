@@ -7,11 +7,11 @@ import { latestVersion, migrations } from "./migrations.ts";
 import {
   addProject,
   connect,
+  databaseAtVersion,
   dataDir,
   folder,
   start,
   startSession,
-  stop,
   useSessionServers,
 } from "./test-session-server.ts";
 import { withTimeout, type ProtocolClient } from "./test-support.ts";
@@ -272,16 +272,13 @@ describe("migration 10", () => {
   useSessionServers();
 
   test("a database at version 9 is backed up and migrated, and its sessions are read, not pinned, not snoozed and not archived", async () => {
-    const old = await start("real-nine");
-    await stop(old);
     const project = "4c1d2e3f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
     const sessions = [
       "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
       "7a2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e",
     ];
     const dbPath = join(dataDir, "server.db");
-    const db = new DatabaseSync(dbPath);
-    expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(9);
+    const db = await databaseAtVersion(9);
     db.prepare(
       "INSERT INTO projects (id, name, path, trust) VALUES (?, 'project', ?, 'trusted')",
     ).run(project, folder);

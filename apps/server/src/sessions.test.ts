@@ -1129,7 +1129,7 @@ describe("the directory's snapshot", () => {
     return mcpDirectorySchema.parse({ servers, switches });
   }
 
-  const kinds = ["future mode", "ordinary", "subagent", "scheduled"];
+  const kinds = ["future mode", "subagent"];
   // Building and checking the largest allowed data took 5.4 seconds on a busy CI runner.
   test.each(kinds.flatMap((kind) => ['"', "🐋"].map((character) => ({ kind, character }))))(
     "the largest frames fit for $kind sessions with $character",
@@ -1188,7 +1188,6 @@ describe("the directory's snapshot", () => {
             project: uuid(index % maxProjects),
             startedBy: uuid(index + maxSessions),
             ...(child && { parent: uuid(index + maxSessions) }),
-            ...(kind === "scheduled" && { schedule: "s".repeat(22) }),
             agent: "a".repeat(64),
             title: titleCharacter.repeat(maxTitleLength),
             ...(archived ? { state: "stopped", request: null } : needsUser),

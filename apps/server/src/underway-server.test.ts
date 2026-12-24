@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { beforeAll, expect, test } from "vite-plus/test";
 import {
   addProject,
   connect,
@@ -13,30 +13,36 @@ import {
 } from "./test-session-server.ts";
 import type { ProtocolClient } from "./test-support.ts";
 
-useSessionServers();
+useSessionServers("all");
+
+let project: string;
+
+beforeAll(async () => {
+  await start("sessions", { SHELL: "/bin/sh" });
+  project = await addProject(await connect());
+});
 
 const isBusy = async ({ client }: ProtocolClient) =>
   (await client.call("server.activity", {})).busy;
 
-const waiting = () => `until [ -e '${join(root, "go")}' ]; do sleep 0.05; done`;
-const go = () => writeFileSync(join(root, "go"), "");
+const waiting = (sign: string) => `until [ -e '${join(root, sign)}' ]; do sleep 0.05; done`;
+const give = (sign: string) => writeFileSync(join(root, sign), "");
 
 test("the server is busy while the check of an automation runs", async () => {
-  await start("sessions", { SHELL: "/bin/sh" });
   const client = await connect();
-  const session = await startSession(client);
+  const session = await startSession(client, "fake", project);
   const { schedule } = await client.client.call("schedules.create", {
     name: "Look at the tide",
     enabled: true,
     prompt: "silent",
-    script: waiting(),
+    script: waiting("checked"),
     trigger: { kind: "time", time: { kind: "every", minutes: 60 } },
     target: { kind: "self", session },
   });
   expect(await isBusy(client)).toBe(false);
   await client.client.call("schedules.runNow", { id: schedule.id });
   await expect.poll(() => isBusy(client)).toBe(true);
-  go();
+  give("checked");
   await expect.poll(() => isBusy(client)).toBe(false);
 });
 
@@ -45,12 +51,10 @@ test("the server is busy while a worktree is made", async () => {
   git("init", "-q", "-b", "main");
   const author = ["-c", "user.name=Ada", "-c", "user.email=ada@example.com"];
   git(...author, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "Begin");
-  writeFileSync(join(folder, ".git/hooks/post-checkout"), `#!/bin/sh\n${waiting()}\n`, {
+  writeFileSync(join(folder, ".git/hooks/post-checkout"), `#!/bin/sh\n${waiting("made")}\n`, {
     mode: 0o755,
   });
-  await start();
   const client = await connect();
-  const project = await addProject(client);
   expect(await isBusy(client)).toBe(false);
   const started = client.client.call("sessions.start", {
     project,
@@ -58,7 +62,7 @@ test("the server is busy while a worktree is made", async () => {
     worktree: { base: { kind: "current" }, hint: "tide" },
   });
   await expect.poll(() => isBusy(client)).toBe(true);
-  go();
+  give("made");
   await started;
   expect(await isBusy(client)).toBe(false);
 });
