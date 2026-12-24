@@ -8,8 +8,8 @@ import {
 } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { showView } from "../history/history";
-import type { Desktop } from "../desktop/desktop";
+import { showView } from "../history";
+import type { Desktop } from "../desktop";
 import { fakeMachines, localSummary } from "../test/machines";
 import { createWorkspace, renderApp, resetToolTabs } from "../test/app";
 import { connectedState, fakeServer, flush, machine, result, sessionEntity } from "../test/server";

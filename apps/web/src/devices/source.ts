@@ -10,7 +10,7 @@ import {
   type Params,
   type Result,
 } from "@whaleshark/protocol";
-import type { DesktopServer } from "../desktop/server";
+import type { DesktopServer } from "../desktop";
 import { appFailures, failed, ok, type Outcome } from "../sessions";
 
 /** `null` when this page missed something, so that what it has is no longer whole. */
