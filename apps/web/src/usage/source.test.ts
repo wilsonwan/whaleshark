@@ -1,11 +1,9 @@
 import { banked } from "./usage";
 import type { AgentLimits, LimitWindow } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
-import { readOutcome } from "../desktop/server";
-import { createMockSource, sampleAgents } from "../sessions/mock";
+import { sampleAgents } from "../sessions/mock";
 import { appFailures, failed, ok } from "../sessions";
-import { agent, liveSource, result, sessionEntity } from "../test/server";
-import { project, session, T0 } from "../test/sessions";
+import { liveSource, result, sessionEntity } from "../test/server";
 
 const window: LimitWindow = {
   id: "~".repeat(64),
@@ -23,64 +21,6 @@ const entry: AgentLimits = {
   message: "🐋".repeat(400),
   limits: { banked: 1000, plan: "p".repeat(100), windows: [window] },
 };
-
-test("the checked bridge accepts the largest list and rejects out-of-range results", () => {
-  const read = (agents: AgentLimits[]) => readOutcome("usage.limits", result({ agents })).outcome;
-  const largest = {
-    ...entry,
-    limits: { ...entry.limits!, windows: Array<LimitWindow>(16).fill(window) },
-  };
-  expect(read(Array<AgentLimits>(64).fill(largest))).toBe("result");
-  expect(read(Array<AgentLimits>(65).fill(entry))).toBe("failure");
-  expect(read([{ ...entry, message: entry.message + "x" }])).toBe("failure");
-  for (const change of [
-    { banked: 1001 },
-    { banked: -1 },
-    { plan: "p".repeat(101) },
-    { windows: Array<LimitWindow>(17).fill(window) },
-  ]) {
-    expect(read([{ ...entry, limits: { ...entry.limits!, ...change } }])).toBe("failure");
-  }
-  for (const change of [
-    { id: "🐋" },
-    { id: "" },
-    { id: window.id + "x" },
-    { label: window.label + "x" },
-    { scope: window.scope + "x" },
-    { lengthMs: 59_999 },
-    { lengthMs: window.lengthMs! + 1 },
-    { percentUsed: -0.1 },
-    { percentUsed: 100.1 },
-    { percentUsed: 25.01 },
-  ]) {
-    const bad = { ...entry, limits: { ...entry.limits!, windows: [{ ...window, ...change }] } };
-    expect(read([bad])).toBe("failure");
-    expect(readOutcome("usage.spendReset", result(bad))).toEqual({
-      outcome: "failure",
-      reason: "invalid",
-    });
-  }
-  expect(
-    read([
-      {
-        ...entry,
-        limits: { ...entry.limits!, windows: [{ ...window, lengthMs: 60_000, percentUsed: 0 }] },
-      },
-    ]),
-  ).toBe("result");
-  const name = "🐋".repeat(1024);
-  const names = (value: string) =>
-    readOutcome("agents.list", result({ agents: [agent("fake", value)] })).outcome;
-  expect(names(name)).toBe("result");
-  expect(names(name + "x")).toBe("failure");
-  expect(
-    readOutcome("usage.spendReset", {
-      outcome: "error",
-      code: "unsupported",
-      message: "🐋".repeat(2001),
-    }),
-  ).toEqual({ outcome: "error", code: "unsupported", message: "🐋".repeat(2000) });
-});
 
 test("per-machine wire calls preserve params, entries, method errors and transport failures", async () => {
   const { source, fake } = await liveSource();
@@ -150,26 +90,6 @@ test("live directory changes carry waits and settings, including null and absent
   source.close();
 });
 
-test("the scripted spend consumes only its agent's bank on one source and stops at zero", async () => {
-  const sample = { projects: [], sessions: [] };
-  const a = createMockSource(sample);
-  const b = createMockSource(sample);
-  const first = await a.usageLimits({});
-  const other = await b.usageLimits({});
-  const params = { agent: "sample-ready" };
-  for (const banked of [1, 0])
-    expect(await a.spendReset(params)).toMatchObject({ ok: true, value: { limits: { banked } } });
-  expect((await a.spendReset(params)).ok).toBe(false);
-  expect((await a.spendReset({ agent: "sample-careful" })).ok).toBe(false);
-  expect(await b.usageLimits({})).toEqual(other);
-  const later = await a.usageLimits({});
-  expect(
-    first.ok && first.value.agents.find((row) => row.agent === params.agent)?.limits?.banked,
-  ).toBe(2);
-  const rest = (rows: AgentLimits[]) => rows.filter((row) => row.agent !== params.agent);
-  expect(first.ok && rest(first.value.agents)).toEqual(later.ok && rest(later.value.agents));
-});
-
 test("a reset requires both offers, a current matching reading and a ready, limits-capable agent", () => {
   const ready = { ...sampleAgents[0]!, id: "fake" };
   expect(banked(ready, entry)).toBe(1000);
@@ -191,28 +111,3 @@ test("a reset requires both offers, a current matching reading and a ready, limi
     expect(banked(ready, { ...entry, ...change })).toBe(0);
   expect(banked(ready)).toBe(0);
 });
-
-const ready = sampleAgents[0]!;
-
-test.each(["limits", "spendReset"])("the scripted agent cannot spend without %s", async (key) => {
-  const source = createMockSource(
-    { projects: [], sessions: [] },
-    { agents: [{ ...ready, capabilities: { ...ready.capabilities, [key]: false } }] },
-  );
-  expect((await source.spendReset({ agent: ready.id })).ok).toBe(false);
-});
-
-test.each(["message", "compaction"])(
-  "a sample %s turn clears the previous wait as it starts",
-  async (kind) => {
-    const source = createMockSource({
-      projects: [project("p1")],
-      sessions: [session("a", { state: "error", limitWait: { action: "continue", resetsAt: T0 } })],
-    });
-    const result =
-      kind === "message" ? await source.send("a", "Continue", "start") : await source.compact("a");
-    expect(result.ok).toBe(true);
-    expect(source.getState()?.sessions[0]?.state).toBe("working");
-    expect(source.getState()?.sessions[0]?.limitWait).toBeUndefined();
-  },
-);

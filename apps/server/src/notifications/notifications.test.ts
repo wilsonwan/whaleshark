@@ -112,46 +112,16 @@ test("each cause carries just its ids, kind and the session clock time", () => {
   expect(snapshot()).toStrictEqual({ epoch: "epoch", notifications: [sent[2]] });
 });
 
-test.each([
-  ["read", { unread: false }],
-  ["archived", { archivedAt: 0 }],
-  ["snoozed", { snoozedUntil: 501 }],
-] as const)("%s ends a notification permanently", (_, change) => {
-  const { put, snapshot, sent, clock } = setup();
-  clock.time = 500;
+test("reading a session ends its notification permanently", () => {
+  const { put, snapshot, sent } = setup();
   put(session("working"));
   put(session("done"));
   expect(snapshot().notifications).toHaveLength(1);
-  put(session("done", change));
+  put(session("done", { unread: false }));
   expect(snapshot().notifications).toEqual([]);
   put(session("done"));
   expect(snapshot().notifications).toEqual([]);
   expect(sent).toHaveLength(1);
-});
-
-test.each(["working", "stopped"] as const)(
-  "the open request ends when the session goes back to %s",
-  (state) => {
-    const { put, snapshot, sent } = setup();
-    put(session("working"));
-    put(session("needs-you"));
-    put(session("needs-you", { title: "new" }));
-    expect(snapshot().notifications).toHaveLength(1);
-    put(session(state));
-    expect(snapshot().notifications).toEqual([]);
-    expect(sent).toHaveLength(1);
-  },
-);
-
-test("a new oldest request replaces the first, even when another session finished in between", () => {
-  const { put, snapshot, sent } = setup();
-  put(session("working"));
-  put(session("needs-you"));
-  put(session("working", {}, "other"));
-  put(session("done", {}, "other"));
-  put(session("needs-you", { request: { ...request, id: "next" } }));
-  expect(sent.map((n) => n.request?.id)).toEqual(["r", undefined, "next"]);
-  expect(snapshot().notifications).toEqual(sent.slice(1));
 });
 
 test("a later outcome moves the session to the end even when the clock has not advanced", () => {

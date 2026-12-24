@@ -302,6 +302,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
 
     fun finish(connection: Connected, sent: SessionResult<Unit>?, notify: Boolean = true) {
         busy = false
+        if (sent is SessionResult.Success) composer.answered = true
         if (composer.request !== this || closed) return
         when (sent) {
             null -> Unit

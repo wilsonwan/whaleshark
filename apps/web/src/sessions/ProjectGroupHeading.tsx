@@ -1,6 +1,6 @@
 import { Ellipsis } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { ProjectIcon } from "../projects";
+import { ProjectIcon, showProject } from "../projects";
 import { RemoveJoinedDialog } from "../projects/RemoveProjectDialog";
 import { openProjectSettings } from "../shell/overlays";
 import { IconButton } from "../ui/IconButton";
@@ -66,7 +66,13 @@ export function ProjectGroupHeading({
         </>
       }
     >
-      <bdi>{entry.name}</bdi>
+      <button
+        type="button"
+        className="max-w-full truncate rounded-mark hover:text-primary"
+        onClick={() => showProject(entry.id)}
+      >
+        <bdi>{entry.name}</bdi>
+      </button>
       {machine && (
         <>
           {" on "}

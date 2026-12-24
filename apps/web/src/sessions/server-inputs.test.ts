@@ -38,6 +38,20 @@ describe("the composer through the desktop interface", () => {
     });
   });
 
+  test("asks for the skills of an agent in a project, before a session has started", async () => {
+    const { fake, source } = setUp();
+    const listed = source.listSkills("codex", { project: "p1" });
+    expect(fake.requests[0]).toMatchObject({
+      method: "skills.list",
+      params: { agent: "codex", target: { project: "p1" } },
+    });
+    const value = {
+      skills: [{ name: "review", hint: null, description: null, skill: true as const }],
+    };
+    fake.reply(result(value));
+    expect(await listed).toEqual({ ok: true, value });
+  });
+
   test.each([{ project: "p1" }, { session: "s2" }])(
     "finds paths for %o, keeping their order and completeness",
     async (target) => {

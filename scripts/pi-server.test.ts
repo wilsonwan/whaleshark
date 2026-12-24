@@ -294,7 +294,7 @@ describe("on one Pi server", () => {
       commands: [
         { name: "example", description: null, hint: null },
         { name: "quick", description: "Quick reply", hint: null },
-        { name: "skill:demo", description: null, hint: null },
+        { name: "skill:demo", description: null, hint: null, skill: true },
       ],
     });
     expect(await turn(client, session, "/example  as typed")).toBe("done");

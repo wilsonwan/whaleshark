@@ -237,6 +237,8 @@ class DirectoryTest {
             line("""{"kind":"${kind.wire}","text":"$long"}"""),
         )
         assertEquals(null, readSession().line)
+        fun files(json: String) = line("""{"kind":"request","text":"a","files":$json}""")?.files
+        assertEquals(listOf(2L, null, null), listOf("2", "1", "\"2\"").map(::files))
         for (unknown in
             listOf(
                 "null",

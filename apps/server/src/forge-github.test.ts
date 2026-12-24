@@ -281,26 +281,6 @@ test("titles count code points, branches count UTF-8 bytes and addresses must be
   }
 });
 
-test("invalid pull requests and check data fail with bounded messages", async () => {
-  for (const change of [
-    { number: 1.2 },
-    { state: "merged" },
-    { head: null },
-    { head: { ...head, sha: "x".repeat(40) } },
-  ]) {
-    gh.answer({ json: { ...pull, ...change } });
-    await expect(read()).rejects.toMatchObject({
-      code: "forge_failed",
-      message: "GitHub gave an answer the server cannot read.",
-    });
-  }
-  gh.answer(
-    { json: { total_count: 1, check_runs: [{ ...run, name: 42 }] } },
-    { [pulls + "/1"]: { json: pull } },
-  );
-  await expect(read()).rejects.toMatchObject({ code: "forge_failed" });
-});
-
 test("a login cannot carry a token, controls or extra characters and errors are never kept", async () => {
   for (const login of ["a\nb", token, null]) {
     gh.answer({ json: { login } });

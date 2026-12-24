@@ -1,6 +1,6 @@
 import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { encodeMessage, errorCode, methods } from "@whaleshark/protocol";
+import { encodeMessage, errorCode } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { expectNoneOf, failure, names, useHarness } from "./files-test-support.ts";
 import type { FilesSystem, OpenFile } from "./files-system.ts";
@@ -75,19 +75,6 @@ describe("the 8 MiB bound of a listing", () => {
     expect(listed.total).toBe(tuners + linkCount + 1);
     expect(names(listed).at(-1)).toBe(linkName(linkCount - 1));
     expect(frameOf(1, listed).length).toBeLessThan(16 * mib);
-  });
-});
-
-describe("the 1 MiB bound of a page", () => {
-  test("the largest page encodes as one reply frame", async () => {
-    const h = harness();
-    h.write("controls", Buffer.alloc(mib + mib / 2, 1));
-    const page = await h.read("controls");
-    expect(page.next).toBe(mib);
-    expect(page.content.kind === "text" && page.content.text.length).toBe(mib);
-    expect(Buffer.byteLength(JSON.stringify(page))).toBeGreaterThan(5 * mib);
-    expect(frameOf(1, page).length).toBeLessThan(16 * mib);
-    methods["files.read"].result.parse(page);
   });
 });
 

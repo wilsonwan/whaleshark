@@ -4,8 +4,10 @@ export {
   useAgentList,
   useCapabilities,
   useListAgentsWhenShown,
+  useOfferedAgents,
 } from "./agents";
-export { useAgentName, useModelName } from "./starting";
+export { ComposerPicker } from "./ComposerPicker";
+export { startingChoice, useAgentName, useModelName, useModelsOf, usePreset } from "./starting";
 export { canRun, startingAgent } from "./choose";
 export {
   getMemory,

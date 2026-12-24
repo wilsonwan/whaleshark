@@ -3,6 +3,8 @@ import {
   maxMessageAttachments,
   type Attachment,
   type SessionsCommandsResult,
+  skillsFeature,
+  type FilesFindResult,
 } from "@whaleshark/protocol";
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import {
@@ -33,6 +35,7 @@ import { restoreRealTimers } from "../test/timers";
 import { needing, openItem, project, session } from "../test/sessions";
 import { agentItem, userItem } from "../test/timeline";
 import { hoverForTooltip } from "../test/tooltip";
+import { removePrompt, savedPrompts, savePrompt } from "./saved-prompts";
 import { getDraft, unsavedText } from "./drafts";
 import { focusComposer, registerComposer, resetComposerFocus } from "./focus";
 import { fullTextLimit, rowTextLimit } from "./WaitingRow";
@@ -706,68 +709,103 @@ describe("suggestions", () => {
   const files = (...paths: string[]) => ok({ paths, complete: true });
   const selected = () =>
     document.getElementById(messageField().getAttribute("aria-activedescendant")!);
-  const startTwo = () => startApp({ sessions: [session("a"), session("b")] });
-
-  test("only the initial slash opens Commands, filters in two stable groups, and picks the original name", async () => {
-    const { source, user } = startTwo();
-    const ask = vi
-      .spyOn(source, "listCommands")
-      .mockResolvedValue(commands("deci", "EC\u200bho", "unrelated", "echo", "leCture"));
-    await openSession();
-    typeInto(" /");
-    typeInto("inside/a");
-    expect(ask).not.toHaveBeenCalled();
-    typeInto("/");
-    const box = screen.getByRole("combobox", { name: "Message" });
-    const list = screen.getByRole("listbox", { name: "Commands" });
-    expect(box.getAttribute("aria-expanded")).toBe("true");
-    expect(box.getAttribute("aria-controls")).toBe(list.id);
-    expect(await within(list).findAllByRole("option")).toHaveLength(5);
-    typeInto("/ec");
-    expect(ask).toHaveBeenCalledExactlyOnceWith("a");
-    const rows = within(list).getAllByRole("option");
-    expect(rows.map((row) => row.querySelector(".font-code")?.textContent)).toEqual([
-      "/EC\u200bho",
-      "/echo",
-      "/deci",
-      "/leCture",
-    ]);
-    expect(rows[0]!.querySelectorAll("[data-hidden-character]")).toHaveLength(3);
-    expect(selected()).toBe(rows[0]);
-    await user.keyboard("{ArrowDown}");
-    expect(selected()).toBe(rows[1]);
-    await user.keyboard("{ArrowUp}{Enter}");
-    expect(messageField().value).toBe("/EC\u200bho ");
-    expect(messageField().selectionStart).toBe(messageField().value.length);
-    expect(screen.queryByRole("listbox")).toBeNull();
-    expect(source.send).not.toHaveBeenCalled();
-    await user.keyboard("hi{Enter}");
-    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "/EC\u200bho hi", "start");
+  const startTwo = () =>
+    startApp({ sessions: [session("a"), session("b")], features: [skillsFeature] });
+  afterEach(() => {
+    for (const { id } of savedPrompts()) removePrompt(id);
   });
 
-  test("shows 50 commands, gives a long description on hover, closes on Escape, caret exit, a wider selection and blur, and sends with no choice", async () => {
+  const names = () =>
+    screen.getAllByRole("option").map((row) => within(row).getByTestId("offer-name").textContent);
+  const skills = (...names: string[]) =>
+    ok({
+      skills: names.map((name) => ({
+        name,
+        hint: null,
+        description: `About ${name}`,
+        skill: true as const,
+      })),
+    });
+
+  test("a slash at the start of any word lists skills, then saved prompts, then the agent's own commands, and gets shorter with each letter", async () => {
     const { source, user } = startTwo();
-    const long = "Installs and drives a tool. ".repeat(20).trim();
-    const ask = vi.spyOn(source, "listCommands").mockResolvedValue(
+    const reported = vi.spyOn(source, "listCommands").mockResolvedValue(
       ok({
         known: true,
         commands: [
-          ...Array.from({ length: 52 }, (_, i) => ({
-            name: String(i),
-            hint: null,
-            description: "",
-          })),
-          { name: "tool", hint: null, description: long },
+          { name: "echo", hint: "<text>\u200d", description: "Repeat \u202e" },
+          { name: "review", hint: null, description: null },
+          { name: "extra", hint: null, description: null, skill: true },
+          { name: "recap", hint: "<text>", description: null },
         ],
       }),
     );
+    const listed = vi
+      .spyOn(source, "listSkills")
+      .mockResolvedValue(skills("core", "review", "tidy"));
+    act(() => void savePrompt({ name: "Release", text: "Write the\n release notes." }));
+    await openSession();
+    typeInto("inside/a");
+    expect(listed).not.toHaveBeenCalled();
+    typeInto("Please /");
+    const list = await screen.findByRole("listbox", { name: "Skills" });
+    await within(list).findAllByRole("option");
+    expect(names()).toEqual(["/core", "/review", "/tidy", "/extra", "Release", "/echo", "/recap"]);
+    expect(list.contains(screen.getByTitle("About core"))).toBe(true);
+    expect(screen.getByTitle("Write the release notes.")).toBeTruthy();
+    expect(screen.getByTitle(/^Repeat/).querySelectorAll("[data-hidden-character]")).toHaveLength(
+      1,
+    );
+    const box = screen.getByRole("combobox", { name: "Message" });
+    expect(box.getAttribute("aria-controls")).toBe(list.id);
+    typeInto("Please /re");
+    expect(names()).toEqual(["/review", "/core", "Release", "/recap"]);
+    expect(listed).toHaveBeenCalledExactlyOnceWith("sample-ready", { session: "a" });
+    expect(reported).toHaveBeenCalledExactlyOnceWith("a");
+    typeInto("Please /recx");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    typeInto("Please /re now", 10);
+    expect(selected()?.textContent).toContain("/review");
+    await user.keyboard("{ArrowDown}{ArrowUp}{Enter}");
+    expect(messageField().value).toBe("Please /review  now");
+    expect(messageField().selectionStart).toBe("Please /review ".length);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test("a picked prompt puts its text there, and a picked command goes to the start, where it counts", async () => {
+    const { source, user } = startTwo();
+    vi.spyOn(source, "listSkills").mockResolvedValue(skills());
+    vi.spyOn(source, "listCommands").mockResolvedValue(commands("compact"));
+    act(() => void savePrompt({ name: "Tone", text: "Keep it short." }));
+    await openSession();
+    typeInto("Hi. /to");
+    await user.click(await screen.findByRole("option", { name: /Tone/ }));
+    expect(messageField().value).toBe("Hi. Keep it short.");
+    typeInto("the old part /comp please", 18);
+    await user.click(await screen.findByRole("option", { name: /compact/ }));
+    expect(messageField().value).toBe("/compact the old part please");
+    await user.keyboard("{Enter}");
+    expect(source.send).toHaveBeenCalledExactlyOnceWith(
+      "a",
+      "/compact the old part please",
+      "start",
+    );
+  });
+
+  test("shows 50 of a kind and closes on Escape, caret exit, a wider selection and blur, and sends with no choice", async () => {
+    const { source, user } = startTwo();
+    vi.spyOn(source, "listSkills").mockResolvedValue(skills("tool"));
+    const ask = vi
+      .spyOn(source, "listCommands")
+      .mockResolvedValue(commands(...Array.from({ length: 52 }, (_, i) => String(i))));
     await openSession();
     typeInto("/");
-    expect(await screen.findAllByRole("option")).toHaveLength(50);
+    expect(await screen.findAllByRole("option")).toHaveLength(51);
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("listbox")).toBeNull();
     typeInto("/tool rest", 5);
-    expect(await screen.findByTitle(long)).toBeTruthy();
+    await screen.findByRole("option", { name: /tool/ });
     messageField().setSelectionRange(5, 10);
     fireEvent.select(messageField());
     expect(screen.queryByRole("listbox")).toBeNull();
@@ -779,15 +817,15 @@ describe("suggestions", () => {
     await screen.findAllByRole("option");
     act(() => messageField().blur());
     expect(screen.queryByRole("listbox")).toBeNull();
-    typeInto("/zzz");
-    await screen.findByText("No command matches.");
+    typeInto("/usr/bin");
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(5));
     await user.keyboard("{Enter}");
-    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "/zzz", "start");
-    expect(ask).toHaveBeenCalledTimes(5);
+    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "/usr/bin", "start");
   });
 
-  test("each opening asks again, ignores an older reply and shows unknown commands and failures", async () => {
+  test("each opening asks again and ignores an older reply; a list that fails leaves the others", async () => {
     const { source, user } = startTwo();
+    vi.spyOn(source, "listSkills").mockResolvedValue(skills());
     const old = deferred<Outcome<SessionsCommandsResult>>();
     vi.spyOn(source, "listCommands")
       .mockReturnValueOnce(old.promise)
@@ -797,21 +835,49 @@ describe("suggestions", () => {
     typeInto("/");
     expect(screen.getByText("Loading…")).toBeTruthy();
     await user.keyboard("{Escape}");
-    typeInto("/e");
-    await screen.findByText("Commands are listed once the agent has started.");
+    typeInto("say /");
+    await screen.findByText("No skills found.");
     await act(async () => old.resolve(commands("stale")));
     expect(screen.queryByRole("option")).toBeNull();
     await user.keyboard("{Escape}");
-    typeInto("/ec");
+    typeInto("/");
     await screen.findByText("Cannot list commands");
+    await user.keyboard("{Escape}");
+    vi.spyOn(source, "listSkills").mockResolvedValue(skills("review"));
+    typeInto("say /");
+    await screen.findByRole("option", { name: /review/ });
+    expect(screen.queryByText("Cannot list commands")).toBeNull();
   });
 
-  test("New session uses the chosen project for files and has no commands", async () => {
+  test("while the next search runs, the files found before that still match stay", async () => {
+    const { source } = startTwo();
+    const next = deferred<Outcome<FilesFindResult>>();
+    const find = vi
+      .spyOn(source, "findFiles")
+      .mockResolvedValueOnce(files("src/apple.ts", "banana.ts"))
+      .mockReturnValue(next.promise);
+    await openSession();
+    typeInto("@a");
+    await screen.findAllByRole("option");
+    expect(names()).toEqual(["apple.ts", "banana.ts"]);
+    typeInto("@ap");
+    typeInto("@app");
+    expect(names()).toEqual(["apple.ts"]);
+    await waitFor(() => expect(find).toHaveBeenCalledTimes(2));
+    expect(find).toHaveBeenLastCalledWith({ session: "a" }, "app");
+    await act(async () => next.resolve(files("app.ts")));
+    expect(names()).toEqual(["app.ts"]);
+  });
+
+  test("New session has the files and the skills of the chosen project before an agent has started", async () => {
     const { source, user } = startTwo();
     const ask = vi.spyOn(source, "listCommands");
     const find = vi.spyOn(source, "findFiles").mockResolvedValue(files("My Notes/plan.md"));
-    await screen.findByRole("button", { name: /^Add (files|a saved prompt)/ });
+    await screen.findByRole("button", { name: "Add to the message" });
+    const listed = vi.spyOn(source, "listSkills").mockResolvedValue(skills("review"));
     typeInto("/");
+    await screen.findByRole("option", { name: /review/ });
+    expect(listed).toHaveBeenCalledExactlyOnceWith(expect.any(String), { project: "p1" });
     expect(ask).not.toHaveBeenCalled();
     typeInto("@pl");
     await user.click(await screen.findByRole("option", { name: /plan.md/ }));
@@ -878,7 +944,11 @@ describe("attachments", () => {
     mediaType: "image/png",
     id: "dot",
   };
-  const startTwo = () => startApp({ sessions: [session("a"), session("b")] });
+  const startTwo = () =>
+    startApp({ sessions: [session("a"), session("b")], features: [skillsFeature] });
+  afterEach(() => {
+    for (const { id } of savedPrompts()) removePrompt(id);
+  });
   const chip = (name: RegExp) => screen.findByRole("group", { name });
   const enter = () => fireEvent.keyDown(messageField(), { key: "Enter" });
   const announcements = (message: string) =>
@@ -893,7 +963,7 @@ describe("attachments", () => {
     await openSession();
     const input = screen.getByLabelText<HTMLInputElement>("Choose files or images");
     const open = vi.spyOn(input, "click");
-    await user.click(control("Add files, images or a saved prompt"));
+    await user.click(control("Add to the message"));
     await user.click(await screen.findByRole("menuitem", { name: attach }));
     expect(open).toHaveBeenCalledOnce();
     expect(input.multiple).toBe(true);
@@ -1115,7 +1185,7 @@ describe("attachments", () => {
     await screen.findByText("+2 attachments");
     expect(screen.getByText("+1 attachment")).toBeTruthy();
     await user.click(screen.getAllByRole("button", { name: "Edit" })[1]!);
-    await user.click(control("Add files, images or a saved prompt"));
+    await user.click(control("Add to the message"));
     const item = await screen.findByRole("menuitem", { name: attach });
     expect(item.hasAttribute("data-disabled")).toBe(true);
     await user.keyboard("{Escape}");
@@ -1207,7 +1277,7 @@ describe("the predicted reply", () => {
   const commands = (...names: string[]): Outcome<SessionsCommandsResult> =>
     ok({ known: true, commands: names.map((name) => ({ name, hint: null, description: null })) });
 
-  test("each idle session shows its own suggestion with a Tab hint, and Tab, Right arrow or a click on the hint puts it in the field without sending; none shows while a turn runs or a request waits, and with the commands menu open Tab picks the command", async () => {
+  test("each idle session shows its own suggestion with a Tab hint, and Tab, Right arrow or a click on the hint puts it in the field without sending; none shows while a turn runs or a request waits, and with the skills open Tab picks one", async () => {
     const { source, user } = startApp({
       sessions: [
         suggested("a", "Run the tests"),
@@ -1258,7 +1328,7 @@ describe("the predicted reply", () => {
       target: { value: "/", selectionStart: 1, selectionEnd: 1 },
     });
     messageField().focus();
-    const list = await screen.findByRole("listbox", { name: "Commands" });
+    const list = await screen.findByRole("listbox", { name: "Skills" });
     await within(list).findAllByRole("option");
     await user.keyboard("{Tab}");
     expect(messageField().value).toBe("/review ");

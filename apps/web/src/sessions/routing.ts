@@ -115,6 +115,13 @@ export function routed(
     checkWorktree: (id) => entity(id, (s, key) => s.checkWorktree(key)),
     removeWorktree: (id, fingerprint, remove) =>
       entity(id, (s, key) => s.removeWorktree(key, fingerprint, remove)),
+    listSkills: (agent, target) => {
+      if ((target.session !== undefined) === (target.project !== undefined))
+        return Promise.resolve(failed(missingMachine));
+      return target.session !== undefined
+        ? entity(target.session, (s, session) => s.listSkills(agent, { session }))
+        : entity(target.project!, (s, project) => s.listSkills(agent, { project }));
+    },
     findFiles: (target, query) => {
       if ((target.session !== undefined) === (target.project !== undefined))
         return Promise.resolve(failed(missingMachine));
@@ -184,6 +191,8 @@ export function routed(
     setProjectApart: (id, apart) => entity(id, (s, key) => s.setProjectApart(key, apart)),
     renameProject: (id, name) => entity(id, (s, key) => s.renameProject(key, name)),
     holdsSomethingToTrust: (id) => entity(id, (s, key) => s.holdsSomethingToTrust(key)),
+    setProjectChoices: (id, change) => entity(id, (s, key) => s.setProjectChoices(key, change)),
+    listProjectIcons: (id) => entity(id, (s, key) => s.listProjectIcons(key)),
     setProjectTrust: (id, trust) => entity(id, (s, key) => s.setProjectTrust(key, trust)),
     setProjectVariables: (id, env, changed) =>
       entity(id, (s, key) => s.setProjectVariables(key, env, changed)),

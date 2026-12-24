@@ -1,5 +1,5 @@
 import { permissionModes, type PermissionMode } from "@whaleshark/protocol";
-import type { MachineSettings } from "../sessions";
+import type { MachineSettings, Project } from "../sessions";
 
 export interface PickedModel {
   fast?: boolean;
@@ -10,11 +10,24 @@ export interface PickedModel {
   name?: string;
 }
 
-/** Each choice comes with the default it was made over. It holds until that default changes. */
+/**
+  Each choice comes with the default it was made over, and holds until that default changes. One made
+  in a project that has its own start counts only there, and only over that start, which is `own`.
+*/
 export interface KeptChoices {
-  model?: { pick: PickedModel; over: string };
-  mode?: { pick: PermissionMode; over: string };
+  model?: { pick: PickedModel; over: string; own?: string };
+  mode?: { pick: PermissionMode; over: string; own?: string };
 }
+
+type ProjectStart = Pick<Project, "id" | "startAgent" | "startMode">;
+
+export const ownAgent = (project: ProjectStart | undefined) =>
+  project?.startAgent && JSON.stringify([project.id, project.startAgent]);
+
+export const ownMode = (project: ProjectStart | undefined) =>
+  project?.startMode && JSON.stringify([project.id, project.startMode]);
+
+const readOwn = ({ own }: Record<string, unknown>) => (typeof own === "string" ? { own } : {});
 
 const keyOf = (machine: string) => `whaleshark.newSession.${machine}`;
 
@@ -42,6 +55,7 @@ function readModel(value: unknown): KeptChoices["model"] {
   if (typeof agent !== "string" || !isTextOrNull(model) || !isTextOrNull(level)) return undefined;
   return {
     over: value.over,
+    ...readOwn(value),
     pick: {
       agent,
       model,
@@ -56,7 +70,7 @@ function readMode(value: unknown): KeptChoices["mode"] {
   if (!isRecord(value) || typeof value.pick !== "string" || typeof value.over !== "string")
     return undefined;
   const pick = permissionModes.find((mode) => mode === value.pick);
-  return pick && { pick, over: value.over };
+  return pick && { pick, over: value.over, ...readOwn(value) };
 }
 
 /** What was last chosen for a new session on the computer, on this device. */

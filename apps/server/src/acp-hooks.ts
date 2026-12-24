@@ -1,4 +1,5 @@
 import type { AgentModel, FileChange, Limits, PermissionMode, Tool } from "@whaleshark/protocol";
+import type { AgentSkills } from "./skills/folders.ts";
 import type { AgentAdapter, AgentInstall, Usage } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import type { LimitsExchange } from "./limits-exchange.ts";
@@ -128,6 +129,7 @@ export interface AcpHooks {
   }) => { resetsAt: number | null } | null;
   readonly contextUsage?: boolean;
   readonly commands?: boolean;
+  readonly skills?: AgentSkills;
   readonly hiddenCommands?: readonly string[];
   readonly images?: boolean;
   readonly files?: boolean;

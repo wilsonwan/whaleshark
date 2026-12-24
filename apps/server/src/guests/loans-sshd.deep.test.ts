@@ -4,9 +4,16 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { GuestLoan, ParsedParams, Result } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import { hubGuestsWord } from "../hub/program.ts";
-import { holder, registerPhoneHooks, sshd, withoutSshd } from "../phones/test-phones-sshd.ts";
-import { sshPortVariable } from "../phones/test-sshd.ts";
-import { connect, dataDir, root, start, stop, turn } from "../test-session-server.ts";
+import {
+  admitHolder,
+  chooseHub,
+  chooseItself,
+  joinHub,
+  serverId,
+  startHub,
+} from "../hub/test-hub-sshd.ts";
+import { registerPhoneHooks, withoutSshd } from "../phones/test-phones-sshd.ts";
+import { connect, dataDir, root, stop, turn } from "../test-session-server.ts";
 import { connectProtocolClient, startTestServer, type ProtocolClient } from "../test-support.ts";
 import { loansGreeting } from "./loan-wire.ts";
 import { answersOf, at, TestGuest } from "./test-guest.ts";
@@ -16,22 +23,6 @@ const guests: TestGuest[] = [];
 afterEach(() => {
   for (const guest of guests.splice(0)) guest.close();
 });
-
-async function serverId(app: ProtocolClient): Promise<string> {
-  const { entities } = await app.client.call("directory.subscribe", {});
-  for (const entity of entities) if (entity.kind === "machine") return entity.data.serverId!;
-  throw new Error("The directory has no machine");
-}
-
-let stamps = 0;
-async function choose(app: ProtocolClient, value: string | null): Promise<void> {
-  const stamp = { at: Date.now(), count: ++stamps, by: "test" };
-  await app.client.call("savedSettings.put", {
-    settings: [{ name: "hub.computer", value, stamp }],
-  });
-}
-
-const startHub = () => start("phones", { [sshPortVariable]: String(sshd.port) });
 
 /** Another computer, with a server and a folder of its own. */
 function startOther() {
@@ -47,18 +38,6 @@ function startOther() {
 async function connectOther({ server, data }: ReturnType<typeof startOther>) {
   await server.waitForLog(/^Listening on /m);
   return connectProtocolClient(join(data, "server.sock"));
-}
-
-async function joinHub(hub: ProtocolClient, other: ProtocolClient, name: string): Promise<string> {
-  const [id, computer] = [await serverId(hub), await serverId(other)];
-  await choose(other, id);
-  const { key } = await other.client.call("hub.key", { hub: id });
-  const admitted = await hub.client.call("hub.admit", { computer, name, key });
-  if (admitted.state !== "admitted") throw new Error(JSON.stringify(admitted));
-  const [type, encoded] = sshd.hostKey.split(" ") as [string, string];
-  const { user, addresses } = admitted;
-  await other.client.call("hub.join", { hub: id, user, addresses, hostKeys: [{ type, encoded }] });
-  return computer;
 }
 
 async function sessionOf(app: ProtocolClient, path: string): Promise<string> {
@@ -96,11 +75,12 @@ describe.skipIf(withoutSshd)("sessions of other computers over SSH", { timeout: 
   test("a guest watches a session of another computer, and it goes on after either restarts", async () => {
     let hub = await startHub();
     let app = await connect();
-    await choose(app, await serverId(app));
+    await chooseItself(app);
     await app.client.call("guests.switch", { on: true });
     await app.client.call("notifications.subscribe", {});
     let other = startOther();
     let desk = await connectOther(other);
+    await chooseHub(desk, await serverId(app));
     const computer = await joinHub(app, desk, "Desk");
     await desk.client.call("notifications.subscribe", {});
     const session = await sessionOf(desk, other.shop);
@@ -171,15 +151,13 @@ describe.skipIf(withoutSshd)("sessions of other computers over SSH", { timeout: 
   test("a computer that floods the hub slows neither the person nor another computer", async () => {
     const hub = await startHub();
     const app = await connect();
-    await choose(app, await serverId(app));
+    await chooseItself(app);
     await app.client.call("guests.switch", { on: true });
-    const member = holder();
     const lamp = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
-    const key = Buffer.from(member.publicKey).toString("base64");
-    const admitted = await app.client.call("hub.admit", { computer: lamp, name: "Lamp", key });
-    expect(admitted.state).toBe("admitted");
+    const member = await admitHolder(app, lamp);
     const other = startOther();
     const desk = await connectOther(other);
+    await chooseHub(desk, await serverId(app));
     const computer = await joinHub(app, desk, "Desk");
     const session = await sessionOf(desk, other.shop);
     const { loan } = await desk.client.call("guests.lend", { session, name: "Kim", scope: "all" });

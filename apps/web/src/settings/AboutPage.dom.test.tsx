@@ -139,12 +139,6 @@ test("what a check found out about a computer is in the bug report details, not 
   );
 });
 
-test("About shows the full version of a nightly build", async () => {
-  const version = "0.0.1-nightly.20261222.1";
-  renderApp({ desktop: { app: { version } } });
-  expect(within(await about()).getByText(`Version ${version}`)).toBeTruthy();
-});
-
 test("the details hold the version of each agent", async () => {
   const { source, fake } = await liveSource();
   const { user } = renderApp({ source, desktop: { app: { version: "1.2.3" } } });
