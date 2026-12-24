@@ -6,9 +6,15 @@ import { directorySummary } from "../connection";
 import { showView } from "../history/history";
 import { ConnectionIcon } from "../machines/ConnectionIcon";
 import type { MachinesStore } from "../machines/store";
-import { newSessionKey, selectTarget } from "../new-session/memory";
+import { newMachine, newSessionKey, selectTarget } from "../new-session/memory";
 import { ProjectIcon } from "../projects/ProjectIcon";
-import type { SourceState, Project } from "../sessions";
+import {
+  joinProjects,
+  type JoinedProject,
+  type Project,
+  ready,
+  type SourceState,
+} from "../sessions";
 import { actOnOpenSession } from "../sessions/open-actions";
 import { snoozeChoices } from "../sessions/RowMenu";
 import { closePalette } from "../shell/overlays";
@@ -69,17 +75,23 @@ function machineName(state: SourceState | undefined, id: string) {
   return state?.machines.find((machine) => machine.id === id)?.name ?? id;
 }
 
-export function projectChoice(
-  state: SourceState | undefined,
-  project: Project,
-  grouped = false,
-): Choice {
-  const several = (state?.machines.length ?? 0) > 1;
+export function projectChoice(state: SourceState | undefined, entry: JoinedProject): Choice {
+  const machines = state?.machines ?? [];
+  const chosen = newMachine();
+  const isConnected = ({ machine }: Project) =>
+    machines.some((row) => row.id === machine && row.active && ready(row.connection));
+  const project =
+    entry.projects.find((one) => one.machine === chosen && isConnected(one)) ??
+    entry.projects.find(isConnected) ??
+    entry.projects[0]!;
   return {
-    key: `project:${project.machine}:${project.id}`,
-    title: project.name,
-    detail: grouped ? undefined : several ? machineName(state, project.machine) : "New session",
-    icon: <ProjectIcon project={project.id} name={project.name} />,
+    key: `project:${entry.id}`,
+    title: entry.name,
+    detail:
+      machines.length > 1
+        ? entry.projects.map(({ machine }) => machineName(state, machine)).join(", ")
+        : "New session",
+    icon: <ProjectIcon project={project.id} name={entry.name} />,
     run: () => {
       selectTarget(project.machine, project.id);
       showView({ kind: "new" });
@@ -90,16 +102,14 @@ export function projectChoice(
 }
 
 export function projectGroups(state: SourceState | undefined): ChoiceGroup[] {
-  const projects = state?.projects ?? [];
-  const machines = state?.machines ?? [];
-  if (machines.length < 2)
-    return [{ value: "Projects", choices: projects.map((p) => projectChoice(state, p, true)) }];
-  return machines.map((machine) => ({
-    value: machine.name,
-    choices: projects
-      .filter((project) => project.machine === machine.id)
-      .map((project) => projectChoice(state, project, true)),
-  }));
+  const choices = joinProjects(state?.projects ?? []).map((entry) => projectChoice(state, entry));
+  const isAlone = (state?.machines.length ?? 0) < 2;
+  return [
+    {
+      value: "Projects",
+      choices: isAlone ? choices.map((choice) => ({ ...choice, detail: undefined })) : choices,
+    },
+  ];
 }
 
 export function settingChoice(item: SettingsItem): Choice {

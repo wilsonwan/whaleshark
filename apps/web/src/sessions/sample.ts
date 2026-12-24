@@ -17,6 +17,8 @@ export const sampleProjects: readonly Project[] = [
     name: "whaleshark",
     path: "/home/dev/code/whaleshark",
     trust: "trusted",
+    sharedKey: "github.com/acme/whaleshark",
+    address: "https://github.com/acme/whaleshark.git",
   },
   {
     machine: "local",
@@ -24,6 +26,8 @@ export const sampleProjects: readonly Project[] = [
     name: "api-gateway",
     path: "/home/dev/code/api-gateway",
     trust: "ask",
+    sharedKey: "github.com/acme/api-gateway",
+    address: "git@github.com:acme/api-gateway.git",
   },
   {
     machine: "local",
@@ -31,6 +35,7 @@ export const sampleProjects: readonly Project[] = [
     name: "docs-site",
     path: "/home/dev/code/docs-site",
     trust: "untrusted",
+    sharedKey: "folder:docs-site",
   },
 ];
 

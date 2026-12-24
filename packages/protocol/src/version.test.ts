@@ -41,6 +41,7 @@ describe("compatibility", () => {
       "conversation-search",
       "dictation-recommend",
       "say-instead",
+      "shared-projects",
       "side-chats",
     ]);
   });
@@ -79,6 +80,7 @@ describe("compatibility", () => {
       "conversation-search",
       "dictation-recommend",
       "say-instead",
+      "shared-projects",
       "side-chats",
     ]);
   });
@@ -139,6 +141,7 @@ describe("compatibility", () => {
       "conversation-search",
       "dictation-recommend",
       "say-instead",
+      "shared-projects",
       "side-chats",
     ]);
   });

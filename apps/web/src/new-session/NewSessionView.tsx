@@ -34,6 +34,7 @@ import {
   clearNewSessionAttachments,
   readyFiles,
   usableChips,
+  draftFor,
   useDraft,
   type Chip,
   type Draft,
@@ -49,6 +50,8 @@ import {
 } from "../conversation";
 import { MessageField } from "../composer/MessageField";
 import {
+  entryOf,
+  projectOn,
   ready,
   noCapabilities,
   useConnection,
@@ -268,6 +271,11 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const startConversation = useStartConversation(beforeSession);
   const talks =
     !!startConversation && !!target && startable && !sendable && !speaking && !conversing;
+  const chooseMachine = (id: string) => {
+    const entry = project === null ? undefined : entryOf(state?.projects ?? [], project);
+    const same = entry && projectOn(entry, id);
+    chooseTarget(id, draftFor(newSessionKey, id).occupied ? undefined : same?.id);
+  };
   const start = async (text: string, again?: StartRequest): Promise<string | null> => {
     if (!startable || (source.forMachine && !ready(source.getConnection())))
       return reason ?? notReadyText;
@@ -486,7 +494,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                 />
               </div>
             )}
-            <MachineChoice compact onChoose={chooseTarget} />
+            <MachineChoice compact onChoose={chooseMachine} />
             {source.forMachine && !target ? (
               <p className="px-3 text-small text-muted">Choose a connection to start a session.</p>
             ) : !live ? null : projects.length === 0 ? (

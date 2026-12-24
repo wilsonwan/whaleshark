@@ -373,6 +373,7 @@ test("all request refusals precede Git, temporary folders and reservations", asy
       message: `A file or folder named ${name} is already in that folder.`,
     });
   }
+  expect(existsSync(join(home, "calls"))).toBe(false);
   for (const name of ["first", "second", "third"]) {
     const path = join(folder, name);
     mkdirSync(path);
@@ -385,7 +386,6 @@ test("all request refusals precede Git, temporary folders and reservations", asy
   expect((await refusal(client.client.call("projects.clone", source()))).code).toBe(
     "too_many_projects",
   );
-  expect(existsSync(join(home, "calls"))).toBe(false);
   expect(existsSync(records())).toBe(false);
   expect(readdirSync(folder).sort()).toEqual(["broken", "dir", "file"]);
 });

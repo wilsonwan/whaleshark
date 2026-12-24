@@ -54,7 +54,19 @@ export interface ProjectsOptions {
   defaultTrust: () => ProjectTrust;
 }
 
-export type StoredProject = Omit<Project, "env"> & { trust: ProjectTrust; env: AgentVariable[] };
+/** How a project is one with those on the person's other computers. */
+export interface SharedAs {
+  /** Absent for a second clone of the same repository here. */
+  key?: string;
+  address?: string;
+  apart?: true;
+}
+
+export type StoredProject = Pick<Project, "id" | "name" | "path"> & {
+  trust: ProjectTrust;
+  env: AgentVariable[];
+  shared?: SharedAs | undefined;
+};
 
 /**
  * Every change is one transaction, and the directory changes only after it committed. Everything
@@ -64,6 +76,7 @@ export class Projects {
   #options: ProjectsOptions;
   #byId = new Map<string, StoredProject>();
   #byPath = new Map<string, StoredProject>();
+  #listChanged: (() => void) | undefined;
 
   constructor(options: ProjectsOptions) {
     this.#options = options;
@@ -99,6 +112,26 @@ export class Projects {
     return [...this.#byId.values()].sort((a, b) =>
       a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
     );
+  }
+
+  /** Every project, the one added first first. */
+  inOrder(): StoredProject[] {
+    return [...this.#byId.values()];
+  }
+
+  /** Calls the listener after a project was added or removed. */
+  onListChange(listener: () => void): void {
+    this.#listChanged = listener;
+  }
+
+  /** Changes what the project shares, which is not stored. The project must be there. */
+  setShared(id: string, shared: SharedAs | undefined): StoredProject {
+    const current = this.#byId.get(id)!;
+    if (JSON.stringify(current.shared) === JSON.stringify(shared)) return current;
+    const project = { ...current, shared };
+    this.#remember(project);
+    this.#put(project);
+    return project;
   }
 
   get(id: string): StoredProject | undefined {
@@ -212,6 +245,7 @@ export class Projects {
     this.#remember(project);
     this.#put(project);
     this.#options.log(`Added the project ${project.id} at ${quote(realPath, maxPathLength)}`);
+    this.#listChanged?.();
     return project;
   }
 
@@ -282,6 +316,7 @@ export class Projects {
     this.#byPath.delete(project.path);
     this.#options.directory.put({ kind: "project", id, data: { removed: true } });
     this.#options.log(`Removed the project ${id}`);
+    this.#listChanged?.();
     return true;
   }
 
@@ -323,8 +358,16 @@ export class Projects {
   }
 }
 
-function projectData({ name, path, trust, env }: StoredProject) {
-  return { name, path, trust, ...(env.length ? { env } : {}) };
+function projectData({ name, path, trust, env, shared }: StoredProject) {
+  return {
+    name,
+    path,
+    trust,
+    ...(env.length ? { env } : {}),
+    ...(shared?.key !== undefined && { sharedKey: shared.key }),
+    ...(shared?.address !== undefined && { address: shared.address }),
+    ...(shared?.apart && { apart: shared.apart }),
+  };
 }
 
 /** The project as clients get it. */

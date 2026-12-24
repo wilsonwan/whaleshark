@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import {
   compareStamps,
+  isOldRemoval,
   isTooFarAhead,
   lowestStamp,
   maxSavedSettingNameBytes,
@@ -80,6 +81,28 @@ export class SavedSettingsKeeper {
     return changed;
   }
 
+  /** Keeps a value of this server itself unless the one that is kept is newer. */
+  offer(name: string, value: unknown, stamp: SettingStamp): SavedSetting[] {
+    const row = this.#db
+      .prepare(`SELECT at, count, "by" FROM saved_settings WHERE name = ?`)
+      .get(name);
+    if (row && compareStamps(stampOf(row), stamp) >= 0) return [];
+    this.#write(name, JSON.stringify(value), stamp);
+    return [{ name, value, stamp }];
+  }
+
+  /** Forgets that settings of projects were removed, once every device heard of it. */
+  forgetOldRemovals(): void {
+    const forget = this.#db.prepare("DELETE FROM saved_settings WHERE name = ?");
+    const removed = this.#db
+      .prepare(`SELECT name, at, count, "by" FROM saved_settings WHERE value = 'null'`)
+      .all();
+    for (const row of removed) {
+      const name = String(row.name);
+      if (isOldRemoval({ name, value: null, stamp: stampOf(row) }, this.#now())) forget.run(name);
+    }
+  }
+
   #write(name: string, text: string, { at, count, by }: SettingStamp) {
     this.#db
       .prepare(
@@ -108,6 +131,7 @@ export class SavedSettingsKeeper {
     if (nameBytes > maxSavedSettingNameBytes || valueBytes > maxSavedSettingValueBytes)
       return savedSettingRefusals.tooLarge;
     if (isTooFarAhead(stamp, now)) return savedSettingRefusals.ahead;
+    if (isOldRemoval({ name, value, stamp }, now)) return savedSettingRefusals.older;
     const row = this.#db
       .prepare(
         `SELECT at, count, "by", octet_length(value) AS bytes FROM saved_settings WHERE name = ?`,

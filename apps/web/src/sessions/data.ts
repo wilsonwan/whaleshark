@@ -647,6 +647,12 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   addProject: (...args: [...T, path: string]) => Promise<Outcome<Project>>;
   /** Makes a folder and adds it as a project. Without a parent the server chooses where it goes. */
   createProject: (...args: [...T, input: Params<"projects.create">]) => Promise<Outcome<Project>>;
+  /** Gives the computer a project of another one: it is there, or the clone that brings it. */
+  bringProject: (
+    ...args: [...T, what: Params<"projects.bring">]
+  ) => Promise<Outcome<Result<"projects.bring">>>;
+  /** Keeps a project apart from those with the same folder name on other computers, or joins them. */
+  setProjectApart: (id: string, apart: boolean) => Promise<Outcome<void>>;
   renameProject: (id: string, name: string) => Promise<Outcome<void>>;
   setProjectTrust: (id: string, trust: ProjectTrust) => Promise<Outcome<void>>;
   /** `changed` names the variables to change or remove; the project's others stay as they are. */

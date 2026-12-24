@@ -37,6 +37,8 @@ export * from "./permissions.ts";
 export * from "./phones.ts";
 export * from "./projects.ts";
 export * from "./clones.ts";
+export * from "./project-address.ts";
+export * from "./shared-projects.ts";
 export * from "./images.ts";
 export * from "./ports.ts";
 export * from "./links.ts";

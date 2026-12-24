@@ -43,6 +43,8 @@ const storedButNoSetting = [
   "apps/web/src/new-session/kept-choices.ts",
   "apps/web/src/notifications/changes.ts",
   "apps/web/src/palette/recent.ts",
+  "apps/web/src/projects/also-on.ts",
+  "apps/web/src/projects/bringing.ts",
   "apps/web/src/sessions/issue-link.ts",
   "apps/web/src/shell/tool-tabs.ts",
   "apps/web/src/timeline/ReaderControls.tsx",

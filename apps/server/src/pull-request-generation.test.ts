@@ -318,12 +318,15 @@ test("the repository, branch, push remote and Git version are required", async (
 });
 
 test("Git older than 2.34 is unavailable", async () => {
-  const { env, generate } = await setup();
+  const { env, options, session, call } = await setup();
   const path = join(env.PATH, "git");
   unlinkSync(path);
   write(env.PATH, "git", "#!/bin/sh\necho 'git version 2.33.0'\n");
   chmodSync(path, 0o700);
-  await expect(generate()).rejects.toMatchObject({ code: "git_unavailable" });
+  const restart = setupHandlers(options);
+  await expect(
+    restart["pullRequests.generate"]({ session, includeChanges: false }, call),
+  ).rejects.toMatchObject({ code: "git_unavailable" });
 });
 
 test("default branch lookup keeps each forge refusal", async () => {

@@ -1943,6 +1943,28 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         return ok(project);
       });
     },
+    async bringProject({ address, folder }) {
+      const here = state.projects.find((project) =>
+        address === undefined
+          ? project.sharedKey === `folder:${folder}`
+          : project.address === address,
+      );
+      if (here) return ok({ project: here.id });
+      if (address === undefined)
+        return failed(
+          `There is no folder ${folder} where projects usually are on this computer.`,
+          errorCode.notFound,
+        );
+      const begun = await this.startClone({ url: address });
+      return begun.ok ? ok({ clone: begun.value }) : begun;
+    },
+    async setProjectApart(id, apart) {
+      const project = state.projects.find((candidate) => candidate.id === id);
+      if (!project) return failed("This project is gone.", errorCode.notFound);
+      const { apart: _before, ...rest } = project;
+      publish({ projects: [{ ...rest, ...(apart && { apart }) }] });
+      return ok(undefined);
+    },
     projectIcon: (project) => options.projectIcons?.[project] ?? null,
     watchProjectIcon: () => () => {},
     renameProject(id, name) {

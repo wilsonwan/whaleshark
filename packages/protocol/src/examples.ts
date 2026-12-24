@@ -1899,6 +1899,12 @@ const projectsRepositories = {
   result: [{ projects: [{ project: apiId, owner: "ada", name: "tide-tables" }] }, { projects: [] }],
 };
 
+const projectsBring = {
+  params: [{ address: "git@github.com:ada/tide-tables.git" }, { folder: "notes" }],
+  result: [{ project: apiId }, { clone: "246811cc-340b-44c3-a90a-0281ec370647" }],
+};
+const projectsSetApart = { params: [{ project: apiId, apart: true }], result: [{}] };
+
 const cloneId = "246811cc-340b-44c3-a90a-0281ec370647";
 const cloneSource = { url: "git@example.org:ada/api.git", parent: "/home/ada/code", name: "api" };
 const runningClone = {
@@ -5870,6 +5876,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("projects.clone", 225, projectsClone.params),
     ...requests("forge.repositories", 205, forgeRepositories.params),
     ...requests("projects.repositories", 224, projectsRepositories.params),
+    ...requests("projects.bring", 226, projectsBring.params),
+    ...requests("projects.setApart", 229, projectsSetApart.params),
     ...requests("clones.subscribe", 230, clonesSubscribe.params),
     ...requests("clones.cancel", 235, clonesCancel.params),
     ...requests("projects.rename", 240, projectsRename.params),
@@ -6054,6 +6062,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(225, projectsClone.result),
     ...replies(205, forgeRepositories.result),
     ...replies(224, projectsRepositories.result),
+    ...replies(226, projectsBring.result),
+    ...replies(229, projectsSetApart.result),
     ...replies(230, clonesSubscribe.result),
     ...replies(235, clonesCancel.result),
     ...replies(240, projectsRename.result),
@@ -7092,6 +7102,8 @@ export const methodExamples: Record<
   "forge.repositories": forgeRepositories,
   "projects.repositories": projectsRepositories,
   "projects.clone": projectsClone,
+  "projects.bring": projectsBring,
+  "projects.setApart": projectsSetApart,
   "clones.subscribe": clonesSubscribe,
   "clones.cancel": clonesCancel,
   "projects.rename": projectsRename,

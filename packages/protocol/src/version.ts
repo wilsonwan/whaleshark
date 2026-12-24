@@ -11,6 +11,7 @@ import { conversationSearchFeature } from "./session-search.ts";
 import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
+import { sharedProjectsFeature } from "./shared-projects.ts";
 import { sideChatsFeature } from "./side-chats.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
 import { speechRecommendationFeature } from "./speech-recommendation.ts";
@@ -65,6 +66,7 @@ export const supportedFeatures: readonly string[] = [
   conversationSearchFeature,
   speechRecommendationFeature,
   sayInsteadFeature,
+  sharedProjectsFeature,
   sideChatsFeature,
 ];
 
@@ -129,6 +131,8 @@ export const androidAppName = "whaleshark-android";
  * was shared through the hub, with a notification that names the change.
  * `conversation-search`: it finds words inside conversations with `sessions.search`.
  * `dictation-recommend`: it says which speech model suits a person with `dictation.recommend`.
+ * `shared-projects`: it tells which projects are the same on several computers, shares their name
+ * and how their sessions start, and gets one from another computer with `projects.bring`.
  * `side-chats`: it keeps a chat beside a session, with the `sideChats.*` methods, for agents whose
  * capabilities have `sideChat`.
  */
@@ -178,6 +182,7 @@ export const serverFeatures: readonly string[] = [
   conversationSearchFeature,
   speechRecommendationFeature,
   sayInsteadFeature,
+  sharedProjectsFeature,
   sideChatsFeature,
 ];
 

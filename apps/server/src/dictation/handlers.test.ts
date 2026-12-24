@@ -70,6 +70,7 @@ describe("the dictation methods", () => {
         "conversation-search",
         "dictation-recommend",
         "say-instead",
+        "shared-projects",
         "side-chats",
       ],
     });

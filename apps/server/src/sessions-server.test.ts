@@ -399,7 +399,7 @@ describe("on a server of its own", () => {
       expect.objectContaining({
         kind: "project",
         id: project,
-        data: { name: "project", path: folder, trust: "ask" },
+        data: { name: "project", path: folder, trust: "ask", sharedKey: "folder:project" },
       }),
     );
     await client.client.call("projects.setTrust", { project, trust: "trusted" });
