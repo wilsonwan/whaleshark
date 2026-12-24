@@ -1,8 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { basename } from "node:path";
 import type { Duplex, Writable } from "node:stream";
 import type { AgentEnvironment } from "./agent-environment.ts";
+import { agentVariable, programsOf, signalPrograms } from "./agent-programs.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import { handoverOpening } from "./handover.ts";
 import { isSystemError, osReason } from "./exit.ts";
@@ -15,6 +17,9 @@ export { LineSplitter };
 
 /** How long a closed agent has after `SIGTERM` before its process group gets `SIGKILL`. */
 export const killGraceMs = 2000;
+
+/** How long the programs that a failed agent left have after `SIGTERM` before they get `SIGKILL`. */
+const programGraceMs = 1000;
 
 const maxStderrLine = 64 * 1024;
 
@@ -88,14 +93,15 @@ export async function startAgentProcess(options: AgentProcessOptions): Promise<A
  * does. A process that cannot be started only rejects `started`: `onExit` is not called.
  */
 export function spawnAgentProcess(options: AgentProcessOptions): AgentProcess {
+  const mark = randomUUID();
   const child = spawn(options.command, options.args, {
     cwd: options.folder,
     detached: true,
-    env: options.env,
+    env: { ...options.env, [agentVariable]: mark },
     shell: false,
     stdio: options.extraPipe ? ["pipe", "pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe"],
   });
-  return new AgentProcess(child, options);
+  return new AgentProcess(child, options, mark);
 }
 
 export type AgentWriteCallback = (result: "written" | "skipped" | "failed") => void;
@@ -113,8 +119,11 @@ export class AgentProcess {
   #ended: Promise<void>;
   #hasEnded = false;
   #closing: Promise<void> | undefined;
+  readonly #mark: string | undefined;
+  #failed = false;
 
-  constructor(child: ChildProcess, options: AgentProcessOptions) {
+  constructor(child: ChildProcess, options: AgentProcessOptions, mark?: string) {
+    this.#mark = mark;
     this.#child = child;
     this.#clock = options.clock ?? systemSessionClock;
     if (options.extraPipe) {
@@ -132,7 +141,7 @@ export class AgentProcess {
     this.started = new Promise<void>((resolve, reject) => {
       child.once("spawn", () => {
         try {
-          options.processes.add(this.pid as number);
+          options.processes.add(this.pid as number, mark);
         } catch (error) {
           killProcessGroup(this.pid as number);
           reject(
@@ -183,7 +192,8 @@ export class AgentProcess {
     );
     child.stderr?.setEncoding("utf8").on("data", (text: string) => stderr.push(text));
     let destroyTimer: unknown;
-    child.once("exit", () => {
+    child.once("exit", (code) => {
+      if (!this.#closing && code !== 0) this.#failed = true;
       void this.close();
       destroyTimer = this.#clock.setTimeout(() => {
         child.stdout?.destroy();
@@ -269,8 +279,26 @@ export class AgentProcess {
         `The agent process group ${this.pid} of session ${this.#options.sessionId} did not end within ${killGraceMs / 1000} seconds of SIGTERM, so it gets SIGKILL`,
       );
       this.#signalGroup("SIGKILL");
+      this.#failed = true;
     }
+    if (this.#failed) await this.#endPrograms();
     await this.#ended;
+  }
+
+  /** An agent that ends as it should also ends its commands. One that failed could not. */
+  async #endPrograms(): Promise<void> {
+    if (this.#mark === undefined) return;
+    const marks = new Set([this.#mark]);
+    const left = () => programsOf(marks).filter(({ group }) => group !== this.pid);
+    let programs = left();
+    if (programs.length === 0) return;
+    this.#options.log(
+      `The agent process ${this.pid} of session ${this.#options.sessionId} left programs running (${programs.length}), so they are ended`,
+    );
+    signalPrograms(programs, "SIGTERM");
+    const deadline = this.#clock.now() + programGraceMs;
+    while ((programs = left()).length > 0 && this.#clock.now() < deadline) await this.#wait(50);
+    signalPrograms(programs, "SIGKILL");
   }
 
   #wait(ms: number): Promise<void> {

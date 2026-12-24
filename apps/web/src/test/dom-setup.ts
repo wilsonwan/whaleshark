@@ -16,6 +16,7 @@ afterEach(() => {
   resetComments();
   leaveAllComputers();
   localStorage.clear();
+  sessionStorage.clear();
   resetSavedSettings();
   resetShowOnly();
   resetComposerFocus();

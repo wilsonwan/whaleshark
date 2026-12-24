@@ -22,6 +22,7 @@ describe("layout defaults", () => {
   test("a first start shows the sidebar and hides both panes", () => {
     expect(defaultLayout).toEqual({
       sidebar: true,
+      sidebarOver: false,
       tools: false,
       bottom: false,
       sidebarWidth: 296,
@@ -109,6 +110,23 @@ describe("the sidebar and the tools pane in a narrow window", () => {
     const wider = { ...both, toolsWidth: 700 };
     expect(paneSizes(wider, { width: 1000, height: 720 }).toolsWidth).toBe(440);
     expect(paneSizes(wider, { width: 999, height: 720 }).toolsWidth).toBe(599);
+  });
+});
+
+describe("a window too narrow for the sidebar beside the conversation", () => {
+  const small = { width: 559, height: 480 };
+
+  test("the sidebar gives way, and comes back in a wider window", () => {
+    expect(sidebarShown(layout({}), small)).toBe(false);
+    expect(sidebarShown(layout({}), { ...small, width: 560 })).toBe(true);
+  });
+
+  test("it opens over the conversation, one of the two panes at a time, and is not what a wide window shows", () => {
+    const opened = withSidebar(layout({ sidebar: false, tools: true }), true, small);
+    expect(sidebarShown(opened, small)).toBe(true);
+    expect(opened).toMatchObject({ sidebar: false, tools: false });
+    expect(sidebarShown(withTools(opened, true), small)).toBe(false);
+    expect(sidebarShown(withSidebar(opened, false, small), small)).toBe(false);
   });
 });
 

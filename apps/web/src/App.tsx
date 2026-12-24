@@ -33,6 +33,7 @@ import {
 import { FirstTalkSheet } from "./first-talk";
 import { GitHubSignInHost } from "./github";
 import { useMouseHistoryButtons } from "./history/mouse";
+import { returnToOpenPlace } from "./history";
 import { PromptDialog } from "./machines/PromptDialog";
 import { MachinesProvider } from "./machines/context";
 import { keepConversations } from "./machines/memory";
@@ -213,6 +214,7 @@ function AppContent({
     [background, readAloud],
   );
   useEffect(() => keepConversations(source), [source]);
+  useEffect(() => returnToOpenPlace(source), [source]);
   useEffect(followDrafts, []);
   useEffect(() => forgetBoxes, []);
   useFinishBeforeClosing(desktop.window);
