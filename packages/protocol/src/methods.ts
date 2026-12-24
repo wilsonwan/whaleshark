@@ -20,6 +20,7 @@ import { computersEvents, computersMethods } from "./computers.ts";
 import { guestEvents, guestMethods } from "./guests.ts";
 import { hubEvents, hubMethods } from "./hub.ts";
 import { phoneEvents, phoneMethods } from "./phones.ts";
+import { projectChoicesMethods } from "./project-choices.ts";
 import { projectPlacesMethods } from "./project-places.ts";
 import { sharedProjectMethods } from "./shared-projects.ts";
 import { cloneMethods, cloneEvents } from "./clones.ts";
@@ -278,6 +279,7 @@ export const methods = {
   ...setupMethods,
   ...cloneMethods,
   ...sharedProjectMethods,
+  ...projectChoicesMethods,
   ...projectPlacesMethods,
   ...projectCreationMethods,
   ...gitFolderMethods,

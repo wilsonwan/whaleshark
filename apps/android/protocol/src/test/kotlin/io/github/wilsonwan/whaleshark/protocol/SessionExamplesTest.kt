@@ -746,6 +746,7 @@ class SessionExamplesTest {
             "sideChats.restore" -> SideChats.restore(p.str("chat"))
             "sessions.stop" -> stopSession(session())
             "sessions.stopSubagent" -> stopSubagent(session(), p.str("item"))
+            "sessions.stopBackground" -> stopBackground(session(), p.str("id"))
             "sessions.setMode" -> setMode(session(), mode())
             "sessions.switchAgent" -> switchAgent(session(), p.str("agent"))
             "git.baseFiles" -> gitBranchChanges(p.obj("target").str("session"))
@@ -1065,6 +1066,7 @@ class SessionExamplesTest {
                 "sessions.markUnread",
                 "sessions.stop",
                 "sessions.stopSubagent",
+                "sessions.stopBackground",
                 "sideChats.open",
                 "sideChats.send",
                 "sideChats.stop",

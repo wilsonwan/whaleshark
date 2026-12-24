@@ -1,4 +1,5 @@
 import {
+  Folder,
   Anvil,
   Archive,
   ArrowDown,
@@ -76,6 +77,7 @@ const byArea: Record<string, LucideIcon> = {
 const own: Record<string, LucideIcon> = {
   "palette.open": Search,
   "palette.new-session": Plus,
+  "palette.project": Folder,
   "palette.appearance": SunMoon,
   "palette.automation": CalendarClock,
   "palette.connection": Monitor,

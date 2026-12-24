@@ -5,6 +5,7 @@ import { finishOngoing } from "./dictation";
 import { DictationProvider } from "./dictation/source";
 import {
   ready,
+  entryNamed,
   splitId,
   SourceProvider,
   type SessionSource,
@@ -97,7 +98,13 @@ function useDropMissing(source: SessionSource, forge: ForgeNavigation) {
       forge.prune((id) => projects.has(id));
       dropMissingViews(
         (id) => ids.has(id),
-        (view) => !view.project || projects.has(view.project),
+        (view) =>
+          view.kind === "project"
+            ? !!entryNamed(
+                (state?.projects ?? []).filter(({ id }) => projects.has(id)),
+                view.id,
+              )
+            : !view.project || projects.has(view.project),
       );
       if (source.forMachine) {
         for (const row of state?.machines ?? [])

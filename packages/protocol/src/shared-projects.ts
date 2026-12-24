@@ -19,10 +19,17 @@ export const folderOfKey = (key: string): string | null =>
 const projectLists: ReadonlySet<string> = new Set([
   followedLists.projectNames,
   followedLists.projectWorktrees,
+  followedLists.projectAgents,
+  followedLists.projectIcons,
   followedLists.projectsApart,
 ]);
 
-export type ProjectList = "projectNames" | "projectWorktrees" | "projectsApart";
+export type ProjectList =
+  | "projectNames"
+  | "projectWorktrees"
+  | "projectAgents"
+  | "projectIcons"
+  | "projectsApart";
 
 /** The key of the project that a shared setting belongs to, or undefined for any other setting. */
 export function projectKeyOfSetting(name: string): string | undefined {

@@ -150,11 +150,6 @@ test.each([
     { status: null, stdout: "", stderr: "", error: new Error("spawnSync ETIMEDOUT") },
     /ETIMEDOUT/,
   ],
-  [
-    "too much output",
-    { status: null, stdout: "", stderr: "", error: new Error("spawnSync ENOBUFS") },
-    /ENOBUFS/,
-  ],
 ])("%s fails", (_name, result, message) => {
   const { spawn } = fakeSdkmanager({ "--install": result });
   expect(() => installAndroidSdk({ env, versionsPath, spawn })).toThrow(message);

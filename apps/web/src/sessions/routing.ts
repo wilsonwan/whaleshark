@@ -191,6 +191,8 @@ export function routed(
     setProjectApart: (id, apart) => entity(id, (s, key) => s.setProjectApart(key, apart)),
     renameProject: (id, name) => entity(id, (s, key) => s.renameProject(key, name)),
     holdsSomethingToTrust: (id) => entity(id, (s, key) => s.holdsSomethingToTrust(key)),
+    setProjectChoices: (id, change) => entity(id, (s, key) => s.setProjectChoices(key, change)),
+    listProjectIcons: (id) => entity(id, (s, key) => s.listProjectIcons(key)),
     setProjectTrust: (id, trust) => entity(id, (s, key) => s.setProjectTrust(key, trust)),
     setProjectVariables: (id, env, changed) =>
       entity(id, (s, key) => s.setProjectVariables(key, env, changed)),

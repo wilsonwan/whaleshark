@@ -39,9 +39,28 @@ function problemOf(
     : null;
 }
 
-/** The agent and model set for new sessions on the source's server. Null agents are not listed yet. */
-export function usePreset(source: SessionSource, agents: readonly Agent[] | null): Preset {
-  const set = useSourceState()?.settings?.newSessionAgent;
+/**
+  The agent and model that new sessions start with on the source's server: those chosen for the
+  project, and those of the computer where it cannot offer them. Null agents are not listed yet.
+*/
+export function usePreset(
+  source: SessionSource,
+  agents: readonly Agent[] | null,
+  ofProject?: NewSessionAgent,
+): Preset {
+  const own = usePresetOf(source, agents, ofProject);
+  const ofComputer = usePresetOf(source, agents, useSourceState()?.settings?.newSessionAgent);
+  return own.choice && isOffered(own) ? own : ofComputer;
+}
+
+const isOffered = ({ problem, agent }: Preset) =>
+  problem === null || (problem === "cannot-run" && agent?.state !== "missing");
+
+export function usePresetOf(
+  source: SessionSource,
+  agents: readonly Agent[] | null,
+  set: NewSessionAgent | null | undefined,
+): Preset {
   const agent = agents?.find((entry) => entry.id === set?.agent);
   const { list, reload } = useModelList(
     source,

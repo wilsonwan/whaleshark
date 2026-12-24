@@ -157,6 +157,7 @@ describe("hello and ping", () => {
         "go-on",
         "project-places",
         "skills",
+        "project-choices",
       ],
       app: { name: "whaleshark-server", version },
     };
