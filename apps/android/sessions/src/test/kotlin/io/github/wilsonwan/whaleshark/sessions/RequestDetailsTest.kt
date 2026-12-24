@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.protocol.Answer
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.MAX_SAFE_INTEGER
 import io.github.wilsonwan.whaleshark.protocol.RequestDetails
+import io.github.wilsonwan.whaleshark.protocol.SessionRequest
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -16,6 +17,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -101,6 +104,31 @@ class RequestDetailsTest {
         machine.restart()
         assertEquals(missing, actions.requestDetails("s", request))
         assertTrue(actions.answer("s", request, Answer.Approval("allow")) is Failure)
+    }
+
+    @Test
+    fun aRequestBesideAnOlderOneIsAnsweredOnlyAsItWasShown() = runTest {
+        val machine = fake()
+        repeat(2) { machine.play("s", Turn.APPROVAL) }
+        val actions = testActions(machine)
+        val store = actions.open("s")
+        settle()
+        val item = store.snapshot.value.items.last { it.content is ItemContent.Request }
+        val content = item.content as ItemContent.Request
+        val shown = content.details as RequestDetails.Approval
+        val beside = SessionRequest(content.request, shown.kind, item.time, item.seq)
+        assertNotEquals(machine.summary().id, beside.id)
+        val yes = Answer.Approval(shown.choices.first { it.allows }.id)
+        val connection = machine.state.value as MachineState.Connected
+        suspend fun attempt(target: RequestDetails.Approval, answer: Answer = yes) =
+            actions.write(connection) { answerBeside("s", beside, target, answer) }
+        assertNull(attempt(shown.copy(more = "More")))
+        assertNull(attempt(shown, Answer.Approval("other")))
+        assertTrue(machine.calls("sessions.answer").isEmpty())
+        attempt(shown)!!.success()
+        settle()
+        assertNull(attempt(shown))
+        assertEquals(1, machine.calls("sessions.answer").size)
     }
 
     @Test

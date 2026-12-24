@@ -151,6 +151,7 @@ internal class ComposerState(
     }
 
     var request by mutableStateOf<PendingRequest?>(null)
+    val files = TogetherAnswers(this)
 
     /** The message that travels from the box to its place in the conversation, or null. */
     var sent by mutableStateOf<Sent?>(null)
