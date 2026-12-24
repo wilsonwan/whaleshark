@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  chmodSync,
   fsyncSync,
   lstatSync,
   mkdtempSync,
@@ -72,6 +73,38 @@ test("a failed flush removes the temporary file and keeps the last saved setting
   expect(() => store.save({ automatic: false })).toThrow("flush");
   expect(readdirSync(store.folder)).toEqual(["update.json"]);
   expect(readFileSync(store.path)).toEqual(previous);
+});
+
+test.each([
+  ['{"automatic":false,"started":1', false],
+  ['{"automatic" : false, "attempt": {}}', false],
+  ['{"automatic":true,"started":-1}', true],
+  ["\0\0\0\0", true],
+  ["", true],
+])("a damaged file %j is put aside whole, and the choice in it stays", (text, automatic) => {
+  writeFileSync(store.path, text);
+  expect(() => store.read()).toThrow();
+  expect(store.start()).toEqual({ automatic });
+  expect(store.read()).toEqual({ automatic });
+  expect(readFileSync(store.path + ".damaged", "utf8")).toBe(text);
+  expect(store.start()).toEqual({ automatic });
+});
+
+test("a damaged file stays where it is when no new one can be written", () => {
+  writeFileSync(store.path, '{"automatic":false');
+  vi.mocked(fsyncSync).mockImplementationOnce(() => {
+    throw Error("flush");
+  });
+  expect(() => store.start()).toThrow("flush");
+  expect(readdirSync(store.folder)).toEqual(["update.json"]);
+  expect(readFileSync(store.path, "utf8")).toBe('{"automatic":false');
+});
+
+test("a file that cannot be opened is left alone", () => {
+  writeFileSync(store.path, '{"automatic":false}');
+  chmodSync(store.path, 0o200);
+  expect(() => store.start()).toThrow("EACCES");
+  expect(readdirSync(store.folder)).toEqual(["update.json"]);
 });
 
 test("only a bounded Windows attempt with a newer release and matching identity fields can be read", () => {
