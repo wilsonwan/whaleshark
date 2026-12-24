@@ -57,7 +57,8 @@ export function restoreState(
 }
 
 /**
-  It opens at its default size, or at the size of the screen's work area when that is smaller.
+  Without bounds it opens at its default size, or at the size of the screen's work area when that
+  is smaller.
 */
 export function windowOptions(
   preload: string,
@@ -66,7 +67,7 @@ export function windowOptions(
   startup?: Startup,
   icon?: string,
   hidden = false,
-  bounds?: WindowPlace["bounds"],
+  bounds?: Pick<BrowserWindowConstructorOptions, "x" | "y" | "width" | "height">,
 ): BrowserWindowConstructorOptions {
   return {
     width: Math.min(defaultSize.width, workArea.width),
