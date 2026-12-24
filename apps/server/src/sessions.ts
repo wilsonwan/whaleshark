@@ -73,6 +73,7 @@ import {
 import { takenKinds } from "./adapter.ts";
 import type { AgentChecks } from "./agent-checks.ts";
 import { UntrustedError } from "./untrusted.ts";
+import { failureInWords, noErrorGiven, unexpectedExit } from "./failure-words.ts";
 import { isOurOwn, saysSignedOut, signedOutError } from "./signed-out.ts";
 import { buildHandover, handoverOpening } from "./handover.ts";
 import { isStorageError } from "./database.ts";
@@ -83,7 +84,6 @@ import { SessionCommands } from "./agent-commands.ts";
 import { chooseMode, leastPermissive, type AgentModes } from "./agent-modes.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { scrubbedError, type AgentVariableValues } from "./variables.ts";
-import { describeExit } from "./agent-process.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
 import { goBackNote, Pages, type PageStorage, type GoBack } from "./pages/pages.ts";
@@ -158,6 +158,7 @@ import type { PlanLimits } from "./usage/limits.ts";
 import {
   ContinueTimer,
   continueText,
+  continueTime,
   dropReason,
   limitWait,
   planContinue,
@@ -220,6 +221,7 @@ export type TurnOutcome =
       limit?: { resetsAt: number | null };
       signedOut?: { words: string | null };
       untrusted?: true;
+      why?: string;
       /** What failed, for the record. */
       code?: FailureCode;
     }
@@ -241,6 +243,7 @@ export function settlement(outcome: TurnOutcome): { turnEnd?: ItemContent; state
           ...(outcome.limit && { limit: outcome.limit }),
           ...(outcome.signedOut && { signedOut: outcome.signedOut }),
           ...(outcome.untrusted && { untrusted: outcome.untrusted }),
+          ...(outcome.why && { why: outcome.why }),
         },
         state: "error",
       };
@@ -267,20 +270,6 @@ export const conversationGoneText =
 
 /** How many dropped events of a session are logged one by one, in a turn or between two turns. */
 export const loggedDrops = 10;
-
-/** The error of a failed turn whose adapter gave no error text. */
-export const noErrorGiven = "The agent reported that the turn failed, and gave no reason";
-
-/** What a shell that started the agent exits with when the agent gets SIGKILL: 128 and the signal. */
-const sigkillAsExitCode = 137;
-
-/** The text of a failed turn whose agent's process ended during it. */
-export function unexpectedExit(exit: { code: number | null; signal: string | null }): string {
-  const cause = describeExit(exit);
-  return exit.signal === "SIGKILL" || exit.code === sigkillAsExitCode
-    ? `The agent was stopped from outside, most likely because the computer ran out of memory (${cause})`
-    : `The agent stopped unexpectedly with ${cause}`;
-}
 
 /** What a side chat beside a session starts from. */
 export interface SideChatSource {
@@ -310,6 +299,8 @@ export interface SessionsOptions {
   };
   limits?: Pick<PlanLimits, "latest" | "merge">;
   limitSettings?: () => LimitSettings;
+  /** The name of this computer that people see. */
+  computerName?: () => string | undefined;
   titleWriter?: () => TitleWriter | null | undefined;
   writerChecks?: Pick<AgentChecks, "get">;
   titleApi?: TitleService;
@@ -537,6 +528,8 @@ interface Live {
   adapter?: AdapterSession;
   opening?: Promise<AdapterSession | undefined>;
   generation: number;
+  /** The process of the agent that was opened last. */
+  agentProcess?: number;
   turn?: Turn;
   replacement?: RestingScope;
   /** What asks from the background. */
@@ -1165,6 +1158,14 @@ export class Sessions implements ToolSessions {
       deadline.cancel();
       if (live.stoppingSubagents.get(key) === cancel) live.stoppingSubagents.delete(key);
     }
+  }
+
+  /** The commands that a session's agent runs in the background, and the agent's process. */
+  backgroundCommands(session: string) {
+    const live = this.#find(session);
+    if (!live?.adapter || live.agentProcess === undefined) return undefined;
+    const commands = live.background.running.filter(({ kind }) => kind === "command");
+    return { agent: live.agentProcess, commands };
   }
 
   async stopBackground({
@@ -1876,6 +1877,30 @@ export class Sessions implements ToolSessions {
     if (live.record.snoozedUntil !== until) {
       this.#change(live, snooze);
       this.#scheduleWake();
+    }
+    return {};
+  }
+
+  /** Continues a session by itself a minute after its usage limit resets, or takes that back. */
+  goOn(params: ParsedParams<"sessions.goOn">): Result<"sessions.goOn"> {
+    const live = this.#get(params.session);
+    const { record } = live;
+    const resetsAt = record.limit?.resetsAt ?? null;
+    const continueAt = params.on && resetsAt !== null ? continueTime(resetsAt) : null;
+    if (params.on) {
+      const reason =
+        resetsAt === null
+          ? "nothing says when its usage limit resets"
+          : dropReason({ ...record, continueAt }, this.#clock.now());
+      if (reason)
+        throw new MethodError(
+          errorCode.conflict,
+          `This session cannot go on by itself, because ${reason}`,
+        );
+    }
+    if (record.continueAt !== continueAt) {
+      this.#change(live, { continueAt });
+      this.#continues.schedule();
     }
     return {};
   }
@@ -3446,7 +3471,13 @@ export class Sessions implements ToolSessions {
               },
               env,
               clean: new TextCleaner(live.secrets),
-              processes: this.#options.processes,
+              processes: {
+                add: (pid, mark) => {
+                  this.#options.processes.add(pid, mark);
+                  if (generation === live.generation) live.agentProcess = pid;
+                },
+                remove: (pid) => this.#options.processes.remove(pid),
+              },
             }),
           )
           .then(
@@ -4199,10 +4230,14 @@ export class Sessions implements ToolSessions {
   }
 
   #recognised(live: Live, outcome: Extract<TurnOutcome, { kind: "failed" }>): TurnOutcome {
-    if (outcome.limit || !saysSignedOut(outcome.error)) return outcome;
+    if (outcome.limit || outcome.untrusted) return outcome;
     const { agent } = live.record;
-    this.#options.signInSeen?.(agent, "signed-out");
     const { name } = this.adapter(agent);
+    if (!saysSignedOut(outcome.error)) {
+      const computer = this.#options.computerName?.() || "its computer";
+      return { ...outcome, why: failureInWords(outcome.error, { name, computer }) };
+    }
+    this.#options.signInSeen?.(agent, "signed-out");
     const error = signedOutError(name);
     return {
       ...outcome,

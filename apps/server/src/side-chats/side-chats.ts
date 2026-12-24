@@ -12,15 +12,14 @@ import type { AdapterEvent, AdapterSession, AgentAdapter, UsageEvent } from "../
 import type { AgentEnvironment } from "../agent-environment.ts";
 import type { AgentProcessRecorder } from "../agent-records.ts";
 import { TextCleaner } from "../clean-text.ts";
+import { noErrorGiven, unexpectedExit } from "../failure-words.ts";
 import { GivenSecrets } from "../given-secrets.ts";
 import { MethodError } from "../method-error.ts";
 import type { RawLogWriter } from "../raw-log.ts";
 import {
   idleCloseMs,
-  noErrorGiven,
   settlement,
   stopTimeoutMs,
-  unexpectedExit,
   type SideChatSource,
   type TurnOutcome,
 } from "../sessions.ts";

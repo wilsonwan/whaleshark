@@ -477,6 +477,7 @@ async function play(
     writeLine,
     notify: (method, params) => player.write({ method, params }),
     itemId: () => `item-${++items}`,
+    leave: (command, ms, end) => leave(thread, `item-${items}`, command, ms, end),
     turnObject: (status, error) => ({
       id: turn,
       clientTurnId: null,
@@ -545,6 +546,53 @@ function interrupt(id: unknown, params: Fields): void {
   }
   void respond(id, {});
   if (!turn.deaf) turn.controller.abort();
+}
+
+interface Terminal {
+  thread: string;
+  item: string;
+  command: string;
+  end(status: string): void;
+}
+
+const terminals = new Map<string, Terminal>();
+let terminalCount = 0;
+
+function leave(
+  thread: string,
+  item: string,
+  command: string,
+  ms: number,
+  ended: (status: string) => Promise<void>,
+): string {
+  const id = String(1000 + ++terminalCount);
+  const end = (status: string) => {
+    clearTimeout(timer);
+    terminals.delete(id);
+    void ended(status);
+  };
+  const timer = setTimeout(() => end("completed"), ms);
+  terminals.set(id, { thread, item, command, end });
+  return id;
+}
+
+function backgroundTerminals(id: unknown, action: string, params: Fields): void {
+  const own = [...terminals].filter(([, { thread }]) => thread === params.threadId);
+  if (action === "list") {
+    const data = own.map(([processId, { item: itemId, command }]) => ({
+      itemId,
+      processId,
+      command,
+      cwd: process.cwd(),
+      osPid: null,
+      cpuPercent: null,
+      rssKb: null,
+    }));
+    return void respond(id, { data, nextCursor: null });
+  }
+  const ending = own.filter(([processId]) => action === "clean" || processId === params.processId);
+  void respond(id, action === "clean" ? {} : { terminated: ending.length > 0 });
+  for (const [, terminal] of ending) terminal.end("failed");
 }
 
 let skillsReads = 0;
@@ -785,6 +833,8 @@ function request(id: unknown, method: string, params: Fields): void {
     startTurn(id, params);
   } else if (method === "turn/interrupt") {
     interrupt(id, params);
+  } else if (method.startsWith("thread/backgroundTerminals/")) {
+    backgroundTerminals(id, method.slice("thread/backgroundTerminals/".length), params);
   } else if (method === "thread/sample") {
     if ((initialCapabilities as Fields | null)?.experimentalApi !== true)
       return void fail(id, invalidRequest, "thread/sample requires experimentalApi capability");

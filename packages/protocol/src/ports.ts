@@ -13,6 +13,8 @@ export const sessionPortSchema = z.object({
   port: z.int().min(1).max(65535),
   /** A short name for the program that listens, with control characters removed. */
   program: boundedText(maxPortProgramLength).optional(),
+  /** The entry of the session's `background` that serves it, where the server knows it for sure. */
+  background: entityIdSchema.optional(),
 });
 
 export type SessionPort = z.output<typeof sessionPortSchema>;

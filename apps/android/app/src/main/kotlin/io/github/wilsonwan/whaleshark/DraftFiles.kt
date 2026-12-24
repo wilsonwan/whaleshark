@@ -25,6 +25,13 @@ internal data class SavedText(
     val excerpts: List<Excerpt> = emptyList(),
 ) {
     fun draft() = Draft(text, chips = files.map(::UploadChip), excerpts = excerpts)
+
+    /** With every key in it masked, as nothing else is written to the phone. */
+    fun masked() =
+        copy(
+            text = hideKeys(text),
+            excerpts = excerpts.map { it.copy(text = hideKeys(it.text)) },
+        )
 }
 
 internal data class SavedDraft(
@@ -45,14 +52,14 @@ internal data class SavedDraft(
         get() = text.isEmpty() && files.isEmpty() && excerpts.isEmpty()
 }
 
+internal fun draftFileName(key: DraftKey) =
+    "${UUID.nameUUIDFromBytes("${key.machine}\n${key.session ?: ""}".toByteArray())}.json"
+
 /** The unsent messages on this phone, one file for each. */
 internal class DraftFiles(folder: () -> File) {
     private val folder by lazy { folder().resolve("drafts") }
 
-    private fun file(key: DraftKey) =
-        folder.resolve(
-            "${UUID.nameUUIDFromBytes("${key.machine}\n${key.session ?: ""}".toByteArray())}.json"
-        )
+    private fun file(key: DraftKey) = folder.resolve(draftFileName(key))
 
     /** The drafts, the one saved longest ago first. A file that cannot be read is removed. */
     fun read(): List<SavedDraft> =
@@ -74,24 +81,11 @@ internal class DraftFiles(folder: () -> File) {
     /** Saves [draft] with every key in it masked. */
     fun write(draft: SavedDraft) {
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("No folder for the drafts.")
-        val text = hideKeys(draft.text)
-        val excerpts = draft.excerpts.masked()
-        val aside =
-            draft.aside?.let { it.copy(text = hideKeys(it.text), excerpts = it.excerpts.masked()) }
+        val (text, _, excerpts) = SavedText(draft.text, draft.files, draft.excerpts).masked()
+        val aside = draft.aside?.masked()
         val hidden = text != draft.text || excerpts != draft.excerpts || aside != draft.aside
         val saved = draft.copy(text = text, hidden = hidden, excerpts = excerpts, aside = aside)
-        val temporary = Files.createTempFile(folder.toPath(), "draft", ".tmp")
-        try {
-            Files.write(temporary, encode(saved).toString().toByteArray())
-            Files.move(
-                temporary,
-                file(draft.key).toPath(),
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING,
-            )
-        } finally {
-            Files.deleteIfExists(temporary)
-        }
+        file(draft.key).writeAtOnce(encode(saved).toString())
     }
 
     fun delete(key: DraftKey) {
@@ -113,66 +107,9 @@ internal class DraftFiles(folder: () -> File) {
             }
         }
         put("excerpts", encodeExcerpts(draft.excerpts))
-        put("files", encode(draft.files))
-        draft.aside?.let {
-            putJsonObject("aside") {
-                put("text", it.text)
-                put("excerpts", encodeExcerpts(it.excerpts))
-                put("files", encode(it.files))
-            }
-        }
+        put("files", encodeFiles(draft.files))
+        draft.aside?.let { put("aside", it.encode()) }
     }
-
-    private fun List<Excerpt>.masked() = map { it.copy(text = hideKeys(it.text)) }
-
-    private fun encodeExcerpts(excerpts: List<Excerpt>) = buildJsonArray {
-        for (excerpt in excerpts) addJsonObject {
-            put("kind", excerpt.kind.name)
-            put("source", excerpt.source)
-            put("text", excerpt.text)
-        }
-    }
-
-    private fun encode(files: List<SavedFile>) = buildJsonArray {
-        for ((attachment, since) in files) addJsonObject {
-            put("id", attachment.id)
-            put("kind", attachment.kind.name)
-            put("name", attachment.name)
-            put("size", attachment.size)
-            put("mediaType", attachment.mediaType)
-            put("durationMs", attachment.durationMs)
-            put("since", since)
-        }
-    }
-
-    private fun JsonObject.text(name: String) = getValue(name).jsonPrimitive.contentOrNull
-
-    private fun JsonObject.needed(name: String) = requireNotNull(text(name))
-
-    private fun files(row: JsonObject) =
-        row.getValue("files").jsonArray.map {
-            val file = it.jsonObject
-            val attachment =
-                Attachment(
-                    file.needed("id"),
-                    AttachmentKind.valueOf(file.needed("kind")),
-                    file.needed("name"),
-                    file.needed("size").toLong(),
-                    file.text("mediaType"),
-                    file.text("durationMs")?.toLong(),
-                )
-            SavedFile(attachment, file.needed("since").toLong())
-        }
-
-    private fun excerpts(row: JsonObject) =
-        row["excerpts"]?.jsonArray.orEmpty().map {
-            val excerpt = it.jsonObject
-            Excerpt(
-                ExcerptKind.entries.find { it.name == excerpt.needed("kind") } ?: ExcerptKind.QUOTE,
-                excerpt.needed("source"),
-                excerpt.needed("text"),
-            )
-        }
 
     private fun decode(row: JsonObject): Pair<Long, SavedDraft> {
         val from =
@@ -188,10 +125,81 @@ internal class DraftFiles(folder: () -> File) {
                 row.needed("hidden").toBooleanStrict(),
                 row["edits"]?.jsonPrimitive?.contentOrNull,
                 excerpts(row),
-                row["aside"]?.jsonObject?.let {
-                    SavedText(it.needed("text"), files(it), excerpts(it))
-                },
+                row["aside"]?.jsonObject?.let(::savedText),
             )
         return row.needed("at").toLong() to draft
+    }
+}
+
+private fun encodeExcerpts(excerpts: List<Excerpt>) = buildJsonArray {
+    for (excerpt in excerpts) addJsonObject {
+        put("kind", excerpt.kind.name)
+        put("source", excerpt.source)
+        put("text", excerpt.text)
+    }
+}
+
+private fun encodeFiles(files: List<SavedFile>) = buildJsonArray {
+    for ((attachment, since) in files) addJsonObject {
+        put("id", attachment.id)
+        put("kind", attachment.kind.name)
+        put("name", attachment.name)
+        put("size", attachment.size)
+        put("mediaType", attachment.mediaType)
+        put("durationMs", attachment.durationMs)
+        put("since", since)
+    }
+}
+
+internal fun JsonObject.text(name: String) = get(name)?.jsonPrimitive?.contentOrNull
+
+internal fun JsonObject.needed(name: String) = requireNotNull(text(name))
+
+private fun files(row: JsonObject) =
+    row.getValue("files").jsonArray.map {
+        val file = it.jsonObject
+        val attachment =
+            Attachment(
+                file.needed("id"),
+                AttachmentKind.valueOf(file.needed("kind")),
+                file.needed("name"),
+                file.needed("size").toLong(),
+                file.text("mediaType"),
+                file.text("durationMs")?.toLong(),
+            )
+        SavedFile(attachment, file.needed("since").toLong())
+    }
+
+private fun excerpts(row: JsonObject) =
+    row["excerpts"]?.jsonArray.orEmpty().map {
+        val excerpt = it.jsonObject
+        Excerpt(
+            ExcerptKind.entries.find { it.name == excerpt.needed("kind") } ?: ExcerptKind.QUOTE,
+            excerpt.needed("source"),
+            excerpt.needed("text"),
+        )
+    }
+
+internal fun SavedText.encode() = buildJsonObject {
+    put("text", text)
+    put("excerpts", encodeExcerpts(excerpts))
+    put("files", encodeFiles(files))
+}
+
+internal fun savedText(row: JsonObject) = SavedText(row.needed("text"), files(row), excerpts(row))
+
+/** Leaves the old file whole when the new one cannot be written. */
+internal fun File.writeAtOnce(text: String) {
+    val temporary = Files.createTempFile(checkNotNull(parentFile).toPath(), "draft", ".tmp")
+    try {
+        Files.write(temporary, text.toByteArray())
+        Files.move(
+            temporary,
+            toPath(),
+            StandardCopyOption.ATOMIC_MOVE,
+            StandardCopyOption.REPLACE_EXISTING,
+        )
+    } finally {
+        Files.deleteIfExists(temporary)
     }
 }
