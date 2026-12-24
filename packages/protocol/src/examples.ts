@@ -7117,6 +7117,11 @@ export const methodExamples: Record<
         ],
       },
       { project: apiId, env: [] },
+      {
+        project: apiId,
+        env: [{ name: "API_BASE", value: "https://next.example.test" }],
+        changed: ["API_BASE", "API_REGION"],
+      },
     ],
     result: [{}],
   },

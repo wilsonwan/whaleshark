@@ -13,8 +13,8 @@ export function ProjectVariables({ project, offline }: { project: Project; offli
         rows={project.env ?? []}
         locked={offline}
         saveFailure={saveFailure}
-        save={async (rows) => {
-          const outcome = await source.setProjectVariables(project.id, rows);
+        save={async (rows, changed) => {
+          const outcome = await source.setProjectVariables(project.id, rows, changed);
           setSaveFailure(outcome.ok ? null : outcome.failure.message);
           return outcome.ok;
         }}

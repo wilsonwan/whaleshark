@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join, relative } from "node:path";
-import type { AgentVariable } from "@whaleshark/protocol";
+import { maxAgentVariables, type AgentVariable } from "@whaleshark/protocol";
 import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import {
   agentPids,
@@ -103,6 +103,52 @@ describe("on one server", () => {
       ["WS_TEST_AGENT=agent (5)", "WS_TEST_BOTH=agent (5)"].join("\n"),
     );
     await clearAgentVariables(client);
+  });
+
+  test("two apps that change different variables at once keep both changes", async () => {
+    const [one, two] = await Promise.all([connect(), connect()]);
+    const project = await newProject(one);
+    const base = [
+      { name: "WS_TEST_A", value: "1" },
+      { name: "WS_TEST_B", value: "1" },
+    ];
+    await setVariables(one, project, base);
+    const value = "token-" + randomUUID();
+    const change = (client: ProtocolClient, env: AgentVariable[], changed: string[]) =>
+      client.client.call("projects.setVariables", { project, env, changed });
+    await Promise.all([
+      one.client.call("projects.setSecret", { project, name: "WS_TEST_KEY", value }),
+      change(two, [base[0]!, { name: "WS_TEST_B", value: "2" }], ["WS_TEST_B"]),
+      change(one, [base[1]!], ["WS_TEST_A"]),
+    ]);
+    expect((await entityData(one, "project", project)).env).toEqual([
+      { name: "WS_TEST_B", value: "2" },
+      { name: "WS_TEST_KEY", secret: true },
+    ]);
+    expect(storedFilesWith(value)).toHaveLength(1);
+
+    await change(one, [{ name: "WS_TEST_B", value: "3" }], ["WS_TEST_B"]);
+    await change(two, [{ name: "WS_TEST_B", value: "4" }], ["WS_TEST_B"]);
+    expect((await entityData(one, "project", project)).env?.[0]).toEqual({
+      name: "WS_TEST_B",
+      value: "4",
+    });
+  });
+
+  test("a change is refused when it would leave a project with too many variables", async () => {
+    const client = await connect();
+    const project = await newProject(client);
+    const full = Array.from({ length: maxAgentVariables }, (_, at) => ({
+      name: `WS_TEST_${at}`,
+      value: "x",
+    }));
+    await setVariables(client, project, full);
+    const one = { project, env: [{ name: "WS_TEST_MORE", value: "x" }], changed: ["WS_TEST_MORE"] };
+    expect(await refusal(client.client.call("projects.setVariables", one))).toMatchObject({
+      code: "invalid_params",
+      message: "A project has at most 32 environment variables",
+    });
+    expect((await entityData(client, "project", project)).env).toEqual(full);
   });
 
   test("a missing project secret fails the turn with an error that names it and the project", async () => {

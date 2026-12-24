@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { describe, expect, test, vi } from "vite-plus/test";
 import {
   agentsListResultSchema,
+  changedVariablesFeature,
   entityListSchema,
   itemExamples,
   timelineItemSchema,
@@ -1219,6 +1220,20 @@ describe("answering and the other actions", () => {
     expect(Object.keys(fake.requests[0]!.params as object)).toEqual(Object.keys(params));
     fake.reply({ outcome: "result", connection: 1, result: {} });
     expect(await result).toEqual({ ok: true, value: undefined });
+  });
+
+  test.each([
+    { features: [changedVariablesFeature], sent: { changed: ["B"] } },
+    { features: [], sent: {} },
+  ])("names the changed variables to a server with $features", async ({ features, sent }) => {
+    const fake = fakeServer(connectedState(1, "0.0.0", features));
+    const source = createServerSource(fake.server);
+    await flush();
+    const env = [{ name: "A", value: "1" }];
+    void source.setProjectVariables("p1", env, ["B"]);
+    await flush();
+    const request = fake.requests.find(({ method }) => method === "projects.setVariables");
+    expect(request?.params).toEqual({ project: "p1", env, ...sent });
   });
 
   test("starting passes the mode when there is one, and leaves it out when null", async () => {

@@ -140,10 +140,14 @@ describe("Projects page", () => {
       await user.click(within(form).getByLabelText("Value"));
       await user.paste("https://example.test");
       await user.click(within(form).getByRole("button", { name: "Save" }));
-      expect(save).toHaveBeenCalledExactlyOnceWith("a", [
-        { name: "OPENROUTER_API_KEY", secret: true },
-        { name: "API_BASE", value: "https://example.test" },
-      ]);
+      expect(save).toHaveBeenCalledExactlyOnceWith(
+        "a",
+        [
+          { name: "OPENROUTER_API_KEY", secret: true },
+          { name: "API_BASE", value: "https://example.test" },
+        ],
+        ["API_BASE"],
+      );
       expect(await within(panel).findByText("https://example.test")).toBeTruthy();
       await user.click(within(panel).getByRole("button", { name: "Remove OPENROUTER_API_KEY" }));
       expect(secret).toHaveBeenCalledExactlyOnceWith("a", "OPENROUTER_API_KEY", null);
@@ -179,6 +183,25 @@ describe("Projects page", () => {
       expect(await panel.findByText("plain")).toBeTruthy();
       expect(env()).toEqual([{ name: "API_TOKEN", value: "plain" }]);
       expect(setSecret).toHaveBeenCalledExactlyOnceWith("a", "API_TOKEN", null);
+    });
+
+    test("names the variables it renames and removes", async () => {
+      const { source, user, panel } = await showVariables([
+        { name: "API_BASE", value: "x" },
+        { name: "API_REGION", value: "north" },
+      ]);
+      const save = vi.spyOn(source, "setProjectVariables");
+      await user.click(panel.getByRole("button", { name: "Edit API_BASE" }));
+      const name = panel.getByLabelText("Name");
+      await user.clear(name);
+      await user.click(name);
+      await user.paste("API_URL");
+      await user.click(panel.getByRole("button", { name: "Save" }));
+      const region = { name: "API_REGION", value: "north" };
+      const url = { name: "API_URL", value: "x" };
+      expect(save).toHaveBeenLastCalledWith("a", [url, region], ["API_BASE", "API_URL"]);
+      await user.click(await panel.findByRole("button", { name: "Remove API_REGION" }));
+      expect(save).toHaveBeenLastCalledWith("a", [url], ["API_REGION"]);
     });
 
     test("says why a variable was not removed", async () => {

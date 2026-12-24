@@ -60,6 +60,7 @@ describe("the dictation methods", () => {
         "diagnostics",
         "queue-edits",
         "message-keys",
+        "changed-variables",
         "record-receiver",
         "guests",
         "guest-notices",

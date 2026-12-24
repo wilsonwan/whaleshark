@@ -630,7 +630,12 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   createProject: (...args: [...T, input: Params<"projects.create">]) => Promise<Outcome<Project>>;
   renameProject: (id: string, name: string) => Promise<Outcome<void>>;
   setProjectTrust: (id: string, trust: ProjectTrust) => Promise<Outcome<void>>;
-  setProjectVariables: (id: string, env: AgentVariable[]) => Promise<Outcome<void>>;
+  /** `changed` names the variables to change or remove; the project's others stay as they are. */
+  setProjectVariables: (
+    id: string,
+    env: AgentVariable[],
+    changed: string[],
+  ) => Promise<Outcome<void>>;
   /** Saves the value of a secret variable of a project, or deletes it with a null value. */
   setProjectSecret: (id: string, name: string, value: string | null) => Promise<Outcome<void>>;
   /** What removing the project would stop and delete now, as its server counts it. */

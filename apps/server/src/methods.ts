@@ -1145,8 +1145,8 @@ function serverHandlers(
       reopenAgentSessions(agent);
       return {};
     },
-    "projects.setVariables": ({ project, env }) => {
-      if (projects.setVariables(project, env)) {
+    "projects.setVariables": ({ project, env, changed }) => {
+      if (projects.setVariables(project, env, changed)) {
         projectVariables.prune();
         reopenProjectSessions(project);
       }

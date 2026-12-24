@@ -7,6 +7,7 @@ import {
   copyIgnoredSchema,
   defaultCopyIgnored,
   errorCode,
+  maxAgentVariables,
   maxPathLength,
   maxProjectNameLength,
   type Project,
@@ -16,6 +17,7 @@ import {
   type ProjectWorktreeSettings,
   worktreeBaseSchema,
 } from "@whaleshark/protocol";
+import { withChangedEntries } from "./changed-entries.ts";
 import type { Directory } from "./directory.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
@@ -243,12 +245,21 @@ export class Projects {
     return this.trustStored(id, trust);
   }
 
-  /** Replaces the project's environment variables. Returns whether they changed. */
-  setVariables(id: string, env: AgentVariable[]): boolean {
+  /**
+   * Replaces the project's environment variables, or with `changed` only those of these names.
+   * Returns whether they changed.
+   */
+  setVariables(id: string, sent: AgentVariable[], changed?: readonly string[]): boolean {
     const current = this.#byId.get(id);
     if (!current) {
       throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
     }
+    const env = changed ? withChangedEntries(current.env, sent, changed, ({ name }) => name) : sent;
+    if (env.length > maxAgentVariables)
+      throw new MethodError(
+        errorCode.invalidParams,
+        `A project has at most ${maxAgentVariables} environment variables`,
+      );
     if (JSON.stringify(current.env) === JSON.stringify(env)) return false;
     this.#transaction((db) => {
       db.prepare("UPDATE projects SET env = ? WHERE id = ?").run(JSON.stringify(env), id);

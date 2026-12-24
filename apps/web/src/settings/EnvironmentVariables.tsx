@@ -52,8 +52,11 @@ export function EnvironmentVariables({
   locked: boolean;
   /** Why the last change of the agent's preferences was not taken, if it was not. */
   saveFailure: string | null;
-  /** Saves the plain variables and the listing of secret ones. Resolves whether it was taken. */
-  save: (rows: AgentVariable[]) => Promise<boolean>;
+  /**
+    Saves the plain variables and the listing of secret ones. `changed` names those that differ or
+    are gone. Resolves whether it was taken.
+  */
+  save: (rows: AgentVariable[], changed: string[]) => Promise<boolean>;
   /** Saves or, with null, deletes a secret value. Resolves a failure message, or null. */
   setSecret: (name: string, value: string | null) => Promise<string | null>;
 }) {
@@ -81,12 +84,16 @@ export function EnvironmentVariables({
       setFailure(refused);
       return refused === null;
     });
-  const saveRows = async (next: AgentVariable[]) => {
-    const taken = await save(next);
+  const saveRows = async (next: AgentVariable[], changed: string[]) => {
+    const taken = await save(next, changed);
     setSaved(taken);
     return taken;
   };
-  const without = (row: AgentVariable) => rows.filter((each) => each !== row);
+  const remove = (row: AgentVariable) =>
+    saveRows(
+      rows.filter((each) => each !== row),
+      [row.name],
+    );
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -96,7 +103,7 @@ export function EnvironmentVariables({
     const { name, value, editing } = draft;
     const taken = draft.secret
       ? await run(async () => {
-          if (editing && editing.name !== name && !(await saveRows(without(editing)))) return false;
+          if (editing && editing.name !== name && !(await remove(editing))) return false;
           const refused = await setSecret(name, value);
           setFailure(refused);
           return refused === null;
@@ -106,6 +113,7 @@ export function EnvironmentVariables({
             editing
               ? rows.map((row) => (row.name === editing.name ? { name, value } : row))
               : [...rows, { name, value }],
+            editing && editing.name !== name ? [editing.name, name] : [name],
           );
           if (taken && editing && "secret" in editing) setFailure(await setSecret(name, null));
           return taken;
@@ -170,9 +178,7 @@ export function EnvironmentVariables({
                   aria-label={`Remove ${row.name}`}
                   disabled={disabled}
                   onClick={() =>
-                    void ("value" in row
-                      ? run(() => saveRows(without(row)))
-                      : secret(row.name, null))
+                    void ("value" in row ? run(() => remove(row)) : secret(row.name, null))
                   }
                 >
                   Remove
