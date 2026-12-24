@@ -598,6 +598,18 @@ describe("gitMessage", () => {
     expect(gitMessage("\n\n")).toBe("Git failed without giving a reason.");
   });
 
+  test.each(["No space left on device", "Disk quota exceeded"])(
+    "says that the disk is full, whatever line Git ends with: %s",
+    (reason) => {
+      expect(
+        gitMessage(
+          `error: unable to write file big.bin: ${reason}\nfatal: cannot create worktree\n`,
+        ),
+      ).toBe("The computer's disk is full. Free some space on it, then try again.");
+      expect(gitMessage(`fatal: no file named '${reason}' here`)).toContain("no file named");
+    },
+  );
+
   test("replaces the credentials of a URL by ***, before it cuts", () => {
     const user = gitMessage("fatal: unable to access 'https://ada:secret@example.com/x.git/': 403");
     expect(user).toBe("fatal: unable to access 'https://***@example.com/x.git/': 403");

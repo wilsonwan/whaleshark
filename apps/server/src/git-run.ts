@@ -42,6 +42,8 @@ export const gitBusyMessage = "The server is running too many Git commands. Try 
 
 const tooLargeMessage = "Git's output passed its limit.";
 
+const fullDiskMessage = "The computer's disk is full. Free some space on it, then try again.";
+
 const noReasonMessage = "Git failed without giving a reason.";
 
 const versionKeptMs = 60_000;
@@ -108,6 +110,7 @@ export function gitMessage(
   hidden: readonly string[] = [],
   folders: readonly string[] = [],
 ): string {
+  if (/: (No space left on device|Disk quota exceeded)$/m.test(stderr)) return fullDiskMessage;
   let text = stderr.replace(credentialPattern, "://***@");
   const replacements = [
     ...hidden.map((path) => [path, "the file"] as const),
