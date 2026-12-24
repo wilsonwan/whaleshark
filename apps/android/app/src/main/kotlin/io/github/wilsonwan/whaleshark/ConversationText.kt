@@ -194,12 +194,24 @@ private fun rememberParsedBlocks(
     return blocks
 }
 
+/** The blocks of the [source]. There are none until it is parsed for the first time. */
 @Composable
-internal fun Markdown(source: MarkdownSource, cache: MarkdownCache, onParsed: () -> Unit) {
+internal fun rememberMarkdown(
+    source: MarkdownSource,
+    cache: MarkdownCache,
+    onParsed: () -> Unit,
+): List<MarkdownBlock> {
     val ready = remember(cache, source) { source.plain ?: cache.cached(source) }
-    val blocks =
-        if (ready != null && !source.streaming) ready
-        else rememberParsedBlocks(source, cache, ready, onParsed)
+    return if (ready != null && !source.streaming) ready
+    else rememberParsedBlocks(source, cache, ready, onParsed)
+}
+
+@Composable
+internal fun Markdown(source: MarkdownSource, cache: MarkdownCache, onParsed: () -> Unit) =
+    Markdown(source, rememberMarkdown(source, cache, onParsed))
+
+@Composable
+internal fun Markdown(source: MarkdownSource, blocks: List<MarkdownBlock>) {
     var address by remember { mutableStateOf<String?>(null) }
     val present = remember(source.id) { IntArray(1) { blocks.size } }
     val open = remember { { url: String -> address = url } }

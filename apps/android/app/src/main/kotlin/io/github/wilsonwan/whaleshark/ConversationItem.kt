@@ -70,20 +70,8 @@ internal fun ConversationItem(
         when (val content = item.content) {
             is ItemContent.User -> UserText(content, item.id, subagents.sessionTitle)
             is ItemContent.Page -> VisualItem(content, visuals, keep)
-            is ItemContent.Agent -> {
-                val source = checkNotNull(row.markdown)
-                Copyable(source.text, markdown = true, speech) {
-                    Markdown(source, cache, onParsed)
-                }
-                if (speech != null && lastAnswer)
-                    QuietLine(
-                        speech.label,
-                        "read-aloud",
-                        icon = if (speech.on) LineIcons.square else LineIcons.volume2,
-                        opens = false,
-                        open = speech.toggle,
-                    )
-            }
+            is ItemContent.Agent ->
+                Answer(checkNotNull(row.markdown), cache, speech, lastAnswer, onParsed)
             is ItemContent.Notice ->
                 Surface(
                     Modifier.fillMaxWidth(),
@@ -119,6 +107,26 @@ internal fun ConversationItem(
                 Mark(LineIcons.circleAlert, "This item needs a newer version of the app.")
         }
     }
+}
+
+@Composable
+private fun Answer(
+    source: MarkdownSource,
+    cache: MarkdownCache,
+    speech: Speech?,
+    last: Boolean,
+    onParsed: () -> Unit,
+) {
+    val blocks = rememberMarkdown(source, cache, onParsed)
+    Copyable(source.text, markdown = true, speech) { Markdown(source, blocks) }
+    if (speech != null && last && blocks.isNotEmpty())
+        QuietLine(
+            speech.label,
+            "read-aloud",
+            icon = if (speech.on) LineIcons.square else LineIcons.volume2,
+            opens = false,
+            open = speech.toggle,
+        )
 }
 
 /** One step with what came out of it. */

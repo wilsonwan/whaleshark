@@ -152,6 +152,28 @@ class ConversationTest {
     }
 
     @Test
+    fun readingAloudIsOfferedOnceTheAnswerHasItsPlace() = runTest {
+        val cache = MarkdownCache(worker = StandardTestDispatcher(testScheduler))
+        val answer =
+            examples.first().copy(content = ItemContent.Agent("A", null, "**Done**", false))
+        var read = 0
+        show {
+            ConversationItem(
+                conversationRows(listOf(answer)).single(),
+                "fake",
+                cache,
+                speech = remember { Speech(false) { read++ } },
+                lastAnswer = true,
+            )
+        }
+        compose.onNodeWithTag("read-aloud").assertDoesNotExist()
+        testScheduler.runCurrent()
+        await(hasText("Done"))
+        compose.onNodeWithTag("read-aloud").performClick()
+        assertEquals(1, read)
+    }
+
+    @Test
     fun aCachedStreamStaysVisibleWhileItsNextRevisionIsPending() = runTest {
         var now = 0L
         val cache = MarkdownCache(now = { now }, worker = StandardTestDispatcher(testScheduler))
