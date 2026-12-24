@@ -128,10 +128,14 @@ files, and is not read for the text. The page says so. Press **Include** to take
 
 ### From the phone
 
-1. In the menu of the session, choose **Changes**. All files are chosen. To leave some out, press
-   **Choose files** in the menu of that page.
-2. Write a message and press **Commit**.
-3. The button at the bottom then offers what comes next: **Pull**, **Push** or **Open pull request**.
+1. In the menu of the session, choose **Changes**. The text of the commit is written for you. Change
+   it if you like. The wand writes it again.
+2. Press **Commit and push**. On the main branch the button says so, and **Start a branch** moves the
+   changes to a new branch first.
+3. The button then offers **Open a PR**. After that the PR stands there with its checks.
+
+The arrow beside the button has the other ways: only commit, do it all in one go, or choose files. A
+file that is left out because it likely holds a secret stands below the button, with **Include**.
 
 **Fetch**, **Pull** and **Push** are in the menu of that page too. If files are in conflict, **Ask the
 agent** puts a request into the message box.

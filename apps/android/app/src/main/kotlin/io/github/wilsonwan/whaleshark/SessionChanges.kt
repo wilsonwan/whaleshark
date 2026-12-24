@@ -63,6 +63,10 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
     /** Whether the person chooses which files go into the commit. */
     var choosing by mutableStateOf(false)
 
+    /** Whether each file shows if it goes into the commit. */
+    val showsChoice
+        get() = choosing || !work.allChosen
+
     /** Starts anew for a page that opens. What was typed for a commit stays. */
     fun enter() {
         showing = machine.filesShowChanges
@@ -153,6 +157,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         task?.cancel()
         loading = true
         failure = null
+        if (showing) work.wantMessage()
         task =
             machine.scope.launch {
                 val result = machine.actions.gitStatus(connection, session)
