@@ -388,6 +388,7 @@ export class Schedules {
 
   wake() {
     if (this.#stop.signal.aborted) return;
+    this.#undoFastClock();
     for (const row of this.#store.due(this.#clock.now())) {
       const schedule = this.#store.find(String(row.id));
       const now = this.#clock.now();
@@ -396,6 +397,20 @@ export class Schedules {
         this.#claim(schedule, due, now, "timed");
     }
     this.#pump();
+  }
+
+  #undoFastClock() {
+    const now = this.#clock.now();
+    for (const { id, trigger, nextDueAt } of this.#store.later(now)) {
+      if (trigger.time.kind === "once" || nextDueAt === null) continue;
+      const next = nextTime(trigger.time, now);
+      if (next === null || next >= nextDueAt) continue;
+      inTransaction(this.#options.db, () => {
+        this.#store.forgetMissed(id, now);
+        this.#store.advance(id, next);
+      });
+      this.#publish(id);
+    }
   }
 
   #claim(schedule: Schedule, dueAt: number, now: number, source: "timed" | "manual" | "tool") {
