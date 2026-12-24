@@ -22,6 +22,7 @@ import {
   type OwnCopy,
 } from "./own-copy.ts";
 import type { CopyItem } from "./program/wire.ts";
+import { SetBack } from "./set-back.ts";
 import { lengths, LoanStore, longestWaitMs, type StoredLoan } from "./store.ts";
 
 /** How long a loan waits for a link that uses it. */
@@ -81,6 +82,7 @@ export class Lending {
   readonly #over = new Map<string, number>();
   /** Those that the hub has to be told on the line that is open. */
   readonly #toTell = new Set<string>();
+  readonly #setBack = new SetBack();
   #expiry: unknown;
 
   constructor(options: LendingOptions) {
@@ -104,6 +106,8 @@ export class Lending {
   start(): void {
     const { directory, clock } = this.#options;
     const { id, isHere } = this.#options.hub();
+    for (const loan of this.#store.loans(isHere ? null : id)) this.#setBack.saw(loan.made);
+    this.#followClock();
     for (const loan of this.#store.loans(isHere ? null : id)) {
       if (loan.until <= clock.now()) this.#store.remove(loan.id);
       else if (loan.over) this.#over.set(loan.id, loan.until);
@@ -180,6 +184,7 @@ export class Lending {
         errorCode.limitReached,
         `This computer lends ${maxGuestLoans} times already. Stop one first.`,
       );
+    this.#followClock();
     const now = clock.now();
     const from = before?.scope === "new" ? before.after : undefined;
     const loan: StoredLoan = {
@@ -265,7 +270,21 @@ export class Lending {
     }, left);
   }
 
+  /** Moves every end back when the clock was set back, so that nothing is lent for longer. */
+  #followClock(): void {
+    const ms = this.#setBack.by(this.#options.clock.now());
+    if (!ms) return;
+    this.#store.setBack(ms);
+    for (const lent of this.#lent.values()) {
+      const { made, until } = lent.loan;
+      lent.loan = { ...lent.loan, made: made - ms, until: until - ms };
+    }
+    for (const [id, until] of this.#over) this.#over.set(id, until - ms);
+    if (this.#lent.size) this.#options.changed();
+  }
+
   #endDue(): void {
+    this.#followClock();
     const now = this.#options.clock.now();
     for (const { loan } of this.#lent.values()) if (this.#dueOf(loan) <= now) this.#end(loan.id);
     for (const [id, until] of this.#over) if (until <= now) this.#forget(id);

@@ -30,10 +30,25 @@ export class Share {
 
   /** How many milliseconds nothing more may be read, or 0. */
   take(bytes: number, lines: number): number {
+    this.#gain();
+    return this.#spend(bytes + lines * lineBytes);
+  }
+
+  /** Like `take`, but what is owed does not grow over what may be sent at once. */
+  takeWithin(bytes: number): number {
+    this.#gain();
+    return this.#spend(Math.min(bytes, Math.max(0, this.#left + this.#atOnce)));
+  }
+
+  #gain(): void {
     const now = this.#clock.now();
     const gained = (Math.max(0, now - this.#at) / 1000) * this.#perSecond;
     this.#at = now;
-    this.#left = Math.min(this.#atOnce, this.#left + gained) - bytes - lines * lineBytes;
+    this.#left = Math.min(this.#atOnce, this.#left + gained);
+  }
+
+  #spend(bytes: number): number {
+    this.#left -= bytes;
     return this.#left >= 0 ? 0 : Math.ceil((-this.#left / this.#perSecond) * 1000);
   }
 }
@@ -54,7 +69,7 @@ export class ComputerLimits {
   /** How many milliseconds nothing may be read of a new connection, or 0. */
   connect(): number {
     const crowded = this.#busyMs - (connectionsAtOnce - 1) * betweenConnectionsMs;
-    return Math.max(this.share.take(connectionBytes, 0), crowded, 0);
+    return Math.max(this.share.takeWithin(connectionBytes), crowded, 0);
   }
 
   reads(): void {

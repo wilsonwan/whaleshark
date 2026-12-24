@@ -129,6 +129,13 @@ export class GuestStore {
       );
   }
 
+  /** Moves every time of the links back, as the clock was. */
+  setBack(ms: number): void {
+    this.#db
+      .prepare("UPDATE guest_links SET made = made - ?, until = until - ?, away = away - ?")
+      .run(ms, ms, ms);
+  }
+
   away(id: string, since: number | null): void {
     this.#db.prepare("UPDATE guest_links SET away = ? WHERE id = ?").run(since, id);
   }
@@ -252,6 +259,11 @@ export class LoanStore {
         Number(loan.used),
         Number(loan.over),
       );
+  }
+
+  /** Moves every time of the loans back, as the clock was. */
+  setBack(ms: number): void {
+    this.#db.prepare("UPDATE guest_loans SET made = made - ?, until = until - ?").run(ms, ms);
   }
 
   use(id: string): void {

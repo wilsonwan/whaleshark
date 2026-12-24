@@ -1164,15 +1164,15 @@ A guest watches one session in a browser, with a link that a person made. The se
 
 A link has an `id`, its `session`, `name`, `scope`, `lasts` and `suggest`, and:
 
-| Field        | Value                                                                                                   |
-| ------------ | ------------------------------------------------------------------------------------------------------- |
-| `madeAt`     | When it was made.                                                                                       |
-| `until`      | When it ends. A restart of the server does not change it.                                               |
-| `openedAt`   | When a browser opened it, or `null`. No other browser can from then on.                                 |
-| `lastSeenAt` | When a page of it was last open, or `null`.                                                             |
-| `watching`   | How many pages show it now, at most 3.                                                                  |
-| `problem`    | Why guests cannot be served now, in words for the person. Absent while they can.                        |
-| `suggestion` | What the guest suggests: `id`, `text` of at most 4,000 characters and `at`. Absent while there is none. |
+| Field        | Value                                                                                                                    |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `madeAt`     | When it was made.                                                                                                        |
+| `until`      | When it ends. A restart of the server does not change it. When the clock of the computer is set back, it moves back too. |
+| `openedAt`   | When a browser opened it, or `null`. No other browser can from then on.                                                  |
+| `lastSeenAt` | When a page of it was last open, or `null`.                                                                              |
+| `watching`   | How many pages show it now, at most 3.                                                                                   |
+| `problem`    | Why guests cannot be served now, in words for the person. Absent while they can.                                         |
+| `suggestion` | What the guest suggests: `id`, `text` of at most 4,000 characters and `at`. Absent while there is none.                  |
 
 One suggestion of a link waits at a time, and a guest can send 20 in an hour. A suggestion is no message of the session, and no agent sees it. An app shows it as the words of a stranger.
 
@@ -1191,7 +1191,7 @@ A guest can also watch a session of a computer that joined the hub. That compute
 - `guests.renew` of such a link needs another loan of the same session as `loan`.
 - `guests.takeBack` at the computer ends the loan and its link. So does `guests.stop` at the hub. The computer ends its loans by itself when their time is over, when the session is archived or removed, and when another hub or none is chosen.
 - When the hub cannot be reached, `guests.takeBack` still ends the loan at once: the computer sends nothing more of it. The link stands at the hub with the last copy, marked as not live, and ends once the computer reaches the hub again. `guests.stop` at the hub ends it at once.
-- The hub ends the link itself when its time is over, and when the computer was away for 24 hours without a break. That is counted by the clock, also while the hub sleeps or is off.
+- The hub ends the link itself when its time is over, and when the computer was away for 24 hours without a break. That is counted by the clock, also while the hub sleeps or is off. The times of links and loans move back with a clock that is set back, so nothing lasts longer.
 
 `loans` in the state of the computer holds what it lends, at most 20: `id`, `session`, `name`, `scope`, `lasts`, `until`, `used`, `watching` and, while the hub cannot be reached, `problem`. The link at the hub has the same `from`, and a `problem` while its computer is away. The guest then reads that the page is not live now.
 
