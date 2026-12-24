@@ -213,6 +213,11 @@ class RequestInTheBoxTest : ConversationFixture() {
         assertEquals("half written", checkNotNull(sessions.composer).draft.text)
         text("The question no longer waits for an answer. What you wrote is in the box.")
             .assertExists()
+        assertNull(checkNotNull(sessions.composer).failure)
+        tag("message").performTextInput("!")
+        settle()
+        text("The question no longer waits for an answer. What you wrote is in the box.")
+            .assertDoesNotExist()
     }
 
     @Test

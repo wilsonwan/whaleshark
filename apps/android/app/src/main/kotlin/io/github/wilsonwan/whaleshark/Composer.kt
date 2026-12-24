@@ -243,6 +243,9 @@ internal fun Composer(
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             warning?.let { MessageLine(it) }
             controls.failure?.let { MessageLine(it) }
+            controls.note?.let {
+                MessageLine(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (controls.failure != null && controls.tooOldToSwitch) UpdateHere(controls.machine)
             controls.request
                 ?.takeIf { it.sheet == null && (it.closed || ask == null) }

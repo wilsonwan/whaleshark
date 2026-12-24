@@ -211,7 +211,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         val why = "The $asked no longer waits for an answer. What you wrote is in the box."
         val box = DraftKey(machine.machineId, composer.id)
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            machine.drafts.giveBack(box, Draft(words.joinToString("\n")), why)
+            machine.drafts.giveBack(box, Draft(words.joinToString("\n")), why, failed = false)
         }
     }
 

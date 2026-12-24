@@ -1084,7 +1084,9 @@ describe("a written answer that nothing took", () => {
       await user.type(await screen.findByRole("textbox", { name }), "Ports first");
       act(() => source.put({ sessions: [session("a", { state: "working" })] }));
       expect(box().value).toBe("Follow up\nPorts first");
-      expect(screen.getByText(why + inBox)).toBeTruthy();
+      expect(screen.getByText(why + inBox).className).toContain("text-muted");
+      await user.type(box(), "!");
+      expect(screen.queryByText(why + inBox)).toBeNull();
     },
   );
 

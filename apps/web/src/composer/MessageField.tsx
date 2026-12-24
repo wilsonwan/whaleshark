@@ -79,7 +79,7 @@ export function MessageField({
   const own = useRef<HTMLTextAreaElement | null>(null);
   const field = fieldRef ?? own;
   const source = useSource();
-  const { chips, taking, failure, insertion, excerpts, dictation } = draft.read();
+  const { chips, taking, failure, note, insertion, excerpts, dictation } = draft.read();
   const preview = activeRecording(draft)?.preview;
   const hears = hearsMicrophone(dictation);
   const unheard = useUnheard(ongoingSound, hears);
@@ -431,6 +431,7 @@ export function MessageField({
             <Revealed text={failure} />
           </p>
         ) : null}
+        {note && <p className="px-3 text-small text-muted">{note}</p>}
       </div>
     </div>
   );

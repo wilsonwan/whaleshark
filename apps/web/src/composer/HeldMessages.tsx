@@ -69,7 +69,7 @@ export function HeldMessages({
 
   const loseEdit = (reason: string) => {
     const text = written.current;
-    if (editing && text !== editing.text) keepWords(draft, text, reason);
+    if (editing && text !== editing.text) keepWords(draft, text, { failure: reason });
     setEditing(undefined);
     setFailure(null);
   };

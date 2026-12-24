@@ -93,7 +93,7 @@ export function WaitingMessages({
 
   const loseEdit = (reason: string) => {
     const text = written.current;
-    if (editing && text !== editing.text) keepWords(draft, text, reason);
+    if (editing && text !== editing.text) keepWords(draft, text, { failure: reason });
     setEditing(undefined);
   };
   const loseMessage = useEffectEvent(() => loseEdit(changeLeftText));
@@ -129,7 +129,7 @@ export function WaitingMessages({
     const outcome = await run(entry, () => source.editQueued(session.id, entry.id, text, ids));
     saving.current = false;
     if (!outcome.ok) {
-      if (gone.current) keepWords(draft, text, outcome.failure.message);
+      if (gone.current) keepWords(draft, text, { failure: outcome.failure.message });
       return;
     }
     const attachments = entry.attachments?.filter(({ id }) => ids.includes(id));
@@ -169,7 +169,7 @@ export function WaitingMessages({
     expect((all) => putBack(all, [{ entry, after }]));
     if (!(await removed).ok) return;
     const outcome = await run(entry, () => source.restoreQueued(session.id, entry.id));
-    if (!outcome.ok) keepWords(draft, entry.text, outcome.failure.message);
+    if (!outcome.ok) keepWords(draft, entry.text, { failure: outcome.failure.message });
   };
 
   useEffect(() => {
