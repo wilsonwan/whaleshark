@@ -10,6 +10,7 @@ import { AgentRecords, endLeftoverAgents, prepareRecordsFolder } from "./agent-r
 import { removeEmptyTitleFolders } from "./title-queue.ts";
 import { prepareDataDir } from "./data-dir.ts";
 import { ExitError, exitCode } from "./exit.ts";
+import { freeSpace as diskSpace, refuseWhenFull } from "./full-disk.ts";
 import { acquireLock } from "./lock.ts";
 import { log } from "./log.ts";
 import { isDamageError, isStorageError } from "./database.ts";
@@ -49,6 +50,8 @@ export interface ServerSetup {
   clock?: SessionClock;
   /** Limits on held output, for tests that reach them without the real sizes. */
   outputLimits?: Pick<PoolOptions, "maxHeldBytes" | "maxHeldOutputBytes">;
+  /** The free bytes of the disk that holds a folder, for tests that fill it. */
+  freeSpace?: (folder: string) => number;
 }
 
 const stopSignals = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
@@ -134,7 +137,14 @@ interface Running {
 
 async function start(
   dataDir: string,
-  { migrations, handlers, hostName, clock = systemSessionClock, outputLimits }: ServerSetup,
+  {
+    migrations,
+    handlers,
+    hostName,
+    clock = systemSessionClock,
+    outputLimits,
+    freeSpace = diskSpace,
+  }: ServerSetup,
   pendingSignal: () => StopSignal | undefined,
 ): Promise<Running> {
   const realDataDir = step("data_folder", () => prepareDataDir(dataDir));
@@ -156,6 +166,7 @@ async function start(
     log("Stopped");
     process.exit(exitCode.stopped);
   }
+  db.watchDisk({ free: () => freeSpace(realDataDir), log, fail });
   const recordsFolder = prepareRecordsFolder(realDataDir);
   await step("leftover_agents", () => endLeftoverAgents({ folder: recordsFolder, log, clock }));
   await step("clones", () =>
@@ -187,19 +198,22 @@ async function start(
     app: serverApp,
     log,
     handlers: step("sessions", () =>
-      handlers({
-        directory,
-        db,
-        dataDir: realDataDir,
-        home: homedir(),
-        uid,
-        log,
-        onStop: (close) => stopWork.push(close),
-        fail,
-        processes,
-        tools,
-        machine,
-      }),
+      refuseWhenFull(
+        handlers({
+          directory,
+          db,
+          dataDir: realDataDir,
+          home: homedir(),
+          uid,
+          log,
+          onStop: (close) => stopWork.push(close),
+          fail,
+          processes,
+          tools,
+          machine,
+        }),
+        () => db.isFull(),
+      ),
     ),
     escalate: (error) => {
       if (isDamageError(error) || isStorageError(error)) fail(error);
