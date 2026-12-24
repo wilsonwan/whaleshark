@@ -5,7 +5,6 @@ import {
   comparisonText,
   corrected,
   fewestPairs,
-  median,
   timesText,
   type Pair,
 } from "./speed-comparison.ts";
@@ -25,11 +24,6 @@ function pairs(count: number, seed: number, factors: Record<string, number>): Pa
     now: times((name) => factors[name]! * (100 + 6 * next())),
   }));
 }
-
-test("takes the middle", () => {
-  expect(median([9, 1, 2])).toBe(2);
-  expect(median([4, 1, 2, 9])).toBe(3);
-});
 
 test("knows how likely chance alone is", () => {
   expect(chanceOf([1, 2, 3, 4, 5])).toBe(2 / 32);

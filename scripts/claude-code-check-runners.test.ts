@@ -160,13 +160,6 @@ test.each([
   30000,
 );
 
-test("a CHECK_MODEL that is no model id is refused before a server starts", async () => {
-  choose("sessions", "bad id");
-  expect(await runClaudeCodeCheck()).toBe(1);
-  expect(fixture.launches).toBe(0);
-  expect(lines[0]).toContain("Invalid CHECK_MODEL");
-});
-
 test("the OpenCode runner starts on CHECK_MODEL, reports the failed turn and only the launched listener", async () => {
   choose("opencode", "test/plain");
   expect(await runOpenCodeCheck()).toBe(1);

@@ -676,7 +676,9 @@ internal fun ShellScreen(shell: Shell) {
                                 HomeActions(
                                     open = { id, session, place ->
                                         find(id)?.let {
-                                            it.sessions?.place = place
+                                            it.sessions?.place = place?.run {
+                                                SessionPlace(this.session, item, seq)
+                                            }
                                             openSession(it, session)
                                         }
                                     },
@@ -1375,7 +1377,10 @@ internal fun ShellScreen(shell: Shell) {
                                                                     over = it
                                                                 }
                                                         else ->
-                                                            key(current.sessions) {
+                                                            key(
+                                                                current.entry.id,
+                                                                current.sessions.made,
+                                                            ) {
                                                                 when {
                                                                     route == STARTING ->
                                                                         StartingPane(

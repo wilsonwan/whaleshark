@@ -94,6 +94,7 @@ internal class Drafts(
     val automations: AutomationForms = AutomationForms(),
 ) {
     val answers = HalfAnswers()
+    val work = HalfWork()
     val forge = io.github.wilsonwan.whaleshark.forge.ForgeWork()
     private var entries by mutableStateOf<Map<DraftKey, Draft>>(emptyMap())
     val warnings = mutableStateMapOf<DraftKey, String>()
@@ -308,6 +309,7 @@ internal class Drafts(
 
     fun removeMachine(id: String) {
         answers.removeMachine(id)
+        work.removeMachine(id)
         automations.removeMachine(id)
         asides.keys.filter { it.machine == id }.forEach(::dropAside)
         entries
