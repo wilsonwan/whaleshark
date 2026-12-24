@@ -108,6 +108,14 @@ class RequestPanelTest : ConversationFixture() {
     }
 
     @Test
+    fun aRequestSaysWhatAYesAllowsBeyondTheCommand() = runTest {
+        val machine = open(0)
+        machine.showRequest(1, details(373))
+        settle()
+        panelText("Runs outside the sandbox").assertExists()
+    }
+
+    @Test
     fun aToolIsAskedAboutInWordsWithTheRawInputUnderDetails() = runTest {
         val machine = open(0)
         val raw = """{"note":"b","url":"https://x"}"""

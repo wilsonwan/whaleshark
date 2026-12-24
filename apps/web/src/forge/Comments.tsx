@@ -113,7 +113,7 @@ export function Activity({
 }) {
   const [page, setPage] = useState(() => appendComments([], issue.commentPage));
   const load = useRead();
-  const { comment, disabled } = useContext(ItemEdits);
+  const { comment, commentWaits, disabled } = useContext(ItemEdits);
   const slots = useContext(ItemSlots);
   function more() {
     load.read(
@@ -159,7 +159,7 @@ export function Activity({
             disabledLook,
           )}
         >
-          Write a comment
+          {commentWaits ? "Continue your comment" : "Write a comment"}
         </button>
       )}
     </div>

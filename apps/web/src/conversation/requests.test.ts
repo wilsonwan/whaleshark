@@ -40,6 +40,16 @@ describe("spoken requests", () => {
     }
   });
 
+  test("a yes that allows more than the command needs a click", () => {
+    const spoken = spokenRequest(
+      approvalRequest("r1", {
+        subject: { kind: "command", command: "git status" },
+        more: "Runs outside the sandbox",
+      }),
+    );
+    expect(spoken).toEqual({ text: "It asks to run a command. Answer on screen.", answer: null });
+  });
+
   test("a yes never picks a choice that lasts", () => {
     const lasting = approvalChoices([
       { id: "a", label: "Allow for this session", allows: true },

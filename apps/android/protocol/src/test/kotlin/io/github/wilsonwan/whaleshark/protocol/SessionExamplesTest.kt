@@ -291,6 +291,8 @@ class SessionExamplesTest {
                                     }
                                 (value is AgentModel || value is EntityData.Session) &&
                                     it.name == "fast" -> fields["fast"] ?: JsonPrimitive(false)
+                                value is GitEntry && it.name == "leftOut" ->
+                                    fields["leftOut"] ?: JsonPrimitive(false)
                                 value is ForgePull && it.name == "fromFork" ->
                                     fields["fromFork"] ?: JsonPrimitive(false)
                                 (value is ForgeIssue || value is ForgeDetail) &&
@@ -721,6 +723,14 @@ class SessionExamplesTest {
             "git.fetch" -> gitFetch(target())
             "git.pull" -> gitPull(target())
             "git.push" -> gitPush(target())
+            "git.startBranch" -> gitStartBranch(target(), p.str("hint"))
+            "git.writeMessage" ->
+                if (p["staged"]?.jsonPrimitive?.boolean == true) null
+                else
+                    gitWriteMessage(
+                        session(),
+                        p["paths"]?.jsonArray?.map { it.jsonPrimitive.content },
+                    )
             "git.status",
             "git.diff" -> {
                 val target = target()
@@ -1016,6 +1026,8 @@ class SessionExamplesTest {
                 "git.fetch",
                 "git.pull",
                 "git.push",
+                "git.startBranch",
+                "git.writeMessage",
                 "usage.report",
                 "usage.limits",
                 "record.report",
@@ -1109,6 +1121,7 @@ class SessionExamplesTest {
                         assertEquals(raw.str("base"), result.base)
                         assertEquals(raw.flag("generated"), result.generated)
                     }
+                    is WrittenMessage -> compareFields(raw, result)
                     is PublishedPull -> {
                         assertEquals(raw.flag("created"), result.created)
                         compareFields(raw.obj("pullRequest"), result.pullRequest)

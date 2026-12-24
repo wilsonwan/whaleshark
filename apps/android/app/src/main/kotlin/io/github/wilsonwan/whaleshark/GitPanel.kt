@@ -11,7 +11,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -137,6 +136,7 @@ internal fun GitPanel(
     machine: MachineSessions,
     changes: SessionChanges,
     room: Dp,
+    openLinks: (() -> Unit)?,
     askAgent: (String) -> Unit,
 ) {
     val work = changes.work
@@ -146,8 +146,10 @@ internal fun GitPanel(
     val running = work.running
     val step = running ?: next
     val unread = work.readFailure?.takeIf { next == null && repository.entries.isEmpty() }
-    if (trouble == null && step == null && !work.diverged && work.problem == null && unread == null)
-        return
+    val pull = work.pull.takeIf { step == null }
+    val asks = trouble != null || work.diverged || work.problem != null || unread != null
+    val leftOut = trouble == null && work.leftOut.isNotEmpty()
+    if (step == null && pull == null && !asks && !leftOut) return
     PanelColumn(room, 12.dp) {
         Problem(machine, work)
         when {
@@ -159,52 +161,17 @@ internal fun GitPanel(
                     "Bring this branch and its upstream together, then push it.",
                     askAgent,
                 )
-            step != null -> {
-                if (next == GitStep.COMMIT || running == GitStep.COMMIT)
-                    MessageField(work.message, "git-message", running != GitStep.COMMIT) {
-                        work.message = it
-                    }
-                StepButton(step, running, work) {
+            next == GitStep.COMMIT || running == GitStep.COMMIT -> CommitPanel(changes)
+            step != null ->
+                StepButton(step, work, Modifier.fillMaxWidth()) {
                     if (step == GitStep.PUBLISH) work.compose() else work.start(step)
                 }
-            }
             unread != null -> FailureLine(unread, "git-read-again", work::readPull)
         }
+        if (leftOut && running == null) LeftOutLine(work)
+        if (pull != null) PullLine(pull, openLinks)
     }
 }
-
-@Composable
-private fun StepButton(step: GitStep, running: GitStep?, work: GitWork, act: () -> Unit) =
-    Action(
-        when {
-            running == step -> step.doing
-            step == GitStep.COMMIT && !work.allChosen ->
-                "Commit ${work.chosen.size} of ${work.choosable.size} files"
-            else -> step.label
-        },
-        "git-next",
-        Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
-        enabled = running == null,
-        look = Look.FILLED,
-        onClick = act,
-    )
-
-@Composable
-private fun MessageField(
-    value: String,
-    tag: String,
-    enabled: Boolean,
-    change: (String) -> Unit,
-) =
-    OutlinedTextField(
-        value,
-        change,
-        Modifier.fillMaxWidth().testTag(tag),
-        enabled = enabled,
-        label = { Text("Commit message") },
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-        maxLines = 6,
-    )
 
 /** What only the agent or a terminal can mend. The [request] goes into the message box. */
 @Composable
@@ -268,12 +235,12 @@ private fun plan(work: GitWork, repository: GitRepository, form: PullDraft): Str
     val into =
         form.base.trim().ifEmpty { null }?.let { fileLabel(it).text }
             ?: "the repository’s default branch"
-    val end = "opens a pull request into $into."
+    val end = "opens a PR into $into."
     val count = work.chosen.size
     if (count > 0) {
         val files = "$count changed ${if (count == 1) "file" else "files"}"
         val which =
-            if (!work.allChosen) "$count of ${work.choosable.size} changed files"
+            if (count != work.choosable.size) "$count of ${work.choosable.size} changed files"
             else if (count == 1) "the $files" else "all $files"
         return "Commits $which, pushes $branch and $end"
     }
@@ -319,7 +286,12 @@ internal fun PullForm(machine: MachineSessions, changes: SessionChanges, detail:
                         if (untrusted(machine, work)) Trust(machine, work)
                         else {
                             Caption(plan(work, repository, form), Modifier.testTag("pull-plan"))
-                            StepButton(GitStep.PUBLISH, work.running, work, work::publish)
+                            StepButton(
+                                GitStep.PUBLISH,
+                                work,
+                                Modifier.fillMaxWidth(),
+                                work::publish,
+                            )
                         }
                     }
                 }

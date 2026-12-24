@@ -26,6 +26,14 @@ const guestKey = "guest:";
 const changeKey = "change:";
 export const maxReadMs = 2000;
 
+interface Failed {
+  machine: string;
+  schedule: string;
+  /** Whether its computer has told of the automation itself. */
+  listed: boolean;
+  unfollow?: () => void;
+}
+
 interface Followed {
   source: SessionSource;
   name: string;
@@ -46,6 +54,7 @@ export function watchNotifications(
   let badgeEnabled = readSavedSetting("notify.badge");
   const followed = new Map<string, Followed>();
   const shown = new Map<string, { request: string | undefined }>();
+  const failures = new Map<string, Failed>();
   const offers = new Map<string, { key: string; request: Request; offer: Offer }>();
   let offered = 0;
   let focused: boolean | undefined;
@@ -89,6 +98,27 @@ export function watchNotifications(
     return { source: entry?.source, session: entry?.sessions.get(id) };
   }
 
+  function schedules(machine: string) {
+    const source = followed.get(machine)?.source;
+    return (source?.forMachine?.(machine) ?? source)?.schedules;
+  }
+
+  /** Whether the automation is gone, or ran again without failing. */
+  function recovered(failure: Failed) {
+    const { machine, schedule } = failure;
+    if (!followed.has(machine)) return true;
+    const row = schedules(machine)?.snapshot().rows.get(schedule);
+    if (!row) return failure.listed;
+    failure.listed = true;
+    const outcome = row.data.lastRun?.outcome;
+    return outcome !== "failed" && outcome !== "starting";
+  }
+
+  function forgetFailure(key: string, failure: Failed) {
+    failure.unfollow?.();
+    if (failures.get(key) === failure) failures.delete(key);
+  }
+
   function closeOld() {
     const visible = focused && openKey();
     for (const [key, { request }] of shown) {
@@ -97,9 +127,16 @@ export function watchNotifications(
         desktop.close(key);
       }
     }
+    for (const [key, failure] of failures) {
+      if (!recovered(failure)) continue;
+      forgetFailure(key, failure);
+      desktop.close(key);
+    }
     for (const [token, { key, request }] of offers)
       if (!stillOpen(resolve(key).session, request.id)) offers.delete(token);
   }
+
+  const closeOldOnceWholeListIsIn = () => queueMicrotask(closeOld);
 
   function answerable(key: string, request: Request | undefined) {
     for (const [token, offer] of offers) if (offer.key === key) offers.delete(token);
@@ -150,17 +187,23 @@ export function watchNotifications(
     first: boolean,
   ) {
     const choice = display(item, !!focused, false, first, notificationChoices());
-    const entry = followed.get(machine);
-    if (!choice || !entry) return;
-    const source = entry.source.forMachine?.(machine) ?? entry.source;
-    const name = source.schedules?.known(schedule)?.name;
+    const failure: Failed = { machine, schedule, listed: false };
+    if (!choice || recovered(failure)) return;
+    const key = machine + "/" + automationKey + schedule;
+    const name = schedules(machine)?.known(schedule)?.name;
     const { words, silent, urgency } = choice;
-    void desktop.show({
-      key: machine + "/" + automationKey + schedule,
-      ...automationLines(name, words, shownName(machine)),
-      silent,
-      urgency,
-    });
+    failures.get(key)?.unfollow?.();
+    failures.set(key, failure);
+    failure.unfollow = schedules(machine)?.subscribe(closeOldOnceWholeListIsIn);
+    const forget = () => forgetFailure(key, failure);
+    void desktop
+      .show({
+        key,
+        ...automationLines(name, words, shownName(machine)),
+        silent,
+        urgency,
+      })
+      .then(forget, forget);
   }
 
   const changes = gatherChanges((machine, item, names) => {

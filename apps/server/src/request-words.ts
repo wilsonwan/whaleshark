@@ -13,8 +13,8 @@ type Approval = Extract<RequestDetails, { kind: "approval" }>;
 export interface RequestContext {
   /** The folder a command runs in, when the agent names it. */
   folder?: string;
-  /** A yes allows more than the subject shows, such as the network. No sentence claims what it is. */
-  more?: true;
+  /** What a yes allows beyond the subject, such as the network. The question then claims nothing. */
+  more?: string;
 }
 
 const maxName = 80;

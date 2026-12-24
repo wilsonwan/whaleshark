@@ -20,6 +20,7 @@ import { placeView, shortcuts } from "../view-placement";
 import { browserChannels } from "../server-channels";
 import { positive, targetValid, type Target, type Forwards } from "./forwards";
 import { bounded, destination } from "./address";
+import { newWindows } from "./new-window";
 import { guard, keepDocument, pin, requests, sink } from "./network";
 
 type Choice = NonNullable<ReturnType<Forwards["select"]>>;
@@ -53,6 +54,7 @@ interface View {
   title: string;
   timer?: ReturnType<typeof setTimeout>;
   wc?: WebContents;
+  presses?: ReturnType<typeof newWindows>;
   placement?: ReturnType<typeof placeView>;
   sharing?: "starting" | "shared" | "stopped" | "failed";
   actions?: true;
@@ -263,6 +265,7 @@ export function browsers(
             break;
           default:
             phase = "performing";
+            row.presses?.forget();
             void perform(wc, input, deadline)
               .then(async (url) => {
                 if (row.action !== pending) return;
@@ -386,6 +389,14 @@ export function browsers(
     start(row, url);
     loadAddress(row, row.wc, url);
   }
+  function follow(row: View, url: string) {
+    const { load } = row;
+    setImmediate(() => {
+      if (!current(row) || row.load !== load || row.state === "loading") return;
+      if (allowed(row, url)) navigate(row, url);
+      else report(row, "blocked");
+    });
+  }
   function loadAddress(row: View, wc: WebContents, url: string) {
     const load = row.load;
     void wc.loadURL(url).catch(() => {
@@ -407,6 +418,7 @@ export function browsers(
       (url) => allowed(row, url),
       (state) => report(row, state),
     );
+    row.presses = newWindows(wc, (url) => follow(row, url));
     row.placement = placeView(
       win,
       view,

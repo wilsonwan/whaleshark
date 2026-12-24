@@ -39,6 +39,11 @@ export function remember(work: ReturnType<typeof projectWork>, key: string, edit
   return true;
 }
 
+/** Whether something was written in the form and not sent. */
+export function textWaits(work: Work, form: Edit["form"]) {
+  return !!work.drafts.get(form)?.draft.body.trim();
+}
+
 export function advice({ code, message }: Failure) {
   const help: Record<string, string> = {
     uncertain: "The change may have happened. Check before trying again.",

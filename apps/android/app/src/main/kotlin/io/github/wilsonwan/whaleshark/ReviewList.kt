@@ -151,7 +151,10 @@ private fun FileHeading(
             else
                 Checkbox(
                     changes.work.chosen(entry),
-                    { changes.work.choose(entry, it) },
+                    {
+                        changes.choosing = true
+                        changes.work.choose(entry, it)
+                    },
                     Modifier.size(touchTarget).testTag("choose-$index").semantics {
                         contentDescription = "Commit ${name.text}"
                     },

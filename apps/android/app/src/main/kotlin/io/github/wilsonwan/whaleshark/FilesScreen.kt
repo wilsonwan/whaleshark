@@ -94,18 +94,19 @@ internal fun FilesRoute(
         if (worked.value && !running) changes.load()
         worked.value = running
     }
-    val links =
-        row?.linked?.let {
-            linkedAction(it) {
-                back()
-                sessions.links.open(id)
-            }
-        }
+    val openLinks = {
+        back()
+        sessions.links.open(id)
+    }
+    val linked = row?.linked
+    val links = linked?.let { linkedAction(it, openLinks) }
+    LaunchedEffect(changes, row?.session?.pullRequest) { changes.work.pullChanged() }
     key(files, changes) {
         when {
             changes.work.publishing -> PullForm(sessions, changes, title)
             changes.showing ->
-                ChangesPage(sessions, changes, title, links) { request ->
+                ChangesPage(sessions, changes, title, links, openLinks.takeIf { linked != null }) {
+                    request ->
                     if (request != null) sessions.composer?.takeIf { it.id == id }?.suggest(request)
                     back()
                 }

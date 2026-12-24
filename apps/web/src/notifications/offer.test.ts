@@ -43,6 +43,11 @@ test("a command that is shown completely can be allowed once or denied", () => {
   });
 });
 
+test("a yes that allows more than the command is not given in a notice", () => {
+  const wider = { ...command("pnpm test"), more: "Runs outside the sandbox" } as Request;
+  expect(offerOf(wider)).toEqual(denyOnly);
+});
+
 test("a tool is allowed with its name and every input in the notice", () => {
   expect(offerOf(approval({ kind: "tool", name: "Restart", input: null }))?.whole?.text).toBe(
     "Restart",

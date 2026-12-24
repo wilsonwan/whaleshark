@@ -129,7 +129,7 @@ describe("Codex approvals", () => {
     });
     expect(h.events.findLast((event) => event.type === "request")).toMatchObject({
       folder: "/project",
-      more: true,
+      more: "Runs in another environment, uses the network, gets more permissions",
     });
     h.answer({ kind: "approval", choice: "allow-session" });
     expect(h.sent).toEqual([]);

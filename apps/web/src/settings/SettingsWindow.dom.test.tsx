@@ -50,6 +50,13 @@ describe("settings window", () => {
     expect(content().scrollTop).toBe(0);
   });
 
+  test("the closed part of Notifications has a name for a screen reader", async () => {
+    renderApp();
+    act(() => openSettings("notifications"));
+    const page = await screen.findByRole("dialog", { name: "Notifications" });
+    expect(within(page).getByRole("group", { name: "More" })).toBeTruthy();
+  });
+
   test("the Settings button and Ctrl+, open it on General, the side list groups the pages and switches them, and Escape or Close closes it", async () => {
     const { user } = renderApp();
     const settings = screen.getByRole("button", { name: "Settings" });

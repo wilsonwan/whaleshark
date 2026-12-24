@@ -110,6 +110,7 @@ export const lucideIcons = {
   triangleAlert: "triangle-exclamation-point",
   volume2: "volume-2",
   wrench: "wrench",
+  wandSparkles: "wand-sparkles",
   x: "x",
   zap: "zap",
 };
