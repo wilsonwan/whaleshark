@@ -61,9 +61,14 @@ describe("window options", () => {
     const none = { workArea: { x: 0, y: 0, width: 0, height: 0 } };
     const areas = workAreas([none, none]);
     expect(areas).toEqual([]);
+    expect(windowOptions("/p.cjs", false, areas[0])).toMatchObject({ width: 1920, height: 1080 });
     const setSize = vi.fn();
-    sizeWithoutScreen({ setSize }, windowOptions("/p.cjs", false, areas[0]));
-    expect(setSize).toHaveBeenCalledExactlyOnceWith(1920, 1080);
+    sizeWithoutScreen({ setSize });
+    sizeWithoutScreen({ setSize }, { width: 1200, height: 800 });
+    expect(setSize.mock.calls).toEqual([
+      [1920, 1080],
+      [1200, 800],
+    ]);
   });
 });
 
