@@ -44,6 +44,11 @@ const unicast = new BlockList();
 unicast.addSubnet("2000::", 3, "ipv6");
 unicast.addSubnet("::ffff:0:0", 96, "ipv6");
 
+/** The other side gave no answer to what was asked, and may give one later. */
+export class Unreachable extends Error {}
+
+const isBusy = (status: number) => status === 408 || status === 429 || status >= 500;
+
 export async function destination(
   url: URL,
   listener: URL | undefined,
@@ -61,7 +66,11 @@ export async function destination(
     (!secure && !(local && url.protocol === "http:"))
   )
     throw new Error();
-  const answers = literal ? [{ address: host, family: literal }] : await resolve(host);
+  const answers = literal
+    ? [{ address: host, family: literal }]
+    : await resolve(host).catch(() => {
+        throw new Unreachable();
+      });
   if (!answers.length || answers.length > 64) throw new Error();
   for (const { address, family } of answers) {
     if (!family || isIP(address) !== family || address.includes("%")) throw new Error();
@@ -265,7 +274,7 @@ export class OAuthHttp {
       }
       const response = await new Promise<IncomingMessage>((accept, reject) => {
         const req = request({ ...options, method: post ? "POST" : "GET", headers, signal }, accept);
-        req.once("error", reject);
+        req.once("error", () => reject(new Unreachable()));
         req.end(post?.body);
       });
       try {
@@ -280,6 +289,7 @@ export class OAuthHttp {
             challenge: status === 401 ? response.headersDistinct["www-authenticate"] : undefined,
           };
         if (!post && (status === 404 || status === 405)) return {};
+        if (isBusy(status)) throw new Unreachable();
         if (status !== 200 && !(post && status === 201)) throw new Error();
         const chunks: Buffer[] = [];
         let bytes = 0;
@@ -290,6 +300,8 @@ export class OAuthHttp {
           chunks.push(chunk);
         }
         return { body: new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)) };
+      } catch (error) {
+        throw response.errored ? new Unreachable() : error;
       } finally {
         response.destroy();
       }
