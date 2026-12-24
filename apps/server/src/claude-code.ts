@@ -773,7 +773,7 @@ class ClaudeCodeSession implements AdapterSession {
         key,
         details: described.details,
         ...(folder !== undefined && { folder }),
-        ...(described.more && { more: true }),
+        ...(described.more && { more: described.more }),
       });
     });
   }

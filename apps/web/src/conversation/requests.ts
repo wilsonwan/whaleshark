@@ -115,7 +115,9 @@ export function spokenRequest(request: Request): SpokenRequest {
       const allow = onceChoice(choices);
       const deny = denyChoice(choices);
       const voice =
-        allow && deny ? { kind: "approval" as const, allow: allow.id, deny: deny.id } : null;
+        allow && deny && request.more === undefined
+          ? { kind: "approval" as const, allow: allow.id, deny: deny.id }
+          : null;
       if (subject.kind === "command") {
         if (!voice || !readsOnly(subject.command))
           return { text: `It asks to run a command. ${onScreen}`, answer: null };

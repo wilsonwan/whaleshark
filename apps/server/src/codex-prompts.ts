@@ -181,6 +181,8 @@ function checked(details: RequestDetails, reply: Reply) {
   return fitsContent(item) ? { details: parsed.data, reply } : undefined;
 }
 
+const capitalized = (words: string) => words[0]!.toUpperCase() + words.slice(1);
+
 export function codexPrompt(
   method: string,
   params: Fields,
@@ -203,7 +205,8 @@ export function codexPrompt(
     let subject: ApprovalSubject;
     let decisions = ["accept", "decline"];
     let grant: Fields | undefined;
-    let more = params.environmentId != null;
+    const more: string[] = [];
+    if (params.environmentId != null) more.push("runs in another environment");
     if (method === commandApproval) {
       const kind = params.kind === undefined ? "command" : text(params.kind);
       if (!["command", "humanCommand", "writeStdin"].includes(kind)) return;
@@ -221,12 +224,12 @@ export function codexPrompt(
           !["http", "https", "socks5Tcp", "socks5Udp"].includes(text(network.protocol))
         )
           return;
-        more = true;
+        more.push("uses the network");
         reasons.push(`Network: ${text(network.protocol)} ${scopeText(network.host, clean)}`);
       }
       if (params.additionalPermissions != null) {
         grantOf(params.additionalPermissions);
-        more = true;
+        more.push("gets more permissions");
         reasons.push(`Additional permissions: ${visibleJson(params.additionalPermissions, clean)}`);
       }
       if (params.availableDecisions != null) {
@@ -294,7 +297,7 @@ export function codexPrompt(
     const folder = typeof params.cwd === "string" ? params.cwd : undefined;
     const context: RequestContext = {
       ...(folder && { folder }),
-      ...(more && { more: true }),
+      ...(more.length > 0 && { more: capitalized(more.join(", ")) }),
     };
     return { ...prompt, context };
   } catch {

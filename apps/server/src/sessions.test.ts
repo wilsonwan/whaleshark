@@ -1746,6 +1746,14 @@ describe("requests", () => {
     ]);
   });
 
+  test("a request says what a yes allows beyond its command", async () => {
+    const { report, requestItems } = await asking({ first: approval() });
+    report({ type: "request", key: "r", details: approval(), more: "Uses the network" });
+    const [first, second] = requestItems().map((item) => item.details);
+    expect(first).not.toHaveProperty("more");
+    expect(second).toMatchObject({ asks: "Run this command?", more: "Uses the network" });
+  });
+
   test("a command stopped while it waits ran only until it asked", async () => {
     const { report, clock, items, id } = await asking({});
     report({ type: "item-added", key: "c", content: runningCommand });

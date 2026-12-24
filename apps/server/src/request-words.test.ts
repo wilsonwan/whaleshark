@@ -23,9 +23,11 @@ test("a command has a sentence of the rules, or none, whatever the agent calls i
 
 test("a yes that allows more than what is shown has no sentence about it", () => {
   const command = { kind: "command", command: "npm install zod" } as const;
-  expect(askWords({ subject: command, title: "" }, { more: true })).toBe("Run this command?");
+  expect(askWords({ subject: command, title: "" }, { more: "Uses the network" })).toBe(
+    "Run this command?",
+  );
   const page = { kind: "tool", name: "WebFetch", input: null } as const;
-  expect(askWords({ subject: page, title: "" }, { more: true })).toBe("Allow this?");
+  expect(askWords({ subject: page, title: "" }, { more: "Uses the network" })).toBe("Allow this?");
 });
 
 test("an edit names its file", () => {

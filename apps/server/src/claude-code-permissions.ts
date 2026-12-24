@@ -139,8 +139,8 @@ export type PendingCall =
 export interface Described {
   details: Approval | Questions;
   call: PendingCall;
-  /** The call does more than its details show. */
-  more?: true;
+  /** What the call does beyond its details. */
+  more?: string;
 }
 
 function isObject(value: unknown): value is Fields {
@@ -192,7 +192,7 @@ export function describeCall(
   return {
     details: fit(details, clean),
     call: { kind: "approval", input: fields, suggestions },
-    ...(fields.dangerouslyDisableSandbox === true && { more: true }),
+    ...(fields.dangerouslyDisableSandbox === true && { more: "Runs outside the sandbox" }),
   };
 }
 

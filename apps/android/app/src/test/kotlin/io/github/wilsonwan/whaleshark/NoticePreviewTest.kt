@@ -215,6 +215,14 @@ class NoticePreviewTest {
     }
 
     @Test
+    fun aYesThatAllowsMoreThanTheCommandIsNotGivenInANotice() {
+        val request = details(373) as RequestDetails.Approval
+        assertEquals("Runs outside the sandbox", request.more)
+        assertEquals(listOf(NoticeAction.DENY), request.noticePreview().buttons.map { it.action })
+        assertEquals(2, request.copy(more = null).noticePreview().buttons.size)
+    }
+
+    @Test
     fun aDeletionAndAToolSayWhatTheyAre() {
         val gone = FileChange(ChangeKind.DELETED, "old", null, false, null, 0)
         assertEquals("Delete: old", preview(Tool.Edit(listOf(gone), 0)).short)
