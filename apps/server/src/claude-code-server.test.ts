@@ -173,7 +173,7 @@ describe("on one server", () => {
       expect(await client.client.call("ping", {})).toEqual({});
     });
 
-    test("env: no CLAUDECODE or CLAUDE_CODE_ENTRYPOINT, background work off, no values, and the session's folder", async () => {
+    test("env: no CLAUDECODE or CLAUDE_CODE_ENTRYPOINT, no values, and the session's folder", async () => {
       const { server, client, project } = await serve();
       const session = await claude(client, project);
       expect(await turn(client, session, "env")).toBe("done");
@@ -182,7 +182,6 @@ describe("on one server", () => {
       const [names = "", rest = ""] = message.text.split("\ncwd: ");
       const [working = "", sources = ""] = rest.split("\nsources: ");
       const list = names.split("\n");
-      expect(list).toContain("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS");
       expect(list).toContain("WHALESHARK_CANARY");
       expect(list).toContain("HOME");
       for (const removed of [
@@ -190,6 +189,7 @@ describe("on one server", () => {
         "CLAUDE_CODE_ENTRYPOINT",
         "CLAUDE_AGENT_SDK_VERSION",
         "CLAUDE_CODE_RESUME_INTERRUPTED_TURN",
+        "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
       ]) {
         expect(list).not.toContain(removed);
       }

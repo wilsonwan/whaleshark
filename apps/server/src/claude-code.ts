@@ -124,6 +124,8 @@ export const silentText =
 
 export const modelNotRestoredText =
   "Claude Code refused the thinking level and would not go back to the model it had, so Whaleshark closed it. Send the message again.";
+export const closedAfterStopText =
+  "Claude Code did not stop what it ran in the background, so Whaleshark closed it. Send the message again.";
 export const unreadableVersionText =
   "Whaleshark could not read the version of Claude Code, so it did not start it. Check that Claude Code runs, then send the message again.";
 
@@ -143,8 +145,8 @@ export function tooOldText(found: string, minimum: string): string {
   return `Claude Code ${found} is older than ${minimum}, the oldest version Whaleshark supports. Update Claude Code, then send the message again.`;
 }
 
-/** Claude Code reads this variable: when set, it turns off background commands and subagents. */
-const backgroundTasksVariable = "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS";
+/** How long Claude Code has after a stop to end what it runs in the background. */
+const backgroundStopMs = 3000;
 
 /**
  * Claude Code 2.1.345 writes this to stderr, followed by the id, and exits 1 when `--resume` names a
@@ -180,7 +182,8 @@ export function installedClaudeCode(env: AgentEnvironment): ClaudeCodeProgram | 
 /**
  * Each adapter session is one SDK query in streaming input mode and one process, which serves
  * every turn of the session. Claude Code runs in the session's mode, asks a person through the
- * SDK's permission callback, and has no plan mode and no background work.
+ * SDK's permission callback, and has no plan mode. What it runs in the background ends with the
+ * process, and when it ends before, Claude Code may begin a turn by itself.
  */
 export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
   const clock = options.clock ?? systemSessionClock;
@@ -365,6 +368,8 @@ const abortError = () =>
 const maxKnownFolders = 64;
 
 interface PendingPrompt {
+  /** Something in the background asks, which goes on after the turn. */
+  background: boolean;
   call: PendingCall;
   resolve: (result: PermissionResult) => void;
   reject: (error: Error) => void;
@@ -396,6 +401,12 @@ class ClaudeCodeSession implements AdapterSession {
   #exit: ProcessExit | undefined;
   #silence: unknown;
   #turnRunning = false;
+  /** The running turn is one that Claude Code began by itself. */
+  #ownTurn = false;
+  /** The person stopped it, so it begins no turn by itself until the next message. */
+  #halted = false;
+  /** The message that began the turn, until Claude Code says that it took it. */
+  #untaken: UUID | undefined;
   #closed = false;
   #closing: Promise<void> | undefined;
   #loopEnded = false;
@@ -444,6 +455,7 @@ class ClaudeCodeSession implements AdapterSession {
       clean: open.clean,
       clock,
       inTurn: () => this.#turnRunning,
+      ownTurn: () => this.#beginOwnTurn(),
       limitMessage: (message) => {
         if (this.#turnRunning) this.#limits.message(message);
       },
@@ -458,8 +470,7 @@ class ClaudeCodeSession implements AdapterSession {
       compactionEnded: () => this.#context.ask(),
     });
     // Claude Code reads CLAUDE_CODE_RESUME_INTERRUPTED_TURN to re-run an interrupted turn by itself.
-    const { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: _rerun, ...inherited } = open.env;
-    const environment = { ...inherited, [backgroundTasksVariable]: "1" };
+    const { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: _rerun, ...environment } = open.env;
     this.#conversation = open.reference ?? randomUUID();
     const level = open.thinkingLevel;
     const only = open.onlyTools && onlyToolsOptions(tools?.preAllowed ?? []);
@@ -536,11 +547,11 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   startTurn(text: string, attachments: readonly AdapterAttachment[]): Promise<void> {
-    this.#turnRunning = true;
+    const uuid = this.#beginTurn();
     if (isCompactCommand(text)) this.#mapping.compactionAsked();
     return this.#write(async () => {
       const content = await this.#content(text, attachments);
-      if (!this.#interruptAsked) return { uuid: randomUUID(), content };
+      if (!this.#interruptAsked) return { uuid, content };
       this.#endInterrupted();
       return undefined;
     }).catch((error: unknown) => {
@@ -548,6 +559,27 @@ class ClaudeCodeSession implements AdapterSession {
       this.#mapping.turnEndedWithoutResult();
       throw error;
     });
+  }
+
+  #beginTurn(): UUID {
+    const uuid = randomUUID();
+    this.#turnRunning = true;
+    this.#ownTurn = false;
+    this.#halted = false;
+    this.#untaken = uuid;
+    return uuid;
+  }
+
+  #beginOwnTurn(): boolean {
+    if (this.#halted) {
+      void this.#interruptQuery();
+      return false;
+    }
+    this.#turnRunning = true;
+    this.#ownTurn = true;
+    const after = this.#mapping.background.takeLastEnded();
+    this.#report({ type: "turn-started", ...(after && { after }) });
+    return true;
   }
 
   steer(key: string, text: string, attachments: readonly AdapterAttachment[]): void {
@@ -580,9 +612,9 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   compact(): Promise<void> {
-    this.#turnRunning = true;
+    const uuid = this.#beginTurn();
     this.#mapping.compactionAsked();
-    return this.#write(async () => ({ uuid: randomUUID(), content: compactCommand }));
+    return this.#write(async () => ({ uuid, content: compactCommand }));
   }
 
   #write(
@@ -672,8 +704,30 @@ class ClaudeCodeSession implements AdapterSession {
     return this.#mapping.tasks.stop(key, (id) => this.#query.stopTask(id));
   }
 
+  stopBackground(key: string): Promise<SubagentStop> {
+    return this.#mapping.background.stop(key, (id) => this.#query.stopTask(id));
+  }
+
+  /** Claude Code's own interrupt ends the turn and lets go on what runs in the background. */
+  async #endBackground(): Promise<void> {
+    if (!this.#mapping.background.running) return;
+    const request = (id: string) => this.#query.stopTask(id);
+    const ended = await this.#mapping.background.stopAll(request, backgroundStopMs);
+    if (ended || !this.#alive()) return;
+    this.#open.log(
+      `Claude Code in session ${this.#open.sessionId} did not end what it runs in the background after a stop, so Whaleshark closed it`,
+    );
+    await this.#endProcess({ type: "turn-ended", outcome: "failed", error: closedAfterStopText });
+  }
+
   interrupt(): void {
-    if (!this.#turnRunning || this.#closed) return;
+    if (this.#closed) return;
+    this.#halted = true;
+    if (this.#turnRunning) this.#interruptTurn();
+    void this.#endBackground();
+  }
+
+  #interruptTurn(): void {
     this.#interruptAsked = true;
     this.#steersAwaitingInit = [];
     this.#steers.dropUnwritten();
@@ -682,7 +736,8 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   async #interruptQuery(): Promise<void> {
-    const handed = this.#steers.uuids;
+    const handed = new Set<string>(this.#steers.uuids);
+    if (this.#untaken) handed.add(this.#untaken);
     const interrupt: InterruptWith = this.#query.interrupt.bind(this.#query);
     try {
       const receipt = await interrupt(interruptOptions);
@@ -789,7 +844,10 @@ class ClaudeCodeSession implements AdapterSession {
     return new Promise((resolve, reject) => {
       const withdraw = () => this.#withdrawn(key);
       options.signal.addEventListener("abort", withdraw, { once: true });
+      const { agentID } = options;
+      const background = agentID !== undefined && this.#mapping.background.has(agentID);
       this.#pending.set(key, {
+        background,
         call: described.call,
         resolve,
         reject,
@@ -801,6 +859,7 @@ class ClaudeCodeSession implements AdapterSession {
         type: "request",
         key,
         details: described.details,
+        ...(background && { background }),
         ...(folder !== undefined && { folder }),
         ...(described.more && { more: described.more }),
       });
@@ -815,10 +874,10 @@ class ClaudeCodeSession implements AdapterSession {
     if (!this.#interruptAsked) this.#report({ type: "request-withdrawn", key });
   }
 
-  #endPending(): void {
-    const prompts = [...this.#pending.values()];
-    this.#pending.clear();
-    for (const prompt of prompts) {
+  #endPending(all = true): void {
+    for (const [key, prompt] of this.#pending) {
+      if (!all && prompt.background) continue;
+      this.#pending.delete(key);
       prompt.release();
       prompt.reject(abortError());
     }
@@ -870,6 +929,7 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #consumed(uuids: readonly unknown[]): void {
+    if (this.#untaken && uuids.includes(this.#untaken)) this.#untaken = undefined;
     for (const steer of this.#steers.taken(uuids)) this.#reportTaken(steer);
   }
 
@@ -899,6 +959,10 @@ class ClaudeCodeSession implements AdapterSession {
   #reportOrHoldTurnEnd(event: AdapterEvent): void {
     if (event.type !== "turn-ended") return this.#report(event);
     this.#context.ask();
+    const { own, ...end } = event;
+    const beforeTheMessage = own && !this.#ownTurn && this.#untaken !== undefined;
+    if (beforeTheMessage && !this.#interruptAsked) return;
+    event = { ...end, ...(this.#ownTurn && { own: true }) };
     if (this.#cancelsQueued === true && this.#steers.untaken > 0) {
       this.#turnEndHeldForSteer = event;
       if (this.#interruptAsked) this.#mapping.interruptRequested();
@@ -1041,6 +1105,7 @@ class ClaudeCodeSession implements AdapterSession {
   #reportExited(): void {
     if (this.#exitReported) return;
     this.#exitReported = true;
+    this.#mapping.background.close();
     this.#mapping.tasks.close();
     if (this.#turnRunning && this.#turnEndAtExit) this.#report(this.#turnEndAtExit);
     const exit = this.#exit ?? { code: null, signal: null };
@@ -1059,11 +1124,13 @@ class ClaudeCodeSession implements AdapterSession {
 
   #clearTurn(): void {
     this.#limits.clearTurn();
+    this.#endPending(this.#interruptAsked);
     this.#turnRunning = false;
+    this.#ownTurn = false;
+    this.#untaken = undefined;
     this.#interruptAsked = false;
     this.#turnEndHeldForSteer = undefined;
     this.#dropSteers();
-    this.#endPending();
   }
 
   #drop(reason: string): void {

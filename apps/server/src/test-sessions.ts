@@ -269,6 +269,7 @@ export function testAdapter(
           return failures.holdTurn;
         },
         stopSubagent: (key) => new Promise((resolve) => stops.push({ key, resolve })),
+        stopBackground: (key) => new Promise((resolve) => stops.push({ key, resolve })),
         interrupt() {
           record.interrupts++;
         },

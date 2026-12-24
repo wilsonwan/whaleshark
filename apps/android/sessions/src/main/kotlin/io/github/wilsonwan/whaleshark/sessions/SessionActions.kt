@@ -766,5 +766,22 @@ class SessionActions(
                 writeOn = connection,
             )
         }
+
+        /**
+         * Answers an approval that may wait beside an older one. Sends nothing and returns null
+         * when it no longer waits as it was [shown].
+         */
+        suspend fun answerBeside(
+            session: String,
+            request: SessionRequest,
+            shown: RequestDetails.Approval,
+            answer: Answer,
+        ): SessionResult<Unit>? {
+            if (requests.beside(session, request) != shown || !answer.matches(shown)) return null
+            return client.call(
+                answerRequest(session, request.id, shown, answer),
+                writeOn = connection,
+            )
+        }
     }
 }

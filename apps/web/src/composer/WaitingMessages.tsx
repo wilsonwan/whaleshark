@@ -14,7 +14,9 @@ import {
 } from "../sessions";
 import { cut } from "../ui/cut";
 import { Revealed } from "../ui/Revealed";
-import type { Draft } from "./drafts";
+import { useLeaving } from "./leaving";
+import { tooLong } from "./length";
+import { changeLeftText, keepWords, unsavedText, type Draft } from "./drafts";
 import type { useQueue } from "./queue";
 import { useRemovals, type Removal } from "./removals";
 import { useReorder } from "./reorder";
@@ -65,6 +67,8 @@ export function WaitingMessages({
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [editing, setEditing] = useState<QueueEntry>();
   const written = useRef("");
+  const saving = useRef(false);
+  const gone = useRef(false);
   const waits = ({ kind }: QueueEntry) => kind === "follow-up";
   const removed = new Set(removals.map(({ entry }) => entry.id));
   const here = entries.filter(({ id }) => !removed.has(id));
@@ -87,20 +91,24 @@ export function WaitingMessages({
   };
   const { list, shown, said, dragged, drag, step } = useReorder(here, moveTo);
 
-  const keepWords = (text: string, failure: string) => {
-    const box = draft.read().text;
-    draft.update({ text: [box, text].filter(Boolean).join("\n"), failure });
-  };
-
-  const loseEdit = useEffectEvent(() => {
+  const loseEdit = (reason: string) => {
     const text = written.current;
-    if (editing && text !== editing.text)
-      keepWords(text, "That message is no longer waiting. Your version is in the box.");
+    if (editing && text !== editing.text) keepWords(draft, text, reason);
     setEditing(undefined);
+  };
+  const loseMessage = useEffectEvent(() => loseEdit(changeLeftText));
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+    };
+  }, []);
+  useLeaving(() => {
+    if (!saving.current) loseEdit(unsavedText);
   });
   const editedIsGone = editing && !entries.some((entry) => entry.id === editing.id && waits(entry));
   useEffect(() => {
-    if (editedIsGone) loseEdit();
+    if (editedIsGone) loseMessage();
   }, [editedIsGone]);
 
   const edit = (entry: QueueEntry) => {
@@ -115,8 +123,15 @@ export function WaitingMessages({
   };
 
   const save = async (entry: QueueEntry, text: string, ids: string[]) => {
+    const problem = tooLong(text);
+    if (problem) return draft.update({ failure: problem });
+    saving.current = true;
     const outcome = await run(entry, () => source.editQueued(session.id, entry.id, text, ids));
-    if (!outcome.ok) return;
+    saving.current = false;
+    if (!outcome.ok) {
+      if (gone.current) keepWords(draft, text, outcome.failure.message);
+      return;
+    }
     const attachments = entry.attachments?.filter(({ id }) => ids.includes(id));
     expect((all) =>
       all.map((other) => (other.id === entry.id ? { ...other, text, attachments } : other)),
@@ -154,7 +169,7 @@ export function WaitingMessages({
     expect((all) => putBack(all, [{ entry, after }]));
     if (!(await removed).ok) return;
     const outcome = await run(entry, () => source.restoreQueued(session.id, entry.id));
-    if (!outcome.ok) keepWords(entry.text, outcome.failure.message);
+    if (!outcome.ok) keepWords(draft, entry.text, outcome.failure.message);
   };
 
   useEffect(() => {

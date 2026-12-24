@@ -177,6 +177,8 @@ import {
   sessionsStartResultSchema,
   sessionsStopParamsSchema,
   sessionsStopResultSchema,
+  sessionsStopBackgroundParamsSchema,
+  sessionsStopBackgroundResultSchema,
   sessionsStopSubagentParamsSchema,
   sessionsStopSubagentResultSchema,
   sessionsUnqueueParamsSchema,
@@ -331,6 +333,14 @@ export const methods = {
   "sessions.stopSubagent": {
     params: sessionsStopSubagentParamsSchema,
     result: sessionsStopSubagentResultSchema,
+  },
+  /**
+   * Stops one thing the agent runs in the background, and nothing else. It replies once the agent
+   * confirmed it, and fails with `invalid_params` when that no longer runs.
+   */
+  "sessions.stopBackground": {
+    params: sessionsStopBackgroundParamsSchema,
+    result: sessionsStopBackgroundResultSchema,
   },
   "sessions.queue": { params: sessionsQueueParamsSchema, result: sessionsQueueResultSchema },
   "sessions.unqueue": { params: sessionsUnqueueParamsSchema, result: sessionsUnqueueResultSchema },

@@ -196,12 +196,11 @@ describe("in the conversation", () => {
     await openSession();
     await user.type(field(), "First{Enter}Second");
     expect(field().value).toBe("Second");
-    expect(JSON.parse(localStorage.getItem(storageKey())!)).toMatchObject({
-      text: "First\nSecond",
-      project: "p1",
-    });
-    await act(async () => reply.resolve(ok(undefined)));
     expect(JSON.parse(localStorage.getItem(storageKey())!)).toMatchObject({ text: "Second" });
+    const sending = () => localStorage.getItem(storageKey().replace(".draft.", ".unsent."));
+    expect(JSON.parse(sending()!)).toMatchObject([{ text: "First", project: "p1" }]);
+    await act(async () => reply.resolve(ok(undefined)));
+    expect(sending()).toBeNull();
     await user.keyboard("{Enter}");
     expect(localStorage.getItem(storageKey())).toBeNull();
   });

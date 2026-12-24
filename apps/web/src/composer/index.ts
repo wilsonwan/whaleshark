@@ -17,3 +17,14 @@ export { askInSideChat, sideChatDraft } from "./side-chat";
 export { stopRecording } from "./recording";
 export { Suggestion } from "./Suggestion";
 export { worktreeBlock } from "./worktree-block";
+export { tooLong } from "./length";
+export {
+  arrivedAs,
+  fullText,
+  keepTried,
+  resetUnsent,
+  sendUnsent,
+  type Shown,
+  useUnsent,
+} from "./unsent";
+export { WaitingForConnection } from "./WaitingForConnection";

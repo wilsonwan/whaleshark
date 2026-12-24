@@ -10,6 +10,7 @@ import { plan, proposal } from "../test/cleanup";
 import { allSummary, directorySummary } from "../connection";
 import { getMemory, newMachine, remember, resetNewSession } from "../new-session/memory";
 import { chooseTarget, startNewSession } from "../new-session/start";
+import { keepTried } from "../composer";
 import { currentView, getHistory, showView } from "../history/history";
 import { ok, failed, missingMachine } from "../sessions";
 import { renderApp } from "../test/app";
@@ -93,7 +94,7 @@ test("the palette limits the sidebar to one connection without leaving a convers
   expect(state.projects.filter((p) => p.name === "whaleshark").length).toBeGreaterThan(1);
   const stale = row("000000000002/s03")!;
   expect(stale.textContent).toContain("On vps-eu, reconnecting (last known state)");
-  expect(stale.className).toContain("text-muted");
+  expect(within(stale).getByTitle("vps-eu is not connected")).toBeTruthy();
   const id = build + "/s05";
   const entry = row(id)!;
   expect(entry.getAttribute("aria-label")).not.toContain("build-linux");
@@ -196,7 +197,7 @@ async function desktopApp() {
   return { workspace, user, a, b, local, remote, machines, pages };
 }
 
-test("a link loss keeps a conversation to write in that Enter leaves alone, and retirement prunes its history and draft", async () => {
+test("what is sent while a link is lost waits on the device and goes out once it is back, and retirement prunes its history and draft", async () => {
   const { user, b, local, remote, machines, workspace } = await desktopApp();
   await user.click(row(key)!);
   expect(view()).toEqual({ kind: "session", id: key });
@@ -207,27 +208,31 @@ test("a link loss keeps a conversation to write in that Enter leaves alone, and 
     b.setState(lost);
     machines.set([local, { ...remote, state: lost }]);
   });
-  await screen.findByText("Forge is not connected");
+  await screen.findByText("Waiting for connection");
   await waitFor(() => expect(row(key)?.textContent).toContain("reconnecting (last known state)"));
   const field = screen.getByPlaceholderText<HTMLTextAreaElement>(/^Message /);
   await user.type(field, "goes on");
+  expect(button("Send").hasAttribute("data-disabled")).toBe(false);
   fireEvent.keyDown(field, { key: "Enter" });
-  expect(button("Send").getAttribute("aria-description")).toBe("Forge is not connected");
-  expect(button("Send").hasAttribute("data-disabled")).toBe(true);
-  expect(draftFor(key, forgeId).read().text).toBe("   remote draft   goes on");
+  expect(field.value).toBe("");
+  const waits = screen.getByRole("list", { name: "Messages that are not sent" });
+  expect(waits.textContent).toContain("remote draft   goes on");
+  expect(screen.getByText("Not sent yet")).toBeTruthy();
+  expect(send).not.toHaveBeenCalled();
   act(() => {
     b.setState(remote.state);
     machines.set([local, remote]);
   });
   await act(async () => b.subscribed(1, { epoch: "e", seq: 1, reset: false, entities: [] }));
-  await waitFor(() => expect(button("Send").hasAttribute("data-disabled")).toBe(false));
-  expect(send).not.toHaveBeenCalled();
-  expect(field.value).toBe("   remote draft   goes on");
+  await waitFor(() =>
+    expect(send).toHaveBeenCalledExactlyOnceWith(key, "remote draft   goes on", "start"),
+  );
+  expect(screen.queryByRole("list", { name: "Messages that are not sent" })).toBeNull();
   act(() => {
     b.setState(lost);
     machines.set([local, { ...remote, state: lost }]);
   });
-  await screen.findByText("Forge is not connected");
+  await screen.findByText("Waiting for connection");
   expect(view()).toEqual({ kind: "session", id: key });
   act(() => machines.set([local, { ...remote, name: "Renamed", state: lost }]));
   expect(row(key)?.textContent).toContain("On Renamed");
@@ -255,6 +260,18 @@ test("a new session is written while its connection is off, and is shown again a
     expect(button("Send").getAttribute("aria-description")).toBe("Forge is not connected"),
   );
   expect(first.b.waiting()).not.toContain("sessions.start");
+  const chosen = () => screen.getByRole("combobox", { name: "Project" });
+  expect(chosen().textContent).toContain("Same");
+  expect(chosen().hasAttribute("data-disabled")).toBe(true);
+  expect(screen.getByRole("region", { name: "Connection" }).textContent).toContain("Forge");
+  expect(screen.queryByText("Waiting for connection")).toBeNull();
+  const connecting = sshState(forgeId, { state: "connecting" });
+  act(() => {
+    first.b.setState(connecting);
+    first.machines.set([first.local, { ...first.remote, state: connecting }]);
+  });
+  await screen.findByText("Waiting for connection");
+  expect(chosen().textContent).toContain("Same");
   cleanup();
   resetDrafts();
   await desktopApp();
@@ -627,14 +644,18 @@ describe("leaving a machine", () => {
       remember({ draft: "Hello" });
       let start!: ReturnType<typeof startNewSession>;
       act(() => {
-        start = startNewSession(source, {
-          project: "p1",
-          agent: "fake",
-          text: "Hello",
-          mode: null,
-          model: null,
-          thinkingLevel: null,
-        });
+        start = startNewSession(
+          source,
+          {
+            project: "p1",
+            agent: "fake",
+            text: "Hello",
+            mode: null,
+            model: null,
+            thinkingLevel: null,
+          },
+          keepTried,
+        );
       });
       await act(async () => fake.replyTo("sessions.start", result({ session: sessionOf("s9") })));
       await act(async () => fake.replyTo("sessions.send", result({})));

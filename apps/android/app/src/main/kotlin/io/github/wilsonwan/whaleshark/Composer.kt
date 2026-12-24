@@ -290,7 +290,7 @@ internal fun Composer(
             }
             if (ask != null && asking)
                 Box(Modifier.graphicsLayer { alpha = 0.3f + 0.7f * growth.share }) {
-                    RequestPanel(ask, panelRoom(room)) { collapse(true) }
+                    RequestPanel(ask, panelRoom(room), controls.files) { collapse(true) }
                 }
         }
     }

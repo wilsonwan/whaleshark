@@ -26,6 +26,15 @@ test.each([
   ["a message after it", session, items(message, signedOut, message)],
   ["an archived session", { id: "s", archivedAt: 5, project: "p1" }, items(message, signedOut)],
   ["no message in what is shown", session, items(signedOut)],
+  [
+    "a turn that the agent began itself",
+    session,
+    items(
+      message,
+      { ...base, id: "n", kind: "notice", text: "Ended", startsTurn: true },
+      signedOut,
+    ),
+  ],
   ["nothing", session, []],
 ])("nothing goes again with %s", (_, of, list) => {
   expect(sendAgain({ send: vi.fn() }, of, list)).toBeNull();

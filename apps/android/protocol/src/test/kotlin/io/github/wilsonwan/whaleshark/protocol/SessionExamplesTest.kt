@@ -76,7 +76,8 @@ class SessionExamplesTest {
             is ItemContent.AgentSwitch -> compareFields(raw, c)
             is ItemContent.Subagent -> compareFields(raw, c)
             is ItemContent.Page -> compareFields(raw, c)
-            is ItemContent.Notice -> assertEquals(ItemContent.Notice(raw.str("text")), c)
+            is ItemContent.Notice ->
+                assertEquals(ItemContent.Notice(raw.str("text"), "startsTurn" in raw), c)
             is ItemContent.User -> {
                 assertEquals("user", kind)
                 compareFields(raw["automatic"], c.automatic)

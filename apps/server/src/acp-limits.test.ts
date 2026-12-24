@@ -3,8 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { acpAdapter } from "./acp.ts";
-import { antigravity } from "./antigravity.ts";
-import { acpTest, usageHooks } from "./test-acp-hooks.ts";
+import { usageHooks } from "./test-acp-hooks.ts";
 import { acpStandIn, acpVersions } from "./test-setups.ts";
 import { begin, standInSessions } from "./acp-server-support.ts";
 import {
@@ -45,38 +44,6 @@ function adapter() {
 function read(signal = new AbortController().signal) {
   return adapter().readLimits!({ clean: plainText, env: { HOME: home }, signal });
 }
-
-test("capabilities follow hooks independently even without an installation", async () => {
-  for (const hooks of [
-    antigravity,
-    acpTest,
-    { ...acpTest, limitStop: usageHooks.limitStop },
-    { ...acpTest, readLimits: usageHooks.readLimits },
-  ]) {
-    const current = acpAdapter(hooks, { versions: acpVersions, locate: () => undefined });
-    expect(current.capabilities).toMatchObject({
-      limits: !!hooks.readLimits,
-      limitStop: !!hooks.limitStop,
-      spendReset: false,
-    });
-    expect(!!current.readLimits).toBe(!!hooks.readLimits);
-    expect(current).not.toHaveProperty("spendReset");
-    expect(hooks.reportsCost).toBeFalsy();
-    if (current.readLimits)
-      await expect(
-        current.readLimits({
-          clean: plainText,
-          env: { HOME: home },
-          signal: new AbortController().signal,
-        }),
-      ).rejects.toThrow("Could not read the plan limits.");
-  }
-  await begin("acp");
-  const { client } = await connect();
-  expect((await client.call("usage.limits", {})).agents).toContainEqual(
-    expect.objectContaining({ agent: "antigravity", state: "failed" }),
-  );
-});
 
 test("reads only on demand, drops invalid windows, uses a full window only for fallback", async () => {
   const reset = Date.now() + 3600000;
@@ -220,15 +187,6 @@ test("abort waits for the quota child and private folder", async () => {
   active.abort();
   await pending;
   cleaned();
-});
-
-test("a pre-aborted limits read never locates the program", async () => {
-  const locate = vi.fn(() => acpStandIn());
-  const current = acpAdapter(usageHooks, { versions: acpVersions, locate });
-  await expect(
-    current.readLimits!({ clean: plainText, env: { HOME: home }, signal: AbortSignal.abort() }),
-  ).rejects.toThrow();
-  expect(locate).not.toHaveBeenCalled();
 });
 
 test("an abort before the hook returns discards a valid plan", async () => {

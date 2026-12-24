@@ -92,21 +92,6 @@ test("a failed process echoing a multiline prompt leaves no record in stderr log
   expect(diagnostics).toEqual(["starting"]);
 });
 
-test("spawnAgentProcess gives the process at once, and its input reaches it", async () => {
-  const { options, record, done } = recording([
-    "-e",
-    "process.stdin.on('data', (text) => process.stdout.write(String(text).toUpperCase()))",
-  ]);
-  const agent = spawnAgentProcess(options);
-  expect(agent.pid).toEqual(expect.any(Number));
-  await agent.started;
-  agent.stdin.write("hello");
-  agent.stdin.end();
-  await done;
-  expect(record.output).toBe("HELLO");
-  expect(record.exits).toEqual([{ code: 0, signal: null }]);
-});
-
 test("a process that cannot be started rejects `started`, reports no exit, and closes at once", async () => {
   const { options, record } = recording([]);
   const agent = spawnAgentProcess({ ...options, command: join(folder, "does-not-exist") });

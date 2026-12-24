@@ -26,6 +26,7 @@ export function notificationHandlers(
   clock: SessionClock,
   log: (line: string) => void,
   made: (notification: Notification) => void = () => {},
+  ownTurnEnded?: (session: string) => boolean,
 ): {
   handlers: Pick<Handlers, "notifications.subscribe">;
   say: ReturnType<typeof observeNotifications>["say"];
@@ -38,7 +39,7 @@ export function notificationHandlers(
       made(notification);
     },
   };
-  const observed = observeNotifications(directory, clock, sender, log);
+  const observed = observeNotifications(directory, clock, sender, log, ownTurnEnded);
   return {
     say: (notice) => observed.say(notice),
     handlers: {

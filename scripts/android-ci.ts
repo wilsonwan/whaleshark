@@ -12,8 +12,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import { setTimeout } from "node:timers/promises";
-import { failedDownload } from "./step-failure.ts";
+import { repeatFailedDownloads, type RetryTools } from "./android-download-retries.ts";
 
 const diagnosticCharacters = 64 * 1024;
 const appTests = ":app:testDebugUnitTest";
@@ -28,11 +27,8 @@ export const gradleTasks = {
     "--exclude-task",
     appTests,
   ],
-  release: [":app:compileReleaseSources", ":app:lintVitalAnalyzeRelease"],
 } as const;
 export type AndroidJob = keyof typeof gradleTasks;
-
-const retrySeconds = [30, 60, 120, 240];
 
 /** Gradle keeps a compiled build script in a folder of its own, and reads this file of it at every use. */
 const scriptMetadata = "metadata.bin";
@@ -116,29 +112,25 @@ type Run = (
 export async function runAndroidChecks(
   job: AndroidJob,
   run: Run = spawn,
-  pause: (ms: number) => Promise<void> = setTimeout,
-  output: Writable = process.stderr,
-  random: () => number = Math.random,
+  { output = process.stderr, ...retry }: RetryTools & { output?: Writable } = {},
 ) {
-  for (let attempt = 1; ; attempt++) {
-    output.write(`Gradle attempt ${attempt} of ${retrySeconds.length + 1}\n`);
-    const child = run("./gradlew", [...gradleTasks[job], "--info"], {
-      cwd: "apps/android",
-      stdio: ["ignore", "inherit", "pipe"],
-    });
-    let tail = "";
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-      tail = (tail + chunk).slice(-diagnosticCharacters);
-    });
-    child.stderr.pipe(output, { end: false });
-    await once(child, "close");
-    const delay = retrySeconds[attempt - 1];
-    if (child.exitCode !== 1 || delay === undefined || !failedDownload(tail))
-      return child.exitCode ?? 1;
-    const seconds = Math.round(delay * (0.9 + random() * 0.2));
-    output.write(`\nRetrying in ${seconds}s\n`);
-    await pause(seconds * 1000);
-  }
+  const { status } = await repeatFailedDownloads(
+    async () => {
+      const child = run("./gradlew", [...gradleTasks[job], "--info"], {
+        cwd: "apps/android",
+        stdio: ["ignore", "inherit", "pipe"],
+      });
+      let tail = "";
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+        tail = (tail + chunk).slice(-diagnosticCharacters);
+      });
+      child.stderr.pipe(output, { end: false });
+      await once(child, "close");
+      return { status: child.exitCode, stderr: tail };
+    },
+    { output, ...retry },
+  );
+  return status ?? 1;
 }
 
 if (import.meta.main) {

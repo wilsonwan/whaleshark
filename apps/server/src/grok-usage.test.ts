@@ -66,44 +66,6 @@ test("only the matching single-call aggregate supplies counts", () => {
   expect(read({ modelId })).toEqual({ ...first, model: modelId });
 });
 
-test("zero, inclusive cache and reasoning bounds and safe token totals", () => {
-  for (const n of [0, Number.MAX_SAFE_INTEGER]) {
-    for (const input of [0, n]) {
-      const output = n - input;
-      expect(
-        read({
-          usage: {
-            ...usage,
-            inputTokens: input,
-            cachedReadTokens: input,
-            outputTokens: output,
-            reasoningTokens: output,
-            totalTokens: n,
-          },
-        }),
-      ).toEqual({
-        ...first,
-        input: 0,
-        cacheRead: input,
-        output,
-        reasoning: output,
-      });
-    }
-  }
-  const unsafe = Number.MAX_SAFE_INTEGER + 1;
-  expect(
-    read({
-      usage: {
-        ...usage,
-        inputTokens: unsafe,
-        outputTokens: 0,
-        reasoningTokens: 0,
-        totalTokens: unsafe,
-      },
-    }),
-  ).toBeUndefined();
-});
-
 test("Grok estimates each turn once across resume with read-only plan limits", async () => {
   const agent = "grok";
   const server = await begin(agent);

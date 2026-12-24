@@ -187,7 +187,7 @@ internal fun working(
 ): Working? {
     val last = items.lastOrNull() ?: return null
     val turn = items.takeLastWhile {
-        it.content !is ItemContent.User && it.content !is ItemContent.TurnEnd
+        !it.content.beginsTurn && it.content !is ItemContent.TurnEnd
     }
     val asked = items.getOrNull(items.size - turn.size - 1) ?: turn.firstOrNull() ?: last
     val step = turn.lastOrNull { it.content.runs && it.id !in waiting }?.content
