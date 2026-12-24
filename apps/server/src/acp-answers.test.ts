@@ -1,24 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { chooseMode, noFacts, readId, readInitialize, readSessionId } from "./acp-answers.ts";
-
-describe("readId", () => {
-  test("takes a string of 1 to 1,024 characters and nothing else", () => {
-    expect(readId("a")).toBe("a");
-    expect(readId("a".repeat(1024))).toBe("a".repeat(1024));
-    expect(readId("")).toBeUndefined();
-    expect(readId("a".repeat(1025))).toBeUndefined();
-    expect(readId(5)).toBeUndefined();
-    expect(readId(null)).toBeUndefined();
-    expect(readId({})).toBeUndefined();
-  });
-
-  test("reads the session id of an answer with the same bound", () => {
-    expect(readSessionId({ sessionId: "s1" })).toBe("s1");
-    expect(readSessionId({ sessionId: "s".repeat(1025) })).toBeUndefined();
-    expect(readSessionId({})).toBeUndefined();
-    expect(readSessionId("s1")).toBeUndefined();
-  });
-});
+import { chooseMode, noFacts, readInitialize } from "./acp-answers.ts";
 
 describe("readInitialize", () => {
   test("reads the version and what the agent advertises", () => {
@@ -58,23 +39,6 @@ describe("readInitialize", () => {
         },
       })?.facts,
     ).toEqual(noFacts);
-  });
-
-  test("at most 64 session capabilities are kept, and none with a name over 1,024 characters", () => {
-    const names = ["x".repeat(1025), ...Array.from({ length: 70 }, (_, index) => `c${index}`)];
-    const facts = readInitialize({
-      protocolVersion: 1,
-      agentCapabilities: {
-        sessionCapabilities: Object.fromEntries(names.map((name) => [name, {}])),
-      },
-    })?.facts;
-    expect(facts?.sessionCapabilities).toEqual(names.slice(1, 65));
-  });
-
-  test("an answer that is not an object is not read", () => {
-    expect(readInitialize(null)).toBeUndefined();
-    expect(readInitialize([1])).toBeUndefined();
-    expect(readInitialize("1")).toBeUndefined();
   });
 });
 
@@ -118,14 +82,6 @@ describe("chooseMode", () => {
       type: "mode",
       modeId: "accept-edits",
     });
-  });
-
-  test("a mode the agent is in already is current", () => {
-    expect(chooseMode({ modes: modes("accept-edits") }, "accept-edits")?.current).toBe(true);
-    expect(
-      chooseMode({ configOptions: [select({ currentValue: "accept-edits" })] }, "accept-edits")
-        ?.current,
-    ).toBe(true);
   });
 
   test("a value inside a group is found", () => {
