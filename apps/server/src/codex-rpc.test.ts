@@ -69,6 +69,27 @@ describe("the lines Codex writes", () => {
     expect(notifications).toEqual([["last", undefined]]);
   });
 
+  test("a line is measured in bytes: 16 MiB is read, and one more byte is skipped and dropped once, with a note in the raw log", () => {
+    const character = "🐋";
+    const frame = '{"method":"big","params":""}';
+    const fill = (bytes: number) => {
+      const size = Buffer.byteLength(character);
+      const left = bytes - frame.length;
+      const text = character.repeat(Math.floor(left / size)) + "p".repeat(left % size);
+      return `${frame.slice(0, -2)}${text}"}`;
+    };
+    const { rpc, notifications, drops, raw } = setup();
+    expect(Buffer.byteLength(fill(16_777_216))).toBe(16_777_216);
+    rpc.push(`${fill(16_777_216)}\n`);
+    expect(notifications.map(([method]) => method)).toEqual(["big"]);
+    expect(drops).toEqual([]);
+    raw.length = 0;
+    rpc.push(`${fill(16_777_217)}\n{"method":"after"}\n`);
+    expect(notifications.map(([method]) => method)).toEqual(["big", "after"]);
+    expect(drops).toEqual(["a line from Codex over 16 MiB"]);
+    expect(raw).toEqual(["(a line over 16 MiB was left out)", '{"method":"after"}']);
+  });
+
   test("a line of 17 MiB that arrives in pieces is skipped to its line feed, and the lines after it are read", () => {
     const { rpc, notifications, drops, raw } = setup();
     const piece = "p".repeat(1024 * 1024);

@@ -481,6 +481,19 @@ test("bad parts and messages do not discard the next recovered message", () => {
   ]);
 });
 
+test("rebuilding stops at 1,000 parts and still settles the turn", () => {
+  const { turn, events, drops } = run();
+  turn.rebuild([
+    snapshot(Array.from({ length: 1001 }, (_, i) => ({ type: "text", text: String(i) }))),
+    { ...snapshot([{ type: "text", text: "not read" }]), id: "msg_2" },
+    idle,
+  ]);
+  expect(events).toHaveLength(1001);
+  expect(events.at(-2)).toMatchObject({ content: { text: "999" } });
+  expect(events.at(-1)).toEqual(done);
+  expect(drops).toHaveLength(1);
+});
+
 test("a partial snapshot keeps the longer text and later deltas through interruption", () => {
   const { send, turn, events } = run();
   send("text.delta", { ...part, delta: "abcdef" });
