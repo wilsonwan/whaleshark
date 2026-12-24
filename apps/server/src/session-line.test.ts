@@ -128,6 +128,21 @@ const asks = (text: string): AdapterEvent => ({
     ],
   },
 });
+const readsFile = (key: string, path: string, more?: string): AdapterEvent => ({
+  type: "request",
+  key,
+  ...(more && { more }),
+  details: {
+    kind: "approval",
+    title: "Read a file",
+    reason: null,
+    subject: { kind: "tool", name: "Read", input: JSON.stringify({ file_path: path }) },
+    choices: [
+      { id: "yes", label: "Allow once", allows: true, reach: "once" },
+      { id: "no", label: "Deny", allows: false },
+    ],
+  },
+});
 const done: AdapterEvent = { type: "turn-ended", outcome: "done" };
 
 describe("a session's line", () => {
@@ -190,6 +205,27 @@ describe("a session's line", () => {
     expect(sessions.read({ sessions: [id] }).sessions[0]?.data.line).toEqual(lines[0]);
     clock.advance(stepIntervalMs);
     expect(lines.at(-1)?.text).toBe("Running one");
+  });
+
+  test("files that wait together are named as one, and never with a command", async () => {
+    const { send, sessions, report, line } = setup();
+    const { id } = sessions.start({ project: projectId, agent: "one" }).session;
+    await send(id);
+    report(readsFile("a", "/etc/a.ts"));
+    const alone = { kind: "request", text: "Read a.ts?" };
+    expect(line(id)).toEqual(alone);
+    report(asks("git push"));
+    report(readsFile("wide", "/etc/w.ts", "and the network"));
+    report(readsFile("same", "/etc/a.ts"));
+    expect(line(id)).toEqual(alone);
+    report(readsFile("b", "/etc/b.ts"));
+    expect(line(id)).toEqual({
+      kind: "request",
+      text: "Read 2 files outside the project?",
+      files: 2,
+    });
+    report({ type: "request-withdrawn", key: "b" });
+    expect(line(id)).toEqual(alone);
   });
 
   test("a request and the turn's end go out at once, and drop the held step", async () => {

@@ -74,7 +74,8 @@ whether your system shows it.
 You can answer in the notification where your system shows buttons in it. **Deny** is there for every
 approval. **Allow** is there only when the notification shows all of what the agent wants to do, so a
 long command, or a change of files, has to be opened first. On Windows and macOS you can also write
-the answer to a question there.
+the answer to a question there. Several
+files that wait together have no buttons there: press the notification to see each file.
 
 Your devices also tell each other what changed on your computers: when a device was let in, another
 computer became [the hub](hub.md), an MCP server was shared through the hub, or guest links were

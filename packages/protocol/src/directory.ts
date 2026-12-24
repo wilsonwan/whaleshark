@@ -404,11 +404,13 @@ export const maxSessionLineLength = 160;
 /**
  * What is going on in a session: `request` is what it asks of the person, `step` what the agent
  * does now, and `answer` how the agent's last answer starts, or why the last turn failed. The text
- * is one line of plain text.
+ * is one line of plain text. `files` is there when a `request` line speaks for several requests that
+ * each only read, or only edit, files: how many files they are about together.
  */
 export const sessionLineSchema = z.object({
   kind: z.enum(["request", "step", "answer"]),
   text: boundedText(maxSessionLineLength),
+  files: safeCount().min(2).optional(),
 });
 
 export type SessionLine = z.output<typeof sessionLineSchema>;
