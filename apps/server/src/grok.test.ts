@@ -29,8 +29,12 @@ const freshReply = { ...reply, result: { ...reply.result, sessionId: "s" } };
 
 test.each([
   ["full-access", { ...event, source: "new" }, reply, "mode-other"],
+  ["full-access", { ...event, source: "new" }, freshReply, "mode-other"],
   ["full-access", loaded, freshReply, "mode-other"],
+  ["full-access", event, reply, "mode-other"],
+  ["full-access", { ...event, source: "other" }, reply, "mode-other"],
   ["full-access", { ...loaded, permissionMode: "auto" }, reply, "mode-other"],
+  ["full-access", { ...loaded, permissionMode: "unknown" }, reply, "mode-other"],
   ["full-access", { ...loaded, hookCallbackId: "other" }, reply, "mismatch"],
   ["full-access", { ...loaded, sessionId: "other" }, reply, "mismatch"],
   ["auto", { ...loaded, permissionMode: "bypassPermissions" }, reply, "mode-other"],
@@ -67,7 +71,7 @@ test.each(["auto", "full-access"] as const)(
   },
 );
 
-test.each([0, 2])("differing loaded starts are refused with the reply at index %i", (index) => {
+test.each([0, 1, 2])("differing loaded starts are refused with the reply at index %i", (index) => {
   const reasons: string[] = [];
   const check = grok.opening!.evidence(
     "callback",
@@ -120,7 +124,7 @@ test.each([true, false])(
   },
 );
 
-test.each([null, { sessionId: "other" }])(
+test.each([null, [], { sessionId: "other" }])(
   "invalid opening reply %j cannot confirm a start",
   (result) => {
     const check = judge();
@@ -128,12 +132,14 @@ test.each([null, { sessionId: "other" }])(
     expect(check({ ...reply, result })).toBe("refused");
   },
 );
-test.each([null, { ...event, hookEventName: "session_end" }, { ...event, sessionId: "" }])(
-  "invalid start event %j is refused before the reply",
-  (params) => {
-    expect(judge()(notification(params))).toBe("refused");
-  },
-);
+test.each([
+  null,
+  { ...event, hookEventName: "session_end" },
+  { ...event, sessionId: "" },
+  { ...event, sessionId: 3 },
+])("invalid start event %j is refused before the reply", (params) => {
+  expect(judge()(notification(params))).toBe("refused");
+});
 test.each([{ sessionId: "other" }, { extra: true }])(
   "a repeated event must preserve %j",
   (change) => {
@@ -160,22 +166,29 @@ test("a session opens with an API key that Grok says it uses", () => {
     "signed-out",
   );
 });
-test("missing authentication metadata means signed out", () => {
-  expect(judge()({ type: "initialize", result: { ...init, _meta: null } })).toBe("signed-out");
-});
-test.each([null, { _meta: { "x.ai/hooks": [] } }])(
+test.each([null, { ...init, _meta: null }])(
+  "missing initialization or authentication metadata %j means signed out",
+  (result) => {
+    expect(judge()({ type: "initialize", result })).toBe("signed-out");
+  },
+);
+test.each([null, { _meta: null }, { _meta: { "x.ai/hooks": [] } }])(
   "invalid hook capabilities %j prevent opening",
   (agentCapabilities) => {
     expect(judge()({ type: "initialize", result: { ...init, agentCapabilities } })).toBe("refused");
   },
 );
-test.each([null, { authMethods: [{ id: "other" }] }])(
+test.each([null, { authMethods: {} }, { authMethods: [null] }, { authMethods: [{ id: "other" }] }])(
   "authentication requires a listed matching method in %j",
   (result) => {
     expect(advertised(result, "cached_token")).toBe(false);
   },
 );
 
+test("a reply without any mode information refuses the opening", () => {
+  const check = judge();
+  expect(check({ ...reply, result: {} })).toBe("refused");
+});
 test.each([undefined, "other"])(
   "a reply with mode %s cannot select an offered default",
   (currentModeId) => {
@@ -189,6 +202,24 @@ test.each([undefined, "other"])(
     ).toBe("refused");
   },
 );
+test.each([{ hookCallbackId: 7 }, { permissionMode: "" }])(
+  "start fields must be valid ids %j",
+  (change) => {
+    const reasons: string[] = [];
+    const check = grok.opening!.evidence(
+      "callback",
+      "auto",
+      () => {},
+      (reason) => reasons.push(reason),
+    );
+    expect(check(notification({ ...event, ...change }))).toBe("refused");
+    expect(reasons).toEqual(["malformed"]);
+  },
+);
+test("ordinary evidence cannot admit an unsupported requested policy", () => {
+  const check = grok.opening!.evidence("callback", "ask", () => {});
+  expect(check(notification(event))).toBe("refused");
+});
 test("the conversation mode alone cannot confirm opening policy", () => {
   const modes = new AcpModes(
     { ...grok, modeAllowed: () => true },
@@ -200,13 +231,16 @@ test("the conversation mode alone cannot confirm opening policy", () => {
   expect(modes.verified).toBe(false);
 });
 
-test("an opening update to another mode without an offered default refuses the opening", () => {
-  const modes = new AcpModes(grok, "auto", new TestClock(), plainText);
-  modes.update({ sessionUpdate: "current_mode_update", currentModeId: "plan" });
-  expect(modes.open({ modes: { currentModeId: "default" } }, true)).toMatchObject({
-    outcome: "refused",
-  });
-});
+test.each(["plan", "other"])(
+  "an opening update to %s without an offered default refuses the opening",
+  (currentModeId) => {
+    const modes = new AcpModes(grok, "auto", new TestClock(), plainText);
+    modes.update({ sessionUpdate: "current_mode_update", currentModeId });
+    expect(modes.open({ modes: { currentModeId: "default" } }, true)).toMatchObject({
+      outcome: "refused",
+    });
+  },
+);
 
 test("the start deadline includes its last tick and each opening has its own callback", async () => {
   const clock = new TestClock();

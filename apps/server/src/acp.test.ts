@@ -706,6 +706,22 @@ describe("the ACP tools handover", () => {
     }
   }
 
+  test("a reply ending with a possible token prefix keeps its ordinary final letters", async () => {
+    const tools = grant();
+    tools.token = "k" + tools.token.slice(1);
+    const run = await openWith(toolsHooks, { program, tools });
+    await run.session.startTurn("check", []);
+    await turnEnd(run);
+    const reply = run.events.flatMap((e) =>
+      e.type === "item-added" && e.content.kind === "agent"
+        ? [e.content.text]
+        : e.type === "text-appended"
+          ? [e.text]
+          : [],
+    );
+    expect(reply.join("")).toBe("ok");
+  });
+
   test("Copilot receives no grant ahead of policy evidence on new or resume", async () => {
     const route = "resume";
     let reference: string | undefined;

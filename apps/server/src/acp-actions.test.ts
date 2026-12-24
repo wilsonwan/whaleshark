@@ -56,6 +56,7 @@ function running(hooks = antigravity, advance = false) {
 }
 
 test.each([
+  [{ command: "echo", args: ["next"] }, "echo next"],
   [{ command: "echo", args: ["one two", ""] }, "echo 'one two' ''"],
   [{ command: ["echo", "one two", "isn't"] }, "echo 'one two' 'isn'\\''t'"],
   [{ CommandLine: "echo", args: ["next"] }, "echo next"],
@@ -125,7 +126,7 @@ test("a partial child permission uses only the verified child's action and never
   expect(JSON.stringify(events.filter((e) => e.type !== "request"))).not.toContain("echo child");
 });
 
-test.each([{ status: "completed" }, command("pwd")])(
+test.each([{ status: "completed" }, { status: "failed" }, command("pwd")])(
   "a child action changed after the request gets no grant for %o",
   async (fields) => {
     const { ask, update, requests } = running();
@@ -149,9 +150,13 @@ test.each([
   [{ _meta: { kind: "trust" } }, { kind: "trust" }],
   [{ _meta: { type: "workspaceTrust" } }, { type: "workspaceTrust" }],
   [{ _meta: { secret: true } }, { secret: true }],
+  [{ _meta: { sensitive: true } }, { sensitive: true }],
   [{ _meta: { writeOnly: true } }, { writeOnly: true }],
+  [{ secret: true }, { secret: true }],
   [{ sensitive: true }, { sensitive: true }],
+  [{ writeOnly: true }, { writeOnly: true }],
   [{ kind: "newAction" }, { kind: "newAction" }],
+  [{ _meta: { kind: "x".repeat(256) } }, { kind: "x".repeat(256) }],
   [{ _meta: { type: "x".repeat(257) } }, { type: "(unknown)" }],
 ])("the permission keeps the original tool's classification for %o", (fields, meta) => {
   const { mapping, update } = running();
@@ -269,15 +274,18 @@ test("the agent can ask about trust with the same id again in the next turn", as
   expect(events.some((event) => event.type === "item-added")).toBe(false);
 });
 
-test("a person's trust grant cannot follow a finished action", async () => {
-  const { ask, update, requests } = running(copilot, true);
-  const { item, reply } = ask({
-    kind: "other",
-    name: "trust",
-    title: "Trust this folder?",
-    rawInput: { path: "a" },
-  });
-  update({ status: "completed" });
-  requests.answer(item!.key, { kind: "approval", choice: "0" });
-  expect(await reply).toMatchObject({ outcome: { outcome: "cancelled" } });
-});
+test.each([{ status: "completed" }, { rawInput: { path: "b" } }])(
+  "a person's trust grant cannot follow a changed or finished action %o",
+  async (fields) => {
+    const { ask, update, requests } = running(copilot, true);
+    const { item, reply } = ask({
+      kind: "other",
+      name: "trust",
+      title: "Trust this folder?",
+      rawInput: { path: "a" },
+    });
+    update(fields);
+    requests.answer(item!.key, { kind: "approval", choice: "0" });
+    expect(await reply).toMatchObject({ outcome: { outcome: "cancelled" } });
+  },
+);

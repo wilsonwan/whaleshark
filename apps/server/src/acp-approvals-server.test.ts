@@ -16,7 +16,7 @@ import {
 } from "./acp-server-support.ts";
 import { acpTexts } from "./acp-texts.ts";
 import { antigravity } from "./antigravity.ts";
-import { copilot } from "./copilot.ts";
+import { agentMode, copilot } from "./copilot.ts";
 import {
   agentPids,
   addProject,
@@ -25,6 +25,7 @@ import {
   entityData,
   folder,
   home,
+  kinds,
   known,
   refusal,
   startSession,
@@ -146,6 +147,18 @@ describe("permissions", () => {
     expect(states(client, session, from)).toEqual(["working", "needs-you", "working", "done"]);
   });
 
+  test("only a person can pick the remembered allow choice", async () => {
+    const { ask, finish } = await openSession();
+    const [request] = await ask("ask-always-only");
+    expect(approval(request).choices).toMatchObject([
+      { allows: true, label: expect.stringMatching(/ \(the agent will remember this\)$/u) },
+      { allows: false },
+    ]);
+    const items = await finish(request, choose(request, true));
+    expect(lastAgentText(items)).toBe(askText("allow_always"));
+    expect(items.find((item) => item.kind === "tool")).toMatchObject({ status: "done" });
+  });
+
   test("the only denial survives the eight-choice limit", async () => {
     const { ask, finish } = await openSession();
     const [request] = await ask("ask-many");
@@ -155,6 +168,18 @@ describe("permissions", () => {
     expect(lastAgentText(await finish(request, choose(request, false)))).toBe(
       askText("reject_once"),
     );
+  });
+
+  test("a verified child asks on the parent, and an unrelated session gets cancelled", async () => {
+    const { ask, finish } = await openSession();
+    const [request] = await ask("subagent-ask");
+    expect(approval(request).reason).toBe("From a subagent.");
+    const all = await finish(request, choose(request, true));
+    expect(all.filter((item) => item.kind === "request")).toHaveLength(1);
+    expect(all.filter((item) => item.kind === "agent").map(agentText)).toEqual([
+      askText("allow_once"),
+      askText("cancelled"),
+    ]);
   });
 });
 
@@ -221,6 +246,21 @@ test("an agent that exits cancels an open approval and question", async () => {
   expect(await turn(client, session, "mode")).toBe("done");
 });
 
+test("the seventeenth simultaneous permission fails the turn and cancels all sixteen requests", async () => {
+  const { client, session, items } = await openSession();
+  await client.client.call("sessions.send", { session, text: "ask-flood" });
+  await waitForState(client, session, "error");
+  const all = await items();
+  expect(all.filter((item) => item.kind === "request").map((item) => item.outcome)).toEqual(
+    Array(16).fill("cancelled"),
+  );
+  expect(all.at(-1)).toMatchObject({
+    kind: "turn-end",
+    outcome: "failed",
+    error: acpTexts.overflow(antigravity.name),
+  });
+});
+
 describe("questions in full access with Antigravity", () => {
   test("the agent receives original values and typed answers, or a decline on dismissal", async () => {
     const { ask, finish } = await openSession("full-access");
@@ -260,6 +300,17 @@ describe("questions in full access with Antigravity", () => {
       JSON.parse(lastAgentText(await finish(next, { kind: "question", answers: null }))),
     ).toEqual({ action: "decline" });
   });
+
+  test("an unsupported property and a URL are cancelled with one notice each", async () => {
+    const { client, session, items } = await openSession("full-access");
+    expect(await turn(client, session, "question-other")).toBe("done");
+    const all = await items();
+    expect(kinds(all)).toEqual(["user", "notice", "agent", "notice", "agent"]);
+    expect(all.filter((item) => item.kind === "agent").map(agentText)).toEqual([
+      '{"action":"cancel"}',
+      '{"action":"cancel"}',
+    ]);
+  });
 });
 
 describe("switching permission modes", () => {
@@ -275,6 +326,34 @@ describe("switching permission modes", () => {
     const all = await items();
     expect(all.filter((item) => item.kind === "request")).toHaveLength(1);
     expect(lastAgentText(all)).toBe(askText("allow_once"));
+  });
+
+  test("a spontaneous change to plan is reversed before work continues", async () => {
+    const { client, session, items } = await openSession("auto");
+    expect(await turn(client, session, "mode-self")).toBe("done");
+    const all = await items();
+    expect(kinds(all)).toEqual(["user", "notice", "agent"]);
+    expect(all[1]).toMatchObject({ text: acpTexts.modeChanged(antigravity.name) });
+    expect(lastAgentText(all)).toBe("auto");
+  });
+
+  test("Copilot in ask restores Agent after changing to autopilot", async () => {
+    const { client, session, items } = await openSession("ask", copilot);
+    expect(await turn(client, session, "mode-self autopilot")).toBe("done");
+    const all = await items();
+    expect(all[1]).toMatchObject({ kind: "notice", text: acpTexts.modeChanged(copilot.name) });
+    expect(lastAgentText(all)).toBe(agentMode);
+    expect(
+      rawEntries(session).some(
+        (line) =>
+          line.includes(
+            '"currentModeId":"https://agentclientprotocol.com/protocol/session-modes#autopilot"',
+          ) && line.includes("current_mode_update"),
+      ),
+    ).toBe(true);
+    expect(
+      rawEntries(session).filter((l) => l.includes('"method":"session/set_config_option"')),
+    ).toEqual([expect.stringContaining(JSON.stringify(agentMode))]);
   });
 });
 

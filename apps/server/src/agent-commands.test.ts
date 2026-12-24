@@ -54,6 +54,15 @@ describe("reading a reported list", () => {
     expect(commands?.[0]?.name).toBe("same");
     expect(reasons).toEqual([badCommandReason, repeatedCommandReason, cutCommandsReason]);
   });
+
+  test("a reason holds no text of a command", () => {
+    const { reasons } = read([
+      command("secret name", "secret description"),
+      command("a"),
+      command("a"),
+    ]);
+    for (const reason of reasons) expect(reason).not.toContain("secret");
+  });
 });
 
 describe("the lists kept per session", () => {

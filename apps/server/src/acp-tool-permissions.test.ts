@@ -83,7 +83,9 @@ test("only one decision for the current verified action can be made in advance",
 
 test.each([
   { _meta: undefined },
+  { title: "whaleshark.show_message", _meta: {} },
   { _meta: source("show_message", "relay") },
+  { _meta: source("show_message", "x".repeat(33)) },
   { _meta: source("x".repeat(41)) },
   { _meta: source("bad-name") },
   { _meta: source("test_turn_wait") },
@@ -91,6 +93,7 @@ test.each([
   { name: "trustProject" },
   { title: "Enter a password" },
   { kind: "other" },
+  { kind: "switch_mode" },
 ])("unverified or restricted actions still need a person %#", async (extra) => {
   const run = setup();
   const pending = run.ask(extra);

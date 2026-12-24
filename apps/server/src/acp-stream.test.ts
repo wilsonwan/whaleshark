@@ -556,28 +556,41 @@ describe("an ACP link with a private grant", () => {
     },
   );
 
-  test("a scrubbed tool call is sensitive", () => {
-    const run = harness({ token });
-    run.link.push(
-      update({
-        update: { sessionUpdate: "tool_call", toolCallId: "t", title: "test", rawInput: token },
-      }) + "\n",
-    );
-    expect(run.updates).toMatchObject([{ update: { sensitive: true, rawInput: "[secret]" } }]);
-  });
+  test.each(["tool_call", "tool_call_update"])(
+    "scrubbed %s updates are sensitive",
+    (sessionUpdate) => {
+      const run = harness({ token });
+      run.link.push(
+        update({ update: { sessionUpdate, toolCallId: "t", title: "test", rawInput: token } }) +
+          "\n",
+      );
+      expect(run.updates).toMatchObject([{ update: { sensitive: true, rawInput: "[secret]" } }]);
+    },
+  );
 
-  test("split literal JSON escapes in a message are protected before recording", () => {
+  test.each(["agent_message_chunk", "agent_thought_chunk"])(
+    "split literal JSON escapes in %s are protected before recording",
+    (kind) => {
+      const run = harness({ token });
+      const escaped = Array.from(token, (c) => "\\u00" + c.charCodeAt(0).toString(16)).join("");
+      for (const text of [escaped.slice(0, 89), escaped.slice(89, 170), escaped.slice(170)])
+        run.link.push(chunk(text, "m").replace("agent_message_chunk", kind));
+      run.link.finishText();
+      run.link.close();
+      const text = run.updates
+        .map((u) => (u as { update: { content: { text: string } } }).update.content.text)
+        .join("");
+      expect(text === "[secret]").toBe(true);
+      expect(run.raw.join("").includes("u0062")).toBe(false);
+    },
+  );
+
+  test("grant matching covers JSON escapes and treats URL escapes as ordinary text", () => {
     const run = harness({ token });
-    const escaped = Array.from(token, (c) => "\\u00" + c.charCodeAt(0).toString(16)).join("");
-    for (const text of [escaped.slice(0, 89), escaped.slice(89, 170), escaped.slice(170)])
-      run.link.push(chunk(text, "m"));
+    const encoded = "%61" + "%62".repeat(42);
+    run.link.push(chunk(encoded, "message"));
     run.link.finishText();
-    run.link.close();
-    const text = run.updates
-      .map((u) => (u as { update: { content: { text: string } } }).update.content.text)
-      .join("");
-    expect(text === "[secret]").toBe(true);
-    expect(run.raw.join("").includes("u0062")).toBe(false);
+    expect(run.updates).toMatchObject([{ update: { content: { text: encoded } } }]);
   });
 
   test("a prompt answer between fragments keeps the continuation out of later output", () => {
@@ -631,6 +644,21 @@ describe("an ACP link with a private grant", () => {
     ]);
   });
 
+  test("a partial match at the end of a prompt keeps each message's escaped spelling", async () => {
+    const run = harness({ token });
+    const prompt = run.link.request("session/prompt", { sessionId: "s" });
+    await sent(run, 1);
+    const parts = ["\\u0061" + "\\u0062".repeat(20), "\\u00", "62" + "\\u0062".repeat(20)];
+    run.link.push(parts.map((part, index) => chunk(part, String(index))).join("") + response(0));
+    await prompt;
+    run.link.finishText();
+    const sentParts = run.updates.slice(-3).map((u, index) => {
+      const { update } = u as { update: { messageId: string; content: { text: string } } };
+      return update.messageId === String(index) && update.content.text === parts[index];
+    });
+    expect(sentParts).toEqual([true, true, true]);
+  });
+
   test("a new match can overlap an escaped prefix from an earlier message", async () => {
     const run = harness({ token: "aa" + "b".repeat(41) });
     const prompt = run.link.request("session/prompt", { sessionId: "s" });
@@ -642,6 +670,38 @@ describe("an ACP link with a private grant", () => {
       { update: { messageId: "one", content: { text: "\\u0061" } } },
       { update: { messageId: "two", content: { text: "[secret]" } } },
     ]);
+  });
+
+  test("ordinary escapes and letters keep their spelling at message boundaries", async () => {
+    const run = harness({ token });
+    const prompt = run.link.request("session/prompt", { sessionId: "s" });
+    await sent(run, 1);
+    const first = "\\u0021a";
+    run.link.push(chunk(first, "one") + chunk("b", "two") + chunk("ack", "three") + response(0));
+    await prompt;
+    run.link.finishText();
+    expect(
+      run.updates
+        .map((u) => (u as { update: { content: { text: string } } }).update.content.text)
+        .join(""),
+    ).toBe(first + "back");
+  });
+
+  test("a literal escape can continue in a different message of a live prompt", async () => {
+    const run = harness({ token });
+    const pending = run.link.request("session/prompt", { sessionId: "s" });
+    await sent(run, 1);
+    const escaped = "\\u0061" + "\\u0062".repeat(42);
+    run.link.push(
+      chunk(escaped.slice(0, 125), "one") + chunk(escaped.slice(125), "two") + response(0),
+    );
+    await pending;
+    run.link.finishText();
+    run.link.close();
+    const data = JSON.stringify([run.raw, run.updates]);
+    expect(
+      data.includes(token.slice(0, 18)) || data.includes(token.slice(20)) || data.includes("u0062"),
+    ).toBe(false);
   });
 
   test("a grant split over three different messages stays private with escapes in every part", async () => {

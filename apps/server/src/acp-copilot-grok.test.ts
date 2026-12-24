@@ -2,10 +2,11 @@ import { plainText } from "./clean-text.ts";
 import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { acpAdapter, signInCheckMs, type AcpProgram } from "./acp.ts";
+import { acpAdapter, requestMs, signInCheckMs, type AcpProgram } from "./acp.ts";
 import { acpTexts } from "./acp-texts.ts";
 import { agentMode, copilot } from "./copilot.ts";
 import { AgentModels, listModelsMs } from "./agent-models.ts";
+import { AgentProcess } from "./agent-process.ts";
 import { grok } from "./grok.ts";
 import { conversationHooks } from "./test-acp-hooks.ts";
 import { TestClock } from "./test-sessions.ts";
@@ -17,6 +18,7 @@ import {
   failure,
   home,
   install,
+  itemsOf,
   minimumOf,
   onPath,
   openWith,
@@ -112,6 +114,35 @@ describe("GitHub Copilot CLI", () => {
     expect(sent(drift, "session/prompt")).toHaveLength(1);
   });
 
+  test("the default version check reads the first version from the CLI banner", async () => {
+    const adapter = acpAdapter(copilot, {
+      locate: () => acpStandIn({ version: "GitHub Copilot CLI 1.0.100. 9.0.0" }),
+    });
+    expect(
+      await adapter.check({
+        clean: plainText,
+        env: { HOME: home, PATH: onPath },
+        signal: new AbortController().signal,
+      }),
+    ).toEqual({
+      state: "outdated",
+      version: "1.0.100",
+      message: acpTexts.outdated(copilot.name, "1.0.100", "1.0.125"),
+    });
+  });
+
+  test("without the statement the stand-in denies a command and answers for the person", async () => {
+    const run = await openWith({ ...copilot, clientMeta: undefined }, { program: program() });
+    for (const text of ["ask", "question"]) {
+      const since = run.events.length;
+      await run.session.startTurn(text, []);
+      await turnEnd(run, since);
+      expect(agentTexts(run).at(-1)).toBe("Permission denied. The user is unavailable.");
+    }
+    expect(run.raw.join("")).not.toMatch(/session\/request_permission|elicitation\/create/);
+    expect(run.events.some((e) => e.type === "request")).toBe(false);
+  });
+
   test("with the statement a command reaches the adapter and a form is for a person only", async () => {
     const run = await openWith(copilot, { program: program() });
     await run.session.startTurn("ask", []);
@@ -196,6 +227,40 @@ describe("GitHub Copilot CLI", () => {
     }
   });
 
+  describe("full-access confirmation", () => {
+    test("an unconfirmed switch is refused", async () => {
+      const run = await openWith(copilot, { program: program(), startScript: "unconfirmed" });
+      await run.session.setMode("full-access");
+      const opening = failure(run, "mode");
+      await vi.waitFor(() => {
+        expect(sent(run, "session/set_config_option")).toHaveLength(1);
+        expect(run.clock.pending).toBe(1);
+      }, wait);
+      run.clock.advance(requestMs);
+      const error = await opening;
+      expect(sent(run, "session/set_config_option")).toEqual([
+        expect.stringContaining('"value":"on"'),
+      ]);
+      expect(error).toBe(acpTexts.modeUnavailable(copilot.name));
+      expect(sent(run, "session/prompt")).toEqual([]);
+    });
+  });
+
+  test("the ask permission off is restored after the agent widens it to on", async () => {
+    const run = await openWith(copilot, { program: program() });
+    await run.session.setMode("ask");
+    await run.session.startTurn("policy-change on", []);
+    await turnEnd(run);
+    const since = run.events.length;
+    await run.session.startTurn("mode", []);
+    await turnEnd(run, since);
+    expect(
+      sent(run, "session/set_config_option").map((line) => JSON.parse(line.slice(14)).params.value),
+    ).toEqual(["off"]);
+    expect(itemsOf(run, "notice")).toHaveLength(1);
+    expect(agentTexts(run)).toEqual([agentMode]);
+  });
+
   test("Copilot cannot extend the opening deadline by asking for folder trust", async () => {
     const run = await openWith(copilot, { program: program(), startScript: "trust-ask" });
     const failed = failure(run, "copilot-ask");
@@ -210,6 +275,14 @@ describe("GitHub Copilot CLI", () => {
     expect(await failed).toBe(acpTexts.didNotAnswer(copilot.name));
     await vi.waitFor(() => expect(exits(run)).toHaveLength(1), wait);
     expect(sent(run, "session/prompt")).toEqual([]);
+    expect(run.raw.join("")).not.toContain('"outcome":"selected"');
+  });
+
+  test("Copilot closes if it refuses restoration from autopilot", async () => {
+    const run = await openWith(copilot, { program: program(), startScript: "mode-refused" });
+    await run.session.startTurn("mode-self autopilot", []);
+    expect(await turnEnd(run)).toMatchObject({ outcome: "failed" });
+    await vi.waitFor(() => expect(exits(run)).toHaveLength(1), wait);
     expect(run.raw.join("")).not.toContain('"outcome":"selected"');
   });
 
@@ -265,6 +338,31 @@ describe("Grok Build", () => {
     expect(await result).toBeUndefined();
     await turnEnd(run);
     expect(agentTexts(run)).toEqual(["default"]);
+  });
+  test("new and replacement processes receive distinct fresh callback registrations", async () => {
+    const writes = vi.spyOn(AgentProcess.prototype, "write");
+    try {
+      const run = await open(undefined, undefined, ["resume"]);
+      await run.session.startTurn("mode", []);
+      await turnEnd(run);
+      expect(await run.session.setMode("full-access")).toEqual({ outcome: "switched" });
+      await run.session.close();
+      const ids = writes.mock.calls.flatMap(([text]) => {
+        const message = JSON.parse(text) as {
+          params?: { _meta?: { "x.ai/hooks"?: { SessionStart: { hookCallbackIds: string[] }[] } } };
+        };
+        return (
+          message.params?._meta?.["x.ai/hooks"]?.SessionStart.flatMap(
+            (start) => start.hookCallbackIds,
+          ) ?? []
+        );
+      });
+      expect(ids.length).toBe(2);
+      expect(ids.every((id) => /^[a-f0-9]{48}$/u.test(id))).toBe(true);
+      expect(new Set(ids).size).toBe(2);
+    } finally {
+      writes.mockRestore();
+    }
   });
   test("ask at open requires a confirmed switch to default before the prompt", async () => {
     const run = await open("start-ask-switch");
@@ -386,6 +484,26 @@ describe("Grok Build", () => {
       acpTexts.tooOld(grok.name, "2.0.12", "2.0.13"),
     );
   });
+
+  test("only a person can answer forms at opening and during a turn", async () => {
+    const run = await open("start-question");
+    const started = failure(run, "question");
+    for (const n of [0, 1]) {
+      const pending = () => run.events.filter((e) => e.type === "request")[n];
+      await vi.waitFor(
+        () => expect(pending()).toMatchObject({ personOnly: true, details: { kind: "question" } }),
+        wait,
+      );
+      if (n === 0) expect(sent(run)).not.toContain("session/prompt");
+      run.session.answer(pending()!.key, {
+        kind: "question",
+        answers: null,
+      });
+    }
+    expect(await started).toBeUndefined();
+    await turnEnd(run);
+    expect(run.raw.join("")).not.toContain("personOnly");
+  }, 30000);
 
   test("a prompt cannot toggle the permission policy", async () => {
     const run = await open();
@@ -686,10 +804,10 @@ test("Grok uses the defaults from this initialization only when resetting a choi
   expect(agentTexts(run)).toEqual(["one low", "two high"]);
 });
 
-test("Grok rejects policy drift on a model change", async () => {
+test.each(["model-mode-update"])("Grok rejects policy drift on %s", async (startScript) => {
   const run = await openWith(grok, {
     program: acpStandIn({ version: grokStandInVersion }),
-    startScript: "model-mode-update",
+    startScript,
   });
   await run.session.startTurn("models", []);
   await turnEnd(run);
