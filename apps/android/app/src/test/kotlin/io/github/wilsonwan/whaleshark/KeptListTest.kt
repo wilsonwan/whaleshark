@@ -1,5 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
+import android.content.pm.ShortcutManager
+import android.os.Looper
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
@@ -7,6 +9,7 @@ import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import java.io.File
 import java.nio.file.Files
+import java.time.Duration
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -14,6 +17,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.robolectric.Shadows.shadowOf
 
 private const val KEY = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"
 
@@ -132,6 +136,19 @@ class KeptListScreenTest : ShellFixture() {
         KeptLists { app.noBackupFilesDir }.write("m", list("old" to session("From last time")))
         openSavedMachine()
         return fake
+    }
+
+    @Test
+    fun theLauncherKeepsTheSessionsOfAComputerThatIsOff() = runTest {
+        openWithList()
+        val manager = app.getSystemService(ShortcutManager::class.java)
+        compose.waitUntil(10000) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            manager.dynamicShortcuts.size > 1
+        }
+        val kept = manager.dynamicShortcuts.single { it.id != "new-session" }
+        assertEquals("From last time", kept.shortLabel)
+        assertEquals(NoticeDestination("m", "old"), kept.intent?.opening()?.target)
     }
 
     @Test

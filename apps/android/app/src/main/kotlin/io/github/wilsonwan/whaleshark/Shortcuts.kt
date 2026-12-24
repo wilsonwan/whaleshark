@@ -59,11 +59,19 @@ internal fun recentSessions(
         .take(count)
         .map { it.second }
 
+/** The directory, or the last list the phone kept while the server sent none. */
+private fun MachineSessions.listed(): Flow<DirectorySnapshot> {
+    val kept = last?.snapshot ?: return link.directory.snapshot
+    return combine(link.directory.snapshot, kept) { directory, last ->
+        if (directory.cursor == null && last != null) last else directory
+    }
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 private fun StateFlow<List<Machine>?>.directories(): Flow<List<Pair<String, DirectorySnapshot>>> =
     filterNotNull().flatMapLatest { machines ->
         val linked = machines.mapNotNull { machine ->
-            machine.sessions?.link?.directory?.snapshot?.map { machine.entry.id to it }
+            machine.sessions?.listed()?.map { machine.entry.id to it }
         }
         if (linked.isEmpty()) flowOf(emptyList()) else combine(linked) { it.toList() }
     }
