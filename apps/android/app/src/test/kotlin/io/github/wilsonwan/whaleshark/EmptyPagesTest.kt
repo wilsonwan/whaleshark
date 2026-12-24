@@ -19,15 +19,18 @@ class EmptyPagesTest : ShellFixture() {
 
     @Test
     fun forgeWithoutAProjectSaysWhatItIsForAndAddsOne() = runTest {
-        val fake = FakeMachine(backgroundScope)
+        val fake = FakeMachine(backgroundScope, emptyList())
         fake.connect()
         supply(fake)
         openSavedMachine()
+        flush()
         tap("place-FORGE")
+        flush()
         awaitTag("forge-add")
         compose.onNodeWithText(FORGE_IS_FOR).assertIsDisplayed()
         tag("forge-add").assertTextEquals("Add a project")
         tap("forge-add")
+        flush()
         awaitTag("projects")
     }
 
@@ -38,7 +41,9 @@ class EmptyPagesTest : ShellFixture() {
         fake.connect()
         supply(fake)
         openSavedMachine()
+        flush()
         tap("place-FORGE")
+        flush()
         awaitTag("forge-add")
         compose.onNodeWithText("$FORGE_IS_FOR None of them is there yet.").assertIsDisplayed()
         tag("forge-add").assertTextEquals("Add one from GitHub")
