@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice as InstalledVoice
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -17,6 +18,7 @@ import io.github.wilsonwan.whaleshark.protocol.SessionState
 import java.util.Locale
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal enum class TalkPhase(val words: String) {
@@ -38,6 +41,9 @@ internal enum class TalkPhase(val words: String) {
 
 /** Speaks text aloud on this phone. */
 internal interface Speaker {
+    /** Whether it can speak at all, without a network. */
+    suspend fun ready(): Boolean
+
     /** Returns once the text was said, or false when it could not be. */
     suspend fun say(text: String): Boolean
 
@@ -105,6 +111,7 @@ internal class SpeechGate(pauseMs: Int) {
     }
 }
 
+private const val ENGINE_START_MS = 10_000L
 private const val LONG_WORK_MS = 4000L
 
 private const val TIMELINE_MS = 2_000L
@@ -494,11 +501,7 @@ internal class VoiceConversation(
                     .first { it }
             }
         if (started == null || dictation.current(owner) == null) {
-            note =
-                owner.failure
-                    ?: if (dictation.offer(owner) != null)
-                        "Download the speech model, then start the conversation again."
-                    else "Dictation could not start."
+            note = owner.failure ?: "Dictation could not start."
             return false
         }
         val stopping =
@@ -555,14 +558,15 @@ internal class PhoneSpeaker(private val context: Context) : Speaker {
         synchronized(waiting) { waiting.remove(id) }?.invoke(said)
     }
 
-    private fun chooseLocalVoice(): Boolean {
+    private fun localVoice(): InstalledVoice? {
         val locale = Locale.getDefault()
         val voices = engine.voices.orEmpty().filter { !it.isNetworkConnectionRequired }
-        val voice =
-            voices.firstOrNull { it.locale == locale }
-                ?: voices.firstOrNull { it.locale.language == locale.language }
-                ?: return false
-        engine.voice = voice
+        return voices.firstOrNull { it.locale == locale }
+            ?: voices.firstOrNull { it.locale.language == locale.language }
+    }
+
+    private fun chooseLocalVoice(): Boolean {
+        engine.voice = localVoice() ?: return false
         return true
     }
 
@@ -574,6 +578,10 @@ internal class PhoneSpeaker(private val context: Context) : Speaker {
             )
         } catch (_: ActivityNotFoundException) {}
     }
+
+    override suspend fun ready() =
+        withTimeoutOrNull(ENGINE_START_MS) { ready.await() } == true &&
+            withContext(Dispatchers.IO) { localVoice() != null }
 
     override suspend fun say(text: String): Boolean {
         problem = null

@@ -475,6 +475,10 @@ class SessionExamplesTest {
                         cloudFallback = p["cloudFallback"]?.jsonPrimitive?.boolean,
                     )
                 )
+            "dictation.recommend" ->
+                recommendDictation(
+                    p.getValue("languages").jsonArray.map { it.jsonPrimitive.content }
+                )
             "dictation.setKey" -> setDictationKey(p.str("provider"), p.str("key"))
             "dictation.consent" ->
                 consentDictation(
@@ -845,6 +849,7 @@ class SessionExamplesTest {
         val expected =
             setOf(
                 "dictation.subscribe",
+                "dictation.recommend",
                 "dictation.begin",
                 "dictation.audio",
                 "dictation.finish",
@@ -1095,6 +1100,7 @@ class SessionExamplesTest {
                         assertEquals(raw["hours"]?.jsonPrimitive?.double, result.hours)
                     }
                     is DictationBegin -> compareFields(raw, result)
+                    is RecommendedModel -> compareFields(raw, result)
                     is ReadAloudState -> assertReadAloud(raw, result)
                     is StartedReading -> compareFields(raw, result)
                     is ReadPiece -> {
@@ -1122,6 +1128,7 @@ class SessionExamplesTest {
                             assertEquals(source.str("id"), model.id)
                             assertEquals(source.str("name"), model.name)
                             assertEquals(source.num("bytes"), model.bytes)
+                            assertEquals(source.str("languages"), model.languages)
                             assertEquals(download.str("state"), model.download.state)
                             assertEquals(
                                 download["message"]?.jsonPrimitive?.content,

@@ -727,6 +727,7 @@ class StartComposerTest : ShellFixture() {
         val sessions = shell.machines.value!!.single().sessions!!
         val microphone = TestMicrophone()
         sessions.microphone = microphone
+        sessions.speaker = ::SilentSpeaker
         tap("new-session")
         loaded("talk")
         flush()
@@ -789,12 +790,10 @@ class StartComposerTest : ShellFixture() {
     @Test
     fun theOfferOfASpeechModelCanBeClosed() = runTest {
         offerModel()
-        val form = shell.machines.value!!.single().sessions!!.newSession
-        compose.runOnIdle { form.failure = "Download the speech model" }
-        tag("dismiss-offer").performScrollTo().performClick()
+        dismissSheet("Talk instead of typing")
         flush()
         tag("download").assertDoesNotExist()
-        compose.onNodeWithText("Download the speech model").assertDoesNotExist()
+        tag("start-composer").assertExists()
     }
 
     @Test
@@ -809,18 +808,5 @@ class StartComposerTest : ShellFixture() {
         flush()
         tag("start-composer").assertExists()
         tag("download").assertDoesNotExist()
-    }
-
-    @Test
-    fun theOfferOfASpeechModelGoesWhenThePersonSends() = runTest {
-        val fake = offerModel()
-        val form = shell.machines.value!!.single().sessions!!.newSession
-        tag("message").performTextReplacement("Fix it")
-        val held = fake.hold("sessions.start")
-        tag("start").performClick()
-        flush()
-        assertNull(form.machine.dictation.offer(form))
-        held.complete(Unit)
-        flush()
     }
 }
