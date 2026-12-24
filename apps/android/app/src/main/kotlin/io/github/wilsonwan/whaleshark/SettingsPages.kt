@@ -517,6 +517,7 @@ internal fun PresetSheet(
     sheet: AgentSheetState,
     titleWriter: TitleWriter? = null,
     api: TitleApi? = null,
+    automatic: String = "The agent used last, or the first ready one",
     save: (SettingsChange) -> Unit = sessions.serverSettings::save,
 ) {
     val titles = titleWriter != null
@@ -588,7 +589,7 @@ internal fun PresetSheet(
         sheet,
         title = if (titles) "Written by" else "Model",
         automatic =
-            Automatic("The agent used last, or the first ready one", preset == null) {
+            Automatic(automatic, preset == null) {
                     save(SettingsChange(clearNewSessionAgent = true))
                 }
                 .takeUnless { titles },

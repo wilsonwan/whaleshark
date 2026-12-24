@@ -140,8 +140,13 @@ internal data class SessionRow(
 
     fun agentName(agents: AgentList?) = agents?.name(session.agent) ?: session.agent
 
-    fun label(agent: String, watch: String? = session.pullRequest?.watch?.state) =
-        "$isolatedTitle, $project, $agent, ${status.words}" +
+    fun label(
+        agent: String,
+        watch: String? = session.pullRequest?.watch?.state,
+        withProject: Boolean = true,
+    ) =
+        listOfNotNull(isolatedTitle, project.takeIf { withProject }, agent, status.words)
+            .joinToString() +
             (session.line?.let { ", ${revealHidden(it.text).text}" } ?: "") +
             (session.runningBelow()?.let { ", $it" } ?: "") +
             (linked?.takeUnless { it.issuesOnly || session.links == null }?.let { ", ${it.label}" }

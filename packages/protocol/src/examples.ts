@@ -1993,7 +1993,10 @@ const projectsSetChoices = {
   result: [{}],
 };
 const projectsIcons = {
-  params: [{ project: apiId }, { project: apiId, types: ["image/png"] }],
+  params: [
+    { project: apiId },
+    { project: apiId, types: ["image/png", "image/webp", "image/jpeg"] },
+  ],
   result: [
     {
       icons: [

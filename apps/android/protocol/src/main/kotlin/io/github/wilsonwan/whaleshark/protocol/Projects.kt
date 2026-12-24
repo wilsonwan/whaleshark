@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.protocol
 
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
 import java.util.Base64
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -236,17 +237,17 @@ private const val ICON_TEXT = 64
 internal fun readProjectIcon(fields: Fields): ProjectIconImage? =
     fields.nullable("icon") { value, path ->
         val icon = Fields(readObject(value, path), path)
-        val data =
-            icon.optional("data") { encoded, at ->
-                val text = readString(encoded, at)
-                if (text.length > 4 * ((ICON_BYTES + 2) / 3)) invalid(at, "expected an icon")
-                runCatching { Base64.getDecoder().decode(text) }
-                    .getOrNull()
-                    ?.takeIf { it.isNotEmpty() && it.size <= ICON_BYTES }
-                    ?: invalid(at, "expected an icon")
-            }
+        val data = icon.optional("data", ::readIconBytes)
         ProjectIconImage(icon.text("version", ICON_TEXT), icon.text("type", ICON_TEXT), data)
     }
+
+internal fun readIconBytes(encoded: JsonElement, at: String): ByteArray {
+    val text = readString(encoded, at)
+    if (text.length > 4 * ((ICON_BYTES + 2) / 3)) invalid(at, "expected an icon")
+    return runCatching { Base64.getDecoder().decode(text) }
+        .getOrNull()
+        ?.takeIf { it.isNotEmpty() && it.size <= ICON_BYTES } ?: invalid(at, "expected an icon")
+}
 
 data class KeptWorktree(val folder: String, val branch: String)
 

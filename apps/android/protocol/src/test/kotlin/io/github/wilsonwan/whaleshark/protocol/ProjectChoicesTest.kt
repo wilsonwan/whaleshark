@@ -1,0 +1,91 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import java.util.Base64
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Test
+
+class ProjectChoicesTest {
+    private val opus = NewSessionAgent("claudecode", "opus", null, true)
+
+    private fun entity(more: JsonObject) =
+        readProject(
+            Fields(
+                JsonObject(
+                    buildJsonObject {
+                        put("name", "shop-web")
+                        put("path", "/code/shop-web")
+                    } + more
+                ),
+                "data",
+            )
+        )
+
+    @Test
+    fun aProjectCarriesWhatWasChosenForItAndNothingElse() {
+        val chosen = buildJsonObject {
+            putJsonObject("startAgent") {
+                put("agent", "claudecode")
+                put("model", "opus")
+                put("thinkingLevel", JsonNull)
+                put("fast", true)
+            }
+            put("startMode", "a-later-mode")
+            put("icon", LETTER_ICON)
+        }
+        val project = entity(chosen)
+        assertEquals(opus, project.startAgent)
+        assertEquals("a-later-mode", project.startMode)
+        assertEquals(LETTER_ICON, project.icon)
+        val plain = entity(JsonObject(emptyMap()))
+        assertNull(plain.startAgent)
+        assertNull(plain.startMode)
+        assertNull(plain.icon)
+    }
+
+    @Test
+    fun eachChoiceIsSentAloneAndNullTakesItBack() {
+        val agent = setProjectAgent("p", opus).params
+        assertEquals(setOf("project", "startAgent"), agent.keys)
+        assertEquals(JsonNull, setProjectAgent("p", null).params["startAgent"])
+        assertEquals(
+            JsonPrimitive("ask"),
+            setProjectMode("p", PermissionMode.ASK).params["startMode"],
+        )
+        assertEquals(JsonNull, setProjectMode("p", null).params["startMode"])
+        assertEquals(JsonPrimitive("a/b.png"), setProjectIcon("p", "a/b.png").params["icon"])
+        assertEquals(JsonNull, setProjectIcon("p", null).params["icon"])
+    }
+
+    @Test
+    fun readsThePicturesThatMayBeTheIcon() {
+        fun answer(data: String) = buildJsonObject {
+            putJsonArray("icons") {
+                addJsonObject {
+                    put("path", "public/logo.png")
+                    put("version", "v1")
+                    put("type", "image/png")
+                    put("data", data)
+                }
+            }
+        }
+        val bytes = byteArrayOf(1, 2, 3)
+        val read =
+            SessionMethods.projectIcons.result(answer(Base64.getEncoder().encodeToString(bytes)))
+        assertEquals("public/logo.png", read.single().path)
+        assertArrayEquals(bytes, read.single().data)
+        assertThrows(JsonReadException::class.java) {
+            SessionMethods.projectIcons.result(answer("not base64!"))
+        }
+    }
+}
