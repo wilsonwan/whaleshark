@@ -112,6 +112,8 @@ export function createConversation(options: ConversationOptions) {
   let stopLongWork: (() => void) | undefined;
   let awaiting: { request: string; answer: VoiceAnswer; unclear: number } | undefined;
   let blockedBy: string | undefined;
+  /** The request being read aloud. */
+  let reading: string | undefined;
   let heldAnswer: { text: string; item: string; outcome: TurnOutcome } | undefined;
   let heldSpeech:
     | { units: readonly SpokenUnit[]; after: Phase; item?: string; request?: string }
@@ -255,9 +257,9 @@ export function createConversation(options: ConversationOptions) {
       if (asked.unclear >= maxUnclear) {
         awaiting = undefined;
         waitForClick(asked.request);
-        return say(line(onScreenLine), "working");
+        return say(line(onScreenLine), "working", undefined, asked.request);
       }
-      return say(line(askAgain(asked.answer)), "listening");
+      return say(line(askAgain(asked.answer)), "listening", undefined, asked.request);
     }
     awaiting = undefined;
     set({ phase: "working" });
@@ -272,6 +274,7 @@ export function createConversation(options: ConversationOptions) {
     }
     const token = ++speaking;
     if (!units.length) return set({ phase: after === "listening" ? restingPhase() : after });
+    reading = request;
     set({ phase: "speaking" });
     const said = await mouth.say(units, item);
     if (token !== speaking || state.ended) return;
@@ -356,12 +359,22 @@ export function createConversation(options: ConversationOptions) {
       void say(line(spoken.text), spoken.answer ? "listening" : "working", undefined, request.id);
     },
     requestClosed(id: string) {
-      if (awaiting?.request === id) awaiting = undefined;
+      if (state.ended) return;
       if (heldSpeech?.request === id) heldSpeech = undefined;
-      if (blockedBy !== id) return;
-      blockedBy = undefined;
+      const unanswered = awaiting?.request === id;
+      const blocking = blockedBy === id;
+      if (!unanswered && !blocking) return;
+      if (unanswered) {
+        awaiting = undefined;
+        drop();
+      }
+      if (blocking) blockedBy = undefined;
+      if (state.phase === "speaking" && reading === id) {
+        speaking++;
+        mouth.stop();
+        set({ phase: restingPhase() });
+      } else if (state.phase !== "speaking") set({ phase: restingPhase() });
       if (state.note === clickNote) set({ note: null });
-      if (state.phase !== "speaking") set({ phase: restingPhase() });
       void listen();
     },
     mute() {
