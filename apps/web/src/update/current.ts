@@ -45,8 +45,12 @@ function subscribe(listener: () => void) {
   };
 }
 
+export function getUpdate() {
+  return current;
+}
+
 export function useUpdate() {
-  return useSyncExternalStore(subscribe, () => current);
+  return useSyncExternalStore(subscribe, getUpdate);
 }
 
 export function canCheck(state = current) {

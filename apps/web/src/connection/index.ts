@@ -3,7 +3,7 @@ export { ConnectionHelp } from "./ConnectionHelp";
 export { ConnectionNotice } from "./ConnectionNotice";
 export { KeyHelp } from "./KeyHelp";
 export { LinuxHere, LinuxLifetime } from "./LinuxHere";
-export { NewerServerNotice } from "./NewerServerNotice";
+export { NewerServer } from "./NewerServer";
 export {
   ServerSetup,
   SetupMessage,

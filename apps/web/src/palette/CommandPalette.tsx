@@ -38,7 +38,7 @@ import {
 } from "../sessions";
 import { openedSession } from "../sessions/current";
 import { newSessionTitle, TitleText } from "../sessions";
-import { closePalette, focusAfterClose, useOverlays } from "../shell/overlays";
+import { closePalette, focusAfterClose, openSettings, useOverlays } from "../shell/overlays";
 import { Badge } from "../ui/Badge";
 import { cx } from "../ui/classes";
 import { DialogFrame } from "../ui/Dialog";
@@ -444,7 +444,15 @@ export function CommandPalette() {
         return;
       }
       runFromPalette(
-        command.id === "update.download" && download ? { ...command, run: download } : command,
+        command.id === "update.download" && download
+          ? {
+              ...command,
+              run: () => {
+                download();
+                openSettings("about");
+              },
+            }
+          : command,
       );
       return;
     }

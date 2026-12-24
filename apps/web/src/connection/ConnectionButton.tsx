@@ -5,6 +5,7 @@ import { useConnection } from "../sessions";
 import { openSettings } from "../shell/overlays";
 import { cx } from "../ui/classes";
 import { Tooltip } from "../ui/Tooltip";
+import { newerServersText, useNewerServers } from "./NewerServer";
 import { useInstallStep } from "./ServerSetup";
 import { connectionSummary, installingSummary, machineSummary, toneDot } from "./status";
 
@@ -22,7 +23,9 @@ export function ConnectionButton() {
         ? installingSummary
         : connectionSummary(status);
   const { tone } = summary;
-  const text = machine && step ? `Installing on ${machine.name}… ${step}` : summary.text;
+  const newer = useNewerServers();
+  const state = machine && step ? `Installing on ${machine.name}… ${step}` : summary.text;
+  const text = newer.length ? `${state}, ${newerServersText(newer)}` : state;
   return (
     <Tooltip content={text} side="top">
       <Button
@@ -39,8 +42,8 @@ export function ConnectionButton() {
           <span
             data-dot=""
             className={cx(
-              "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-surface",
-              toneDot[tone],
+              "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-window",
+              newer.length && tone === "connected" ? "bg-accent" : toneDot[tone],
             )}
           />
         </span>

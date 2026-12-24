@@ -20,6 +20,8 @@ import { leaveAgent, useAgentsPlace } from "../agents";
 import { cx } from "../ui/classes";
 import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
+import { Mark, Marked } from "../ui/Mark";
+import { useWaitingUpdate } from "../update";
 import { HelpDialogs } from "../help/HelpMenu";
 import { addProjectButtonMark } from "./ProjectsPage";
 import { LeftOut, MachineScope } from "./MachineCaption";
@@ -56,6 +58,7 @@ export function SettingsWindow({ inUse }: { inUse: string }) {
     setPlace({ settings, setting });
     setChoosing(false);
   }
+  const update = useWaitingUpdate();
   const listShown = beside || choosing;
   const pageShown = beside || !choosing;
   const turnTo = (list: boolean) => {
@@ -111,8 +114,12 @@ export function SettingsWindow({ inUse }: { inUse: string }) {
                 !beside && (
                   <IconButton
                     {...{ [backMark]: "" }}
-                    label="All settings"
-                    icon={<ArrowLeft aria-hidden />}
+                    label={update ? `All settings, ${update.words}` : "All settings"}
+                    icon={
+                      <Marked tone={update?.tone}>
+                        <ArrowLeft aria-hidden />
+                      </Marked>
+                    }
                     onClick={() => turnTo(true)}
                   />
                 )
@@ -189,6 +196,7 @@ function SettingsSidebar({
     onItem();
   };
   const { platform } = useDesktop();
+  const update = useWaitingUpdate();
   const [query, setQuery] = useState("");
   const terms = query.trim().toLowerCase().split(/\s+/);
   const items = [...findSettings(query, platform), ...findShortcuts(query)];
@@ -271,6 +279,12 @@ function SettingsSidebar({
                   >
                     <entry.icon aria-hidden className="size-4 shrink-0 stroke-[1.75]" />
                     <span className="min-w-0 truncate">{entry.title}</span>
+                    {update && entry.id === "about" && (
+                      <>
+                        <span className="sr-only">, {update.words}</span>
+                        <Mark tone={update.tone} className="ml-auto" />
+                      </>
+                    )}
                   </Button>
                   {items.some((item) => item.page === entry.id) && (
                     <ul aria-label={`Settings on ${entry.title}`} className="flex flex-col">

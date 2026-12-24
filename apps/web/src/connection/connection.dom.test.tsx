@@ -5,7 +5,7 @@ import type { MachineSummary } from "../machines/interface";
 import type { ConnectionStatus } from "../sessions";
 import { createMockSource } from "../sessions/mock";
 import { createServerSource } from "../sessions/server-source";
-import { renderApp } from "../test/app";
+import { openSettings, renderApp } from "../test/app";
 import { renderNotice } from "../test/connection-notice";
 import {
   fakeMachines,
@@ -395,8 +395,8 @@ describe("a machine reached over SSH", () => {
 
 describe("a server newer than this app", () => {
   const app = { version: "2.0.1" };
-  const local =
-    "This server is newer than this app, so some things may be missing. Update this app.";
+  const sentence =
+    "The server (2.1.0) is newer than this app (2.0.1), so some things may be missing. Update this app.";
 
   function dropped(connection: number, version = "2.1.0"): MachineState {
     return { ...connectedState(connection, version), dropped: true } as MachineState;
@@ -412,45 +412,61 @@ describe("a server newer than this app", () => {
     return { user, machines };
   }
 
-  const notices = () => screen.queryAllByRole("region", { name: "Newer server" });
+  const connections = () => screen.getByRole("button", { name: /^Connections:/, hidden: true });
+  const isMarked = () =>
+    connections().getAttribute("aria-label")!.includes("is newer than this app") &&
+    connections().querySelector("[data-dot]")!.classList.contains("bg-accent");
+  const openPage = () => act(() => openSettings("connections"));
 
-  test("one notice names both versions, and a dismissed one comes back only on the next connection that drops something", async () => {
+  test("the computer's row says it, the button for computers is marked, and a dismissed one comes back only on the next connection that drops something", async () => {
     const { user, machines } = start([localSummary(connectedState(1, "2.1.0"))]);
     await act(async () => machines.set([localSummary(connectedState(1, "2.1.0"))]));
-    expect(notices()).toEqual([]);
+    expect(isMarked()).toBe(false);
     await act(async () => machines.set([localSummary(dropped(1))]));
+    expect(isMarked()).toBe(true);
+    expect(screen.queryByText(sentence)).toBeNull();
+    openPage();
+    expect(await screen.findAllByText(sentence)).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    const isGone = () => screen.queryByText(sentence) === null && !isMarked();
+    expect(isGone()).toBe(true);
     await act(async () => machines.set([localSummary(dropped(1))]));
-    expect(notices()).toHaveLength(1);
-    const notice = within(notices()[0]!);
-    expect(notice.getByText(local)).toBeTruthy();
-    expect(notice.getByText("Server 2.1.0, app 2.0.1.")).toBeTruthy();
-    await user.click(notice.getByRole("button", { name: "Dismiss" }));
-    expect(notices()).toEqual([]);
-    await act(async () => machines.set([localSummary(dropped(1))]));
-    expect(notices()).toEqual([]);
+    expect(isGone()).toBe(true);
     await act(async () => machines.set([localSummary(connectedState(2, "2.1.0"))]));
-    expect(notices()).toEqual([]);
+    expect(isGone()).toBe(true);
     await act(async () => machines.set([localSummary(dropped(2))]));
-    expect(notices()).toHaveLength(1);
-    expect(screen.getByText(local)).toBeTruthy();
+    expect(screen.getAllByText(sentence)).toHaveLength(1);
+    expect(isMarked()).toBe(true);
   });
 
   test.each(["1.9.0", "2.0.1"])("a server %s is not called newer", async (version) => {
     const { machines } = start([localSummary()]);
     await act(async () => machines.set([localSummary(dropped(1, version))]));
-    expect(notices()).toEqual([]);
+    openPage();
+    await screen.findByRole("group", { name: "This computer" });
+    expect(screen.queryByText(/is newer than this app/)).toBeNull();
+    expect(isMarked()).toBe(false);
   });
 
-  test("a server on another connection is named in the notice", async () => {
+  test("a server on another connection says it in its own row, and the button names it", async () => {
     const list = [localSummary(), sshSummary(forgeId, "Forge", sshState(forgeId, dropped(4)))];
     const { machines } = start(list);
     await act(async () => machines.set(list));
-    expect(notices()).toHaveLength(1);
-    expect(
-      screen.getByText(
-        "The server on Forge is newer than this app, so some things may be missing. Update this app.",
-      ),
-    ).toBeTruthy();
+    expect(connections().getAttribute("aria-label")).toMatch(
+      /, the server on Forge is newer than this app$/,
+    );
+    openPage();
+    const row = await screen.findByRole("group", { name: "Forge" });
+    expect(within(row).getByText(sentence)).toBeTruthy();
+    expect(screen.getAllByText(sentence)).toHaveLength(1);
+    const both = [
+      localSummary(dropped(3)),
+      sshSummary(forgeId, "Forge", sshState(forgeId, dropped(4))),
+    ];
+    await act(async () => machines.set(both));
+    expect(connections().getAttribute("aria-label")).toMatch(
+      /, 2 servers are newer than this app$/,
+    );
   });
 
   test("a state from the bridge keeps the flag only when it is true", () => {
