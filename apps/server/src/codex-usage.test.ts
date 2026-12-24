@@ -262,6 +262,26 @@ test("safe maximum, absent cache counts and no figures", () => {
   });
 });
 
+test("bounds 32 model buckets and folds only excess work into unknown", () => {
+  const size = 33;
+  const { mapping, events, sample, end } = run();
+  mapping.turnStarted("turn");
+  for (let i = 1; i <= size; i++) {
+    mapping.setModel(String(i).padStart(100, "m"));
+    sample(counts(i));
+  }
+  end();
+  const rows = events.filter((e) => e.type === "usage");
+  expect(rows).toHaveLength(32);
+  expect(rows[30]!.model).toHaveLength(100);
+  expect(rows[31]).toMatchObject({
+    model: null,
+    ...figures(size - 31),
+    totals: totals(size),
+  });
+  expect(rows.slice(0, 31).every((row) => row.more && !row.totals)).toBe(true);
+});
+
 test("invalid model identifiers stay unknown", () => {
   const { mapping, events, sample, end } = run();
   mapping.turnStarted("turn");

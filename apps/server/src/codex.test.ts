@@ -28,6 +28,7 @@ import {
   unansweredText,
   unreadableAnswerText,
   unreadableStatusMessage,
+  unreadableVersionMessage,
   unreadableVersionText,
   untrustedText,
   type CodexProgram,
@@ -823,9 +824,12 @@ describe("open", () => {
   });
 
   describe("a thread id that is not a plain id", () => {
-    test("is never reported as a reference, and the turn fails", async () => {
+    test.each([
+      ["a leading dash", "-rf"],
+      ["129 characters", "a".repeat(129)],
+    ])("%s is never reported as a reference, and the turn fails", async (_name, id) => {
       const h = harness();
-      const { session, events } = await open(h, { FAKE_THREAD_ID: "-rf" });
+      const { session, events } = await open(h, { FAKE_THREAD_ID: id });
       await session.startTurn("hi", []);
       await vi.waitFor(() => expect(events.map((event) => event.type)).toContain("exited"), wait);
       expect(events.map((event) => event.type)).toEqual(["turn-ended", "exited"]);
@@ -835,6 +839,18 @@ describe("open", () => {
         error: unreadableAnswerText,
       });
       expect(h.received().map((message) => message.method)).not.toContain("turn/start");
+    });
+
+    test("a plain id of 128 characters is reported", async () => {
+      const id = "a".repeat(128);
+      const h = harness();
+      const { session, events } = await open(h, { FAKE_THREAD_ID: id });
+      await session.startTurn("hi", []);
+      await vi.waitFor(
+        () => expect(events.map((event) => event.type)).toContain("turn-ended"),
+        wait,
+      );
+      expect(events[0]).toEqual({ type: "reference", reference: id });
     });
   });
 
@@ -992,7 +1008,6 @@ describe("open", () => {
         events.filter((e) => e.type === "item-changed" || e.type === "item-added").at(-1)?.content,
       ).toMatchObject({ kind: "compaction", status: "done" });
     });
-
     test("an early compaction end and a rejected request produce one failed item", async () => {
       const { session, events } = await open(harness(), { FAKE_COMPACT: "reject" });
       await session.compact();
@@ -1045,23 +1060,26 @@ describe("open", () => {
       await ended(events, 2);
       expect(h.received().at(-1)?.params).toMatchObject({ model: "model-1" });
     });
-    test("a resume uses the configured model over the catalogue default", async () => {
-      const h = harness();
-      const { session, events } = await open(
-        h,
-        { FAKE_DEFAULT: "model-2" },
-        { reference: "thread-1" },
-      );
-      await session.startTurn("default", []);
-      await ended(events);
-      expect(
-        h
-          .received()
-          .filter((m) => m.method === "turn/start")
-          .at(-1)?.params,
-      ).toMatchObject({ model: "model-2" });
-      expect(events.filter((e) => e.type === "reference")).toHaveLength(1);
-    });
+    test.each(["fresh", "resume"])(
+      "uses the configured model over the catalogue default (%s)",
+      async (mode) => {
+        const h = harness();
+        const { session, events } = await open(
+          h,
+          { FAKE_DEFAULT: "model-2" },
+          { reference: mode === "resume" ? "thread-1" : undefined },
+        );
+        await session.startTurn("default", []);
+        await ended(events);
+        expect(
+          h
+            .received()
+            .filter((m) => m.method === "turn/start")
+            .at(-1)?.params,
+        ).toMatchObject({ model: "model-2" });
+        expect(events.filter((e) => e.type === "reference")).toHaveLength(1);
+      },
+    );
     test("the first invocation on resume waits for an outstanding skills refresh", async () => {
       const h = harness();
       const release = join(root, "release");
@@ -1177,6 +1195,27 @@ describe("check", () => {
   function adapterFor(h: Harness, clock = new TestClock()) {
     return codexAdapter({ locate: () => h.program, clock });
   }
+
+  test("a version that does not come within 9 seconds is unknown, and its process is ended", async () => {
+    const h = harness();
+    const clock = new TestClock();
+    const result = adapterFor(h, clock).check({
+      clean: plainText,
+      env: h.environment({ FAKE_HANG: "version" }),
+      signal: signal(),
+    });
+    const pid = await pidOf(h.pidFile);
+    clock.advance(checkTimeoutMs - 1);
+    expect(alive(pid)).toBe(true);
+    clock.advance(1);
+    expect(await result).toStrictEqual({
+      state: "unknown",
+      version: null,
+      message: unreadableVersionMessage,
+    });
+    await vi.waitFor(() => expect(alive(pid)).toBe(false), wait);
+    expect(h.noted("login")).toEqual([]);
+  });
 
   test("the sign-in is asked with `login status`, without a shell, in the home folder, with the environment, and no app server is started", async () => {
     const h = harness();

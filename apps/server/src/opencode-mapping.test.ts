@@ -277,6 +277,16 @@ test.each([
   ["execution.succeeded", {}, { outcome: "done" }],
   ["execution.interrupted", { reason: "user" }, { outcome: "interrupted" }],
   ["execution.failed", { error }, { outcome: "failed", error: error.message }],
+  [
+    "execution.failed",
+    { error: { ...error, message: "" } },
+    { outcome: "failed", error: "OpenCode reported an error." },
+  ],
+  [
+    "execution.failed",
+    { error: { ...error, message: "x".repeat(2001) } },
+    { outcome: "failed", error: "x".repeat(1999) + "…" },
+  ],
 ] as const)("%s ends the turn exactly once", (type, data, result) => {
   const { send, events, turn } = run();
   send(type, data);
@@ -419,24 +429,27 @@ test("deltas buffered during the rebuild cannot double text OpenCode overlaid on
   expect(drops).toEqual([]);
 });
 
-test("a replay crosses the page boundary and a second loss without repeating the prefix", () => {
-  const { send, turn, events } = run();
-  turn.rebuild([snapshot([{ type: "text", text: "La" }], { created: 1 })]);
-  turn.event("session.text.delta", { ...part, delta: "L" }, true);
-  send("text.delta", { ...part, delta: "as" });
-  turn.rebuild([snapshot([{ type: "text", text: "Last" }], { created: 1 })]);
-  send("text.started", part);
-  send("text.delta", { ...part, delta: "Last" });
-  send("text.ended", { ...part, text: "Last" });
-  send("idle");
-  expect(events).toMatchObject([
-    { type: "item-added", content: { text: "La" } },
-    { type: "text-appended", text: "s" },
-    { type: "item-changed", content: { text: "Last", streaming: true } },
-    { type: "item-changed", content: { text: "Last", streaming: false } },
-    done,
-  ]);
-});
+test.each(["text", "reasoning"])(
+  "a %s replay crosses the page boundary and a second loss without repeating the prefix",
+  (group) => {
+    const { send, turn, events } = run();
+    turn.rebuild([snapshot([{ type: group, text: "La" }], { created: 1 })]);
+    turn.event("session." + group + ".delta", { ...part, delta: "L" }, true);
+    send(group + ".delta", { ...part, delta: "as" });
+    turn.rebuild([snapshot([{ type: group, text: "Last" }], { created: 1 })]);
+    send(group + ".started", part);
+    send(group + ".delta", { ...part, delta: "Last" });
+    send(group + ".ended", { ...part, text: "Last" });
+    send("idle");
+    expect(events).toMatchObject([
+      { type: "item-added", content: { text: "La" } },
+      { type: "text-appended", text: "s" },
+      { type: "item-changed", content: { text: "Last", streaming: true } },
+      { type: "item-changed", content: { text: "Last", streaming: false } },
+      done,
+    ]);
+  },
+);
 
 test("running tools recover before and after the call's arguments arrive", () => {
   const { turn, send, events, drops } = run();
@@ -503,20 +516,25 @@ test("rebuilding stops at 1,000 parts and still settles the turn", () => {
   expect(drops).toHaveLength(1);
 });
 
-test("a partial snapshot keeps the longer text and later deltas through interruption", () => {
-  const { send, turn, events } = run();
-  send("text.delta", { ...part, delta: "abcdef" });
-  turn.rebuild([snapshot([{ type: "text", text: "abc" }], { created: 1 })]);
-  send("text.delta", { ...part, delta: "ghi" });
-  send("execution.interrupted", { reason: "user" });
-  let shown = "";
-  for (const event of events) {
-    if (event.type === "item-added" || event.type === "item-changed")
-      shown = String(event.content.text);
-    if (event.type === "text-appended") shown += event.text;
-  }
-  expect(shown).toBe("abcdefghi");
-});
+test.each(["text", "reasoning"])(
+  "a partial snapshot keeps the longer %s and later deltas through interruption",
+  (group) => {
+    const { send, turn, events } = run();
+    send(group + ".delta", { ...part, delta: "abcdef" });
+    turn.rebuild([
+      snapshot([{ type: group, text: group === "text" ? "abc" : "" }], { created: 1 }),
+    ]);
+    send(group + ".delta", { ...part, delta: "ghi" });
+    send("execution.interrupted", { reason: "user" });
+    let shown = "";
+    for (const event of events) {
+      if (event.type === "item-added" || event.type === "item-changed")
+        shown = String(event.content.text);
+      if (event.type === "text-appended") shown += event.text;
+    }
+    expect(shown).toBe("abcdefghi");
+  },
+);
 
 test("a shorter end keeps the rebuilt text and the suffix after it", () => {
   const { send, turn, events } = run();
@@ -548,6 +566,16 @@ test("a new delta matching the snapshot is kept when it arrived after paging", (
   turn.rebuild([snapshot([{ type: "text", text: "abc" }], { created: 1 })]);
   send("text.delta", { ...part, delta: "abc" });
   expect(events.at(-1)).toMatchObject({ type: "text-appended", text: "abc" });
+});
+
+test("a recovered message larger than the retained text budget stays whole through a shorter end", () => {
+  const { turn, send, events } = run();
+  const whole = "x".repeat(maxContentBytes + 1);
+  turn.rebuild([snapshot([{ type: "text", text: whole }], { created: 1 })]);
+  send("text.ended", { ...part, text: "shorter" });
+  send("execution.succeeded");
+  expect(events.map((event) => event.type)).toEqual(["item-added", "turn-ended"]);
+  expect(events[0].type === "item-added" && events[0].content.text === whole).toBe(true);
 });
 
 test.each(["live", "rebuilt"])("a denial matches only its own failed tool in %s output", (mode) => {
@@ -678,6 +706,22 @@ test("an assistant without token counts can still report its cost", () => {
   expect(drops).toEqual([]);
 });
 
+test("a second report after settlement has no messages left to count", () => {
+  const { turn, send, events } = run();
+  send("step.ended", { ...message, ...figures });
+  send("idle");
+  turn.usage.report();
+  expect(events).toEqual([{ ...usage, model: null }, done]);
+});
+
+test("one message cannot overflow the output count or exceed the price cap", () => {
+  const { send, drops } = run();
+  send("step.ended", { ...message, tokens: { ...tokens, output: Number.MAX_SAFE_INTEGER } });
+  expect(drops).toEqual(["invalid OpenCode output count"]);
+  send("step.ended", { ...message, tokens, cost: 1_000_000.000001 });
+  expect(drops).toEqual(["invalid OpenCode output count", "invalid OpenCode cost"]);
+});
+
 test("missing figures, unknown models, zero and incomplete costs remain distinct", () => {
   const { turn, send, events, drops } = run();
   send("step.failed", { ...message, error });
@@ -780,29 +824,48 @@ test("the first thousand message ids stay replaceable, including a 1024-characte
   expect(drops).toHaveLength(2);
 });
 
-test.each(["provider.quota", "provider.go-limit"])(
-  "only a failed execution or idle with %s carries a limit",
-  (type) => {
-    const { turn, events, send } = run();
-    const created = 1800000000123;
-    const failure = { type, message: "Stopped.\n", retryAfterMs: 5000 };
-    send("step.failed", { ...message, error: failure });
-    expect(events).toEqual([]);
-    turn.event("session.execution.failed", { error: failure }, false, undefined, created);
-    const expected = {
-      type: "turn-ended",
-      outcome: "failed",
-      error: "Stopped. ",
-      limit: { resetsAt: created + 5000 },
-    };
-    expect(events).toEqual([expected]);
-    const recovered = run();
-    recovered.turn.rebuild([
-      { type: "idle", outcome: "failed", time: { created }, error: failure },
-    ]);
-    expect(recovered.events).toEqual([expected]);
-  },
-);
+test("excess models share the last history row", () => {
+  const { turn, events } = run();
+  turn.rebuild([
+    ...Array.from({ length: 34 }, (_, i) => ({
+      ...snapshot([]),
+      id: "msg_" + i,
+      model: { ...model, id: String(i) },
+      ...figures,
+    })),
+    idle,
+  ]);
+  expect(events).toHaveLength(33);
+  expect(events[30]).toEqual({ ...usage, model: "test/30" });
+  expect(events[31]).toMatchObject({ type: "usage", model: null, cost: 9, input: 12 });
+});
+
+test.each([
+  "provider.quota",
+  "provider.free-limit",
+  "provider.budget-limit",
+  "provider.model-budget-limit",
+  "provider.go-limit",
+  "provider.chatgpt-limit",
+  "provider.chatgpt-workspace-limit",
+])("only a failed execution or idle with %s carries a limit", (type) => {
+  const { turn, events, send } = run();
+  const created = 1800000000123;
+  const failure = { type, message: "Stopped.\n", retryAfterMs: 5000 };
+  send("step.failed", { ...message, error: failure });
+  expect(events).toEqual([]);
+  turn.event("session.execution.failed", { error: failure }, false, undefined, created);
+  const expected = {
+    type: "turn-ended",
+    outcome: "failed",
+    error: "Stopped. ",
+    limit: { resetsAt: created + 5000 },
+  };
+  expect(events).toEqual([expected]);
+  const recovered = run();
+  recovered.turn.rebuild([{ type: "idle", outcome: "failed", time: { created }, error: failure }]);
+  expect(recovered.events).toEqual([expected]);
+});
 
 test("a quota reset uses the error's dated reset before a retry delay and ignores prose", () => {
   for (const [body, retryAfterMs, resetsAt] of [
@@ -833,8 +896,13 @@ test("a quota reset uses the error's dated reset before a retry delay and ignore
   }
 });
 
-test("a rate limit is no quota signal", () => {
-  const type = "provider.rate-limit";
+test.each([
+  "provider",
+  "provider.rate-limit",
+  "provider.auth",
+  "output-limit",
+  "provider.go-access",
+])("a %s error is no quota signal", (type) => {
   const { send, events } = run();
   const message = "Quota exceeded. Usage limit reached.";
   send("execution.failed", { error: { type, message, status: 429, retryAfterMs: 10 } });

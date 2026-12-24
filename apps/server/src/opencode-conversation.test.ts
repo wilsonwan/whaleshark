@@ -10,11 +10,12 @@ import {
   maxFileBytes,
 } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
-import type { AdapterAttachment } from "./adapter.ts";
+import type { AdapterAttachment, AgentAdapter } from "./adapter.ts";
 import { jsonBytes } from "./item-size.ts";
 import { maxEventBytes } from "./opencode-http.ts";
 import { openCodeInput, openCodeCommands, commandFor } from "./opencode-input.ts";
 import { nameProviders, openCodeModels } from "./opencode-models.ts";
+import { openCodeAdapter } from "./opencode.ts";
 import { folder, useSessionServers } from "./test-session-server.ts";
 
 useSessionServers();
@@ -172,6 +173,15 @@ test("command names, lists, duplicates and argument boundaries", () => {
     expect(commandFor(text, commands)).toBeUndefined();
 });
 
+test.each(["models", "steer", "compact", "contextUsage", "commands", "images", "files"] as const)(
+  "a setup can omit just %s",
+  (key) => {
+    const create = (omit: (keyof AgentAdapter["capabilities"])[]) =>
+      openCodeAdapter({ locate: () => undefined, omit });
+    expect(create([key]).capabilities).toEqual({ ...create([]).capabilities, [key]: false });
+  },
+);
+
 function image(size = 8): AdapterAttachment {
   const path = join(folder, "test #" + size);
   writeFileSync(path, Buffer.from("89504e470d0a1a0a", "hex"));
@@ -240,20 +250,23 @@ test("attachment, message and name limits, invalid paths, mismatched sizes and l
   expect(() => send({ ...image(maxFileBytes + 1), kind: "file", mediaType: null })).toThrow();
 });
 
-test("the complete encoded body of a steer fits at 16 MiB, one more byte fails before reading", () => {
-  const files = [image(maxImageBytes), image(maxImageBytes), image(2 * 1024 * 1024 - 2048)];
-  const input = (text: string) => openCodeInput("id", text, files, undefined, true);
-  const escaped = '🐋"\\\n';
-  const text = escaped + "a".repeat(maxEventBytes - jsonBytes(input(escaped)));
-  expect(jsonBytes(input(text))).toBe(maxEventBytes);
-  files[0] = { ...files[0], path: "/missing" };
-  expect(() => input(text + "a")).toThrow(
-    "These images are too large to send together. Try fewer or smaller images.",
-  );
-  expect(() => openCodeInput("id", "", [...files.slice(0, 2), image(2 * 1024 * 1024)])).toThrow(
-    "too large",
-  );
-});
+test.each([true, false])(
+  "the complete encoded body fits at 16 MiB, one more byte fails before reading (steer %s)",
+  (steer) => {
+    const files = [image(maxImageBytes), image(maxImageBytes), image(2 * 1024 * 1024 - 2048)];
+    const input = (text: string) => openCodeInput("id", text, files, undefined, steer);
+    const escaped = '🐋"\\\n';
+    const text = escaped + "a".repeat(maxEventBytes - jsonBytes(input(escaped)));
+    expect(jsonBytes(input(text))).toBe(maxEventBytes);
+    files[0] = { ...files[0], path: "/missing" };
+    expect(() => input(text + "a")).toThrow(
+      "These images are too large to send together. Try fewer or smaller images.",
+    );
+    expect(() => openCodeInput("id", "", [...files.slice(0, 2), image(2 * 1024 * 1024)])).toThrow(
+      "too large",
+    );
+  },
+);
 
 test("an image replaced with the same number of ordinary bytes is refused", () => {
   const png = image(8);

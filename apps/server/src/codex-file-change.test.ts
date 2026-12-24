@@ -61,6 +61,14 @@ describe("a file that was added or deleted", () => {
       },
     });
   });
+
+  test("a line that looks like a hunk header in an added file is only content", () => {
+    const { result } = read({ path: "p", kind: { type: "add" }, diff: "@@ -1 +1 @@\n+x" });
+    expect(result?.change.hunks?.[0]?.lines).toEqual([
+      { kind: "added", text: "@@ -1 +1 @@" },
+      { kind: "added", text: "+x" },
+    ]);
+  });
 });
 
 describe("a file that was updated", () => {

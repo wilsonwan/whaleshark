@@ -1,10 +1,13 @@
 import { plainText } from "./clean-text.ts";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { describe, expect, test } from "vite-plus/test";
 import {
   CodexAnswerError,
   CodexEndedError,
   CodexRpc,
   CodexSilentError,
+  maxErrorLength,
   maxPendingRequests,
   maxUnreadBytes,
   unknownErrorText,
@@ -101,6 +104,28 @@ describe("the lines Codex writes", () => {
     expect(drops).toEqual(["a line from Codex over 16 MiB"]);
     expect(raw).toHaveLength(2);
   });
+
+  describe("the memory of a long line", () => {
+    setFlagsFromString("--expose-gc");
+    const collect = runInNewContext("gc") as () => void;
+    const heapUsed = () => {
+      collect();
+      return process.memoryUsage().heapUsed;
+    };
+
+    test("a line of 64 MiB that has not ended is not held: the heap grows by less than 8 MiB", () => {
+      const { rpc, drops } = setup();
+      const bound = 8 * 1024 * 1024;
+      rpc.push('{"method":"big","params":"');
+      const before = heapUsed();
+      for (let sent = 0; sent < 64; sent++) {
+        rpc.push(Buffer.alloc(1024 * 1024, 97 + (sent % 20)).toString("latin1"));
+      }
+      expect(drops).toEqual(["a line from Codex over 16 MiB"]);
+      expect(heapUsed() - before).toBeLessThan(bound);
+      rpc.push('"}\n');
+    });
+  });
 });
 
 describe("a message that is broken", () => {
@@ -158,15 +183,25 @@ describe("a request of the adapter's", () => {
     expect((error as Error).message).toBe("no rollout found for thread id abc");
   });
 
-  test.each([["an error with a message of spaces", { message: "  \n" }]])(
-    "says Codex reported an error for %s",
-    async (_name, error) => {
-      const { rpc } = setup();
-      const result = rpc.request("a", {}, 1000);
-      rpc.push(`${JSON.stringify({ id: 1, error })}\n`);
-      expect(((await failure(result)) as Error).message).toBe(unknownErrorText);
-    },
-  );
+  test("cuts the text of an error to 2,000 characters", async () => {
+    const { rpc } = setup();
+    const result = rpc.request("a", {}, 1000);
+    rpc.push(`${JSON.stringify({ id: 1, error: { message: "e".repeat(5000) } })}\n`);
+    const error = (await failure(result)) as Error;
+    expect(error.message).toHaveLength(maxErrorLength);
+    expect(maxErrorLength).toBe(2000);
+    expect(error.message.endsWith("…")).toBe(true);
+  });
+
+  test.each([
+    ["an error with a message of spaces", { message: "  \n" }],
+    ["an error that is text", "bad"],
+  ])("says Codex reported an error for %s", async (_name, error) => {
+    const { rpc } = setup();
+    const result = rpc.request("a", {}, 1000);
+    rpc.push(`${JSON.stringify({ id: 1, error })}\n`);
+    expect(((await failure(result)) as Error).message).toBe(unknownErrorText);
+  });
 });
 
 describe("the time limit of a request", () => {
@@ -219,12 +254,6 @@ describe("a request from Codex", () => {
     expect(written[0]?.endsWith("\n")).toBe(true);
     expect(drops).toEqual(["a request from Codex, which was refused"]);
     expect(notifications).toEqual([]);
-  });
-
-  test("keeps the id as it came, a number or text", () => {
-    const { rpc, sent } = setup();
-    rpc.push('{"id":"abc-1","method":"x"}\n{"id":0,"method":"y"}\n');
-    expect(sent().map((message) => message.id)).toEqual(["abc-1", 0]);
   });
 
   test("keeps the id as it came, a number or text", () => {

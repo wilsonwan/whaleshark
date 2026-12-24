@@ -81,7 +81,10 @@ if (args[0] === "--version") {
   } else {
     const reply = readFileSync(join(home, "limits-reply"), "utf8");
     if (scenario === "binary-stderr") process.stderr.write(Buffer.of(255));
-    if (scenario === "stdout") process.stdout.write(reply.padEnd(262145));
+    if (scenario === "stderr" || scenario === "exact")
+      process.stderr.write("x".repeat(65536 + Number(scenario === "stderr")));
+    if (scenario === "stdout" || scenario === "exact")
+      process.stdout.write(reply.padEnd(262144 + Number(scenario === "stdout")));
     else if (scenario === "bad") process.stdout.write("private");
     else process.stdout.write(reply);
     if (scenario === "fail") {

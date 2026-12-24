@@ -91,7 +91,6 @@ describe("model list", () => {
       audio: true,
     });
   });
-
   test("bounds pages, names, descriptions and the largest visible list", async () => {
     const big = {
       ...row,
@@ -134,7 +133,6 @@ describe("model list", () => {
     );
     expect(result).toHaveLength(1);
   });
-
   test("removes the process and its working folder when the listing hangs past its limit", async () => {
     const home = folder();
     const state = join(home, ".codex-stand-in");

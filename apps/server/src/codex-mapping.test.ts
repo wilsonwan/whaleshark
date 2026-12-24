@@ -2,7 +2,12 @@ import { plainText } from "./clean-text.ts";
 import { itemContentSchema, type ItemContent } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent, ReportedContent } from "./adapter.ts";
-import { CodexMapping, maxEarlyNotifications, maxOpenItems } from "./codex-mapping.ts";
+import {
+  CodexMapping,
+  maxEarlyLength,
+  maxEarlyNotifications,
+  maxOpenItems,
+} from "./codex-mapping.ts";
 import { unknownErrorText } from "./codex-rpc.ts";
 import { jsonBytes, maxContentBytes, maxOtherStringLength } from "./item-size.ts";
 import { SessionStore } from "./session-store.ts";
@@ -1030,5 +1035,17 @@ describe("what the mapping remembers", () => {
     for (let index = 0; index <= maxOpenItems; index++) run.started(command(`c${index}`));
     expect(run.events).toHaveLength(maxOpenItems);
     expect(run.drops).toEqual([`an item from Codex past the ${maxOpenItems} open at once`]);
+  });
+
+  test("of more than 32 Mi characters held before the turn's id is known the oldest are dropped", () => {
+    const run = start("gpt-test", "starting");
+    const piece = "x".repeat(4 * 1024 * 1024);
+    for (let index = 0; index < 9; index++) {
+      run.delta("item/agentMessage/delta", "m1", piece);
+    }
+    expect(maxEarlyLength).toBe(32 * 1024 * 1024);
+    expect(run.drops).toEqual(
+      Array(9 - 7).fill("a notification from Codex past those held before the turn's id is known"),
+    );
   });
 });

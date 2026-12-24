@@ -128,7 +128,7 @@ test("the reader drops invalid and duplicate windows, caps the rest and keeps st
   cleaned();
 });
 
-test.each(["stdout", "fail", "malformed"])(
+test.each(["exact", "stdout", "stderr", "fail", "malformed"])(
   "bounded safe result and cleanup for %s",
   async (scenario) => {
     const { adapter, env } = setup(scenario);
@@ -138,7 +138,8 @@ test.each(["stdout", "fail", "malformed"])(
       env,
       signal: new AbortController().signal,
     });
-    await expect(result).rejects.toThrow("OpenCode could not read the plan limits.");
+    if (scenario === "exact") await expect(result).resolves.toMatchObject({ plan: "OpenCode Go" });
+    else await expect(result).rejects.toThrow("OpenCode could not read the plan limits.");
     cleaned();
   },
 );
