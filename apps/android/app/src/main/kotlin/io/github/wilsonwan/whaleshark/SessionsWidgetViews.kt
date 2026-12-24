@@ -9,6 +9,7 @@ import io.github.wilsonwan.whaleshark.theme.ColorTokens
 private val WidgetSession.dot
     get() =
         when {
+            away -> ColorTokens.textMuted
             needsYou -> ColorTokens.statusApprBadgeFg
             state == SessionState.WORKING -> ColorTokens.statusWorking
             state == SessionState.ERROR -> ColorTokens.statusError
@@ -19,7 +20,7 @@ private val WidgetSession.dot
 private fun WidgetSession.row(context: Context) =
     RemoteViews(context.packageName, R.layout.widget_session).apply {
         val name = noticeText(title)
-        val detail = noticeText(line ?: status, MOST_DETAIL)
+        val detail = if (away) "Not up to date" else noticeText(line ?: status, MOST_DETAIL)
         tint(R.id.widget_dot, "setBackgroundTintList", dot)
         setTextViewText(R.id.widget_name, name)
         color(R.id.widget_name, "setTextColor", ColorTokens.textPrimary)
@@ -31,7 +32,7 @@ private fun WidgetSession.row(context: Context) =
         )
         setContentDescription(
             R.id.widget_row,
-            listOf(name, status, detail).distinct().joinToString(", "),
+            listOfNotNull(name, status.takeUnless { away }, detail).distinct().joinToString(", "),
         )
         setOnClickFillInIntent(R.id.widget_row, target.into(Intent()))
     }
