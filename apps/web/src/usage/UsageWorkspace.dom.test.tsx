@@ -9,7 +9,7 @@ import { duration, resetTime } from "./LimitStop";
 import { createMockSource, sampleAgents } from "../sessions/mock";
 import { renderApp } from "../test/app";
 import { project, session, T0, useFakeClock, hour, day } from "../test/sessions";
-import { ok } from "../sessions";
+import { failed, ok } from "../sessions";
 import { restoreRealTimers } from "../test/timers";
 
 test("Usage hides the account until requested, requires reset confirmation, separates history from limits and totals the cost", async () => {
@@ -112,6 +112,50 @@ test("the same signed-in plan on two connected machines renders one card and one
     await screen.findByRole("button", { name: /Codex.*workstation.*build-linux.*1 reset/ }),
   ).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "Reset" })).toHaveLength(1);
+});
+
+test("the breakdown names a model and a project once for all computers, with the most first", async () => {
+  const { user } = renderApp({ workspace: createWorkspace({}) });
+  const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+  const names = () =>
+    [
+      ...screen
+        .getByRole("heading", { name: "Breakdown" })
+        .closest("article")!
+        .querySelectorAll("[title]"),
+    ].map((name) => name.textContent);
+  await click("Usage");
+  await screen.findByRole("heading", { name: "Breakdown" });
+  expect(names()).toEqual(["Atlas", "Reef", "Deep"]);
+  await user.click(screen.getByRole("combobox", { name: "Breakdown" }));
+  await user.click(await screen.findByRole("option", { name: "Project" }));
+  await waitFor(() => expect(names()).toEqual(["api-gateway", "whaleshark"]));
+  await click("Limits");
+  await click("Cost");
+  await screen.findByRole("heading", { name: "Breakdown" });
+  expect(names()).toEqual(["api-gateway", "whaleshark"]);
+});
+
+test("Usage names the computers it could not ask, and does not say that they used nothing", async () => {
+  const { user } = renderApp({ workspace: createWorkspace({}) });
+  await user.click(await screen.findByRole("button", { name: "Usage" }));
+  await screen.findByRole("heading", { name: "Breakdown" });
+  expect(screen.getByText("Without vps-eu, which is not connected.")).toBeTruthy();
+  await user.click(screen.getByRole("combobox", { name: "Usage connection" }));
+  await user.click(await screen.findByRole("option", { name: "vps-eu" }));
+  await waitFor(() => expect(screen.queryByRole("heading", { name: "Breakdown" })).toBeNull());
+  await waitFor(() => expect(screen.queryByText("Reading usage…")).toBeNull());
+  expect(screen.getByText("Without vps-eu, which is not connected.")).toBeTruthy();
+  expect(screen.queryByText("No usage in this period")).toBeNull();
+});
+
+test("a report that could not be read is not told as no usage", async () => {
+  const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
+  vi.spyOn(source, "usageReport").mockResolvedValue(failed("The disk is full."));
+  const { user } = renderApp({ source });
+  await user.click(await screen.findByRole("button", { name: "Usage" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("The disk is full.");
+  expect(screen.queryByText("No usage in this period")).toBeNull();
 });
 
 test("Claude shows reported credit types, filters expired grants across refreshes, and usage windows alone imply no credits", async () => {
