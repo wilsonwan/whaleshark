@@ -14,6 +14,7 @@ import {
   type Excerpt,
 } from "../composer";
 import { sessionDraft } from "../composer/drafts";
+import { joinRequests } from "./joined-requests";
 import { readerRows, turnNames, withRequest } from "./reader";
 import { ReaderItems, useReader } from "./ReaderControls";
 import { Jobs } from "./Jobs";
@@ -37,7 +38,7 @@ import {
   type Ref,
 } from "react";
 import { flushSync } from "react-dom";
-import { RequestCard } from "../requests";
+import { RequestCard, waitingTogether } from "../requests";
 import { arrivedAt, useConnection, useShownPlace, useSource, type Session } from "../sessions";
 import { SubagentStopContext } from "./SubagentLine";
 import { distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
@@ -202,9 +203,24 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   const names = useMemo(() => turnNames(models), [models]);
   const request = session.state === "needs-you" ? session.request : null;
   const requestSeq = request?.seq;
+  const requestId = request?.id;
+  const together = useMemo(
+    () =>
+      requestId === undefined
+        ? undefined
+        : waitingTogether(
+            items.filter((item) => item.kind === "request"),
+            requestId,
+          ),
+    [items, requestId],
+  );
   const rows = useMemo(
-    () => withRequest(readerRows(items, reader.mode, active, names), requestSeq),
-    [items, reader.mode, active, names, requestSeq],
+    () =>
+      withRequest(
+        readerRows(joinRequests(items, together ?? []), reader.mode, active, names),
+        requestSeq,
+      ),
+    [items, together, reader.mode, active, names, requestSeq],
   );
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [keepRows] = useState(createRowKeeper);
@@ -595,7 +611,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
         return (
           request && (
             <div key={`request:${request.id}:${row.seq}`} data-seq={row.seq} className="min-w-0">
-              <RequestCard session={session} request={request} known={known} />
+              <RequestCard session={session} request={request} known={known} waiting={together} />
             </div>
           )
         );

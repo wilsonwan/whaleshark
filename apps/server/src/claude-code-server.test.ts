@@ -277,6 +277,31 @@ describe("on one server", () => {
       expect(lastAgentText(known(await timeline(client, session)))).toBe(askTwiceText);
     });
 
+    test("ask-reads: files to read wait together, and each says so and takes its own answer", async () => {
+      const { client, project } = await serve();
+      const session = await claude(client, project, "ask");
+      await client.client.call("sessions.send", { session, text: "ask-reads" });
+      const open = await waitForOpenRequests(client, session, 3);
+      const marks = open
+        .map(approvalOf)
+        .map(({ reads, edits, outside }) => [reads, edits, outside]);
+      expect(marks).toEqual([
+        ["/etc/hosts", undefined, true],
+        ["/etc/hostname", undefined, true],
+        ["notes.md", undefined, undefined],
+      ]);
+      const [first, ...others] = open;
+      await Promise.all([
+        answerRequest(client, session, first!, { kind: "approval", choice: "deny" }),
+        ...others.map((item) => answerRequest(client, session, item, allowOnce)),
+      ]);
+      await waitForState(client, session, "done");
+      const items = known(await timeline(client, session));
+      const closed = items.filter((item): item is RequestItem => item.kind === "request");
+      expect(closed.map((item) => item.choice?.allows)).toEqual([false, true, true]);
+      expect(closed[0]!.rev).toBeGreaterThan(closed[2]!.seq);
+    });
+
     test("subagent-ask: the subagent stays running throughout its approval", async () => {
       const { client, project } = await serve();
       const session = await claude(client, project, "ask");

@@ -223,6 +223,15 @@ export const approvalSchema = z
     more: boundedText(maxRequestTitleLength).optional(),
     reason: boundedText(maxRequestReasonLength).nullable(),
     subject: approvalSubjectSchema,
+    /**
+     * The one file a yes lets the agent read, and nothing more. Requests with it that wait together
+     * may be asked as one, and so may those with `edits`. Absent from older servers.
+     */
+    reads: boundedText(maxPathLength).optional(),
+    /** A yes lets the agent change the files of `subject` as shown, and nothing more. */
+    edits: z.literal(true).optional(),
+    /** Every file of `reads` or `edits` is outside the session's folder. */
+    outside: z.literal(true).optional(),
     choices: z.array(approvalChoiceSchema).min(minChoices).max(maxChoices),
   })
   .superRefine((approval, context) => {

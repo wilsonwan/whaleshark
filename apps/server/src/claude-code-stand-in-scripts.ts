@@ -127,6 +127,7 @@ export const askAllowedText = "The command ran.";
 export const askDeniedText = "The command did not run.";
 export const askEditText = "The edits are done.";
 export const askMcpText = "The note lookup is done.";
+export const askReadPaths = ["/etc/hosts", "/etc/hostname", "notes.md"];
 export const askTwiceText = "Both commands are done.";
 export const askSessionText = "The session command is done.";
 export const askAbandonedText = "The turn ended with a prompt still open.";
@@ -1593,6 +1594,20 @@ export const standInScripts: Record<string, StandInScript> = {
       await message.tool(calls[0]!.name, calls[0]!.input),
       await message.tool(calls[1]!.name, calls[1]!.input),
     ];
+    await message.end();
+    await Promise.all(calls.map((call, index) => settleCall(player, ids[index]!, call, bypass)));
+    await closeWith(player, askTwiceText);
+  },
+
+  async "ask-reads"(player) {
+    const calls = askReadPaths.map((path): ToolCall => ({
+      name: "Read",
+      input: { file_path: path },
+      text: "1\tok\n",
+    }));
+    const message = new Assistant(player, { partial: true });
+    const ids: string[] = [];
+    for (const call of calls) ids.push(await message.tool(call.name, call.input));
     await message.end();
     await Promise.all(calls.map((call, index) => settleCall(player, ids[index]!, call, bypass)));
     await closeWith(player, askTwiceText);

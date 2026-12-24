@@ -1,4 +1,5 @@
 import type { ChoiceReach } from "@whaleshark/protocol";
+import { count } from "../ui/count";
 import { reachOf, type ApprovalChoice } from "./model";
 
 /** A choice that allows, as how far the yes reaches and what its button says. */
@@ -40,6 +41,10 @@ export function scopesOf(choices: readonly ApprovalChoice[]): readonly Scope[] |
     return same ? { ...scope, words: scope.choice.label } : scope;
   });
 }
+
+/** What a button says for several requests: "Allow 2", "Allow 2 for now", "Always allow 2". */
+export const countedButton = (button: string, size: number) =>
+  size === 0 ? button : button.replace(/allow/i, (word) => `${word} ${count(size)}`);
 
 /** Whether the reach has to be shown: there is one to pick, or the only one lasts. */
 export const saysReach = (scopes: readonly Scope[]) =>

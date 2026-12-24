@@ -68,6 +68,12 @@ export interface ApprovalDetails {
   more?: string | undefined;
   reason: string | null;
   subject: ApprovalSubject;
+  /** The one file a yes lets the agent read, and nothing more. */
+  reads?: string | undefined;
+  /** A yes lets the agent change the files of `subject` as shown, and nothing more. */
+  edits?: true | undefined;
+  /** Every file of `reads` or `edits` is outside the session's folder. */
+  outside?: true | undefined;
   choices: ApprovalChoices;
 }
 
