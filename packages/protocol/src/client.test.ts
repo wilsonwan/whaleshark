@@ -113,6 +113,7 @@ describe("client connection", () => {
           "message-keys",
           "go-on",
           "project-places",
+          "skills",
           "devices",
         ],
         app: { name: "test-client", version: "1.2.3" },

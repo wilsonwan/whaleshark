@@ -1112,7 +1112,10 @@ describe("open", () => {
       );
       expect(logs).toContain("Whaleshark could not read the skills of Codex");
       expect(events.filter((event) => event.type === "commands")).toEqual([
-        { type: "commands", commands: [{ name: "example", description: null, hint: null }] },
+        {
+          type: "commands",
+          commands: [{ name: "example", description: null, hint: null, skill: true }],
+        },
       ]);
       expect(h.received().filter((message) => message.method === "skills/list")).toHaveLength(2);
     });

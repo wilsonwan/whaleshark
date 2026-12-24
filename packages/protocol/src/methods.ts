@@ -42,7 +42,12 @@ import {
   attachmentsUploadParamsSchema,
   attachmentsUploadResultSchema,
 } from "./attachments.ts";
-import { sessionsCommandsParamsSchema, sessionsCommandsResultSchema } from "./commands.ts";
+import {
+  sessionsCommandsParamsSchema,
+  sessionsCommandsResultSchema,
+  skillsListParamsSchema,
+  skillsListResultSchema,
+} from "./commands.ts";
 import {
   cloudKeySchema,
   dictationAudioParamsSchema,
@@ -327,6 +332,11 @@ export const methods = {
   },
   /** Starts a turn in which the agent compacts the session's conversation. */
   "sessions.compact": { params: sessionsCompactParamsSchema, result: sessionsCompactResultSchema },
+  /**
+   * Finds the skills of the person and, in a trusted project, of the project, for an agent that need
+   * not have started. For servers with `skills`.
+   */
+  "skills.list": { params: skillsListParamsSchema, result: skillsListResultSchema },
   /** Gives the slash commands a session's agent reported last. */
   "sessions.commands": {
     params: sessionsCommandsParamsSchema,

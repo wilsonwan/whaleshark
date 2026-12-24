@@ -56,6 +56,7 @@ describe("compatibility", () => {
       "file-names",
       "go-on",
       "project-places",
+      "skills",
       "devices",
     ]);
   });

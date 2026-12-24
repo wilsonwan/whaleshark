@@ -1,4 +1,5 @@
 import { CodexRequests, threadIdPattern } from "./codex-requests.ts";
+import { codexSkills } from "./skills/folders.ts";
 import {
   type Answer,
   permissionModes,
@@ -179,6 +180,7 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
       commands: true,
     },
     modelAudio: true,
+    skills: codexSkills,
     ...codexAccount(options.locate, clock),
     ...codexWriter(options.locate, clock),
     async listModels(check) {

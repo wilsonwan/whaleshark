@@ -2553,6 +2553,22 @@ const sessionsCommands = {
   ],
 };
 
+const skillsList = {
+  params: [
+    { agent: "codex", target: { project: "shop" } },
+    { agent: "claudecode", target: { session: sessionId } },
+  ],
+  result: [
+    {
+      skills: [
+        { name: "release-notes", description: "Write the notes", hint: null, skill: true as const },
+        { name: "tidy", description: null, hint: null, skill: true as const },
+      ],
+    },
+    { skills: [] },
+  ],
+};
+
 const projectsSetTrust = {
   params: [
     { project: apiId, trust: "trusted" },
@@ -7341,6 +7357,7 @@ export const methodExamples: Record<
   "sessions.setMode": sessionsSetMode,
   "sessions.setModel": sessionsSetModel,
   "sessions.compact": sessionsCompact,
+  "skills.list": skillsList,
   "sessions.commands": sessionsCommands,
   "projects.setTrust": projectsSetTrust,
   "settings.update": {

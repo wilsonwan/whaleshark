@@ -1730,6 +1730,7 @@ export function createServerSource(
     switchAgent: (session, agent) =>
       call("sessions.switchAgent", { session, agent }, () => undefined, modelCallTimeoutMs),
     listCommands: (session) => call("sessions.commands", { session }, (result) => result),
+    listSkills: (agent, target) => call("skills.list", { agent, target }, (result) => result),
     findFiles: (target, query) => call("files.find", { target, query }, (result) => result),
     upload: async (name, bytes, signal) => {
       const outcome = await onMachine<"attachments.upload">(() =>

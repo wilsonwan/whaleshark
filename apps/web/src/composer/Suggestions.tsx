@@ -1,77 +1,53 @@
 import {
   maxFindPaths,
   maxFindQueryLength,
+  skillsFeature,
   type AgentCommand,
   type FilesFindResult,
   type GitTarget,
-  type SessionsCommandsResult,
 } from "@whaleshark/protocol";
+import { BookBookmark, File, SquareSlash, WandSparkles } from "lucide-react";
 import {
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
+  type ChangeEvent,
   type KeyboardEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
-import { createPortal } from "react-dom";
-import { useSource, type Outcome } from "../sessions";
+import { hasFeature, useConnection, useSource, type Outcome } from "../sessions";
 import { Revealed } from "../ui/Revealed";
+import { offersOf, put, wordAt, type Offer } from "./offers";
+import { useSavedPrompts } from "./saved-prompts";
 
-type Word = { kind: "Commands" | "Files"; start: number; end: number; query: string };
+const icons: Record<Offer["kind"], ReactNode> = {
+  skill: <WandSparkles />,
+  prompt: <BookBookmark />,
+  command: <SquareSlash />,
+  file: <File />,
+};
 
-function wordAt(text: string, caret: number, commands: boolean): Word | null {
-  const before = text.slice(0, caret);
-  if (commands && /^\/\S*$/u.test(before)) {
-    const first = text.match(/^\/(\S*)/u)!;
-    return { kind: "Commands", start: 0, end: first[0].length, query: first[1]! };
-  }
-  const mention = /(?:^|\s)@(\S*)$/u.exec(before);
-  if (!mention) return null;
-  const query = mention[1]!;
-  return { kind: "Files", start: caret - query.length - 1, end: caret, query };
-}
-
-function matches(commands: AgentCommand[], query: string) {
-  const needle = query.toLowerCase();
-  const first: AgentCommand[] = [];
-  const other: AgentCommand[] = [];
-  for (const command of commands) {
-    const name = command.name.toLowerCase();
-    if (name.startsWith(needle)) first.push(command);
-    else if (name.includes(needle)) other.push(command);
-  }
-  return first.concat(other).slice(0, 50);
-}
-
-function Row({ item }: { item: AgentCommand | string }) {
-  if (typeof item === "string") {
-    const split = item.lastIndexOf("/") + 1;
-    return (
-      <>
-        <Revealed text={item.slice(split)} />
-        {split > 0 && (
-          <span className="ml-2 text-muted">
-            <Revealed text={item.slice(0, split)} />
-          </span>
-        )}
-      </>
-    );
-  }
+function Row({ offer }: { offer: Offer }) {
+  const split = offer.kind === "file" ? offer.path.lastIndexOf("/") + 1 : 0;
+  const [name, about] =
+    offer.kind === "file"
+      ? [offer.path.slice(split), offer.path.slice(0, split).replace(/\/$/u, "")]
+      : [offer.kind === "prompt" ? offer.name : `/${offer.name}`, offer.about];
   return (
     <>
-      <span className="font-code">
-        /<Revealed text={item.name} />
+      <span aria-hidden className="flex shrink-0 text-muted [&_svg]:size-4">
+        {icons[offer.kind]}
       </span>
-      {item.hint && (
-        <span className="ml-2 text-muted">
-          <Revealed text={item.hint} />
+      <span data-testid="offer-name" className="max-w-[60%] shrink-0 truncate">
+        <Revealed text={name} />
+      </span>
+      {about && (
+        <span title={about} className="min-w-0 truncate text-small text-muted">
+          <Revealed text={about} />
         </span>
-      )}
-      {item.description && (
-        <div title={item.description} className="line-clamp-2 text-small font-normal text-muted">
-          <Revealed text={item.description} />
-        </div>
       )}
     </>
   );
@@ -79,77 +55,80 @@ function Row({ item }: { item: AgentCommand | string }) {
 
 type Field = RefObject<HTMLTextAreaElement | null>;
 
-function useResults(
-  commandSession: string | undefined,
-  agent: string | undefined,
-  target: GitTarget | null,
-  query: string | undefined,
-) {
-  const source = useSource();
-  const [commands, setCommands] = useState<Outcome<SessionsCommandsResult>>();
-  const [files, setFiles] = useState<Outcome<FilesFindResult>>();
-  const running = useRef(false);
-  const waiting = useRef<(() => void) | null>(null);
-  useLayoutEffect(() => {
-    if (!commandSession) return;
-    let current = true;
-    void source.listCommands(commandSession).then((reply) => {
-      if (current) setCommands(reply);
-    });
-    return () => {
-      current = false;
-      setCommands(undefined);
-    };
-  }, [source, commandSession, agent]);
+type Known = { skills: AgentCommand[]; commands: AgentCommand[]; failure?: string };
 
+/** What the server knows for `/`, asked once for each time the list opens. */
+function useCommands(
+  open: boolean,
+  { agent, target, reports }: { agent?: string; target: GitTarget | null; reports: boolean },
+): Known | undefined {
+  const source = useSource();
+  const lists = hasFeature(useConnection(), skillsFeature);
+  const [known, setKnown] = useState<Known>();
   const session = target?.session;
   const project = target?.project;
   useLayoutEffect(() => {
-    if (query === undefined || (!session && !project)) return;
+    if (!open || !agent || (!session && !project)) return;
     let current = true;
-    const search = () => {
-      waiting.current = null;
-      running.current = true;
-      void source.findFiles(session ? { session } : { project: project! }, query).then((reply) => {
-        if (current) setFiles(reply);
-        running.current = false;
-        waiting.current?.();
+    void Promise.all([
+      lists ? source.listSkills(agent, session ? { session } : { project: project! }) : undefined,
+      reports && session ? source.listCommands(session) : undefined,
+    ]).then(([skills, commands]) => {
+      if (!current) return;
+      const failed = [skills, commands].find((reply) => reply && !reply.ok);
+      setKnown({
+        skills: skills?.ok ? skills.value.skills : [],
+        commands: commands?.ok ? commands.value.commands : [],
+        ...(failed && !failed.ok && { failure: failed.failure.message }),
       });
-    };
-    if (running.current) waiting.current = search;
-    else search();
+    });
     return () => {
       current = false;
-      waiting.current = null;
-      setFiles(undefined);
+      setKnown(undefined);
     };
-  }, [source, session, project, query]);
-  return { commands, files };
+  }, [source, open, agent, session, project, lists, reports]);
+  return known;
 }
 
-function usePosition(field: Field, open: boolean) {
-  const list = useRef<HTMLDivElement>(null);
+/** How long typing pauses before the next search, in milliseconds. */
+const searchDelay = 120;
+
+type Found = { query: string; reply: Outcome<FilesFindResult> };
+
+/** The files for `query`. While a search runs, what is left of the files found before. */
+function useFiles(target: GitTarget | null, query: string | undefined) {
+  const source = useSource();
+  const [found, setFound] = useState<Found>();
+  const session = target?.session;
+  const project = target?.project;
+  const searching = useRef(false);
+  const open = query !== undefined;
   useLayoutEffect(() => {
-    const anchor = field.current;
-    const layer = list.current;
-    if (!open || !anchor || !layer) return;
-    const place = () => {
-      const { left, width, top } = anchor.getBoundingClientRect();
-      layer.style.left = `${left}px`;
-      layer.style.width = `${width}px`;
-      layer.style.bottom = `${window.innerHeight - top + 10}px`;
-      layer.style.maxHeight = `min(18rem, ${Math.max(0, top - 16)}px)`;
-    };
-    place();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
-    observer?.observe(anchor);
-    window.addEventListener("resize", place);
+    if (!open) return;
     return () => {
-      observer?.disconnect();
-      window.removeEventListener("resize", place);
+      searching.current = false;
+      setFound(undefined);
     };
-  }, [field, open]);
-  return list;
+  }, [source, session, project, open]);
+  useEffect(() => {
+    if (query === undefined || (!session && !project)) return;
+    let current = true;
+    const search = () =>
+      void source.findFiles(session ? { session } : { project: project! }, query).then((reply) => {
+        if (current) setFound({ query, reply });
+      });
+    const wait = setTimeout(search, searching.current ? searchDelay : 0);
+    searching.current = true;
+    return () => {
+      current = false;
+      clearTimeout(wait);
+    };
+  }, [source, session, project, query]);
+  if (!found || query === undefined || found.query === query) return found?.reply;
+  if (!found.reply.ok) return undefined;
+  const needle = query.toLowerCase();
+  const paths = found.reply.value.paths.filter((path) => path.toLowerCase().includes(needle));
+  return paths.length ? { ok: true as const, value: { ...found.reply.value, paths } } : undefined;
 }
 
 export function useSuggestions(
@@ -158,42 +137,45 @@ export function useSuggestions(
   change: (next: string) => void,
   target: GitTarget | null,
   agent: string | undefined,
+  /** Whether the agent reports commands of its own. */
+  reports: boolean,
+  /** Whether there can be skills or commands to list. */
+  skilled: boolean,
 ) {
   const id = useId();
+  const prompts = useSavedPrompts();
   const [caret, setCaret] = useState<number | null>(null);
   const [index, setIndex] = useState(0);
   const afterPick = useRef<number | null>(null);
   useLayoutEffect(() => {
     if (!target) setCaret(null);
   }, [target]);
-  const word = caret !== null && target ? wordAt(value, caret, !!agent) : null;
-  const command = word?.kind === "Commands";
-  const query = word?.kind === "Files" ? word.query : undefined;
+  const found = caret !== null && target ? wordAt(value, caret) : null;
+  const word = found?.sign === "/" && !skilled && !prompts.length ? null : found;
+  const slash = word?.sign === "/";
+  const query = word?.sign === "@" ? word.query : undefined;
   const tooLong = query !== undefined && Array.from(query).length > maxFindQueryLength;
-  const { commands, files } = useResults(
-    command ? target?.session : undefined,
-    agent,
-    target,
-    tooLong ? undefined : query,
-  );
-  const rows: (AgentCommand | string)[] = [];
+  const known = useCommands(slash, { agent, target, reports });
+  const files = useFiles(target, tooLong ? undefined : query);
+  const rows: Offer[] = [];
   let message: string | undefined;
-  const result = command ? commands : files;
-  if (tooLong) message = "No file matches.";
-  else if (!result) message = "Loading…";
-  else if (!result.ok) message = result.failure.message;
-  else if (command && commands?.ok) {
-    if (!commands.value.known) message = "Commands are listed once the agent has started.";
-    else {
-      rows.push(...matches(commands.value.commands, word.query));
-      if (!rows.length) message = "No command matches.";
-    }
-  } else if (files?.ok) {
-    rows.push(...files.value.paths.slice(0, maxFindPaths));
-    if (!rows.length) message = "No file matches.";
+  if (slash) {
+    if (known) rows.push(...offersOf(known.skills, prompts, known.commands, word.query));
+    // Most words with a slash in them are paths, so only a bare / says that there is nothing.
+    if (!rows.length && !word.query)
+      message = known ? (known.failure ?? "No skills found.") : "Loading…";
+  } else if (word) {
+    if (files?.ok)
+      rows.push(
+        ...files.value.paths.slice(0, maxFindPaths).map((path): Offer => ({ kind: "file", path })),
+      );
+    if (tooLong) message = "No file matches.";
+    else if (!files) message = "Loading…";
+    else if (!files.ok) message = files.failure.message;
+    else if (!rows.length) message = "No file matches.";
   }
+  const shown = !!word && (rows.length > 0 || message !== undefined);
   const active = rows[index] === undefined ? 0 : index;
-  const list = usePosition(field, !!word);
   const selected = rows.length ? `${id}-${active}` : undefined;
   useLayoutEffect(() => {
     if (selected) document.getElementById(selected)?.scrollIntoView?.({ block: "nearest" });
@@ -205,31 +187,29 @@ export function useSuggestions(
     field.current?.setSelectionRange(position, position);
   });
   const close = () => setCaret(null);
-  const pick = (row: AgentCommand | string) => {
+  const pick = (offer: Offer) => {
     if (!word) return;
-    const insert =
-      typeof row === "string" ? `@${/\s/u.test(row) ? `"${row}"` : row} ` : `/${row.name} `;
-    const next = value.slice(0, word.start) + insert + value.slice(word.end);
+    const next = put(value, word, offer);
     close();
-    if (field.current && next.length > field.current.maxLength) return;
-    afterPick.current = word.start + insert.length;
-    change(next);
+    if (field.current && next.text.length > field.current.maxLength) return;
+    afterPick.current = next.caret;
+    change(next.text);
     field.current?.focus();
   };
-  /** Writes the sign that opens a list, at the caret or, for a command, where it counts. */
+  /** Writes the sign that opens a list at the caret. */
   const start = (sign: "@" | "/") => {
     const element = field.current;
     if (!element) return;
-    const [from, to] = sign === "/" ? [0, 0] : [element.selectionStart, element.selectionEnd];
-    const [before, after] = [value.slice(0, from), value.slice(to)];
+    const before = value.slice(0, element.selectionStart);
+    const after = value.slice(element.selectionEnd);
     const written = (/\S$/u.test(before) ? " " : "") + sign;
-    afterPick.current = from + written.length;
+    afterPick.current = before.length + written.length;
     setCaret(afterPick.current);
     setIndex(0);
     change(before + written + (/^\S/u.test(after) ? " " : "") + after);
   };
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (!word || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
+    if (!shown || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
     const row = rows[active];
     if (event.key === "Escape") close();
     else if (row && (event.key === "Enter" || event.key === "Tab")) {
@@ -245,11 +225,11 @@ export function useSuggestions(
     setIndex(0);
   };
   return {
-    open: !!word,
+    open: shown,
     start,
     keyDown,
     props: {
-      ...(word && {
+      ...(shown && {
         role: "combobox",
         "aria-expanded": true,
         "aria-controls": id,
@@ -265,44 +245,40 @@ export function useSuggestions(
         )
           move(field.current);
       },
-      onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+      onChange: (event: ChangeEvent<HTMLTextAreaElement>) => {
         move(event.currentTarget);
         change(event.currentTarget.value);
       },
     },
-    list:
-      word &&
-      createPortal(
-        <div
-          ref={list}
-          role="listbox"
-          id={id}
-          aria-label={word.kind}
-          className="floating-layer fixed z-50 overflow-y-auto rounded-card p-1 text-ui wrap-anywhere"
-        >
-          {message && (
-            <div role="status" className="p-2 text-small">
-              <Revealed text={message} />
-            </div>
-          )}
-          {rows.map((row, i) => (
-            <div
-              role="option"
-              key={i}
-              id={`${id}-${i}`}
-              aria-selected={i === active}
-              className="cursor-pointer rounded-mark px-2 py-1 hover:bg-hover aria-selected:bg-accent-soft aria-selected:font-medium"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => pick(row)}
-            >
-              <Row item={row} />
-            </div>
-          ))}
-          {!command && files?.ok && !files.value.complete && (
-            <div className="p-2 text-small text-muted">Not every file was searched.</div>
-          )}
-        </div>,
-        document.body,
-      ),
+    list: shown && (
+      <div
+        role="listbox"
+        id={id}
+        aria-label={slash ? "Skills" : "Files"}
+        className="-mx-1.5 max-h-72 overflow-y-auto border-b border-line px-1.5 pb-1.5 text-ui"
+        onMouseDown={(event) => event.preventDefault()}
+      >
+        {message && (
+          <div role="status" className="px-2 py-1.5 text-small text-muted">
+            <Revealed text={message} />
+          </div>
+        )}
+        {rows.map((offer, i) => (
+          <div
+            role="option"
+            key={i}
+            id={`${id}-${i}`}
+            aria-selected={i === active}
+            className="flex min-w-0 cursor-pointer items-center gap-2 rounded-mark px-2 py-1.5 hover:bg-hover aria-selected:bg-accent-soft"
+            onClick={() => pick(offer)}
+          >
+            <Row offer={offer} />
+          </div>
+        ))}
+        {!slash && files?.ok && !files.value.complete && (
+          <div className="px-2 py-1.5 text-small text-muted">Not every file was searched.</div>
+        )}
+      </div>
+    ),
   };
 }

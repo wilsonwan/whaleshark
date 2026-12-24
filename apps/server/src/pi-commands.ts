@@ -17,6 +17,7 @@ export function piCommands(value: unknown, clean: TextCleaner, drop: (reason: st
             ? clean.line(description, maxCommandDescriptionLength)
             : null,
         hint: null,
+        ...(source === "skill" && { skill: true }),
       };
     }
   }

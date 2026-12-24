@@ -46,6 +46,7 @@ export function readSkills(
                 ? clean.line(description, maxCommandDescriptionLength)
                 : null,
             hint: null,
+            skill: true,
           },
         ],
         drop,
@@ -64,9 +65,14 @@ export async function codexInput(
   paths: ReadonlyMap<string, string>,
   model: { images: boolean | undefined; audio: boolean } | undefined,
 ): Promise<Fields[]> {
-  const name = /^\/([^\s]+)/u.exec(text)?.[1];
-  const path = name === undefined ? undefined : paths.get(name);
-  const lines = [path === undefined ? text : "$" + text.slice(1)];
+  const called = new Map<string, string>();
+  const named = text.replace(/(?<=^|\s)\/([^\s]+)/gu, (written, name: string) => {
+    const path = paths.get(name);
+    if (path === undefined) return written;
+    called.set(name, path);
+    return "$" + name;
+  });
+  const lines = [named];
   const blocks: Fields[] = [];
   for (const attachment of attachments) {
     if (attachment.kind === "image" && model?.images === false)
@@ -87,6 +93,6 @@ export async function codexInput(
   }
   const written = lines.filter((line) => line !== "").join("\n");
   if (written !== "") blocks.unshift({ type: "text", text: written, text_elements: [] });
-  if (path !== undefined) blocks.push({ type: "skill", name, path });
+  for (const [name, path] of called) blocks.push({ type: "skill", name, path });
   return blocks;
 }

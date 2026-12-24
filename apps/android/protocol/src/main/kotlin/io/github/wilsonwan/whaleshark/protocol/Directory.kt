@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 data class Cursor(val epoch: String, val seq: Long)
@@ -214,8 +215,11 @@ enum class SessionLineKind(val wire: String) {
     ANSWER("answer"),
 }
 
-/** One sentence about what goes on in a session. */
-data class SessionLine(val kind: SessionLineKind, val text: String)
+/**
+ * One sentence about what goes on in a session. [files] is set when it speaks for several requests
+ * that each only read, or only edit, files: how many files they are about together.
+ */
+data class SessionLine(val kind: SessionLineKind, val text: String, val files: Long? = null)
 
 /** What the server does with a session when its usage limit ends. */
 enum class LimitAction {
@@ -469,11 +473,12 @@ internal fun readSession(data: Fields): EntityData.Session {
 
 /** Null for a line this version does not know. */
 private fun readSessionLine(value: JsonElement?): SessionLine? {
-    fun word(name: String) =
-        ((value as? JsonObject)?.get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content
+    fun field(name: String) = (value as? JsonObject)?.get(name) as? JsonPrimitive
+    fun word(name: String) = field(name)?.takeIf { it.isString }?.content
     val kind = SessionLineKind.entries.find { it.wire == word("kind") } ?: return null
     val text = word("text")?.takeIf { it.length in 1..MAX_SESSION_LINE_LENGTH } ?: return null
-    return SessionLine(kind, text)
+    val files = field("files")?.takeUnless { it.isString }?.longOrNull
+    return SessionLine(kind, text, files?.takeIf { it >= 2 })
 }
 
 private fun readSessionRequest(value: JsonElement, path: String): SessionRequest {

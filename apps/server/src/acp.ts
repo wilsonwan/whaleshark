@@ -221,6 +221,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
     name,
     permissionModes: offeredModes(hooks),
     reopenMode: hooks.reopenMode,
+    skills: hooks.skills,
     capabilities: {
       models: hooks.models ?? false,
       compact: hooks.compactCommand !== undefined,

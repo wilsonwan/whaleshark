@@ -12,7 +12,9 @@ afterEach(() => {
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 
-test("Ctrl+/ opens the shortcuts sheet from anywhere, its search finds the terminal, and Esc closes it; a plain browser's help menu has no logs folder", async () => {
+test("Ctrl+/ opens the shortcuts sheet from anywhere, its search finds the terminal, and Esc closes it; a plain browser's help menu opens the documentation and has no logs folder", async () => {
+  const opened = vi.fn();
+  vi.stubGlobal("open", opened);
   const { user } = renderApp();
   act(() => {
     fireEvent.keyDown(document.body, { key: "/", code: "Slash", ctrlKey: true });
@@ -28,6 +30,10 @@ test("Ctrl+/ opens the shortcuts sheet from anywhere, its search finds the termi
   await user.click(await screen.findByRole("button", { name: /^Help/ }));
   await screen.findByRole("menuitem", { name: "Getting started" });
   expect(screen.queryByRole("menuitem", { name: "Open logs folder" })).toBeNull();
+  await user.click(screen.getByRole("menuitem", { name: "Documentation" }));
+  expect(opened.mock.lastCall![0]).toBe(
+    "https://github.com/wilsonwan/whaleshark/blob/main/docs/README.md",
+  );
 });
 
 test("after an update the help icon has a dot and What's new is marked New until it is opened", async () => {
@@ -108,15 +114,4 @@ test("on a first install the help icon has no dot, and the help menu opens the l
     ).toBe(true),
   );
   expect(within(about).getByText("No such folder")).toBeTruthy();
-});
-
-test("Documentation opens the guide's start page", async () => {
-  const opened = vi.fn();
-  vi.stubGlobal("open", opened);
-  const { user } = renderApp();
-  await user.click(button("Help"));
-  await user.click(await screen.findByRole("menuitem", { name: "Documentation" }));
-  expect(opened.mock.lastCall![0]).toBe(
-    "https://github.com/wilsonwan/whaleshark/blob/main/docs/README.md",
-  );
 });

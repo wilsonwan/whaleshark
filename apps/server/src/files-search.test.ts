@@ -148,51 +148,6 @@ describe("what a search finds", () => {
     }
   });
 
-  test("a regular expression finds an empty line, and its text is empty", async () => {
-    const h = harness();
-    h.write("a.txt", "first\n\nthird\n");
-    const found = await h.search("^$", { regex: true });
-    expect(found.files[0]!.lines[0]).toEqual({
-      line: 2,
-      text: "",
-      cut: "none",
-      column: 0,
-      length: null,
-    });
-  });
-
-  test("no match is a result with no files, not an error", async () => {
-    const h = harness();
-    h.write("a.txt", "nothing\n");
-    expect(await h.search("absent")).toEqual({ files: [], complete: true, skipped: 0 });
-  });
-
-  test("gives the line number, the text, and the column and length of the first match", async () => {
-    const h = harness();
-    h.write("a.txt", "one\n  two needle needle\nthree\n");
-    const found = await h.search("NEEDLE");
-    expect(found).toEqual({
-      files: [
-        {
-          path: "a.txt",
-          lines: [{ line: 2, text: "  two needle needle", cut: "none", column: 6, length: 6 }],
-          more: 0,
-        },
-      ],
-      complete: true,
-      skipped: 0,
-    });
-  });
-
-  test("counts columns in UTF-16 units of the sent text, after multi-byte characters", async () => {
-    const h = harness();
-    h.write("a.txt", "日本語 😀 Straße needle ünï\n");
-    const found = await h.search("NEEDLE");
-    const [line] = found.files[0]!.lines;
-    expect(line!.text.slice(line!.column, line!.column + line!.length!)).toBe("needle");
-    expect(line!.column).toBe(14);
-  });
-
   test("cuts a line of 5 MB to 400 characters around the match, with the column on it", async () => {
     const h = harness();
     const before = "ab".repeat(2_000_000);

@@ -467,6 +467,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     ),
     "files.find": noProjects,
     "files.locate": noProjects,
+    "skills.list": noProjects,
     "forge.lineComment": noProjects,
     "forge.reply": noProjects,
     "forge.review": noProjects,
