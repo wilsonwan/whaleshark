@@ -431,9 +431,7 @@ private fun Modifier.requestScrollBar(scroll: ScrollState, color: Color) = drawB
 private fun Subject(subject: ApprovalSubject) {
     val box =
         if (subject is Tool.Edit)
-            Modifier.clip(MaterialTheme.shapes.medium)
-                .heightIn(max = tallestSubject)
-                .verticalScroll(rememberScrollState())
+            Modifier.heightIn(max = tallestSubject).verticalScroll(rememberScrollState())
         else Modifier
     Column(
         Modifier.fillMaxWidth().testTag("request-subject").then(box),
