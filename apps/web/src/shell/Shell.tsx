@@ -1,4 +1,4 @@
-import { AwayBar } from "../composer";
+import { AwayBar, useAsk } from "../composer";
 import { UsageWorkspace } from "../usage";
 import { overlayOpen, useOverlays } from "./overlays";
 import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
@@ -64,6 +64,7 @@ import {
   SourceProvider,
   type SessionSource,
   useSourceState,
+  type Session,
 } from "../sessions";
 import { HeaderTitle } from "../sessions";
 import { SessionLists } from "../sessions/SessionLists";
@@ -457,6 +458,10 @@ function useFocusRescue(
   }, [root, sidebar, tools, bottom, sidebarOver]);
 }
 
+function AskingTerminals({ session }: { session: Session | null }) {
+  return <TerminalPane session={session} ask={useAsk(session)} />;
+}
+
 export function Shell({
   forge,
   gitFor,
@@ -736,7 +741,7 @@ export function Shell({
           size={sizes.bottomHeight}
           sheet
         >
-          {state.bottom ? <TerminalPane session={shown?.session ?? null} /> : null}
+          {state.bottom ? <AskingTerminals session={shown?.session ?? null} /> : null}
         </Region>
       </div>
     </div>
