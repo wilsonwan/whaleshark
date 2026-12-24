@@ -19,6 +19,7 @@ test.each([
   [request("approval"), true, false, false, normal("Needs you: Approval")],
   [request("trust"), false, true, false, normal("Needs you: Trust")],
   [request("secret"), false, false, false, normal("Needs you: Secret")],
+  [request("question"), true, false, false, normal("Needs you: Question")],
   [request("later"), false, false, false, normal("Needs you")],
   [request("approval"), true, true, false, undefined],
   [request("question"), false, false, true, normal("Needs you: Question", true)],
@@ -27,6 +28,8 @@ test.each([
   [finish, true, false, false, undefined],
   [finish, false, false, true, undefined],
   [failure, true, false, false, { words: "Failed", silent: false, urgency: "low" }],
+  [failure, true, true, false, undefined],
+  [failure, false, false, true, undefined],
   [{ ...finish, cause: "future" }, false, false, false, undefined],
 ] as const)(
   "display with native focus, including child views (case %#)",

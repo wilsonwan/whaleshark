@@ -134,6 +134,15 @@ test("a script that waits on an older server says what to update, in the details
   );
   expect(screen.getByRole("alert").textContent).toBe(oldScriptAdvice);
 });
+
+test("a script needs no approval", async () => {
+  const { user, reply } = await start();
+  await user.click(rowOf());
+  expect(screen.queryByText(/approv|allow/i)).toBeNull();
+  await user.click(button("Edit"));
+  await reply();
+  expect(screen.getByRole("dialog").textContent).not.toMatch(/approv|allow/i);
+});
 test("Create with agent opens a page that asks what should run, and sends the wish with its intent", async () => {
   const source = createMockSource({
     projects: [project("p1", "Lantern"), project("p2", "Harbour")],

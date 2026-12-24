@@ -29,9 +29,9 @@ const question = (text: string) => ({
 const body = (request: Request) => lines("S", askedBy(request), undefined, "P").body;
 
 test.each([
-  [ask({ kind: "question", questions: [question("Which\n one?")] }), "Which one? · P"],
-  [ask({ kind: "trust", folder: "/code", why: null }), "Trust this folder: /code · P"],
   [approval({ kind: "command", command: " git push\n" }), "Run this command? git push · P"],
+  [approval({ kind: "command", command: "a\nb\u202e" }), "Run this command? a\\nb[U+202E] · P"],
+  [approval({ kind: "edit", changes: [change("a.ts")] }), "Edit: a.ts · P"],
   [
     approval({ kind: "edit", changes: [change("a"), change("a"), change("b")], changesOmitted: 2 }),
     "Edit: a and 3 more · P",
@@ -41,10 +41,13 @@ test.each([
     approval({ kind: "tool", name: "lookup", input: "private" }, "Use a tool"),
     "Use a tool (lookup) · P",
   ],
+  [approval({ kind: "tool", name: "read", input: null }, "read"), "read · P"],
+  [ask({ kind: "question", questions: [question("Which\n one?")] }), "Which one? · P"],
   [
     ask({ kind: "question", questions: [question("Which?"), question("B?"), question("C?")] }),
     "Which? and 2 more · P",
   ],
+  [ask({ kind: "trust", folder: "/code", why: null }), "Trust this folder: /code · P"],
   [
     ask({ kind: "secret", what: "Registry token", why: "To publish" }),
     "Needs a secret: Registry token · P",
