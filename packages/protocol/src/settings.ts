@@ -97,6 +97,23 @@ export const settingsScopeSchema = z.enum(["everywhere", "here"]);
 export type SettingsScope = z.output<typeof settingsScopeSchema>;
 
 /** Each setting to change. At least one is required, and a name this version does not know fails. */
+const entryNames = z.array(z.string().max(512)).max(500).optional();
+
+/**
+ * The entries of its lists that a `settings.update` changes. With them, only those entries are
+ * taken from the list, one that the list leaves out is removed, and every other entry stays as the
+ * server has it. A list that is not named here is replaced whole. A server that takes it announces
+ * `changed-settings`. Entries of `priceOverrides` are named as `priceEntryName` does, and those of
+ * `onlyModels` by the agent. An entry of `agentPreferences` is one field of an agent,
+ * `<agent>/<field>`, or one of its variables, `<agent>/env/<name>`.
+ */
+export const changedEntriesSchema = z.strictObject({
+  priceOverrides: entryNames,
+  onlyModels: entryNames,
+  agentPreferences: entryNames,
+});
+export type ChangedEntries = z.output<typeof changedEntriesSchema>;
+
 export const settingsUpdateParamsSchema = z
   .strictObject({
     defaultPermissionMode: permissionModeSchema.optional(),
@@ -134,6 +151,7 @@ export const settingsUpdateParamsSchema = z
     keepRecord: z.boolean().optional(),
     updateByItself: z.boolean().optional(),
     scope: settingsScopeSchema.optional(),
+    changed: changedEntriesSchema.optional(),
   })
   .refine(
     (params) =>

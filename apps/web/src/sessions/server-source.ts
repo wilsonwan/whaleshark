@@ -29,6 +29,7 @@ import type {
   TimelineChanged,
 } from "@whaleshark/protocol";
 import {
+  changedSettingsFeature,
   changedVariablesFeature,
   conversationSearchFeature,
   GrowingItems,
@@ -1890,7 +1891,14 @@ export function createServerSource(
       )
         return failed("The port forwarding setting is unavailable.");
       const error = machineSettingsError(change);
-      return error ? failed(error, "invalid_params") : call("settings.update", change, done);
+      const { changed, ...values } = change;
+      return error
+        ? failed(error, "invalid_params")
+        : call(
+            "settings.update",
+            changed && announces(changedSettingsFeature) ? change : values,
+            done,
+          );
     },
     followSharedSettings: (names) => call("settings.follow", { names }, done),
     setAgentSecret: (agent, name, value) => call("agents.setSecret", { agent, name, value }, done),

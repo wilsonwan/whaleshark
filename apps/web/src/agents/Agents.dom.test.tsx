@@ -1004,7 +1004,10 @@ describe("an agent's settings and models", () => {
     await user.click(models.getByRole("button", { name: "Turn on" }));
     expect(models.getByText("2 models")).toBeTruthy();
     await user.click(models.getByRole("switch", { name: "Show Small in the picker" }));
-    expect(update).toHaveBeenLastCalledWith({ agentPreferences: { codex: { hidden: ["small"] } } });
+    expect(update).toHaveBeenLastCalledWith({
+      agentPreferences: { codex: { hidden: ["small"] } },
+      changed: { agentPreferences: ["codex/hidden"] },
+    });
     await models.findByText("1 of 2 shown");
     await user.click(models.getByRole("button", { name: "Actions for Small" }));
     await user.click(await screen.findByRole("menuitem", { name: "Move up" }));
@@ -1077,6 +1080,7 @@ describe("an agent's settings and models", () => {
     await user.click(form.getByRole("button", { name: "Save" }));
     expect(update).toHaveBeenLastCalledWith({
       agentPreferences: { codex: { env: [{ name: "REGION", value: "eu west" }] } },
+      changed: { agentPreferences: ["codex/env/REGION"] },
     });
     await variables.findByText("eu west");
     await waitFor(() => expect(list).toHaveBeenCalledWith(true));

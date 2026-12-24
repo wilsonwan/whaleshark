@@ -7,6 +7,7 @@ import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentModel
 import io.github.wilsonwan.whaleshark.protocol.AgentPreference
 import io.github.wilsonwan.whaleshark.protocol.AgentState
+import io.github.wilsonwan.whaleshark.protocol.CHANGED_SETTINGS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
@@ -156,12 +157,16 @@ class AgentPageTest : ShellFixture() {
         tag("add-model-id").assertTextContains("mine/two")
     }
 
-    private suspend fun TestScope.connected(settings: JsonObject): FakeMachine {
+    private suspend fun TestScope.connected(
+        settings: JsonObject,
+        features: List<String> = emptyList(),
+    ): FakeMachine {
         val fake =
             FakeMachine(
                 backgroundScope,
                 listOf(FakeMachine.project(), FakeMachine.session("s"), settings),
             )
+        fake.features += features
         fake.agents = catalogue(capable("fake", "models"))
         fake.models["fake"] = listing(model("a", default = true), model("b"), model("c"))
         fake.connect()
@@ -257,6 +262,26 @@ class AgentPageTest : ShellFixture() {
         tag("agent-show-b").performScrollTo().performClick()
         settle()
         assertEquals(example.getValue("sent"), fake.preferences())
+    }
+
+    @Test
+    fun namesWhatItChangesToAServerThatTakesIt() = runTest {
+        val limited = Json.parseToJsonElement("""{"fake":{"env":[{"name":"KEY","secret":true}]}}""")
+        val fake =
+            connected(
+                FakeMachine.settings(
+                    "agentPreferences" to limited,
+                    "onlyModels" to Json.parseToJsonElement("""{"fake":["a","b"]}"""),
+                ),
+                listOf(CHANGED_SETTINGS),
+            )
+        fun changed() = fake.params("settings.update").last()["changed"].toString()
+        tag("agent-on").performClick()
+        settle()
+        assertEquals("""{"agentPreferences":["fake/off"]}""", changed())
+        tag("agent-show-b").performScrollTo().performClick()
+        settle()
+        assertEquals("""{"agentPreferences":["fake/hidden"],"onlyModels":["fake"]}""", changed())
     }
 
     @Test

@@ -56,13 +56,15 @@ function inOrder<T>(
 const ofAgents = (parts: Iterable<[string, unknown]>) =>
   [...parts].filter(([key]) => agentIdSchema.safeParse(key.split("/", 1)[0]).success);
 
-const priceKey = ({ agent, model }: PriceRow) => `${agent ?? ""}/${model.toLowerCase()}`;
+/** What names a price among the others: no two prices of a list have the same. */
+export const priceEntryName = ({ agent, model }: PriceRow) =>
+  `${agent ?? ""}/${model.toLowerCase()}`;
 
 const prices: Followed<PriceRow[] | undefined> = {
-  parts: (rows = []) => new Map(rows.map((row) => [priceKey(row), row])),
+  parts: (rows = []) => new Map(rows.map((row) => [priceEntryName(row), row])),
   value: (parts, now = []) => {
-    return inOrder(parts, now.map(priceKey), priceRowSchema)
-      .flatMap(([key, row]) => (priceKey(row) === key ? [row] : []))
+    return inOrder(parts, now.map(priceEntryName), priceRowSchema)
+      .flatMap(([key, row]) => (priceEntryName(row) === key ? [row] : []))
       .slice(0, maxPriceOverrides);
   },
 };

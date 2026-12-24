@@ -37,6 +37,7 @@ import {
 import { previewJson } from "./given-secrets.ts";
 import { MethodError } from "./method-error.ts";
 import type { AgentAdapter } from "./adapter.ts";
+import { withChangedSettings } from "./changed-entries.ts";
 import type { Directory } from "./directory.ts";
 import type { SavedSettings } from "./saved-settings/index.ts";
 import { inTransaction } from "./session-store.ts";
@@ -425,14 +426,11 @@ export class Settings {
     }
     const given = names.filter((name) => parsed.data[name] !== undefined);
     if (caller === "person") {
-      for (const name of given) this.#checkValue(parsed.data[name]);
-      this.#write(
-        caller,
-        parsed.data,
-        given,
-        (write) => inTransaction(this.#options.db, write),
-        scope,
-      );
+      const values = { ...parsed.data, ...withChangedSettings(this.#values, parsed.data) };
+      if (!settingsUpdateParamsSchema.safeParse(values).success)
+        throw new SettingsError(errorCode.invalidParams, "This is more than the server keeps");
+      for (const name of given) this.#checkValue(values[name]);
+      this.#write(caller, values, given, (write) => inTransaction(this.#options.db, write), scope);
       return;
     }
     if (given.length > 8) throw new SettingsError(errorCode.invalidParams, "Too many settings");

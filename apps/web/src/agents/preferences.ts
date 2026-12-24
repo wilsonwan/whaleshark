@@ -7,6 +7,7 @@ import {
   type AgentPreference,
   type AgentPreferences,
   type AgentVariable,
+  type ChangedEntries,
   type OnlyModels,
 } from "@whaleshark/protocol";
 import type { AgentList } from "../new-session/agents";
@@ -19,6 +20,8 @@ export const addedGroup = "Added by you";
 export interface AgentChoices {
   agentPreferences: AgentPreferences;
   onlyModels?: OnlyModels;
+  /** What a change made of these choices changes. */
+  changed?: ChangedEntries;
 }
 
 /**
@@ -126,8 +129,26 @@ export function withVariables(setup: AgentSetup, env: AgentVariable[]): AgentSet
   return { ...setup, env };
 }
 
+const differ = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
+
+function changedNames(agent: string, before: AgentPreference, after: AgentPreference): string[] {
+  const { env: earlier = [], ...from } = before;
+  const { env: later = [], ...to } = after;
+  const fields = new Set([...Object.keys(from), ...Object.keys(to)]) as Set<keyof typeof from>;
+  const variables = new Set([...earlier, ...later].map(({ name }) => name));
+  const variable = (rows: AgentVariable[], name: string) => rows.find((row) => row.name === name);
+  return [
+    ...[...fields]
+      .filter((field) => differ(from[field], to[field]))
+      .map((field) => `${agent}/${field}`),
+    ...[...variables]
+      .filter((name) => differ(variable(earlier, name), variable(later, name)))
+      .map((name) => `${agent}/env/${name}`),
+  ];
+}
+
 /**
- * The choices with one agent's changed. An agent left with no preference is dropped. `onlyModels` is
+ * The choices with one agent's changed, and what that changes. An agent left with no preference is dropped. `onlyModels` is
  * absent when it stays as it is.
  */
 export function withSetup(
@@ -141,11 +162,16 @@ export function withSetup(
   const changed = tidy(preference);
   if (changed) agentPreferences[agent] = changed;
   else delete agentPreferences[agent];
-  if (only === before.only) return { agentPreferences };
+  const names = changedNames(agent, choices?.agentPreferences[agent] ?? {}, changed ?? {});
+  if (only === before.only) return { agentPreferences, changed: { agentPreferences: names } };
   const onlyModels = { ...choices?.onlyModels };
   if (only) onlyModels[agent] = [...only];
   else delete onlyModels[agent];
-  return { agentPreferences, onlyModels };
+  return {
+    agentPreferences,
+    onlyModels,
+    changed: { agentPreferences: names, onlyModels: [agent] },
+  };
 }
 
 /** Shows models in the picker, as many as there is room for. */

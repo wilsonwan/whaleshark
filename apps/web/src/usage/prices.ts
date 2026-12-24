@@ -1,6 +1,7 @@
 import {
   agentIdSchema,
   modelIdSchema,
+  priceEntryName,
   priceOverridesSchema,
   type PriceRow,
 } from "@whaleshark/protocol";
@@ -62,4 +63,14 @@ export function validate(drafts: Draft[]) {
     errors.every((error) => !Object.keys(error).length) &&
     priceOverridesSchema.safeParse(rows).success;
   return { errors, rows: valid ? rows : null };
+}
+
+/** The names of the prices that differ between two lists, or are in one only. */
+export function changedPrices(before: PriceRow[], after: PriceRow[]): string[] {
+  const texts = (rows: PriceRow[]) =>
+    new Map(rows.map((row) => [priceEntryName(row), JSON.stringify(draft(row))]));
+  const [from, to] = [texts(before), texts(after)];
+  return [...new Set([...from.keys(), ...to.keys()])].filter(
+    (name) => from.get(name) !== to.get(name),
+  );
 }

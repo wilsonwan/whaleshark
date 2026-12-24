@@ -6,7 +6,7 @@ import type { SessionSource, SourceState } from "../sessions";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/SearchSelect";
 import { Input } from "../ui/Input";
-import { blank, draft, validate, type Draft } from "./prices";
+import { blank, changedPrices, draft, validate, type Draft } from "./prices";
 import { machineSave } from "../settings/machine-save";
 import { connectionId } from "./usage";
 import { counts } from "./report";
@@ -79,7 +79,10 @@ export function PriceOverrides({
     setMessage("");
     saving.set("saving");
     try {
-      const reply = await source.updateSettings({ priceOverrides: checked.rows });
+      const reply = await source.updateSettings({
+        priceOverrides: checked.rows,
+        changed: { priceOverrides: changedPrices(prices, checked.rows) },
+      });
       if (reply.ok) typed.delete(source);
       setMessage(reply.ok ? "Saved." : plainText(reply.failure.message));
     } finally {
