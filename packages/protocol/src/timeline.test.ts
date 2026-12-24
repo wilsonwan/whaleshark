@@ -20,6 +20,10 @@ const id = "8e2d4c6a-1f3b-4a5c-9d7e-0b1c2d3e4f5a";
 const envelope = { id: "item-1", seq: 1, rev: 1, time: 1765451100000 };
 const read = (item: unknown) => timelineItemSchema.parse(item);
 
+test("every example of an item parses to itself", () => {
+  for (const item of itemExamples) expect(read(item)).toEqual(item);
+});
+
 describe("unknown items", () => {
   test("each example is read as an unknown item, by its id, seq, rev and time", () => {
     expect(unknownItemExamples.length).toBeGreaterThan(0);
