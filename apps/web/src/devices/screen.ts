@@ -39,10 +39,11 @@ export function showScreen(
     let received = 0;
     const again = () => {
       if (!isCurrent()) return;
-      if (++breaks > maxBreaks * 2) return view.ended("failed");
       shown?.close();
       decoder.close();
-      start();
+      if (++breaks <= maxBreaks * 2) return start();
+      attempt++;
+      view.ended("failed");
     };
     const decoder = new ScreenDecoder(
       (frame) => draw(frame, frame.displayWidth, frame.displayHeight),

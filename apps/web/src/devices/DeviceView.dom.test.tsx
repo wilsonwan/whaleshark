@@ -172,6 +172,26 @@ test("a screen that cannot be shown says so, and can be tried again", async () =
   expect((await at.attached()).transfer).toBe(transfer - 1);
 });
 
+test("a stream that breaks too often is closed before the screen says so", async () => {
+  const at = await start();
+  await openTab(at.user);
+  await at.list({ tools: "ready", devices: [pixel] });
+  const transfers: number[] = [];
+  const torn = Uint8Array.of(3, 1);
+  while (!screen.queryByText("The screen cannot be shown")) {
+    expect(transfers.length).toBeLessThan(10);
+    const { transfer } = await at.attached();
+    transfers.push(transfer);
+    await at.frames(transfer, torn);
+  }
+  expect(at.requests("devices.detach").map(({ params }) => params)).toEqual(
+    transfers.map((transfer) => ({ transfer })),
+  );
+  const answers = at.fake.sendData.mock.calls.length;
+  await at.frames(transfers.at(-1)!, torn);
+  expect(at.fake.sendData).toHaveBeenCalledTimes(answers);
+});
+
 test("a computer without Android tools, and one whose tools do not answer, say so", async () => {
   const at = await start();
   await openTab(at.user);
