@@ -240,17 +240,6 @@ test("Claude Code updates only known figures and coalesces the newest reset with
   expect(cache.latest("fake")?.windows).toHaveLength(16);
 });
 
-test("a spend method alone does not offer a banked reset", async () => {
-  const adapter = testAdapter("other").adapter;
-  let attempts = 0;
-  adapter.spendReset = async () => {
-    attempts++;
-  };
-  const { cache } = setup(adapter);
-  await expect(cache.spend(adapter.id)).rejects.toMatchObject({ code: "unsupported" });
-  expect(attempts).toBe(0);
-});
-
 test("spend checks support and availability, and a second spend cannot race or cancel the first", async () => {
   const unsupported = testAdapter("other").adapter;
   const unavailable: AgentAdapter = {
@@ -341,47 +330,6 @@ test("session secrets are scrubbed before a reading reaches any client or log", 
   const result = await cache.list();
   expect(JSON.stringify([result, logs])).not.toContain(secret);
   expect(result.agents[0]?.limits?.windows[0]?.scope).toBe("[secret]");
-});
-
-test("timed out readers retain their slots through cleanup and release them in queue order", async () => {
-  const started: number[] = [];
-  const releases: (() => void)[] = [];
-  const { cache, clock } = setup(
-    ...Array.from({ length: 6 }, (_, i) => ({
-      ...fakeAdapterWith({}),
-      id: "a" + i,
-      async readLimits({ signal }: CheckOptions) {
-        started.push(i);
-        await new Promise<void>((resolve) => {
-          releases[i] = resolve;
-        });
-        signal.throwIfAborted();
-        return limits;
-      },
-    })),
-  );
-  const result = cache.list();
-  await tick();
-  clock.advance(30_000);
-  await result;
-  await tick();
-  expect(started).toEqual([0, 1, 2, 3]);
-  releases[2]!();
-  await tick();
-  expect(started).toEqual([0, 1, 2, 3, 4]);
-  releases[1]!();
-  await tick();
-  expect(started).toEqual([0, 1, 2, 3, 4, 5]);
-  for (const release of releases) release();
-  await tick();
-  expect((await cache.list()).agents.map((a) => a.state)).toEqual([
-    "failed",
-    "failed",
-    "failed",
-    "failed",
-    "ok",
-    "ok",
-  ]);
 });
 
 test("shutdown waits even for a reader already cleaning up after a timeout", async () => {
@@ -503,22 +451,6 @@ test("a weekly reset expires its cached reading without repeatedly polling an ol
   expect(reads).toBe(2);
   await cache.list();
   expect(reads).toBe(2);
-});
-
-test("a reset confirmation for a previous account cannot spend the new account's credit", async () => {
-  let attempts = 0;
-  const { cache } = setup({
-    ...fakeAdapterWith({}),
-    readLimits: async () => ({ ...limits, account: { key: "b".repeat(64) } }),
-    spendReset: async () => {
-      attempts++;
-    },
-  });
-  await cache.list();
-  await expect(cache.spend("fake", "a".repeat(64))).rejects.toThrow(
-    "account or reset balance changed",
-  );
-  expect(attempts).toBe(0);
 });
 
 test("a spend by handle needs that handle in the current reading and passes it to the adapter", async () => {

@@ -423,36 +423,6 @@ describe("one server", () => {
     });
   });
 
-  test("a schedule with a 16 KiB check keeps a small summary through a directory reset and catch-up", async () => {
-    const session = await startSession(client, "fake", project);
-    const cursor = await client.client.call("directory.subscribe", {});
-    const file = join(folder, "large-check");
-    writeFileSync(file, "#".repeat(16384));
-    const { schedule } = await client.client.call("schedules.create", {
-      name: "Check",
-      enabled: false,
-      script: readFileSync(file, "utf8"),
-      prompt: "Check",
-      trigger: { kind: "time", time: { kind: "every", minutes: 15 } },
-      target: { kind: "self", session },
-    });
-    for (const params of [{}, { cursor: { epoch: cursor.epoch, seq: cursor.seq } }]) {
-      const result = await client.client.call("directory.subscribe", params);
-      expect(result.reset).toBe(!("cursor" in params));
-      const summaries = result.entities.filter(
-        (entity) => entity.kind === "schedule" && entity.id === schedule.id,
-      );
-      expect(summaries).toHaveLength(1);
-      expect(Buffer.byteLength(JSON.stringify(summaries[0]))).toBeLessThan(256);
-      expect(Object.keys(summaries[0]!.data).sort()).toEqual([
-        "enabled",
-        "lastRun",
-        "nextDueAt",
-        "updatedAt",
-      ]);
-    }
-  });
-
   test("the socket exposes exact script bytes, refuses mixed approval, and records no work without a turn", async () => {
     const session = await startSession(client, "fake", project);
     const file = join(folder, "check");

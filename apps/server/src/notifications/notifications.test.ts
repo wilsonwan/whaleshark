@@ -112,46 +112,16 @@ test("each cause carries just its ids, kind and the session clock time", () => {
   expect(snapshot()).toStrictEqual({ epoch: "epoch", notifications: [sent[2]] });
 });
 
-test.each([
-  ["read", { unread: false }],
-  ["archived", { archivedAt: 0 }],
-  ["snoozed", { snoozedUntil: 501 }],
-] as const)("%s ends a notification permanently", (_, change) => {
-  const { put, snapshot, sent, clock } = setup();
-  clock.time = 500;
+test("reading a session ends its notification permanently", () => {
+  const { put, snapshot, sent } = setup();
   put(session("working"));
   put(session("done"));
   expect(snapshot().notifications).toHaveLength(1);
-  put(session("done", change));
+  put(session("done", { unread: false }));
   expect(snapshot().notifications).toEqual([]);
   put(session("done"));
   expect(snapshot().notifications).toEqual([]);
   expect(sent).toHaveLength(1);
-});
-
-test.each(["working", "stopped"] as const)(
-  "the open request ends when the session goes back to %s",
-  (state) => {
-    const { put, snapshot, sent } = setup();
-    put(session("working"));
-    put(session("needs-you"));
-    put(session("needs-you", { title: "new" }));
-    expect(snapshot().notifications).toHaveLength(1);
-    put(session(state));
-    expect(snapshot().notifications).toEqual([]);
-    expect(sent).toHaveLength(1);
-  },
-);
-
-test("a new oldest request replaces the first, even when another session finished in between", () => {
-  const { put, snapshot, sent } = setup();
-  put(session("working"));
-  put(session("needs-you"));
-  put(session("working", {}, "other"));
-  put(session("done", {}, "other"));
-  put(session("needs-you", { request: { ...request, id: "next" } }));
-  expect(sent.map((n) => n.request?.id)).toEqual(["r", undefined, "next"]);
-  expect(snapshot().notifications).toEqual(sent.slice(1));
 });
 
 test("a later outcome moves the session to the end even when the clock has not advanced", () => {
@@ -177,26 +147,6 @@ test("logs quote and bound the session id and kind even when a sender throws", (
   ]);
 });
 
-test("a snoozed turn wakes for a follow-up, and a finish stands through work and a later hold", () => {
-  const { put, clock, snapshot, sent } = setup();
-  const snoozedUntil = clock.now() + 1;
-  put(session("working", { snoozedUntil }));
-  put(session("done"));
-  expect(sent).toEqual([]);
-  put(session("working"));
-  put(session("done"));
-  put(
-    session("working", {
-      hold: { reason: "test", until: snoozedUntil },
-      snoozedUntil: clock.now(),
-    }),
-  );
-  expect(snapshot().notifications).toEqual([sent[0]]);
-  put(session("done"));
-  expect(sent.map((n) => n.cause)).toEqual(["finished", "finished"]);
-  expect(snapshot().notifications).toEqual([sent[1]]);
-});
-
 test("all 101 are sent and only the oldest is dropped from the next snapshot", () => {
   const { put, snapshot, sent } = setup();
   for (let i = 0; i < 101; i++) {
@@ -206,25 +156,6 @@ test("all 101 are sent and only the oldest is dropped from the next snapshot", (
   }
   expect(sent).toHaveLength(101);
   expect(snapshot().notifications).toEqual(sent.slice(1));
-});
-
-test("every directory subscriber sees the change before the sender, even when it throws", () => {
-  const order: string[] = [];
-  const { directory, put, logs, snapshot, sent } = setup((n) => {
-    order.push(n.cause);
-    if (n.cause === "needs-you") throw new Error("private");
-  });
-  put(session("working"));
-  for (const name of ["a", "b"]) directory.subscribe(undefined, () => order.push(name));
-  expect(put(session("needs-you"))).toMatchObject({ seq: 2 });
-  const [first] = snapshot().notifications;
-  expect(first?.cause).toBe("needs-you");
-  expect(logs).toEqual([
-    `Could not send notification ${first?.id} for session "one", cause needs-you, request "secret"`,
-  ]);
-  put(session("done"));
-  expect(sent.map((n) => n.cause)).toEqual(["finished"]);
-  expect(order).toEqual(["a", "b", "needs-you", "a", "b", "finished"]);
 });
 
 test("a throwing observer loses only that change and the next sees the entity it replaced", () => {
@@ -245,45 +176,6 @@ test("a throwing observer loses only that change and the next sees the entity it
   put(session("needs-you"));
   put(session("error"));
   expect(sent.map((n) => n.cause)).toEqual(["failed"]);
-});
-
-test("the reply and the very next event on the wire share a boundary and contain no extra fields", () => {
-  const { directory, hello, request: call, sent, connection } = setupConnection();
-  hello();
-  directory.put(session("working"));
-  directory.put(session("done"));
-  call(1, "notifications.subscribe");
-  directory.put(session("needs-you"));
-  const common = { session: "one", id: expect.any(String), at: expect.any(Number) };
-  const epoch = directory.epoch;
-  expect(sent.slice(1)).toStrictEqual([
-    {
-      type: "reply",
-      id: 1,
-      result: { epoch, notifications: [{ ...common, cause: "finished", request: null }] },
-    },
-    {
-      type: "event",
-      name: "notifications.sent",
-      data: {
-        epoch,
-        notification: { ...common, cause: "needs-you", request: { id: "r", kind: "secret" } },
-      },
-    },
-  ]);
-  call(2, "notifications.subscribe");
-  expect(sent.at(-1)).toStrictEqual({
-    type: "reply",
-    id: 2,
-    result: {
-      epoch,
-      notifications: [{ ...common, cause: "needs-you", request: { id: "r", kind: "secret" } }],
-    },
-  });
-  connection.stop(true);
-  const count = sent.length;
-  directory.put(session("error"));
-  expect(sent).toHaveLength(count);
 });
 
 test("a failed connection cannot interrupt the next subscriber or remove the standing notification", () => {

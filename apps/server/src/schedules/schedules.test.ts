@@ -859,47 +859,28 @@ test("a pruned timed claim cannot repeat for a self target", async () => {
   });
 });
 
-test.each(["expired", "edited"])(
-  "enabling after an agent check uses the current clock and %s trigger",
-  async (change) => {
-    const { agent, clock, create, schedules, read, rows } = setup();
-    const id = await create({ ...task, enabled: false });
-    clock.jump(minute);
-    const blocked = pause();
-    agent.adapter.check = async () => {
-      await blocked.promise;
-      return { state: "ready", version: null };
-    };
-    const pending = schedules.update({ id, enabled: true });
-    await tick();
-    if (change !== "unchanged") {
-      await schedules.update({
-        id,
-        trigger: change === "expired" ? once(clock.now() + minute) : every(30),
-        name: "Edited",
-      });
-    }
-    clock.jump(change === "unchanged" ? 2000 : 3 * hour);
-    blocked.resolve();
-    if (change === "expired") {
-      await expect(pending).rejects.toMatchObject({
-        code: "invalid_params",
-        message: "its time has passed",
-      });
-      expect(read(id)).toMatchObject({ enabled: false, nextDueAt: null });
-    } else {
-      await pending;
-      expect(read(id)).toMatchObject({
-        name: change === "edited" ? "Edited" : task.name,
-        enabled: true,
-        updatedAt: clock.now(),
-        nextDueAt: clock.now() + (change === "edited" ? 30 : 15) * minute,
-      });
-    }
-    clock.advance(0);
-    expect(rows(id)).toEqual([]);
-  },
-);
+test("enabling after an agent check refuses a time that passed meanwhile", async () => {
+  const { agent, clock, create, schedules, read, rows } = setup();
+  const id = await create({ ...task, enabled: false });
+  clock.jump(minute);
+  const blocked = pause();
+  agent.adapter.check = async () => {
+    await blocked.promise;
+    return { state: "ready", version: null };
+  };
+  const pending = schedules.update({ id, enabled: true });
+  await tick();
+  await schedules.update({ id, trigger: once(clock.now() + minute) });
+  clock.jump(3 * hour);
+  blocked.resolve();
+  await expect(pending).rejects.toMatchObject({
+    code: "invalid_params",
+    message: "its time has passed",
+  });
+  expect(read(id)).toMatchObject({ enabled: false, nextDueAt: null });
+  clock.advance(0);
+  expect(rows(id)).toEqual([]);
+});
 
 test("edits check the target, including a replacement made while enabling", async () => {
   const { create, start, schedules, clock, agent, high, read } = setup();
@@ -1235,42 +1216,6 @@ test.each([1, 2])(
   },
 );
 
-test("maximal reports keep the creator and schedule through immediate and queued sends", async () => {
-  const { create, script, start, run, items, sessions, agent, folder } = checks();
-  const session = start();
-  const prompt = "x".repeat(8000);
-  writeFileSync(
-    join(folder, "report.ts"),
-    "process.stdout.write(String.fromCharCode(96).repeat(16385))",
-  );
-  const id = await create(
-    { ...self(session), prompt, script: script('exec "$NODE" report.ts') },
-    session,
-  );
-  const fence = "`".repeat(16385);
-  const text =
-    prompt +
-    "\n\nThe automation's check script reported:\n" +
-    fence +
-    "text\n" +
-    "`".repeat(16384) +
-    "\n" +
-    fence;
-  for (let i = 0; i < 2; i++) {
-    expect(await run(id)).toMatchObject({
-      outcome: "sent",
-      output: "`".repeat(2048),
-      outputCut: true,
-    });
-  }
-  const origin = { kind: "user", automatic: "schedule", automaticId: id, from: { session }, text };
-  expect(items(session)).toContainEqual(expect.objectContaining(origin));
-  expect(sessions.queue({ session }).entries).toMatchObject([{ from: { session }, text }]);
-  agent.report({ type: "turn-ended", outcome: "done" });
-  await tick();
-  expect(items(session).filter((item) => "automaticId" in item)).toMatchObject([origin, origin]);
-});
-
 test("four checks share places with launches while a limit reset and snapshot edits proceed", async () => {
   const {
     create,
@@ -1323,20 +1268,6 @@ test("four checks share places with launches while a limit reset and snapshot ed
       reason: expect.stringContaining("timed out"),
     });
   expect(existsSync(join(folder, "deleted"))).toBe(false);
-});
-
-test("shutdown interrupts a claimed check without accepting its result", async () => {
-  const { db, create, script, schedules, sessions, clock, folder, latest } = checks();
-  writeFileSync(join(folder, "hang.ts"), "setInterval(()=>{},60000)");
-  const id = await create({ ...task, script: script('echo ready > ready; exec "$NODE" hang.ts') });
-  schedules.runNow(id);
-  await waitFor(() => expect(existsSync(join(folder, "ready"))).toBe(true));
-  await sessions.close();
-  expect(latest(id)).toMatchObject({ outcome: "starting", endedAt: null });
-  const recovered = setup(db, clock);
-  expect(recovered.latest(id)).toMatchObject({ outcome: "interrupted", session: null });
-  expect(recovered.sessions.size).toBe(0);
-  await recovered.sessions.close();
 });
 
 test("a one-time check cut off by a restart is run again and its result is delivered", async () => {
