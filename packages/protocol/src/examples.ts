@@ -5064,7 +5064,10 @@ const portExamples = {
     params: [{ session: sessionId }],
     result: [
       {
-        ports: [{ port: 5173, program: "vite" }, { port: 8000 }],
+        ports: [
+          { port: 5173, program: "vite", background: "b0a1c2d3-0001-4000-8000-000000000001" },
+          { port: 8000 },
+        ],
       },
       { ports: [] },
     ],

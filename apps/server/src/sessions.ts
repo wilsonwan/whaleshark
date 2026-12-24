@@ -528,6 +528,8 @@ interface Live {
   adapter?: AdapterSession;
   opening?: Promise<AdapterSession | undefined>;
   generation: number;
+  /** The process of the agent that was opened last. */
+  agentProcess?: number;
   turn?: Turn;
   replacement?: RestingScope;
   /** What asks from the background. */
@@ -1156,6 +1158,14 @@ export class Sessions implements ToolSessions {
       deadline.cancel();
       if (live.stoppingSubagents.get(key) === cancel) live.stoppingSubagents.delete(key);
     }
+  }
+
+  /** The commands that a session's agent runs in the background, and the agent's process. */
+  backgroundCommands(session: string) {
+    const live = this.#find(session);
+    if (!live?.adapter || live.agentProcess === undefined) return undefined;
+    const commands = live.background.running.filter(({ kind }) => kind === "command");
+    return { agent: live.agentProcess, commands };
   }
 
   async stopBackground({
@@ -3461,7 +3471,13 @@ export class Sessions implements ToolSessions {
               },
               env,
               clean: new TextCleaner(live.secrets),
-              processes: this.#options.processes,
+              processes: {
+                add: (pid, mark) => {
+                  this.#options.processes.add(pid, mark);
+                  if (generation === live.generation) live.agentProcess = pid;
+                },
+                remove: (pid) => this.#options.processes.remove(pid),
+              },
             }),
           )
           .then(

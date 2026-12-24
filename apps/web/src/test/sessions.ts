@@ -4,6 +4,8 @@ import { createMockSource, type ItemDraft } from "../sessions/mock";
 import type { Project, RequestKind, Session, SessionState } from "../sessions";
 import { requestOf } from "./requests";
 
+export { createMockSource, type ItemDraft };
+
 export const minute = 60_000;
 export const hour = 60 * minute;
 export const day = 24 * hour;
