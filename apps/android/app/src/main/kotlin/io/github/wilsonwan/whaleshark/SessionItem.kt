@@ -86,6 +86,7 @@ internal fun SessionItem(
     now: Long,
     selected: Boolean,
     showConnection: Boolean,
+    openPlace: (SessionRow, SessionView) -> Unit,
     found: FoundPlace? = null,
     swipes: Swipes? = null,
     open: (String) -> Unit,
@@ -102,8 +103,8 @@ internal fun SessionItem(
             if (selected) colors.surfaceBright else colors.surfaceBright.copy(alpha = 0f),
             tween(150),
         )
-    var expanded by remember(machine, epoch, section, connection) { mutableStateOf(false) }
-    var start by remember { mutableStateOf<RowAction?>(null) }
+    var step by remember(machine, epoch, section, connection) { mutableStateOf<MenuStep?>(null) }
+    var start by remember { mutableStateOf(MenuStep.MAIN) }
     val busy = machine?.rowActions?.busy(row.id) == true
     val target = {
         if (machine != null && connection != null && epoch != null)
@@ -117,8 +118,8 @@ internal fun SessionItem(
     fun act(action: RowAction, finished: (Boolean) -> Unit) {
         val on = target()
         if (action == RowAction.SNOOZE) {
-            start = action
-            expanded = true
+            start = MenuStep.SNOOZE
+            step = start
         } else if (on == null) finished(false)
         else on.machine.rowActions.choose(on, action, finished = finished)
     }
@@ -137,12 +138,12 @@ internal fun SessionItem(
             fun more() {
                 if (!busy) {
                     opened = true
-                    start = null
-                    expanded = true
+                    start = MenuStep.MAIN
+                    step = start
                 }
             }
-            LaunchedEffect(expanded) {
-                if (!expanded && opened) {
+            LaunchedEffect(step == null) {
+                if (step == null && opened) {
                     focus.requestFocus()
                     opened = false
                 }
@@ -193,9 +194,21 @@ internal fun SessionItem(
                     Sentence(row, source.name.takeIf { showConnection }, stale, found)
                 }
             }
-            if (expanded) {
+            step?.let { shown ->
                 val on = remember { target() }
-                RowMenu(row, section, source.name, on, start) { expanded = false }
+                SessionMenu(
+                    row,
+                    section,
+                    source.name,
+                    machine,
+                    on,
+                    { openPlace(row, it) },
+                    shown,
+                    { step = it },
+                    start = start,
+                ) {
+                    step = null
+                }
             }
         }
     }

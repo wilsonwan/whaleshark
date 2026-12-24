@@ -742,6 +742,14 @@ describe("row actions", () => {
   });
 
   describe("row menu", () => {
+    const places = [
+      "Changes",
+      "Files",
+      "Terminal",
+      "Browser",
+      "Linked PRs and issues",
+      "Subagents",
+    ];
     test("its items depend on where the row is, and Mark as read, Pin and Archive call their actions", async () => {
       const { user, source } = start([
         needing("n", "approval", T0, { title: "Asking" }),
@@ -751,20 +759,29 @@ describe("row actions", () => {
         session("x", { title: "Gone", archivedAt: T0 }),
       ]);
       await openMenu("Asking");
-      expect(menuItems()).toEqual(["Rename", "Pin", "Mark as unread", "Move to worktree…"]);
+      expect(menuItems()).toEqual([
+        ...places,
+        "Pin",
+        "Rename",
+        "Mark as unread",
+        "Move to worktree…",
+        "Details",
+      ]);
       await closeMenu(user);
       await openMenu("Listed");
       expect(menuItems()).toEqual([
-        "Rename",
+        ...places,
         "Pin",
-        "Snooze",
+        "Rename",
         "Mark as read",
-        "Move to worktree…",
+        "Snooze",
         "Archive",
+        "Move to worktree…",
+        "Details",
       ]);
       await closeMenu(user);
       await openMenu("Held");
-      expect(menuItems()[1]).toBe("Unpin");
+      expect(menuItems()[places.length]).toBe("Unpin");
       await closeMenu(user);
       for (const [item, action] of [
         ["Mark as read", "markRead"],
@@ -780,16 +797,43 @@ describe("row actions", () => {
       await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
       await openMenu("Asleep");
       expect(menuItems()).toEqual([
+        ...places,
         "Rename",
-        "Wake now",
         "Mark as unread",
-        "Move to worktree…",
+        "Wake now",
         "Archive",
+        "Move to worktree…",
+        "Details",
       ]);
       await closeMenu(user);
       await user.click(screen.getByRole("button", { name: /^Archived/ }));
       await openMenu("Gone");
-      expect(menuItems()).toEqual(["Rename", "Mark as unread", "Unarchive"]);
+      expect(menuItems()).toEqual([...places, "Rename", "Mark as unread", "Unarchive", "Details"]);
+    });
+
+    test("a place opens the session with its tab, and says how much is there", async () => {
+      const { user } = start([
+        session("a", { title: "Open one" }),
+        session("b", {
+          title: "Other",
+          context: { used: 12, limit: 100 },
+          links: { pulls: 3, issues: 2, state: "open" },
+        }),
+      ]);
+      await user.click(row("Open one"));
+      await openMenu("Other");
+      expect(menuItems()).toContain("Linked PRs and issues5");
+      expect(menuItems()).toContain("DetailsContext 12%");
+      await user.click(screen.getByRole("menuitem", { name: "Files" }));
+      expect(row("Other").getAttribute("aria-current")).toBe("page");
+      expect(screen.getByRole("tab", { name: "Files" }).getAttribute("aria-selected")).toBe("true");
+      await openMenu("Open one");
+      await user.click(screen.getByRole("menuitem", { name: "Terminal" }));
+      expect(row("Open one").getAttribute("aria-current")).toBe("page");
+      expect(getLayout().state.bottom).toBe(true);
+      await openMenu("Open one");
+      await user.click(screen.getByRole("menuitem", { name: "Terminal" }));
+      expect(getLayout().state.bottom).toBe(true);
     });
   });
 
