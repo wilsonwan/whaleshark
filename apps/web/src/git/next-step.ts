@@ -1,4 +1,4 @@
-import { isClean } from "./model";
+import { nothingToCommit } from "./model";
 import { offerPublish, type PullRequestState } from "./publish";
 import type { GitRepository, PullRequestReading } from "./source";
 
@@ -26,7 +26,7 @@ export function nextStep(
   differs: boolean | null,
 ): NextStep | null {
   const { branch, head, upstream } = repository;
-  if (!isClean(repository))
+  if (!nothingToCommit(repository))
     return branch !== null && canReachRemote(repository, state.reading)
       ? "commit-and-push"
       : "commit";

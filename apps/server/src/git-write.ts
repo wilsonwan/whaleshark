@@ -11,6 +11,7 @@ import {
 import { gitMessage, type GitOutput, type RunGit } from "./git-run.ts";
 import { chooseRemote, configValue } from "./git-remote.ts";
 import { readStatus } from "./git-status.ts";
+import { untrackedSecrets } from "./likely-secrets.ts";
 import {
   hiddenFolders,
   maxSmallOutputBytes,
@@ -349,6 +350,12 @@ function writeFailure(limit: { timedOut?: string }, error: unknown) {
     : error;
 }
 
+/** Whether staging every change stages none, as the only ones left are left out. */
+export function onlyLeftOut({ counts, entries }: GitRepository) {
+  const left = entries.filter((entry) => entry.kind === "untracked" && entry.leftOut).length;
+  return left > 0 && counts.untracked === left && !counts.staged && !counts.unstaged;
+}
+
 export function checkCommit(before: GitRepository, all: boolean) {
   if (
     before.counts.staged === 0 &&
@@ -382,8 +389,21 @@ async function branchExists(scene: Scene, branch: string) {
   return heads.stdout.length > 0;
 }
 
+const nul = Buffer.of(0);
+
+/** Leaves out new files that most likely hold a secret. */
 async function stageAll(scene: Scene) {
-  await git(scene, ["add", "--all"]);
+  const secrets = await untrackedSecrets(scene.run, scene.repository, scene.folders);
+  if (!secrets.length) {
+    await git(scene, ["add", "--all"]);
+    return;
+  }
+  const left = secrets.flatMap((path) => [Buffer.from(":(top,exclude,literal)"), path, nul]);
+  await git(
+    scene,
+    ["--no-literal-pathspecs", "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"],
+    { input: Buffer.concat([Buffer.from(":(top)"), nul, ...left]) },
+  );
 }
 
 async function commitStaged(scene: Scene, message: string, ref = "HEAD") {

@@ -40,6 +40,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
         tool: tool(item.tool),
         status: item.status,
         duration: item.duration,
+        ...(item.waited !== undefined && { waited: item.waited }),
       };
     case "turn-end":
       return item.outcome === "failed"

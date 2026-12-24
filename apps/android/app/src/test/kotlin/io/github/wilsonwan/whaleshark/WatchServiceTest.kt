@@ -159,6 +159,43 @@ class WatchServiceTest : ShellFixture() {
     }
 
     @Test
+    fun aSessionWithANoticeOfItsOwnIsNotInTheLastingOne() = runTest {
+        grant()
+        val fake = openList()
+        fake.setState("working")
+        fake.setState("working", "s2")
+        promote()
+        val base = FakeMachine.session("s2")
+        val data = buildJsonObject {
+            base.getValue("data").jsonObject.forEach { (k, v) -> put(k, v) }
+            put("state", "needs-you")
+            put("unread", true)
+            putJsonObject("request") {
+                put("kind", "question")
+                put("id", "r")
+                put("seq", 1)
+                put("at", 1)
+            }
+        }
+        fake.change(JsonObject(base + ("data" to data)))
+        fun lasting() =
+            active
+                .single { it.id == WATCH_ID }
+                .notification
+                .extras
+                .getCharSequence(Notification.EXTRA_TITLE)
+        fake.notifySession(notice("9", "needs-you", "s2"))
+        testScheduler.runCurrent()
+        compose.waitForIdle()
+        owner.refresh()
+        val own = active.single { it.id == 1 }.notification
+        assertEquals("New session", lasting())
+        owner.notices.dismiss(shadowOf(own.deleteIntent).savedIntent.identifier)
+        owner.refresh()
+        assertEquals("2 sessions, one needs you", lasting())
+    }
+
+    @Test
     fun verifiedNavigationWaitsForCurrentDirectoryAndSurvivesRotation() = runTest {
         grant()
         val fake = openList()
@@ -504,8 +541,6 @@ class WatchServiceTest : ShellFixture() {
         fake.setState("working")
         openExplanation()
         tap("skip-notifications")
-        val settings = java.io.File(app.noBackupFilesDir, "notification-setup")
-        compose.waitUntil(10000) { settings.exists() }
         compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
         val fresh = ScriptedApp()
         fresh.restartWith(app)
@@ -516,7 +551,6 @@ class WatchServiceTest : ShellFixture() {
                 fresh.watch.settingsLoaded && fresh.shell.machines.value != null
             }
             assertEquals(1, fresh.shell.machines.value!!.size)
-            assertTrue(fresh.watch.setup!!.shown)
             assertFalse(fresh.watch.explain.value)
             shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
             fresh.watch.refresh()

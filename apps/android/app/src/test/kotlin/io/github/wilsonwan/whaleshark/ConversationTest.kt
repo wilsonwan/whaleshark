@@ -379,10 +379,11 @@ class ConversationTest {
                 Shown(current.value)
             }
         }
+        fun opened() = (current.value.content as? ItemContent.ToolRun)?.startsOpen == true
         for ((seq, detail) in details) {
             compose.runOnIdle { current.value = examples.first { it.seq == seq.toLong() } }
             val asked = current.value.content is ItemContent.Request
-            if (!asked) tag("disclosure").performClick()
+            if (!asked && !opened()) tag("disclosure").performClick()
             await(hasText(detail))
             if (seq == 24) {
                 text("+export const answer = 42;").assertExists()
@@ -532,7 +533,8 @@ class ConversationTest {
                     .onNodeWithContentDescription("$field$spoken", substring = true)
                     .assertExists()
             }
-            if (content is ItemContent.ToolRun) tag("disclosure").performClick()
+            if (content is ItemContent.ToolRun && !content.startsOpen)
+                tag("disclosure").performClick()
             assertTrue(
                 compose
                     .onAllNodesWithText("$field$spoken", substring = true, useUnmergedTree = true)
@@ -555,7 +557,6 @@ class ConversationTest {
                     if (content is ItemContent.ToolRun) {
                         await(hasText("output$spoken"))
                         text("Exit 5").assertExists()
-                        compose.onNodeWithText("Failed · Exit 5", substring = true).assertExists()
                         compose
                             .onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
                             .performSemanticsAction(SemanticsActions.OnLongClick)

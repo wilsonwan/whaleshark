@@ -45,6 +45,7 @@ export {
 export { type FoundInside, type InsideAnswer, placesOf } from "./conversation-search";
 export { arrivedAt, openSessionAt, useShownPlace } from "./shown-place";
 export { HeaderTitle } from "./HeaderTitle";
+export { defaultMachine } from "./default-machine";
 export { linkIssue, rememberIssue } from "./issue-link";
 export { type LinkedItem, linkedItemIcons, useLinkedItems } from "./linked-items";
 export type { ArchivePart } from "./merged-archive";

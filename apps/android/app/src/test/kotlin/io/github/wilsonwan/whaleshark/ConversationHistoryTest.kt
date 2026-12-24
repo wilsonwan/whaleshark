@@ -48,13 +48,12 @@ abstract class ConversationFixture {
     internal val openedSessions = mutableListOf<String>()
 
     @Before
-    fun completedNotificationSetup() {
+    fun loadedStorage() {
         val app = compose.activity.application as ScriptedApp
         compose.waitUntil(10000) {
             shadowOf(Looper.getMainLooper()).idle()
             app.watch.settingsLoaded && app.shell.machines.value != null
         }
-        compose.runOnIdle { app.watch.updateSetup { copy(shown = true) } }
     }
 
     internal fun row(i: Int, rev: Int = i) = buildJsonObject {
@@ -214,6 +213,11 @@ class ConversationHistoryTest : ConversationFixture() {
         machine.drop()
         settle()
         text("Not up to date").assertIsDisplayed()
+        text("message 1").assertIsDisplayed()
+        machine.disconnect(MachineState.Connecting(person = false))
+        settle()
+        text("Not up to date").assertDoesNotExist()
+        text("Connecting to test…").assertIsDisplayed()
         text("message 1").assertIsDisplayed()
         machine.publish("s", row(2))
         machine.connect()
@@ -562,7 +566,7 @@ class ConversationHistoryTest : ConversationFixture() {
         await(hasText(output))
         button.assert(hasStateDescription("Expanded")).performClick()
         text(output).assertDoesNotExist()
-        compose.dismissSheet("Ran a command")
+        compose.dismissSheet("1 command")
         assertEquals(before, line.getUnclippedBoundsInRoot())
         compose.onNodeWithTag("jump-latest").assertDoesNotExist()
     }
@@ -573,16 +577,16 @@ class ConversationHistoryTest : ConversationFixture() {
         val steps = compose.onNodeWithTag("steps")
         await(hasTestTag("steps"))
         steps.assertContentDescriptionEquals("Ran 4 commands").assertHeightIsAtLeast(48.dp)
-        text("Ran step 2").assertDoesNotExist()
+        text("step 2").assertDoesNotExist()
         steps.performClick()
         val places =
-            (2..5).map { text("Ran step $it").assertIsDisplayed().getUnclippedBoundsInRoot().top }
+            (2..5).map { text("step $it").assertIsDisplayed().getUnclippedBoundsInRoot().top }
         assertEquals(places.sorted(), places)
         machine.publish("s", command(5, output = "late").changed { put("rev", 7) })
         settle()
-        text("Ran step 5").assertIsDisplayed()
-        compose.dismissSheet("Ran 4 commands")
-        text("Ran step 2").assertDoesNotExist()
+        text("step 5").assertIsDisplayed()
+        compose.dismissSheet("4 commands")
+        text("step 2").assertDoesNotExist()
     }
 
     @Test
@@ -593,11 +597,11 @@ class ConversationHistoryTest : ConversationFixture() {
         timeline.performScrollToKey("steps-c21")
         settle()
         compose.onNodeWithTag("steps").performClick()
-        text("Ran step 24").assertIsDisplayed()
-        text("Ran step 15").assertDoesNotExist()
+        text("step 24").assertIsDisplayed()
+        text("step 15").assertDoesNotExist()
         gate.complete(Unit)
         settle()
-        await(hasText("Ran step 15"))
-        text("Ran step 24").assertExists()
+        await(hasText("step 15"))
+        text("step 24").assertExists()
     }
 }

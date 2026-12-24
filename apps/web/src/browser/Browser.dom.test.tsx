@@ -280,7 +280,7 @@ test("trusted toolbar keeps the committed address through edits, shortcuts and o
   expect(request).toHaveBeenCalledWith(cmd("dismiss"));
 });
 
-test("the address stays when its page does not load, and Reload opens it again", async () => {
+test("the address stays while its page loads and when it does not load, and Reload opens it again", async () => {
   let emit!: (event: unknown) => void;
   const request = vi.fn(async (args: { action: string }) =>
     args.action === "list" ? snapshot : args.action === "load",
@@ -314,8 +314,17 @@ test("the address stays when its page does not load, and Reload opens it again",
   act(() => emit({ ...view, load: 4, state: "failed" }));
   expect(field.value).toBe(address);
   act(() => emit({ ...view, load: 5, state: "loaded", address }));
+
+  const next = "localhost:4567/next";
+  await user.clear(field);
+  await user.type(field, next + "{Enter}");
+  act(() => emit({ ...view, load: 6, state: "loading", address }));
+  expect(field.value).toBe(next);
+  act(() => emit({ ...view, load: 6, state: "blocked", address }));
+  expect(field.value).toBe(address);
+
   await user.click(button("Close browser"));
-  act(() => emit({ ...view, load: 6, state: "empty" }));
+  act(() => emit({ ...view, load: 7, state: "empty" }));
   expect(field.value).toBe("");
   expect(button("Reload").disabled).toBe(true);
 });

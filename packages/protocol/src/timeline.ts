@@ -524,8 +524,16 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
     kind: z.literal("tool"),
     tool: toolSchema,
     status: z.enum(toolStatuses),
-    /** How long it ran, in milliseconds, once it is no longer running. Or null. */
+    /**
+     * How long it ran, in milliseconds, once it is no longer running. Or null. The time it waited
+     * for an answer to an approval is left out.
+     */
     duration: safeCount().nullable(),
+    /**
+     * How long it waited for answers to approvals so far, in milliseconds. Present only while it
+     * runs, and once the first answer came.
+     */
+    waited: safeCount().optional(),
   }),
   z
     .object({

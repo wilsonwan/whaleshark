@@ -90,7 +90,6 @@ internal fun MainActivity.notificationState() =
 @Composable
 internal fun NotificationScreen(
     activity: MainActivity,
-    initial: Boolean,
     refusal: Refusal?,
     back: (() -> Unit)?,
 ) {
@@ -106,7 +105,7 @@ internal fun NotificationScreen(
         manual = !page.open(activity.packageName, activity.launchSettings)
         if (manual) scope.launch { scroll.scrollTo(0) }
     }
-    Page(if (initial) "Notifications in the background" else "Notifications", back) {
+    Page("Notifications", back) {
         Column(
             Modifier.verticalScroll(scroll).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -116,14 +115,11 @@ internal fun NotificationScreen(
                     "Open Android Settings and find Whaleshark under Apps.",
                     color = MaterialTheme.colorScheme.error,
                 )
-            if (!initial)
-                displayed?.let { event ->
-                    val date = DateFormat.getDateTimeInstance().format(Date(event.time))
-                    Text(
-                        "Android could not start background watching on $date. Check background use."
-                    )
-                    LaunchedEffect(event) { watch.acknowledge(event) }
-                }
+            displayed?.let { event ->
+                val date = DateFormat.getDateTimeInstance().format(Date(event.time))
+                Text("Android could not start background watching on $date. Check background use.")
+                LaunchedEffect(event) { watch.acknowledge(event) }
+            }
             Text(
                 "Whaleshark can notify you about sessions it has seen working or waiting for you. It keeps those connections open in the background. A new turn on a connection that is off cannot wake the app."
             )
@@ -143,16 +139,15 @@ internal fun NotificationScreen(
             Action("Notification settings", "notification-settings") {
                 open(SettingsPage.Notifications)
             }
-            if (!initial)
-                SwitchRow(
-                    "Show what is asked",
-                    "notification-asks",
-                    saved.asks,
-                    "The question, the command or how the answer starts. App lock hides it.",
-                    side = 0.dp,
-                ) { on ->
-                    watch.updateSetup { copy(asks = on) }
-                }
+            SwitchRow(
+                "Show what is asked",
+                "notification-asks",
+                saved.asks,
+                "The question, the command or how the answer starts. App lock hides it.",
+                side = 0.dp,
+            ) { on ->
+                watch.updateSetup { copy(asks = on) }
+            }
             Text("2. Background use", style = MaterialTheme.typography.titleMedium)
             Text(
                 "Without this, Android may cut the connection while the phone is idle, and notifications come late or not at all."
@@ -178,10 +173,6 @@ internal fun NotificationScreen(
             }
             if (state.samsung || state.restricted)
                 Action("Open app settings", "app-settings") { open(SettingsPage.App) }
-            if (initial && back != null) {
-                Action("Finish", "finish-setup", look = Look.FILLED, onClick = back)
-                Action("Skip", "skip-setup", onClick = back)
-            }
         }
     }
 }
@@ -220,6 +211,5 @@ internal fun startNotices(activity: MainActivity): StartNotices? {
             request.launch(Manifest.permission.POST_NOTIFICATIONS)
         },
         { SettingsPage.Battery.open(activity.packageName, activity.launchSettings) },
-        { watch.updateSetup { copy(shown = true) } },
     )
 }

@@ -1,6 +1,7 @@
 import { currentView, getHistory } from "../history/history";
 import { connected, type CleanupTarget } from "../worktrees/cleanup";
 import type { SessionSource } from "./data";
+import { defaultMachine } from "./default-machine";
 import type { Session } from "./model";
 import { agentRunning } from "./running";
 
@@ -17,12 +18,14 @@ export function commandSource() {
 }
 
 export function scheduleMachine() {
-  return source?.getState()?.filter ?? "local";
+  const state = source?.getState();
+  return defaultMachine(state?.filter, state?.machines);
 }
 
 export function cleanupTarget(): CleanupTarget | null {
   if (!source) return null;
-  const target = source.forMachine?.(source.getState()?.filter ?? "local") ?? source;
+  const state = source.getState();
+  const target = source.forMachine?.(defaultMachine(state?.filter, state?.machines)) ?? source;
   const connection = target.getConnection();
   return connected(connection) ? { source: target, connection } : null;
 }

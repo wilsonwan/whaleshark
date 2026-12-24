@@ -114,6 +114,9 @@ newer server. **Update all**, above the computers, does every one at once.
 - **Allow notifications** tells you when an agent needs you. **Allow background use** makes them
   come on time. To hear of sessions that start while the phone sleeps, choose [a hub](hub.md).
 
+  Each session has one notification. When you answer in it, it shows that the agent works, and then the
+  result.
+
 Then start a session, as in [Get started](get-started.md#start-a-session).
 
 ## Add a project from GitHub

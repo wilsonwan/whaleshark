@@ -87,6 +87,7 @@ internal fun SessionItem(
     selected: Boolean,
     showConnection: Boolean,
     found: FoundPlace? = null,
+    swipes: Swipes? = null,
     open: (String) -> Unit,
 ) {
     val machine = source.sessions
@@ -101,77 +102,112 @@ internal fun SessionItem(
             if (selected) colors.surfaceBright else colors.surfaceBright.copy(alpha = 0f),
             tween(150),
         )
-    Surface(
-        Modifier.padding(horizontal = 8.dp),
-        RoundedCornerShape(rowCorner),
-        background,
-        colors.onSurface,
-    ) {
-        var expanded by remember(machine, epoch, section, connection) { mutableStateOf(false) }
-        val busy = machine?.rowActions?.busy(row.id) == true
-        val watch =
-            if (machine == null) row.session.pullRequest?.watch else machine.watching.rowWatch(row)
-        val focus = remember { FocusRequester() }
-        var opened by remember { mutableStateOf(false) }
-        fun more() {
-            if (!busy) {
-                opened = true
-                expanded = true
-            }
+    var expanded by remember(machine, epoch, section, connection) { mutableStateOf(false) }
+    var start by remember { mutableStateOf<RowAction?>(null) }
+    val busy = machine?.rowActions?.busy(row.id) == true
+    val target = {
+        if (machine != null && connection != null && epoch != null)
+            RowTarget(machine, connection, epoch, row, section)
+        else null
+    }
+    val sides =
+        remember(row.session, section) {
+            swipeSides(row.session.choices(section), row.session.running)
         }
-        LaunchedEffect(expanded) {
-            if (!expanded && opened) {
-                focus.requestFocus()
-                opened = false
-            }
-        }
-        val label = buildString {
-            append(row.label(agent, watch?.state))
-            if (showConnection) append(", on ${source.name}")
-            if (found != null)
-                append(", ${revealHidden(found.line.joinToString("") { it.text }).text}")
-            if (stale) append(", not up to date")
-        }
-        Row(
-            Modifier.fillMaxWidth()
-                .heightIn(min = 64.dp)
-                .testTag(if (found == null) "session-${row.id}" else "inside-${row.id}")
-                .focusRequester(focus)
-                .combinedClickable(
-                    onLongClickLabel = "More actions",
-                    onLongClick = ::more,
-                    onClick = { open(row.id) },
-                )
-                .semantics { this.selected = selected }
-                .clearAndSetSemantics {
-                    contentDescription = label
-                    if (!busy)
-                        customActions =
-                            listOf(
-                                CustomAccessibilityAction("More actions") {
-                                    more()
-                                    true
-                                }
-                            )
-                }
-                .alpha(if (stale) STALE_ALPHA else 1f)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    fun act(action: RowAction, finished: (Boolean) -> Unit) {
+        val on = target()
+        if (action == RowAction.SNOOZE) {
+            start = action
+            expanded = true
+        } else if (on == null) finished(false)
+        else on.machine.rowActions.choose(on, action, finished = finished)
+    }
+    val item: @Composable ((() -> Unit) -> Unit) -> Unit = { openedOr ->
+        Surface(
+            Modifier.padding(horizontal = 8.dp),
+            RoundedCornerShape(rowCorner),
+            background,
+            colors.onSurface,
         ) {
-            Column(Modifier.weight(1f)) {
-                Headline(row, found?.time ?: row.at, now, stale)
-                Sentence(row, source.name.takeIf { showConnection }, stale, found)
+            val watch =
+                if (machine == null) row.session.pullRequest?.watch
+                else machine.watching.rowWatch(row)
+            val focus = remember { FocusRequester() }
+            var opened by remember { mutableStateOf(false) }
+            fun more() {
+                if (!busy) {
+                    opened = true
+                    start = null
+                    expanded = true
+                }
             }
-        }
-        if (expanded) {
-            val target = remember {
-                if (machine != null && connection != null && epoch != null)
-                    RowTarget(machine, connection, epoch, row, section)
-                else null
+            LaunchedEffect(expanded) {
+                if (!expanded && opened) {
+                    focus.requestFocus()
+                    opened = false
+                }
             }
-            RowMenu(row, section, source.name, target) { expanded = false }
+            val label = buildString {
+                append(row.label(agent, watch?.state))
+                if (showConnection) append(", on ${source.name}")
+                if (found != null)
+                    append(", ${revealHidden(found.line.joinToString("") { it.text }).text}")
+                if (stale) append(", not up to date")
+            }
+            Row(
+                Modifier.fillMaxWidth()
+                    .heightIn(min = 64.dp)
+                    .testTag(if (found == null) "session-${row.id}" else "inside-${row.id}")
+                    .focusRequester(focus)
+                    .combinedClickable(
+                        onLongClickLabel = "More actions",
+                        onLongClick = ::more,
+                        onClick = { openedOr { open(row.id) } },
+                    )
+                    .semantics { this.selected = selected }
+                    .clearAndSetSemantics {
+                        contentDescription = label
+                        if (!busy)
+                            customActions = buildList {
+                                if (swipes != null && connection != null)
+                                    for (action in listOfNotNull(sides.start) + sides.end) add(
+                                        CustomAccessibilityAction(action.label) {
+                                            act(action) {}
+                                            true
+                                        }
+                                    )
+                                add(
+                                    CustomAccessibilityAction("More actions") {
+                                        more()
+                                        true
+                                    }
+                                )
+                            }
+                    }
+                    .alpha(if (stale) STALE_ALPHA else 1f)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Headline(row, found?.time ?: row.at, now, stale)
+                    Sentence(row, source.name.takeIf { showConnection }, stale, found)
+                }
+            }
+            if (expanded) {
+                val on = remember { target() }
+                RowMenu(row, section, source.name, on, start) { expanded = false }
+            }
         }
     }
+    if (swipes == null || connection == null) item { it() }
+    else
+        SwipeRow(
+            swipes,
+            Triple(source.id, row.id, found != null),
+            sides,
+            { action, finished -> act(action, finished) },
+            item,
+        )
 }
 
 @Composable
@@ -321,30 +357,30 @@ internal fun RowFailure(actions: RowActions?) {
 private const val UNDO_MS = 8000L
 
 @Composable
-internal fun ArchivedNotice(machine: MachineSessions) {
+internal fun UndoLine(machine: MachineSessions) {
     val actions = machine.rowActions
-    val archived = actions.archived ?: return
+    val done = actions.done ?: return
     val shown =
         LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
             UNDO_MS,
             containsText = true,
             containsControls = true,
         ) ?: UNDO_MS
-    LaunchedEffect(archived, shown) {
+    LaunchedEffect(done, shown) {
         delay(shown)
-        actions.dismissArchived()
+        actions.dismissDone()
     }
-    FloatingLine(Modifier.testTag("archived-line")) {
+    FloatingLine(Modifier.testTag("undo-line")) {
         SlimLine(
-            "Session archived",
+            done.text,
             "Undo",
-            "undo-archive",
-            LineIcons.archive,
-            dismiss = actions::dismissArchived,
+            "undo",
+            done.action.icon,
+            dismiss = actions::dismissDone,
             announced = true,
             enabled = machine.connection != null,
             above = 0.dp,
-            onClick = actions::undoArchive,
+            onClick = actions::undo,
         )
     }
 }

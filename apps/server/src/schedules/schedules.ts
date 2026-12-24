@@ -154,6 +154,11 @@ export class Schedules {
     });
   }
 
+  /** Whether a check runs or a prompt is being delivered. */
+  get busy(): boolean {
+    return this.#active.size > 0;
+  }
+
   async close() {
     this.#stop.abort();
     this.#waiting = [];

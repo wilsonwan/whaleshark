@@ -111,9 +111,6 @@ internal class WatchOwner(
     var setup by mutableStateOf<SetupFlags?>(null)
         private set
 
-    var connectedOnce by mutableStateOf(false)
-        private set
-
     var watching by mutableStateOf(false)
         private set
 
@@ -258,7 +255,6 @@ internal class WatchOwner(
                 }
             }
             if (connected != null) {
-                connectedOnce = true
                 if (fresh) notices.connected(id)
                 watch.connected(now)
                 if (feed.failed) watch.clear()
@@ -391,7 +387,7 @@ internal class WatchOwner(
         val running = sessions.map { it.target }
         seen += running
         return Ongoing(
-            sessions,
+            sessions.filter { it.target !in notices.running },
             (seen - running.toSet()).size,
             held.map { it.connection.name },
             held.firstOrNull { it.watch.outage != null }?.connection?.name,
@@ -400,6 +396,9 @@ internal class WatchOwner(
 
     private var checking = false
     private var again = false
+
+    /** The sessions that [info] left out, as they had a notice of their own. */
+    private var apart = emptySet<NoticeDestination>()
 
     fun refresh() {
         if (checking) {
@@ -426,8 +425,10 @@ internal class WatchOwner(
         val held = links.values.filter { it.watch.held }
         val stored = flags
         watching = active.any { it.watch.sessions.isNotEmpty() }
+        notices.retainWork(held.mapTo(mutableSetOf()) { it.id })
         if (notices.granted) explain.value = false
         var next = if (visible || held.isNotEmpty()) now + 60_000 else Long.MAX_VALUE
+        next = minOf(next, notices.due ?: Long.MAX_VALUE)
         if (!allowed || paused || (!restoring && held.isEmpty())) {
             if (running) end()
         } else if (running && !restoring) {
@@ -435,9 +436,10 @@ internal class WatchOwner(
             persist(active.filter { !it.watch.reaching }.associate { it.id to it.watch.outage })
             val latest = describe(held)
             if (latest != info) {
-                if (now - lastUpdate >= 5000) {
+                if (now - lastUpdate >= 5000 || notices.running != apart) {
                     info = latest
                     lastUpdate = now
+                    apart = notices.running
                     notices.update(info, runId)
                 } else next = minOf(next, lastUpdate + 5000)
             }
@@ -483,6 +485,7 @@ internal class WatchOwner(
         runId = UUID.randomUUID().toString()
         seen.clear()
         info = describe(links.values.filter { it.watch.held })
+        apart = notices.running
         try {
             promote(notices.ongoing(info, runId))
         } catch (_: ForegroundServiceStartNotAllowedException) {
@@ -550,6 +553,7 @@ internal class WatchOwner(
 
     private fun end() {
         restoring = false
+        notices.retainWork(emptySet())
         for (link in links.values) if (link.watch.pending) link.watch.clear()
         connections().watch(emptySet())
         persist(emptyMap())

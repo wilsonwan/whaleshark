@@ -23,7 +23,6 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -115,8 +114,16 @@ internal fun StepsLine(steps: List<TimelineItem>, waiting: Set<String>, open: ()
         problem = line.problem && line.end.isEmpty(),
         endsWithPath = line.endsWithPath,
         end = {
-            if (line.end.isNotEmpty())
-                Text(line.end, color = MaterialTheme.colorScheme.error, style = quietText)
+            if (line.end.isNotEmpty()) {
+                Text("·", color = MaterialTheme.colorScheme.onSurfaceVariant, style = quietText)
+                Text(
+                    line.end,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 1,
+                    softWrap = false,
+                    style = quietText,
+                )
+            }
         },
         open = open,
     )
@@ -132,14 +139,7 @@ internal fun ChangesLine(edits: List<TimelineItem>, open: () -> Unit) {
         "changes",
         label,
         end = {
-            if (lines != null) {
-                val colors = LocalWhalesharkColors.current
-                val style = quietText.copy(textDirection = TextDirection.Ltr)
-                if (lines.added > 0)
-                    Text("+${lines.added}", color = colors[ColorTokens.diffAddFg], style = style)
-                if (lines.removed > 0)
-                    Text("−${lines.removed}", color = colors[ColorTokens.diffDelFg], style = style)
-            }
+            if (lines != null) ChangeCounts(lines)
         },
         open = open,
     )

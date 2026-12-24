@@ -19,6 +19,7 @@ import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -30,6 +31,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.scene.Scene
 import androidx.navigation3.ui.NavDisplay
+import androidx.navigationevent.NavigationEvent
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
@@ -94,7 +96,7 @@ internal fun placeOfRoute(route: String, fallback: Place): Place =
  */
 internal fun showsPlaces(route: String, fullScreenSessions: Boolean): Boolean =
     when {
-        route == SETTINGS || route.startsWith(IN_SETTINGS) || route == NOTIFICATION_SETUP -> false
+        route == SETTINGS || route.startsWith(IN_SETTINGS) -> false
         route == STARTING || route.startsWith("session/") -> !fullScreenSessions
         else -> true
     }
@@ -105,7 +107,6 @@ private const val SETTINGS = "page/settings"
 private const val IN_SETTINGS = "settings/"
 private const val IN_AUTOMATIONS = "automation/"
 private const val IN_FORM = "automation-form/"
-private const val NOTIFICATION_SETUP = "notification-setup"
 
 private fun String.automationMachine() = substringBeforeLast('/')
 
@@ -325,22 +326,6 @@ internal fun ShellScreen(shell: Shell) {
             connect(saved.entry)
         }
     }
-    if (watch != null) {
-        val prompts by shell.prompts.pending.collectAsState()
-        val localRequest by shell.pendingPermission.collectAsState()
-        val ready =
-            uncovered &&
-                session == null &&
-                pending == null &&
-                prompts.isEmpty() &&
-                localRequest == null &&
-                addState == AddState.Idle &&
-                opening == null &&
-                watch.connectedOnce &&
-                watch.setup?.shown == false &&
-                (activity.application as WhalesharkApp).start.finished == true
-        if (ready) SideEffect { over = NOTIFICATION_SETUP }
-    }
     val archived = machines?.find { it.sessions?.archives?.showing == true }
     val page = pages.lastOrNull()
     val visited = subjectMachine?.sessions?.takeIf { it.links.visiting }
@@ -421,7 +406,10 @@ internal fun ShellScreen(shell: Shell) {
                         shell.message.value =
                             "The project ${removed.projectName.marked()} was removed."
                     }
-                    val left = sessions?.rowActions?.archived?.takeIf { it.inside }
+                    val left =
+                        sessions?.rowActions?.done?.takeIf {
+                            it.inside && it.action == RowAction.ARCHIVE
+                        }
                     LaunchedEffect(left) {
                         if (left == null || session != left.row.id) return@LaunchedEffect
                         session = null
@@ -955,12 +943,9 @@ internal fun ShellScreen(shell: Shell) {
                         else MaterialTheme.colorScheme.surfaceDim
                     var barHeight by remember { mutableStateOf(0.dp) }
                     val density = LocalDensity.current
+                    fun pageKey(scene: Scene<String>) = scene.entries.last().contentKey
                     fun move(from: Scene<String>, to: Scene<String>, forward: Boolean) =
-                        motion.start(
-                            from.entries.last().contentKey,
-                            to.entries.last().contentKey,
-                            forward,
-                        )
+                        motion.start(pageKey(from), pageKey(to), forward)
                     val pageOf: @Composable (String) -> Unit = { route ->
                         val subjected = if (route in connectionPages) chosen else about
                         val choose: @Composable () -> Unit = {
@@ -1032,7 +1017,6 @@ internal fun ShellScreen(shell: Shell) {
                                 {
                                     NotificationScreen(
                                         checkNotNull(activity),
-                                        false,
                                         refusal,
                                         back.takeIf { !wide || !inSettings },
                                     )
@@ -1137,6 +1121,7 @@ internal fun ShellScreen(shell: Shell) {
                                             onBack = back,
                                             modifier =
                                                 Modifier.weight(1f)
+                                                    .clipToBounds()
                                                     .then(
                                                         if (sessionList)
                                                             Modifier.listEdgeSwipe(split)
@@ -1148,8 +1133,12 @@ internal fun ShellScreen(shell: Shell) {
                                             popTransitionSpec = {
                                                 move(initialState, targetState, false)
                                             },
-                                            predictivePopTransitionSpec = {
-                                                move(initialState, targetState, false)
+                                            predictivePopTransitionSpec = { edge ->
+                                                motion.follow(
+                                                    pageKey(initialState),
+                                                    pageKey(targetState),
+                                                    edge == NavigationEvent.EDGE_RIGHT,
+                                                )
                                             },
                                         ) { route ->
                                             NavEntry(route, route) {
@@ -1344,20 +1333,6 @@ internal fun ShellScreen(shell: Shell) {
                                                                     side,
                                                                 )
                                                             }
-                                                        route == NOTIFICATION_SETUP -> {
-                                                            if (watch?.setup?.shown == false)
-                                                                SideEffect {
-                                                                    watch.updateSetup {
-                                                                        copy(shown = true)
-                                                                    }
-                                                                }
-                                                            NotificationScreen(
-                                                                checkNotNull(activity),
-                                                                true,
-                                                                null,
-                                                                back,
-                                                            )
-                                                        }
                                                         current?.sessions == null ->
                                                             if (
                                                                 current != null &&
@@ -1469,7 +1444,7 @@ internal fun ShellScreen(shell: Shell) {
                                             },
                                     )
                                 FloatingLines(floating, if (barShown) barHeight else 0.dp) {
-                                    for (choice in all) choice.sessions?.let { ArchivedNotice(it) }
+                                    for (choice in all) choice.sessions?.let { UndoLine(it) }
                                 }
                             }
                         }

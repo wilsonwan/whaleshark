@@ -499,6 +499,24 @@ test("a server that is too old to talk to asks first, and is then updated at onc
   expect(computer.handed).toEqual([{ ...byPerson, now: true }]);
 });
 
+test.each([
+  ["runs", {}],
+  ["is too old to talk to", { protocol: 0 }],
+])(
+  "a server that %s while a newer one is installed there is not called older",
+  async (_why, how) => {
+    const computer = new Computer("1.0.0");
+    const one = await opened(computer);
+    await one.answers(how);
+    expect(one.stage()?.state).toBe("older");
+    computer.current = "3.0.0";
+    void one.press();
+    await one.pass();
+    expect(computer.handed).toEqual([]);
+    expect(one.stage()).toBeUndefined();
+  },
+);
+
 test("this computer follows its app without a word about it in its settings", async () => {
   const computer = new Computer("1.0.0");
   const one = await opened(computer, { own: true });

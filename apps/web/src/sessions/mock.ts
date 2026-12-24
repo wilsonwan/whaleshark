@@ -1596,8 +1596,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         failed("A secret value needs at least four characters.", errorCode.invalidParams),
       );
     return changeProjectVariables(id, (env) => {
-      const others = env.filter((row) => row.name !== name);
-      return value === null ? others : [...others, { name, secret: true }];
+      if (value === null) return env.filter((row) => row.name !== name || "value" in row);
+      return [...env.filter((row) => row.name !== name), { name, secret: true }];
     });
   }
 
@@ -1689,7 +1689,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     if (!state.settings || preferences === undefined)
       return Promise.resolve(failed("The server does not keep settings, so they cannot change"));
     const { env = [], ...rest } = preferences[agent] ?? {};
-    const others = env.filter((row) => row.name !== name);
+    const others = env.filter((row) => row.name !== name || (value === null && "value" in row));
     const rows = value === null ? others : [...others, { name, secret: true as const }];
     const preference = rows.length ? { ...rest, env: rows } : rest;
     publish({

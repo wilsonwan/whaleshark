@@ -4,7 +4,7 @@ import {
   type ParsedParams,
   type Result,
 } from "@whaleshark/protocol";
-import { untilAborted } from "./forge-run.ts";
+import { GitHubAway, untilAborted } from "./forge-run.ts";
 import { privateDataPath } from "./files-call.ts";
 import { compareBranch } from "./pull-request-comparison.ts";
 import { proposalInput } from "./pull-request-input.ts";
@@ -16,6 +16,7 @@ import { readStatus } from "./git-status.ts";
 import {
   checkBranch,
   checkCommit,
+  onlyLeftOut,
   checkNoOperation,
   refCommit,
   writeBusyMessage,
@@ -116,7 +117,8 @@ const messages: Record<string, string> = {
 
 function failure(error: unknown, prefix = ""): MethodError {
   if (!(error instanceof MethodError)) throw error;
-  return new MethodError(error.code, prefix + (messages[error.code] ?? error.message));
+  const message = error instanceof GitHubAway ? undefined : messages[error.code];
+  return new MethodError(error.code, prefix + (message ?? error.message));
 }
 
 type LinkPlace = Pick<LinkKey, "forge" | "repository">;
@@ -861,7 +863,7 @@ export class PullRequests {
   }
 
   async #publish(params: Publish): Promise<Result<"pullRequests.publish">> {
-    const { session, commit, title, body, draft } = params;
+    const { session, title, body, draft } = params;
     const { writer, slots, forges, clock } = this.#options;
     const request = forges.request();
     let id: string | undefined;
@@ -875,6 +877,7 @@ export class PullRequests {
           .repository;
         const head = checkBranch(before);
         checkNoOperation(before);
+        const commit = params.commit?.all && onlyLeftOut(before) ? undefined : params.commit;
         if (commit) checkCommit(before, commit.all);
         const { forge, repository, remote } = await forges.forTarget(
           { ...location, branch: head },

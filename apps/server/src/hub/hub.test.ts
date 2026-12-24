@@ -32,7 +32,7 @@ import { memoryDatabase } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
 import type { Delivery, Way } from "./courier.ts";
 import { Hub, type HubOptions } from "./index.ts";
-import { retryMs } from "./member.ts";
+import { lookMs, retryMs } from "./member.ts";
 import { visibleLine } from "./notice.ts";
 
 const ids = ["1", "2", "3"].map((digit) => `${digit.repeat(8)}-0000-4000-8000-000000000000`);
@@ -81,6 +81,7 @@ function computer(
   let kept = () => {};
   const sent: HubNotice[][] = [];
   const answers: Delivery[] = [];
+  const place = { network: "home" };
   const directory = new Directory();
   const log: string[] = [];
   const hub = new Hub({
@@ -113,6 +114,7 @@ function computer(
       sent.push([...notices]);
       return answers.shift() ?? "taken";
     },
+    network: () => place.network,
     ...more,
   });
   const told: Notification[] = [];
@@ -136,6 +138,7 @@ function computer(
     directory,
     sent,
     answers,
+    place,
     log,
     dataDir,
     keysPath,
@@ -311,6 +314,27 @@ test("a hub that cannot be reached is tried again with growing pauses, and old n
   await pass(lamp, 30 * 60_000);
   expect(lamp.state().link).toMatchObject({ state: "reached" });
 });
+
+test.each(["a new network", "a sleep"])(
+  "after %s a notice that waits leaves without the rest of the pause",
+  async (what) => {
+    const lamp = await joined();
+    lamp.answers.push(...Array<Delivery>(retryMs.length).fill("unreachable"));
+    lamp.session({});
+    lamp.session(failed());
+    await pass(lamp);
+    for (const pause of retryMs.slice(0, -1)) await pass(lamp, pause);
+    lamp.sent.splice(0);
+    await pass(lamp, 2 * lookMs);
+    expect(lamp.sent).toEqual([]);
+    if (what === "a sleep") lamp.clock.jump(3 * lookMs);
+    else lamp.place.network = "office";
+    await pass(lamp, lookMs);
+    await pass(lamp);
+    expect(lamp.sent).toMatchObject([[{ session: "s1", cause: "failed" }]]);
+    expect(lamp.state().link).toMatchObject({ state: "reached" });
+  },
+);
 
 test("what waits, and an end that came while the server was off, survive a restart", async () => {
   const lamp = await joined();

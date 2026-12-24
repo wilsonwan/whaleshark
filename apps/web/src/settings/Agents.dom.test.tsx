@@ -564,7 +564,7 @@ describe("Agents and agent tools", () => {
       const trigger = await page.findByRole("button", { name: `Written by, ${each}` });
       expect(page.queryByText(/Shown for /)).toBeNull();
       await user.click(trigger);
-      const dialog = writerPopup();
+      let dialog = writerPopup();
       await dialog.findByRole("button", { name: "Codex" });
       expect(dialog.getAllByRole("button").map((button) => button.textContent)).toEqual([
         each,
@@ -582,6 +582,9 @@ describe("Agents and agent tools", () => {
       expect(dialog.queryByRole("slider")).toBeNull();
       await user.click(model);
       expect(update).toHaveBeenLastCalledWith({ titleWriter: { ...own, model: "large" } });
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Written by" })).toBeNull());
+      await user.click(trigger);
+      dialog = writerPopup();
       expect(dialog.queryByRole("button", { name: "Fast mode" })).toBeNull();
       dialog.getByRole("slider", { name: "Effort" }).focus();
       await user.keyboard("{ArrowRight}");
@@ -592,6 +595,9 @@ describe("Agents and agent tools", () => {
       expect(trigger.getAttribute("aria-label")).toBe("Written by, Codex · Large High");
       await user.click(dialog.getByRole("button", { name: "Agent's own choice" }));
       expect(update).toHaveBeenLastCalledWith({ titleWriter: own });
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Written by" })).toBeNull());
+      await user.click(trigger);
+      dialog = writerPopup();
       await user.click(dialog.getByRole("button", { name: each }));
       expect(update).toHaveBeenLastCalledWith({ titleWriter: null });
     });
@@ -645,6 +651,10 @@ describe("Agents and agent tools", () => {
         newSessionAgent: { agent: "claudecode", model: "opus", thinkingLevel: null, fast: false },
         scope: "everywhere",
       });
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "Agent and model" })).toBeNull(),
+      );
+      await user.click(trigger);
       await user.click(popup().getByRole("button", { name: "Fast mode" }));
       expect(update).toHaveBeenLastCalledWith({
         newSessionAgent: { agent: "claudecode", model: "opus", thinkingLevel: null, fast: true },
@@ -718,7 +728,6 @@ describe("Agents and agent tools", () => {
       await user.click(await screen.findByRole("menuitem", { name: "Blank automation" }));
       await user.click(await picker(/^Agent and model, Codex Small High/));
       await user.click(await popup().findByRole("button", { name: /^Large/ }));
-      await user.keyboard("{Escape}");
       expect(await picker(/^Agent and model, Codex Large Low/)).toBeTruthy();
     });
   });

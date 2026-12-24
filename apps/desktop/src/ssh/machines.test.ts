@@ -483,24 +483,31 @@ describe("saving", () => {
     t.registry.close();
   });
 
-  test("a new entry is checked, saved, connected and chosen", async () => {
+  test("a new entry is checked, saved and connected, and the choice stays", async () => {
     const t = setup();
     const result = t.machines.save(input);
     expect(result).toMatchObject({ ok: true, id: expect.stringMatching(/^[0-9a-f]{12}$/) });
     const added = (result as { id: string }).id;
     expect(t.count(added)).toBe(1);
-    expect(t.machines.chosen()).toBe(added);
+    expect(t.machines.chosen()).toBeNull();
     expect(t.server.getState(added)).toMatchObject({ machine: added, state: "connecting" });
     expect(
       JSON.parse(require("node:fs").readFileSync(join(folder, storeFileName), "utf8")),
     ).toEqual({
       machines: [{ id: added, name: input.host, ...input, adding: true }],
-      "chosen-machine": added,
     });
     expect(t.machines.list().map((item) => item.name)).toEqual([
       "This computer",
       "build.example.test",
     ]);
+  });
+
+  test("a new entry leaves the connection that the person chose", () => {
+    const t = setup({ entries: [machine(1)] });
+    t.machines.choose(id(1));
+    expect(t.machines.save(input).ok).toBe(true);
+    expect(t.machines.chosen()).toBe(id(1));
+    expect(t.store.read().data.chosen).toBe(id(1));
   });
 
   test("an entry that fails a rule is refused with its field, and nothing changes", () => {
@@ -1251,7 +1258,8 @@ describe("a client without a local server", () => {
     t.server.pageReset();
     const added = t.machines.save(input);
     if (!added.ok) throw Error(added.message);
-    expect(t.machines.chosen()).toBe(added.id);
+    expect(t.machines.chosen()).toBeNull();
+    t.machines.choose(added.id);
     expect(t.attempts).toEqual(["person"]);
     const text = readFileSync(t.store.path, "utf8");
     expect(text.endsWith("\n")).toBe(true);
