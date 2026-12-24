@@ -174,6 +174,13 @@ one of the same message with the arrow keys, and save it.
 Press a picture on the phone to open it. Pinch or press twice to zoom, and swipe for the next one of
 the same message. You can share it or save it to the phone.
 
+## Ask about lines of a terminal
+
+On the desktop, select lines in the terminal and press **Ask about this**. They wait in the message
+box, so write what you want to know and send it.
+
+If a session has no terminal, press **Start a terminal** in the bottom pane.
+
 ## Use the terminal on the phone
 
 1. In the menu of the session, choose **Terminal**. It shows the same terminals as the desktop, with
