@@ -32,6 +32,7 @@ import {
   type NewSessionAgent,
   type ParsedParams,
   type SettingsValues,
+  projectsFolderSchema,
   worktreeFolderSchema,
 } from "@whaleshark/protocol";
 import { previewJson } from "./given-secrets.ts";
@@ -84,6 +85,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   titleWriter: titleWriterUpdateSchema.nullable(),
   titleApi: titleApiSchema.nullable(),
   worktreeFolder: worktreeFolderSchema.nullable(),
+  projectsFolder: projectsFolderSchema.nullable(),
   branchPrefix: branchPrefixSchema,
   branchNaming: branchNamingSchema,
   branchInstructions: branchInstructionsSchema,
@@ -108,6 +110,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
 
 const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([
   "worktreeFolder",
+  "projectsFolder",
   "branchPrefix",
   "branchInstructions",
   "displayName",
@@ -141,6 +144,7 @@ const settingAccess: Record<Name, Rule> = {
   titleWriter: { access: "person", confirm: false },
   titleApi: { access: "person", confirm: false },
   worktreeFolder: { access: "agent", confirm: true },
+  projectsFolder: { access: "person", confirm: false },
   worktreeSweep: { access: "agent", confirm: true },
   continueAfterLimit: { access: "agent", confirm: true },
   snoozeUntilLimit: { access: "agent", confirm: true },

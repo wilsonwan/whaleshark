@@ -478,6 +478,7 @@ export class SideChats {
     live.copiedAt = session.seq;
     live.reference = undefined;
     const inherited = await options.environment();
+    const trusted = await source.trusted();
     if (generation !== live.generation) return undefined;
     const variables = options.variables(agent);
     const ofProject = options.projectVariables(session.project);
@@ -492,7 +493,7 @@ export class SideChats {
         model: same ? session.model : null,
         thinkingLevel: same ? session.thinkingLevel : null,
         ...(same && session.fast && { fast: true }),
-        trusted: source.trusted,
+        trusted,
         reference,
         ...(reference === undefined &&
           session.reference !== undefined && { copyOf: { reference: session.reference } }),

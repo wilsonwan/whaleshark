@@ -166,6 +166,10 @@ export class GitHub extends GitHubPullWrites implements Forge {
     return { host: "github.com", owner, name };
   }
 
+  readRepository(params: ParsedParams<"forge.repository">, request: ForgeRequest) {
+    return this.#repositories.read(params, request);
+  }
+
   listRepositories(params: ParsedParams<"forge.repositories">, request: ForgeRequest) {
     return this.#repositories.list(params, request);
   }

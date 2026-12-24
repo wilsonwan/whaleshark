@@ -181,6 +181,8 @@ export interface FoldersOptions {
   projectAt: (realPath: string) => string | undefined;
   clock?: Clock;
   worktreeFolder?: () => string;
+  /** The folder for new projects, which may start with `~/`. */
+  projectsFolder?: () => string;
   /** The folder with the home folders of Windows, when the server runs in Linux on Windows. */
   windowsHomes?: string | undefined;
 }
@@ -224,6 +226,7 @@ export class Folders {
   #projectAt: (realPath: string) => string | undefined;
   #clock: Clock;
   #worktreeFolder: (() => string) | undefined;
+  #projectsFolder: () => string;
   #windowsHomes: string | undefined;
   #running = 0;
   #waiting = new Set<Waiting>();
@@ -235,6 +238,7 @@ export class Folders {
     this.#projectAt = options.projectAt;
     this.#clock = options.clock ?? systemClock;
     this.#worktreeFolder = options.worktreeFolder;
+    this.#projectsFolder = options.projectsFolder ?? (() => newProjectsFolder);
     this.#windowsHomes = options.windowsHomes;
   }
 
@@ -266,20 +270,34 @@ export class Folders {
       const windows = this.#windowsHomes === undefined ? {} : { windows: true };
       const start = place === "windows" ? this.#windowsHomes : home;
       if (start === undefined) return { home, folders: [], complete: true };
-      const worktrees = await this.#realWorktreeFolder(abandon);
+      const leaveOut = await this.#leftOut(abandon);
       const found = await findGitFolders({
         reader: this.#reader,
         start,
         platform: place === "windows" ? "windows drive" : process.platform,
         clock: this.#clock,
-        leaveOut: (path) =>
-          this.#projectAt(path) !== undefined ||
-          holdsControlCharacter(path) ||
-          isInside(path, this.#dataDir) ||
-          (worktrees !== undefined && isInside(path, worktrees)),
+        leaveOut,
       });
       return { home, ...found, ...windows };
     });
+  }
+
+  /** Runs a search for folders that may become projects, with what tells those that may not. */
+  search<T>(
+    look: (home: string, leaveOut: (path: string) => boolean, abandon: Abandon) => Promise<T>,
+  ): Promise<T> {
+    return this.#limited("Looking for folders", async (abandon) =>
+      look(await this.#realHome(abandon), await this.#leftOut(abandon), abandon),
+    );
+  }
+
+  async #leftOut(abandon: Abandon) {
+    const worktrees = await this.#realWorktreeFolder(abandon);
+    return (path: string) =>
+      this.#projectAt(path) !== undefined ||
+      holdsControlCharacter(path) ||
+      isInside(path, this.#dataDir) ||
+      (worktrees !== undefined && isInside(path, worktrees));
   }
 
   /**
@@ -300,8 +318,8 @@ export class Folders {
    */
   checkCloneParent(path: string | undefined, name: string, temporary: string) {
     return this.#limited("Checking the clone destination", async (abandon) => {
-      if (path === undefined) await this.#makeProjectsFolder(abandon);
-      return this.#checkParent(path ?? newProjectsFolder, name, [temporary + "/template"], abandon);
+      const parent = path ?? (await this.#makeProjectsFolder(abandon));
+      return this.#checkParent(parent, name, [temporary + "/template"], abandon);
     });
   }
 
@@ -311,13 +329,8 @@ export class Folders {
    */
   make(name: string, parentPath?: string): Promise<string> {
     return this.#limited("Making the folder", async (abandon) => {
-      if (parentPath === undefined) await this.#makeProjectsFolder(abandon);
-      const { parent } = await this.#checkParent(
-        parentPath ?? newProjectsFolder,
-        name,
-        [],
-        abandon,
-      );
+      const place = parentPath ?? (await this.#makeProjectsFolder(abandon));
+      const { parent } = await this.#checkParent(place, name, [], abandon);
       const folder = entryPath(parent, name);
       try {
         await call(abandon, () => mkdir(folder));
@@ -333,13 +346,15 @@ export class Folders {
     });
   }
 
-  async #makeProjectsFolder(abandon: Abandon): Promise<void> {
-    const folder = expandHome(newProjectsFolder, this.#home);
+  async #makeProjectsFolder(abandon: Abandon): Promise<string> {
+    const place = this.#projectsFolder();
+    const folder = expandHome(place, this.#home);
     try {
-      await call(abandon, () => mkdir(folder));
+      await call(abandon, () => mkdir(folder, { recursive: true }));
     } catch (error) {
       if (errorCodeOf(error) !== "EEXIST") throw makingFailure(error, folder);
     }
+    return place;
   }
 
   async #checkParent(path: string, name: string, others: string[], abandon: Abandon) {
