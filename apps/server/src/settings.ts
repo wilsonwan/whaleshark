@@ -60,6 +60,7 @@ export const defaultSettings: SettingsValues = {
   newSessionAgent: null,
   titleWriter: null,
   worktreeFolder: null,
+  projectsFolder: null,
   branchPrefix: defaultBranchPrefix,
   branchNaming: "prefix",
   branchInstructions: "",

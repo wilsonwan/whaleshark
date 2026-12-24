@@ -7,6 +7,7 @@ import type {
   Agent as ProtocolAgent,
   BranchNamingChoice,
   KnownEvent,
+  ListedRepository,
   MachineIcon,
   NewSessionAgent,
   TitleApi,
@@ -62,6 +63,7 @@ export interface MachineSettings {
   titleWriter?: TitleWriter | null;
   titleApi?: TitleApi | null;
   worktreeFolder?: string | null;
+  projectsFolder?: string | null;
   branchPrefix?: string;
   branchNaming?: BranchNamingChoice;
   branchInstructions?: string;
@@ -126,6 +128,7 @@ export type SettingsChange = {
   | { titleApi: TitleApi | null }
   | { agentPreferences: AgentPreferences; onlyModels?: OnlyModels }
   | { worktreeFolder: string | null }
+  | { projectsFolder: string | null }
   | { branchPrefix: string }
   | { branchNaming: BranchNamingChoice }
   | { branchInstructions: string }
@@ -669,6 +672,12 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<Result<"forge.repositories">>>;
   /** The projects that are clones of a repository on GitHub. */
   projectRepositories: (...args: T) => Promise<Outcome<readonly ProjectRepository[]>>;
+  /** The folders of the computer where projects may come from. */
+  projectPlaces: (...args: T) => Promise<Outcome<Result<"projects.places">>>;
+  /** One repository as GitHub shows it to the computer's account, also one of somebody else. */
+  readRepository: (
+    ...args: [...T, repository: { owner: string; name: string }]
+  ) => Promise<Outcome<ListedRepository>>;
   addProject: (...args: [...T, path: string]) => Promise<Outcome<Project>>;
   /** Makes a folder and adds it as a project. Without a parent the server chooses where it goes. */
   createProject: (...args: [...T, input: Params<"projects.create">]) => Promise<Outcome<Project>>;
@@ -679,6 +688,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Keeps a project apart from those with the same folder name on other computers, or joins them. */
   setProjectApart: (id: string, apart: boolean) => Promise<Outcome<void>>;
   renameProject: (id: string, name: string) => Promise<Outcome<void>>;
+  /** Whether the project's folder holds something that agents read by themselves. */
+  holdsSomethingToTrust: (id: string) => Promise<Outcome<boolean>>;
   setProjectTrust: (id: string, trust: ProjectTrust) => Promise<Outcome<void>>;
   /** `changed` names the variables to change or remove; the project's others stay as they are. */
   setProjectVariables: (

@@ -13,6 +13,8 @@ import { failed, ok, type Outcome } from "./project-actions";
 export interface MockRepositories {
   account?: "signed-in" | "signed-out" | "unavailable" | "failed";
   repositories?: readonly ListedRepository[];
+  /** Repositories of others, which only a lookup finds. */
+  others?: readonly ListedRepository[];
   /** The repositories that are projects already. */
   projects?: readonly ProjectRepository[];
   pageSize?: number;
@@ -46,6 +48,7 @@ export function mockRepositories(
   {
     account = "signed-in",
     repositories = sampleRepositories,
+    others = [],
     projects = [],
     pageSize = maxListedRepositories,
   }: MockRepositories = {},
@@ -82,6 +85,20 @@ export function mockRepositories(
           complete: true,
         }),
       );
+    },
+    async readRepository(wanted: {
+      owner: string;
+      name: string;
+    }): Promise<Outcome<ListedRepository>> {
+      if (account !== "signed-in") return refusals[account]();
+      const labelOf = ({ owner, name }: typeof wanted) => `${owner}/${name}`.toLowerCase();
+      const found = [...repositories, ...others].find((one) => labelOf(one) === labelOf(wanted));
+      return found
+        ? ok(found)
+        : failed(
+            "GitHub has no such repository, or this sign-in cannot see it.",
+            errorCode.notFound,
+          );
     },
     projectRepositories: (): Promise<Outcome<readonly ProjectRepository[]>> =>
       Promise.resolve(ok([...projects, ...cloned()])),

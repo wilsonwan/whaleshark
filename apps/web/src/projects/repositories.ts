@@ -22,10 +22,6 @@ export const repositoryLabel = ({ owner, name }: { owner: string; name: string }
 const keyOf = (repository: { owner: string; name: string }) =>
   repositoryLabel(repository).toLowerCase();
 
-function distinct(repositories: readonly ListedRepository[]) {
-  return [...new Map(repositories.map((one) => [keyOf(one), one])).values()];
-}
-
 function matching(repositories: readonly ListedRepository[], query: string) {
   const words = query.toLowerCase().split(/\s+/);
   return repositories.filter((one) =>
@@ -52,7 +48,6 @@ export function useRepositories(wanted: boolean, query: string) {
   const [refusal, setRefusal] = useState<Failure | null>(null);
   const [found, setFound] = useState<Found | null>(null);
   const [problem, setProblem] = useState<Failure | null>(null);
-  const [adding, setAdding] = useState(false);
 
   useEffect(() => {
     if (!wanted) return;
@@ -91,23 +86,6 @@ export function useRepositories(wanted: boolean, query: string) {
     setProblem(null);
   }
 
-  async function more() {
-    if (!listed?.next || adding) return;
-    setAdding(true);
-    setProblem(null);
-    const reply = await source.listRepositories({ cursor: listed.next });
-    setAdding(false);
-    if (!reply.ok) return setProblem(reply.failure);
-    setListed((before) =>
-      before?.next === listed.next
-        ? {
-            repositories: distinct([...before.repositories, ...reply.value.repositories]),
-            next: reply.value.next,
-          }
-        : before,
-    );
-  }
-
   const answered = asks && found?.query === query ? found : null;
   return {
     refusal,
@@ -118,8 +96,6 @@ export function useRepositories(wanted: boolean, query: string) {
     searching: waits,
     complete: answered?.complete ?? true,
     problem,
-    adding,
-    more: query === "" && listed?.next ? more : null,
     read() {
       setRefusal(null);
       setListed(null);

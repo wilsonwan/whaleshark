@@ -10,7 +10,7 @@ export function useOtherComputers(): readonly Computer[] {
   return useComputers().filter(({ id }) => id !== machineId);
 }
 
-/** Asks which other computers get the project too. Nothing while there is no other. */
+/** Asks which other computers get a repository too. Nothing while there is no other. */
 export function AlsoOn({ disabled }: { disabled?: boolean }) {
   const others = useOtherComputers();
   const { isOn, choose } = useAlsoOn(others);
@@ -19,7 +19,7 @@ export function AlsoOn({ disabled }: { disabled?: boolean }) {
   return (
     <div role="group" aria-labelledby={id} className="flex flex-wrap items-center gap-x-4 gap-y-1">
       <span id={id} className="text-small font-medium">
-        Also on
+        Repositories also on
       </span>
       {others.map((computer) => (
         <Checkbox

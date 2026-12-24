@@ -572,7 +572,7 @@ Each entry gives `id`, `url`, the real `parent`, `name` and the following fields
 
 A server that has this announces `project-places`. With an older server, a client offers what [Git folders](#git-folders) and [Repositories on GitHub](#repositories-on-github) give.
 
-The **folder for new projects** is the setting `projectsFolder` of each computer, and `~/projects` while it is `null` or absent. New folders and clones without a `parent` go there.
+The **folder for new projects** is the setting `projectsFolder` of each computer, and `~/projects` while it is `null`. New folders and clones without a `parent` go there.
 
 `projects.places` takes `{}` and returns `{ home, before, usual, inUsual, complete }`, and changes nothing:
 
@@ -990,7 +990,7 @@ The machine's default settings are one entity of the kind `settings`, with the i
 | `titleApi`              | Direct model connection. Absent or `null` until configured. |
 | `newSessionAgent`       | What new sessions start with. `null` at first.              |
 | `worktreeFolder`        | Where new worktrees go. `null` at first.                    |
-| `projectsFolder`        | Where new projects go. Not set at first.                    |
+| `projectsFolder`        | Where new projects go. `null` at first.                     |
 | `branchPrefix`          | The prefix of formed branch names. `whaleshark/` at first.  |
 | `branchNaming`          | How branch names are formed. `prefix` at first.             |
 | `branchInstructions`    | What `custom` branch names follow. Empty at first.          |
@@ -1012,7 +1012,7 @@ The machine's default settings are one entity of the kind `settings`, with the i
 - `titleWriter` chooses a writer for session titles, branch names, pull request text and dictation clean-up on this machine. Only a person can set it. `null` (or absent on older servers) uses the session's agent. `"api"` sends one request directly to `titleApi` without running an agent. Otherwise supply `agent` with `canWriteTitles` in `agents.list`, `model` and `thinkingLevel`. Either of the last two can be `null` for the adapter's choice; a level needs a model. Each job uses the choice when queued, without falling back if the operation is unavailable or fails. Text containing a session secret is not sent to a different writer.
 - `newSessionAgent` is the agent and model that new sessions start with: `agent`, `model` or `null` for the agent's default, `thinkingLevel` or `null` for the model's default, and `fast`. A level or fast mode needs a model. `null` means that none is set. The server only keeps it: a client applies it when a person prepares a session or a schedule, and `sessions.start` still names its agent. The server does not check that the agent can run or lists the model, so a client does, and leaves the value as it is when they do not. An agent's change to it always requires confirmation.
 - `worktreeFolder` is an absolute path of at most 4,096 bytes with no control character, or `null` for `worktrees` in the data folder. A change applies to new worktrees only.
-- `projectsFolder` is an absolute path or one that begins with `~/`, the server's home folder, of at most 4,096 bytes with no control character. `null` or absent stands for `~/projects`. It is for this computer only, and only a person can change it. See [Where projects come from](#where-projects-come-from).
+- `projectsFolder` is an absolute path or one that begins with `~/`, the server's home folder, of at most 4,096 bytes with no control character. `null` stands for `~/projects`. It is absent from older servers. It is for this computer only, and only a person can change it. See [Where projects come from](#where-projects-come-from).
 - `branchPrefix` is at most 50 bytes that form a valid branch name with a slug after them, and may be empty.
 - `branchNaming` is `prefix`, `semantic` or `custom`. With `prefix`, a formed name is `branchPrefix` and a short description, such as `whaleshark/add-search`. With `semantic`, it is the kind of work and a short description, such as `feat/add-search`. With `custom`, it is the whole name a model gives when it follows `branchInstructions`, at most 480 bytes with no control character except line feeds and tabs. With `custom` and no instructions, it is the description alone. An agent's change to `branchInstructions` always requires confirmation.
 - `newSessionAgent`, `worktreeFolder`, `branchPrefix`, `branchNaming` and `branchInstructions` are absent from older servers.

@@ -11,7 +11,6 @@ export {
   openSettings,
   overlayOpen,
   type SettingsPage,
-  showAddedProject,
   subscribeOverlays,
   useOverlays,
 } from "./overlays";

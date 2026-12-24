@@ -36,6 +36,7 @@ import { Menu, MenuCheckboxItem, MenuItem, MenuSeparator } from "../ui/Menu";
 import { Select } from "../ui/SearchSelect";
 import { useSelectAction } from "../ui/useSelectAction";
 import { DefaultProjectTrust } from "./MachineSetting";
+import { ProjectsFolder } from "./ProjectsFolder";
 import { chooseScope, ownScope, useScope } from "./scope";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 
@@ -115,6 +116,7 @@ export function ProjectsPage() {
         <Clones />
       )}
       <SettingsGroup title="New projects">
+        <ProjectsFolder />
         <DefaultProjectTrust />
       </SettingsGroup>
       <div ref={group}>
