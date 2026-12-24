@@ -81,14 +81,16 @@ export function piArguments({
   thinkingLevel,
   env,
   reference,
-}: Pick<AdapterOpenOptions, "trusted" | "env" | "reference"> &
+  copyOf,
+}: Pick<AdapterOpenOptions, "trusted" | "env" | "reference" | "copyOf"> &
   Partial<Pick<AdapterOpenOptions, "model" | "thinkingLevel">>): string[] {
   const args = ["--mode", "rpc"];
   if (trusted) args.push("--approve");
   else args.push("--no-approve", "--no-context-files", "--session-dir", piSessionFolder(env));
-  if (reference !== undefined) {
-    if (!validSessionId(reference)) throw new Error("Pi cannot resume this session id.");
-    args.push("--session", reference);
+  const source = reference ?? copyOf?.reference;
+  if (source !== undefined) {
+    if (!validSessionId(source)) throw new Error("Pi cannot resume this session id.");
+    args.push(reference === undefined ? "--fork" : "--session", source);
   }
   if (model != null) {
     modelParts(model);

@@ -49,6 +49,7 @@ export function piAdapter(
     },
     permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
     tools: "http",
+    copies: true,
     capabilities: {
       models: true,
       compact: true,

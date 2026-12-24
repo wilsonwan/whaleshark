@@ -147,6 +147,7 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
       signIn: { program: options.locate, args: ["login", "--device-auth"] },
     },
     tools: "http",
+    copies: true,
     capabilities: {
       models: true,
       compact: true,
@@ -847,7 +848,7 @@ class CodexSession implements AdapterSession {
       throw error;
     }
     const id = threadIdOf(result);
-    if (!isFields(result) || !id || id === this.#thread || id === this.#open.reference)
+    if (!isFields(result) || !id || id === this.#thread || id === this.#source)
       throw new Error(unreadableAnswerText);
     this.#mapping.subagents.exclude(id);
     await this.#request("thread/unsubscribe", { threadId: id });
@@ -863,11 +864,16 @@ class CodexSession implements AdapterSession {
     return this.#defaultModel;
   }
 
+  get #source(): string | undefined {
+    return this.#open.reference ?? this.#open.copyOf?.reference;
+  }
+
   async #openThread(): Promise<void> {
     const agent = await initialise(this.#rpc, true);
     if (this.#suggestions) this.#suggestions.agent = agent;
     this.#initialized = true;
     const { reference } = this.#open;
+    const source = this.#source;
     const models = await readModels(
       (params) => this.#request("model/list", params),
       this.#open.clean,
@@ -875,7 +881,7 @@ class CodexSession implements AdapterSession {
     const config = await readConfig(this.#rpc, this.#open.folder);
     this.#models = configuredModels(models, config);
     const model =
-      this.#choice.model ?? (reference === undefined ? undefined : await this.#resolveDefault());
+      this.#choice.model ?? (source === undefined ? undefined : await this.#resolveDefault());
     const access = threadAccess(this.#mode);
     const request = (config: Fields) => {
       const serviceTier = this.#open.fast && model ? this.#find(model)?.fastTier : undefined;
@@ -887,9 +893,13 @@ class CodexSession implements AdapterSession {
         ...(serviceTier && { serviceTier }),
         config,
       };
-      return reference === undefined
+      return source === undefined
         ? this.#request("thread/start", settings)
-        : this.#request("thread/resume", { threadId: reference, ...settings, excludeTurns: true });
+        : this.#request(reference === undefined ? "thread/fork" : "thread/resume", {
+            threadId: source,
+            ...settings,
+            excludeTurns: true,
+          });
     };
     let result: unknown;
     try {
@@ -912,7 +922,7 @@ class CodexSession implements AdapterSession {
     } catch (error) {
       const refusal = modeError(error, this.#open.clean);
       if (refusal) this.#refused(refusal);
-      if (reference === undefined || !isThreadGone(error)) throw error;
+      if (source === undefined || !isThreadGone(error)) throw error;
       this.#report({ type: "conversation-gone" });
       this.#clearTurn();
       return undefined;
@@ -921,7 +931,7 @@ class CodexSession implements AdapterSession {
     if (
       !isFields(result) ||
       thread === undefined ||
-      (reference !== undefined && thread !== reference)
+      (reference === undefined ? thread === source : thread !== reference)
     ) {
       this.#giveUp(unreadableAnswerText);
       return undefined;

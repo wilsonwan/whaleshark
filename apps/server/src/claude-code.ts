@@ -200,6 +200,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
     },
     ownMcpServers,
     tools: "http",
+    copies: true,
     projectMcpFiles: () => [".mcp.json"],
     capabilities: {
       models: true,
@@ -458,7 +459,10 @@ class ClaudeCodeSession implements AdapterSession {
       ...(open.model === null ? {} : { model: open.model }),
       ...(level === null ? {} : { effort: level as EffortLevel }),
       ...(open.reference === undefined
-        ? { sessionId: this.#conversation }
+        ? {
+            sessionId: this.#conversation,
+            ...(open.copyOf && { resume: open.copyOf.reference, forkSession: true }),
+          }
         : { resume: this.#conversation }),
       spawnClaudeCodeProcess: (spawn) => this.#spawn(program, environment, spawn),
     };

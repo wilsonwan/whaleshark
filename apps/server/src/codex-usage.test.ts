@@ -45,7 +45,11 @@ const figures = (n: number) => ({
 });
 const totals = (n: number) => ({ cost: "0", models: [{ key: "thread", ...figures(n) }] });
 const scope = { threadId: "thread", turnId: "turn" };
-function run(open?: { reference: string; usageSoFar?: UsageSoFar }) {
+function run(open?: {
+  reference: string | undefined;
+  copyOf?: { reference: string };
+  usageSoFar?: UsageSoFar;
+}) {
   const events: AdapterEvent[] = [];
   const drops: string[] = [];
   const mapping = new CodexMapping(
@@ -71,6 +75,21 @@ function run(open?: { reference: string; usageSoFar?: UsageSoFar }) {
       note("turn/completed", { turn: { id: "turn", status, error } }),
   };
 }
+
+test("a copied thread is charged from its first call on, without what its source had used", () => {
+  const { mapping, events, sample, end } = run({
+    reference: undefined,
+    copyOf: { reference: "source" },
+    usageSoFar: totals(80),
+  });
+  mapping.turnStarted("turn");
+  sample(counts(94), {}, { last: counts(4) });
+  sample(counts(97), {}, { last: counts(3) });
+  end();
+  expect(events.filter((event) => event.type === "usage")).toEqual([
+    { type: "usage", model: "first", ...figures(7), totals: totals(97) },
+  ]);
+});
 
 test("ordered snapshots separate models without charging duplicates, child threads, auxiliary threads or late events", () => {
   const { mapping, events, drops, sample, end, note } = run();

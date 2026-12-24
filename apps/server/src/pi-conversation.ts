@@ -23,7 +23,7 @@ import type { SessionClock } from "./timeline.ts";
 
 type Output = Pick<
   AdapterOpenOptions,
-  "clean" | "report" | "drop" | "log" | "rawLog" | "reference" | "usageSoFar"
+  "clean" | "report" | "drop" | "log" | "rawLog" | "reference" | "copyOf" | "usageSoFar"
 > &
   Partial<Pick<AdapterOpenOptions, "model" | "thinkingLevel">>;
 interface Active {
@@ -72,6 +72,7 @@ export class PiConversation {
   #selection: PiSelection;
   #usage: PiUsage;
   #defaults?: (model: string | null) => Promise<Selection>;
+  #source?: string;
   #opened!: (ready: boolean) => void;
   #opening = new Promise<boolean>((resolve) => {
     this.#opened = resolve;
@@ -90,6 +91,7 @@ export class PiConversation {
     tools?: { output: PiOutput; handover: Promise<boolean>; release?: () => void },
   ) {
     this.#output = output;
+    this.#source = output.reference ?? output.copyOf?.reference;
     this.#usage = new PiUsage(output.reference ? output.usageSoFar : undefined);
     this.#shutdown = shutdown;
     this.#rpc = new PiRpc(input, clock, (inputEnded) =>
@@ -217,7 +219,8 @@ export class PiConversation {
     this.#rpc.send("get_state", (record) => {
       if (!record.success) return this.#fail(piError(record.error, this.#output.clean));
       const id = fields(record.data) ? record.data.sessionId : undefined;
-      if (this.#output.reference !== undefined && this.#output.reference !== id)
+      const { reference, copyOf } = this.#output;
+      if (reference === undefined ? copyOf?.reference === id : reference !== id)
         return this.#fail(
           "Pi opened a different conversation. Whaleshark cannot continue it here.",
         );
@@ -231,19 +234,26 @@ export class PiConversation {
         this.#readCommands(true);
         prompt();
       };
-      const ready = () => {
+      const handOver = () => {
         if (this.#handover) void this.#handover.then(activate);
         else activate();
+      };
+      const ready = () => {
+        if (reference !== undefined || !copyOf) return handOver();
+        this.#rpc.send("get_session_stats", (stats) => {
+          if (stats.success && this.#usage.inherit(stats.data)) return handOver();
+          this.#fail("Pi did not say what the copied conversation had used.");
+        });
       };
       const { model, thinkingLevel } = this.#output;
       const current = this.#selection.current;
       if (
         model != null &&
         (current?.id !== model || (thinkingLevel != null && thinkingLevel !== current.level)) &&
-        !this.#output.reference
+        !this.#source
       )
         return this.#fail("Pi could not use the requested model and thinking level.");
-      if (this.#output.reference && this.#defaults) {
+      if (this.#source && this.#defaults) {
         const desired =
           model != null && thinkingLevel != null
             ? Promise.resolve({ id: model, level: thinkingLevel })
@@ -319,7 +329,8 @@ export class PiConversation {
   }
 
   #reference(id: string) {
-    if (this.#output.reference !== id && this.#output.usageSoFar) {
+    if (this.#output.copyOf) this.#usage.saveBaseline(this.#output.report);
+    else if (this.#output.reference !== id && this.#output.usageSoFar) {
       if (this.#output.reference) this.#usage = new PiUsage();
       this.#usage.saveBaseline(this.#output.report);
     }
@@ -464,12 +475,9 @@ export class PiConversation {
 
   stderr(line: string) {
     if (this.#closed || this.#ready) return;
-    if (this.#output.reference && line.startsWith("Session found in different project: "))
+    if (this.#source && line.startsWith("Session found in different project: "))
       return this.#fail(moved);
-    if (
-      this.#output.reference &&
-      line === `No session found matching '${this.#output.reference}'`
-    ) {
+    if (this.#source && line === `No session found matching '${this.#source}'`) {
       this.#active = undefined;
       this.#output.report({ type: "conversation-gone" });
       this.#shutdown();
@@ -482,11 +490,7 @@ export class PiConversation {
   line(line: string) {
     if (this.#closed) return;
 
-    if (
-      !this.#ready &&
-      this.#output.reference &&
-      line.startsWith("Session found in different project: ")
-    )
+    if (!this.#ready && this.#source && line.startsWith("Session found in different project: "))
       return this.#fail(moved);
     const arrived = this.#clock.now();
     let record: unknown;

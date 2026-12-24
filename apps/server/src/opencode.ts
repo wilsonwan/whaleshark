@@ -126,6 +126,7 @@ export function openCodeAdapter({
     ],
     capabilities,
     tools: "http",
+    copies: true,
     async readLimits(options) {
       return readOpenCodeLimits(locate(options.env), options);
     },
@@ -522,9 +523,11 @@ export class OpenCodeSession {
     }
     this.#mcp.notify();
     const { http } = this.#server;
-    const { reference, folder } = this.#open;
+    const { reference, copyOf, folder } = this.#open;
+    const source = reference ?? copyOf?.reference;
+    const saved = "/session/" + encodeURIComponent(source ?? "");
     const response =
-      reference === undefined
+      source === undefined
         ? await http
             .post("/session", {
               location: { directory: folder },
@@ -532,29 +535,30 @@ export class OpenCodeSession {
               permissions: await this.#rules(this.#mode),
             })
             .catch(modeError)
-        : await http.get("/session/" + encodeURIComponent(reference));
+        : reference === undefined
+          ? await http.post(saved + "/fork", {})
+          : await http.get(saved);
     const data = fields(response) ? response.data : undefined;
     if (
       !fields(data) ||
       !validId(data.id) ||
       !data.id.startsWith("ses") ||
-      (reference !== undefined && data.id !== reference) ||
+      (reference === undefined ? data.id === source : data.id !== reference) ||
       (data.agent !== undefined && typeof data.agent !== "string")
     ) {
       this.#open.drop("unexpected OpenCode reply for the session");
       throw new OpenCodeError("Whaleshark could not read OpenCode's session.");
     }
-    if (reference !== undefined && (!fields(data.location) || data.location.directory !== folder))
+    if (source !== undefined && (!fields(data.location) || data.location.directory !== folder))
       throw new OpenCodeError("OpenCode could not find the session in this folder.", 404);
     this.#id = data.id;
     if (reference === undefined) {
-      this.#acceptTitle = this.#open.acceptTitle;
+      if (!copyOf) this.#acceptTitle = this.#open.acceptTitle;
       this.#open.report({ type: "reference", reference: data.id });
     }
-    if (reference !== undefined) await this.#replace(this.#mode);
+    if (source !== undefined) await this.#replace(this.#mode);
     if (data.agent === "plan") await http.empty(`/session/${data.id}/agent`, { agent: "build" });
-    if (reference !== undefined && this.#capabilities.steer)
-      await clearOpenCodeInbox(http, data.id);
+    if (source !== undefined && this.#capabilities.steer) await clearOpenCodeInbox(http, data.id);
     const { model, thinkingLevel } = this.#open;
     if (this.#capabilities.models && (model !== null || data.model !== undefined))
       this.#images = await this.#models.apply(
@@ -689,7 +693,7 @@ export class OpenCodeSession {
     } catch (error) {
       if (
         !this.#id &&
-        this.#open.reference &&
+        (this.#open.reference ?? this.#open.copyOf) &&
         error instanceof OpenCodeError &&
         error.status === 404
       ) {
@@ -977,6 +981,7 @@ export class OpenCodeSession {
       } else if (
         http.sentFiles ||
         this.#open.reference !== undefined ||
+        this.#open.copyOf !== undefined ||
         (fields(value) &&
           (value.type === "session.text.ended" ||
             value.type === "session.reasoning.ended" ||

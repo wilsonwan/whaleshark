@@ -47,6 +47,9 @@ test("only untrusted projects pin the store, respecting the environment then use
   const file = join(home, "settings.json");
   const fallback = [...base, join(home, "sessions")];
   expect(args()).toEqual(fallback);
+  expect(
+    piArguments({ trusted: true, reference: undefined, copyOf: { reference: "id" }, env }),
+  ).toEqual(["--mode", "rpc", "--approve", "--fork", "id"]);
   writeFileSync(file, "{");
   expect(args()).toEqual(fallback);
   const valid = '{"sessionDir":"mine"}';

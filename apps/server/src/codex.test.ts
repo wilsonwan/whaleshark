@@ -167,8 +167,8 @@ if (args[0] === "--version") {
       send({id,result:{}});
       send({method:"thread/settings/updated",params:{threadId:"different",threadSettings:message.params}});
     }
-    else if (method === "thread/start" || method === "thread/resume") {
-      if (method === "thread/resume" && env.FAKE_RESUME_ERROR) {
+    else if (["thread/start", "thread/resume", "thread/fork"].includes(method)) {
+      if (method !== "thread/start" && env.FAKE_RESUME_ERROR) {
         send({ id, error: { code: -32600, message: env.FAKE_RESUME_ERROR } });
         return;
       }
@@ -722,6 +722,64 @@ describe("open", () => {
         },
       });
       expect(events[0]).toEqual({ type: "reference", reference: "old-thread" });
+    });
+
+    test("starts as a copy of another thread, with the same settings and its own reference", async () => {
+      const h = harness();
+      const { session, events } = await open(
+        h,
+        { FAKE_THREAD_ID: "copied-thread" },
+        { copyOf: { reference: "old-thread" } },
+      );
+      await session.startTurn("aside", []);
+      await vi.waitFor(
+        () => expect(events.map((event) => event.type)).toContain("turn-ended"),
+        wait,
+      );
+      const received = h.received();
+      expect(received.find((message) => message.method === "thread/fork")).toMatchObject({
+        params: {
+          threadId: "old-thread",
+          model: "model-1",
+          approvalPolicy: "never",
+          sandbox: "danger-full-access",
+          excludeTurns: true,
+        },
+      });
+      expect(received.at(-1)).toMatchObject({
+        method: "turn/start",
+        params: { threadId: "copied-thread" },
+      });
+      expect(events[0]).toEqual({ type: "reference", reference: "copied-thread" });
+    });
+
+    test("a copy that Codex answers with the thread itself never takes a message", async () => {
+      const h = harness();
+      const { session, events } = await open(
+        h,
+        { FAKE_THREAD_ID: "old-thread" },
+        { copyOf: { reference: "old-thread" } },
+      );
+      await session.startTurn("aside", []);
+      await vi.waitFor(
+        () =>
+          expect(events).toContainEqual(
+            expect.objectContaining({ type: "turn-ended", outcome: "failed" }),
+          ),
+        wait,
+      );
+      expect(h.received().map((message) => message.method)).not.toContain("turn/start");
+    });
+
+    test("a copy of a thread Codex cannot find is reported gone", async () => {
+      const h = harness();
+      const { session, events } = await open(
+        h,
+        { FAKE_RESUME_ERROR: "no rollout found for thread id old-thread" },
+        { copyOf: { reference: "old-thread" } },
+      );
+      await session.startTurn("aside", []);
+      await vi.waitFor(() => expect(events).toEqual([{ type: "conversation-gone" }]), wait);
     });
 
     test("a thread Codex cannot find is reported gone, and the turn is left to the server", async () => {

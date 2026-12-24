@@ -250,6 +250,48 @@ test("a failed resume keeps the reference and never sends a prompt", async () =>
   expect(close).toHaveBeenCalled();
 });
 
+test("a copy is forked from the saved session, gets the rules of its mode and its own reference", async () => {
+  const calls: string[] = [];
+  const f = transport({
+    copyOf: { reference: "ses_source" },
+    route(path, init) {
+      if (path.startsWith("/session/")) calls.push(init.method + " " + path);
+      if (path === "/config") return Response.json([]);
+      if (path === "/session/ses_source/fork")
+        return Response.json({ data: { id: "ses_a", location: { directory: "/project" } } });
+      if (path.endsWith("/inbox")) return Response.json({ data: [] });
+    },
+  });
+  await f.session.startTurn("aside");
+  f.begin();
+  f.send("session.execution.succeeded");
+  await waitFor(() => expect(f.events.at(-1)).toMatchObject({ outcome: "done" }));
+  expect(calls.slice(0, 2)).toEqual(["POST /session/ses_source/fork", "PATCH /session/ses_a"]);
+  expect(calls.filter((call) => call.includes("ses_source"))).toHaveLength(1);
+  expect(f.events[0]).toEqual({ type: "reference", reference: "ses_a" });
+  await f.session.close();
+});
+
+test.each([
+  ["cannot find", 404, { message: "Unknown session" }, "conversation-gone"],
+  [
+    "answers with itself",
+    200,
+    { data: { id: "ses_source", location: { directory: "/project" } } },
+    "turn-ended",
+  ],
+])("a copy of a session OpenCode %s sends no prompt", async (_, status, body, type) => {
+  const f = transport({
+    copyOf: { reference: "ses_source" },
+    route: (path) =>
+      path === "/session/ses_source/fork" ? Response.json(body, { status }) : undefined,
+  });
+  await f.session.startTurn("aside");
+  await waitFor(() => expect(f.events.at(-1)?.type).toBe(type));
+  expect(f.paths.filter((path) => path.endsWith("/prompt"))).toEqual([]);
+  await f.session.close();
+});
+
 function pendingReply() {
   let resolve!: (value: Response) => void;
   const promise = new Promise<Response>((accept) => {
@@ -287,6 +329,7 @@ function channel() {
 function transport(
   options: {
     reference?: string;
+    copyOf?: AdapterOpenOptions["copyOf"];
     tools?: AdapterOpenOptions["tools"];
     route?: (path: string, init: RequestInit) => Response | Promise<Response> | undefined;
     prompt?: () => Response | Promise<Response>;
@@ -309,7 +352,7 @@ function transport(
     else active.disconnect();
   });
   session = new OpenCodeSession(
-    { ...open, reference: options.reference, tools: options.tools },
+    { ...open, reference: options.reference, copyOf: options.copyOf, tools: options.tools },
     { http, events: active.input, process: { close, exited: options.exited ?? false } },
     clock,
   );

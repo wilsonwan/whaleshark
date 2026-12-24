@@ -60,6 +60,17 @@ export function codexCounts(total: unknown): Counts | undefined {
   if (valid(row)) return row;
 }
 
+function difference(next: Counts, previous: Counts): Counts {
+  return {
+    input: next.input - previous.input,
+    output: next.output - previous.output,
+    cacheRead: next.cacheRead - previous.cacheRead,
+    cacheWrite: next.cacheWrite - previous.cacheWrite,
+    reasoning: next.reasoning - previous.reasoning,
+    cost: null,
+  };
+}
+
 function add(row: Counts, delta: Counts) {
   row.input += delta.input;
   row.output += delta.output;
@@ -71,33 +82,31 @@ function add(row: Counts, delta: Counts) {
 export class CodexUsage {
   #sink: Pick<AdapterOpenOptions, "drop" | "report">;
   #previous: Counts | undefined;
+  #copied: boolean;
   #changed = false;
   #unmeasured: string | null | undefined;
   #rows = new Map<string | null, Counts>();
 
   constructor(
     sink: Pick<AdapterOpenOptions, "drop" | "report">,
-    open?: Pick<AdapterOpenOptions, "reference" | "usageSoFar">,
+    open?: Pick<AdapterOpenOptions, "reference" | "usageSoFar" | "copyOf">,
   ) {
     this.#sink = sink;
-    this.#previous = open?.reference === undefined ? zero : baseline(open.usageSoFar);
+    this.#copied = open?.reference === undefined && open?.copyOf !== undefined;
+    if (open?.reference !== undefined) this.#previous = baseline(open.usageSoFar);
+    else if (!this.#copied) this.#previous = zero;
   }
 
-  record(value: unknown, model: string | null) {
+  /** A copied thread's totals begin with those of its source: only `last` tells its first call apart. */
+  record(value: unknown, model: string | null, last?: unknown) {
     model = modelIdSchema.safeParse(model).data ?? null;
     if (this.#unmeasured !== undefined && this.#unmeasured !== model) model = null;
     const next = codexCounts(value);
     if (!next) return this.#invalid(model, value !== undefined);
-    const prev = this.#previous;
+    const first = this.#copied && !this.#previous ? codexCounts(last) : undefined;
+    const prev = first ? difference(next, first) : this.#previous;
     if (prev) {
-      const delta = {
-        input: next.input - prev.input,
-        output: next.output - prev.output,
-        cacheRead: next.cacheRead - prev.cacheRead,
-        cacheWrite: next.cacheWrite - prev.cacheWrite,
-        reasoning: next.reasoning - prev.reasoning,
-        cost: null,
-      };
+      const delta = difference(next, prev);
       if (!valid(delta)) return this.#invalid(model);
       if (!delta.input && !delta.output && !delta.cacheRead && !delta.cacheWrite)
         return "duplicate";

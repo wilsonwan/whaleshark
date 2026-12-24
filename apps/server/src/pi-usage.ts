@@ -34,6 +34,17 @@ export class PiUsage {
     this.#model = previous?.pendingModel;
   }
 
+  /** Starts from the totals Pi gives for a copied conversation before its first prompt. */
+  inherit(data: unknown): boolean {
+    const parsed = stats.safeParse(data);
+    if (!parsed.success) return false;
+    const cost = String(parsed.data.cost ?? 0);
+    this.#previous = { key: "session", ...parsed.data.tokens, reasoning: null, cost };
+    this.#saved = { models: [this.#previous], cost };
+    this.#model = undefined;
+    return true;
+  }
+
   saveBaseline(report: AdapterOpenOptions["report"]) {
     report({
       type: "usage",

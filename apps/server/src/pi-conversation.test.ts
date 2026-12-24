@@ -778,3 +778,20 @@ test("a prompt that finds the input ended is told as untaken", () => {
     untaken: true,
   });
 });
+
+test("a copy never continues in the conversation it was taken from", () => {
+  const f = fixture(undefined, false, undefined, undefined, { reference: "source" });
+  f.pi.start("aside");
+  f.reply(0, { sessionId: "source" });
+  expect(f.events).toMatchObject([{ type: "turn-ended", outcome: "failed" }]);
+  expect(f.commands).toHaveLength(1);
+  expect(f.closed()).toBe(1);
+});
+
+test("a copy of a conversation Pi cannot find is reported gone", () => {
+  const f = fixture(undefined, false, undefined, undefined, { reference: "source" });
+  f.pi.start("aside");
+  f.pi.stderr("No session found matching 'source'");
+  expect(f.events).toEqual([{ type: "conversation-gone" }]);
+  expect(f.closed()).toBe(1);
+});

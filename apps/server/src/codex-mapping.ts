@@ -205,7 +205,10 @@ export class CodexMapping {
   #waitingForReply = false;
   #pendingEnd: ReportedTurnEnd | undefined;
 
-  constructor(sink: MappingSink, open?: Pick<AdapterOpenOptions, "usageSoFar" | "reference">) {
+  constructor(
+    sink: MappingSink,
+    open?: Pick<AdapterOpenOptions, "usageSoFar" | "reference" | "copyOf">,
+  ) {
     this.#usage = new CodexUsage(sink, open);
     this.subagents = new CodexSubagents(sink);
     this.#sink = sink;
@@ -540,8 +543,8 @@ export class CodexMapping {
     }
     const usage = params.tokenUsage;
     const model = this.#captured === undefined ? this.#usageModel : this.#captured;
-    if (this.#usage.record(isFields(usage) ? usage.total : undefined, model) !== "duplicate")
-      this.#captured = undefined;
+    const { total, last } = isFields(usage) ? usage : {};
+    if (this.#usage.record(total, model, last) !== "duplicate") this.#captured = undefined;
     if (!isFields(usage) || !isFields(usage.last)) return countCodexDrop("method", method);
     const used = usage.last.totalTokens;
     const limit = usage.modelContextWindow;
