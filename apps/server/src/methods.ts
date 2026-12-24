@@ -1337,6 +1337,7 @@ function serverHandlers(
     },
     ...recordHandlers(parts.dataDir, receiver),
     "files.find": (params) => files.find(params),
+    "files.locate": (params) => files.locate(params),
     "worktrees.bases": (params) => worktrees.bases(params),
     "sessions.moveToWorktree": (params) => sessionWorktrees.move(params),
     "sessions.worktree": (params) => sessionWorktrees.details(params),

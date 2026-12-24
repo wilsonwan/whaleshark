@@ -7,6 +7,7 @@ import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
 import { imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
+import { fileNamesFeature } from "./files.ts";
 import { conversationSearchFeature } from "./session-search.ts";
 import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
@@ -72,6 +73,7 @@ export const supportedFeatures: readonly string[] = [
   sideChatsFeature,
   queueEditsFeature,
   queueActionsFeature,
+  fileNamesFeature,
 ];
 
 /**
@@ -142,6 +144,7 @@ export const androidAppName = "whaleshark-android";
  * `side-chats`: it keeps a chat beside a session, with the `sideChats.*` methods, for agents whose
  * capabilities have `sideChat`.
  * `terminal-read`: it gives the lines of a terminal as text with `terminals.read`.
+ * `file-names`: it says which files the names in a text mean with `files.locate`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -193,6 +196,7 @@ export const serverFeatures: readonly string[] = [
   sharedProjectsFeature,
   sideChatsFeature,
   terminalReadFeature,
+  fileNamesFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

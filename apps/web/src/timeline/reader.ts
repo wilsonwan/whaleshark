@@ -6,7 +6,14 @@ export const modes = ["Minimal", "Balanced", "Full"] as const;
 export type Mode = (typeof modes)[number];
 export type FileCall = ToolCall & { tool: Extract<ToolCall["tool"], { kind: "read" | "edit" }> };
 export type ReaderRow =
-  | { kind: "entry"; item: TimelineItem; tight: boolean; divider?: string }
+  | {
+      kind: "entry";
+      item: TimelineItem;
+      tight: boolean;
+      divider?: string;
+      /** Whether it is the last part of an answer. */
+      closing?: boolean;
+    }
   | { kind: "files"; calls: FileCall[]; tight: boolean }
   | { kind: "changes"; edits: EditCall[] };
 export type RequestRow = { kind: "request"; seq: number; item?: TimelineItem };
@@ -43,6 +50,20 @@ function divider(before: UserMessage["turn"], after: UserMessage["turn"], names:
   ].join(" · ");
 }
 
+/** The last message of the agent before each message to it. A turn that still runs has none. */
+function closingAnswers(items: readonly TimelineItem[], active: boolean) {
+  const closing = new Set<TimelineItem>();
+  let answer: TimelineItem | undefined;
+  for (const item of items) {
+    if (item.kind === "agent") answer = item;
+    if (item.kind !== "user") continue;
+    if (answer) closing.add(answer);
+    answer = undefined;
+  }
+  if (answer && !active) closing.add(answer);
+  return closing;
+}
+
 export function readerRows(
   items: readonly TimelineItem[],
   mode: Mode,
@@ -50,6 +71,7 @@ export function readerRows(
   names: TurnNames = noNames,
 ) {
   const rows: ReaderRow[] = [];
+  const closing = closingAnswers(items, active);
   let previous: UserMessage["turn"];
   let lastModel: string | null = null;
   let tight = false;
@@ -107,7 +129,13 @@ export function readerRows(
       item.kind === "request" ||
       item.kind === "subagent" ||
       item.kind === "compaction";
-    rows.push({ kind: "entry", item, tight: tight && line, divider: label });
+    rows.push({
+      kind: "entry",
+      item,
+      tight: tight && line,
+      divider: label,
+      ...(closing.has(item) && { closing: true }),
+    });
     tight = line;
     if (item.kind === "turn-end") finish();
   }

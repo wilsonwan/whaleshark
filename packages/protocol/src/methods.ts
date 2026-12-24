@@ -87,6 +87,8 @@ import {
   filesReadResultSchema,
   filesFindParamsSchema,
   filesFindResultSchema,
+  filesLocateParamsSchema,
+  filesLocateResultSchema,
   filesSearchParamsSchema,
   filesSearchResultSchema,
 } from "./files.ts";
@@ -457,6 +459,8 @@ export const methods = {
    */
   "files.search": { params: filesSearchParamsSchema, result: filesSearchResultSchema },
   "files.find": { params: filesFindParamsSchema, result: filesFindResultSchema },
+  /** Says which files the names in a text mean. For servers with `file-names`. */
+  "files.locate": { params: filesLocateParamsSchema, result: filesLocateResultSchema },
   ...wordListMethods,
   /** Gives the dictation state, and starts sending each later one as a `dictation.changed` event. */
   "dictation.subscribe": {
