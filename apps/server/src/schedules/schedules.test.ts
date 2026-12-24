@@ -193,6 +193,103 @@ test("a crash after the claim interrupts the run and a restored old due time can
   expect(next.read(id).nextDueAt).toBe(clock.now() + 15 * minute);
 });
 
+test("a one-time run cut off by a restart runs once more", async () => {
+  const { clock, db, create, sessions, read, rows } = setup();
+  const id = await create({ ...task, trigger: once(clock.now() + minute) });
+  clock.advance(minute);
+  await sessions.close();
+  expect(rows(id)).toMatchObject([{ outcome: "starting", session: null }]);
+  expect(read(id)).toMatchObject({ enabled: true, nextDueAt: null });
+  clock.jump(12 * hour);
+  const next = setup(db, clock);
+  clock.advance(0);
+  await tick();
+  expect(next.rows(id).map((run) => run.outcome)).toEqual(["started", "interrupted"]);
+  expect(next.sessions.size).toBe(1);
+  await next.sessions.close();
+  const last = setup(db, clock);
+  clock.advance(hour);
+  await tick();
+  expect(last.rows(id)).toHaveLength(2);
+  expect(last.read(id)).toMatchObject({ enabled: true, nextDueAt: null, disabledReason: null });
+});
+
+test("a one-time run cut off by two restarts shows as off", async () => {
+  const { clock, db, create, sessions } = setup();
+  const id = await create({ ...task, trigger: once(clock.now() + minute) });
+  clock.advance(minute);
+  await sessions.close();
+  const next = setup(db, clock);
+  clock.advance(1);
+  expect(next.latest(id).outcome).toBe("starting");
+  await next.sessions.close();
+  const last = setup(db, clock);
+  expect(last.read(id)).toMatchObject({
+    enabled: false,
+    nextDueAt: null,
+    disabledReason: "it did not run, the server stopped twice",
+  });
+  expect(last.directory.get("schedule", id)?.data).toMatchObject({ enabled: false });
+  clock.advance(hour);
+  await tick();
+  expect(last.rows(id)).toHaveLength(2);
+});
+
+test.each(["cut off", "not begun"])(
+  "a one-time run %s shows as off when its time was more than 12 hours ago",
+  async (state) => {
+    const { clock, db, create, sessions } = setup();
+    const id = await create({ ...task, trigger: once(clock.now() + minute) });
+    if (state === "cut off") clock.advance(minute);
+    await sessions.close();
+    clock.jump(13 * hour);
+    const next = setup(db, clock);
+    clock.advance(0);
+    await tick();
+    expect(next.rows(id)).toMatchObject([
+      { outcome: state === "cut off" ? "interrupted" : "missed" },
+    ]);
+    expect(next.sessions.size).toBe(0);
+    expect(next.read(id)).toMatchObject({
+      enabled: false,
+      nextDueAt: null,
+      disabledReason: "it did not run, its time was more than 12 hours ago",
+    });
+    expect(next.directory.get("schedule", id)?.data).toMatchObject({ enabled: false });
+  },
+);
+
+test("a one-time run whose session exists does not make a second one", async () => {
+  const { clock, db, create, sessions, start, latest } = setup();
+  const id = await create({ ...task, trigger: once(clock.now() + minute) });
+  const session = start();
+  clock.advance(minute);
+  await sessions.close();
+  db.prepare("UPDATE schedule_runs SET session=? WHERE id=?").run(session, latest(id).id);
+  const next = setup(db, clock);
+  clock.advance(hour);
+  await tick();
+  expect(next.rows(id)).toHaveLength(1);
+  expect(next.read(id)).toMatchObject({
+    enabled: false,
+    disabledReason: "the server stopped while it started",
+  });
+});
+
+test("a run by hand cut off by a restart does not bring a one-time run back", async () => {
+  const { clock, db, create, sessions, schedules } = setup();
+  const id = await create({ ...task, trigger: once(clock.now() + minute) });
+  clock.advance(minute);
+  await tick();
+  schedules.runNow(id);
+  await sessions.close();
+  const next = setup(db, clock);
+  clock.advance(hour);
+  await tick();
+  expect(next.rows(id).map((run) => run.outcome)).toEqual(["interrupted", "started"]);
+  expect(next.read(id)).toMatchObject({ enabled: true, disabledReason: null });
+});
+
 test("four occupied places leave two starting, edits apply to the next run and resets still fire", async () => {
   const { clock, create, read, latest, start, limit, items, sessions, schedules, rows } = setup();
   const session = start();
@@ -1177,6 +1274,26 @@ test("shutdown interrupts a claimed check without accepting its result", async (
   const recovered = setup(db, clock);
   expect(recovered.latest(id)).toMatchObject({ outcome: "interrupted", session: null });
   expect(recovered.sessions.size).toBe(0);
+  await recovered.sessions.close();
+});
+
+test("a one-time check cut off by a restart is run again and its result is delivered", async () => {
+  const { home, env, db, create, script, sessions, clock, folder } = checks();
+  writeFileSync(join(folder, "hang.ts"), "setInterval(()=>{},60000)");
+  const id = await create({
+    ...task,
+    trigger: once(clock.now() + minute),
+    script: script('if [ -e ready ]; then echo found; else echo > ready; exec "$NODE" hang.ts; fi'),
+  });
+  clock.advance(minute);
+  await waitFor(() => expect(existsSync(join(folder, "ready"))).toBe(true));
+  await sessions.close();
+  const recovered = setup(db, clock, { home, environment: async () => env });
+  clock.advance(1);
+  await waitFor(() =>
+    expect(recovered.latest(id)).toMatchObject({ outcome: "started", output: "found\n" }),
+  );
+  expect(recovered.rows(id)).toHaveLength(2);
   await recovered.sessions.close();
 });
 

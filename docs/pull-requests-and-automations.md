@@ -95,4 +95,7 @@ What a script starts is stopped when the script ends.
 output. The computer with the server must be on. A run that is more than 12 hours late is skipped and
 shows **Missed**.
 
+A one-time automation that a restart of the server cuts off runs once more after the restart. When it
+cannot run any more, it turns itself off and says why.
+
 Each run uses your account with the agent, like a session you start yourself.
