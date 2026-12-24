@@ -938,3 +938,106 @@ test.each(["before", "after", "different", "unattributed"])(
     await check;
   },
 );
+
+const ask = (wc: Guest, url: string, postBody?: object) =>
+  wc.setWindowOpenHandler.mock.calls.at(-1)![0]({ url, postBody });
+const press = (wc: Guest, input: object = { type: "mouseUp", button: "left" }) =>
+  wc.emit("input-event", {}, input);
+const denied = { action: "deny" };
+
+test.each([
+  { type: "mouseUp", button: "left" },
+  { type: "mouseUp", button: "middle" },
+  { type: "gestureTap" },
+  { type: "rawKeyDown", key: "Enter" },
+  { type: "keyDown", key: " " },
+])("a pressed link that wants a window opens in the same panel: %o", async (input) => {
+  const { b, wc } = await shown();
+  const { view } = b.last();
+  press(wc, input);
+  expect(ask(wc, origin + "/three")).toEqual(denied);
+  await tick();
+  expect(wc.loadURL).toHaveBeenLastCalledWith(origin + "/three");
+  wc.finish();
+  expect(b.last()).toMatchObject({ view, state: "loaded", address: origin + "/three", back: true });
+  expect(contents).toHaveLength(1);
+});
+
+test.each(["http://127.0.0.1:9999/", "https://example.test/", "about:blank", "file:///etc/hosts"])(
+  "a pressed link that wants a window at %s is refused like any other link",
+  async (url) => {
+    const { b, wc } = await shown();
+    press(wc);
+    expect(ask(wc, url)).toEqual(denied);
+    await tick();
+    expect(b.last()).toMatchObject({ state: "blocked", address: origin + "/" });
+    expect(wc.loadURL).toHaveBeenCalledOnce();
+  },
+);
+
+test.each([
+  ["without a press", () => {}],
+  ["after the wrong button", (wc: Guest) => press(wc, { type: "mouseUp", button: "right" })],
+  ["after a key that presses nothing", (wc: Guest) => press(wc, { type: "keyDown", key: "a" })],
+  ["after the pointer moved", (wc: Guest) => press(wc, { type: "mouseMove" })],
+  [
+    "a second time for one press",
+    (wc: Guest) => {
+      press(wc);
+      ask(wc, origin + "/form", {});
+    },
+  ],
+  [
+    "long after a press",
+    (wc: Guest) => {
+      const now = performance.now();
+      press(wc);
+      vi.spyOn(performance, "now").mockReturnValue(now + 1500);
+    },
+  ],
+])("a window that the page asks for %s is kept out silently", async (_name, before) => {
+  const { b, wc } = await shown();
+  const sent = b.win.webContents.send.mock.calls.length;
+  before(wc);
+  for (const url of [origin + "/three", "http://127.0.0.1:9999/"])
+    expect(ask(wc, url)).toEqual(denied);
+  vi.restoreAllMocks();
+  await tick();
+  expect(wc.loadURL).toHaveBeenCalledOnce();
+  expect(b.win.webContents.send).toHaveBeenCalledTimes(sent);
+});
+
+test("an agent's click opens no window's address, not even just after a person's press", async () => {
+  const { b, wc, act, document } = await control();
+  press(wc);
+  wc.executeJavaScriptInIsolatedWorld
+    .mockResolvedValueOnce(true)
+    .mockImplementationOnce(async () => {
+      for (const url of [origin + "/three", "http://127.0.0.1:9999/"])
+        expect(ask(wc, url)).toEqual(denied);
+      return "done";
+    })
+    .mockResolvedValueOnce(true);
+  await expect(act({ document, action: "click", ref: "1" })).resolves.toMatchObject({
+    changed: false,
+    url: origin + "/",
+  });
+  expect(wc.loadURL).toHaveBeenCalledOnce();
+  expect(b.last().state).toBe("loaded");
+});
+
+test("a person's press on such a link while an agent acts ends the action like any other link", async () => {
+  const { wc, act, scroll } = await control();
+  const quiet = defer<boolean>();
+  wc.executeJavaScriptInIsolatedWorld
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce("done")
+    .mockReturnValueOnce(quiet.promise);
+  const action = expect(act(scroll)).rejects.toMatchObject({ code: "not_found" });
+  await tick();
+  press(wc);
+  ask(wc, origin + "/three");
+  await action;
+  expect(wc.loadURL).toHaveBeenLastCalledWith(origin + "/three");
+  quiet.resolve(true);
+});
