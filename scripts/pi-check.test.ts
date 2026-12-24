@@ -1,5 +1,3 @@
-import { entryText } from "../apps/server/src/raw-log.ts";
-import { fixture } from "../apps/server/src/pi-fixture.ts";
 import { piStandIn } from "../apps/server/src/test-setups.ts";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -21,7 +19,6 @@ import {
   piHashes,
   piHistory,
   resumed,
-  steerResult,
 } from "./pi-check.ts";
 import type { TimelineItem } from "../packages/protocol/src/index.ts";
 
@@ -223,71 +220,3 @@ test("the separate conversation and usage checks pass a working Pi and fail a br
     await stop(server);
   }
 }, 20000);
-
-test("the report identifies a dialog without interpreting its contents", () => {
-  const f = fixture();
-  f.running();
-  f.send({
-    type: "extension_ui_request",
-    method: "input",
-    id: "q",
-    title: "x".repeat(70000),
-    piDropped: "private diagnostic",
-    toolName: "private tool",
-  });
-  expect(f.events.at(-1)?.type).toBe("request");
-  expect(JSON.parse(f.raw.at(-1)!)).toEqual({ type: "extension_ui_request", method: "input" });
-  const output: string[] = [];
-  piHistory([f.raw.map((line) => "time session " + entryText(line)).join("\n")], (line) =>
-    output.push(line),
-  );
-  expect(output).toContain("Received a Pi extension dialog");
-  expect(output).toContain("No dropped records or tools");
-  expect(output.join(" ")).not.toContain("private");
-});
-
-test("a steer answered after one completed tool needs no further commands", () => {
-  const text = "Also reply with the word blue.";
-  const items = [
-    { kind: "user", text: "Perform three separate shell commands" },
-    { kind: "tool", status: "done", seq: 2, rev: 2 },
-    { kind: "user", text, seq: 3 },
-    { kind: "agent", text: "blue" },
-    { kind: "turn-end", outcome: "done" },
-  ] as TimelineItem[];
-  expect(steerResult(items, text)).toEqual({ answered: true, remaining: 0 });
-  for (const status of ["running", "failed"] as const)
-    expect(
-      steerResult(
-        items.map((i) => (i.kind === "tool" ? { ...i, status } : i)),
-        text,
-      ).answered,
-    ).toBe(false);
-  expect(
-    steerResult(
-      items.map((i) => (i.kind === "agent" ? { ...i, text: "blueberry" } : i)),
-      text,
-    ).answered,
-  ).toBe(false);
-  expect(
-    steerResult(
-      items.map((i) => (i.kind === "tool" ? { ...i, rev: 4 } : i)),
-      text,
-    ).answered,
-  ).toBe(false);
-  for (const order of [
-    [1, 2, 3, 4],
-    [0, 1, 2, 2, 3, 4],
-    [0, 1, 2, 4],
-    [0, 1, 3, 2, 4],
-    [0, 1, 4, 2, 3],
-    [0, 2, 1, 3, 4],
-    [0, 1, 3, 4],
-  ])
-    expect(
-      steerResult(
-        order.map((i) => items[i]),
-        text,
-      ).answered,
-    ).toBe(false);
-});

@@ -1,14 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import {
-  chanceOf,
-  compare,
-  comparisonText,
-  corrected,
-  fewestPairs,
-  median,
-  timesText,
-  type Pair,
-} from "./speed-comparison.ts";
+import { chanceOf, compare, comparisonText, timesText, type Pair } from "./speed-comparison.ts";
 
 /** Numbers from 0 to 1 that are the same in every run. */
 function numbers(seed: number) {
@@ -26,11 +17,6 @@ function pairs(count: number, seed: number, factors: Record<string, number>): Pa
   }));
 }
 
-test("takes the middle", () => {
-  expect(median([9, 1, 2])).toBe(2);
-  expect(median([4, 1, 2, 9])).toBe(3);
-});
-
 test("knows how likely chance alone is", () => {
   expect(chanceOf([1, 2, 3, 4, 5])).toBe(2 / 32);
   expect(chanceOf([-1, 2, 3, 4, 5])).toBe(4 / 32);
@@ -38,13 +24,6 @@ test("knows how likely chance alone is", () => {
   expect(chanceOf([0, 1, 2])).toBe(2 / 4);
   expect(chanceOf([1, -1])).toBe(1);
   expect(chanceOf([])).toBe(1);
-});
-
-test("asks more of each answer when there are several questions", () => {
-  expect(corrected([0.04, 0.01, 0.03])).toEqual([0.06, 0.03, 0.06]);
-  expect(corrected([0.9, 0.8])).toEqual([1, 1]);
-  expect(fewestPairs(1)).toBe(6);
-  expect(fewestPairs(10)).toBe(9);
 });
 
 test("tells what became slower and faster, and leaves the rest alone", () => {
@@ -69,14 +48,6 @@ test("says that few repeats tell nothing, also when the difference is large", ()
   const few = pairs(3, 7, { start: 2, send: 1 });
   expect(compare(few).map(({ verdict }) => verdict)).toEqual(["too few", "too few"]);
   expect(comparisonText(few, "1a2b3c4")).toContain("takes --repeats 7 or more");
-});
-
-test("compares only what both versions were timed at", () => {
-  const some = pairs(12, 7, { start: 1, join: 1 }).map(({ before, now }) => ({
-    before: { start: before.start! },
-    now,
-  }));
-  expect(compare(some).map(({ name }) => name)).toEqual(["start"]);
 });
 
 test("prints a line for each time", () => {

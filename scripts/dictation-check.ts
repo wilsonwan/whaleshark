@@ -35,7 +35,7 @@ export const sampleClip = {
   text: "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
 };
 
-export const requiredWords = 15;
+const requiredWords = 15;
 const sampleRate = 16000;
 const previewStepSamples = (sampleRate * 200) / 1000;
 const liveTextModel = "parakeet-unified-en";
@@ -197,7 +197,7 @@ function waitForDownload(dictation: Dictation, id: string, out: (line: string) =
   });
 }
 
-export function dictateAudio(clip: Int16Array): Int16Array {
+function dictateAudio(clip: Int16Array): Int16Array {
   const audio = new Int16Array(clip.length * 2 + dictateSilenceSamples);
   audio.set(clip, 0);
   audio.set(clip, clip.length + dictateSilenceSamples);
@@ -478,7 +478,7 @@ function readInput(path: string, limit: number) {
   }
 }
 
-export function vocabularyInputs(folder: string, read = readInput) {
+function vocabularyInputs(folder: string, read = readInput) {
   const expected = read(join(folder, "expected.txt"), 64 * 1024)
     .toString("utf8")
     .trim();

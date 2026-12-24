@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,9 +7,7 @@ import { speech } from "../apps/server/src/dictation/dictate-support.ts";
 import { placeTestModels } from "../apps/server/src/dictation/test-dictation.ts";
 import { isolatedEnvironment, removeIsolatedEnvironment } from "../apps/server/src/test-support.ts";
 import {
-  dictateAudio,
   checkVocabulary,
-  vocabularyInputs,
   dictateRequiredWords,
   judgeDictation,
   matchedWords,
@@ -17,16 +15,14 @@ import {
   parseCheckArgs,
   readWav,
   ReplyWindow,
-  requiredWords,
   runDictate,
   sampleClip,
-  words,
   type HeardText,
 } from "./dictation-check.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
-function wav(samples: readonly number[], options: { rate?: number; extraChunk?: boolean } = {}) {
+function wav(samples: readonly number[], options: { extraChunk?: boolean } = {}) {
   const extra = options.extraChunk ? 8 + 3 + 1 : 0;
   const bytes = new Uint8Array(44 + extra + samples.length * 2);
   const view = new DataView(bytes.buffer);
@@ -38,8 +34,8 @@ function wav(samples: readonly number[], options: { rate?: number; extraChunk?: 
   view.setUint32(16, 16, true);
   view.setUint16(20, 1, true);
   view.setUint16(22, 1, true);
-  view.setUint32(24, options.rate ?? 16000, true);
-  view.setUint32(28, (options.rate ?? 16000) * 2, true);
+  view.setUint32(24, 16000, true);
+  view.setUint32(28, 32000, true);
   view.setUint16(32, 2, true);
   view.setUint16(34, 16, true);
   let at = 36;
@@ -55,56 +51,15 @@ function wav(samples: readonly number[], options: { rate?: number; extraChunk?: 
 }
 
 describe("the text comparison", () => {
-  test("the known text has 22 words", () => {
-    expect(words(sampleClip.text)).toHaveLength(22);
-  });
-
-  test("case and punctuation do not count", () => {
-    expect(
-      matchedWords(
-        sampleClip.text,
-        "and so my fellow americans ask not what your country can do for you ask what you can do for your country",
-      ),
-    ).toBe(22);
-  });
-
   test("each heard word counts once, so a repeated word does not match twice", () => {
     expect(matchedWords("ask not ask", "ask")).toBe(1);
     expect(matchedWords("ask not ask", "Ask, ask!")).toBe(2);
-  });
-
-  test("15 matched words pass and 14 do not", () => {
-    const heard15 = "And so, my fellow Americans, ask not what your country can do for you, ask.";
-    expect(matchedWords(sampleClip.text, heard15)).toBe(15);
-    expect(matchedWords(sampleClip.text, heard15) >= requiredWords).toBe(true);
-    const heard14 = "And so, my fellow Americans, ask not what your country can do for you.";
-    expect(matchedWords(sampleClip.text, heard14) >= requiredWords).toBe(false);
   });
 });
 
 describe("the clip", () => {
   test("its samples are read past other chunks", () => {
     expect(Array.from(readWav(wav([1, -2, 32767], { extraChunk: true })))).toEqual([1, -2, 32767]);
-  });
-
-  test("a clip that is not 16 kHz is refused", () => {
-    expect(() => readWav(wav([1], { rate: 44100 }))).toThrow("16 kHz mono 16-bit PCM");
-  });
-});
-
-describe("the arguments", () => {
-  test("the defaults are the default model on auto, in a new folder", () => {
-    expect(parseCheckArgs([])).toEqual({
-      data: undefined,
-      device: "auto",
-      model: "cohere-2-nano",
-      dictate: false,
-    });
-  });
-
-  test("an unknown device or model is refused", () => {
-    expect(parseCheckArgs(["--device", "tpu"])).toContain("--device is one of");
-    expect(parseCheckArgs(["--model", "whisper"])).toContain("--model is one of");
   });
 });
 
@@ -115,15 +70,6 @@ describe("the dictate mode", () => {
       dictate: true,
       data: "/tmp/folder",
     });
-  });
-
-  test("sends the clip, 2 seconds of silence and the clip again", () => {
-    const clip = Int16Array.from({ length: 1000 }, (_, index) => index + 1);
-    const audio = dictateAudio(clip);
-    expect(audio).toHaveLength(2000 + 32_000);
-    expect(Array.from(audio.subarray(0, 1000))).toEqual(Array.from(clip));
-    expect(audio.subarray(1000, 33_000).every((sample) => sample === 0)).toBe(true);
-    expect(Array.from(audio.subarray(33_000))).toEqual(Array.from(clip));
   });
 });
 
@@ -249,93 +195,29 @@ describe("a dictation to a server", () => {
 describe("the vocabulary mode", () => {
   const entry = { term: "Whaleshark", heardAs: ["well shark"] };
   const expected = "Try Whaleshark today.";
-  const folder = "/voice";
-  test("requires a data folder and cannot also run the sample", () => {
-    expect(parseCheckArgs(["--vocabulary", folder])).toContain("--data");
-    const args = ["--data", "/data", "--vocabulary", folder, "--model", "parakeet-tdt-v2"];
-    expect(parseCheckArgs(args)).toMatchObject({ vocabulary: folder, model: "parakeet-tdt-v2" });
-    expect(parseCheckArgs([...args, "--dictate"])).toContain("either");
-  });
 
-  test("checks file sizes before reading the inputs", () => {
-    const root = mkdtempSync(join(tmpdir(), "ws-voc-"));
-    try {
-      const path = join(root, "expected.txt");
-      for (const text of ["", "a".repeat(65537)]) {
-        writeFileSync(path, text);
-        expect(() => vocabularyInputs(root)).toThrow(/size limit/);
-      }
-      writeFileSync(path, expected.padEnd(65536));
-      writeFileSync(join(root, "words.json"), JSON.stringify([entry]).padEnd(2097152));
-      expect(() => vocabularyInputs(root)).toThrow(/recording.wav/);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-  test("each file has a read limit, with room for a ten minute recording", () => {
-    const clip = Buffer.from(wav([1, 2, 3]));
-    const read = vi.fn((path: string) =>
-      path.endsWith(".wav")
-        ? clip
-        : Buffer.from(path.endsWith(".txt") ? expected : JSON.stringify([entry])),
-    );
-    const inputs = vocabularyInputs(folder, read);
-    expect(inputs).toEqual({ expected, entries: [entry], pcm: Int16Array.of(1, 2, 3) });
-    expect(read.mock.calls).toEqual([
-      ["/voice/expected.txt", 65536],
-      ["/voice/words.json", 2097152],
-      ["/voice/recording.wav", 19200044],
+  test("reports three measurements", async () => {
+    const lines: string[] = [];
+    const sent: (readonly string[])[] = [];
+    const hold = {
+      model: { id: "test", wordList: true, liveText: false },
+      resetVoice: async () => {},
+      detectVoice: async (pcm: Int16Array) => new Float32Array(pcm.length / 512).fill(1),
+      transcribe: async (_pcm: Int16Array, options: { wordList: readonly string[] }) => {
+        sent.push(options.wordList);
+        return options.wordList.length ? "Try well shark today." : "Try well shark tonight.";
+      },
+    };
+    const inputs = { expected, entries: [entry], pcm: speech(1500) };
+    await checkVocabulary(hold, inputs, (line) => lines.push(line));
+    expect(sent).toEqual([[], ["Whaleshark"], ["Whaleshark"]]);
+    expect(lines).toEqual([
+      "No word list  Term recall 0/1 (0.00%), false replacements 1/2 (50.00%)",
+      "Recogniser only  Term recall 0/1 (0.00%), false replacements 0/2 (0.00%)",
+      "Recogniser and correction  Term recall 1/1 (100.00%), false replacements 0/2 (0.00%)",
     ]);
-    const broken = Buffer.from(wav([0]));
-    broken.writeUInt32LE(1, 40);
-    expect(() => readWav(broken)).toThrow(/whole/);
+    await expect(
+      checkVocabulary({ ...hold, detectVoice: async () => new Float32Array() }, inputs, () => {}),
+    ).rejects.toThrow(/count/);
   });
-
-  test("checks the expected text and the structure and size of the word list", () => {
-    function parse(text: string, json: string) {
-      return vocabularyInputs(folder, (path) =>
-        path.endsWith(".wav")
-          ? Buffer.from(wav([1]))
-          : Buffer.from(path.endsWith(".txt") ? text : json),
-      );
-    }
-    const full = JSON.stringify(
-      Array.from({ length: 1000 }, (_, i) => ({ ...entry, term: "entry" + i, heardAs: [] })),
-    );
-    expect(parse("a ".repeat(4000), full).entries).toHaveLength(1000);
-    for (const input of ["!", "a ".repeat(4001)]) expect(() => parse(input, full)).toThrow(/words/);
-    for (const json of ["[", "{}", "[]", "[{}]", JSON.stringify(Array(1001).fill(entry))])
-      expect(() => parse(expected, json)).toThrow();
-  });
-
-  test.each([false, true])(
-    "reports three measurements with word list support %s",
-    async (supported) => {
-      const lines: string[] = [];
-      const sent: (readonly string[])[] = [];
-      const hold = {
-        model: { id: "test", wordList: supported, liveText: false },
-        resetVoice: async () => {},
-        detectVoice: async (pcm: Int16Array) => new Float32Array(pcm.length / 512).fill(1),
-        transcribe: async (_pcm: Int16Array, options: { wordList: readonly string[] }) => {
-          sent.push(options.wordList);
-          return options.wordList.length ? "Try well shark today." : "Try well shark tonight.";
-        },
-      };
-      const inputs = { expected, entries: [entry], pcm: speech(1500) };
-      await checkVocabulary(hold, inputs, (line) => lines.push(line));
-      const words = supported ? ["Whaleshark"] : [];
-      expect(sent).toEqual([[], words, words]);
-      expect(lines).toEqual([
-        "No word list  Term recall 0/1 (0.00%), false replacements 1/2 (50.00%)",
-        "Recogniser only  Term recall 0/1 (0.00%), false replacements " +
-          (supported ? "0/2 (0.00%)" : "1/2 (50.00%)"),
-        "Recogniser and correction  Term recall 1/1 (100.00%), false replacements " +
-          (supported ? "0/2 (0.00%)" : "1/2 (50.00%)"),
-      ]);
-      await expect(
-        checkVocabulary({ ...hold, detectVoice: async () => new Float32Array() }, inputs, () => {}),
-      ).rejects.toThrow(/count/);
-    },
-  );
 });

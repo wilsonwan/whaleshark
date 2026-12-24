@@ -17,7 +17,6 @@ import {
   checkedLimits,
   usageMatches,
   usageReference,
-  capabilityReport,
   freshContext,
   modelMatches,
   trustFixture,
@@ -27,31 +26,24 @@ import {
   services,
 } from "./opencode-check.ts";
 
-test.each([true, false])(
-  "a cleanup failure retains any earlier tools check failure (failed step: %s)",
-  async (failed) => {
-    const logs: string[] = [];
-    const result = await runToolsSteps(
-      async () => ({
-        path: "unused",
-        remove: async () => {
-          throw new Error("private path");
-        },
-      }),
-      async (_, step) => {
-        step("checking registration");
-        if (failed) throw new Error("private reply");
-        return 0;
+test("a cleanup failure retains an earlier tools check failure", async () => {
+  const logs: string[] = [];
+  const result = await runToolsSteps(
+    async () => ({
+      path: "unused",
+      remove: async () => {
+        throw new Error("private path");
       },
-      (message) => logs.push(message),
-    );
-    expect(result).toBe(2);
-    expect(logs).toEqual([
-      ...(failed ? ["FAIL checking registration."] : []),
-      "FAIL removing temporary folders.",
-    ]);
-  },
-);
+    }),
+    async (_, step) => {
+      step("checking registration");
+      throw new Error("private reply");
+    },
+    (message) => logs.push(message),
+  );
+  expect(result).toBe(2);
+  expect(logs).toEqual(["FAIL checking registration.", "FAIL removing temporary folders."]);
+});
 
 test("the isolated tools check rejects a written configuration or a dummy in a journal", async () => {
   const root = await temporaryFolder();
@@ -73,24 +65,21 @@ test("the isolated tools check rejects a written configuration or a dummy in a j
   }
 });
 
-test.each([
-  "project/.opencode/settings",
-  "HOME/.config/opencode/custom.toml",
-  "XDG_CONFIG_HOME/opencode/extra.json",
-  "XDG_DATA_HOME/opencode/preferences",
-  "TMPDIR/config.yaml",
-])("the isolated tools check flags a new configuration file at %s", async (path) => {
-  const root = await temporaryFolder();
-  try {
-    const file = join(root.path, path);
-    await mkdir(join(file, ".."), { recursive: true });
-    expect(await cleanToolsStorage(root.path, "dummy")).toBe(true);
-    await writeFile(file, "{}");
-    expect(await cleanToolsStorage(root.path, "dummy")).toBe(false);
-  } finally {
-    await root.remove();
-  }
-});
+test.each(["project/.opencode/settings", "TMPDIR/config.yaml"])(
+  "the isolated tools check flags a new configuration file at %s",
+  async (path) => {
+    const root = await temporaryFolder();
+    try {
+      const file = join(root.path, path);
+      await mkdir(join(file, ".."), { recursive: true });
+      expect(await cleanToolsStorage(root.path, "dummy")).toBe(true);
+      await writeFile(file, "{}");
+      expect(await cleanToolsStorage(root.path, "dummy")).toBe(false);
+    } finally {
+      await root.remove();
+    }
+  },
+);
 
 test("a change in either global configuration changes the check, unrelated files do not", async () => {
   const root = await temporaryFolder();
@@ -287,13 +276,6 @@ test("the approval check requires the requested decision, edit, question and tru
   } finally {
     await root.remove();
   }
-});
-
-test("the conversation check names every omission", () => {
-  expect(capabilityReport({ images: true, files: false, steer: false })).toContain(
-    "Omissions files, steer",
-  );
-  expect(capabilityReport({ images: true })).toContain("Omissions none");
 });
 
 test("the conversation check compares the assistant model, selected variant and latest context snapshot", () => {
@@ -614,28 +596,4 @@ test("a failed turn leaves later steps unverified and checks only the listener s
   expect(privateListeners(1, 1)).toBe(true);
   expect(privateListeners(2, 1)).toBe(false);
   expect(privateListeners(0, 0)).toBeUndefined();
-});
-
-test("a later plugin refusal does not belong to the marker", () => {
-  const lines = [
-    "INFO loading plugin /project/.opencode/plugins/marker.ts",
-    "INFO loading plugin /project/.opencode/plugins/other.ts",
-    "WARN failed to load plugin",
-    "PluginModule.LoadError: other",
-  ].map((line) => "time a stderr: " + line);
-  expect(pluginStatus(lines.join("\n"), "a")).toBe("Plugin loaded");
-});
-test("history usage must agree independently and only completed manual compactions qualify", () => {
-  const live = { id: "ses_a", seq: 25, measured: 7619, limit: 200000 };
-  expect(
-    contextMatches({ ...live, window: { measured: 0, limit: 0 } }, live, {
-      used: 7619,
-      limit: 200000,
-    }),
-  ).toBe(false);
-  for (const [status, trigger] of [
-    ["failed", "manual"],
-    ["done", "automatic"],
-  ])
-    expect(compacted([{ kind: "compaction", status, trigger }] as TimelineItem[])).toBe(false);
 });

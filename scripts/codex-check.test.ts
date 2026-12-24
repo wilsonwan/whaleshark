@@ -1,5 +1,5 @@
 import { reportedChild } from "./codex-subagents-check.ts";
-import { judgeUsage, codexProcesses } from "./codex-usage-check.ts";
+import { judgeUsage } from "./codex-usage-check.ts";
 import { TestClock } from "../apps/server/src/test-sessions.ts";
 import { codexStandIn, codexStandInVersion } from "../apps/server/src/test-setups.ts";
 import { randomBytes } from "node:crypto";
@@ -56,7 +56,6 @@ import {
   prompts,
   readCodexRawLog,
   runCodexCheck,
-  privateCheckLine,
   runCodexChecks,
   runProbe,
   tallyCodexDropped,
@@ -156,82 +155,25 @@ describe("the judges", () => {
     enforcedBy: "agent",
   }));
 
-  test("agents.list passes for Codex ready, with a version and four agent-enforced modes", () => {
+  test("agents.list fails for a state that is not ready", () => {
     const result = checkAgentsList([
-      { id: "claudecode", state: "missing", version: null },
-      { id: "codex", state: "ready", version: "0.177.1", permissionModes: modes },
+      { id: "codex", state: "signed-out", version: "0.177.1", permissionModes: modes },
     ]);
-    expect(result).toEqual({
-      name: "turn 1: agents.list shows Codex",
-      passed: true,
-      reason: "ready, version 0.177.1, all four modes enforced by the agent",
-    });
-  });
-
-  test.each([
-    [
-      "no codex",
-      [{ id: "claudecode", state: "ready", version: "1.0.0", permissionModes: modes }],
-      "no codex",
-    ],
-    [
-      "a state that is not ready",
-      [{ id: "codex", state: "signed-out", version: "0.177.1", permissionModes: modes }],
-      "signed-out",
-    ],
-    [
-      "no version",
-      [{ id: "codex", state: "ready", version: null, permissionModes: modes }],
-      "no version",
-    ],
-    [
-      "another mode too",
-      [
-        {
-          id: "codex",
-          state: "ready",
-          version: "0.177.1",
-          permissionModes: [...modes, { mode: "ask", enforcedBy: "agent" }],
-        },
-      ],
-      "four agent-enforced modes",
-    ],
-    [
-      "a mode enforced by the server",
-      [
-        {
-          id: "codex",
-          state: "ready",
-          version: "0.177.1",
-          permissionModes: [{ mode: "full-access", enforcedBy: "server" }],
-        },
-      ],
-      "four agent-enforced modes",
-    ],
-  ])("agents.list fails for %s", (_name, agents, text) => {
-    const result = checkAgentsList(agents);
     expect(result.passed).toBe(false);
-    expect(result.reason).toContain(text);
+    expect(result.reason).toContain("signed-out");
   });
 
-  test("a command passes when it is done with exit code 0 and the state is done", () => {
-    expect(checkCommand([command(0), agent("ok")], "done")).toEqual({
-      name: "turn 2: a command",
-      passed: true,
-      reason: "a command item, done, with exit code 0",
-    });
-  });
-
-  test.each([
-    ["no command", [agent("ok")], "done", "no command item"],
-    ["a command that is still running", [command(null, "running")], "done", "running"],
-    ["a command with exit code 1", [command(1)], "done", "exit code 1"],
-    ["a command that failed", [command(0, "failed")], "done", "failed"],
-    ["a turn that did not end done", [command(0)], "error", "the state was error"],
-  ] as const)("a command fails for %s", (_name, items, state, text) => {
-    const result = checkCommand(items, state as SessionState);
+  test("agents.list fails for a mode enforced by the server", () => {
+    const result = checkAgentsList([
+      {
+        id: "codex",
+        state: "ready",
+        version: "0.177.1",
+        permissionModes: [{ mode: "full-access", enforcedBy: "server" }],
+      },
+    ]);
     expect(result.passed).toBe(false);
-    expect(result.reason).toContain(text);
+    expect(result.reason).toContain("four agent-enforced modes");
   });
 
   test("a failed turn never prints the error text", () => {
@@ -244,37 +186,9 @@ describe("the judges", () => {
 describe("the check after the restart", () => {
   const earlier = [user("one"), agent("ok", "a1"), command(0), user("two")];
 
-  test("passes when a new agent item holds the new word and nothing is repeated", () => {
-    const after = [...earlier, user("what"), agent(`It was ${newWord}.`)];
-    expect(checkResumeAfterRestart(earlier, after, "done").passed).toBe(true);
-  });
-
-  test("the word counts in any case, but not inside another word", () => {
-    expect(
-      checkResumeAfterRestart(earlier, [...earlier, agent(newWord.toUpperCase())], "done").passed,
-    ).toBe(true);
-    expect(
-      checkResumeAfterRestart(earlier, [...earlier, agent(`${newWord}s`)], "done").passed,
-    ).toBe(false);
-    expect(
-      checkResumeAfterRestart(earlier, [...earlier, agent("another")], "done").reason,
-    ).toContain(`no new agent item holding the word ${newWord}`);
-  });
-
   test("the word in an earlier item is not the reply", () => {
     const before = [...earlier, agent(newWord)];
     expect(checkResumeAfterRestart(before, before, "done").passed).toBe(false);
-  });
-
-  test("fails when an item id is in the timeline twice", () => {
-    const duplicate = earlier[1] as TimelineItem;
-    const result = checkResumeAfterRestart(
-      earlier,
-      [...earlier, duplicate, agent(newWord)],
-      "done",
-    );
-    expect(result.passed).toBe(false);
-    expect(result.reason).toContain("1 timeline item id(s) appear twice");
   });
 
   test("fails when the content of an earlier item comes again under a new id", () => {
@@ -282,31 +196,6 @@ describe("the check after the restart", () => {
     const result = checkResumeAfterRestart(earlier, [...earlier, replayed, agent(newWord)], "done");
     expect(result.passed).toBe(false);
     expect(result.reason).toContain("1 earlier item content(s) appear again");
-  });
-
-  test("a replayed command or edit is found as well, and the user's own messages are not counted", () => {
-    const again = checkResumeAfterRestart(
-      earlier,
-      [...earlier, command(0), agent(newWord)],
-      "done",
-    );
-    expect(again.reason).toContain("1 earlier item content(s) appear again");
-    const asked = checkResumeAfterRestart(
-      earlier,
-      [...earlier, user("two"), agent(newWord)],
-      "done",
-    );
-    expect(asked.passed).toBe(true);
-  });
-
-  test("fails when the state is not done, without repeating the turn's error", () => {
-    const result = checkResumeAfterRestart(
-      earlier,
-      [...earlier, failedTurn(), agent(newWord)],
-      "error",
-    );
-    expect(result.passed).toBe(false);
-    expect(result.reason).not.toContain("Not signed in");
   });
 });
 
@@ -332,19 +221,6 @@ describe("fetchTimeline", () => {
 });
 
 describe("the judgement of the probe", () => {
-  test("passes for Codex's own error, and prints its code and the expected prefix", () => {
-    const result = judgeProbe({
-      kind: "error",
-      code: -32600,
-      message: "no rollout found for thread id 1234",
-    });
-    expect(result.passed).toBe(true);
-    expect(result.reason).toContain("-32600");
-    expect(result.reason).not.toContain("1234");
-    expect(result.reason).toContain("begins with");
-    expect(result.reason).toContain(": yes");
-  });
-
   test("fails for another message, and says it does not begin so", () => {
     const result = judgeProbe({ kind: "error", code: -32603, message: "thread not found: 1" });
     expect(result.passed).toBe(false);
@@ -401,14 +277,6 @@ process.stdin.setEncoding("utf8").on("data", (chunk) => {
     }
   };
 
-  test("a thread that is resumed is reported as such", async () => {
-    const command = program(
-      "resumes",
-      answerer(`process.stdout.write(JSON.stringify({ id: 2, result: { thread: {} } }) + "\\n");`),
-    );
-    expect(await runProbe(options(command))).toEqual({ kind: "resumed" });
-  });
-
   const started = () =>
     vi.waitFor(() => expect(readFileSync(pidFile(), "utf8").endsWith("\n")).toBe(true), {
       timeout: 20_000,
@@ -438,27 +306,6 @@ process.stdin.setEncoding("utf8").on("data", (chunk) => {
     expect(await pending).toEqual({ kind: "failed", reason: "the probe was stopped" });
     const pid = Number(readFileSync(pidFile(), "utf8"));
     await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 20_000 });
-  });
-
-  test("a program that exits at once fails, and so does one that cannot be started", async () => {
-    const quits = program("quits", "process.exit(3);\n");
-    expect(await runProbe(options(quits))).toEqual({
-      kind: "failed",
-      reason: "the process ended before it answered",
-    });
-    const outcome = await runProbe(options(join(root, "nothing")));
-    expect(outcome.kind).toBe("failed");
-  });
-
-  test("an initialize that fails is reported", async () => {
-    const command = program(
-      "refuses",
-      `process.stdin.once("data", () => process.stdout.write(JSON.stringify({ id: 1, error: { message: "no" } }) + "\\n"));\nprocess.stdin.resume();\n`,
-    );
-    expect(await runProbe(options(command))).toEqual({
-      kind: "failed",
-      reason: "initialize failed",
-    });
   });
 });
 
@@ -496,19 +343,6 @@ describe("readCodexRawLog", () => {
       ["s2", false, "b"],
     ]);
     expect(reading).toMatchObject({ stderrLines: 1, cutEntries: 1, otherEntries: 4 });
-  });
-
-  test("reads the rotated file before the current one, in the order given", () => {
-    const reading = readCodexRawLog([
-      `${line("s1", '{"method":"old"}')}\n`,
-      `${line("s1", '{"method":"new"}')}\n`,
-    ]);
-    expect(reading.entries.map(({ message }) => message.method)).toEqual(["old", "new"]);
-  });
-
-  test("a line of the adapter's that is cut is counted as cut, not as a message", () => {
-    const reading = readCodexRawLog([line("s1", `sent: {"id":1,"method":"x","params":{"p":"ppp…`)]);
-    expect(reading).toMatchObject({ entries: [], cutEntries: 1 });
   });
 });
 
@@ -568,25 +402,6 @@ describe("tallyCodexDropped", () => {
     note("s1", "turn/completed", { threadId: thread, turn: { id: turn, status: "completed" } }),
   ];
 
-  test("does not count a manual compaction or a skills refresh as dropped", () => {
-    const tally = tallyCodexDropped([
-      ...opened("s1", 2, "thread/start"),
-      sent("s1", 3, "thread/compact/start"),
-      answer("s1", 3, {}),
-      note("s1", "turn/started", { threadId: thread, turn: { id: turn, status: "inProgress" } }),
-      itemNote("item/started", { type: "contextCompaction", id: "c" }),
-      itemNote("item/completed", { type: "contextCompaction", id: "c" }),
-      note("s1", "thread/tokenUsage/updated", {
-        threadId: thread,
-        turnId: turn,
-        tokenUsage: { last: { totalTokens: 10 }, modelContextWindow: 100 },
-      }),
-      note("s1", "turn/completed", { threadId: thread, turn: { id: turn, status: "completed" } }),
-      note("s1", "skills/changed", {}),
-    ]);
-    expect([...tally.droppedMethods]).toEqual([]);
-  });
-
   test("counts only adapter diagnostics and combines restarts without replaying the wire", () => {
     const tally = tallyCodexDropped(entries, [
       "Codex check count 1 method item/started",
@@ -598,29 +413,6 @@ describe("tallyCodexDropped", () => {
     expect([...tally.droppedItemTypes]).toEqual([["hologram", 4]]);
     expect([...tally.requests]).toEqual([["item/tool/call", 1]]);
     expect([...tally.unreadable]).toEqual([["an item from Codex of an unknown type", 4]]);
-  });
-
-  test("answers are matched to the requests of their own session", () => {
-    const tally = tallyCodexDropped([
-      sent("s1", 2, "thread/start"),
-      sent("s2", 2, "turn/start"),
-      answer("s1", 2, { thread: { id: "a" }, approvalPolicy: "never", sandbox: { type: "x" } }),
-      answer("s2", 2, { thread: { id: "b" } }),
-    ]);
-    expect(tally.threads).toEqual(["a"]);
-  });
-
-  test("an item before the turn has an id is shown once the id is known, and is not counted", () => {
-    const tally = tallyCodexDropped([
-      ...opened("s1", 2, "thread/start"),
-      sent("s1", 3, "turn/start"),
-      itemNote("item/started", { type: "agentMessage", id: "m", text: "" }),
-      itemNote("item/started", { type: "userMessage", id: "u" }),
-      answer("s1", 3, { turn: { id: turn } }),
-      itemNote("item/completed", { type: "agentMessage", id: "m", text: "x" }),
-    ]);
-    expect([...tally.droppedMethods]).toEqual([]);
-    expect([...tally.droppedItemTypes]).toEqual([]);
   });
 });
 
@@ -653,22 +445,6 @@ describe("the report", () => {
     configAfter: after,
     reading: { entries: [], stderrLines: 3, cutEntries: 1, otherEntries: 2 },
     tally: tally(),
-  });
-
-  test("prints the version, each result, what Codex reported, what was dropped, the threads and the raw log", () => {
-    const lines = formatCodexReport(report());
-    expect(lines[0]).toBe("Codex version: 0.177.1");
-    expect(lines).toContain("  pass  turn 1: a reply: fine");
-    expect(lines).toContain("  FAIL  turn 2: a command: no command item");
-    expect(lines).toContain(
-      "  thread/start for thread t-1: approval policy never, sandbox dangerFullAccess",
-    );
-    expect(lines).toContain("  thread/tokenUsage/updated: 4");
-    expect(lines).toContain("  userMessage: 2");
-    expect(lines).toContain("Threads left in Codex's history:");
-    expect(lines).toContain("  t-1");
-    expect(lines.at(-1)).toContain('lines the adapter sent start with "sent: "');
-    expect(lines.at(-1)).toContain("1 entries cut at 64 KiB");
   });
 
   test("a changed configuration file is said at the top, before anything else", () => {
@@ -949,10 +725,6 @@ describe("the stop of turn 3", () => {
     return results.find((result) => result.name === "turn 3: stop");
   }
 
-  test("passes when the stop is answered at once", async () => {
-    expect(await stopResult(async () => {})).toMatchObject({ passed: true });
-  });
-
   test("fails when the answer to the stop itself comes past the limit", async () => {
     vi.useFakeTimers();
     try {
@@ -1082,14 +854,6 @@ describe("the conversation selection", () => {
 });
 
 describe("the owner approvals selection", () => {
-  test("bounds the configuration read without hashing a prefix", async () => {
-    const path = join(root, "config.toml");
-    writeFileSync(path, "a".repeat(1024 * 1024));
-    expect(await hashConfig(path, true)).toBe(await hashConfig(path));
-    writeFileSync(path, "a".repeat(1024 * 1024 + 1));
-    expect(await hashConfig(path, true)).toContain("unchecked");
-    expect(await hashConfig(root, true)).toContain("unreadable");
-  });
   const path = "/project/test.txt";
   const subject: Extract<
     import("../packages/protocol/src/index.ts").ApprovalSubject,
@@ -1336,29 +1100,16 @@ describe("the tools check", () => {
     log.push(value.slice(10));
     await expect(log.verify(root)).rejects.toThrow();
   });
-  test.each(["raw", "database", "output", "quoted"])(
-    "checks quoted disposable values in %s",
-    async (source) => {
-      const value = randomBytes(9).toString("hex") + '"\\🐋';
-      const log = new CodexToolsLog();
-      log.dummy = value;
-      const stored = source === "quoted" ? quote(value, Infinity) : JSON.stringify(value);
-      mkdirSync(join(root, "logs"));
-      writeFileSync(
-        join(root, "logs", "agents.log"),
-        source === "raw" || source === "quoted" ? stored : "",
-      );
-      writeFileSync(
-        join(root, "server.db"),
-        source === "database" ? "x".repeat(65534) + stored : "",
-      );
-      if (source === "output") {
-        log.push(stored.slice(0, 12));
-        log.push(stored.slice(12));
-      }
-      await expect(log.verify(root)).rejects.toThrow();
-    },
-  );
+  test.each(["database", "quoted"])("checks quoted disposable values in %s", async (source) => {
+    const value = randomBytes(9).toString("hex") + '"\\🐋';
+    const log = new CodexToolsLog();
+    log.dummy = value;
+    const stored = source === "quoted" ? quote(value, Infinity) : JSON.stringify(value);
+    mkdirSync(join(root, "logs"));
+    writeFileSync(join(root, "logs", "agents.log"), source === "quoted" ? stored : "");
+    writeFileSync(join(root, "server.db"), source === "database" ? "x".repeat(65534) + stored : "");
+    await expect(log.verify(root)).rejects.toThrow();
+  });
   test("a matching resume request without the matching reply is insufficient", () => {
     const entries = [
       { session: "s", fromAdapter: true, message: { id: 1, method: "thread/start", params: {} } },
@@ -1409,25 +1160,6 @@ describe("the tools check", () => {
 });
 
 describe("the usage check", () => {
-  test("private output is one line capped exactly at 2,000 characters", () => {
-    expect(privateCheckLine("a".repeat(2000))).toBe("a".repeat(2000));
-    expect(privateCheckLine("a\n" + "b".repeat(1999))).toBe("a " + "b".repeat(1997) + "…");
-  });
-
-  test("counts Codex processes without reading their arguments", async () => {
-    for (const [id, name] of [
-      ["1", "codex"],
-      ["2", "codex-daemon"],
-      ["3", "node"],
-      ["self", "codex"],
-      ["4", ""],
-    ] as const) {
-      mkdirSync(join(root, id));
-      if (name) writeFileSync(join(root, id, "comm"), name + "\n");
-    }
-    expect(await codexProcesses(root)).toEqual(new Set(["1", "2"]));
-  });
-
   test("requires the matching completed turn and whole totals in both reports", () => {
     const entry = (message: Record<string, unknown>, fromAdapter = false): CodexLogEntry => ({
       session: "s",

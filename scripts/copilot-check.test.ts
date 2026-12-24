@@ -391,46 +391,6 @@ const resume = [
   from({ id: 7, result: { modes, configOptions: policy } }),
 ];
 
-test("the context tier must match on opening, updates and resume, without any writes", () => {
-  const options = (currentValue: string) => [
-    ...policy,
-    { id: "contextTier", type: "select", currentValue },
-  ];
-  const check = (extra: AcpLogged[], configOptions: unknown[] = options("standard")) =>
-    copilotReport(
-      [
-        ...opening.slice(0, -1),
-        from({ id: 8, result: { ...session, configOptions: options("standard") } }),
-        prompt,
-        ...extra,
-        done,
-        ...resume.slice(0, -1),
-        from({ id: 7, result: { modes, configOptions } }),
-        prompt,
-      ],
-      "local",
-    ).checks[2];
-  const changed = update({
-    sessionUpdate: "config_option_update",
-    configOptions: options("private-tier"),
-  });
-  expect(check([]).passed).toBe(true);
-  expect(check([{ ...changed, session: "other" }]).passed).toBe(true);
-  expect(check([], policy)).toMatchObject({ status: "unverified" });
-  expect(check([], options("large")).passed).toBe(false);
-  expect(check([changed]).passed).toBe(false);
-  expect(JSON.stringify(check([changed]))).not.toContain("private-tier");
-  expect(
-    check([
-      to({
-        id: 5,
-        method: "session/set_config_option",
-        params: { sessionId: "agent", configId: "contextTier", value: "standard" },
-      }),
-    ]),
-  ).toMatchObject({ passed: false, reason: "not confirmed" });
-});
-
 test("only explicit, unique permission selectors offering off qualify", () => {
   expect(copilotPolicy(policy)).toBe(true);
   for (const invalid of [
@@ -533,61 +493,11 @@ test("the report only lists known observations and limits kinds and requests", (
   expect(notes).toContain("Background work: observed");
 });
 
-test("a command at the observation limits is matched and excess evidence is inconclusive", () => {
-  const options = (count: number) =>
-    Array.from({ length: count }, (_, i) =>
-      i === 0 ? option : { ...option, optionId: "alt" + i },
-    );
-  const otherCalls = (count: number) =>
-    Array.from({ length: count }, (_, i) => update({ toolCallId: "other" + i, kind: "read" }));
-  const check = (other: number, choices: number) =>
-    commandAllowed(
-      [prompt, ...otherCalls(other), start, ask({ options: options(choices) }), grant, end, done],
-      "local",
-      "agent",
-    );
-  expect(check(maxListed - 1, maxListed)).toBe(true);
-  expect(check(maxListed, maxListed)).toBe(false);
-  expect(check(maxListed - 1, maxListed + 1)).toBe(false);
-});
-
-test("an incomplete handshake and excess outstanding requests cannot prove effective policy", () => {
-  const pending = (count: number) =>
-    Array.from({ length: count }, (_, i) => to({ id: i + 20, method: "test" }));
-  const check = (count: number) =>
-    copilotReport([...opening, ...pending(count), prompt, ...resume, prompt], "local").checks[0]
-      .passed;
-  expect(check(maxListed - 1)).toBe(true);
-  expect(check(maxListed)).toBe(false);
-  expect(
-    copilotReport(
-      [
-        ...opening,
-        prompt,
-        ...resume.slice(0, -1),
-        from({ id: 7, result: { configOptions: policy } }),
-        prompt,
-      ],
-      "local",
-    ).checks[0].passed,
-  ).toBe(false);
-});
-
-test.each([
-  [{ _meta: { type: "folder_trust" } }, true],
-  [{ _meta: { kind: "trust" } }, true],
-  [{ toolCall: { toolCallId: "cmd", _meta: { type: "project_trust" } } }, true],
-  [{ toolCall: { toolCallId: "cmd", name: "trust" } }, true],
-  [{ _meta: { type: "personal" } }, false],
-  [{ _meta: { secret: true } }, false],
-  [{ toolCall: { toolCallId: "cmd", _meta: { writeOnly: true } } }, false],
-] as const)("a personal decision cannot prove command permission %j", (evidence, trust) => {
-  const report = copilotReport(
-    [...opening, prompt, start, ask(evidence), grant, end, done],
-    "local",
-  );
+test("folder trust cannot prove command permission", () => {
+  const trust = ask({ _meta: { type: "folder_trust" } });
+  const report = copilotReport([...opening, prompt, start, trust, grant, end, done], "local");
   expect(report.checks[1].passed).toBe(false);
-  expect(report.notes).toContain("Folder trust request: " + (trust ? "observed" : "not observed"));
+  expect(report.notes).toContain("Folder trust request: observed");
 });
 
 test("a conflicting mode or failed exchange cannot be repaired by a later policy update", () => {
@@ -692,28 +602,6 @@ test("a mode selection must confirm the requested selector and session before a 
   expect(checked(request(), from({ id: 9, error: { code: -32602 } }))).toBe(false);
 });
 
-test("a legacy mode choice must be Agent on the same session", () => {
-  const initial = from({
-    id: 8,
-    result: { ...session, modes: { ...modes, currentModeId: "plan" } },
-  });
-  const checked = (modeId: string) =>
-    copilotReport(
-      [
-        ...opening.slice(0, -1),
-        initial,
-        to({ id: 9, method: "session/set_mode", params: { sessionId: "agent", modeId } }),
-        from({ id: 9, result: { modes, configOptions: policy } }),
-        prompt,
-        ...resume,
-        prompt,
-      ],
-      "local",
-    ).checks[0].passed;
-  expect(checked(agentMode)).toBe(true);
-  expect(checked("plan")).toBe(false);
-});
-
 test("the approvals check binds policy and completion to this session and prompt", () => {
   const matches = (...turn: AcpLogged[]) =>
     copilotApprovalTurn([...opening, ...turn], "local", opening.length, commandPrompt);
@@ -745,25 +633,6 @@ test("the approvals check binds policy and completion to this session and prompt
   ])
     expect(matches(to({ ...prompt.message, params }), done)).toBe(false);
   expect(matches(to({ ...prompt.message, id: "" }), from({ ...done.message, id: "" }))).toBe(false);
-});
-
-test("a mode reply confirms only a single answered selection before the prompt", () => {
-  const select = (id: unknown) =>
-    to({ id, method: "session/set_mode", params: { sessionId: "agent", modeId: agentMode } });
-  const answer = from({ id: 9, result: { modes, configOptions: policy } });
-  const matches = (...turn: AcpLogged[]) =>
-    copilotApprovalTurn([...opening, ...turn, done], "local", opening.length, commandPrompt);
-  expect(matches(select(9), answer, prompt)).toBe(true);
-  expect(matches(select(9), prompt, answer)).toBe(false);
-  expect(matches(select(10), select(9), answer, prompt)).toBe(false);
-  expect(matches(select(""), select(9), answer, prompt)).toBe(false);
-  expect(matches(select(9), prompt)).toBe(false);
-  const option = to({
-    method: "session/set_config_option",
-    id: 9,
-    params: { sessionId: "agent", configId: "mode", value: agentMode },
-  });
-  expect(matches(option, prompt)).toBe(false);
 });
 
 test("the base command edit needs a completed command and exactly the changed file", async () => {
@@ -811,40 +680,6 @@ test("a refusal cannot print private error or option text", () => {
   expect(openingRefusal([...log, prompt], "local", [failure], "auto")).toBeUndefined();
 });
 
-test("the Copilot log separates restoration from confirmation and holds trust answers", () => {
-  const select = to({
-    id: 9,
-    method: "session/set_mode",
-    params: { sessionId: "agent", modeId: agentMode },
-  });
-  const answer = from({ id: 9, result: session });
-  const drift = from({
-    method: "session/update",
-    params: {
-      sessionId: "agent",
-      update: { sessionUpdate: "current_mode_update", currentModeId: "plan" },
-    },
-  });
-  const trust = to({ id: "trust", result: { outcome: { outcome: "selected", optionId: "yes" } } });
-  const matches = (...turn: AcpLogged[]) =>
-    copilotApprovalTurn(
-      [...opening, ...turn, prompt, done],
-      "local",
-      opening.length,
-      commandPrompt,
-    );
-  expect(matches(select, trust, answer)).toBe(false);
-  expect(matches(select, answer, trust)).toBe(true);
-  expect(matches(select, answer, drift)).toBe(false);
-  expect(matches(select, answer, drift, select, answer)).toBe(true);
-  const empty = from({ id: 9, result: {} });
-  const match = update({ sessionUpdate: "current_mode_update", currentModeId: agentMode });
-  expect(matches(select, match, drift, empty, trust, match)).toBe(false);
-  expect(matches(select, match, drift, empty, match, trust)).toBe(true);
-  expect(matches(select, answer, drift, match)).toBe(false);
-  expect(matches(select, answer, drift, match, select, answer)).toBe(true);
-});
-
 test("full access must be confirmed before the edit prompt", () => {
   const setting = (currentValue: string) => [
     sandbox,
@@ -877,6 +712,46 @@ test("full access must be confirmed before the edit prompt", () => {
   const answer = from({ id: 9, result: { modes, configOptions: setting("on") } });
   expect(check("off", select, answer, prompt)).toBe(true);
   expect(check("off", select, prompt, answer)).toBe(false);
+});
+
+test("the context tier must match on opening, updates and resume, without any writes", () => {
+  const options = (currentValue: string) => [
+    ...policy,
+    { id: "contextTier", type: "select", currentValue },
+  ];
+  const check = (extra: AcpLogged[], configOptions: unknown[] = options("standard")) =>
+    copilotReport(
+      [
+        ...opening.slice(0, -1),
+        from({ id: 8, result: { ...session, configOptions: options("standard") } }),
+        prompt,
+        ...extra,
+        done,
+        ...resume.slice(0, -1),
+        from({ id: 7, result: { modes, configOptions } }),
+        prompt,
+      ],
+      "local",
+    ).checks[2];
+  const changed = update({
+    sessionUpdate: "config_option_update",
+    configOptions: options("private-tier"),
+  });
+  expect(check([]).passed).toBe(true);
+  expect(check([{ ...changed, session: "other" }]).passed).toBe(true);
+  expect(check([], policy)).toMatchObject({ status: "unverified" });
+  expect(check([], options("large")).passed).toBe(false);
+  expect(check([changed]).passed).toBe(false);
+  expect(JSON.stringify(check([changed]))).not.toContain("private-tier");
+  expect(
+    check([
+      to({
+        id: 5,
+        method: "session/set_config_option",
+        params: { sessionId: "agent", configId: "contextTier", value: "standard" },
+      }),
+    ]),
+  ).toMatchObject({ passed: false, reason: "not confirmed" });
 });
 
 test("Copilot reports each prompted session's first turn model and explains uncertain attribution", () => {

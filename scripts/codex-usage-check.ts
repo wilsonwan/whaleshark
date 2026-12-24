@@ -127,7 +127,7 @@ export function judgeUsage(
   );
 }
 
-export async function codexProcesses(proc: string) {
+async function codexProcesses(proc: string) {
   const ids = new Set<string>();
   for (const id of await readdir(proc)) {
     if (!/^\d+$/u.test(id)) continue;

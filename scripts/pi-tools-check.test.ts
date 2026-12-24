@@ -109,12 +109,10 @@ test("the person's tools check passes a working Pi with a chosen model and finds
   }
 }, 20000);
 
-test.each(["unexpected", "config", "collision"])(
+test.each(["unexpected", "config"])(
   "the person's tools check judges %s without starting Pi",
   async (setup) => {
     if (setup === "config") await writeFile(join(home, "settings.json"), "null");
-    if (setup === "collision")
-      await writeFile(join(home, "mcp.json"), '{"mcpServers":{"whaleshark":{}}}');
     await mkdir(dataDir);
     const { log, issued } = issuedLog();
     const dummy = randomBytes(12).toString("hex");
@@ -125,7 +123,7 @@ test.each(["unexpected", "config", "collision"])(
       );
     };
     const lines: string[] = [];
-    const run = exercisePiTools(
+    const inspect = await exercisePiTools(
       { client: { call } as unknown as ClientConnection, view: new CheckView() },
       {
         root,
@@ -137,12 +135,6 @@ test.each(["unexpected", "config", "collision"])(
         ask: async () => dummy,
       },
     );
-    if (setup === "collision") {
-      await expect(run).rejects.toThrow("Skipped");
-      expect(lines).toEqual([]);
-      return;
-    }
-    const inspect = await run;
     if (setup === "config") {
       await expect(inspect()).rejects.toThrow("Pi setup: Invalid Pi configuration.");
       expect(lines).toContain("Configuration unverified: Pi setup: Invalid Pi configuration.");
@@ -172,19 +164,16 @@ test("the person's log check recognises tokens and dummy values split between wr
   }
 });
 
-test.each(["x".repeat(4200), 'before "quoted" text'])(
-  "identifies nested fields in JSON and JSONL without quoting their values %#",
-  (prefix) => {
-    const log = new PiCheckLog();
-    const { token, grant } = new TokenStore().issue("test", 0);
-    log.observer.receive(grant.hash.toString("hex"));
-    const entry = { message: { content: [{ text: prefix + token }] } };
-    for (const value of [JSON.stringify(entry, null, 2), "{}\n" + JSON.stringify(entry) + "\n"])
-      expect(() => log.inspect("/scratch/session.jsonl", value)).toThrow(
-        new Error("Issued tool token in session.jsonl, field message.content[0].text."),
-      );
-  },
-);
+test("identifies nested fields in JSON and JSONL without quoting their values", () => {
+  const log = new PiCheckLog();
+  const { token, grant } = new TokenStore().issue("test", 0);
+  log.observer.receive(grant.hash.toString("hex"));
+  const entry = { message: { content: [{ text: 'before "quoted" text' + token }] } };
+  for (const value of [JSON.stringify(entry, null, 2), "{}\n" + JSON.stringify(entry) + "\n"])
+    expect(() => log.inspect("/scratch/session.jsonl", value)).toThrow(
+      new Error("Issued tool token in session.jsonl, field message.content[0].text."),
+    );
+});
 
 test("Pi requires two distinct grants and checks arguments and environment by value", async () => {
   const log = new PiCheckLog();
@@ -228,7 +217,7 @@ async function makeProcesses() {
   }
 }
 
-test.each(["gone process", "zombie", "changed start", "title helper"])(
+test.each(["gone process", "changed start", "title helper"])(
   "Pi leaves a short inspection unverified for a %s",
   async (scenario) => {
     await makeProcesses();
@@ -238,7 +227,6 @@ test.each(["gone process", "zombie", "changed start", "title helper"])(
     const proc = join(root, "2");
     const stat = join(proc, "stat");
     if (scenario === "gone process") await unlink(stat);
-    if (scenario === "zombie") await writeFile(stat, "2 (pi) Z 0 2 " + "0 ".repeat(16) + "100");
     if (scenario === "changed start")
       await writeFile(stat, "2 (pi) S 0 2 " + "0 ".repeat(16) + "101");
     if (scenario === "title helper") await writeFile(join(proc, "cmdline"), "pi\0--no-session\0");

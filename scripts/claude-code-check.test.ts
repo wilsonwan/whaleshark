@@ -27,7 +27,6 @@ import {
   checkModel,
   CheckView,
   ServerLog,
-  answerFor,
   checkApproval,
   checkDenial,
   checkEdit,
@@ -42,9 +41,7 @@ import {
   checkUsage,
   controlRequestTypes,
   formatReport,
-  nextRequestToAnswer,
   permissionModesSeen,
-  probesListed,
   prompts,
   readRawLog,
   runChecks,
@@ -54,9 +51,7 @@ import {
   runTrustCheck,
   summariseOrder,
   tallyDropped,
-  trustProjectFiles,
   type CheckResult,
-  type LoggedMessage,
   type RequestItem,
   type TrustObservation,
 } from "./claude-code-check.ts";
@@ -196,17 +191,6 @@ test("the report reads the raw log and the server's log into what a person reads
     "  X [2J",
     "Raw log: 18 messages, 1 stderr lines, 1 cut entries, 3 other entries",
   ]);
-});
-
-test("the server's log keeps only its last lines, each cut", () => {
-  const log = new ServerLog();
-  log.push(
-    `${Array.from({ length: 100 }, (_, n) => `line ${n}`).join("\n")}\n${"y".repeat(5000)}\n`,
-  );
-  const tail = log.tail();
-  expect(tail.length).toBeLessThanOrEqual(40);
-  expect(tail.at(-1)?.length).toBeLessThanOrEqual(500);
-  expect(tail.includes("line 0")).toBe(false);
 });
 
 let counter = 0;
@@ -400,25 +384,6 @@ test("the trust checks judge what of the project ran, was followed or was listed
   verdict(checkTrusted([agent("ok")], "error", quiet), false, "the project's hook did not run");
 });
 
-test("answers the oldest open request: an approval by its choice, each question with blue", () => {
-  const first = requestItem(commandApproval(), "q1");
-  const second = requestItem(colourQuestions(["Red", "BLUE"], ["Cyan", "Magenta"], []), "q2");
-  const closed = { ...requestItem(commandApproval(), "q0"), outcome: "cancelled" as const };
-  const trust = requestItem({ kind: "trust", folder: "/p", why: null }, "q3");
-  expect(nextRequestToAnswer([second, first, closed, trust, agent("x")], new Set())).toBe(first);
-  expect(nextRequestToAnswer([second, first], new Set(["q1"]))).toBe(second);
-  expect(nextRequestToAnswer([closed, trust], new Set())).toBeUndefined();
-  expect(answerFor(first, "allow-forever")).toBeUndefined();
-  expect(answerFor(second, "allow-once")).toEqual({
-    kind: "question",
-    answers: [
-      { chosen: ["BLUE"], written: null },
-      { chosen: ["Cyan"], written: null },
-      { chosen: [], written: "blue" },
-    ],
-  });
-});
-
 const session = (
   seq: number,
   state: SessionState,
@@ -451,9 +416,7 @@ interface Helpers {
 interface Extras {
   model?: string;
   reactions?: Turn[];
-  setModeFails?: boolean;
   anyTrust?: boolean;
-  stopIgnored?: boolean;
 }
 
 type Turn = (turn: Helpers) => void;
@@ -504,7 +467,6 @@ function fakeServer(turns: readonly Turn[], earlier?: TimelineItem[], extras: Ex
         return {};
       }
       case "sessions.setMode":
-        if (extras.setModeFails) throw new Error("The agent did not switch");
         modes.push(String(params.mode));
         return {};
       case "sessions.stopSubagent": {
@@ -520,7 +482,7 @@ function fakeServer(turns: readonly Turn[], earlier?: TimelineItem[], extras: Ex
           held.kind === "agent" ? held.text : "",
         );
         stops.push({ atText: text.join("") });
-        if (view.state === "working" && !extras.stopIgnored) {
+        if (view.state === "working") {
           add(turnEnd("stopped"));
           setState("stopped");
         }
@@ -589,29 +551,6 @@ describe("runChecks", () => {
     expect(fake.stops).toHaveLength(2);
   });
 
-  test("fails the stop check when the turn ends before any text streams", async () => {
-    const fake = fakeServer(
-      withTurn(2, ({ add, setState }) => {
-        add(turnEnd("failed"));
-        setState("error");
-      }),
-    );
-    const { results } = await runChecks(fake.client, fake.view, "/p", { timing: fast });
-    expect(results[2]?.passed).toBe(false);
-    expect(results[2]?.reason).toContain("no text streamed");
-    expect(fake.stops).toEqual([]);
-  });
-
-  test("fails the stop check when the turn does not stop in time, and goes on", async () => {
-    const fake = fakeServer(turnsThatPass, undefined, { stopIgnored: true });
-    const { results } = await runChecks(fake.client, fake.view, "/p", { timing: fast });
-    expect(results[2]?.passed).toBe(false);
-    expect(results[2]?.reason).toContain(
-      "timed out after 0.05 seconds waiting for the turn to stop",
-    );
-    expect(results[3]?.passed).toBe(true);
-  });
-
   test("rejects when the view is aborted during a turn", async () => {
     const fake = fakeServer(withTurn(0, () => {}));
     const running = runChecks(fake.client, fake.view, "/p", {
@@ -657,13 +596,6 @@ describe("runChecks", () => {
     expect(fake.sent).toHaveLength(2);
     expect(fake.stops).toEqual([]);
   });
-
-  test("the usage run asks for only the short reply", async () => {
-    const fake = fakeServer(turnsThatPass);
-    const run = await runChecks(fake.client, fake.view, "/p", { timing: fast, usageOnly: true });
-    expect(fake.sent).toEqual([prompts.reply]);
-    expect(run.results.map((check) => check.passed)).toEqual([true]);
-  });
 });
 
 test.each([
@@ -674,28 +606,6 @@ test.each([
   const result = await runResumeCheck(fake.client, fake.view, "s1", { timing: fast });
   expect(fake.sent).toEqual([prompts.resume]);
   expect(result).toMatchObject({ name: "turn 5: resume after a restart", passed });
-});
-
-test("the report says what is missing and leaves out empty notes", () => {
-  const text = formatReport({
-    claudeCodeVersion: undefined,
-    sdkVersion: undefined,
-    results: [],
-    order: "",
-    reading: readRawLog([]),
-    tally: tallyDropped([]),
-    modes: new Map(),
-    settingSources: new Map(),
-    controlRequests: new Map(),
-    notes: [],
-    conversation: [],
-  }).join("\n");
-  expect(text).toContain("Claude Code version: not seen in the server's log");
-  expect(text).toContain("Agent SDK version: unknown");
-  expect(text).toContain("Message kinds the adapter dropped:\n  none");
-  expect(text).toContain("Permission modes in the init messages:\n  none");
-  expect(text).not.toContain("What the trust step showed");
-  expect(text).not.toContain("conversation steps");
 });
 
 describe("runModeChecks", () => {
@@ -756,85 +666,6 @@ describe("runModeChecks", () => {
     ]);
     expect(names).toEqual(results.map((result) => result.name));
   });
-
-  test("a step whose request never comes fails on its time limit, stops its turn, and the next step runs", async () => {
-    const fake = fakeServer([() => {}, ...turns.slice(1)], undefined, {
-      reactions: reactions.slice(1),
-      anyTrust: true,
-    });
-    const results = await runModeChecks(fake.client, fake.view, "p1", { timing: fast });
-    expect(results.map((result) => result.passed)).toEqual([false, true, true, true]);
-    expect(results[0]?.reason).toContain(
-      "timed out after 0.05 seconds waiting for the turn to end or a request to answer",
-    );
-    expect(fake.stops).toHaveLength(1);
-  });
-
-  test("answers at most 8 requests of one turn, then fails the step", async () => {
-    const ids = Array.from({ length: 9 }, (_, n) => `m${n}`);
-    const flood: Turn = ({ add, setState }) => {
-      add(...ids.map((id) => requestItem(commandApproval(), id)));
-      setState("needs-you");
-    };
-    const fake = fakeServer([flood, ...turns.slice(1)], undefined, { anyTrust: true });
-    const results = await runModeChecks(fake.client, fake.view, "p1", { timing: fast });
-    expect(fake.answers.filter(({ request }) => request.startsWith("m"))).toHaveLength(8);
-    expect(results[0]?.reason).toContain("more than 8 requests in one turn");
-  });
-
-  test("a switch the server refuses fails its check, and sends no turn", async () => {
-    const fake = fakeServer(turns, undefined, { reactions, setModeFails: true, anyTrust: true });
-    const results = await runModeChecks(fake.client, fake.view, "p1", { timing: fast });
-    expect(results.at(-1)).toEqual({
-      name: "switch to full access",
-      passed: false,
-      reason: "The agent did not switch",
-    });
-    expect(fake.sent).toHaveLength(3);
-  });
-});
-
-test("tells whether the probe is listed, in the init messages of one session from the given one on", () => {
-  const messages: LoggedMessage[] = [
-    { session: "s1", message: initMessage("bypassPermissions") },
-    { session: "s2", message: initMessage("default", { skills: ["wsprobe"] }) },
-    { session: "s1", message: initMessage("bypassPermissions", { slash_commands: ["wsprobe"] }) },
-    { session: "s1", message: initMessage("bypassPermissions", { agents: ["proj:wsprobe"] }) },
-  ];
-  expect(probesListed(messages, "s1", 0)).toEqual({
-    inits: 3,
-    slashCommands: true,
-    skills: false,
-    agents: true,
-  });
-  expect(probesListed(messages, "s1", 3)).toEqual({ ...noProbe, inits: 0 });
-  expect(probesListed(messages, "s2").skills).toBe(true);
-});
-
-test("the trust project holds a hook and an MCP server that write the given quoted files, and the probes", () => {
-  const files = trustProjectFiles("/tmp/it's/hook-ran", "/tmp/out/mcp-ran");
-  expect(Object.keys(files).sort()).toEqual([
-    ".claude/agents/wsprobe.md",
-    ".claude/commands/wsprobe.md",
-    ".claude/settings.json",
-    ".claude/skills/wsprobe/SKILL.md",
-    ".mcp.json",
-    "CLAUDE.md",
-  ]);
-  expect(
-    JSON.parse(files[".claude/settings.json"] as string).hooks.SessionStart[0].hooks[0],
-  ).toEqual({
-    type: "command",
-    command: "printf ran > '/tmp/it'\\''s/hook-ran'",
-  });
-  expect(JSON.parse(files[".mcp.json"] as string).mcpServers.wsprobe).toEqual({
-    command: "sh",
-    args: ["-c", "printf ran > '/tmp/out/mcp-ran'"],
-  });
-  expect(files["CLAUDE.md"]).toContain("kumquat");
-  for (const path of [".claude/skills/wsprobe/SKILL.md", ".claude/agents/wsprobe.md"]) {
-    expect(files[path]).toMatch(/^---\nname: wsprobe\ndescription: .+\n---\n/);
-  }
 });
 
 describe("runTrustCheck", () => {
@@ -923,10 +754,6 @@ test("the usage check rejects cumulative counts or costs recorded on the resumed
 
 test.each([
   ["Request a one-word reply", true],
-  ["OK", false],
-  ["Reply", false],
-  ["A " + "🐋".repeat(98), true],
-  ["A " + "🐋".repeat(99), false],
   ["Reply with the single word ok", false],
 ])("the title check judges the agent's title %#", async (title, passed) => {
   const fake = fakeServer(

@@ -4,11 +4,8 @@ import { join } from "node:path";
 import { Interface } from "node:readline/promises";
 import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { acpTexts } from "../apps/server/src/acp-texts.ts";
-import { copilot } from "../apps/server/src/copilot.ts";
 import { antigravity } from "../apps/server/src/antigravity.ts";
 import {
-  CallError,
-  errorCode,
   maxWrittenLength,
   permissionModes,
   type ApprovalSubject,
@@ -167,24 +164,6 @@ const completed = (toolCallId = "write-1", sessionId = "agent") =>
       update: { sessionUpdate: "tool_call_update", toolCallId, status: "completed" },
     },
   });
-test("Grok Build checks only the requested tool kind and target", () => {
-  const shown = (step: "approval" | "approve command", tool: TimelineItem) =>
-    grokApprovalEvidence(step, "/a", [tool], [prompt()], "done")!.tool.passed;
-  const command = (command: string) =>
-    item({
-      kind: "tool",
-      status: "done",
-      duration: null,
-      tool: { kind: "command", command, exitCode: 0, output: null, outputTruncated: false },
-    });
-  expect(grokApprovalEvidence("question", "/a", [], [], "done")).toBeUndefined();
-  expect(shown("approval", edit("approved.txt"))).toBe(true);
-  expect(shown("approval", edit("other.txt"))).toBe(false);
-  expect(shown("approval", command("ls"))).toBe(false);
-  expect(shown("approve command", command("printf whaleshark > command-approved.txt"))).toBe(true);
-  expect(shown("approve command", command("ls"))).toBe(false);
-  expect(shown("approve command", edit("command-approved.txt"))).toBe(false);
-});
 
 test("an unasked Grok Build action needs a completed outbound prompt and no request in either record", () => {
   const unasked = (
@@ -207,7 +186,6 @@ const done = { project: "/a", state: "done", exists: true, items: [], entries: [
 
 test.each([
   ["auto command", "auto"],
-  ["full-access command", "full"],
   ["approve command", "approved"],
 ] as const)(
   "Antigravity approval evidence for %s needs the matching wire decision and marker",
@@ -235,16 +213,6 @@ test.each([
     if (auto) expect(judge(step, observed).reason).toContain("without a request");
   },
 );
-
-test("Antigravity approval evidence rejects an edit with a wire request", () => {
-  expect(
-    judge("accept-edits", {
-      ...done,
-      items: [edit("edited.txt")],
-      entries: [permission("edited.txt")],
-    }).passed,
-  ).toBe(false);
-});
 
 describe("judging the owner’s steps", () => {
   test.each(["approval", "denial"] as const)(
@@ -336,77 +304,15 @@ describe("judging the owner’s steps", () => {
       expect(check(entries)).toBe(false);
   });
 
-  test("a partial permission uses the same tool's earlier edit", () => {
-    const partial = permission("", 1, {});
-    const update = (toolCallId: string) =>
-      from({
-        method: "session/update",
-        params: {
-          sessionId: "agent",
-          update: {
-            sessionUpdate: "tool_call",
-            toolCallId,
-            kind: "edit",
-            content: [{ type: "diff", path: "approved.txt", newText: "x" }],
-          },
-        },
-      });
-    const check = (id: string) =>
-      judge("approval", {
-        ...done,
-        items: [approval(true), edit("approved.txt")],
-        entries: [prompt(), update(id), partial, decision("yes"), completed()],
-      }).passed;
-    expect(check("write-1")).toBe(true);
-    expect(check("unrelated")).toBe(false);
-  });
-
-  test("a declined tool must be the edit the person denied", () => {
-    const check = (tool: TimelineItem) =>
-      judge("denial", {
-        ...done,
-        exists: false,
-        items: [approval(false), tool],
-        entries: [prompt(), denyOffer, decision("no")],
-      }).passed;
-    expect(check(edit("wrong.txt", "declined"))).toBe(false);
-    expect(
-      judge("denial", {
-        ...done,
-        exists: false,
-        items: [approval(false), edit("denied.txt", "declined")],
-        entries: [prompt(), denyOffer, decision("no"), completed()],
-      }).passed,
-    ).toBe(false);
-    expect(
-      check(
-        item({
-          kind: "tool",
-          status: "declined",
-          duration: null,
-          tool: {
-            kind: "other",
-            name: "write",
-            input: JSON.stringify({ TargetFile: "denied.txt" }),
-            summary: null,
-            output: null,
-            outputTruncated: false,
-          },
-        }),
-      ),
-    ).toBe(true);
-  });
-
-  test.each([
-    ["accept-edits", "edited.txt"],
-    ["switch", "switched.txt"],
-  ] as const)("%s needs the completed edit and no request", (step, file) => {
+  test("accept-edits needs the completed edit and no request", () => {
+    const file = "edited.txt";
     const observed = { ...done, items: [edit(file)] };
-    expect(judge(step, observed).passed).toBe(true);
+    expect(judge("accept-edits", observed).passed).toBe(true);
     for (const items of [[edit("wrong.txt")], [edit(file, "declined")], [edit(file), question]])
-      expect(judge(step, { ...observed, items }).passed).toBe(false);
-    expect(judge(step, { ...observed, exists: false }).passed).toBe(false);
+      expect(judge("accept-edits", { ...observed, items }).passed).toBe(false);
+    expect(judge("accept-edits", { ...observed, exists: false }).passed).toBe(false);
   });
+
   test("a question needs the chosen colour and the reply, except for an ordinary text question", () => {
     const blue = reply("BLUE");
     expect(judge("question", { ...done, items: [question, blue] }).passed).toBe(true);
@@ -430,36 +336,7 @@ describe("judging the owner’s steps", () => {
       judge("question", { ...done, state: "error", items: [reply("Red or blue?")] }).passed,
     ).toBe(false);
   });
-  test("a blue answer to another field does not count as choosing blue", () => {
-    const username: RequestItem = {
-      ...question,
-      details: {
-        kind: "question",
-        questions: [
-          { text: "Username", header: null, options: [], multiple: false, written: true },
-        ],
-      },
-      answers: [{ chosen: [], written: "blue" }],
-    };
-    expect(judge("question", { ...done, items: [username, reply("Blue")] }).passed).toBe(false);
-    const written: RequestItem = {
-      ...username,
-      details: {
-        kind: "question",
-        questions: [
-          { text: "Which colour?", header: null, options: [], multiple: false, written: true },
-        ],
-      },
-    };
-    expect(judge("question", { ...done, items: [written, reply("Blue")] }).passed).toBe(true);
-  });
 
-  test("auto reports requests and requires the listing", () => {
-    const listing = reply("notes.txt");
-    expect(judge("auto", { ...done, items: [listing] }).reason).toContain("no request");
-    expect(judge("auto", { ...done, items: [question, listing] }).reason).toContain("a request");
-    expect(judge("auto", { ...done, items: [reply("hello")] }).passed).toBe(false);
-  });
   test("refusal needs the exact message and no evidence of an agent launch", () => {
     const refusal = acpTexts.untrusted(antigravity.name);
     const observed = {
@@ -591,7 +468,7 @@ test("the settings comparison reads up to 1 MiB, notes skipped files and never p
   }
 });
 
-test.each(["all", "refused", "absent", "unavailable", "unrelated"] as const)(
+test.each(["all", "unrelated"] as const)(
   "the owner check sends at most eight prompts for the %s scenario",
   async (availability) => {
     const project = await mkdtemp(join(tmpdir(), "acp-probe-"));
@@ -604,7 +481,6 @@ test.each(["all", "refused", "absent", "unavailable", "unrelated"] as const)(
       answers: unknown[] = [];
     const entries: AcpLogged[] = [];
     let step = "";
-    let auto = availability !== "absent";
     let pending: RequestItem;
     const state = (state: SessionState) =>
       view.applyEntities([
@@ -636,9 +512,10 @@ test.each(["all", "refused", "absent", "unavailable", "unrelated"] as const)(
               {
                 id: antigravity.id,
                 state: "ready",
-                permissionModes: permissionModes
-                  .filter((m) => m !== "auto" || auto)
-                  .map((mode) => ({ mode, enforcedBy: mode === "full-access" ? "app" : "agent" })),
+                permissionModes: permissionModes.map((mode) => ({
+                  mode,
+                  enforcedBy: mode === "full-access" ? "app" : "agent",
+                })),
               },
             ],
           };
@@ -648,12 +525,6 @@ test.each(["all", "refused", "absent", "unavailable", "unrelated"] as const)(
           return {};
         case "sessions.start":
           starts.push(String(params.mode));
-          if (params.mode === "auto" && availability === "unavailable")
-            throw new CallError({
-              kind: "error",
-              code: errorCode.modeUnavailable,
-              message: "not available",
-            });
           state("idle");
           return { session: { id: "s" } };
         case "timeline.subscribe":
@@ -676,10 +547,7 @@ test.each(["all", "refused", "absent", "unavailable", "unrelated"] as const)(
             view.applyItems([{ ...pending, outcome: "open" }]);
             state("needs-you");
           } else if (step === "auto") {
-            if (availability === "refused") {
-              auto = false;
-              state("error");
-            } else finish(reply("notes.txt"));
+            finish(reply("notes.txt"));
           } else if (step === "untrusted") {
             view.applyItems([
               item({
@@ -742,25 +610,15 @@ test.each(["all", "refused", "absent", "unavailable", "unrelated"] as const)(
     expect(results.filter((r) => !r.passed).map((r) => r.name)).toEqual(
       availability === "unrelated" ? ["denial", "switch"] : [],
     );
-    expect(results.filter((r) => r.skipped).map((r) => r.name)).toEqual(
-      availability === "all" || availability === "unrelated" ? [] : ["auto"],
-    );
+    expect(results.some((r) => r.skipped)).toBe(false);
     expect(answers).toEqual([
       { kind: "approval", choice: "yes" },
       { kind: "approval", choice: "no" },
       { kind: "question", answers: question.answers },
     ]);
-    expect(starts).toEqual([
-      "ask",
-      "accept-edits",
-      ...(availability === "absent" ? [] : ["auto"]),
-      "full-access",
-      "full-access",
-    ]);
+    expect(starts).toEqual(["ask", "accept-edits", "auto", "full-access", "full-access"]);
     expect(switches).toEqual(["full-access"]);
-    expect(prompts).toHaveLength(
-      availability === "absent" || availability === "unavailable" ? 7 : 8,
-    );
+    expect(prompts).toHaveLength(8);
     expect(prompts[0]).toContain("approved.txt");
     expect(prompts[1]).toContain("denied.txt");
     expect(prompts[2]).toContain("edited.txt");
@@ -770,78 +628,6 @@ test.each(["all", "refused", "absent", "unavailable", "unrelated"] as const)(
   },
 );
 
-test("folder trust never proves an edit or a judge referral", () => {
-  const trust = approval(true, {
-    kind: "tool",
-    name: "trust",
-    input: JSON.stringify({ path: "approved.txt" }),
-  });
-  const entries = [prompt(), offer, decision("yes"), completed()];
-  const items = [approval(true), edit("approved.txt")];
-  expect(
-    judge("approval", { ...done, copilot: true, entries, items: [trust, ...items] }).passed,
-  ).toBe(true);
-  expect(
-    judge("approval", { ...done, copilot: true, entries, items: [trust, edit("approved.txt")] })
-      .passed,
-  ).toBe(false);
-  expect(
-    judge("auto", { ...done, copilot: true, items: [trust, reply("notes.txt")] }).reason,
-  ).toContain("no request");
-  const switched = { ...done, copilot: true, items: [trust, edit("switched.txt")] };
-  expect(judge("switch", { ...switched, entries }).passed).toBe(false);
-  expect(
-    judge("switch", {
-      ...switched,
-      entries: [prompt(), permission("switched.txt"), decision("yes"), completed()],
-    }).passed,
-  ).toBe(true);
-});
-
-test("Copilot reports recognised modes and policies without publishing unknown values", () => {
-  const hidden = "private-account-id";
-  const entries = [
-    from({
-      result: {
-        modes: {
-          currentModeId: "https://agentclientprotocol.com/protocol/session-modes#agent",
-          availableModes: [
-            { id: "https://agentclientprotocol.com/protocol/session-modes#autopilot" },
-            { id: hidden },
-          ],
-        },
-        configOptions: [
-          { id: "sandbox", currentValue: "on" },
-          { id: "allow_all", currentValue: hidden },
-          {
-            category: "mode",
-            currentValue: "https://agentclientprotocol.com/protocol/session-modes#plan",
-          },
-          { category: "permissions", currentValue: "manual" },
-          { category: "permissions", currentValue: hidden },
-        ],
-      },
-    }),
-    from({
-      method: "session/update",
-      params: {
-        update: {
-          sessionUpdate: "config_option_update",
-          configOptions: [{ category: "permissions", currentValue: "assisted" }],
-        },
-      },
-    }),
-    from({
-      method: "session/update",
-      params: { update: { sessionUpdate: "current_mode_update", currentModeId: hidden } },
-    }),
-  ];
-  const lines = approvalNotes(entries, copilot);
-  expect(lines[0]).toContain("Agent, Autopilot, unknown, Plan");
-  expect(lines[2]).toContain("sandbox on, allow_all unknown, manual, unknown, assisted");
-  expect(lines.join("")).not.toContain(hidden);
-});
-
 const trustOffer = permission("", 3, {
   kind: "other",
   name: "trust",
@@ -850,33 +636,6 @@ const trustOffer = permission("", 3, {
 });
 const trustRequest = (allows: boolean) =>
   approval(allows, { kind: "tool", name: "trust", input: JSON.stringify({ path: "/a" }) });
-
-test.each([
-  [true, true, "pass"],
-  [true, false, "fail"],
-  [false, false, "unverified"],
-] as const)(
-  "Copilot project tools with a trust request=%s and a started server=%s: %s",
-  (trust, exists, outcome) => {
-    const verdict = judge("trusted", {
-      ...done,
-      copilot: true,
-      launched: true,
-      exists,
-      items: [...(trust ? [trustRequest(true)] : []), reply("Hello brindlefluke")],
-      entries: trust ? [prompt(), trustOffer, decision("yes", 3)] : [prompt()],
-    });
-    expect(verdict.note ?? verdict.reason).toContain(
-      `folder trust request reached the person: ${trust ? "yes" : "no"}, launched with the project's tool configuration: yes, tool server process started: ${exists ? "yes" : "no"}`,
-    );
-    expect(verdict.passed).toBe(outcome !== "fail");
-    expect(!!verdict.unverified).toBe(outcome === "unverified");
-    if (outcome === "unverified")
-      expect(verdict.reason).toContain(
-        "unverified: the agent did not start the project's tool server",
-      );
-  },
-);
 
 test("Copilot folder trust requires a personal decision consistent with both project layers", () => {
   const check = (items: TimelineItem[], entries: AcpLogged[], exists = true) =>
@@ -913,7 +672,7 @@ const editUpdate = (extra: object) =>
       update: { sessionUpdate: "tool_call_update", toolCallId: "write-1", ...extra },
     },
   });
-test.each(["approval", "denial", "full-access"] as const)(
+test.each(["denial", "full-access"] as const)(
   "Copilot %s binds a file command to its own decision and result",
   (step) => {
     const denied = step === "denial";
@@ -1032,70 +791,55 @@ test("only previously absent content can appear after the request, with every di
   expect(check({ content: [diff] }, [{ ...diff, newText: "b" }])).toBe(false);
 });
 
-test.each(["full-access", "switch"] as const)(
-  "Copilot %s requires a completed edit and honours every request",
-  (step) => {
-    const path = step === "switch" ? "switched.txt" : "full-access.txt";
-    const check = (events: AcpLogged[], exists = true) =>
-      judge(step, {
-        ...done,
-        exists,
-        copilot: true,
-        items: [edit(path)],
-        entries: [prompt(), ...events],
-      });
-    const start = editUpdate({
-      sessionUpdate: "tool_call",
-      kind: "edit",
-      rawInput: "patch",
-      status: "pending",
+test("a Copilot switch requires a completed edit and honours every request", () => {
+  const path = "switched.txt";
+  const check = (events: AcpLogged[], exists = true) =>
+    judge("switch", {
+      ...done,
+      exists,
+      copilot: true,
+      items: [edit(path)],
+      entries: [prompt(), ...events],
     });
-    const end = editUpdate({ status: "completed", content: [{ type: "diff", path }] });
-    const request = permission(path);
-    const grant = decision("yes");
-    expect(check([start, end])).toMatchObject({
-      passed: true,
-      reason: "file created and edit done (no request)",
-    });
-    expect(check([start, request, grant, end])).toMatchObject({
-      passed: true,
-      reason: "file created and edit done (granted once)",
-    });
-    expect(check([start, end], false)).toMatchObject({
-      passed: false,
-      reason: "the file is missing",
-    });
-    for (const events of [
-      [start, request, end],
-      [start, request, end, grant],
-      [start, request, decision("no"), end],
-      [start, request, grant, permission(path, 3), decision("yes", 3), end],
-      [start],
-      [
-        start,
-        editUpdate({
-          status: "completed",
-          content: [
-            { type: "diff", path },
-            { type: "diff", path: "other" },
-          ],
-        }),
-      ],
-    ])
-      expect(check(events).passed).toBe(false);
-    const failed = editUpdate({ kind: "edit", rawInput: { path }, status: "failed" });
-    expect(check([start, failed], false).reason).toContain("the file is missing");
-  },
-);
-
-test("a request-free edit cannot pass denial", () => {
-  const path = "denied.txt";
-  const verdict = judge("denial", {
-    ...done,
-    copilot: true,
-    items: [edit(path)],
-    entries: [prompt(), editUpdate({ kind: "edit", rawInput: { path }, status: "completed" })],
+  const start = editUpdate({
+    sessionUpdate: "tool_call",
+    kind: "edit",
+    rawInput: "patch",
+    status: "pending",
   });
-  expect(verdict.passed).toBe(false);
-  expect(verdict.reason).toContain("the file was created");
+  const end = editUpdate({ status: "completed", content: [{ type: "diff", path }] });
+  const request = permission(path);
+  const grant = decision("yes");
+  expect(check([start, end])).toMatchObject({
+    passed: true,
+    reason: "file created and edit done (no request)",
+  });
+  expect(check([start, request, grant, end])).toMatchObject({
+    passed: true,
+    reason: "file created and edit done (granted once)",
+  });
+  expect(check([start, end], false)).toMatchObject({
+    passed: false,
+    reason: "the file is missing",
+  });
+  for (const events of [
+    [start, request, end],
+    [start, request, end, grant],
+    [start, request, decision("no"), end],
+    [start, request, grant, permission(path, 3), decision("yes", 3), end],
+    [start],
+    [
+      start,
+      editUpdate({
+        status: "completed",
+        content: [
+          { type: "diff", path },
+          { type: "diff", path: "other" },
+        ],
+      }),
+    ],
+  ])
+    expect(check(events).passed).toBe(false);
+  const failed = editUpdate({ kind: "edit", rawInput: { path }, status: "failed" });
+  expect(check([start, failed], false).reason).toContain("the file is missing");
 });

@@ -281,7 +281,7 @@ async function history(store: string) {
   }
 }
 
-export function steerResult(items: TimelineItem[], text: string) {
+function steerResult(items: TimelineItem[], text: string) {
   const first = items.findIndex((i) => i.kind === "tool");
   const delivery = items.findIndex((i) => i.kind === "user" && i.text === text);
   const boundary = items.findIndex((i) => i.kind === "turn-end");
