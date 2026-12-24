@@ -1,4 +1,17 @@
-import { errorCode, type DictationDevice, type DictationState } from "@whaleshark/protocol";
+import {
+  cloudProviders,
+  dictationStateSchema,
+  encodeMessage,
+  errorCode,
+  maxDictationModels,
+  maxDictationModelIdLength,
+  maxDictationModelTextLength,
+  maxDownloadCodeLength,
+  maxDownloadMessageLength,
+  maxEngineMessageLength,
+  type DictationDevice,
+  type DictationState,
+} from "@whaleshark/protocol";
 import {
   existsSync,
   mkdirSync,
@@ -16,7 +29,7 @@ import type { EngineProgram } from "./child-engine.ts";
 import { Dictation } from "./dictation.ts";
 import type { DownloadSource } from "./download-source.ts";
 import { fakeGpu, fakeLibraryVersion, type FakeScript } from "./fake-backend.ts";
-import { type HubFile, type ModelEntry, type ModelList } from "./models.ts";
+import { modelList, type HubFile, type ModelEntry, type ModelList } from "./models.ts";
 import { StepServer } from "./engine-test-support.ts";
 import { EngineClosed } from "./speech-engine.ts";
 import {
@@ -556,6 +569,93 @@ describe("downloads", () => {
     });
     expect(dictation.state().models[0]!.download).toEqual({ state: "absent" });
     await expect(dictation.download("second")).rejects.toMatchObject({ code: errorCode.noSpace });
+  });
+});
+
+describe("the state", () => {
+  test("the largest subscription reply and change event fit in one frame each", () => {
+    const longest = (length: number) => '"'.repeat(length);
+    const failure = {
+      state: "failed",
+      code: errorCode.checksumMismatch,
+      message: longest(maxDownloadMessageLength),
+    };
+    const local = {
+      models: modelList.models.map((model) => ({
+        id: model.id,
+        name: model.name,
+        bytes: model.bytes,
+        licence: model.licence,
+        languages: model.languages,
+        wordList: model.wordList,
+        liveText: model.liveText,
+        measured: model.measured,
+        download: failure,
+      })),
+      model: "parakeet-unified-en",
+      device: "auto",
+      engine: { state: "failed", message: longest(maxEngineMessageLength) },
+      using: null,
+      gpu: { state: "failed", message: longest(maxEngineMessageLength) },
+      dictating: false,
+    };
+    expect(Buffer.byteLength(JSON.stringify(local))).toBeLessThan(9 * 1024);
+    const prefix = "https://a/";
+    const state = {
+      ...local,
+      cleanUp: false,
+      cloud: {
+        provider: "openrouter",
+        cloudFallback: false,
+        customAddress: prefix + "\u0001".repeat(2048 - prefix.length),
+        providers: cloudProviders.map((id) => ({
+          id,
+          keySet: false,
+          consented: false,
+          model: "m".repeat(200),
+        })),
+        voiceDetection: failure,
+      },
+    };
+    expect(dictationStateSchema.parse(state)).toEqual(state);
+    const reply = encodeMessage({ type: "reply", id: Number.MAX_SAFE_INTEGER, result: state });
+    const event = encodeMessage({ type: "event", name: "dictation.changed", data: state });
+    expect(reply.byteLength).toBe(22_779);
+    expect(event.byteLength).toBe(22_782);
+    const escaped = (length: number) => "\u0001".repeat(length);
+    const download = {
+      state: "failed",
+      code: escaped(maxDownloadCodeLength),
+      message: escaped(maxDownloadMessageLength),
+    };
+    const id = "m".repeat(maxDictationModelIdLength);
+    const name = escaped(maxDictationModelTextLength);
+    const failed = { state: "failed", message: escaped(maxEngineMessageLength) };
+    const largest = dictationStateSchema.parse({
+      ...state,
+      model: id,
+      engine: failed,
+      gpu: failed,
+      using: "cpu",
+      models: Array.from({ length: maxDictationModels }, () => ({
+        id,
+        name,
+        licence: name,
+        languages: name,
+        bytes: Number.MAX_SAFE_INTEGER,
+        wordList: false,
+        liveText: false,
+        download,
+      })),
+      cloud: { ...state.cloud, customAddress: escaped(2048), voiceDetection: download },
+    });
+    expect(largest.models).toHaveLength(64);
+    expect(largest.cloud?.providers).toHaveLength(5);
+    for (const frame of [
+      encodeMessage({ type: "reply", id: Number.MAX_SAFE_INTEGER, result: largest }),
+      encodeMessage({ type: "event", name: "dictation.changed", data: largest }),
+    ])
+      expect(frame.byteLength).toBeLessThan(512 * 1024);
   });
 });
 
