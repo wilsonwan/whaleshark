@@ -1,4 +1,11 @@
-import type { Device, DeviceInput, DevicePicture } from "@whaleshark/protocol";
+import type { Readable } from "node:stream";
+import type {
+  Device,
+  DeviceInput,
+  DeviceKey,
+  DevicePicture,
+  DevicePlace,
+} from "@whaleshark/protocol";
 import type { ScreenSize } from "./scrcpy-stream.ts";
 
 export type VideoQuality = "high" | "low";
@@ -20,6 +27,65 @@ export interface Video {
 
 export type PlatformTools = "ready" | "missing" | "failed";
 
+/** What an agent does. Each is whole, so that it leaves no finger on the screen. */
+export type DeviceAction =
+  | ({ type: "tap" | "hold" } & DevicePlace)
+  | { type: "swipe"; from: DevicePlace; to: DevicePlace }
+  /**
+   * Into the field at a place, or else the one that has the focus. With `replaces` in place of what
+   * is in it.
+   */
+  | { type: "text"; text: string; replaces: boolean; at?: DevicePlace | undefined }
+  | { type: "key"; key: DeviceKey }
+  | { type: "rotate" };
+
+/** Something on the screen that a person can read or touch. */
+export interface ScreenItem {
+  /** Such as `button`, `field` or `text`. */
+  kind: string;
+  text: string;
+  /** Such as `focused`, `checked` or `off`. */
+  states: string[];
+  from: DevicePlace;
+  to: DevicePlace;
+  /** The same for the same item in a later reading. Two items may have the same. */
+  name: string;
+}
+
+export interface DeviceScreen {
+  /** The app in front. */
+  app: string;
+  size: ScreenSize;
+  /** A keyboard covers the end of the screen. What it covers is not among the items. */
+  hasKeyboard: boolean;
+  items: ScreenItem[];
+}
+
+export interface Photo extends ScreenSize {
+  /** Red, green, blue and a byte to skip for each pixel, row by row. */
+  pixels: Uint8Array;
+}
+
+export interface OpenTarget {
+  /** The app by its name in the system. */
+  app?: string | undefined;
+  /** Opened in the app, when there is one. */
+  link?: string | undefined;
+  /** Ends the app first. */
+  isFresh: boolean;
+}
+
+export interface DeviceLogWish {
+  lines: number;
+  /** Only this app. */
+  app?: string | undefined;
+  /** Only warnings and worse. */
+  hasOnlyProblems: boolean;
+}
+
+/** The device did not do what was asked. The message is for the agent and holds nothing secret. */
+export class DeviceRefused extends Error {}
+
 /** One kind of system whose devices a computer can show. */
 export interface DevicePlatform {
   /** Tells the devices now and after each change, until the returned function is called. */
@@ -28,4 +94,12 @@ export interface DevicePlatform {
   video?(device: string, quality: VideoQuality, sink: VideoSink): Video;
   /** The screen as an image file. */
   picture(device: string): Promise<Uint8Array>;
+  photo(device: string): Promise<Photo>;
+  read(device: string): Promise<DeviceScreen>;
+  act(device: string, action: DeviceAction): Promise<void>;
+  /** Installs an app from the bytes of its file. */
+  install(device: string, file: Readable, size: number, signal: AbortSignal): Promise<void>;
+  open(device: string, target: OpenTarget): Promise<void>;
+  /** The last lines, the newest at the end. */
+  log(device: string, wish: DeviceLogWish): Promise<string>;
 }

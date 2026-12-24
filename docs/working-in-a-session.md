@@ -284,6 +284,13 @@ Whaleshark finds the emulators of the Android SDK on that computer and does not 
 a slow connection, or when the computer is very busy, the picture becomes smaller so that it stays in
 time. Nothing is sent while nobody looks.
 
+Agents can use the emulator too. Ask one to try your app: it installs and opens it, taps and types,
+reads the screen and the log, and looks at pictures of it. In the modes **Ask for everything** and
+**Accept edits** it asks you before each action. One agent at a time uses an emulator, and another one waits.
+
+You always come first. When you touch the emulator, the agent waits until 30 seconds after your last
+touch. It still sees the screen meanwhile.
+
 ## Worktrees
 
 A worktree is a second copy of your project, with its own branch in Git. Use one when two agents work

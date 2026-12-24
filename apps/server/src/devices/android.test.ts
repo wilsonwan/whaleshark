@@ -3,10 +3,12 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import type { Device, DevicePicture } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { until } from "../terminals/test-terminals.ts";
 import { systemSessionClock } from "../timeline.ts";
+import { readExactly } from "./adb.ts";
 import { Android } from "./android.ts";
 import { adbPortOf, findAdb } from "./android-tools.ts";
 import type { PlatformTools } from "./platform.ts";
@@ -163,6 +165,84 @@ describe("the Android devices of a computer", () => {
     stop();
     await until(() => fake.openSockets === 0, "every connection to end");
     expect(seen).toHaveLength(2);
+  });
+
+  test("pastes a text with other letters, and leaves no file on the device", async () => {
+    let written = "";
+    fake.set(
+      emulator("Pixel_9\n17\n1\n", {
+        shell: (command) =>
+          command.startsWith("getprop")
+            ? "Pixel_9\n17\n1\n"
+            : command.startsWith("CLASSPATH")
+              ? undefined
+              : "",
+        open: (_name, socket) => {
+          void readExactly(socket, 14 + Buffer.byteLength("Grüße")).then((message) => {
+            written = message.toString("utf8", 14);
+            const answer = Buffer.alloc(9);
+            answer[0] = 1;
+            message.copy(answer, 1, 1, 9);
+            socket.write(answer);
+          });
+        },
+      }),
+    );
+    const platform = android();
+    const { told, stop } = watching(platform);
+    await until(() => told.length > 0, "the first list");
+    await platform.act("emulator-5554", { type: "text", text: "Grüße", replaces: false });
+    expect(written).toBe("Grüße");
+    const [path] = fake.pushed[0]!.path.split(",");
+    expect(fake.commands.at(-1)).toBe(`rm -f ${path}`);
+    expect(fake.commands.find((command) => command.startsWith("CLASSPATH"))).toContain(
+      "video=false",
+    );
+    stop();
+    await until(() => fake.openSockets === 0, "every connection to end");
+  });
+
+  test("installs an app from its bytes, and stops when it is told to", async () => {
+    const got: Buffer[] = [];
+    let answers = true;
+    fake.set(
+      emulator("Pixel_9\n17\n1\n", {
+        feed: (command, socket) => {
+          const [, size] = /^cmd package install .*-S (\d+)/.exec(command) ?? [];
+          if (!size) return false;
+          if (answers)
+            void readExactly(socket, Number(size)).then((bytes) => {
+              got.push(bytes);
+              socket.end("Success\n");
+            });
+          else socket.resume();
+          return true;
+        },
+      }),
+    );
+    const platform = android();
+    const { told, stop } = watching(platform);
+    await until(() => told.length > 0, "the first list");
+    const bytes = Buffer.alloc(300_000, "app");
+    const { signal } = new AbortController();
+    await platform.install("emulator-5554", Readable.from([bytes]), bytes.length, signal);
+    expect(Buffer.concat(got).equals(bytes)).toBe(true);
+    answers = false;
+    const end = new AbortController();
+    const waiting = platform.install(
+      "emulator-5554",
+      Readable.from([bytes]),
+      bytes.length,
+      end.signal,
+    );
+    await until(
+      () => fake.commands.filter((each) => each.startsWith("cmd")).length === 2,
+      "it to start",
+    );
+    end.abort(new Error("The turn ended"));
+    await expect(waiting).rejects.toThrow("The turn ended");
+    stop();
+    await until(() => fake.openSockets === 0, "every connection to end");
   });
 
   test("holds the screen sideways, and gives the turn back to the device the second time", () => {

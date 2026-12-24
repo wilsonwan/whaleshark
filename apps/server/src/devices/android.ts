@@ -1,15 +1,50 @@
+import { randomInt } from "node:crypto";
+import type { Readable } from "node:stream";
 import { maxDeviceNameLength, maxDeviceVersionLength, type Device } from "@whaleshark/protocol";
 import type { SessionClock } from "../timeline.ts";
 import { Adb, AdbUnreachable, type TrackedDevice } from "./adb.ts";
 import { adbPortOf, findAdb, startAdb, type Environment } from "./android-tools.ts";
-import type { DevicePlatform, PlatformTools, VideoQuality, VideoSink } from "./platform.ts";
-import { scrcpyVideo } from "./scrcpy.ts";
+import { pipeline } from "node:stream/promises";
+import {
+  actionCommand,
+  canBeTyped,
+  checkInstalled,
+  checkOpened,
+  installCommand,
+  logCommand,
+  noSuchApp,
+  openCommand,
+  readPhoto,
+} from "./android-actions.ts";
+import { readCommand, readScreen, readSize, sizeCommand } from "./android-screen.ts";
+import {
+  DeviceRefused,
+  type DeviceAction,
+  type DeviceLogWish,
+  type DevicePlatform,
+  type DeviceScreen,
+  type OpenTarget,
+  type Photo,
+  type PlatformTools,
+  type VideoQuality,
+  type VideoSink,
+} from "./platform.ts";
+import { scrcpyPaste, scrcpyVideo } from "./scrcpy.ts";
 
 const trackAgainMs = 3_000;
 const askAgainMs = 1_000;
 /** How long the first list waits for what each device says of itself. */
 const firstAnswersMs = 1_500;
 const maxImageBytes = 16 * 1024 * 1024;
+/** Four bytes for each pixel of the largest screens. */
+const maxPhotoBytes = 64 * 1024 * 1024;
+const maxPrintedBytes = 4 * 1024 * 1024;
+/** `uiautomator` waits up to 10 seconds for a screen at rest, and is asked twice. */
+const readMs = 30_000;
+const openMs = 30_000;
+/** A long text is typed letter by letter. */
+const actMs = 30_000;
+const installMs = 5 * 60_000;
 const emulator = /^emulator-\d{1,5}$/;
 
 export interface AndroidOptions {
@@ -65,6 +100,67 @@ export class Android implements DevicePlatform {
 
   picture(device: string): Promise<Uint8Array> {
     return this.#reached().run(device, "screencap -p", maxImageBytes);
+  }
+
+  async photo(device: string): Promise<Photo> {
+    return readPhoto(await this.#reached().run(device, "screencap", maxPhotoBytes));
+  }
+
+  async #say(device: string, command: string, withinMs?: number): Promise<string> {
+    const printed = await this.#reached().run(device, command, maxPrintedBytes, withinMs);
+    return printed.toString("utf8");
+  }
+
+  async read(device: string): Promise<DeviceScreen> {
+    const run = randomInt(0x7fff_ffff).toString(16);
+    const [size, printed] = await Promise.all([
+      this.#say(device, sizeCommand).then(readSize),
+      this.#say(device, readCommand(run), readMs),
+    ]);
+    return readScreen(printed, size);
+  }
+
+  async act(device: string, action: DeviceAction): Promise<void> {
+    const needsSize = action.type === "text" ? action.at !== undefined : action.type !== "key";
+    const size = needsSize
+      ? readSize(await this.#say(device, sizeCommand))
+      : { width: 1, height: 1 };
+    await this.#say(device, actionCommand(action, size), actMs);
+    if (action.type !== "text" || canBeTyped(action.text)) return;
+    const { videoProgram } = this.#options;
+    if (!videoProgram)
+      throw new DeviceRefused("Only short text with plain letters can be typed on this computer.");
+    await scrcpyPaste(this.#reached(), videoProgram, device, action.text);
+  }
+
+  async install(device: string, file: Readable, size: number, signal: AbortSignal): Promise<void> {
+    const socket = await this.#reached().device(device, `exec:${installCommand(size)}`);
+    const printed: Buffer[] = [];
+    socket.on("data", (bytes: Buffer) => printed.push(bytes));
+    const ended = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+    const limit = AbortSignal.any([signal, AbortSignal.timeout(installMs)]);
+    const stop = () => socket.destroy();
+    limit.addEventListener("abort", stop, { once: true });
+    try {
+      await pipeline(file, socket, { end: false }).catch(() => {});
+      await ended;
+    } finally {
+      limit.removeEventListener("abort", stop);
+      socket.destroy();
+    }
+    signal.throwIfAborted();
+    if (limit.aborted) throw new DeviceRefused("The device took over five minutes to install it.");
+    checkInstalled(Buffer.concat(printed).toString("utf8"));
+  }
+
+  async open(device: string, target: OpenTarget): Promise<void> {
+    checkOpened(await this.#say(device, openCommand(target), openMs), target);
+  }
+
+  async log(device: string, wish: DeviceLogWish): Promise<string> {
+    const printed = await this.#say(device, logCommand(wish));
+    if (printed.trim() === noSuchApp) throw new DeviceRefused(`The device has no app ${wish.app}.`);
+    return printed;
   }
 
   #logOnce(problem: string): void {

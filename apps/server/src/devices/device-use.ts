@@ -1,0 +1,236 @@
+import {
+  maxDeviceCountdown,
+  type DeviceAct,
+  type DeviceUse as ShownUse,
+} from "@whaleshark/protocol";
+import type { SessionClock } from "../timeline.ts";
+
+/** How long after the last touch of the person the agent goes on. */
+const personMs = 30_000;
+/** How long a call of an agent waits for its turn. */
+const maxWaitMs = 60_000;
+/** How long an agent keeps a device between two actions, while its turn goes on. */
+const keepMs = 3 * 60_000;
+/** How long an action is still shown after it ended, as many are too short to read. */
+const showMs = 3_000;
+const checkMs = 1_000;
+
+/** The wait for a device ended, because the person or the agent of another session uses it. */
+export class DeviceBusy extends Error {
+  /** The other session. Undefined for the person. */
+  readonly session: string | undefined;
+
+  constructor(session?: string) {
+    super("The device is in use");
+    this.session = session;
+  }
+}
+
+interface Use {
+  session?: string;
+  /** The calls of the session that wait or run. */
+  calls: number;
+  isActing: boolean;
+  act?: DeviceAct;
+  actedAt: number;
+  touchedAt?: number;
+  touches: number;
+}
+
+export interface DeviceUsesOptions {
+  clock: SessionClock;
+  /** Whether a turn of the session runs. */
+  isWorking: (session: string) => boolean;
+  /** Whether a person has a finger on the screen. */
+  isHeld: (device: string) => boolean;
+  /** What `of` gives may be different now. */
+  changed: () => void;
+}
+
+/** Who may act on each device: one agent at a time, and the person before any agent. */
+export class DeviceUses {
+  readonly #options: DeviceUsesOptions;
+  readonly #uses = new Map<string, Use>();
+  readonly #waiting = new Set<() => void>();
+  #timer: unknown;
+
+  constructor(options: DeviceUsesOptions) {
+    this.#options = options;
+  }
+
+  of(device: string): ShownUse | undefined {
+    const use = this.#uses.get(device);
+    if (!use?.session) return undefined;
+    const left = this.#personLeft(device, use);
+    const goesOnIn = Math.ceil(left / 1_000);
+    return {
+      session: use.session,
+      ...(use.act && !left && { act: use.act }),
+      ...(left && { person: goesOnIn <= maxDeviceCountdown ? { goesOnIn } : {} }),
+    };
+  }
+
+  /** How often a person has touched the device. */
+  touches(device: string): number {
+    return this.#uses.get(device)?.touches ?? 0;
+  }
+
+  touched(device: string): void {
+    const use = this.#use(device);
+    const isKnown = this.#personLeft(device, use) > maxDeviceCountdown * 1_000;
+    use.touches++;
+    use.touchedAt = this.#options.clock.now();
+    if (!isKnown) this.#update();
+  }
+
+  giveBack(device: string): void {
+    const use = this.#uses.get(device);
+    if (!use) return;
+    use.touchedAt = undefined;
+    this.#update();
+  }
+
+  /** Forgets the devices that are not there any more. */
+  keep(devices: ReadonlySet<string>): void {
+    for (const device of this.#uses.keys()) if (!devices.has(device)) this.#uses.delete(device);
+    for (const go of this.#waiting) go();
+  }
+
+  stop(): void {
+    this.#options.clock.clearTimeout(this.#timer);
+    this.#uses.clear();
+  }
+
+  /** Shows what an agent looks at, when it is the one that uses the device. Never waits. */
+  async look<T>(
+    device: string,
+    session: string,
+    act: DeviceAct,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const use = this.#uses.get(device);
+    if (use?.session !== session || use.isActing) return work();
+    this.#show(use, act);
+    try {
+      return await work();
+    } finally {
+      use.actedAt = this.#options.clock.now();
+    }
+  }
+
+  /**
+   * Does the work once no person and no other agent uses the device. Rejects with `DeviceBusy` after
+   * a minute, and with the reason of the signal when that fires first.
+   */
+  async run<T>(
+    device: string,
+    session: string,
+    act: DeviceAct,
+    signal: AbortSignal,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const until = this.#options.clock.now() + maxWaitMs;
+    const use = await this.#turn(signal, until, () => this.#claim(device, session));
+    try {
+      await this.#turn(signal, until, () => this.#begin(device, use, act));
+      try {
+        return await work();
+      } finally {
+        use.isActing = false;
+        use.actedAt = this.#options.clock.now();
+      }
+    } finally {
+      use.calls--;
+      this.#update();
+    }
+  }
+
+  #claim(device: string, session: string): Use | DeviceBusy {
+    const use = this.#use(device);
+    const owner = this.#ownerOf(use);
+    if (owner !== undefined && owner !== session) return new DeviceBusy(owner);
+    if (use.session !== session) use.act = undefined;
+    use.session = session;
+    use.calls++;
+    use.actedAt = this.#options.clock.now();
+    return use;
+  }
+
+  #begin(device: string, use: Use, act: DeviceAct): Use | DeviceBusy {
+    if (this.#personLeft(device, use)) return new DeviceBusy();
+    if (use.isActing) return new DeviceBusy(use.session);
+    use.isActing = true;
+    this.#show(use, act);
+    return use;
+  }
+
+  /** Asks again whenever something changed. `attempt` takes the turn at once when it is free. */
+  async #turn(signal: AbortSignal, until: number, attempt: () => Use | DeviceBusy): Promise<Use> {
+    for (;;) {
+      signal.throwIfAborted();
+      const got = attempt();
+      if (!(got instanceof DeviceBusy)) return got;
+      if (this.#options.clock.now() >= until) throw got;
+      const next = new Promise<void>((resolve) => {
+        const go = () => {
+          this.#waiting.delete(go);
+          signal.removeEventListener("abort", go);
+          resolve();
+        };
+        this.#waiting.add(go);
+        signal.addEventListener("abort", go, { once: true });
+      });
+      this.#tell();
+      await next;
+    }
+  }
+
+  #use(device: string): Use {
+    const known = this.#uses.get(device);
+    if (known) return known;
+    const use: Use = { calls: 0, isActing: false, actedAt: 0, touches: 0 };
+    this.#uses.set(device, use);
+    return use;
+  }
+
+  #show(use: Use, act: DeviceAct): void {
+    use.act = act;
+    use.actedAt = this.#options.clock.now();
+    this.#update();
+  }
+
+  #ownerOf(use: Use): string | undefined {
+    if (!use.session || use.calls > 0) return use.session;
+    const isKept = this.#options.clock.now() - use.actedAt < keepMs;
+    return isKept && this.#options.isWorking(use.session) ? use.session : undefined;
+  }
+
+  /** The milliseconds until the agent goes on, or 0 when no person uses the device. */
+  #personLeft(device: string, use: Use): number {
+    if (use.touchedAt === undefined) return 0;
+    if (this.#options.isHeld(device)) return personMs;
+    return Math.max(0, use.touchedAt + personMs - this.#options.clock.now());
+  }
+
+  #update(): void {
+    const now = this.#options.clock.now();
+    for (const [device, use] of this.#uses) {
+      if (use.touchedAt !== undefined && this.#options.isHeld(device)) use.touchedAt = now;
+      if (!this.#personLeft(device, use)) use.touchedAt = undefined;
+      if (!this.#ownerOf(use)) use.session = use.act = undefined;
+      if (!use.isActing && now - use.actedAt >= showMs) use.act = undefined;
+    }
+    this.#tell();
+    for (const go of this.#waiting) go();
+  }
+
+  #tell(): void {
+    this.#options.changed();
+    const uses = [...this.#uses.values()];
+    if (this.#timer !== undefined || !uses.some((use) => use.session || use.touchedAt)) return;
+    this.#timer = this.#options.clock.setTimeout(() => {
+      this.#timer = undefined;
+      this.#update();
+    }, checkMs);
+  }
+}
