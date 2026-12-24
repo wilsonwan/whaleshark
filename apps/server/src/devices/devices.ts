@@ -119,10 +119,8 @@ export class Devices {
   ): View {
     const line = new PictureLine({
       write: (data) => transfers.write(transfer, data),
-      renew: () => view.video?.renew(),
-      slow: () => {
-        if (view.quality === "high") queueMicrotask(() => this.#show(view, "low"));
-      },
+      renew: (waitMs) => view.video?.renew(waitMs),
+      slow: () => this.#showSmaller(view),
     });
     const view: View = {
       device,
@@ -195,13 +193,27 @@ export class Devices {
           : platform.video(device, quality, sink),
       failed: (problem) => {
         this.#options.log(`The ${quality} picture of a device failed: ${problem}`);
-        for (const view of [...this.#views].filter((each) => each.video === video)) {
+        for (const view of this.#viewsOf(video)) {
           if (quality === "still") this.#end(view, "failed");
           else this.#show(view, "still");
         }
       },
+      lagging: () => {
+        for (const view of this.#viewsOf(video)) this.#showSmaller(view);
+      },
     });
     return video;
+  }
+
+  #viewsOf(video: SharedVideo): View[] {
+    return [...this.#views].filter((view) => view.video === video);
+  }
+
+  /** Later, as both reasons are found while a picture is on its way to all views of its video. */
+  #showSmaller(view: View): void {
+    queueMicrotask(() => {
+      if (view.quality === "high") this.#show(view, "low");
+    });
   }
 
   #endGone(devices: readonly Device[]): void {

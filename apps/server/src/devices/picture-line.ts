@@ -12,13 +12,14 @@ const roundTripMs = 30_000;
 const renewAgainMs = 2_000;
 const slowWithinMs = 10_000;
 const slowTimes = 3;
+const slowFullMs = 1_000;
 
 export interface PictureLineOptions {
   /** Writes one data frame of the transfer. */
   write(data: Uint8Array): void;
-  /** Asks the device for a new full picture. */
-  renew(): void;
-  /** The line fell behind again and again, so that smaller pictures would serve it better. */
+  /** Asks the device for a new full picture, in `waitMs` at the soonest. */
+  renew(waitMs: number): void;
+  /** The line fell behind again and again, or takes long for one picture, so that smaller pictures would serve it better. */
   slow?(): void;
   /** Milliseconds that never go back. */
   now?: () => number;
@@ -28,23 +29,26 @@ interface Waiting {
   type: "size" | "full" | "change";
   pieces: Uint8Array[];
   since: number;
-  hasStarted: boolean;
+  startedAt?: number;
 }
 
 /**
  * Sends pictures to one client no faster than it confirms them, so that they never pile up in front
  * of the messages on the same connection: the buffers of SSH hold more than the unsent count of a
- * socket tells. The window of unconfirmed bytes grows while they arrive without waiting and shrinks
- * when they wait longer than `maxWaitMs`.
+ * socket tells. The window of unconfirmed bytes grows while a full one arrives without waiting, and
+ * shrinks when it waits longer than `maxWaitMs`.
  *
  * Each picture needs the one before it. A client that is behind therefore gets none of the waiting
- * pictures, and goes on with a new full one. A picture that has begun is always finished.
+ * pictures, and goes on with a new full one. A picture that has begun is always finished. On a line
+ * that takes long for a full picture, as much time passes before the next one is asked for, which
+ * leaves room for the messages.
  */
 export class PictureLine {
   readonly #options: PictureLineOptions;
   readonly #now: () => number;
   #queue: Waiting[] = [];
-  #sent: { end: number; at: number }[] = [];
+  #sent: { end: number; at: number; filledWindow: boolean }[] = [];
+  #arrived = 0;
   #total = 0;
   #confirmed = 0;
   #window = startWindow;
@@ -56,6 +60,9 @@ export class PictureLine {
   #renewedAt = -Infinity;
   #size: ScreenSize | undefined;
   #late: number[] = [];
+  #full: { end: number; startedAt: number } | undefined;
+  #fullMs = 0;
+  #restUntil = -Infinity;
 
   constructor(options: PictureLineOptions) {
     this.#options = options;
@@ -73,7 +80,7 @@ export class PictureLine {
   size(size: ScreenSize): void {
     if (size.width === this.#size?.width && size.height === this.#size.height) return;
     this.#size = size;
-    this.#queue = this.#queue.filter(({ hasStarted }) => hasStarted);
+    this.#queue = this.#queue.filter(({ startedAt }) => startedAt !== undefined);
     this.#needsFull = true;
     this.#queue.push(this.#waiting("size", [encodeDeviceSize(size.width, size.height)]));
     this.#pump();
@@ -103,16 +110,21 @@ export class PictureLine {
     const bytes = (received - this.#confirmed) >>> 0;
     if (bytes === 0 || bytes > this.unconfirmed) return;
     this.#confirmed += bytes;
-    let sentAt: number | undefined;
-    while (this.#sent.length && this.#sent[0]!.end <= this.#confirmed)
-      sentAt = this.#sent.shift()!.at;
-    if (sentAt !== undefined) this.#adapt(this.#now() - sentAt, bytes);
+    this.#arrived += bytes;
+    let sent: { at: number; filledWindow: boolean } | undefined;
+    while (this.#sent.length && this.#sent[0]!.end <= this.#confirmed) sent = this.#sent.shift();
+    if (sent) this.#adapt(this.#now() - sent.at, sent.filledWindow);
+    if (this.#full && this.#full.end <= this.#confirmed) {
+      this.#fullMs = this.#now() - this.#full.startedAt;
+      this.#full = undefined;
+      if (this.#fullMs > slowFullMs) this.#options.slow?.();
+    }
     this.#dropLate();
     this.#pump();
     if (this.#needsFull) this.#renew();
   }
 
-  #adapt(roundTrip: number, bytes: number): void {
+  #adapt(roundTrip: number, filledWindow: boolean): void {
     const now = this.#now();
     if (now - this.#shortestSince > roundTripMs) {
       this.#shortestBefore = this.#shortest;
@@ -122,7 +134,10 @@ export class PictureLine {
     this.#shortest = Math.min(this.#shortest, roundTrip);
     const waited = roundTrip - Math.min(this.#shortest, this.#shortestBefore);
     if (waited < maxWaitMs / 2) {
-      this.#window = Math.min(maxWindow, this.#window + bytes * (1 - waited / maxWaitMs));
+      if (!filledWindow) return;
+      const more = Math.min(this.#window, this.#arrived) * (1 - waited / maxWaitMs);
+      this.#window = Math.min(maxWindow, this.#window + more);
+      this.#arrived = 0;
     } else if (waited > maxWaitMs && now - this.#shrunkAt > roundTrip) {
       this.#window = Math.max(pieceBytes, this.#window * Math.max(0.3, maxWaitMs / waited));
       this.#shrunkAt = now;
@@ -130,19 +145,26 @@ export class PictureLine {
   }
 
   #waiting(type: Waiting["type"], pieces: Uint8Array[]): Waiting {
-    return { type, pieces, since: this.#now(), hasStarted: false };
+    return { type, pieces, since: this.#now() };
   }
 
   #dropPictures(): void {
-    this.#queue = this.#queue.filter(({ type, hasStarted }) => type === "size" || hasStarted);
+    this.#queue = this.#queue.filter(
+      ({ type, startedAt }) => type === "size" || startedAt !== undefined,
+    );
   }
 
   #dropLate(): void {
     const now = this.#now();
-    const oldest = this.#queue.find(({ type, hasStarted }) => type === "change" && !hasStarted);
+    const oldest = this.#queue.find(
+      ({ type, startedAt }) => type === "change" && startedAt === undefined,
+    );
     if (!oldest || now - oldest.since <= maxWaitMs) return;
-    this.#queue = this.#queue.filter(({ type, hasStarted }) => type !== "change" || hasStarted);
+    this.#queue = this.#queue.filter(
+      ({ type, startedAt }) => type !== "change" || startedAt !== undefined,
+    );
     this.#needsFull = true;
+    this.#restUntil = now + this.#fullMs;
     this.#late = [...this.#late.filter((at) => now - at < slowWithinMs), now];
     if (this.#late.length < slowTimes) return;
     this.#late = [];
@@ -152,21 +174,31 @@ export class PictureLine {
   #renew(): void {
     const now = this.#now();
     if (this.#queue.length || now - this.#renewedAt < renewAgainMs) return;
-    this.#renewedAt = now;
-    this.#options.renew();
+    const wait = Math.max(0, this.#restUntil - now);
+    this.#renewedAt = now + wait;
+    this.#options.renew(wait);
+  }
+
+  /** What waited behind a full picture was not late, so its time begins now. */
+  #finishFull(startedAt: number): void {
+    this.#full = { end: this.#total, startedAt };
+    for (const waiting of this.#queue) waiting.since = this.#now();
   }
 
   #pump(): void {
     for (let next = this.#queue[0]; next; next = this.#queue[0]) {
+      const startedAt = next.startedAt ?? this.#now();
       while (next.pieces.length) {
         if (this.unconfirmed >= this.#window) return;
-        next.hasStarted = true;
+        next.startedAt = startedAt;
         const piece = next.pieces.shift()!;
         this.#total += piece.length;
-        this.#sent.push({ end: this.#total, at: this.#now() });
+        const filledWindow = this.unconfirmed >= this.#window;
+        this.#sent.push({ end: this.#total, at: this.#now(), filledWindow });
         this.#options.write(piece);
       }
       this.#queue.shift();
+      if (next.type === "full") this.#finishFull(startedAt);
     }
   }
 }

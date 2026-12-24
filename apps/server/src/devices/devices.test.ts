@@ -182,6 +182,27 @@ describe("the devices of a server", () => {
     expect([platform.running.length, platform.watchers]).toEqual([0, 0]);
   });
 
+  test("go on in the low quality when the device cannot encode the high one in time", async () => {
+    const { platform, clock, connect } = setup();
+    const [first, second] = [connect(), connect()];
+    await first.call("devices.attach", attach);
+    await second.call("devices.attach", attach);
+    const { sink } = platform.videos[0]!;
+    const tenPictures = async (startLag: number, lagEach: number) => {
+      for (let i = 0; i < 10; i++) {
+        clock.advance(200);
+        sink.picture(picture(clock.now() - startLag - i * lagEach, i === 0));
+      }
+      await settled();
+    };
+    await tenPictures(5_000, 0);
+    await tenPictures(5_400, 0);
+    await tenPictures(5_000, 90);
+    expect(platform.running.map(({ quality }) => quality)).toEqual(["high"]);
+    await tenPictures(5_600, 100);
+    expect(platform.running.map(({ quality }) => quality)).toEqual(["low"]);
+  });
+
   test("start a video that ended again, and go over to single images when that does not help", async () => {
     const { platform, clock, logs, connect } = setup();
     const client = connect();

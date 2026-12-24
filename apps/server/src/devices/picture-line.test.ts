@@ -16,6 +16,7 @@ function onLine(bytesPerMs: number, travelMs = 0) {
   let total = 0;
   let received = 0;
   let renewed = 0;
+  let renewAt = Infinity;
   let slowed = 0;
   const waits: number[] = [];
   const seen: (DevicePicture | { width: number; height: number })[] = [];
@@ -24,7 +25,10 @@ function onLine(bytesPerMs: number, travelMs = 0) {
   const confirms: { at: number; received: number }[] = [];
   const line = new PictureLine({
     now: () => now,
-    renew: () => renewed++,
+    renew: (waitMs) => {
+      renewed++;
+      renewAt = now + waitMs;
+    },
     slow: () => slowed++,
     write: (data) => {
       total += data.length;
@@ -52,6 +56,12 @@ function onLine(bytesPerMs: number, travelMs = 0) {
       for (let passed = 0; passed < ms; passed++) step();
     },
     times: () => seen.flatMap((each) => ("time" in each ? [each.time] : [])),
+    /** Whether the device sends the full picture that was asked for. */
+    takeRenewed() {
+      const isDue = renewAt <= now;
+      if (isDue) renewAt = Infinity;
+      return isDue;
+    },
     get total() {
       return total;
     },
@@ -83,12 +93,10 @@ describe("the pictures to one client", () => {
   test("never pile up on a slow line, and go on with a new full one", () => {
     const at = onLine(125);
     let isFull = true;
-    let asked = 0;
     for (let i = 0; i < 1000; i++) {
       at.line.picture(picture(i, isFull ? 36_000 : 8_000, isFull));
       at.run(16);
-      isFull = at.renewed > asked;
-      asked = at.renewed;
+      isFull = at.takeRenewed();
     }
     expect(at.renewed).toBeGreaterThan(3);
     expect(at.slowed).toBeGreaterThan(0);
@@ -97,6 +105,42 @@ describe("the pictures to one client", () => {
     const seen = at.seen.filter((each) => "time" in each);
     for (const [i, each] of seen.entries())
       if (i > 0 && !each.isFull) expect(each.time).toBe(seen[i - 1]!.time + 1);
+  });
+
+  test("leave room for messages on a line that takes long for each full one", () => {
+    const at = onLine(125);
+    let isFull = true;
+    for (let i = 0; i < 600; i++) {
+      at.line.picture(picture(i, isFull ? 60_000 : 8_000, isFull));
+      at.run(33);
+      isFull = at.takeRenewed();
+    }
+    const fullPictures = at.seen.filter((each) => "time" in each && each.isFull).length;
+    expect(fullPictures).toBeGreaterThan(10);
+    expect(at.total).toBeLessThan(600 * 33 * 125 * 0.75);
+  });
+
+  test("follow a full one that took long, when the line is fast enough for the changes", () => {
+    const at = onLine(250);
+    at.line.picture(picture(0, 60_000, true));
+    for (let i = 1; i <= 90; i++) {
+      at.run(33);
+      at.line.picture(picture(i, 2_000));
+    }
+    at.run(500);
+    expect(at.renewed).toBe(0);
+    expect(at.times()).toHaveLength(91);
+  });
+
+  test("tell of a line that takes too long for one full picture", () => {
+    const at = onLine(62);
+    at.line.picture(picture(0, 50_000, true));
+    at.run(700);
+    expect(at.slowed).toBe(0);
+    at.run(300);
+    at.line.picture(picture(1, 80_000, true));
+    at.run(1_500);
+    expect(at.slowed).toBe(1);
   });
 
   test("use a long line in full", () => {

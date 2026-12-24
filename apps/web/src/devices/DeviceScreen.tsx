@@ -25,6 +25,8 @@ function look(size: Size): CSSProperties {
     aspectRatio: `${size.width} / ${size.height}`,
     width: `min(100cqw, 100cqh * ${ratio})`,
     borderRadius: corner(size, 0.1),
+    background: "black",
+    color: "white",
   };
 }
 
@@ -51,10 +53,7 @@ export function DeviceScreen({ port, device }: { port: DevicePort; device: Devic
   return (
     <div className="flex min-h-0 flex-1 px-4 pt-1 pb-4">
       <div className="@container-size grid min-h-0 min-w-0 flex-1 place-items-center">
-        <div
-          className="relative grid max-h-full bg-black p-1.5 ring-1 ring-line-strong"
-          style={look(size)}
-        >
+        <div className="relative grid max-h-full p-1.5 ring-1 ring-line-strong" style={look(size)}>
           <canvas
             ref={canvas}
             role="img"
@@ -65,7 +64,7 @@ export function DeviceScreen({ port, device }: { port: DevicePort; device: Devic
           {(phase === "waiting" || phase === "ended") && (
             <div
               role="status"
-              className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-white"
+              className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center"
             >
               {phase === "waiting" ? (
                 "Waiting for the picture"

@@ -8,12 +8,16 @@ const renewEveryMs = 250;
 const againMs = 500;
 const withinMs = 60_000;
 const maxEnds = 4;
+const maxLagMs = 500;
+const lagsForMs = 1_000;
 
 export interface SharedVideoOptions {
   start(sink: VideoSink): Video;
   clock: SessionClock;
   /** The video ended too often in a short time, and is not started again. */
   failed(problem: string): void;
+  /** The device takes longer and longer to encode its pictures, as on a busy computer. */
+  lagging(): void;
 }
 
 /** One video of a device for all who watch it. It runs while there is anybody. */
@@ -25,7 +29,10 @@ export class SharedVideo {
   #ends: number[] = [];
   #startTimer: unknown;
   #renewTimer: unknown;
+  #renewsAt = 0;
   #renewedAt = -Infinity;
+  #shortestWay = Infinity;
+  #lagsSince: number | undefined;
 
   constructor(options: SharedVideoOptions) {
     this.#options = options;
@@ -47,15 +54,18 @@ export class SharedVideo {
   }
 
   /** Everybody gets the new full picture, so requests that come together become one. */
-  renew(): void {
-    if (this.#renewTimer !== undefined) return;
+  renew(waitMs = 0): void {
     const { clock } = this.#options;
-    const wait = Math.max(0, this.#renewedAt + renewEveryMs - clock.now());
+    const now = clock.now();
+    const at = Math.max(now + waitMs, this.#renewedAt + renewEveryMs);
+    if (this.#renewTimer !== undefined && this.#renewsAt <= at) return;
+    clock.clearTimeout(this.#renewTimer);
+    this.#renewsAt = at;
     this.#renewTimer = clock.setTimeout(() => {
       this.#renewTimer = undefined;
       this.#renewedAt = clock.now();
       this.#video?.renew();
-    }, wait);
+    }, at - now);
   }
 
   stop(): void {
@@ -68,8 +78,21 @@ export class SharedVideo {
     this.#size = undefined;
   }
 
+  /** The clock of the device is not ours, so the picture that came fastest is the measure. */
+  #measureLag(time: number): void {
+    const now = this.#options.clock.now();
+    this.#shortestWay = Math.min(this.#shortestWay, now - time);
+    if (now - time - this.#shortestWay <= maxLagMs) this.#lagsSince = undefined;
+    else this.#lagsSince ??= now;
+    if (this.#lagsSince === undefined || now - this.#lagsSince < lagsForMs) return;
+    this.#lagsSince = undefined;
+    this.#options.lagging();
+  }
+
   #start(): void {
     const { clock } = this.#options;
+    this.#shortestWay = Infinity;
+    this.#lagsSince = undefined;
     this.#video = this.#options.start({
       size: (size) => {
         this.#size = size;
@@ -77,6 +100,7 @@ export class SharedVideo {
       },
       picture: (picture: DevicePicture) => {
         for (const line of this.#lines) line.picture(picture);
+        this.#measureLag(picture.time);
       },
       ended: (problem) => {
         this.#video = undefined;
