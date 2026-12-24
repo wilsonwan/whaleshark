@@ -266,15 +266,20 @@ private fun ConversationBody(
                             !loading &&
                             request?.closed != true &&
                             (session.request == null || request != null)
-                Composer(
-                    controls,
-                    session,
-                    machine,
-                    state,
-                    room,
-                    if (asked) Ask(answered ?: request, connection, name, open, files) else null,
-                ) {
-                    store?.snapshot?.value?.items?.lastOrNull()?.seq ?: 0
+                Column {
+                    if (controls.answered && !asked && summary == null)
+                        NextPill(controls, nextRequest)
+                    Composer(
+                        controls,
+                        session,
+                        machine,
+                        state,
+                        room,
+                        if (asked) Ask(answered ?: request, connection, name, open, files)
+                        else null,
+                    ) {
+                        store?.snapshot?.value?.items?.lastOrNull()?.seq ?: 0
+                    }
                 }
             }
     }

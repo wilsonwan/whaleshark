@@ -468,6 +468,91 @@ class NextRequestTest : ShellFixture() {
         assertOthersWait(0)
     }
 
+    private val pill
+        get() = tag("next-pill")
+
+    @Test
+    fun anAnswerOffersTheNextSessionAndOpensNothingByItself() = runTest {
+        val fake = openList(3)
+        for (id in listOf("s1", "s2", "s3")) fake.play(id, Turn.APPROVAL)
+        flush()
+        tap("session-s1")
+        flush()
+        pill.assertDoesNotExist()
+        tap("choice-0")
+        flush()
+        assertEquals("s1", selected)
+        pill.assertTextEquals("2 more need you · Next").assertHeightIsAtLeast(32.dp)
+        pill.performClick()
+        flush()
+        assertEquals("s2", selected)
+        pill.assertDoesNotExist()
+        tap("choice-0")
+        flush()
+        pill.assertTextEquals("1 more needs you · Next")
+        tap("back")
+        flush()
+        tap("session-s2")
+        flush()
+        pill.assertDoesNotExist()
+        assertEquals(2, fake.params("sessions.answer").size)
+    }
+
+    @Test
+    fun theOfferGoesWhenThePersonWritesAndStaysAway() = runTest {
+        val fake = openList(2)
+        fake.play("s1", Turn.APPROVAL)
+        fake.play("s2", Turn.APPROVAL)
+        flush()
+        tap("session-s1")
+        flush()
+        tap("choice-0")
+        flush()
+        pill.assertExists()
+        tag("message").performTextReplacement("Also")
+        flush()
+        pill.assertDoesNotExist()
+        tag("message").performTextReplacement("")
+        flush()
+        pill.assertDoesNotExist()
+        assertOthersWait(1)
+    }
+
+    @Test
+    fun theOfferGoesWhenNothingWaitsAndALaterRequestDoesNotBringItBack() = runTest {
+        val fake = openList(2)
+        fake.play("s1", Turn.APPROVAL)
+        fake.play("s2", Turn.APPROVAL)
+        flush()
+        tap("session-s1")
+        flush()
+        tap("choice-0")
+        flush()
+        pill.assertExists()
+        fake.change(FakeMachine.session("s2"))
+        flush()
+        pill.assertDoesNotExist()
+        fake.play("s2", Turn.QUESTION)
+        flush()
+        assertOthersWait(1)
+        pill.assertDoesNotExist()
+    }
+
+    @Test
+    fun anAnswerThatFailedOffersNothing() = runTest {
+        val fake = openList(2)
+        fake.play("s1", Turn.APPROVAL)
+        fake.play("s2", Turn.APPROVAL)
+        flush()
+        tap("session-s1")
+        flush()
+        fake.failNext("sessions.answer", "queue_full", "The queue is full.")
+        tap("choice-0")
+        flush()
+        tag("request").assertExists()
+        pill.assertDoesNotExist()
+    }
+
     @Test
     fun aStaleTapCannotFollowAReplacementRequestOrAnOfflineSession() = runTest {
         val fake = openList()
