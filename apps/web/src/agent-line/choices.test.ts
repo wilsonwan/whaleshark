@@ -18,10 +18,10 @@ const list = (...models: Model[]): ModelList => ({ status: "listed", models });
 const labels = (items: { label: string }[]) => items.map((item) => item.label);
 
 test("a list that marks no default starts with one row for the agent's default", () => {
-  const items = modelItems(list(model("a"), model("b")), null);
+  const items = modelItems(list(model("a"), model("b")));
   expect(labels(items)).toEqual(["Agent's default", "A", "B"]);
   expect(items[0]!.value).toBe("");
-  expect(labels(modelItems(list(), null))).toEqual(["Agent's default"]);
+  expect(labels(modelItems(list()))).toEqual(["Agent's default"]);
 });
 
 test("providers are given only for an agent that lists models of several", () => {
@@ -32,7 +32,7 @@ test("providers are given only for an agent that lists models of several", () =>
     ["a", "One"],
     ["b", "Two"],
   ]);
-  expect(modelItems(several, null).map((item) => item.note)).toEqual([
+  expect(modelItems(several).map((item) => item.note)).toEqual([
     undefined,
     "One",
     "Two",
