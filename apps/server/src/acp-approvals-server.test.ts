@@ -135,7 +135,11 @@ describe("permissions", () => {
       title: "pnpm test",
       reason: null,
       subject: { kind: "command", command: "pnpm test" },
-      choices: [{ allows: true }, { allows: false }],
+      choices: [
+        { allows: true, reach: "once" },
+        { allows: true, reach: "always" },
+        { allows: false },
+      ],
     });
     const items = await finish(request, choose(request, false));
     expect(items.find((item) => item.kind === "tool")).toMatchObject({ status: "declined" });

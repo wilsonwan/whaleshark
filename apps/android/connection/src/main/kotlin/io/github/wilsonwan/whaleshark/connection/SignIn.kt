@@ -61,7 +61,11 @@ internal class SignIn(
             }
         when (result) {
             SignInResult.Success -> null
-            SignInResult.Rejected -> AttachResult.NeedsPerson(NeedsPersonReason.AuthRejected)
+            SignInResult.Rejected ->
+                AttachResult.NeedsPerson(
+                    if (questions == 0) NeedsPersonReason.KeyNotKnown
+                    else NeedsPersonReason.AuthRejected
+                )
             is SignInResult.Failed ->
                 (result.cause as? SignInStopped)?.failure
                     ?: AttachResult.Failed(cutMessage("Signing in to ${entry.name} failed."))

@@ -123,6 +123,7 @@ describe("hello and states", () => {
         "change-notices",
         "conversation-search",
         "dictation-recommend",
+        "say-instead",
         "portForwardStreams",
         "phoneDoor",
         "hub-reach",

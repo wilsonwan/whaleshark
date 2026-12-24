@@ -443,8 +443,7 @@ class Run implements Carrier {
       if (this.#phase !== "status" || this.#closed) return;
       for (const address of this.#banner.push(chunk)) {
         if (address === this.#browser) continue;
-        if (!this.#signIn)
-          return this.#needsPerson("Tailscale asks you to sign in. Press Connect.");
+        if (!this.#signIn) return this.#needsPerson("Tailscale asks you to sign in.");
         if (!this.#browser) {
           clearTimeout(this.#deadline);
           this.#deadline = setTimeout(() => this.#needsPerson("Sign-in timed out"), 300_000);

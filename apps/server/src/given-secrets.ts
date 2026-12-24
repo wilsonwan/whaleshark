@@ -27,6 +27,7 @@ const structural: ReadonlySet<string> = new Set([
   "automaticId",
   "status",
   "outcome",
+  "reach",
   "trigger",
   "change",
   "request",

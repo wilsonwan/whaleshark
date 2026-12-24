@@ -1,5 +1,5 @@
 import { Check } from "lucide-react";
-import { useCopy } from "../help";
+import { CopyLine } from "../help";
 import { Button } from "../ui/Button";
 import type { Account } from "../git";
 import { GitHubSignInButton, useGitHubSignIn } from "./Host";
@@ -19,7 +19,6 @@ export function GitHubStep({
   place: string;
   check: () => void;
 }) {
-  const [copied, copy] = useCopy();
   const signIn = useGitHubSignIn();
   if (reading.state === "checking")
     return (
@@ -66,19 +65,7 @@ export function GitHubStep({
           {!signIn && (
             <>
               <p className="text-muted">Run this in a terminal on {place}:</p>
-              <div className="flex items-center gap-2 rounded-card bg-fill py-2 pr-2 pl-3.5">
-                <code className="min-w-0 flex-1 text-code select-text wrap-anywhere">
-                  {command}
-                </code>
-                <Button size="small" onClick={() => void copy(command)}>
-                  {copied === "copied" ? "Copied" : "Copy"}
-                </Button>
-              </div>
-              {copied === "failed" && (
-                <p role="alert" className="text-small text-error">
-                  Could not copy it. Select the text instead.
-                </p>
-              )}
+              <CopyLine text={command} />
             </>
           )}
         </>

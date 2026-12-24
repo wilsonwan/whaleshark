@@ -16,6 +16,7 @@ import {
   itemIdSchema,
   timelineItemSchema,
   maxChoiceIdLength,
+  maxWrittenLength,
 } from "./timeline.ts";
 import {
   attachmentIdSchema,
@@ -312,6 +313,13 @@ export const answerSchema = z.discriminatedUnion("kind", [
     kind: z.literal("approval"),
     /** The id of one of the request's choices. */
     choice: boundedText(maxChoiceIdLength),
+    /**
+     * What to do instead, only with a choice that denies. The agent gets it as the reason, or as
+     * the person's next message when it takes no reason. Needs the feature `say-instead`.
+     */
+    instead: boundedText(maxWrittenLength)
+      .refine((text) => /\S/u.test(text), "expected more than white space")
+      .optional(),
   }),
   z.object({
     kind: z.literal("question"),

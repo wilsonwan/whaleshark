@@ -228,6 +228,7 @@ interface OpenPrompt {
 }
 
 const prompts = new Map<string, OpenPrompt>();
+let commandHooks: string[] = [];
 
 interface Incoming extends StandInMessage {
   priority: unknown;
@@ -248,7 +249,37 @@ const write = (message: unknown) => writeLine(JSON.stringify(message));
 const abortError = () =>
   Object.assign(new Error("The turn was interrupted"), { name: "AbortError" });
 
+const hookAnswers = new Map<string, () => void>();
+
+async function runHooks(prompt: StandInPrompt): Promise<void> {
+  for (const callback of commandHooks) {
+    if (prompt.tool !== "Bash") return;
+    const id = `hook_${++counter}`;
+    const done = new Promise<void>((resolve) => hookAnswers.set(id, resolve));
+    await write({
+      type: "control_request",
+      request_id: id,
+      request: {
+        subtype: "hook_callback",
+        callback_id: callback,
+        tool_use_id: prompt.toolUseId,
+        input: {
+          hook_event_name: "PreToolUse",
+          session_id: "stand-in",
+          transcript_path: "",
+          cwd: process.cwd(),
+          tool_name: prompt.tool,
+          tool_input: prompt.input,
+          tool_use_id: prompt.toolUseId,
+        },
+      },
+    });
+    await done;
+  }
+}
+
 async function ask(prompt: StandInPrompt, signal: AbortSignal | undefined): Promise<StandInAsked> {
+  await runHooks(prompt);
   const id = `req_${++counter}`;
   const answer = new Promise<StandInResponse>((resolve, reject) => {
     const open: OpenPrompt = { tool: prompt.tool, state: "open", settle: resolve };
@@ -569,6 +600,8 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
         !Object.keys(request.mcpServers ?? {}).length &&
         !Object.keys(request.sdkMcpServers ?? {}).length;
     }
+    const hooks = request.hooks as { PreToolUse?: { hookCallbackIds: string[] }[] } | undefined;
+    commandHooks = (hooks?.PreToolUse ?? []).flatMap((matcher) => matcher.hookCallbackIds);
     if (flags.includes("mute")) return;
     if (
       !writingTitle &&
@@ -804,7 +837,9 @@ input.on("line", (line) => {
   if (message.type === "control_request") {
     control(message.request_id, (message.request ?? {}) as Record<string, unknown>);
   } else if (message.type === "control_response") {
-    promptAnswered(message.response?.request_id, message.response ?? {});
+    const answered = message.response?.request_id;
+    if (typeof answered === "string") hookAnswers.get(answered)?.();
+    promptAnswered(answered, message.response ?? {});
   } else if (message.type === "user") {
     if (writingTitle) {
       lingering = true;

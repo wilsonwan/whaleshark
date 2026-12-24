@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.connection
 
 import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason.AuthRejected
+import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason.KeyNotKnown
 import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason.KeyUnreadable
 import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason.SignInNeeded
 import kotlin.time.Duration.Companion.milliseconds
@@ -79,7 +80,7 @@ class AttachSignInTest(private val path: OpeningPath) {
     fun aKeyTheServerDoesNotKnowIsRejectedInBothKindsOfAttempt() =
         runBlocking<Unit> {
             for (person in listOf(false, true)) {
-                assertEquals(AttachResult.NeedsPerson(AuthRejected), attach(ServerAuth(), person))
+                assertEquals(AttachResult.NeedsPerson(KeyNotKnown), attach(ServerAuth(), person))
             }
             phone.prompts.askedNothing()
         }

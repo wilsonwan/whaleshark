@@ -92,7 +92,11 @@ describe("approvals", () => {
       subject,
       title: "Run",
       reason: null,
-      choices: [{ allows: true }, { allows: false }],
+      choices: [
+        { allows: true, reach: "once" },
+        { allows: true, reach: "always" },
+        { allows: false },
+      ],
     });
     const key = events.find((e) => e.type === "request")!.key;
     requests.answer(key, { kind: "approval", choice: approval().choices[0]!.id });
@@ -106,7 +110,7 @@ describe("approvals", () => {
       const reply = requests.permission(0, ask(), false, false, false);
       requests.answer(events.find((e) => e.type === "request")!.key, {
         kind: "approval",
-        choice: approval().choices[1]!.id,
+        choice: approval().choices.find((choice) => !choice.allows)!.id,
       });
       expect(await reply).toMatchObject({ outcome: { optionId: "reject_once" } });
       if (completed) update({ sessionUpdate: "tool_call_update", status: "completed" });
@@ -116,6 +120,25 @@ describe("approvals", () => {
         content: { status: completed ? "done" : "declined" },
       });
     }
+  });
+
+  test.each([
+    ["For this session", "session"],
+    ["Allow for the rest of this session", "session"],
+    ["Allow in every session", "always"],
+    ["Do not ask again, not only for this session", "always"],
+    ["Always allow", "always"],
+  ])("a lasting option named %s reaches %s", (name, reach) => {
+    const { requests, approval } = harness();
+    const lasting = { kind: "allow_always", optionId: "l", name };
+    void requests.permission(
+      0,
+      ask({ title: "Run", rawInput: { v: 1 } }, [...options.slice(2), lasting]),
+      false,
+      false,
+      false,
+    );
+    expect(approval().choices[0]).toMatchObject({ allows: true, reach });
   });
 
   test("unknown and duplicate ids cannot authorise an action, and both remembered sides map back exactly", async () => {
@@ -382,7 +405,7 @@ test("a permission arriving before the first tool update can still be declined",
     false,
   );
   expect(approval().subject).toEqual({ kind: "command", command: "pwd" });
-  requests.answer(events.find((e) => e.type === "request")!.key, { kind: "approval", choice: "1" });
+  requests.answer(events.find((e) => e.type === "request")!.key, { kind: "approval", choice: "2" });
   expect(await reply).toMatchObject({ outcome: { optionId: "reject_once" } });
   mapping.endTurn({ outcome: "done" });
   expect(events.at(-2)).toMatchObject({
@@ -563,7 +586,7 @@ test.each(["pnpm test secret-store.test.ts", "Run tests in trust folder", "Read 
     const manual = requests.permission(1, ask(fields), false, false, false);
     requests.answer(events.findLast((e) => e.type === "request")!.key, {
       kind: "approval",
-      choice: "1",
+      choice: "2",
     });
     expect(await manual).toMatchObject({ outcome: { optionId: "reject_once" } });
     update({ sessionUpdate: "tool_call_update", status: "failed" });

@@ -106,7 +106,7 @@ test("another instance shows its badge but has no setup actions", async () => {
   expect(screen.getByRole("note", { name: "Instance dev-1" }).textContent).toBe("dev-1");
   unmount();
   setup(offline, other);
-  await screen.findByText("No Whaleshark server is running on this computer.");
+  await screen.findByText("The server on this computer is not running.");
   expect(screen.queryByText("Install the server")).toBeNull();
 });
 test("the desktop bridge reader passes on only checked values", async () => {
@@ -199,7 +199,7 @@ test("another computer cannot offer the installation of this one", async () => {
   const remote = sshState(forgeId, offline);
   const machines = fakeMachines([localSummary(), sshSummary(forgeId, "Forge", remote)]);
   setup(remote, { machines: machines.part });
-  await screen.findByText("No Whaleshark server is running on Forge.");
+  await screen.findByText("The server on Forge is not running.");
   expect(screen.queryByText("Install the server")).toBeNull();
   const dialog = await settings();
   expect(
@@ -261,7 +261,7 @@ test("the setup message still retries this computer after choosing another machi
   await confirmInstall(user);
   act(() => fake.setState(remote));
   await act(async () => result.resolve({ ok: false, message: "Failed to install" }));
-  expect(screen.getByText("No Whaleshark server is running on Forge.")).toBeTruthy();
+  expect(screen.getByText("The server on Forge is not running.")).toBeTruthy();
   expect(screen.getByRole("alert").textContent).toBe("Failed to install");
   await user.click(screen.getByRole("button", { name: "Try again on this computer" }));
   expect(machines.mocks.retry).toHaveBeenCalledExactlyOnceWith("local");
@@ -739,4 +739,21 @@ test("a revised rollback shows the new restore and waits for another confirmatio
   await user.click(dialog.getByRole("button", { name: "Roll back" }));
   expect(rollback).toHaveBeenCalledTimes(2);
   expect(row.queryByRole("button", { name: "Dismiss" })).toBeNull();
+});
+
+test.each([
+  { state: "unavailable", message: "Connection refused" },
+  { state: "needs-person", reason: "auth", message: "" },
+  { state: "needs-person", reason: "host-key-changed", message: "" },
+])("a computer that nobody can get into has no second button: %o", async (refused) => {
+  const { machines, fake } = remoteSetup({ ...available, missing: "Forge needs tar." });
+  const page = await settings();
+  const row = within(await page.findByRole("group", { name: "Forge" }));
+  expect(await row.findByRole("button", { name: "Check again" })).toBeTruthy();
+  const state = sshState(forgeId, refused);
+  act(() => {
+    machines.set([localSummary(), sshSummary(forgeId, "Forge", state)]);
+    fake.setState(state);
+  });
+  expect(row.queryByRole("button", { name: "Check again" })).toBeNull();
 });

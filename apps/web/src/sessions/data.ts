@@ -314,6 +314,8 @@ export interface SetupSource<T extends Scope = []> {
 
 /** GitHub's own sign-in with a one-time code, on the source's computer. */
 export interface ForgeSignInSource {
+  /** The account as the server knows it, or as GitHub says with `refresh`. */
+  account: (refresh: boolean) => Promise<Outcome<Result<"forge.account">>>;
   /** Gives the id of the run, which `subscribe` then tells about. */
   start: (params: Params<"forge.signIn">) => Promise<Outcome<string>>;
   stop: (params: Params<"forge.signInStop">) => Promise<Outcome<void>>;

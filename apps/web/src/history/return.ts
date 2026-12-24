@@ -1,0 +1,82 @@
+import type { SessionSource, SourceState } from "../sessions";
+import {
+  currentView,
+  getHistory,
+  seenView,
+  showView,
+  subscribeHistory,
+  type View,
+} from "./history";
+
+export const openPlaceKey = "whaleshark.open-place";
+/** After this long the person has begun something else, and the place no longer opens. */
+export const returnLimitMs = 10_000;
+
+const fieldsOf = {
+  new: [],
+  start: [],
+  usage: [],
+  "coming-soon": ["feature"],
+  session: ["id"],
+  schedules: ["machine"],
+  forge: ["machine", "project", "tab"],
+} as const satisfies Record<View["kind"], readonly string[]>;
+
+function readPlace(): View | undefined {
+  try {
+    const view = JSON.parse(sessionStorage.getItem(openPlaceKey) ?? "null") as Record<
+      string,
+      unknown
+    > | null;
+    if (typeof view?.kind !== "string" || !Object.hasOwn(fieldsOf, view.kind)) return undefined;
+    const fields = fieldsOf[view.kind as View["kind"]];
+    return fields.every((field) => typeof view[field] === "string") ? (view as View) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function savePlace() {
+  try {
+    sessionStorage.setItem(openPlaceKey, JSON.stringify(seenView(getHistory())));
+  } catch {
+    return;
+  }
+}
+
+function reachable(view: View, state: SourceState | undefined) {
+  if (view.kind === "session") return state?.sessions.some(({ id }) => id === view.id);
+  if (view.kind === "schedules") return state?.machines.some(({ id }) => id === view.machine);
+  if (view.kind === "forge" && view.project)
+    return state?.projects.some(({ id }) => id === view.project);
+  return true;
+}
+
+/**
+ * Opens the place that was open before the page was loaded again, as soon as the source has it.
+ * The place is kept for as long as the window is there, so a new window starts without one.
+ */
+export function returnToOpenPlace(source: SessionSource): () => void {
+  const place = currentView(getHistory()).kind === "new" ? readPlace() : undefined;
+  const ends: (() => void)[] = [];
+  const stop = () => {
+    for (const end of ends.splice(0)) end();
+  };
+  const stopSaving = subscribeHistory(() => {
+    stop();
+    savePlace();
+  });
+  const open = () => {
+    if (place && reachable(place, source.getState())) showView(place);
+  };
+  if (place && place.kind !== "new") {
+    const timer = setTimeout(stop, returnLimitMs);
+    ends.push(() => clearTimeout(timer), source.subscribe(open));
+    if (place.kind === "session") ends.push(source.showReference(place.id));
+    open();
+  }
+  return () => {
+    stop();
+    stopSaving();
+  };
+}

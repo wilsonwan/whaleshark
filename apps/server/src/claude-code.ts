@@ -10,6 +10,8 @@ import {
   query,
   type CanUseTool,
   type EffortLevel,
+  type HookInput,
+  type HookJSONOutput,
   type Options,
   type PermissionResult,
   type Query,
@@ -267,6 +269,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       return claudeCodeBranchName(program, request, clock);
     },
     defaultModelAlias: defaultModelValue,
+    takesInstead: true,
     async listModels({ env, signal, clean }) {
       const program = options.locate(env);
       if (program === undefined) throw new Error(notInstalledText);
@@ -348,6 +351,9 @@ export function readSignedIn(stdout: string): boolean | undefined {
 const abortError = () =>
   Object.assign(new Error("Claude Code no longer needs the answer"), { name: "AbortError" });
 
+/** Most commands run without a question, and Claude Code runs few at once. */
+const maxKnownFolders = 64;
+
 interface PendingPrompt {
   call: PendingCall;
   resolve: (result: PermissionResult) => void;
@@ -363,6 +369,7 @@ class ClaudeCodeSession implements AdapterSession {
   #mode: PermissionMode;
   #model: string | null;
   #pending = new Map<string, PendingPrompt>();
+  #folders = new Map<string, string>();
   #interruptAsked = false;
   #clock: SessionClock;
   #learnCancels: (advertised: boolean) => void;
@@ -459,6 +466,7 @@ class ClaudeCodeSession implements AdapterSession {
       ...permissionOptions(open.mode, open.trusted),
       ...(tools && token !== undefined && toolOptions(tools.url, token)),
       canUseTool: (toolName, input, callOptions) => this.#ask(toolName, input, callOptions),
+      hooks: { PreToolUse: [{ matcher: "Bash", hooks: [(input) => this.#commandComes(input)] }] },
       disallowedTools: ["EnterPlanMode", "ExitPlanMode"],
       extraArgs: { "thinking-display": "summarized" },
       systemPrompt: { type: "preset", preset: "claude_code" },
@@ -713,6 +721,18 @@ class ClaudeCodeSession implements AdapterSession {
     );
   }
 
+  /** Claude Code names the folder of a command only to a hook, before it asks. */
+  #commandComes(input: HookInput): Promise<HookJSONOutput> {
+    if (input.hook_event_name === "PreToolUse") {
+      this.#folders.delete(input.tool_use_id);
+      this.#folders.set(input.tool_use_id, input.cwd);
+      const [oldest] = this.#folders.keys();
+      if (this.#folders.size > maxKnownFolders && oldest !== undefined)
+        this.#folders.delete(oldest);
+    }
+    return Promise.resolve({});
+  }
+
   #ask(...[toolName, input, options]: Parameters<CanUseTool>): Promise<PermissionResult> {
     const key = options.toolUseID;
     if (!this.#alive() || this.#pending.has(key) || options.signal.aborted) {
@@ -746,7 +766,15 @@ class ClaudeCodeSession implements AdapterSession {
         reject,
         release: () => options.signal.removeEventListener("abort", withdraw),
       });
-      this.#report({ type: "request", key, details: described.details });
+      const folder = this.#folders.get(key);
+      this.#folders.delete(key);
+      this.#report({
+        type: "request",
+        key,
+        details: described.details,
+        ...(folder !== undefined && { folder }),
+        ...(described.more && { more: true }),
+      });
     });
   }
 

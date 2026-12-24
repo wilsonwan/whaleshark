@@ -46,28 +46,29 @@ class PresentationTest {
                     connected.copy(throughHub = true) to
                         Status("Connected through the hub · 1.2.3", statusDone),
                     MachineState.Reconnecting(3001, "down\nagain") to
-                        Status("Reconnecting in 3 s · down again", statusWorking),
+                        Status("Cannot be reached", statusError),
                     MachineState.NotInstalled(NotInstalledReason.Missing, 0) to
-                        Status("Whaleshark is not installed", statusError),
+                        Status("Whaleshark is not installed", statusApprBadgeFg),
                     MachineState.NotInstalled(NotInstalledReason.Old, 0) to
-                        Status("The server needs an update", statusError),
+                        Status("The server needs an update", statusApprBadgeFg),
                     MachineState.NotRunning(0) to Status("The server is not running", statusError),
                     MachineState.Incompatible(connected.app, 3) to
-                        Status("Needs an update: the server speaks protocol 3", statusError),
+                        Status("This app needs an update", statusApprBadgeFg),
                     MachineState.Failed("box.ts.net could not be found.", 0) to
-                        Status("box.ts.net could not be found.", statusError),
+                        Status("Cannot be reached", statusError),
                 )
-            for ((state, status) in cases) assertEquals(status, state.status(1000))
+            for ((state, status) in cases) assertEquals(status, state.status())
             for ((reason, words) in
                 mapOf(
-                    NeedsPersonReason.HostKeyUnknown(address) to "unknown host key",
-                    changed to "changed host key",
-                    NeedsPersonReason.SignInNeeded to "sign-in needed",
-                    NeedsPersonReason.AuthRejected to "sign-in rejected",
-                    NeedsPersonReason.KeyUnreadable to "phone key unreadable",
+                    NeedsPersonReason.HostKeyUnknown(address) to "Has a host key to check",
+                    changed to "The host key changed",
+                    NeedsPersonReason.SignInNeeded to "Needs you to sign in",
+                    NeedsPersonReason.AuthRejected to "Did not accept the sign-in",
+                    NeedsPersonReason.KeyNotKnown to "Does not know this phone yet",
+                    NeedsPersonReason.KeyUnreadable to "This phone's key cannot be read",
                 )) assertEquals(
-                Status("Needs you · $words", statusApprBadgeFg),
-                MachineState.NeedsPerson(reason).status(0),
+                Status(words, statusApprBadgeFg),
+                MachineState.NeedsPerson(reason).status(),
             )
             assertEquals(listOf(changed), MachineState.NeedsPerson(changed).warnings())
             val both = listOf(changed, changed.copy(address = Address("fallback", 22)))

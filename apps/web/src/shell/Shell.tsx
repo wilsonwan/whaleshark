@@ -44,6 +44,8 @@ import {
   bottomHeights,
   getLayout,
   paneSizes,
+  closeSidebarOver,
+  sidebarOverlay,
   sidebarShown,
   toolsOverlay,
   setBottomHeight,
@@ -71,6 +73,7 @@ import { cx, openInSidebar } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem } from "../ui/Menu";
 import { KeyHint } from "../ui/KeyHint";
+import { noteReturnedFocus } from "../ui/returned-focus";
 import { ResizeHandle } from "../ui/ResizeHandle";
 import { comingSoon } from "./coming-soon";
 import { GettingStarted } from "../start";
@@ -98,6 +101,28 @@ let pendingFocus: Toggle | null = null;
 function closeOverTools() {
   pendingFocus = "tools";
   toggleTools();
+}
+
+function useLeaveOnEscape(over: boolean, leave: () => void) {
+  useEffect(() => {
+    if (!over) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !overlayOpen()) leave();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [over, leave]);
+}
+
+function Scrim({ onClose, className }: { onClose: () => void; className: string }) {
+  return (
+    <div
+      aria-hidden
+      data-scrim
+      className={cx("absolute inset-0 bg-backdrop", className)}
+      onClick={onClose}
+    />
+  );
 }
 
 function RegionToggle({
@@ -417,10 +442,11 @@ function viewTitle(view: View) {
 function useFocusRescue(
   root: React.RefObject<HTMLDivElement | null>,
   state: Record<Toggle, boolean>,
+  sidebarOver: boolean,
 ) {
   const { sidebar, tools, bottom } = state;
   useLayoutEffect(() => {
-    const pending = pendingFocus;
+    const pending = pendingFocus ?? (sidebarOver ? "sidebar" : null);
     pendingFocus = null;
     const active = document.activeElement;
     const hidden = active?.closest("[inert][data-region]");
@@ -430,6 +456,7 @@ function useFocusRescue(
       ...root.current.querySelectorAll<HTMLElement>(`[data-toggle="${region}"]`),
     ].find((element) => !element.closest("[inert]"));
     if (!toggle || toggle === active) return;
+    noteReturnedFocus(toggle);
     toggle.focus();
     const pane = toggle.closest("[data-region]");
     if (!pane || document.activeElement === toggle) return;
@@ -438,7 +465,7 @@ function useFocusRescue(
     };
     pane.addEventListener("transitionend", focusOnceSeen, { once: true });
     return () => pane.removeEventListener("transitionend", focusOnceSeen);
-  }, [root, sidebar, tools, bottom]);
+  }, [root, sidebar, tools, bottom, sidebarOver]);
 }
 
 export function Shell({
@@ -471,7 +498,10 @@ export function Shell({
   const tools = state.tools && toolsFit;
   const sizes = paneSizes(state, window, tools);
   const sidebar = sidebarShown(state, window, tools);
-  useFocusRescue(root, { ...state, sidebar, tools });
+  const small = sidebarOverlay(window);
+  const sidebarOver = sidebar && small;
+  const beside = sidebar && !sidebarOver;
+  useFocusRescue(root, { ...state, sidebar, tools }, sidebarOver);
   const toolsWide = useToolsWide() && tools;
   const toolsOver = tools && !toolsWide && toolsOverlay(window);
   const sessionKey = shown ? `${shown.session.machine}:${shown.session.id}` : null;
@@ -502,14 +532,9 @@ export function Shell({
     pane.addEventListener("transitionend", focusTab, { once: true });
     return () => pane.removeEventListener("transitionend", focusTab);
   }, [tools, toolsOver]);
-  useEffect(() => {
-    if (!toolsOver) return;
-    const leave = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented && !overlayOpen()) closeOverTools();
-    };
-    document.addEventListener("keydown", leave);
-    return () => document.removeEventListener("keydown", leave);
-  }, [toolsOver]);
+  useLeaveOnEscape(toolsOver, closeOverTools);
+  useLeaveOnEscape(sidebarOver, closeSidebarOver);
+  useEffect(closeSidebarOver, [view]);
   useEffect(() => {
     const width = sessionKey ? arrangementFor(sessionKey).width : undefined;
     if (width !== undefined && width !== getLayout().state.toolsWidth)
@@ -525,21 +550,27 @@ export function Shell({
     />
   );
   const layout = (
-    <div ref={root} className="flex h-dvh w-full overflow-hidden bg-window text-ui text-primary">
-      <Region
-        as="aside"
-        region="sidebar"
-        label="Sidebar"
-        shown={sidebar}
-        axis="width"
-        size={sizes.sidebarWidth}
-        className="sidebar-metrics"
-      >
-        <SourceProvider source={directory ?? scope}>
-          <Sidebar desktop={desktop} shown={sidebar} />
-        </SourceProvider>
-      </Region>
-      {sidebar ? (
+    <div
+      ref={root}
+      className="relative flex h-dvh w-full overflow-hidden bg-window text-ui text-primary"
+    >
+      <div className={sidebarOver ? "absolute inset-y-0 left-0 z-40 bg-window" : "contents"}>
+        <Region
+          as="aside"
+          region="sidebar"
+          label="Sidebar"
+          shown={sidebar}
+          axis="width"
+          size={sizes.sidebarWidth}
+          className="sidebar-metrics"
+        >
+          <SourceProvider source={directory ?? scope}>
+            <Sidebar desktop={desktop} shown={sidebar} />
+          </SourceProvider>
+        </Region>
+      </div>
+      {sidebarOver ? <Scrim onClose={closeSidebarOver} className="z-35" /> : null}
+      {beside ? (
         <ResizeHandle
           label="Resize sidebar"
           orientation="vertical"
@@ -554,10 +585,10 @@ export function Shell({
       <div
         className={cx(
           "flex min-w-0 flex-1 flex-col py-2 pr-2 transition-[padding] duration-(--motion-panel) ease-out",
-          !sidebar && "pl-2",
+          !beside && "pl-2",
         )}
       >
-        {!sidebar && (
+        {!beside && (
           <SourceProvider source={directory ?? scope}>
             <div className="flex max-h-72 shrink-0 flex-col gap-2 overflow-y-auto not-empty:mb-2">
               <AllCloneNotices className="sheet bg-sheet" />
@@ -568,7 +599,7 @@ export function Shell({
         <div className="relative flex min-h-0 flex-1">
           <main
             aria-label="Main"
-            inert={toolsWide}
+            inert={toolsWide || sidebarOver}
             className={cx("sheet bg-sheet flex min-w-0 flex-1 flex-col", toolsWide && "hidden")}
           >
             <TopBar desktop={desktop} className="@container">
@@ -577,7 +608,7 @@ export function Shell({
                   instance?.kind === "other" ? "flex min-w-0 flex-1 items-center gap-1" : "contents"
                 }
               >
-                {sidebar ? null : (
+                {beside ? null : (
                   <>
                     <AppMenu />
                     <RegionToggle
@@ -586,7 +617,7 @@ export function Shell({
                       icon={<PanelLeft />}
                       shown={false}
                     />
-                    <HistoryButtons />
+                    {!small && <HistoryButtons />}
                   </>
                 )}
                 {client ? null : shown ? (
@@ -617,7 +648,7 @@ export function Shell({
                 )}
               >
                 <div ref={header.setButtons} className="flex items-center gap-1 empty:hidden" />
-                {(!sidebar || !needsYouListed) && (
+                {(!beside || !needsYouListed) && (
                   <NextRequest
                     compact
                     onEmpty={() =>
@@ -655,14 +686,7 @@ export function Shell({
               )}
             </header.Provider>
           </main>
-          {toolsOver ? (
-            <div
-              aria-hidden
-              data-scrim
-              className="absolute inset-0 z-20 rounded-sheet bg-backdrop"
-              onClick={closeOverTools}
-            />
-          ) : null}
+          {toolsOver ? <Scrim onClose={closeOverTools} className="z-20 rounded-sheet" /> : null}
           <div
             className={cx(
               "flex min-w-0 shrink-0",

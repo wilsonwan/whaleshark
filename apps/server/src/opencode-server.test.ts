@@ -276,10 +276,11 @@ describe("on one server", () => {
     expect(permission.details).toEqual({
       kind: "approval",
       title: "shell",
+      asks: "Run this command?",
       reason: null,
       subject: { kind: "command", command: "echo test" },
       choices: [
-        { id: "once", label: "Allow once", allows: true },
+        { id: "once", label: "Allow once", allows: true, reach: "once" },
         { id: "reject", label: "Deny", allows: false },
       ],
     });

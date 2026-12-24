@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi, onTestFinished } from "vite-plus/test";
 import type { FileChange } from "../diff";
-import type { Session, Outcome } from "../sessions";
-import { errorCode } from "@whaleshark/protocol";
+import type { ConnectionStatus, Outcome, Session } from "../sessions";
+import { errorCode, sayInsteadFeature } from "@whaleshark/protocol";
 import {
   createMockDictationSource,
   createMockSource,
@@ -116,14 +116,14 @@ describe("an approval", () => {
         parts[index]!.compareDocumentPosition(part) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
     expect(body.queryByRole("button")).toBeNull();
-    expect(within(region).getByRole("button", { name: "Approve once" })).toBeTruthy();
+    expect(within(region).getByRole("button", { name: "Allow" })).toBeTruthy();
   });
 
-  test("shows its command in full, and a button per choice with the careful ones first and the first that allows last and primary, each sending its own choice", async () => {
+  test("whose server does not say how far each choice reaches shows its command in full, and a button per choice with the careful ones first and the first that allows last and primary, each sending its own choice", async () => {
     const command = `${"x".repeat(10_000)}\nsecond line`;
     const choices = approvalChoices([
-      { id: "yes", label: "Approve once", allows: true },
-      { id: "always", label: "Approve for session", allows: true },
+      { id: "yes", label: "Allow it", allows: true },
+      { id: "always", label: "Allow the tests", allows: true },
       { id: "no", label: "Deny", allows: false },
     ]);
     const { user, source } = start([
@@ -133,13 +133,13 @@ describe("an approval", () => {
     await open();
     const region = card("Run this command?");
     expect(region.querySelector("pre")?.textContent).toBe(command);
-    expect(buttonNames(region)).toEqual(["Deny", "Approve for session", "Approve once"]);
-    const approve = within(region).getByRole("button", { name: "Approve once" });
+    expect(buttonNames(region)).toEqual(["Deny", "Allow the tests", "Allow it"]);
+    const approve = within(region).getByRole("button", { name: "Allow it" });
     expect(approve.className).toContain("bg-accent");
     expect(within(region).getByRole("button", { name: "Deny" }).className).not.toContain(
       "bg-accent",
     );
-    await user.click(within(region).getByRole("button", { name: "Approve for session" }));
+    await user.click(within(region).getByRole("button", { name: "Allow the tests" }));
     expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "approval", choice: "always" });
   });
 
@@ -172,7 +172,7 @@ describe("an approval", () => {
     const second = within(region).getByRole("region", { name: "Diff of b.ts" });
     expect(second.querySelectorAll("[data-line]")).toHaveLength(40);
     expect(within(region).queryByText(/lines not shown/)).toBeNull();
-    expect(buttonNames(region).slice(-3)).toEqual(["Deny", "Approve for session", "Approve once"]);
+    expect(buttonNames(region).slice(-2)).toEqual(["Deny", "Allow"]);
   });
 
   test("keeps the reason before another tool's name and input", async () => {
@@ -194,6 +194,112 @@ describe("an approval", () => {
     const details = within(region).getByText("Details").closest("details")!;
     expect(details.open).toBe(false);
     expect(details.querySelector("pre")?.textContent).toBe('{ "url": "https://x" }');
+  });
+});
+
+describe("how far a yes reaches", () => {
+  const asks = "Install the package zod?";
+  const reaching = approvalChoices([
+    { id: "once", label: "Allow once", allows: true, reach: "once" },
+    { id: "session", label: "Allow for this session", allows: true, reach: "session" },
+    { id: "folder", label: "Allow — It", allows: true, reach: "always", words: "In this folder" },
+    { id: "deny", label: "Deny", allows: false },
+  ]);
+
+  test("asks in the words of the server, lists only what the agent offers, and the button says what was picked", async () => {
+    const { user, source } = start([asking(approvalRequest("r1", { asks, choices: reaching }))]);
+    const answer = vi.spyOn(source, "answer");
+    await open();
+    const region = card(asks);
+    expect(region.querySelector("pre")?.textContent).toBe("pnpm test");
+    const line = within(region).getByRole("combobox", { name: "How far this reaches" });
+    expect(line.textContent).toBe("Only this time");
+    expect(buttonNames(region)).toEqual(["Deny", "Allow"]);
+    await user.click(line);
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+      "Only this time",
+      "For the rest of this session",
+      "Always: In this folder",
+    ]);
+    await user.click(screen.getByRole("option", { name: "For the rest of this session" }));
+    expect(buttonNames(region)).toEqual(["Deny", "Allow for now"]);
+    await user.click(line);
+    await user.click(await screen.findByRole("option", { name: "Always: In this folder" }));
+    await user.click(within(region).getByRole("button", { name: "Always allow" }));
+    expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "approval", choice: "folder" });
+  });
+
+  test("shows no line when the only yes is for this time, and says it when the only yes lasts", async () => {
+    const only = (index: number) => approvalChoices([reaching[index]!, reaching[3]!] as never);
+    start([asking(approvalRequest("r1", { asks, choices: only(0) }))]);
+    await open();
+    expect(within(card(asks)).queryByRole("combobox")).toBeNull();
+    expect(within(card(asks)).queryByText("Only this time")).toBeNull();
+    cleanup();
+    start([asking(approvalRequest("r1", { asks, choices: only(2) }))]);
+    await open();
+    expect(within(card(asks)).getByText("Always: In this folder")).toBeTruthy();
+    expect(buttonNames(card(asks))).toEqual(["Deny", "Always allow"]);
+  });
+});
+
+describe("what to do instead", () => {
+  const field = () => screen.queryByRole("textbox", { name: "What to do instead" });
+
+  test("words turn the buttons into Send, which refuses with them, and the conversation keeps them", async () => {
+    const { user, source } = start([asking(approvalRequest())]);
+    const answer = vi.spyOn(source, "answer");
+    await open();
+    const region = card("Run this command?");
+    await user.click(field()!);
+    await user.keyboard("{Enter}");
+    expect(answer).not.toHaveBeenCalled();
+    await user.paste("  Only the web tests ");
+    expect(buttonNames(region)).toEqual(["Send"]);
+    expect(within(region).queryByRole("combobox")).toBeNull();
+    await user.clear(field()!);
+    expect(buttonNames(region)).toEqual(["Deny", "Allow"]);
+    await user.click(field()!);
+    await user.paste("Only the web tests");
+    await user.keyboard("{Enter}");
+    expect(answer).toHaveBeenCalledExactlyOnceWith("a", "r1", {
+      kind: "approval",
+      choice: "deny",
+      instead: "Only the web tests",
+    });
+    expect(await screen.findByText("You denied a command: “Only the web tests”")).toBeTruthy();
+  });
+
+  test("the words stay when the answer fails", async () => {
+    const { user, source } = start([asking(approvalRequest())]);
+    vi.spyOn(source, "answer").mockResolvedValue({
+      ok: false,
+      failure: { message: "The queue is full.", code: errorCode.invalidParams },
+    });
+    await open();
+    await user.click(field()!);
+    await user.paste("Only the web tests");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("The queue is full.")).toBeTruthy();
+    expect((field() as HTMLTextAreaElement).value).toBe("Only the web tests");
+  });
+
+  test.each([
+    [[sayInsteadFeature], true],
+    [[], false],
+  ])("a server with the features %j shows the field: %s", async (features, shown) => {
+    const { source } = start([asking(approvalRequest())]);
+    const status = {
+      source: "server",
+      machine: "cellar",
+      live: true,
+      tooOld: false,
+      state: { state: "connected", machine: "cellar", features },
+    } as unknown as ConnectionStatus;
+    vi.spyOn(source, "getConnection").mockReturnValue(status);
+    await open();
+    expect(!!field()).toBe(shown);
+    expect(buttonNames(card("Run this command?"))).toEqual(["Deny", "Allow"]);
   });
 });
 
@@ -448,15 +554,13 @@ describe("answering", () => {
     const region = card("Run this command?");
     await user.click(within(region).getByRole("button", { name: "Deny" }));
     expect(spy).toHaveBeenCalledWith("a", "r1", { kind: "approval", choice: "deny" });
-    const choices = ["Approve once", "Approve for session", "Deny"].map((name) =>
-      within(region).getByRole("button", { name }),
-    );
+    const choices = ["Allow", "Deny"].map((name) => within(region).getByRole("button", { name }));
     for (const button of choices) {
       expect(button.getAttribute("aria-disabled")).toBe("true");
       expect(button.getAttribute("aria-busy")).toBe("true");
       expect(button.tabIndex).toBe(0);
     }
-    expect(choices[2]!.querySelector("[data-pending]")).not.toBeNull();
+    expect(choices[1]!.querySelector("[data-pending]")).not.toBeNull();
     expect(choices[0]!.querySelector("[data-pending]")).toBeNull();
     expect(queryCard()).not.toBeNull();
     await release();
@@ -663,7 +767,7 @@ describe("loading the request", () => {
     const region = screen.getByRole("region", { name: "Approval needed" });
     const line = within(region).getByText("Loading the request…").closest("[role=status]")!;
     expect(line).toBeTruthy();
-    expect(within(region).queryByRole("button", { name: "Approve once" })).toBeNull();
+    expect(within(region).queryByRole("button", { name: "Allow" })).toBeNull();
     await release();
     expect(card("Run this command?")).toBeTruthy();
     expect(loading()).toBeNull();
@@ -708,7 +812,7 @@ describe("a failed answer", () => {
       alert.compareDocumentPosition(within(region).getByRole("button", { name: "Deny" })) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    for (const name of ["Approve once", "Deny"]) {
+    for (const name of ["Allow", "Deny"]) {
       expect(within(region).getByRole("button", { name }).getAttribute("aria-disabled")).not.toBe(
         "true",
       );
@@ -717,7 +821,7 @@ describe("a failed answer", () => {
     await waitFor(() =>
       expect(within(region).getByRole("alert").textContent).toBe(requestClosedText),
     );
-    for (const name of ["Approve once", "Deny"]) {
+    for (const name of ["Allow", "Deny"]) {
       const button = within(region).getByRole("button", { name });
       expect(button.getAttribute("aria-disabled")).toBe("true");
       expect(button.getAttribute("aria-busy")).toBeNull();
@@ -816,7 +920,11 @@ test("folding clears a secret that was not given", async () => {
   expect(screen.getByLabelText("API key for staging")).toHaveProperty("value", "");
 });
 
-async function asked() {
+async function asked(
+  request: Request = questionRequest(),
+  title = "Sample agent has 2 questions",
+  name = "Your answer",
+) {
   const ticks = new Set<() => void>();
   const dictation = createMockDictationSource({
     pieces: ["Ports first"],
@@ -830,24 +938,24 @@ async function asked() {
       watchInputs: () => () => {},
     },
   });
-  const entry = asking(questionRequest());
+  const entry = asking(request);
   const source = createMockSource(
     {
       projects: [project("p1")],
       sessions: [entry],
-      timelines: { a: [openItem(questionRequest())] },
+      timelines: { a: [openItem(request)] },
     },
     quietAgent,
   );
   const answer = vi.spyOn(source, "answer");
   const { user } = renderApp({ source, dictation });
   await open();
-  const region = within(card("Sample agent has 2 questions"));
+  const region = within(card(title));
   const tick = () =>
     act(async () => {
       for (let turn = 0; turn < 3; turn++) for (const run of ticks) run();
     });
-  const field = region.getByRole<HTMLTextAreaElement>("textbox", { name: "Your answer" });
+  const field = region.getByRole<HTMLTextAreaElement>("textbox", { name });
   const message = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
   return { user, source, answer, region, tick, field, message };
 }
@@ -863,6 +971,25 @@ describe("dictating an answer", () => {
     await waitFor(() => expect(field.value).toBe("Ports first"));
     expect(region.getByRole("radio", { name: /Loop/ }).getAttribute("aria-checked")).toBe("false");
     expect(message().value).toBe("");
+  });
+
+  test("what to do instead can be spoken: Send waits for the words, and refuses with them", async () => {
+    const { user, answer, region, tick } = await asked(
+      approvalRequest(),
+      "Run this command?",
+      "What to do instead",
+    );
+    await user.click(region.getByRole("button", { name: "Dictate" }));
+    await user.click(region.getByRole("button", { name: "Send" }));
+    expect(answer).not.toHaveBeenCalled();
+    await tick();
+    await waitFor(() =>
+      expect(answer).toHaveBeenCalledWith("a", "r1", {
+        kind: "approval",
+        choice: "deny",
+        instead: "Ports first",
+      }),
+    );
   });
 
   test("the shortcut writes where the focus is", async () => {

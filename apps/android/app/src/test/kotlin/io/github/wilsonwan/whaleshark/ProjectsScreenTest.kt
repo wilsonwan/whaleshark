@@ -138,7 +138,7 @@ class ProjectsScreenTest : ShellFixture() {
             .write(listOf(saved.entry.copy(addresses = listOf(Address("192.168.1.3", 22)))))
         shell.load()
         assertNull(shell.machines.value!!.single().sessions)
-        compose.onNodeWithText("Needs you · local network permission").assertExists()
+        compose.onNodeWithText("Needs access to your local network").assertExists()
         tag("add-project").assertIsNotEnabled()
         compose.onNodeWithText("No projects on office yet.").assertDoesNotExist()
     }

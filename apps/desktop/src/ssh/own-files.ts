@@ -88,6 +88,12 @@ export class OwnSshFiles {
     return publicKey.toString("base64");
   }
 
+  /** The app's public key, as `authorized_keys` holds it. */
+  publicLine(): string {
+    const blob = Buffer.concat([text(keyType), text(Buffer.from(this.publicKey(), "base64"))]);
+    return `${keyType} ${blob.toString("base64")} whaleshark`;
+  }
+
   trust({ id, hostKeys = [], ownKey }: Pick<MachineEntry, "id" | "hostKeys" | "ownKey">): Trust {
     const alias = `whaleshark-${id}`;
     const name = `known-${id}`;

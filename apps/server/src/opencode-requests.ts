@@ -182,7 +182,7 @@ export function approval(data: Fields, clean: TextCleaner, log: (line: string) =
       reason: display(data.message, clean) || null,
       subject,
       choices: [
-        { id: "once", label: "Allow once", allows: true },
+        { id: "once", label: "Allow once", allows: true, reach: "once" },
         { id: "reject", label: "Deny", allows: false },
       ],
     },
