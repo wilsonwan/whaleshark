@@ -8,7 +8,7 @@ import { useReadAloud, PlayerBar } from "../read-aloud";
 import { useConversationSession } from "../conversation";
 import { useListAgentsWhenShown } from "../new-session/agents";
 import { visitedProject } from "../new-session/memory";
-import { arrivalWords } from "../requests";
+import { arrivalWords, NextPill } from "../requests";
 import { useSource, type SessionSource, ConversationProject, type Session } from "../sessions";
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
 import { SummaryPage } from "../session-summary";
@@ -82,6 +82,7 @@ function Conversation({ session }: { session: Session }) {
         />
         <div className="flex shrink-0 flex-col overflow-hidden [scrollbar-gutter:stable_both-edges]">
           <div data-column className={`${composerColumn} flex flex-col pb-2`}>
+            <NextPill session={session} />
             <Fragment key={session.id}>
               <Composer session={session} onSent={() => timeline.current?.followEnd()}>
                 <WorktreeNotice session={session} />

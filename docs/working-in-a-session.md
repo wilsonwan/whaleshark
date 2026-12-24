@@ -83,6 +83,10 @@ Sometimes a session needs you. It waits until you answer. On the desktop the req
 conversation. Press its title to fold it. When you scroll away from it, a button above the message box
 takes you back.
 
+After your answer you see how many other sessions need you, for example **2 more need you · Next**,
+above the message box. Press it to open the next one, also when that is on another computer.
+It goes away when you write.
+
 - **Approval:** the agent wants to run a command or change a file. The title says in one sentence what
   will happen, for example "Push the branch fix-sign-in to GitHub?". The whole command is below it.
   When the title is "Run this command?", Whaleshark is not sure what the command does, so read it.
