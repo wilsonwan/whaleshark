@@ -252,8 +252,8 @@ private fun Computers(project: JoinedProject, sheet: ProjectEditor, machines: Li
                         sheet.trusting = null
                         projects.setMode(place.id, it, failed)
                     }
-                    Group(OWN_SETTINGS)
                 }
+                Group(OWN_SETTINGS)
                 TrustOptions(trust, enabled) {
                     sheet.trusting = null
                     projects.setTrust(place.id, it, failed)

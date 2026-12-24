@@ -38,6 +38,7 @@ class SeveralComputersTest : ComputersFixture() {
         compose.onNodeWithText("/src/atlas", substring = true).assertExists()
         assertControls()
         press("project-on-office")
+        compose.onNodeWithText(OWN_SETTINGS_WORDS).assertExists()
         tag("trust-trusted").assertIsSelected()
         press("trust-untrusted")
         assertEquals(

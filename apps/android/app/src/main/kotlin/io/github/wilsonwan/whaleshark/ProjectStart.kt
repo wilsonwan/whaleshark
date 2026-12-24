@@ -26,6 +26,8 @@ import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 internal const val OWN_SETTINGS = "Its own settings and hooks"
+internal const val OWN_SETTINGS_WORDS =
+    "When this is allowed, an agent that starts here runs the commands, hooks and MCP servers that the project brings along."
 
 /** A computer that is connected and has the project. */
 internal class StartPlace(
@@ -268,6 +270,7 @@ internal fun TrustOptions(
     enabled: Boolean,
     choose: (ProjectTrust) -> Unit,
 ) {
+    Caption(OWN_SETTINGS_WORDS, Modifier.padding(horizontal = 20.dp))
     Column(Modifier.selectableGroup().padding(vertical = 8.dp)) {
         for (trust in ProjectTrust.entries) Option(
             trust.words,
