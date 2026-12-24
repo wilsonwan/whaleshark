@@ -425,6 +425,8 @@ object SessionMethods {
                 GitWrites.fetch,
                 GitWrites.pull,
                 GitWrites.push,
+                GitWrites.startBranch,
+                GitWrites.writeMessage,
                 worktreeFolder,
                 readImage,
                 listPorts,

@@ -44,6 +44,7 @@ internal fun ChangesPage(
     changes: SessionChanges,
     session: String,
     links: HeaderAction?,
+    openLinks: (() -> Unit)?,
     close: (request: String?) -> Unit,
 ) {
     val list = rememberLazyListState()
@@ -74,7 +75,8 @@ internal fun ChangesPage(
                 ({ room ->
                     Column {
                         CommentPanel(comments) { close(null) }
-                        if (comments.waiting.isEmpty()) GitPanel(machine, changes, room, close)
+                        if (comments.waiting.isEmpty())
+                            GitPanel(machine, changes, room, openLinks, close)
                     }
                 }),
     ) {
@@ -89,9 +91,7 @@ private fun reviewMenu(
     close: () -> Unit,
 ): List<MenuEntry> {
     if (changes.status?.repository?.entries.isNullOrEmpty()) return emptyList()
-    val work = changes.work
     val folded = changes.allFolded
-    val choosing = changes.choosing || !work.allChosen
     return listOfNotNull(
         MenuEntry(
                 "Add to message",
@@ -111,16 +111,6 @@ private fun reviewMenu(
             changes.foldAll(!folded)
             list.requestScrollToItem(0)
         },
-        MenuEntry(
-                if (choosing) "Commit all files" else "Choose files",
-                LineIcons.circleCheck,
-                enabled = work.running == null,
-                tag = "choose-files",
-            ) {
-                changes.choosing = !choosing
-                if (choosing) work.chooseAll(true)
-            }
-            .takeIf { work.choosable.isNotEmpty() },
     )
 }
 
@@ -155,7 +145,7 @@ private fun ColumnScope.ChangesList(
         }
         else ->
             PullToRefreshBox(changes.loading, changes::load, Modifier.weight(1f)) {
-                val choosing = changes.choosing || !changes.work.allChosen
+                val choosing = changes.showsChoice
                 LazyColumn(Modifier.fillMaxSize().testTag("changes"), list) {
                     item("top", "top") {
                         Row(
@@ -164,7 +154,7 @@ private fun ColumnScope.ChangesList(
                                 .padding(top = cornerRoom()),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (choosing) ChooseAll(changes.work)
+                            if (choosing) ChooseAll(changes)
                             Column(
                                 Modifier.weight(1f)
                                     .padding(start = if (choosing) 0.dp else reviewSide)
@@ -202,16 +192,20 @@ private fun BranchLine(repository: GitRepository, modifier: Modifier) =
     }
 
 @Composable
-private fun ChooseAll(work: GitWork) {
+private fun ChooseAll(changes: SessionChanges) {
+    val work = changes.work
     if (work.choosable.isEmpty()) return
     val chosen = work.chosen.size
     TriStateCheckbox(
-        when (chosen) {
-            0 -> ToggleableState.Off
-            work.choosable.size -> ToggleableState.On
+        when {
+            chosen == 0 -> ToggleableState.Off
+            work.allChosen -> ToggleableState.On
             else -> ToggleableState.Indeterminate
         },
-        { work.chooseAll(!work.allChosen) },
+        {
+            changes.choosing = true
+            work.chooseAll(!work.allChosen)
+        },
         Modifier.size(touchTarget).testTag("choose-all").semantics {
             contentDescription = "Choose all files"
         },

@@ -14,8 +14,10 @@ import io.github.wilsonwan.whaleshark.protocol.GitEntry
 import io.github.wilsonwan.whaleshark.protocol.GitEntryKind
 import io.github.wilsonwan.whaleshark.protocol.GitRepository
 import io.github.wilsonwan.whaleshark.protocol.GitWritten
+import io.github.wilsonwan.whaleshark.protocol.LinkedPull
 import io.github.wilsonwan.whaleshark.protocol.MAX_STAGED_PATHS
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
+import io.github.wilsonwan.whaleshark.protocol.PublishedPull
 import io.github.wilsonwan.whaleshark.protocol.PullCommit
 import io.github.wilsonwan.whaleshark.protocol.PullPlan
 import io.github.wilsonwan.whaleshark.protocol.PullProposal
@@ -25,7 +27,9 @@ import io.github.wilsonwan.whaleshark.protocol.gitFetch
 import io.github.wilsonwan.whaleshark.protocol.gitPull
 import io.github.wilsonwan.whaleshark.protocol.gitPush
 import io.github.wilsonwan.whaleshark.protocol.gitStage
+import io.github.wilsonwan.whaleshark.protocol.gitStartBranch
 import io.github.wilsonwan.whaleshark.protocol.gitUnstage
+import io.github.wilsonwan.whaleshark.protocol.gitWriteMessage
 import io.github.wilsonwan.whaleshark.protocol.proposePullRequest
 import io.github.wilsonwan.whaleshark.protocol.publishPullRequest
 import io.github.wilsonwan.whaleshark.protocol.validBranchName
@@ -41,7 +45,8 @@ internal enum class GitStep(val label: String, val doing: String) {
     FETCH("Fetch", "Fetching…"),
     PULL("Pull", "Pulling…"),
     PUSH("Push", "Pushing…"),
-    PUBLISH("Open pull request", "Opening…"),
+    PUBLISH("Open a PR", "Opening the PR…"),
+    BRANCH("Start a branch", "Starting a branch…"),
 }
 
 /** Why a step was not done, and whether a sign-in to GitHub can mend it. */
@@ -91,8 +96,28 @@ internal class GitWork(private val machine: MachineSessions, private val changes
 
     private val target = FileTarget.Session(changes.session)
     private val left = mutableStateMapOf<String, Unit>()
+    private val included = mutableStateMapOf<String, Unit>()
 
+    /** The text of the commit, which the server writes until the person types. */
     var message by mutableStateOf("")
+        private set
+
+    /** What the person typed and a written text took the place of. */
+    var replaced by mutableStateOf<String?>(null)
+        private set
+
+    var writingMessage by mutableStateOf(false)
+        private set
+
+    /** False when this server cannot write the text or start a branch. */
+    var writesMessage by mutableStateOf(true)
+        private set
+
+    private var typed = false
+    private var edits = 0
+
+    /** Whether the changes that are read next need a text. */
+    private var textWanted = false
 
     /** What runs now, also after its page was left. */
     var running by mutableStateOf<GitStep?>(null)
@@ -136,17 +161,36 @@ internal class GitWork(private val machine: MachineSessions, private val changes
         get() = repository?.entries.orEmpty().filter { it.kind != GitEntryKind.CONFLICTED }
 
     val chosen
-        get() = choosable.filter { it.path !in left }
+        get() = choosable.filter(::chosen)
 
-    fun chosen(entry: GitEntry) = entry.path !in left
+    /** The files that likely hold a secret and go into the commit only when the person says so. */
+    val leftOut
+        get() = choosable.filter { it.leftOut && !chosen(it) }
+
+    /** Whether every file goes in, apart from those that are [leftOut]. */
+    val allChosen
+        get() = choosable.all { it.leftOut || chosen(it) }
+
+    /** Whether the server's own "all files" are the chosen ones. */
+    private val serverChooses
+        get() = choosable.all { chosen(it) != it.leftOut }
+
+    fun chosen(entry: GitEntry) = if (entry.leftOut) entry.path in included else entry.path !in left
 
     fun choose(entry: GitEntry, chosen: Boolean) {
-        if (chosen) left.remove(entry.path) else left[entry.path] = Unit
+        val exceptions = if (entry.leftOut) included else left
+        if (chosen == entry.leftOut) exceptions[entry.path] = Unit
+        else exceptions.remove(entry.path)
     }
 
     fun chooseAll(chosen: Boolean) {
         left.clear()
-        if (!chosen) for (entry in choosable) left[entry.path] = Unit
+        included.clear()
+        if (!chosen) for (entry in choosable) choose(entry, false)
+    }
+
+    fun includeLeftOut() {
+        for (entry in leftOut) choose(entry, true)
     }
 
     val project: String?
@@ -162,6 +206,29 @@ internal class GitWork(private val machine: MachineSessions, private val changes
                 (data as? EntityData.Project)?.trust == ProjectTrust.UNTRUSTED
             } == true
 
+    /** The branch when it is the one that others start from. */
+    val mainBranch: String?
+        get() =
+            repository?.branch?.takeIf { it == reading?.suggestedBase || it in usualMainBranches }
+
+    /** Whether a commit can go to a remote right after it was made. */
+    val pushes: Boolean
+        get() {
+            val repository = repository ?: return false
+            val read = reading
+            return repository.branch != null &&
+                (repository.upstream != null ||
+                    read?.repository != null ||
+                    read?.suggestedBase != null)
+        }
+
+    /** The open pull request of the branch. */
+    val pull: LinkedPull?
+        get() =
+            reading?.pullRequest?.takeIf {
+                it.head == repository?.branch && (it.state == "open" || it.state == "draft")
+            }
+
     val diverged
         get() = repository?.upstream?.let { (it.ahead ?: 0) > 0 && (it.behind ?: 0) > 0 } == true
 
@@ -170,7 +237,7 @@ internal class GitWork(private val machine: MachineSessions, private val changes
         get() {
             val read = reading ?: return false
             if (read.repository == null || read.branch == null) return false
-            if (read.branch == read.suggestedBase) return false
+            if (read.branch == read.suggestedBase || read.branch in usualMainBranches) return false
             if (chosen.isEmpty() && ahead == false) return false
             val link = read.pullRequest ?: return true
             return when (link.state) {
@@ -191,8 +258,8 @@ internal class GitWork(private val machine: MachineSessions, private val changes
         get() {
             val repository = repository ?: return null
             if (repository.blocked) return null
-            if (choosable.isNotEmpty() && (chosen.isNotEmpty() || message.isNotBlank()))
-                return GitStep.COMMIT
+            val picking = changes.choosing || typed && message.isNotBlank()
+            if (chosen.isNotEmpty() || !allChosen && picking) return GitStep.COMMIT
             if (repository.branch == null || repository.head == null) return null
             val upstream = repository.upstream?.takeUnless { it.gone }
             if (upstream != null) {
@@ -247,8 +314,77 @@ internal class GitWork(private val machine: MachineSessions, private val changes
         if (repository?.complete == true && !repository.truncated) {
             val paths = repository.entries.map { it.path }.toSet()
             left.keys.retainAll(paths)
+            included.keys.retainAll(paths)
         }
         if (repository != null) readPull()
+        if (textWanted && repository != null) {
+            textWanted = false
+            writeText(false)
+        }
+    }
+
+    fun wantMessage() {
+        textWanted = true
+    }
+
+    fun type(text: String) {
+        edits++
+        typed = text.isNotEmpty()
+        message = text
+        replaced = null
+    }
+
+    /** Writes the text again, also over what the person typed. */
+    fun writeAgain() = writeText(true)
+
+    fun undoWritten() {
+        replaced?.let(::type)
+    }
+
+    private fun writeText(asked: Boolean) {
+        val connection = machine.connection ?: return
+        if (writingMessage || !writesMessage || chosen.isEmpty() || typed && !asked) return
+        val paths =
+            if (allChosen) null
+            else chosen.flatMap { listOfNotNull(it.path, it.oldPath) }.distinct()
+        if (paths != null && paths.size > MAX_STAGED_PATHS) return
+        val before = edits
+        writingMessage = true
+        if (asked) problem = null
+        machine.scope.launch {
+            val result =
+                try {
+                    machine.actions.write(connection) { send(gitWriteMessage(session, paths)) }
+                } finally {
+                    writingMessage = false
+                }
+            when (result) {
+                is SessionResult.Success -> {
+                    val text = result.value.message
+                    if (before != edits || text.isEmpty()) return@launch
+                    replaced = message.takeIf { typed && it != text && it.isNotBlank() }
+                    typed = false
+                    message = text
+                }
+                is SessionResult.Failure ->
+                    if (result.code == ErrorCodes.UNKNOWN_METHOD) writesMessage = false
+                    else if (asked) problem = result.problem()
+                null -> Unit
+            }
+        }
+    }
+
+    private fun forgetMessage(text: String) {
+        if (message != text) return
+        typed = false
+        message = ""
+        replaced = null
+        textWanted = true
+    }
+
+    /** The server saw the pull request or its checks change. */
+    fun pullChanged() {
+        if (reading != null) readPull()
     }
 
     fun readPull() {
@@ -286,7 +422,8 @@ internal class GitWork(private val machine: MachineSessions, private val changes
         }
     }
 
-    fun start(step: GitStep) {
+    /** Does [step]. A commit can be pushed right after it, with [thenPush]. */
+    fun start(step: GitStep, thenPush: Boolean = false) {
         if (running != null) return
         problem = refusal(step)?.let { GitProblem("$it.") }
         if (problem != null) return
@@ -294,9 +431,12 @@ internal class GitWork(private val machine: MachineSessions, private val changes
         run(step, { change(step) }) {
             if (step == GitStep.COMMIT) {
                 committed = true
-                if (message == written) message = ""
+                changes.choosing = false
+                forgetMessage(written)
             }
             changes.take(it.status)
+            if (step == GitStep.BRANCH) readPull()
+            if (thenPush) start(GitStep.PUSH)
         }
     }
 
@@ -307,6 +447,7 @@ internal class GitWork(private val machine: MachineSessions, private val changes
             GitStep.FETCH -> send(gitFetch(target))
             GitStep.PULL -> send(gitPull(target))
             GitStep.PUSH -> send(gitPush(target))
+            GitStep.BRANCH -> send(gitStartBranch(target, message.ifBlank { "Changes" }))
             GitStep.PUBLISH -> error("A pull request has its own form")
         }
 
@@ -347,9 +488,9 @@ internal class GitWork(private val machine: MachineSessions, private val changes
     /** Stages the chosen files and nothing else. */
     private suspend fun SessionActions.Writes.stage(): SessionResult<GitWritten> {
         val files = chosen
-        if (files.size == choosable.size) return send(gitStage(target))
-        var last = send(gitUnstage(target))
-        val paths = files.flatMap {
+        var last = send(if (allChosen) gitStage(target) else gitUnstage(target))
+        val named = if (allChosen) files.filter { it.leftOut } else files
+        val paths = named.flatMap {
             listOfNotNull(it.path, it.oldPath.takeIf { _ -> it.staged == "renamed" })
         }
         for (part in paths.chunked(MAX_STAGED_PATHS)) {
@@ -395,7 +536,8 @@ internal class GitWork(private val machine: MachineSessions, private val changes
                 try {
                     machine.actions.write(connection) {
                         val staged =
-                            if (commits && (repository?.counts?.staged != 0L || !allChosen)) stage()
+                            if (commits && (repository?.counts?.staged != 0L || !serverChooses))
+                                stage()
                             else null
                         staged as? SessionResult.Failure
                             ?: send(proposePullRequest(session, base, commits))
@@ -418,15 +560,12 @@ internal class GitWork(private val machine: MachineSessions, private val changes
         }
     }
 
-    val allChosen
-        get() = chosen.size == choosable.size
-
     fun publish() {
         val form = draft ?: return
         if (running != null) return
         problem = refusal(GitStep.PUBLISH)?.let { GitProblem("$it.") }
         if (problem != null) return
-        val all = allChosen
+        val all = serverChooses
         val commit = PullCommit(form.message.trim(), all).takeIf { chosen.isNotEmpty() }
         val plan =
             PullPlan(
@@ -443,16 +582,57 @@ internal class GitWork(private val machine: MachineSessions, private val changes
                 staged as? SessionResult.Failure ?: send(publishPullRequest(session, plan))
             },
         ) {
-            reading = reading?.copy(pullRequest = it.pullRequest)
-            draft = null
-            publishing = false
-            note = null
-            message = ""
-            changes.load()
+            published(it, message)
+        }
+    }
+
+    private fun published(pull: PublishedPull, text: String) {
+        reading = reading?.copy(pullRequest = pull.pullRequest)
+        draft = null
+        publishing = false
+        note = null
+        forgetMessage(text)
+        changes.load()
+    }
+
+    /**
+     * Commits, pushes and opens the pull request, with a title and a description that are written.
+     */
+    fun publishNow() {
+        if (running != null) return
+        problem = refusal(GitStep.COMMIT)?.let { GitProblem("$it.") }
+        if (problem != null) return
+        val all = serverChooses
+        val text = message
+        run(
+            GitStep.PUBLISH,
+            {
+                val staged = if (all && repository?.counts?.staged == 0L) null else stage()
+                val words =
+                    staged as? SessionResult.Failure
+                        ?: send(proposePullRequest(session, null, true))
+                if (words is SessionResult.Failure && words.code != ErrorCodes.UNSUPPORTED) words
+                else {
+                    val written = (words as? SessionResult.Success)?.value
+                    val plan =
+                        PullPlan(
+                            written?.title ?: text.trim().lineSequence().first().take(MAX_TITLE),
+                            written?.body.orEmpty(),
+                            null,
+                            false,
+                            PullCommit(text.trim(), all),
+                        )
+                    send(publishPullRequest(session, plan))
+                }
+            },
+        ) {
+            published(it, text)
         }
     }
 
     private companion object {
+        const val MAX_TITLE = 200
+        val usualMainBranches = setOf("main", "master")
         const val LONG_MESSAGE = "Use up to 20,000 characters for the commit message"
     }
 }

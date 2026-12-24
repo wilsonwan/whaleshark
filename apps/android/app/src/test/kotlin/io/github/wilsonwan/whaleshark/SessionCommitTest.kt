@@ -37,6 +37,11 @@ class SessionCommitTest : ShellFixture() {
             .performClick()
     }
 
+    private fun TestScope.way(name: String) {
+        press("commit-ways")
+        press(name)
+    }
+
     private fun exists(name: String) =
         compose.onAllNodesWithTag(name).fetchSemanticsNodes().isNotEmpty()
 
@@ -48,6 +53,29 @@ class SessionCommitTest : ShellFixture() {
                 reading + mapOf("pullRequest" to linked, "suggestedBase" to JsonPrimitive(base))
             )
         }
+
+    private fun linked(branch: String) = buildJsonObject {
+        put("number", 42)
+        put("state", "open")
+        put("title", "Add the form")
+        put("url", "https://github.com/acme/widget/pull/42")
+        put("head", branch)
+        put("base", "main")
+        put("headCommit", "a".repeat(40))
+        put("linkedBy", "published")
+        put("checkedAt", 1)
+        putJsonObject("checks") {
+            put("summary", "pending")
+            putJsonObject("counts") {
+                put("passed", 1)
+                put("failed", 0)
+                put("pending", 1)
+                put("skipped", 0)
+            }
+            putJsonArray("items") {}
+            put("truncated", false)
+        }
+    }
 
     private fun FakeMachine.account(state: String) =
         answers("forge.account") {
@@ -74,7 +102,7 @@ class SessionCommitTest : ShellFixture() {
         openChanges()
         assertFalse(exists("choose-all"))
         assertFalse(exists("choose-0"))
-        tag("git-next").assertTextEquals("Commit")
+        tag("git-next").assertTextEquals("Commit and push")
         press("git-next")
         tag("git-problem").assertTextEquals("Write a commit message.")
         assertTrue(fake.params("git.commit").isEmpty())
@@ -88,12 +116,9 @@ class SessionCommitTest : ShellFixture() {
         )
         assertFalse(exists("git-problem"))
         assertFalse(exists("git-message"))
-        tag("git-upstream").assertTextEquals("origin/topic, 1 ahead")
-        tag("git-next").assertTextEquals("Push")
-        press("git-next")
         assertEquals(1, fake.params("git.push").size)
         tag("git-upstream").assertTextEquals("origin/topic, up to date")
-        tag("git-next").assertTextEquals("Open pull request")
+        tag("git-next").assertTextEquals("Open a PR")
     }
 
     @Test
@@ -110,10 +135,9 @@ class SessionCommitTest : ShellFixture() {
         fake.pull()
         files.ahead = true
         openChanges()
-        openMenu()
-        press("choose-files")
+        way("choose-files")
         press("choose-1")
-        tag("git-next").assertTextEquals("Commit 2 of 3 files")
+        tag("git-next").assertTextEquals("Commit 2 of 3 files and push to main")
         tag("choose-all")
             .assert(
                 SemanticsMatcher.expectValue(
@@ -122,14 +146,171 @@ class SessionCommitTest : ShellFixture() {
                 )
             )
         tag("git-message").performTextInput("Rename it")
-        press("git-next")
+        way("commit-only")
+        assertTrue(fake.params("git.push").isEmpty())
         assertEquals(JsonPrimitive(true), fake.params("git.unstage").single()["all"])
         assertEquals(listOf("new.kt", "old.kt", "b.kt"), fake.params("git.stage").single().paths())
         tag("choose-0").assertIsOff()
         tag("git-next").assertTextEquals("Push")
         press("choose-0")
         tag("choose-0").assertIsOn()
-        tag("git-next").assertTextEquals("Commit")
+        tag("git-next").assertTextEquals("Commit and push")
+    }
+
+    @Test
+    fun aFileThatLikelyHoldsASecretWaitsUntilItIsIncluded() = runTest {
+        val fake = openList()
+        val files = fake.files
+        fake.pull()
+        files.commitText = "Add the form"
+        val secret = files.untracked(".env", leftOut = true)
+        val other = files.untracked("server.key", leftOut = true)
+        files.status = files.status(files.changed("a.kt"), secret, other, branch = "topic")
+        files.after["git.commit"] = files.status(secret, branch = "topic")
+        files.ahead = true
+        openChanges()
+        tag("git-left-out").assertTextEquals(".env and 1 more are left out")
+        tag("git-next").assertTextEquals("Commit and push")
+        way("commit-only")
+        assertEquals(JsonPrimitive(true), fake.params("git.stage").single()["all"])
+        tag("git-left-out").assertTextEquals(".env is left out")
+        tag("git-next").assertTextEquals("Push")
+
+        press("git-include")
+        assertFalse(exists("git-left-out"))
+        tag("git-next").assertTextEquals("Commit and push")
+        tag("git-message").performTextInput("Add the settings")
+        way("commit-only")
+        val staged = fake.params("git.stage").drop(1)
+        assertEquals(JsonPrimitive(true), staged[0]["all"])
+        assertEquals(listOf(".env"), staged[1].paths())
+        assertTrue(fake.params("git.unstage").isEmpty())
+    }
+
+    @Test
+    fun aPullRequestTakesAnIncludedFileThatWasLeftOut() = runTest {
+        val fake = openList()
+        val files = fake.files
+        fake.pull()
+        files.commitText = "Add the form"
+        files.status =
+            files.status(
+                files.changed("a.kt"),
+                files.untracked(".env", leftOut = true),
+                branch = "topic",
+            )
+        openChanges()
+        press("git-include")
+        way("commit-publish")
+        assertEquals(listOf(".env"), fake.params("git.stage").last().paths())
+        val commit = fake.params("pullRequests.publish").single().getValue("commit").jsonObject
+        assertEquals(JsonPrimitive(false), commit["all"])
+    }
+
+    @Test
+    fun choosingNoFileKeepsTheWayBackToAllFiles() = runTest {
+        val fake = openList()
+        fake.files.status = fake.files.status(fake.files.changed("a.kt"), branch = "topic")
+        openChanges()
+        way("choose-files")
+        press("choose-all")
+        tag("git-next").assertTextEquals("Commit 0 of 1 files and push")
+        way("choose-files")
+        tag("git-next").assertTextEquals("Commit and push")
+        assertFalse(exists("choose-all"))
+    }
+
+    @Test
+    fun theTextIsWrittenForThePersonAndNeverOverTheirOwn() = runTest {
+        val fake = openList()
+        val files = fake.files
+        files.commitText = "Add the form"
+        files.status = files.status(files.changed("a.kt"), files.changed("b.kt"))
+        openChanges()
+        tag("git-message").assert(hasText("Add the form"))
+        assertEquals(1, fake.params("git.writeMessage").size)
+
+        tag("git-message").performTextReplacement("Mine")
+        press("back")
+        tap("menu-New session")
+        press("session-changes")
+        tag("git-message").assert(hasText("Mine"))
+        assertEquals(1, fake.params("git.writeMessage").size)
+
+        way("choose-files")
+        press("choose-0")
+        press("git-write")
+        tag("git-message").assert(hasText("Add the form"))
+        assertEquals(listOf("b.kt"), fake.params("git.writeMessage").last().paths())
+        press("git-undo-text")
+        tag("git-message").assert(hasText("Mine"))
+        assertFalse(exists("git-undo-text"))
+    }
+
+    @Test
+    fun aServerThatCannotWriteTheTextGetsNoWandAndNoBranchButton() = runTest {
+        val fake = openList()
+        fake.pull()
+        fake.failNext("git.writeMessage", "unknown_method", "Unknown method")
+        fake.files.status = fake.files.status(fake.files.changed("a.kt"))
+        openChanges()
+        tag("git-next").assertTextEquals("Commit and push to main")
+        assertFalse(exists("git-write"))
+        assertFalse(exists("git-branch"))
+        assertFalse(exists("git-problem"))
+    }
+
+    @Test
+    fun onTheMainBranchTheButtonSaysSoAndOffersABranch() = runTest {
+        val fake = openList()
+        val files = fake.files
+        fake.pull()
+        files.commitText = "Add the form"
+        files.status = files.status(files.changed("a.kt"))
+        files.after["git.startBranch"] =
+            files.status(files.changed("a.kt"), branch = "add-the-form")
+        openChanges()
+        tag("git-next").assertTextEquals("Commit and push to main")
+        press("git-branch")
+        assertEquals(
+            "Add the form",
+            fake.params("git.startBranch").single().getValue("hint").jsonPrimitive.content,
+        )
+        tag("git-next").assertTextEquals("Commit and push")
+        tag("git-message").assert(hasText("Add the form"))
+        assertFalse(exists("git-branch"))
+        assertTrue(fake.params("git.push").isEmpty())
+    }
+
+    @Test
+    fun oneWayDoesItAllAndThePullRequestStandsThereWithItsChecks() = runTest {
+        val fake = openList()
+        val files = fake.files
+        fake.pull()
+        files.commitText = "Add the form"
+        files.status = files.status(files.changed("a.kt"), branch = "topic")
+        openChanges()
+        files.status = files.status(branch = "topic", upstream = files.upstream(ahead = 0))
+        files.ahead = true
+        fake.pull(linked("topic"))
+        way("commit-publish")
+        val plan = fake.params("pullRequests.publish").single()
+        assertEquals("Fix login", plan.getValue("title").jsonPrimitive.content)
+        val commit = plan.getValue("commit").jsonObject
+        assertEquals("Add the form", commit.getValue("message").jsonPrimitive.content)
+        assertTrue(fake.params("git.commit").isEmpty())
+        tag("git-pull-line").assertTextContains("#42", substring = true)
+        tag("git-pull-line").assertTextContains("Checks running: 1 of 2")
+        assertFalse(exists("git-next"))
+    }
+
+    @Test
+    fun thePullRequestOfAnotherBranchIsNotShownAsThisOne() = runTest {
+        val fake = openList()
+        fake.pull(linked("other"))
+        fake.files.status = fake.files.status(branch = "topic")
+        openChanges()
+        assertFalse(exists("git-pull-line"))
     }
 
     @Test
@@ -165,7 +346,7 @@ class SessionCommitTest : ShellFixture() {
         assertFalse(exists("git-next"))
         press("git-trust")
         assertEquals(1, fake.params("projects.setTrust").size)
-        tag("git-next").assertTextEquals("Commit")
+        tag("git-next").assertTextEquals("Commit and push to main")
         assertFalse(exists("git-trust"))
     }
 

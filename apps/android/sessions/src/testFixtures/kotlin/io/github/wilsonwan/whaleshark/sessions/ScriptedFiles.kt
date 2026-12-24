@@ -31,6 +31,9 @@ class ScriptedFiles {
     /** The status that a Git call, such as `git.commit`, leaves behind. */
     val after = mutableMapOf<String, JsonObject>()
 
+    /** The text that `git.writeMessage` answers. */
+    var commitText = ""
+
     /** Whether the session's branch has commits of its own. */
     var ahead = false
 
@@ -52,6 +55,7 @@ class ScriptedFiles {
         after[method]?.let { status = it }
         put("status", status ?: JsonNull)
         if (method == "git.commit") put("commit", "b".repeat(40))
+        if (method == "git.startBranch") put("branch", "add-the-form")
     }
 
     internal fun branchChanges() = buildJsonObject {
@@ -118,10 +122,11 @@ class ScriptedFiles {
             put("submodule", false)
         }
 
-    fun untracked(path: String) = buildJsonObject {
+    fun untracked(path: String, leftOut: Boolean = false) = buildJsonObject {
         put("kind", "untracked")
         put("path", path)
         put("submodule", false)
+        if (leftOut) put("leftOut", true)
     }
 
     fun diff(path: String, added: List<String>, removed: List<String> = emptyList()) =
