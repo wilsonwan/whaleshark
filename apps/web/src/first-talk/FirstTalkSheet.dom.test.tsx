@@ -145,7 +145,9 @@ describe("the first dictation", () => {
     const consent = vi.spyOn(dictation, "consent");
     const download = vi.spyOn(dictation, "download");
     await click("Dictate");
+    expect(screen.queryByText(/It happens on/)).not.toBeNull();
     await choose(/^A cloud service$/);
+    expect(screen.queryByText(/It happens on/)).toBeNull();
     expect(sheet().getByText(/sends your recorded audio/).textContent).toContain("OpenAI");
     await click("Allow and start");
     expect(setKey).not.toHaveBeenCalled();
