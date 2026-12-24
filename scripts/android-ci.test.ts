@@ -135,7 +135,7 @@ test("each Android job saves its own build results, and only the lint job saves 
   }
 });
 
-test("the lint job runs every check but the app tests, which three jobs share", () => {
+test("the phone jobs together run every check, and a check that one leaves out runs in another", () => {
   const appTests = ":app:testDebugUnitTest";
   const appBuild = readFileSync("apps/android/app/build.gradle.kts", "utf8");
   const parts = Number(/^val appTestParts = (\d+)$/m.exec(appBuild)![1]);
@@ -146,11 +146,15 @@ test("the lint job runs every check but the app tests, which three jobs share", 
       [appTests, `-Pwhaleshark.appTestPart=${index + 1}`],
     ]),
   );
-  expect(gradleTasks.lint.slice(0, 2)).toEqual(["check", "assembleDebug"]);
-  expect(gradleTasks.lint.filter((_, index, all) => all[index - 1] === "--exclude-task")).toEqual([
-    appTests,
+  const { parts: checks, lint } = gradleTasks;
+  const leftOut = checks.filter((_, index) => checks[index - 1] === "--exclude-task");
+  expect(checks).toEqual(["check", ...leftOut.flatMap((task) => ["--exclude-task", task])]);
+  expect(leftOut).toEqual(["lint", "ktfmtCheck", appTests]);
+  expect(lint).toEqual([
+    ...leftOut.filter((task) => task !== appTests),
+    "assembleDebug",
+    ":app:downloadTestAndReleaseLibraries",
   ]);
-  expect(gradleTasks.lint.filter((task) => task.startsWith("-"))).toEqual(["--exclude-task"]);
 });
 
 test("the lint job, which builds the debug app, also tries that build with unusable signing settings", () => {

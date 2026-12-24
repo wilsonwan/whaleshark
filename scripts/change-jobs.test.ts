@@ -502,6 +502,7 @@ test("every job has a fixed name, so a skipped job never shows an unfilled expre
     "android-tests-1": "Android: app tests 1 of 3",
     "android-tests-2": "Android: app tests 2 of 3",
     "android-tests-3": "Android: app tests 3 of 3",
+    "android-parts": "Android: tests of the other parts",
     "android-lint": "Android: lint and debug app",
     "android-release": "Android: release build",
     "release-dry-run": "Release rehearsal: stable",
