@@ -493,15 +493,15 @@ internal fun StartScreen(add: () -> Unit, scan: () -> Unit) {
 }
 
 @Composable
-private fun BoxScope.SessionAnnouncements(
+private fun SessionAnnouncements(
     list: HomeList,
     state: LazyListState,
     selected: String?,
 ) {
     val conversation by rememberUpdatedState(selected)
-    val host = remember { SnackbarHostState() }
+    val host = LocalFloatingPlace.current?.announcements ?: return
     val current by rememberUpdatedState(list)
-    LaunchedEffect(state) {
+    LaunchedEffect(state, host) {
         fun HomeList.waits(key: String) =
             all.find { it.key == key }
                 ?.row
@@ -528,5 +528,4 @@ private fun BoxScope.SessionAnnouncements(
                 visible = keys.toSet()
             }
     }
-    SnackbarHost(host, Modifier.align(Alignment.BottomCenter))
 }

@@ -259,6 +259,8 @@ class LinkedSheetTest : ShellFixture() {
         gate.complete(Unit)
         flush()
         assertEquals(4, linked.pulls.size + linked.issues.size)
+        val list = tag("links").getBoundsInRoot()
+        assertTrue(tag("undo-unlink").getBoundsInRoot().bottom <= list.bottom)
         press("undo-unlink")
         awaitTag("link-shop-web-215")
         gone("undo-unlink")

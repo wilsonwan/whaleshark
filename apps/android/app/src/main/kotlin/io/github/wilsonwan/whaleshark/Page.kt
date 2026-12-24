@@ -483,7 +483,7 @@ private fun SearchField(search: HeaderSearch, modifier: Modifier) {
 @Composable
 internal fun PageBottom(bottom: @Composable (room: Dp) -> Unit) {
     BoxWithConstraints(
-        Modifier.fillMaxWidth().bottomInset(),
+        Modifier.fillMaxWidth().keepsLinesAbove().bottomInset(),
         contentAlignment = Alignment.BottomCenter,
     ) {
         bottom(maxHeight)

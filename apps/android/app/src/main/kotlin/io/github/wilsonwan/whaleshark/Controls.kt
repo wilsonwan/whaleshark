@@ -549,11 +549,12 @@ internal fun SlimLine(
     dismissTag: String = "dismiss-$tag",
     announced: Boolean = false,
     enabled: Boolean = true,
+    above: Dp = 8.dp,
     onClick: () -> Unit,
 ) {
     Row(
         Modifier.fillMaxWidth()
-            .padding(start = 16.dp, top = 8.dp, end = if (dismiss == null) 16.dp else 4.dp),
+            .padding(start = 16.dp, top = above, end = if (dismiss == null) 16.dp else 4.dp),
         Arrangement.spacedBy(10.dp),
         Alignment.CenterVertically,
     ) {
