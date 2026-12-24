@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.currentCompositionLocalContext
@@ -13,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -20,7 +22,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.semantics.clearAndSetSemantics
 
 @Stable
-private class WindowLayer {
+private class WindowLayer(val left: MutableState<String?>) {
     var content by mutableStateOf<(@Composable () -> Unit)?>(null)
     var alone by mutableStateOf(false)
 }
@@ -30,7 +32,8 @@ private val LocalWindowLayer = staticCompositionLocalOf<WindowLayer?> { null }
 /** Holds the whole app, and above it what a page puts there with [OverWindow]. */
 @Composable
 internal fun WindowLayers(app: @Composable () -> Unit) {
-    val layer = remember { WindowLayer() }
+    val left = rememberSaveable { mutableStateOf<String?>(null) }
+    val layer = remember(left) { WindowLayer(left) }
     CompositionLocalProvider(LocalWindowLayer provides layer) {
         Box(Modifier.fillMaxSize()) {
             Box(
@@ -46,6 +49,17 @@ internal fun WindowLayers(app: @Composable () -> Unit) {
             layer.content?.invoke()
         }
     }
+}
+
+/**
+ * What a page notes about its own part over the window. The note outlasts the end of the app by
+ * Android, which state that is saved below a key made of an object does not. Without [WindowLayers]
+ * around the page it lasts as long as the page.
+ */
+@Composable
+internal fun windowNote(): MutableState<String?> {
+    val own = remember { mutableStateOf<String?>(null) }
+    return LocalWindowLayer.current?.left ?: own
 }
 
 /**
