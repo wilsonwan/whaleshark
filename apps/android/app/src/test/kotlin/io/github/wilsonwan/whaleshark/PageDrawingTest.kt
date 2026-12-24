@@ -2,6 +2,10 @@ package io.github.wilsonwan.whaleshark
 
 import android.app.Application
 import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
 import android.webkit.ConsoleMessage
 import android.webkit.ConsoleMessage.MessageLevel
 import android.webkit.WebView
@@ -28,9 +32,10 @@ import org.robolectric.shadows.ShadowLooper
 class PageDrawingTest {
     private val visible = MutableStateFlow(true)
     private var locked = false
+    private val end = DrawingEnd(RuntimeEnvironment.getApplication())
     private val drawing =
         PageDrawing(
-            RuntimeEnvironment.getApplication(),
+            end,
             visible,
             { locked },
             { 130 },
@@ -78,18 +83,17 @@ class PageDrawingTest {
         val check = check()
         pass(500)
         assertFalse(check.isCompleted)
-        assertTrue(drawing.busy)
         assertEquals(720, view().width)
         assertFalse(view().isAttachedToWindow)
         pass(1500)
         val seen = check.seen()
-        val end = seen.end as VisualEnd.Drawn
-        assertEquals(300 to 900, end.height to end.contentWidth)
-        val picture = end.picture!!
+        val drawn = seen.end as VisualEnd.Drawn
+        assertEquals(300 to 900, drawn.height to drawn.contentWidth)
+        val picture = drawn.picture!!
         assertEquals(listOf(0xff, 0xd8, 0xff), picture.take(3).map { it.toInt() and 0xff })
         val bitmap = BitmapFactory.decodeByteArray(picture, 0, picture.size)
         assertEquals(360 to 300, bitmap.width to bitmap.height)
-        assertFalse(drawing.busy)
+        assertFalse(end.killed)
         assertTrue(shadowOf(view()).wasDestroyCalled())
     }
 
@@ -100,9 +104,9 @@ class PageDrawingTest {
             PageCalls.contentHeight = 2 * height
             val check = check(height = 400)
             pass(2500)
-            val end = check.seen().end as VisualEnd.Drawn
-            assertEquals(height, end.height)
-            val picture = end.picture!!
+            val drawn = check.seen().end as VisualEnd.Drawn
+            assertEquals(height, drawn.height)
+            val picture = drawn.picture!!
             assertEquals(400, BitmapFactory.decodeByteArray(picture, 0, picture.size).height)
             val plain = check(height = 0)
             pass(2500)
@@ -165,22 +169,19 @@ class PageDrawingTest {
 
     @Test
     fun aPageThatLeavesOrLosesItsProcessIsReportedAsThat() {
-        for (end in listOf(VisualEnd.Fault.BLOCKED, VisualEnd.Fault.STOPPED)) {
+        for (fault in listOf(VisualEnd.Fault.BLOCKED, VisualEnd.Fault.STOPPED)) {
             val check = check()
             pass(100)
             val view = view()
             val client = shadowOf(view).webViewClient
-            if (end == VisualEnd.Fault.STOPPED) client.onRenderProcessGone(view, null)
+            if (fault == VisualEnd.Fault.STOPPED) client.onRenderProcessGone(view, null)
             else
                 client.shouldOverrideUrlLoading(
                     view,
                     Resource("https://other.invalid", gesture = false),
                 )
-            pass(100)
-            assertEquals(end == VisualEnd.Fault.STOPPED, drawing.busy)
-            pass(500)
-            assertEquals(end, check.seen().end)
-            assertFalse(view.calls.ended)
+            pass(600)
+            assertEquals(fault, check.seen().end)
         }
     }
 
@@ -194,7 +195,7 @@ class PageDrawingTest {
             assertFalse(check.isCompleted)
             pass(1_300)
             assertEquals(VisualEnd.Fault.UNRESPONSIVE, check.seen().end)
-            assertEquals(hangs, view().calls.ended)
+            assertEquals(hangs, end.killed)
             assertTrue(shadowOf(view()).wasDestroyCalled())
         }
     }
@@ -205,7 +206,7 @@ class PageDrawingTest {
         val check = check()
         pass(2500)
         assertTrue(check.seen().end is VisualEnd.Drawn)
-        assertTrue(view().calls.ended)
+        assertTrue(end.killed)
     }
 
     @Test
@@ -227,9 +228,8 @@ class PageDrawingTest {
         visible.value = false
         pass(0)
         for (check in checks) check.refused()
-        assertFalse(drawing.busy)
         assertEquals(1, reads)
-        assertTrue(shadowOf(view()).wasDestroyCalled())
+        assertTrue(end.killed)
         visible.value = true
         val next = check()
         pass(2500)
@@ -243,7 +243,7 @@ class PageDrawingTest {
         provider("151.0")
         check().also { pass(0) }.refused()
         assertTrue(PageCalls.loaded.isEmpty())
-        assertFalse(drawing.busy)
+        assertEquals(0, end.bound)
     }
 
     @Test
@@ -254,6 +254,134 @@ class PageDrawingTest {
         pass(3500)
         assertEquals(2, PageCalls.loaded.size)
         for (check in checks) assertTrue(check.seen().end is VisualEnd.Drawn)
+    }
+
+    @Test
+    fun oneProcessDrawsSeveralVisualsAndIsLetGoAfterAQuietTime() {
+        repeat(3) {
+            val check = check()
+            pass(2500)
+            assertTrue(check.seen().end is VisualEnd.Drawn)
+            pass(7000)
+        }
+        assertEquals(1, end.bound)
+        assertFalse(end.killed)
+        pass(3000)
+        assertTrue(end.killed)
+        val next = check()
+        pass(2500)
+        assertTrue(next.seen().end is VisualEnd.Drawn)
+        assertEquals(2, end.bound)
+    }
+
+    /** A process that says [what] it is told to of every visual, and nothing more. */
+    private fun says(vararg what: Pair<Int, VisualSeen>) {
+        end.binder =
+            Messenger(
+                    Handler(Looper.getMainLooper()) { order ->
+                        for ((kind, seen) in what) {
+                            val message = Message.obtain(null, kind, 1, 0)
+                            message.data = seen.bundle()
+                            order.replyTo.send(message)
+                        }
+                        true
+                    }
+                )
+                .binder
+    }
+
+    private fun measured(errors: List<VisualError> = emptyList()) =
+        VisualSeen(false, errors, 0, VisualEnd.Drawn(900, 360, null))
+
+    @Test
+    fun aVisualThatNeverStopsPaintingIsEndedAndKeepsItsMeasures() {
+        says(MEASURED to measured(listOf(VisualError("e", 7))))
+        val check = check()
+        pass(6_900)
+        assertFalse(check.isCompleted)
+        assertFalse(end.killed)
+        pass(200)
+        val seen = check.seen()
+        val drawn = seen.end as VisualEnd.Drawn
+        assertEquals(900 to 360, drawn.height to drawn.contentWidth)
+        assertNull(drawn.picture)
+        assertEquals(listOf(VisualError("e", 7)), seen.errors)
+        assertTrue(end.killed)
+    }
+
+    @Test
+    fun aProcessThatDoesNotStartIsAsTimeThatRanOut() {
+        end.starts = false
+        val refused = check()
+        pass(0)
+        assertEquals(VisualEnd.Fault.UNRESPONSIVE, refused.seen().end)
+        end.starts = true
+        end.binder = null
+        val late = check()
+        pass(1_900)
+        assertFalse(late.isCompleted)
+        pass(200)
+        assertEquals(VisualEnd.Fault.UNRESPONSIVE, late.seen().end)
+        assertTrue(PageCalls.loaded.isEmpty())
+    }
+
+    @Test
+    fun aProcessThatAndroidEndsIsAsTimeThatRanOutAndTheNextVisualGetsANewOne() {
+        val check = check()
+        pass(500)
+        end.connection.onServiceDisconnected(end.name)
+        pass(0)
+        assertEquals(VisualEnd.Fault.UNRESPONSIVE, check.seen().end)
+        assertEquals(1, PageCalls.loaded.size)
+        val next = check()
+        pass(2500)
+        assertTrue(next.seen().end is VisualEnd.Drawn)
+        assertEquals(2, end.bound)
+    }
+
+    @Test
+    fun aProcessThatEndsWhileItRestsIsStartedAgain() {
+        check().also { pass(2500) }.seen()
+        end.connection.onServiceDisconnected(end.name)
+        val next = check()
+        pass(2500)
+        assertTrue(next.seen().end is VisualEnd.Drawn)
+        assertEquals(2, end.bound)
+    }
+
+    @Test
+    fun aNewProcessIsAskedForOnlyOnceAndroidSawTheOldOneEnd() {
+        end.endsIn = 1_500
+        PageCalls.hanging = true
+        check().also { pass(2_000) }.seen()
+        PageCalls.hanging = false
+        val next = check()
+        pass(500)
+        assertEquals(1, end.bound)
+        pass(4_000)
+        assertEquals(2, end.bound)
+        assertTrue(next.seen().end is VisualEnd.Drawn)
+    }
+
+    @Test
+    fun aProcessLeftFromAnEarlierRunOfTheAppIsEndedFirst() {
+        end.running = true
+        val check = check()
+        pass(100)
+        assertTrue(end.killed)
+        assertEquals(0, end.bound)
+        end.running = false
+        pass(2500)
+        assertTrue(check.seen().end is VisualEnd.Drawn)
+    }
+
+    @Test
+    fun anAnswerThatCannotBeOneEndsTheProcess() {
+        says(PAINTED to VisualSeen(false, emptyList(), 0, VisualEnd.Drawn(-1, 360, null)))
+        val check = check()
+        pass(0)
+        assertEquals(VisualEnd.Fault.UNRESPONSIVE, check.seen().end)
+        assertTrue(end.killed)
     }
 
     private fun svg(room: PictureRoom = PictureRoom(400, 300)) = scope.async {

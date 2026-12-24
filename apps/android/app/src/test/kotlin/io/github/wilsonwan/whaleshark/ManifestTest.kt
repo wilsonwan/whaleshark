@@ -106,6 +106,13 @@ class ManifestTest {
     }
 
     @Test
+    fun androidAsksForThePartsOfEachProcess() {
+        val factory = application.getAttributeNS(ANDROID, "appComponentFactory")
+        assertEquals(ProcessParts::class.java.name, factory)
+        assertEquals("", application.getAttributeNS(ANDROID, "process"))
+    }
+
+    @Test
     fun nothingLocksOrientationOrSize() {
         for (element in manifest.elements()) {
             for (attribute in listOf("screenOrientation", "maxAspectRatio", "minAspectRatio")) {

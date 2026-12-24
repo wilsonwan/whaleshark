@@ -50,7 +50,7 @@ internal class MachineSessions(
     /** Whether the app may close at any moment, so that no dictation or upload should start. */
     var closing: () -> Boolean = { false }
 
-    /** Whether a visual is drawn out of sight, in the process that draws the shown ones too. */
+    /** Whether an SVG is drawn out of sight, in the process that draws the shown ones too. */
     var drawing: () -> Boolean = { false }
 
     /** Draws an SVG for a room, or gives null when it cannot be drawn. */
