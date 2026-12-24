@@ -248,6 +248,7 @@ internal fun ForgeDetailPane(
         { if (enabled) store.refresh() },
         Modifier.fillMaxSize(),
     ) {
+        val time = rememberTimeWords()
         LazyColumn(
             Modifier.fillMaxSize().testTag("forge-detail"),
             state = position,
@@ -279,7 +280,7 @@ internal fun ForgeDetailPane(
                 )
                     Text("This item is no longer in the list.")
                 if (row != null) {
-                    val description = row.description().forgePlain()
+                    val description = row.description(time).forgePlain()
                     val titleModifier =
                         Modifier.testTag("forge-title").focusRequester(focus).focusable().semantics(
                             mergeDescendants = true
@@ -465,8 +466,8 @@ internal fun ForgeDetailPane(
                     pull != null && selection.section == PullTab.Overview ->
                         pull.summary.let { pr ->
                             listOfNotNull(
-                                "Created" to forgeDate(pr.createdAt),
-                                "Updated" to forgeDate(pr.updatedAt),
+                                "Created" to time.dated(pr.createdAt),
+                                "Updated" to time.dated(pr.updatedAt),
                                 "Head" to
                                     pr.headCommit.take(7) +
                                         if (pr.fromFork) " · from a fork" else "",
@@ -484,7 +485,7 @@ internal fun ForgeDetailPane(
                         }
                     detail != null ->
                         listOfNotNull(
-                            "Created" to forgeDate(detail.createdAt),
+                            "Created" to time.dated(detail.createdAt),
                             detail.stateReason?.let { "Reason" to it },
                             detail.milestone?.let { "Milestone" to it.title },
                             "Assignees" to

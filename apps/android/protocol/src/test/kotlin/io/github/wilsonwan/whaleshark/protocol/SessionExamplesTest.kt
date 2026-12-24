@@ -646,6 +646,7 @@ class SessionExamplesTest {
             "pages.read" -> readPage(session(), p.str("page"), p["version"]?.jsonPrimitive?.long)
             "pages.restore" ->
                 restorePage(session(), p.str("page"), p.getValue("version").jsonPrimitive.long)
+            "sessions.worktree" -> worktreeFolder(session())
             "sessions.start" ->
                 if ("worktree" in p) null
                 else
@@ -932,6 +933,7 @@ class SessionExamplesTest {
                 "files.read",
                 "files.search",
                 "files.find",
+                "sessions.worktree",
                 "images.read",
                 "ports.list",
                 "agents.models",
@@ -1162,7 +1164,13 @@ class SessionExamplesTest {
                     is SetupRun -> compareFields(withWaiting(raw.obj("run")), result)
                     is String ->
                         assertEquals(
-                            raw.str(if (name == "projects.clone") "clone" else "run"),
+                            raw.str(
+                                when (name) {
+                                    "projects.clone" -> "clone"
+                                    "sessions.worktree" -> "sessionFolder"
+                                    else -> "run"
+                                }
+                            ),
                             result,
                         )
                     is Map<*, *> ->

@@ -348,6 +348,9 @@ class FakeMachine(
     /** What each project offers to start a worktree from. Others are not in a repository. */
     val bases = ConcurrentHashMap<String, JsonObject>()
 
+    /** The folder that each session with a worktree works in. */
+    val worktreeFolders = ConcurrentHashMap<String, String>()
+
     var foundFiles = buildJsonObject {
         put("paths", JsonArray(emptyList()))
         put("complete", true)
@@ -1111,6 +1114,11 @@ class FakeMachine(
                 val project = params.string("project")
                 if (EntityKey("project", project) !in entries) return refused("not_found")
                 return bases[project]?.let { ok(it) } ?: refused("not_a_repository")
+            }
+            "sessions.worktree" -> {
+                val folder =
+                    worktreeFolders[params.string("session")] ?: return refused("not_found")
+                return ok(buildJsonObject { put("sessionFolder", folder) })
             }
             "images.read" -> {
                 val source = params.getValue("source").jsonObject

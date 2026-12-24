@@ -91,6 +91,7 @@ import io.github.wilsonwan.whaleshark.protocol.validAttachments
 import io.github.wilsonwan.whaleshark.protocol.validMessage
 import io.github.wilsonwan.whaleshark.protocol.validSecret
 import io.github.wilsonwan.whaleshark.protocol.watchPullRequest
+import io.github.wilsonwan.whaleshark.protocol.worktreeFolder as worktreeFolderCall
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
 import java.io.InputStream
@@ -421,6 +422,11 @@ class SessionActions(
 
     suspend fun bases(connection: Connected, project: String) =
         withContext(dispatcher) { client.call(listBases(project), writeOn = connection) }
+
+    suspend fun worktreeFolder(connection: Connected, session: String) =
+        withContext(dispatcher) {
+            client.call(worktreeFolderCall(session), writeOn = connection)
+        }
 
     suspend fun folders(connection: Connected, path: String?, hidden: Boolean) =
         withContext(dispatcher) { client.call(listFolders(path, hidden), writeOn = connection) }

@@ -145,6 +145,12 @@ internal class MachineSessions(
     /** Which of the two lists the page with the files opens on. */
     var filesShowChanges = true
 
+    /** The file that the page with the files opens on, taken by the page as it opens. */
+    var fileToOpen: FilePlace? = null
+
+    /** The folders of the sessions that have a worktree, as far as they were read. */
+    val worktreeFolders = mutableStateMapOf<String, String>()
+
     var composer by mutableStateOf<ComposerState?>(null)
         private set
 

@@ -16,15 +16,27 @@ internal fun duration(ms: Long): String {
 private const val SHORTEST_SHOWN = 1000L
 
 internal val FileChange.subject
-    get() = if (oldPath != null) "$oldPath → $path" else path
+    get() = subject(null)
 
-internal fun Tool.subject(display: (String) -> String = { it }): String =
+private fun FileChange.subject(folder: String?): String {
+    val now = pathInside(path, folder)
+    return oldPath?.let { "${pathInside(it, folder)} → $now" } ?: now
+}
+
+/** What the tool is used on, with a path inside [folder] from there. */
+internal fun Tool.subject(
+    folder: String? = null,
+    display: (String) -> String = { it },
+): String =
     when (this) {
         is Tool.Command -> display(command)
-        is Tool.Edit -> changes.singleOrNull()?.subject ?: "${changes.size} files"
+        is Tool.Edit -> changes.singleOrNull()?.subject(folder) ?: "${changes.size} files"
         is Tool.Fetch -> display(url)
-        is Tool.Read -> display(path) + (lines?.let { " lines ${it.first}–${it.last}" } ?: "")
-        is Tool.Search -> display(query) + (path?.let { " in ${display(it)}" } ?: "")
+        is Tool.Read ->
+            display(pathInside(path, folder)) +
+                (lines?.let { " lines ${it.first}–${it.last}" } ?: "")
+        is Tool.Search ->
+            display(query) + (path?.let { " in ${display(pathInside(it, folder))}" } ?: "")
         is Tool.Other -> display(summary.orEmpty())
     }
 
@@ -35,13 +47,14 @@ internal data class ToolLine(
     val status: String,
     val end: String,
     val problem: Boolean = false,
+    val endsWithPath: Boolean = false,
 ) {
     val name
         get() = listOf(title, status, end).filter(String::isNotEmpty).joinToString(", ")
 }
 
 /** The words of a step, which has not started while it [waits] for an answer. */
-internal fun ItemContent.ToolRun.line(waits: Boolean = false): ToolLine {
+internal fun ItemContent.ToolRun.line(waits: Boolean = false, folder: String? = null): ToolLine {
     val ended = status == ToolStatus.DECLINED || status == ToolStatus.CANCELLED
     val statusWord = if (failed) ToolStatus.FAILED.word else status.word
     fun verb(running: String, past: String, wants: String) =
@@ -81,7 +94,7 @@ internal fun ItemContent.ToolRun.line(waits: Boolean = false): ToolLine {
             duration?.takeIf { it >= SHORTEST_SHOWN }?.let { add(duration(it)) }
     }
     val title =
-        listOf(word, tool.subject { it.substringBefore('\n').removeSuffix("\r") })
+        listOf(word, tool.subject(folder) { it.substringBefore('\n').removeSuffix("\r") })
             .filter(String::isNotEmpty)
             .joinToString(" ")
     return ToolLine(
@@ -93,6 +106,12 @@ internal fun ItemContent.ToolRun.line(waits: Boolean = false): ToolLine {
         },
         end.joinToString(", "),
         failed,
+        when (val used = tool) {
+            is Tool.Read,
+            is Tool.Edit -> true
+            is Tool.Search -> used.path != null
+            else -> false
+        },
     )
 }
 

@@ -69,9 +69,9 @@ internal fun ChangeKind.forgeState(): ForgeState =
         ChangeKind.RENAMED -> ForgeState(LineIcons.file, "Renamed", null)
     }
 
-internal fun ForgeTask.timing(): String? {
+internal fun ForgeTask.timing(time: TimeWords): String? {
     val start = startedAt ?: return null
-    val end = completedAt ?: return "started ${forgeDate(start)}"
+    val end = completedAt ?: return "started ${time.dated(start)}"
     return duration((end - start).coerceAtLeast(0))
 }
 

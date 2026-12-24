@@ -224,6 +224,8 @@ object SessionMethods {
             )
         }
     val bases = SessionMethod("worktrees.bases", ::readBases)
+    val worktreeFolder =
+        SessionMethod("sessions.worktree") { it.text("sessionFolder", Limits.MAX_PATH_LENGTH) }
     val upload = SessionMethod("attachments.upload") { readAttachment(it.fields("attachment")) }
     val send = SessionMethod("sessions.send") { Unit }
     val queue = SessionMethod("sessions.queue") { it.list("entries", read = ::readQueueEntry) }
@@ -409,6 +411,7 @@ object SessionMethods {
                 GitWrites.fetch,
                 GitWrites.pull,
                 GitWrites.push,
+                worktreeFolder,
                 readImage,
                 listPorts,
                 usageReport,

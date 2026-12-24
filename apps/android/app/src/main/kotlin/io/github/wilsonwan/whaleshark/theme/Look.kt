@@ -28,6 +28,8 @@ data class LookColors(
     val quiet: Color,
     /** The rows of a sheet that belong together. */
     val group: Color,
+    /** A bar whose chosen part is raised, or null for the fill that other bars have. */
+    val track: Color?,
     /** The chosen part of a bar. */
     val raised: Color,
     /** The message box at the bottom of a page. */
@@ -50,6 +52,7 @@ internal fun lookColors(dark: Boolean): LookColors {
         button = pick(R.color.look_button_light, R.color.look_button_dark),
         quiet = pick(R.color.look_quiet_light, R.color.look_quiet_dark),
         group = pick(R.color.look_group_light, R.color.look_group_dark),
+        track = if (dark) colorResource(R.color.look_track_dark) else null,
         raised = pick(R.color.look_raised_light, R.color.look_raised_dark),
         box = pick(R.color.look_box_light, R.color.look_box_dark),
         boxLine = pick(R.color.look_box_line_light, R.color.look_box_line_dark),

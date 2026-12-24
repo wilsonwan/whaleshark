@@ -14,6 +14,7 @@
     <color name="look_group_dark">#1F242D</color>
     <color name="look_raised_light">#FFFFFF</color>
     <color name="look_raised_dark">#2D3440</color>
+    <color name="look_track_dark">#0E1116</color>
     <color name="look_box_light">#F7F8FB</color>
     <color name="look_box_dark">#1C212A</color>
     <color name="look_box_line_light">#E3E7EE</color>

@@ -18,9 +18,6 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.forge.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.theme.LineIcons
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 @Composable
 internal fun ForgeScreen(
@@ -371,18 +368,13 @@ internal fun String.forgePlain() =
         "⟨U+" + it.value.single().code.toString(16).uppercase().padStart(4, '0') + "⟩"
     }
 
-internal fun forgeDate(millis: Long): String =
-    DateTimeFormatter.ofPattern("d MMM uuuu HH:mm")
-        .withZone(ZoneId.systemDefault())
-        .format(Instant.ofEpochMilli(millis))
-
 private fun labels(labels: List<ForgeLabel>, more: Boolean) =
     labels.joinToString { it.name } + if (more) " (more labels)" else ""
 
 private fun people(assignees: List<ForgePerson>, more: Boolean) =
     assignees.joinToString { it.login } + if (more) " (more assignees)" else ""
 
-internal fun ForgeRow.description(): String = buildString {
+internal fun ForgeRow.description(time: TimeWords): String = buildString {
     fun issue(
         number: Int,
         state: String,
@@ -450,5 +442,5 @@ internal fun ForgeRow.description(): String = buildString {
                 appendLine("$workflow · ${branch.orEmpty()} · $event · ${actor?.login?:"ghost"}")
             }
     }
-    append("Updated ${forgeDate(updatedAt)}")
+    append("Updated ${time.dated(updatedAt)}")
 }

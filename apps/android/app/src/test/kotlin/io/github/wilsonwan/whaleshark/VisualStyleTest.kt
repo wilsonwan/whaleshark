@@ -54,12 +54,20 @@ class VisualStyleTest {
         }
     }
 
+    private fun contrast(one: Color, other: Color): Float {
+        val (low, high) = listOf(one.luminance(), other.luminance()).sorted()
+        return (high + 0.05f) / (low + 0.05f)
+    }
+
+    @Test
+    fun theChosenPartOfABarStandsOutInTheDarkTheme() {
+        val chosen = Color(context.getColor(R.color.look_raised_dark))
+        val found = contrast(chosen, Color(context.getColor(R.color.look_track_dark)))
+        assertTrue("$found", found >= 1.4f)
+    }
+
     @Test
     fun chartColoursStandOutFromTheSheet() {
-        fun contrast(one: Color, other: Color): Float {
-            val (low, high) = listOf(one.luminance(), other.luminance()).sorted()
-            return (high + 0.05f) / (low + 0.05f)
-        }
         val sheet = colours.getValue("--bg")
         for (number in 1..6) {
             val chart = colours.getValue("--chart-$number")

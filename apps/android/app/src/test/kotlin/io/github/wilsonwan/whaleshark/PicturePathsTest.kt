@@ -48,6 +48,53 @@ class PicturePathsTest {
     }
 
     @Test
+    fun anAddressOfAFileIsAPathAndALine() {
+        assertEquals(FilePlace("src/a b.js"), filePlace("src/a%20b.js"))
+        assertEquals(FilePlace("checkout.js", 12), filePlace("checkout.js:12"))
+        assertEquals(FilePlace("src/a.js", 12), filePlace("./src/a.js:12:4"))
+        assertEquals(FilePlace("src/a.js", 12), filePlace("src/a.js:12-18"))
+        assertEquals(FilePlace("docs/n.md", 3), filePlace("docs/n.md#L3-L9"))
+        assertEquals(FilePlace("docs/n.md", 3), filePlace("docs/n.md#L3C2"))
+        assertEquals(FilePlace("docs/n.md"), filePlace("docs/n.md#the-lamp"))
+        assertEquals(FilePlace("/home/mia/a.js", 7), filePlace("file:///home/mia/a.js#L7"))
+        for (address in
+            listOf(
+                "https://example.com/a.js",
+                "mailto:mia@example.com",
+                "www.example.com",
+                "//example.com/a.js",
+                "#the-lamp",
+                "../a.js",
+                "",
+            )) assertNull(address, filePlace(address))
+    }
+
+    @Test
+    fun aPathInsideTheFolderIsShownFromThere() {
+        assertEquals("src/a.js", pathInside("/home/mia/lamp/src/a.js", "/home/mia/lamp/"))
+        assertEquals("/home/mia/lamps/a.js", pathInside("/home/mia/lamps/a.js", "/home/mia/lamp"))
+        assertEquals("/home/mia/lamp", pathInside("/home/mia/lamp", "/home/mia/lamp"))
+        assertEquals("src\\a.js", pathInside("C:\\lamp\\src\\a.js", "C:\\lamp"))
+        assertEquals("/a.js", pathInside("/a.js", null))
+    }
+
+    @Test
+    fun headingsAndCellsHaveNoSpaceAroundThem() = runTest {
+        val (heading, table) = blocks("##  The lamp\n\n| a | b |\n| --- | --- |\n| one |  two |")
+        assertEquals("The lamp", (heading as MarkdownBlock.Prose).text.text)
+        assertEquals(
+            listOf(listOf("a", "b"), listOf("one", "two")),
+            (table as MarkdownBlock.Table).rows.map { row -> row.map { it.text } },
+        )
+    }
+
+    @Test
+    fun anAddressThatIsItsOwnCaptionStandsOnce() = runTest {
+        assertEquals(listOf("src/a.js"), blocks("[src/a.js](src/a.js)").words())
+        assertEquals(listOf("line 12 src/a.js:12"), blocks("[line 12](src/a.js:12)").words())
+    }
+
+    @Test
     fun aPictureStandsBetweenTheWordsAroundIt() = runTest {
         assertEquals(
             listOf("Before:", "[the map|out/map.png]", "and after"),

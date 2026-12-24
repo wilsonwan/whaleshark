@@ -140,21 +140,26 @@ internal fun SentPictures(
         }
 }
 
-/** A picture of [all] that an agent put into a message, or [otherwise] when it cannot be shown. */
+/**
+ * A picture of [all] that an agent put into a message, or [otherwise] when it cannot be shown. The
+ * computer may refuse one while the message is still [streaming], so it is asked again at the end.
+ */
 @Composable
 internal fun ReplyPicture(
     pictures: SessionPictures,
     all: List<Picture>,
     picture: Picture,
     alt: String,
+    streaming: Boolean,
     otherwise: @Composable () -> Unit,
 ) {
     val store = pictures.store
     val density = LocalDensity.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val most = DpSize(maxWidth, replyHeight)
-        val drawing = store.drawing(picture, with(density) { room(most.width, most.height) })
-        if (drawing is Drawing.Missing) return@BoxWithConstraints otherwise()
+        val room = with(density) { room(most.width, most.height) }
+        val drawing = store.drawing(picture, room, if (streaming) 0 else 1)
+        if (drawing is Drawing.Missing && !streaming) return@BoxWithConstraints otherwise()
         val place =
             store.size(picture)?.let { fitted(it, most) } ?: DpSize(most.width, replyWaiting)
         var last by remember(picture) { mutableStateOf(place.height) }

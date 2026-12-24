@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -194,7 +195,7 @@ private fun ChangeText(entry: GitEntry, index: Int, changes: SessionChanges) {
     val spoken = buildString {
         append("${name.text}, $what")
         if (folder.isNotEmpty()) append(", in ${fileLabel(folder).text}")
-        if (count != null) append(", ${count.added} added, ${count.removed} removed")
+        count?.said()?.let { append(", $it") }
     }
     Row(
         Modifier.fillMaxWidth()
@@ -220,16 +221,18 @@ private fun ChangeText(entry: GitEntry, index: Int, changes: SessionChanges) {
         when {
             count != null ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        "+${count.added}",
-                        color = colors[ColorTokens.diffAddFg],
-                        fontFamily = FontFamily.Monospace,
-                    )
-                    Text(
-                        "−${count.removed}",
-                        color = colors[ColorTokens.diffDelFg],
-                        fontFamily = FontFamily.Monospace,
-                    )
+                    if (count.added > 0)
+                        Text(
+                            "+${count.added}",
+                            color = colors[ColorTokens.diffAddFg],
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    if (count.removed > 0)
+                        Text(
+                            "−${count.removed}",
+                            color = colors[ColorTokens.diffDelFg],
+                            fontFamily = FontFamily.Monospace,
+                        )
                 }
             counted -> Text("Binary", color = muted, style = MaterialTheme.typography.bodySmall)
         }
@@ -267,7 +270,8 @@ internal fun ColumnScope.ChangeDiff(changes: SessionChanges) {
     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
         val screen = maxWidth
         LazyColumn(
-            Modifier.fillMaxSize().testTag("change-diff").horizontalScroll(rememberScrollState())
+            Modifier.fillMaxSize().testTag("change-diff").horizontalScroll(rememberScrollState()),
+            contentPadding = PaddingValues(top = cornerRoom()),
         ) {
             for ((side, diff, lines) in rows) {
                 if (rows.size > 1)
@@ -284,9 +288,9 @@ internal fun ColumnScope.ChangeDiff(changes: SessionChanges) {
                     Column(
                         Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp)
                     ) {
-                        diff.added?.let {
+                        diff.count()?.said(" · ")?.let {
                             Text(
-                                "$it added · ${diff.removed} removed",
+                                it,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodySmall,
                             )

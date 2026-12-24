@@ -311,18 +311,20 @@ internal fun PullHeader(pull: ForgePull, now: Long, modifier: Modifier = Modifie
                 color = colors.onSurfaceVariant,
                 fontSize = 13.sp,
             )
-            Text(
-                "+${pull.additions}",
-                color = LocalWhalesharkColors.current[ColorTokens.statusDone],
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                "−${pull.deletions}",
-                color = LocalWhalesharkColors.current[ColorTokens.statusError],
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-            )
+            if (pull.additions > 0)
+                Text(
+                    "+${pull.additions}",
+                    color = LocalWhalesharkColors.current[ColorTokens.statusDone],
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            if (pull.deletions > 0)
+                Text(
+                    "−${pull.deletions}",
+                    color = LocalWhalesharkColors.current[ColorTokens.statusError],
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
         }
     }
 }

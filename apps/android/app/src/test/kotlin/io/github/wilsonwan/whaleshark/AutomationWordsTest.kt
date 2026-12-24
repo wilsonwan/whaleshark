@@ -9,7 +9,9 @@ import io.github.wilsonwan.whaleshark.protocol.Schedule
 import io.github.wilsonwan.whaleshark.protocol.ScheduleTarget
 import io.github.wilsonwan.whaleshark.protocol.ScheduleTime
 import io.github.wilsonwan.whaleshark.theme.automationTemplates
+import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,6 +31,16 @@ class AutomationWordsTest {
         times: List<String> = listOf("09:00"),
         at: String = zone.id,
     ) = words.time(ScheduleTime.Daily(times, days, at))
+
+    @Test
+    fun everyScreenSaysTimesInTheClockOfThePhone() {
+        val at = Instant.parse("2026-12-02T13:05:06Z").toEpochMilli()
+        val (half, whole) = listOf(false, true).map { TimeWords(ZoneOffset.UTC, it) }
+        assertEquals("2 Dec 2026, 1:05 PM", half.dated(at))
+        assertEquals("2 Dec 2026, 13:05", whole.dated(at))
+        assertEquals("Until tomorrow at 9:00 AM", Snooze.TOMORROW.label(half))
+        assertEquals("Until Monday at 09:00", Snooze.MONDAY.label(whole))
+    }
 
     @Test
     fun repeatsInPlainWords() {

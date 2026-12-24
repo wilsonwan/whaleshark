@@ -35,6 +35,7 @@ internal fun RowMenu(
         dismiss()
         if (target != null) actions?.choose(target, action, title, until)
     }
+    val time = rememberTimeWords()
     CoverConversation()
     AlertDialog(
         onDismissRequest = dismiss,
@@ -66,7 +67,11 @@ internal fun RowMenu(
                     }
                     RowAction.SNOOZE ->
                         for (choice in Snooze.entries) {
-                            Action(choice.label, "snooze-${choice.name}", enabled = enabled) {
+                            Action(
+                                choice.label(time),
+                                "snooze-${choice.name}",
+                                enabled = enabled,
+                            ) {
                                 submit(RowAction.SNOOZE, choice.until())
                             }
                         }

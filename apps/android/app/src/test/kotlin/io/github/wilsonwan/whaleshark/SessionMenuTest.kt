@@ -39,7 +39,13 @@ class SessionMenuTest : ShellFixture() {
         choose("Mark as read")
         more("s1")
         choose("Snooze")
-        for (option in Snooze.entries) text(option.label).assertExists()
+        for (option in
+            listOf(
+                "For 1 hour",
+                "For 3 hours",
+                "Until tomorrow at 9:00 AM",
+                "Until Monday at 9:00 AM",
+            )) text(option).assertExists()
         choose("For 3 hours")
         tap("snoozed")
         more("s1")
