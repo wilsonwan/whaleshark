@@ -156,6 +156,7 @@ internal class AutomationFormFile(folder: () -> File) {
                 putJsonArray("days") { time.days.forEach(::add) }
             }
         }
+        putJsonArray("byHand") { draft.byHand.forEach { add(it.name) } }
         draft.target?.let { target ->
             putJsonObject("target") {
                 put("continues", target.continues)
@@ -204,6 +205,14 @@ internal class AutomationFormFile(folder: () -> File) {
             else -> Base.Current
         }
 
+    /** Forms that an older version kept do not say it. */
+    private fun decodeByHand(row: JsonObject, time: TimeDraft?) =
+        when {
+            "byHand" in row -> row.words("byHand").map(TimePart::valueOf).toSet()
+            time != null -> TimePart.entries.toSet()
+            else -> emptySet()
+        }
+
     private fun decode(row: JsonObject): Pair<AutomationKey, AutomationDraft> {
         val time =
             row["time"]?.jsonObject?.let {
@@ -211,7 +220,7 @@ internal class AutomationFormFile(folder: () -> File) {
                     TimeKind.valueOf(it.needed("kind")),
                     it.needed("zone"),
                     it.text("at")?.toLong(),
-                    it.needed("minutes"),
+                    it.needed("minutes").trim().toIntOrNull() ?: TimeDraft.USUAL_MINUTES,
                     it.words("times"),
                     it.words("days"),
                 )
@@ -240,6 +249,7 @@ internal class AutomationFormFile(folder: () -> File) {
                 row.text("name"),
                 row.text("prompt"),
                 time,
+                decodeByHand(row, time),
                 target,
                 row.text("script"),
                 row.flag("enabled"),

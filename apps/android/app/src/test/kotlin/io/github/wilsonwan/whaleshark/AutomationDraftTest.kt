@@ -39,14 +39,15 @@ class AutomationDraftTest {
 
     private fun once(at: Long?) = good.copy(time = TimeDraft(TimeKind.ONCE, "UTC", at = at))
 
-    private fun every(minutes: String) =
+    private fun every(minutes: Int) =
         good.copy(time = TimeDraft(TimeKind.EVERY, "UTC", minutes = minutes))
 
     @Test
     fun theLimitsAreThoseOfTheServer() {
         assertNull(problem(good))
         assertNull(problem(good.copy(name = "🐋".repeat(60), prompt = "🐋".repeat(8000))))
-        for (name in listOf("", "x".repeat(61), "a\tb")) assertEquals(
+        assertNull(problem(good.copy(name = "")))
+        for (name in listOf("x".repeat(61), "a\tb")) assertEquals(
             AutomationField.NAME,
             problem(good.copy(name = name)),
         )
@@ -59,8 +60,8 @@ class AutomationDraftTest {
             AutomationField.SCRIPT,
             problem(good.copy(script = script)),
         )
-        for (minutes in listOf("15", "10080", " 60 ")) assertNull(problem(every(minutes)))
-        for (minutes in listOf("", "14", "10081", "1.5", "x")) assertEquals(
+        for (minutes in listOf(15, 10_080, 60)) assertNull(problem(every(minutes)))
+        for (minutes in listOf(14, 10_081)) assertEquals(
             AutomationField.WHEN,
             problem(every(minutes)),
         )
@@ -120,6 +121,8 @@ class AutomationDraftTest {
             assertNull(template.id, problem(draft))
             assertEquals(template.continues, draft.target?.continues)
             assertFalse(draft.typed)
+            assertEquals(false, draft.enabled)
+            assertNull(template.id, AutomationValues(draft, null).timeNote)
         }
     }
 
@@ -141,11 +144,11 @@ class AutomationDraftTest {
     fun theNextTimesNeedACompleteTime() {
         val words = TimeWords(zone, true)
         fun next(draft: AutomationDraft) = nextWords(checkNotNull(draft.time), words, now)
-        assertEquals("Next: 09:00, 10:00, 11:00", next(every("60")))
-        assertEquals(2, next(daily("09:00"))?.count { it == ',' })
-        for (draft in listOf(every("5"), every(""), once(null), once(now - 1), daily())) assertNull(
-            next(draft)
-        )
+        assertEquals("Next: today, 09:00", next(every(60)))
+        assertEquals("Next: today, 09:30", next(daily("09:30", "10:00")))
+        assertEquals("Next: tomorrow, 07:00", next(daily("07:00")))
+        assertEquals("Next: Sunday, 09:30", next(daily("09:30", days = listOf("sun"))))
+        for (draft in listOf(every(5), once(null), once(now - 1), daily())) assertNull(next(draft))
     }
 
     private val file
@@ -170,7 +173,8 @@ class AutomationDraftTest {
             AutomationDraft(
                 "Name",
                 "Ask",
-                TimeDraft(TimeKind.DAILY, "UTC", 5, "x", listOf("09:00"), listOf("mon")),
+                TimeDraft(TimeKind.DAILY, "UTC", 5, 45, listOf("09:00"), listOf("mon")),
+                setOf(TimePart.CLOCK),
                 TargetDraft(
                     false,
                     "s",

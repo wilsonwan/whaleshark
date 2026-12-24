@@ -64,10 +64,22 @@ internal class AutomationTarget(
     private val wasUntouched: Boolean,
     private val byAgent: Boolean,
 ) {
+    /** Why the folder that it works in cannot be saved now, or null. */
+    val placeProblem: String?
+        get() {
+            val base = place.base
+            return when {
+                wasUntouched || draft.continues -> null
+                draft.worktree == null && !place.known -> "Checking where the session can work."
+                place.worktree && (base == null || place.bases?.offers(base) != true) ->
+                    "Choose the branch that the worktree starts from."
+                else -> null
+            }
+        }
+
     /** Why the target cannot be saved now, or null. */
     val problem: String?
         get() {
-            val base = place.base
             val choice = choices.choice
             return when {
                 wasUntouched -> null
@@ -80,10 +92,7 @@ internal class AutomationTarget(
                     else "Choose a model and thinking level that the agent offers."
                 !byAgent && draft.mode != null && agent.offers().none { it.mode == draft.mode } ->
                     "Choose permissions that the agent offers."
-                draft.worktree == null && !place.known -> "Checking where the session can work."
-                place.worktree && (base == null || place.bases?.offers(base) != true) ->
-                    "Choose the branch that the worktree starts from."
-                else -> null
+                else -> placeProblem
             }
         }
 

@@ -310,6 +310,9 @@ val visualStyle =
         )
         .asText
 
+val sentenceExamples =
+    rootProject.layout.projectDirectory.file("../web/src/schedules/sentence-examples.json")
+
 val appTestPart = providers.gradleProperty("whaleshark.appTestPart").map(String::toInt)
 
 fun partOfTestClass(fileName: String) =
@@ -323,6 +326,12 @@ tasks.withType<Test>().configureEach {
     }
     inputs.files(robolectricAndroidAll)
     systemProperty("whaleshark.visualStyle", visualStyle.get())
+    inputs.file(sentenceExamples).withPathSensitivity(PathSensitivity.NONE)
+    jvmArgumentProviders.add(
+        CommandLineArgumentProvider {
+            listOf("-Dwhaleshark.sentenceExamples=${sentenceExamples.asFile.path}")
+        }
+    )
     systemProperty("whaleshark.hiddenCharacterRule", hiddenCharacterRule.get())
     inputs
         .files(

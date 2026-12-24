@@ -7,7 +7,8 @@ const hour = 60;
 const day = 24 * hour;
 const week = 7 * day;
 
-function everyText(minutes: number) {
+/** An interval in words, such as "Every 15 minutes". */
+export function everyText(minutes: number) {
   const [size, unit] = (
     [
       [week, "week"],
