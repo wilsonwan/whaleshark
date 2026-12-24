@@ -68,7 +68,7 @@ test("the session menu offers the subagents, running ones first, each stopped af
     ]),
   );
 
-  await user.click(within(await openMenu(user)).getByRole("menuitem", { name: "Show subagents" }));
+  await user.click(within(await openMenu(user)).getByRole("menuitem", { name: "Subagents" }));
   expect(screen.getByRole("tab", { name: "Subagents" }).getAttribute("aria-selected")).toBe("true");
   const view = await screen.findByRole("region", { name: "Subagents" });
   await within(view).findByText("Reviewer");

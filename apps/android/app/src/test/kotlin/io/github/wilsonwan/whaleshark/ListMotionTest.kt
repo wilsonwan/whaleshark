@@ -71,6 +71,7 @@ class ListMotionTest : ShellFixture() {
                         null,
                         HomeActions(
                             { _, _, _ -> },
+                            { _, _, _ -> },
                             {},
                             {},
                             {},

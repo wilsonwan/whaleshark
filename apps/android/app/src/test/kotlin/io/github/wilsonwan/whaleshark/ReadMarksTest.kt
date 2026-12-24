@@ -206,12 +206,12 @@ class ReadMarksTest : ConversationFixture() {
         for ((index, action) in listOf("Rename", "Snooze", null).withIndex()) {
             compose.more("s")
             if (action != null) text(action).performClick()
-            await(hasTestTag("cancel-row"))
+            await(hasTestTag(if (action == null) "menu-Details" else "menu-back"))
             fake.play("s", Turn.REPLY)
             settle()
             settle()
             assertEquals(index + 1, fake.params("sessions.markRead").size)
-            compose.onNodeWithTag("cancel-row").performClick()
+            compose.dismissSheet()
             settle()
             settle()
             assertEquals(

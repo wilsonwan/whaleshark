@@ -88,8 +88,6 @@ internal class PullWatchActions(val machine: MachineSessions) {
     var old by mutableStateOf(false)
         private set
 
-    var menu by mutableStateOf(false)
-
     fun dismiss() {
         failure = null
     }
@@ -99,13 +97,6 @@ internal class PullWatchActions(val machine: MachineSessions) {
     }
 
     fun busy(id: String) = id in pending || id in recent
-
-    fun acceptReading(target: WatchTarget, reading: PullReading) {
-        val repository = reading.linkedRepository ?: return
-        val id = target.row.id
-        if (target.current() && id !in pending && target.matches(reading))
-            answers[id] = Answer(target, repository, reading.watch?.summary)
-    }
 
     fun rowWatch(row: SessionRow): WatchSummary? {
         val answer = answers[row.id]

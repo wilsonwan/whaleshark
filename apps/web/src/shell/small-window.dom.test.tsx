@@ -64,7 +64,20 @@ test("in the narrowest window the menu of a session opens the panes, and the foc
   expect(main.queryByRole("button", { name: "Bottom pane" })).toBeNull();
   expect(main.getByRole("button", { name: "Close" })).toBeTruthy();
   await user.click(main.getByRole("button", { name: "Session menu" }));
-  expect(await screen.findByRole("menuitem", { name: /^Bottom pane/ })).toBeTruthy();
+  await screen.findByRole("menu");
+  expect(
+    screen
+      .getAllByRole("menuitem")
+      .slice(0, 6)
+      .map((item) => item.textContent),
+  ).toEqual([
+    "Changes",
+    "Files",
+    "Terminal",
+    "Browser",
+    "Tools paneCtrl+Alt+B",
+    "Linked PRs and issues",
+  ]);
   await user.click(screen.getByRole("menuitem", { name: /^Tools pane/ }));
   const tools = await screen.findByRole("complementary", { name: "Tools" });
   await waitFor(() => expect(tools.contains(document.activeElement)).toBe(true));
