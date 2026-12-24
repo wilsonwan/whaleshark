@@ -23,6 +23,7 @@ export function NextPill({ session }: { session: Session }) {
         : 0,
     [answered, state, connection, session.id],
   );
+  useEffect(() => answeredAt.enter(place), [place]);
   useEffect(() => {
     if (!answered) return;
     if (others === 0) return answeredAt.forget(place);

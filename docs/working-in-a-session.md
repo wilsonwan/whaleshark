@@ -86,7 +86,7 @@ takes you back.
 
 After your answer you see how many other sessions need you, for example **2 more need you · Next**,
 above the message box. Press it to open the next one, also when that is on another computer.
-It goes away when you write.
+It goes away when you write or leave the session.
 
 - **Approval:** the agent wants to run a command or change a file. The title says in one sentence what
   will happen, for example "Push the branch fix-sign-in to GitHub?". The whole command is below it.
