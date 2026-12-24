@@ -1,0 +1,414 @@
+package io.github.wilsonwan.whaleshark
+
+import android.Manifest
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.watch.sessionData
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+class SideChatTest : ConversationFixture() {
+    private fun tag(value: String) = compose.onNodeWithTag(value)
+
+    private suspend fun TestScope.show(
+        count: Int = 40,
+        rowAt: (Int) -> JsonObject = { row(it) },
+        setup: suspend FakeMachine.() -> Unit = {},
+    ): FakeMachine {
+        val fake =
+            open(count, rowAt) {
+                drop()
+                haveSideChats()
+                setup()
+                connect()
+            }
+        settle()
+        await(hasTestTag("timeline"))
+        settle()
+        return fake
+    }
+
+    private fun TestScope.menu() {
+        compose
+            .onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag("conversation")))
+            .performClick()
+        settle()
+    }
+
+    private fun TestScope.openFromMenu() {
+        menu()
+        tag("session-side-chat").performClick()
+        repeat(3) { settle() }
+        tag("side-chat").assertIsDisplayed()
+    }
+
+    private fun TestScope.askAside(text: String) {
+        box().performTextInput(text)
+        tag("send-side-chat").performClick()
+        repeat(3) { settle() }
+    }
+
+    private fun box() = compose.onNode(hasTestTag("message") and inSheet)
+
+    private val inSheet = hasAnyAncestor(hasTestTag("side-chat"))
+
+    private fun dp(value: Int) = with(compose.density) { value.dp.toPx() }
+
+    private fun finger(act: TouchInjectionScope.() -> Unit) = timeline.performTouchInput(act)
+
+    private fun TouchInjectionScope.pull(by: Int, steps: Int = 10) =
+        repeat(steps) { moveBy(Offset(0f, -dp(by) / steps)) }
+
+    private fun FakeMachine.count(method: String) = calls.count { it.method == method }
+
+    @Test
+    fun aPullPastTheEndSaysWhatItDoesAndOpensTheSheet() = runTest {
+        val fake = show()
+        finger {
+            down(center)
+            pull(60)
+        }
+        tag("pull-hint").assertTextEquals("Pull up for a side chat")
+        assertEquals(0, fake.count("sideChats.open"))
+        finger { pull(80) }
+        tag("pull-hint").assertTextEquals("Let go to open")
+        finger { pull(-80) }
+        tag("pull-hint").assertTextEquals("Pull up for a side chat")
+        finger { pull(80) }
+        finger { up() }
+        repeat(3) { settle() }
+        tag("pull-hint").assertDoesNotExist()
+        tag("side-chat").assertIsDisplayed()
+        assertEquals(1, fake.count("sideChats.open"))
+        box().assertIsNotFocused()
+    }
+
+    @Test
+    fun aShortPullGoesBack() = runTest {
+        val fake = show()
+        finger {
+            down(center)
+            pull(60)
+            up()
+        }
+        repeat(3) { settle() }
+        tag("side-chat").assertDoesNotExist()
+        tag("pull-hint").assertDoesNotExist()
+        assertEquals(0, fake.count("sideChats.open"))
+    }
+
+    @Test
+    fun aScrollThatRunsIntoTheEndOpensNothing() = runTest {
+        val fake = show()
+        timeline.performSemanticsAction(SemanticsActions.ScrollBy) { assertTrue(it(0f, -dp(100))) }
+        settle()
+        finger {
+            down(center)
+            pull(400)
+        }
+        tag("pull-hint").assertDoesNotExist()
+        finger { up() }
+        timeline.performSemanticsAction(SemanticsActions.ScrollBy) { assertTrue(it(0f, -dp(300))) }
+        finger { swipeUp(durationMillis = 60) }
+        repeat(3) { settle() }
+        tag("side-chat").assertDoesNotExist()
+        assertEquals(0, fake.count("sideChats.open"))
+    }
+
+    @Test
+    fun anAgentThatCannotHaveOneShowsNothingOfIt() = runTest {
+        open(40)
+        await(hasText("message 40"))
+        finger {
+            down(center)
+            pull(200)
+        }
+        tag("pull-hint").assertDoesNotExist()
+        finger { up() }
+        menu()
+        tag("session-side-chat").assertDoesNotExist()
+    }
+
+    @Test
+    fun theSheetIsHalfHighThenFullAndAwayAgain() = runTest {
+        show()
+        openFromMenu()
+        val sheet = tag("side-chat")
+        val window = compose.onRoot().getUnclippedBoundsInRoot()
+        val half = sheet.getUnclippedBoundsInRoot()
+        assertEquals(window.bottom.value / 2, (half.bottom - half.top).value, 2f)
+        tag("side-chat-top").performSemanticsAction(SemanticsActions.Expand)
+        settle()
+        assertTrue(sheet.getUnclippedBoundsInRoot().top < 60.dp)
+        tag("side-chat-top").performTouchInput {
+            down(center)
+            repeat(10) { moveBy(Offset(0f, dp(40))) }
+            advanceEventTime(500)
+            up()
+        }
+        settle()
+        assertEquals(half.top.value, sheet.getUnclippedBoundsInRoot().top.value, 2f)
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        settle()
+        sheet.assertDoesNotExist()
+        timeline.assertIsDisplayed()
+    }
+
+    @Test
+    fun aQuestionIsAnsweredAndStaysWhenTheSheetCloses() = runTest {
+        val fake = show()
+        openFromMenu()
+        compose
+            .onNodeWithText("Ask about this session while the agent goes on.", substring = true)
+            .assertIsDisplayed()
+        tag("send-side-chat").assertIsNotEnabled()
+        askAside("Which port?")
+        assertEquals(
+            "Which port?",
+            fake.params("sideChats.send").single().getValue("text").jsonPrimitive.content,
+        )
+        await(hasText("Which port?") and inSheet)
+        tag("stop-side-chat").assertExists()
+        fake.answerAside("side-1", "Port 4100.")
+        repeat(3) { settle() }
+        await(hasText("Port 4100."))
+        tag("stop-side-chat").assertDoesNotExist()
+        box().performTextInput("And then")
+        tag("close-side-chat").performClick()
+        settle()
+        tag("side-chat").assertDoesNotExist()
+        assertEquals(0, fake.count("sessions.send"))
+        openFromMenu()
+        await(hasText("Port 4100."))
+        box().assertTextContains("And then")
+    }
+
+    @Test
+    fun aNewOneCanBeUndoneAndADeletedOneToo() = runTest {
+        val fake = show()
+        openFromMenu()
+        tag("side-chat-menu").assertDoesNotExist()
+        askAside("Which port?")
+        fake.answerAside("side-1", "Port 4100.")
+        repeat(3) { settle() }
+        tag("side-chat-menu").performClick()
+        tag("new-side-chat").performClick()
+        repeat(3) { settle() }
+        text("Port 4100.").assertDoesNotExist()
+        tag("undo-new-side-chat").performClick()
+        repeat(3) { settle() }
+        await(hasText("Port 4100."))
+        tag("undo-new-side-chat").assertDoesNotExist()
+        tag("side-chat-menu").performClick()
+        tag("delete-side-chat").performClick()
+        repeat(3) { settle() }
+        text("Side chat deleted").assertIsDisplayed()
+        box().assertDoesNotExist()
+        tag("undo-side-chat").performClick()
+        repeat(3) { settle() }
+        await(hasText("Port 4100."))
+    }
+
+    @Test
+    fun undoOfANewOneGoesAfterAWhile() = runTest {
+        val fake = show()
+        openFromMenu()
+        askAside("Which port?")
+        fake.answerAside("side-1", "Port 4100.")
+        repeat(3) { settle() }
+        tag("side-chat-menu").performClick()
+        tag("new-side-chat").performClick()
+        repeat(3) { settle() }
+        tag("undo-new-side-chat").assertIsDisplayed()
+        testScheduler.advanceTimeBy(undoTime)
+        settle()
+        tag("undo-new-side-chat").assertDoesNotExist()
+    }
+
+    @Test
+    fun itSaysBeforeTheFirstQuestionThatItCostsMore() = runTest {
+        val fake = show { sideChats.costsMore = true }
+        val words = "The first answer reads this long conversation again, so it costs more."
+        openFromMenu()
+        text(words).assertIsDisplayed()
+        askAside("Which port?")
+        text(words).assertDoesNotExist()
+        assertEquals(1, fake.count("sideChats.send"))
+    }
+
+    @Test
+    fun heldWordsGoToTheSideChat() = runTest {
+        val fake =
+            show(
+                2,
+                {
+                    if (it == 1) row(it)
+                    else
+                        example(61).changed {
+                            put("seq", 2)
+                            put("rev", 2)
+                            put("text", "Shipping is free.")
+                        }
+                },
+            )
+        await(hasText("Shipping is free."))
+        text("Shipping is free.").performTouchInput { longClick(centerLeft.copy(x = 4f)) }
+        compose.waitForIdle()
+        tag("ask-aside").performClick()
+        repeat(3) { settle() }
+        compose.onNode(hasTestTag("excerpt-0") and inSheet).assertTextEquals("Shipping")
+        box().assertIsFocused()
+        askAside("From when?")
+        assertEquals(
+            "> Shipping\n\nFrom when?",
+            fake.params("sideChats.send").single().getValue("text").jsonPrimitive.content,
+        )
+    }
+
+    @Test
+    fun aDictatedQuestionGoesToTheSideChatAndClosingStopsTheMicrophone() = runTest {
+        val mic = TestMicrophone()
+        shadowOf(compose.activity.application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val fake = show { features = features + "dictation" }
+        sessions.microphone = mic
+        openFromMenu()
+        val dictate = compose.onNode(hasTestTag("dictate") and inSheet)
+        dictate.performClick()
+        settle()
+        dictate.performClick()
+        settle()
+        fake.piece("which port")
+        fake.ended()
+        settle()
+        box().assertTextContains("which port", substring = true, ignoreCase = true)
+        dictate.performClick()
+        settle()
+        assertEquals(2, mic.starts)
+        assertEquals(1, mic.releases)
+        tag("close-side-chat").performClick()
+        settle()
+        assertEquals(2, mic.releases)
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun theSessionBehindIsAwayForScreenReaders() = runTest {
+        show()
+        openFromMenu()
+        timeline.assertDoesNotExist()
+        tag("side-chat")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Side chat"))
+            .performSemanticsAction(SemanticsActions.Dismiss)
+        settle()
+        timeline.assertIsDisplayed()
+    }
+
+    @Test
+    fun aFailedQuestionComesBackIntoTheBox() = runTest {
+        val fake = show()
+        openFromMenu()
+        fake.failNext("sideChats.send", "busy", "The agent is not ready.")
+        askAside("Which port?")
+        text("The agent is not ready.").assertIsDisplayed()
+        box().assertTextContains("Which port?")
+    }
+
+    @Test
+    fun anArchivedSessionClosesItAndALostConnectionDoesNot() = runTest {
+        val fake = show()
+        openFromMenu()
+        fake.drop()
+        settle()
+        text("Not connected to test.").assertIsDisplayed()
+        fake.connect()
+        repeat(3) { settle() }
+        tag("side-chat").assertIsDisplayed()
+        fake.change(FakeMachine.session("s").sessionData { put("archivedAt", 5) })
+        repeat(3) { settle() }
+        tag("side-chat").assertDoesNotExist()
+    }
+
+    @Test
+    fun itStaysWithItsSessionWhenAnotherOneIsOpened() = runTest {
+        show { change(FakeMachine.session("other")) }
+        openFromMenu()
+        fun open(session: String) {
+            sessions.selected.value = session
+            shownSession.value = session
+            repeat(3) { settle() }
+        }
+        open("other")
+        tag("side-chat").assertDoesNotExist()
+        menu()
+        tag("session-side-chat").assertIsDisplayed()
+        open("s")
+        tag("side-chat").assertIsDisplayed()
+    }
+
+    @Test
+    fun theLockOfTheAppCoversIt() = runTest {
+        val lock = (compose.activity.application as ScriptedApp).lock
+        lock.confirm = { _, _, _ -> }
+        lock.unavailable = { null }
+        around = { LockGate(lock, it) }
+        show()
+        openFromMenu()
+        compose.runOnIdle {
+            lock.turn(true)
+            lock.leaving()
+            lock.shown()
+        }
+        settle()
+        tag("app-lock").assertIsDisplayed()
+        tag("side-chat").assertDoesNotExist()
+        compose.onRoot().performTouchInput { click(topCenter + Offset(0f, dp(60))) }
+        compose.runOnIdle { lock.unlocked() }
+        settle()
+        tag("app-lock").assertDoesNotExist()
+        tag("side-chat").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-land")
+    fun halfHighItStillHasRoomToAskOnAPhoneOnItsSide() = runTest {
+        show()
+        openFromMenu()
+        tag("close-side-chat").assertIsDisplayed()
+        box().assertIsDisplayed()
+        tag("send-side-chat").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h900dp")
+    fun inAWideWindowTheSheetIsNoWiderThanIsGoodToRead() = runTest {
+        show()
+        openFromMenu()
+        tag("side-chat").assertWidthIsEqualTo(640.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h700dp-420dpi")
+    fun everythingFitsWithLargeText() = runTest {
+        RuntimeEnvironment.setFontScale(2f)
+        compose.activityRule.scenario.recreate()
+        val fake = show { sideChats.costsMore = true }
+        openFromMenu()
+        tag("close-side-chat").assertIsDisplayed()
+        box().assertIsDisplayed()
+        tag("send-side-chat").assertIsDisplayed()
+        askAside("Which port?")
+        fake.answerAside("side-1", "Port 4100.")
+        repeat(3) { settle() }
+        tag("side-chat-menu").assertIsDisplayed()
+    }
+}

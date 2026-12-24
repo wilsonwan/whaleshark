@@ -3,7 +3,13 @@ import { useEffect, useMemo, useState } from "react";
 import { savedSettings } from "@whaleshark/protocol";
 import { RotateCw } from "lucide-react";
 import { useSavedSetting } from "../saved-settings";
-import { useConnection, useSource, useSourceState, type SessionSource } from "../sessions";
+import {
+  useConnection,
+  useSource,
+  useSourceState,
+  type ConnectionStatus,
+  type SessionSource,
+} from "../sessions";
 import { useMachineName } from "../machines/name";
 import { useMinuteClock } from "../sessions";
 import { cx } from "../ui/classes";
@@ -27,6 +33,7 @@ import { connectionId } from "./usage";
 import { append, request, type Page } from "./report-requests";
 import type { Query, Report } from "./report";
 import { UpdateHere } from "../connection";
+import { listNames } from "../settings";
 
 const metrics = savedSettings["usage.figures"].values.map((value) => ({ value, label: value }));
 const periods = [
@@ -166,6 +173,8 @@ function Panel({
   agent,
   refresh,
   prices,
+  by,
+  group,
 }: {
   machines: Machine[];
   metric: Metric;
@@ -173,8 +182,9 @@ function Panel({
   agent: string;
   refresh: number;
   prices: string;
+  by: Query["by"];
+  group: (by: Query["by"]) => void;
 }) {
-  const [by, group] = useState<Query["by"]>("model");
   const now = useMinuteClock();
   const [spent, refreshAfterReset] = useState(0);
   const data = useDashboard(
@@ -194,6 +204,9 @@ function Panel({
   const populated = data.reports.some((r) => r.totals.turns);
   const limits = metric === "Limits";
   const filled = limits ? plans.length > 0 : populated && !scanning;
+  const unread =
+    machines.length === 0 ||
+    (data.errors.length > 0 && !data.reports.length && !data.readings.length);
   const stale = !limits && !data.pending && data.period !== periodOf(days, agent);
   return (
     <>
@@ -205,7 +218,7 @@ function Panel({
           {outdated !== undefined && <UpdateHere machine={outdated} />}
         </div>
       ))}
-      {!filled && (
+      {!filled && (waiting || !unread) && (
         <Status quiet={waiting || scanning}>
           {scanning
             ? "Reading history…"
@@ -269,6 +282,32 @@ function Status({ quiet, children }: { quiet: boolean; children: string }) {
     </p>
   );
 }
+
+function Away({ names }: { names: readonly string[] }) {
+  if (names.length === 0) return null;
+  return (
+    <p className="text-small text-muted wrap-anywhere">
+      {`Without ${listNames(names)}, which ${names.length === 1 ? "is" : "are"} not connected.`}
+    </p>
+  );
+}
+
+/** The computers to ask, as text that is the same while they are, and the names of those away. */
+function split(
+  shown: readonly { id: string; name: string; connection: ConnectionStatus }[],
+  chosen: string,
+): { key: string; away: string[] } {
+  const targets: Omit<Machine, "source">[] = [];
+  const away: string[] = [];
+  for (const { id, name, connection: status } of shown) {
+    if (chosen && chosen !== id) continue;
+    const connection = connectionId(status);
+    if (connection === undefined) away.push(name);
+    else targets.push({ id, name, connection });
+  }
+  return { key: JSON.stringify(targets), away };
+}
+
 export function UsageWorkspace() {
   const source = useSource(),
     state = useSourceState(),
@@ -278,24 +317,22 @@ export function UsageWorkspace() {
   const [days, setDays] = useState<Days>("7"),
     [machine, choose] = useState(""),
     [agent, filter] = useState(""),
+    [by, group] = useState<Query["by"]>("model"),
     [refresh, reload] = useState(0);
   const machines = state?.machines ?? [];
   const single = connection.source === "sample" ? "local" : connection.state.machine;
-  const targets: Omit<Machine, "source">[] = [];
-  function add(id: string, name: string, c: number | undefined) {
-    if (c !== undefined && (!machine || machine === id)) targets.push({ id, name, connection: c });
-  }
-  if (state?.filter === undefined && single) add(single, name ?? single, connectionId(connection));
-  else
-    for (const row of machines) if (row.active) add(row.id, row.name, connectionId(row.connection));
-  const key = JSON.stringify(targets);
+  const shown =
+    state?.filter === undefined && single
+      ? [{ id: single, name: name ?? single, connection }]
+      : machines.filter((row) => row.active);
+  const { key, away } = split(shown, machine);
   const options = [...providers].map(([value, label]) => ({ value, label }));
   for (const session of state?.sessions ?? [])
     if (!options.some((o) => o.value === session.agent))
       options.push({ value: session.agent, label: session.agentName || agentName(session.agent) });
   const active = useMemo(
     () =>
-      (JSON.parse(key) as typeof targets).map((t) => ({
+      (JSON.parse(key) as Omit<Machine, "source">[]).map((t) => ({
         ...t,
         source: source.forMachine?.(t.id) ?? source,
       })),
@@ -357,6 +394,7 @@ export function UsageWorkspace() {
             />
           </div>
         </div>
+        <Away names={away} />
         <Panel
           key={key + (metric === "Limits" ? "limits" : "reports")}
           machines={active}
@@ -364,6 +402,8 @@ export function UsageWorkspace() {
           days={Number(days)}
           agent={agent}
           refresh={refresh}
+          by={by}
+          group={group}
           prices={JSON.stringify(
             active.map((row) => machineSettings(state, row.id)?.priceOverrides ?? []),
           )}

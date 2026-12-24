@@ -5,15 +5,7 @@ import { ReadingSession, ReadingFollower } from "../read-aloud";
 import { useCapabilities } from "../new-session";
 import { useModelList } from "../new-session/models";
 import { canHaveSideChat } from "../side-chat";
-import {
-  askInSideChat,
-  composerOf,
-  joinExcerpts,
-  machineOf,
-  Suggestion,
-  type Excerpt,
-} from "../composer";
-import { sessionDraft } from "../composer/drafts";
+import { askInSideChat, machineOf, Suggestion, useAsk, type Excerpt } from "../composer";
 import { joinRequests } from "./joined-requests";
 import { readerRows, turnNames, withRequest } from "./reader";
 import { ReaderItems, useReader } from "./ReaderControls";
@@ -169,24 +161,10 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   const reader = useReader(session.id);
   const source = useSource();
   const connection = useConnection();
-  const canAsk =
-    session.archivedAt === null &&
-    (!source.forMachine || connection.source !== "server" || connection.live);
-  const ask = useCallback(
-    (excerpt: Excerpt) => {
-      const field = composerOf(session.id);
-      if (!field || field.readOnly || field.disabled) return;
-      const draft = sessionDraft(source, session.id);
-      if (draft.read().taking || !canAsk) return;
-      draft.update({ excerpts: joinExcerpts(draft.read().excerpts, [excerpt]), failure: null });
-      document.getSelection()?.removeAllRanges();
-      field.focus();
-    },
-    [session.id, source, canAsk],
-  );
+  const ask = useAsk(session);
   const capabilities = useCapabilities(source, session.agent);
   const askAside =
-    canAsk && canHaveSideChat(session, capabilities)
+    ask && canHaveSideChat(session, capabilities)
       ? (excerpt: Excerpt) => askInSideChat(source, session, excerpt)
       : undefined;
   const again = useMemo(
@@ -728,7 +706,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
               <SessionFolderProvider value={folder}>
                 <KeepInPlaceContext.Provider value={keepInPlace}>
                   <ScrollRootContext.Provider value={scrollRoot}>
-                    <AskContext.Provider value={canAsk ? ask : null}>
+                    <AskContext.Provider value={ask}>
                       <ReadingSession.Provider value={reading}>
                         <PicturesSession.Provider value={session.id}>
                           <SubagentStopContext.Provider value={stop}>
@@ -750,7 +728,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
           </div>
         )}
       </section>
-      <SelectionBar root={scrollRoot} ask={canAsk ? ask : null} askAside={askAside} />
+      <SelectionBar root={scrollRoot} ask={ask} askAside={askAside} />
       {request && requestWay ? (
         <RequestButton session={session} details={known} way={requestWay} onClick={showRequest} />
       ) : null}

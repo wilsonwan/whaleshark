@@ -191,6 +191,7 @@ class SessionActions(
     val dictation = DictationCalls(client, dispatcher)
     val readAloud = ReadAloudCalls(client, dispatcher)
     val terminals = TerminalCalls(client, dispatcher)
+    val sideChats = SideChatCalls(client, dispatcher)
     private val timelines = Timelines(client, owner, dispatcher, random, log)
     private val requests = RequestDetailsStore(client, owner, timelines)
     private val starting = AtomicBoolean()
@@ -216,7 +217,9 @@ class SessionActions(
             }
         }
 
-    suspend fun open(session: String) = withContext(dispatcher) { timelines.open(session) }
+    /** Without [measured] the time it takes does not count as opening a session. */
+    suspend fun open(session: String, measured: Boolean = true) =
+        withContext(dispatcher) { timelines.open(session, measured) }
 
     /** Drops the timelines that were left. */
     suspend fun forgetLeft() = withContext(dispatcher) { timelines.forgetLeft() }

@@ -1,7 +1,8 @@
-import { Ellipsis, MessagesSquare, Workflow } from "lucide-react";
+import { Ellipsis, MessagesSquare, PanelBottom, PanelRight, Workflow } from "lucide-react";
 import { useRef, type ReactNode } from "react";
 import { commandById, runCommand } from "../commands/registry";
 import { currentView, useHistory } from "../history/history";
+import { panesInMenu, useLayout } from "../layout";
 import { sideChatField } from "../side-chat";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem } from "../ui/Menu";
@@ -25,17 +26,36 @@ export function SessionMenu({ children }: { children?: ReactNode }) {
   const now = useMinuteClock();
   const button = useRef<HTMLButtonElement>(null);
   const toSideChat = useRef(false);
+  const toPane = useRef(false);
+  const { window } = useLayout();
   const session =
     view.kind === "session" ? state?.sessions.find((row) => row.id === view.id) : undefined;
   if (!session) return null;
   const { id } = session;
   const sideChat = commandById("session.sideChat");
+  const pane = (id: string, label: string, icon: ReactNode) => {
+    const command = commandById(id);
+    return (
+      <MenuItem
+        icon={icon}
+        hint={command.shortcut}
+        onClick={() => {
+          toPane.current = true;
+          runCommand(command);
+        }}
+      >
+        {label}
+      </MenuItem>
+    );
+  };
   return (
     <Menu
       finalFocus={() => {
         const field = toSideChat.current ? sideChatField() : null;
+        const opened = toPane.current;
         toSideChat.current = false;
-        if (headerRename() === id) return false;
+        toPane.current = false;
+        if (opened || headerRename() === id) return false;
         return field ?? button.current ?? true;
       }}
       trigger={
@@ -63,6 +83,12 @@ export function SessionMenu({ children }: { children?: ReactNode }) {
         onRename={() => renameInHeader(id)}
       >
         {children}
+        {panesInMenu(window) && (
+          <>
+            {pane("layout.bottom", "Bottom pane", <PanelBottom />)}
+            {pane("layout.tools", "Tools pane", <PanelRight />)}
+          </>
+        )}
         <MenuItem icon={<Workflow />} onClick={() => runCommand(commandById("session.subagents"))}>
           Show subagents
         </MenuItem>

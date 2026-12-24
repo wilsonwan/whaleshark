@@ -144,6 +144,11 @@ internal class MachineSessions(
     /** The changes of a session, with what was typed for its next commit. */
     fun changes(id: String) = changeViews.getOrPut(id) { SessionChanges(this, id) }
 
+    private val sideChats = mutableMapOf<String, SideChatState>()
+
+    /** The side chat of a session, which stays when its sheet is closed. */
+    fun sideChat(id: String) = sideChats.getOrPut(id) { SideChatState(this, id) }
+
     /** Each session's dismissed prediction, by the turn it came with. */
     val dismissedPredictions = mutableStateMapOf<String, String>()
     var terminalDrawings: TerminalDrawings = connectBotDrawings

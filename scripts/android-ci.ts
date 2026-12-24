@@ -1,6 +1,14 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, globSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  globSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -36,13 +44,39 @@ function gradleCacheEntries(gradleHome: string) {
   return { downloads, build };
 }
 
+/**
+ * Gradle leaves a build result that it uses unchanged, so only the read time tells. Linux moves a
+ * read time forward when it is before the write time, also on a disk mounted with `relatime`.
+ */
+function forgetReads(files: readonly string[]) {
+  for (const file of files) utimesSync(file, 0, statSync(file).mtime);
+}
+
+function neverRead(file: string) {
+  return statSync(file).atimeMs === 0;
+}
+
+function removeUnused(restored: readonly string[]) {
+  const unused = restored.filter(neverRead);
+  if (unused.length === restored.length) return 0;
+  for (const file of unused) rmSync(file);
+  return unused.length;
+}
+
+const isMain = (env: NodeJS.ProcessEnv) =>
+  env.GITHUB_EVENT_NAME === "push" && env.GITHUB_REF === "refs/heads/main";
+
+/** GitHub drops the oldest caches past 10 GB for all branches, and every branch reads those of `main`. */
 function trackCaches(command: "snapshot" | "added") {
-  const { RUNNER_TEMP, GITHUB_OUTPUT } = process.env;
+  const { RUNNER_TEMP, GITHUB_OUTPUT, JOB_STATUS } = process.env;
   if (!RUNNER_TEMP || !GITHUB_OUTPUT) throw new Error("Expected RUNNER_TEMP and GITHUB_OUTPUT");
   const snapshot = join(RUNNER_TEMP, "android-caches.json");
-  const current = gradleCacheEntries(join(homedir(), ".gradle"));
+  const gradleHome = join(homedir(), ".gradle");
+  const inHome = (entries: readonly string[]) => entries.map((entry) => join(gradleHome, entry));
+  const current = gradleCacheEntries(gradleHome);
   if (command === "snapshot") {
     writeFileSync(snapshot, JSON.stringify(current));
+    forgetReads(inHome(current.build));
     return;
   }
   const restored = JSON.parse(readFileSync(snapshot, "utf8")) as {
@@ -51,14 +85,18 @@ function trackCaches(command: "snapshot" | "added") {
   };
   const restoredDownloads = new Set(restored.downloads);
   const restoredBuild = new Set(restored.build);
+  const currentBuild = new Set(current.build);
   const addedDownloads = current.downloads.filter((file) => !restoredDownloads.has(file));
   const addedBuild = current.build.filter((file) => !restoredBuild.has(file));
+  const keep = isMain(process.env);
+  const stillThere = restored.build.filter((file) => currentBuild.has(file));
+  const removed = keep && JOB_STATUS === "success" ? removeUnused(inHome(stillThere)) : 0;
   console.log(
-    `Found ${addedDownloads.length} new Gradle downloads (${current.downloads.length} total) and ${addedBuild.length} new build results (${current.build.length} total).`,
+    `Found ${addedDownloads.length} new Gradle downloads (${current.downloads.length} total) and ${addedBuild.length} new build results (${current.build.length} total). Removed ${removed} that no build used.`,
   );
   appendFileSync(
     GITHUB_OUTPUT,
-    `downloads=${addedDownloads.length > 0}\nbuild=${addedBuild.length > 0}\n`,
+    `downloads=${keep && addedDownloads.length > 0}\nbuild=${keep && addedBuild.length > 0}\n`,
   );
 }
 

@@ -409,6 +409,8 @@ export function CommandPalette() {
   }
   const notes = insideNotes(inside);
   const stillSearching = searching && (settled !== text || inside.waiting);
+  const readingAutomations =
+    automations.searching && (step === "automation" || (searching && text !== ""));
   const notSearched = searching && text ? unreachable(state) : [];
   const choose = (item: PaletteItem) => {
     if (item.kind === "file") {
@@ -552,7 +554,7 @@ export function CommandPalette() {
           )}
           {!files ? (
             <Autocomplete.Empty className="px-2.5 py-6 text-center text-muted empty:hidden">
-              {groups.length === 0 && !stillSearching ? empty : null}
+              {groups.length === 0 && !stillSearching && !readingAutomations ? empty : null}
             </Autocomplete.Empty>
           ) : null}
           <Autocomplete.List aria-label={fileMode ? "Files" : undefined}>
@@ -579,11 +581,9 @@ export function CommandPalette() {
               </Autocomplete.Group>
             )}
           </Autocomplete.List>
-          {(automations.searching && (step === "automation" || (searching && text))) ||
-          notes.length ||
-          notSearched.length ? (
+          {readingAutomations || notes.length || notSearched.length ? (
             <div role="status" className="px-2.5 py-1 text-small text-subtle">
-              {automations.searching ? <p>Searching automations…</p> : null}
+              {readingAutomations ? <p>Searching automations…</p> : null}
               {notes.map((note) => (
                 <p key={note}>{note}</p>
               ))}

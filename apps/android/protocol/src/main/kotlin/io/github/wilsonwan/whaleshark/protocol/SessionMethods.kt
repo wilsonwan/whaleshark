@@ -60,6 +60,8 @@ data class Agent(
     val stopSubagent: Boolean = false,
     /** Whether it can use the computer's MCP servers, or null when an older server does not say. */
     val mcpServers: Boolean? = null,
+    /** Whether a session of it can have a side chat. */
+    val sideChat: Boolean = false,
 )
 
 data class StartedSession(val id: String, val data: EntityData.Session)
@@ -110,6 +112,7 @@ private fun readAgent(f: Fields): Agent {
         state == AgentState.READY.wire && f.json["signInUnknown"] == JsonPrimitive(true),
         offers("stopSubagent"),
         caps?.optional("relayedServers", ::readBoolean),
+        offers("sideChat"),
     )
 }
 
@@ -441,6 +444,7 @@ object SessionMethods {
                 subscribe,
                 unsubscribe,
             )
+            .plus(SideChats.methods)
             .associateBy { it.name }
 }
 

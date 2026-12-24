@@ -7,7 +7,7 @@ import { agentEnvironment, MissingSecretError, type AgentVariablesReader } from 
 import { cutString } from "./item-size.ts";
 import { quote } from "./log.ts";
 import { hasSideChats } from "./side-chats/agent.ts";
-import type { SessionClock } from "./timeline.ts";
+import { isWithin, type SessionClock } from "./timeline.ts";
 
 export const checkMs = 10_000;
 export const checkCacheMs = 10_000;
@@ -118,7 +118,7 @@ export class AgentChecks {
   }
 
   #fresh(settled: number): boolean {
-    return this.#options.clock.now() - settled < this.#options.cacheMs;
+    return isWithin(this.#options.clock, settled, this.#options.cacheMs);
   }
 
   async #look(adapter: AgentAdapter): Promise<AgentCheck> {

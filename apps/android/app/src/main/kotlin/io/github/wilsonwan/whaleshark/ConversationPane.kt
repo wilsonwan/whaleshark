@@ -140,19 +140,26 @@ internal fun ConversationDetails(
         return
     }
     holder.SaveableStateProvider(id) {
-        ConversationBody(
-            directory,
-            id,
-            machine,
-            connected,
-            back,
-            sessions,
-            over,
-            nextRequest,
-            listToggle,
-            several,
-            openSession,
-        )
+        val row = directory.session(id)?.let(directory::sessionRow)
+        CompositionLocalProvider(
+            LocalSessionFolder provides rememberSessionFolder(row, sessions, over)
+        ) {
+            WithSideChat(id, row, sessions, connected) {
+                ConversationBody(
+                    directory,
+                    id,
+                    machine,
+                    connected,
+                    back,
+                    sessions,
+                    over,
+                    nextRequest,
+                    listToggle,
+                    several,
+                    openSession,
+                )
+            }
+        }
     }
     val visuals = sessions?.visuals?.takeIf { it.store.session == id }
     visuals?.full?.let { full -> key(full) { VisualScreen(visuals, full) } }
@@ -195,6 +202,7 @@ private fun ConversationBody(
     val controls = sessions?.composer?.takeIf { selected && it.id == id && it.epoch == epoch }
     val agent = target?.let { it.machine.agents.agent(it.connection, it.row.session.agent) }
     val openPage = over?.takeIf { sessions != null }
+    val side = LocalSideChat.current
     val connection = linked?.takeIf { connected }
     val summary = row?.waitingRequest
     val request = controls?.request?.takeIf { it.summary == summary }
@@ -288,6 +296,12 @@ private fun ConversationBody(
             }
             if (target != null && agent != null && controls != null)
                 contextEntry(controls, agent, target.row.session, false)?.let(::add)
+            if (side != null)
+                add(
+                    MenuEntry("Side chat", LineIcons.messagesSquare, tag = "session-side-chat") {
+                        side.sheet.show()
+                    }
+                )
             if (keepsSeveral && (row?.linked == null || only != null))
                 add(
                     MenuEntry("Linked", LineIcons.gitPullRequest, tag = "menu-links") {
@@ -416,43 +430,48 @@ private fun ConversationBody(
                         ))
                     .associate { it.id to it.title }
             }
-        val folder = folderOf(row, sessions)
-        val toPage by rememberUpdatedState(openPage)
-        val opensFiles = openPage != null
-        val place =
-            remember(folder, sessions, opensFiles) {
-                SessionFolder(
-                    folder,
-                    if (sessions == null || !opensFiles) null
-                    else
-                        { file ->
-                            sessions.fileToOpen = file
-                            sessions.filesShowChanges = false
-                            toPage?.invoke(FILES)
-                        },
-                )
-            }
-        CompositionLocalProvider(LocalSessionFolder provides place) {
-            ConversationHistory(
-                row,
-                directory,
-                id,
-                machine,
-                connected,
-                sessions,
-                showLoading = selected && summary == null,
-                subagents =
-                    remember(sessions?.agents?.cached, titles) {
-                        SubagentLinks(
-                            sessions?.agents?.cached.orEmpty().mapTo(HashSet()) { it.id },
-                            titles::get,
-                        ) {
-                            val keys = it.mapTo(HashSet()) { item -> item.id }
-                            subagentsView = SubagentsView(keys, keys.singleOrNull(), keys.size == 1)
-                        }
-                    },
-            )
-        }
+        ConversationHistory(
+            row,
+            directory,
+            id,
+            machine,
+            connected,
+            sessions,
+            showLoading = selected && summary == null,
+            subagents =
+                remember(sessions?.agents?.cached, titles) {
+                    SubagentLinks(
+                        sessions?.agents?.cached.orEmpty().mapTo(HashSet()) { it.id },
+                        titles::get,
+                    ) {
+                        val keys = it.mapTo(HashSet()) { item -> item.id }
+                        subagentsView = SubagentsView(keys, keys.singleOrNull(), keys.size == 1)
+                    }
+                },
+        )
+    }
+}
+
+@Composable
+private fun rememberSessionFolder(
+    row: SessionRow?,
+    sessions: MachineSessions?,
+    openPage: ((String) -> Unit)?,
+): SessionFolder {
+    val folder = folderOf(row, sessions)
+    val toPage by rememberUpdatedState(openPage)
+    val opensFiles = openPage != null
+    return remember(folder, sessions, opensFiles) {
+        SessionFolder(
+            folder,
+            if (sessions == null || !opensFiles) null
+            else
+                { file ->
+                    sessions.fileToOpen = file
+                    sessions.filesShowChanges = false
+                    toPage?.invoke(FILES)
+                },
+        )
     }
 }
 

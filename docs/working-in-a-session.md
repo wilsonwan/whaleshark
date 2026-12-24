@@ -36,7 +36,9 @@ words as a quote above your question. Press the cross on a label to leave it out
 
 A side chat lets you ask about a session while its agent goes on. It knows the conversation so far, and
 the session never sees what you ask there. On the desktop, choose **Side chat** in the menu of the
-session, or press Ctrl+Shift+S. You can also select some words and press **Ask in side chat**.
+session, or press Ctrl+Shift+S. You can also select some words and press **Ask in side chat**. On the
+phone, pull the conversation up past its end and let go, or choose **Side chat** in the menu. For some
+words, hold them and press **Side chat**.
 
 - It can read the files and changes in the folder of the session, and change nothing. It leaves files
   that look like keys alone.
@@ -178,6 +180,13 @@ one of the same message with the arrow keys, and save it.
 **Files** shows picture files too. The phone also shows them in the changes, where a GIF does not move.
 Press a picture on the phone to open it. Pinch or press twice to zoom, and swipe for the next one of
 the same message. You can share it or save it to the phone.
+
+## Ask about lines of a terminal
+
+On the desktop, select lines in the terminal and press **Ask about this**. They wait in the message
+box, so write what you want to know and send it.
+
+If a session has no terminal, press **Start a terminal** in the bottom pane.
 
 ## Use the terminal on the phone
 
