@@ -1,0 +1,206 @@
+package io.github.wilsonwan.whaleshark
+
+import android.Manifest
+import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+class RequestInsteadTest : ConversationFixture() {
+    private fun tag(name: String) = compose.onNodeWithTag(name)
+
+    private val mic = TestMicrophone()
+
+    private fun FakeMachine.answers() =
+        params("sessions.answer").map { it.getValue("answer").jsonObject }
+
+    private suspend fun TestScope.ask(
+        vararg features: String = arrayOf(SAY_INSTEAD),
+        change: JsonObjectBuilder.() -> Unit = {},
+    ): FakeMachine {
+        val machine =
+            open(0) {
+                drop()
+                this.features = features.toList()
+                connect()
+            }
+        sessions.microphone = mic
+        val item = example(371)
+        machine.publish(
+            "s",
+            item.changed {
+                put("request", "ask")
+                put("details", item.getValue("details").jsonObject.changed(change))
+            },
+        )
+        machine.change(
+            FakeMachine.session("s").sessionData {
+                put("state", "needs-you")
+                putJsonObject("request") {
+                    put("id", "ask")
+                    put("kind", "approval")
+                    put("at", 1)
+                    put("seq", 371)
+                }
+            }
+        )
+        settle()
+        return machine
+    }
+
+    private val whole = buildJsonObject {
+        put("kind", "approval")
+        put("choice", "deny")
+        put("instead", "Use the validator we already have")
+    }
+
+    @Test
+    fun theLineSetsHowFarTheYesReachesAndTheButtonSaysIt() = runTest {
+        val machine = ask()
+        tag("request").assertIsDisplayed()
+        text("Install the package zod?").assertExists()
+        text("pnpm add zod").assertExists()
+        val allow = tag("choice-0").assertTextContains("Allow")
+        tag("choice-1").assertDoesNotExist()
+        tag("reach")
+            .assertContentDescriptionEquals("How far this reaches")
+            .assert(hasStateDescription("Only this time"))
+            .performClick()
+        settle()
+        tag("reach-0").assertIsSelected()
+        tag("reach-3").assertTextContains("Always: In this folder").performClick()
+        settle()
+        allow.assertDoesNotExist()
+        tag("reach").assert(hasStateDescription("Always: In this folder"))
+        assertTrue(machine.answers().isEmpty())
+        tag("choice-3").assertTextContains("Always allow").performClick()
+        settle()
+        assertEquals("allow-always", machine.answers().single()["choice"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun wordsTurnTheButtonsIntoSendAndRefuse() = runTest {
+        val machine = ask()
+        tag("instead").performTextInput("  ")
+        tag("choice-0").assertExists()
+        tag("instead").performTextReplacement(" Use the validator we already have\n")
+        for (gone in listOf("choice-0", "choice-4", "reach")) tag(gone).assertDoesNotExist()
+        tag("send-instead").performClick()
+        settle()
+        assertEquals(listOf(whole), machine.answers())
+        tag("request").assertDoesNotExist()
+        await(hasContentDescription("Denied · “Use the validator we already have”"))
+    }
+
+    @Test
+    fun wordsStayWhileTheRequestIsPutAwayAndGoWithIt() = runTest {
+        ask()
+        tag("instead").performTextInput("later")
+        compose.collapseRequest()
+        compose.showRequest()
+        tag("instead").assertTextContains("later")
+        val request = checkNotNull(sessions.composer?.request)
+        val box = request.instead
+        assertEquals("later", box.draft.text)
+        tag("instead").performTextReplacement("")
+        tag("send-instead").assertDoesNotExist()
+        tag("instead").performTextInput("again")
+        compose.runOnIdle { request.leave(ended = true) }
+        assertTrue(box.draft.empty)
+    }
+
+    @Test
+    fun tooManyWordsCannotBeSentAndSaySo() = runTest {
+        val machine = ask()
+        tag("instead").performTextReplacement("x".repeat(ProtocolLimits.MAX_WRITTEN_LENGTH + 1))
+        tag("send-instead").assertIsNotEnabled()
+        text("Answers are limited to 10,000 characters. You entered 10,001.").assertExists()
+        assertTrue(machine.answers().isEmpty())
+    }
+
+    @Test
+    fun aRefusedSendKeepsTheWords() = runTest {
+        val machine = ask()
+        machine.failNext("sessions.answer", "queue_full", "The queue is full.")
+        tag("instead").performTextInput("keep me")
+        tag("send-instead").performClick()
+        settle()
+        tag("instead").assertTextContains("keep me")
+        tag("send-instead").assertIsEnabled()
+    }
+
+    @Test
+    fun anOlderServerGetsNoField() = runTest {
+        ask(features = emptyArray())
+        tag("choice-0").assertExists()
+        tag("instead").assertDoesNotExist()
+    }
+
+    @Test
+    fun aChoiceOfUnknownReachKeepsAButtonOfItsOwn() = runTest {
+        ask {
+            putJsonArray("choices") {
+                for ((id, label) in
+                    listOf(
+                        "a" to "Allow once",
+                        "b" to "Allow and edit",
+                        "c" to "Deny",
+                    )) addJsonObject {
+                    put("id", id)
+                    put("label", label)
+                    put("allows", id != "c")
+                }
+            }
+        }
+        for (i in 0..2) tag("choice-$i").assertExists()
+        tag("reach").assertDoesNotExist()
+    }
+
+    @Test
+    fun whatToDoInsteadCanBeSaid() = runTest {
+        shadowOf(compose.activity.application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val machine = ask(SAY_INSTEAD, "dictation")
+        tag("dictate").performClick()
+        settle()
+        assertEquals(1, mic.starts)
+        tag("choice-0").assertDoesNotExist()
+        tag("cancel-dictation").assertExists()
+        tag("send-instead").performClick()
+        settle()
+        assertTrue(machine.answers().isEmpty())
+        machine.piece("Use the validator we already have")
+        machine.ended()
+        settle()
+        assertEquals(listOf(whole), machine.answers())
+        assertTrue(machine.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun cancellingWhatIsSaidGivesTheButtonsBack() = runTest {
+        shadowOf(compose.activity.application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val machine = ask(SAY_INSTEAD, "dictation")
+        tag("dictate").performClick()
+        settle()
+        tag("cancel-dictation").performClick()
+        settle()
+        tag("choice-0").assertExists()
+        assertTrue(machine.answers().isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h480dp-mdpi", fontScale = 2f)
+    fun aSmallScreenWithLargeTextReachesEverything() = runTest {
+        ask()
+        for (part in listOf("reach", "instead", "choice-0", "choice-4")) tag(part)
+            .performScrollTo()
+            .assertIsDisplayed()
+        tag("instead").performTextInput("other")
+        tag("send-instead").performScrollTo().assertIsDisplayed()
+        tag("instead").assertTextContains("other")
+    }
+}

@@ -558,7 +558,7 @@ class RequestPanelTest : ConversationFixture() {
                 .assertIsDisplayed()
                 .assertHeightIsAtLeast(48.dp)
                 .getUnclippedBoundsInRoot()
-        val first = choice(0, "Allow once")
+        val first = choice(0, "Allow")
         val second = choice(1, "Deny")
         assertEquals(first.top, second.top)
         assertEquals(first.right - first.left, second.right - second.left)
@@ -592,7 +592,7 @@ class RequestPanelTest : ConversationFixture() {
         assertTrue(layouts.single().lineCount > 10)
         assertFalse(layouts.single().didOverflowWidth)
         val panel = tag("request").getUnclippedBoundsInRoot()
-        for (i in 0..2) {
+        for (i in listOf(0, 2)) {
             tag("choice-$i").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
             assertTrue(tag("choice-$i").getUnclippedBoundsInRoot().bottom <= panel.bottom)
         }
@@ -604,7 +604,7 @@ class RequestPanelTest : ConversationFixture() {
         val machine = open(0)
         machine.showRequest(1, approval("pnpm test"))
         settle()
-        for (i in 0..2) tag("choice-$i").reach().assertIsDisplayed()
+        for (i in listOf(0, 2)) tag("choice-$i").reach().assertIsDisplayed()
     }
 
     @Test

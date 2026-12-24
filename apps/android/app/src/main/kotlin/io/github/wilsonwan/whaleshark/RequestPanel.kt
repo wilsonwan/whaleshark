@@ -42,7 +42,8 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
-private val roomForForm = 220.dp
+private val roomForForm = 204.dp
+private val roomForApproval = 160.dp
 private val tallestSubject = 220.dp
 internal val requestEdge = 1.5.dp
 
@@ -65,7 +66,7 @@ internal fun requestHeading(kind: String?) =
 /** What the title of an open request says. */
 internal fun RequestDetails.title(agent: String) =
     when (this) {
-        is RequestDetails.Approval -> title
+        is RequestDetails.Approval -> asks ?: title
         is RequestDetails.Secret -> "$agent needs a secret"
         is RequestDetails.Trust -> "Trust this folder?"
         is RequestDetails.Questions ->
@@ -99,7 +100,10 @@ internal fun RequestPanel(ask: Ask, room: Dp, collapse: () -> Unit) {
     DisposableEffect(dispatch) { onDispose { dispatch.dispose() } }
     val density = LocalDensity.current
     var answerHeight by remember(request, density) { mutableStateOf(touchTarget) }
-    val fixed = details != null && room >= roomForForm + answerHeight
+    val roomForBody = if (details is RequestDetails.Approval) roomForApproval else roomForForm
+    val fits = details != null && room >= roomForBody + answerHeight
+    val place = remember(request) { FixedPlace() }
+    val fixed = place.of(fits, writing = request?.instead?.input?.focused == true)
 
     @Composable
     fun Buttons() {
@@ -109,7 +113,11 @@ internal fun RequestPanel(ask: Ask, room: Dp, collapse: () -> Unit) {
                 answerHeight = with(density) { it.height.toDp() }
             }
         ) {
-            RequestButtons(details, request, live, dispatch)
+            if (details is RequestDetails.Approval) ApprovalAnswer(details, request, live)
+            else
+                Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    RequestButtons(details, request, live, dispatch)
+                }
         }
     }
     val colors = LocalWhalesharkColors.current
@@ -150,32 +158,47 @@ internal fun RequestPanel(ask: Ask, room: Dp, collapse: () -> Unit) {
                         .testTag("request-body")
                         .requestScrollBar(scroll, amber)
                         .verticalScroll(scroll)
-                        .padding(start = 18.dp, end = 18.dp, bottom = 12.dp),
-                    Arrangement.spacedBy(12.dp),
                 ) {
-                    val read = ask.read
-                    if (request == null) Text(NEWER_REQUEST)
-                    else if (live != null) {
-                        if (read == null && request.failure == null) Text("Loading the request…")
-                        if (read is SessionResult.Failure) {
-                            MessageLine(read.message)
-                            if (read.message != NEWER_REQUEST)
-                                Action("Try again", "retry-request") { request.retry(live) }
-                        }
-                        if (details != null) RequestBody(details, request)
-                    }
-                    if (guard.covered) MessageLine(COVERED)
+                    RequestBody(ask, request, guard)
                     if (!fixed) Buttons()
-                    if (request?.sheet == null) request?.failure?.let { MessageLine(it) }
+                    if (request?.sheet == null)
+                        request?.failure?.let {
+                            Box(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 12.dp)) {
+                                MessageLine(it)
+                            }
+                        }
                 }
                 if (request?.busy == true && details != null)
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (fixed) {
                     if (scroll.canScrollForward) HorizontalDivider()
-                    Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { Buttons() }
+                    Buttons()
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RequestBody(ask: Ask, request: PendingRequest?, guard: AnswerGuard) {
+    val live = ask.live
+    val read = ask.read
+    val details = ask.details
+    Column(
+        Modifier.padding(start = 18.dp, end = 18.dp, bottom = 12.dp),
+        Arrangement.spacedBy(12.dp),
+    ) {
+        if (request == null) Text(NEWER_REQUEST)
+        else if (live != null) {
+            if (read == null && request.failure == null) Text("Loading the request…")
+            if (read is SessionResult.Failure) {
+                MessageLine(read.message)
+                if (read.message != NEWER_REQUEST)
+                    Action("Try again", "retry-request") { request.retry(live) }
+            }
+            if (details != null) RequestBody(details, request)
+        }
+        if (guard.covered) MessageLine(COVERED)
     }
 }
 
@@ -324,11 +347,12 @@ private fun Ask.short(): Pair<String, String> =
     when (val asked = details) {
         null -> heading.first to ""
         is RequestDetails.Approval ->
-            when (asked.subject) {
-                is ApprovalSubject.Command -> "Wants to run"
-                is Tool.Edit -> "Wants to edit"
-                is ApprovalSubject.ToolCall -> "Wants to use"
-            } to asked.brief()
+            asked.sentence?.let { it to "" }
+                ?: when (asked.subject) {
+                    is ApprovalSubject.Command -> PLAIN_COMMAND_WORDS
+                    is Tool.Edit -> "Wants to edit"
+                    is ApprovalSubject.ToolCall -> "Wants to use"
+                } to asked.brief()
         is RequestDetails.Secret -> "Needs a secret" to asked.brief()
         is RequestDetails.Trust -> "Trust this folder?" to asked.brief()
         is RequestDetails.Questions -> {
@@ -407,6 +431,7 @@ private fun RequestBody(details: RequestDetails, request: PendingRequest) {
             Explained("The agent gets the value. This app does not keep it.")
         }
         is RequestDetails.Approval -> {
+            details.agentWords()?.let { Explained(it) }
             Subject(details.subject)
             (details.subject as? ApprovalSubject.ToolCall)?.let {
                 RunsOnHub(it.name, request.connection)
@@ -474,8 +499,7 @@ private fun RequestButtons(
                     request.show(connection, details)
                 }
             }
-        is RequestDetails.Approval ->
-            ApprovalButtons(details.choices, enabled) { submit(Answer.Approval(it.id)) }
+        is RequestDetails.Approval -> Unit
         is RequestDetails.Trust ->
             ButtonPair {
                 AnswerButton("Don't trust", "refuse-folder", enabled) {
@@ -533,14 +557,75 @@ private fun AnswerButton(
         onClick = choose,
     )
 
-/** The first choice that denies and the first that allows stand side by side, the rest under. */
+/** Keeps the answer where it stands while the person writes, or the keyboard would close. */
+private class FixedPlace {
+    private var fixed = false
+
+    fun of(fits: Boolean, writing: Boolean): Boolean {
+        if (!writing) fixed = fits
+        return fixed
+    }
+}
+
+@Composable
+private fun ApprovalAnswer(
+    details: RequestDetails.Approval,
+    request: PendingRequest,
+    connection: Connected,
+) {
+    val enabled = !request.busy
+    val instead = request.instead.takeIf { SAY_INSTEAD in connection.features }
+    val writing = instead?.writing == true
+    val reaches = remember(details) { details.choices.reaches() }
+    val reach = reaches?.let { all ->
+        all.find { it.choice.id == request.reach } ?: all.first()
+    }
+    Column {
+        if (reaches != null && reach != null && reaches.show() && !writing) {
+            ReachLine(reaches, reach, enabled) { request.reach = it.choice.id }
+            HorizontalDivider(Modifier.padding(horizontal = 18.dp))
+        }
+        instead?.let { InsteadField(it, connection, enabled) }
+        Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            if (instead != null && writing) {
+                val refusal = details.choices.first { !it.allows }
+                AnswerButton(
+                    "Send",
+                    "send-instead",
+                    enabled && instead.problem == null,
+                    main = true,
+                ) {
+                    instead.send(connection, refusal)
+                }
+            } else
+                ApprovalButtons(details.choices, reach, enabled) {
+                    request.answer(connection, Answer.Approval(it.id))
+                }
+        }
+    }
+}
+
+/**
+ * The first choice that denies and the first that allows stand side by side, the rest under. With a
+ * [reach], its choice is the only one that allows.
+ */
 @Composable
 private fun ApprovalButtons(
     offered: List<ApprovalChoice>,
+    reach: Reach?,
     enabled: Boolean,
     choose: (ApprovalChoice) -> Unit,
 ) {
-    val choices = remember(offered) { offered.inWords() }
+    val choices =
+        remember(offered, reach) {
+            offered.inWords().mapNotNull {
+                when {
+                    reach == null || !it.allows -> it
+                    it.id == reach.choice.id -> it.copy(label = reach.button)
+                    else -> null
+                }
+            }
+        }
     val deny = choices.firstOrNull { !it.allows }
     val allow = choices.firstOrNull { it.allows }
     @Composable
@@ -553,7 +638,7 @@ private fun ApprovalButtons(
                 choice.allows -> "${text.text}, allows"
                 else -> "${text.text}, denies"
             }
-        val tag = "choice-${choices.indexOf(choice)}"
+        val tag = "choice-${offered.indexOfFirst { it.id == choice.id }}"
         val named = modifier.semantics {
             contentDescription = name
             if (!choice.allows) traversalIndex = 1f

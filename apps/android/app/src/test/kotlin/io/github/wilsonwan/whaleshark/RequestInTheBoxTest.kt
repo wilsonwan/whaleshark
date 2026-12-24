@@ -142,7 +142,7 @@ class RequestInTheBoxTest : ConversationFixture() {
         compose.collapseRequest()
         val line = tag("request-line").fetchSemanticsNode()
         val name = line.config[SemanticsProperties.ContentDescription].single()
-        assertTrue(name, name.startsWith("Wants to "))
+        assertTrue(name, name.startsWith("Run this command?"))
         tag("choice-0").assertDoesNotExist()
         for (word in listOf("Allow", "Deny")) compose
             .onNode(hasText(word, substring = true) and hasClickAction())
@@ -157,7 +157,7 @@ class RequestInTheBoxTest : ConversationFixture() {
         compose.collapseRequest()
         val words =
             compose.onNode(
-                hasText("Wants to", substring = true) and
+                hasText("Run this command?", substring = true) and
                     hasAnyAncestor(hasTestTag("request-line")),
                 useUnmergedTree = true,
             )

@@ -158,7 +158,7 @@ class NoticeAnswersTest {
         ask()
         ask(id = "s2")
         checkPrivacy(notice())
-        assertEquals("Run: pnpm test", text())
+        assertEquals("Run this command? pnpm test", text())
         assertEquals("pnpm test", notice().extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
         assertFalse(
             manager.activeNotifications
@@ -474,7 +474,7 @@ class NoticeAnswersTest {
         assertTrue(alerts())
         refresh()
         testScheduler.runCurrent()
-        assertEquals("Run: pnpm test", text())
+        assertEquals("Run this command? pnpm test", text())
         assertEquals(2, notice().actions.size)
         assertEquals("needs-you", notice().channelId)
         assertEquals(1, manager.activeNotifications.count { it.id == 1 })
@@ -666,7 +666,7 @@ class NoticeAnswersTest {
         assertTrue(notice().actions.isNullOrEmpty())
         worker.resume()
         testScheduler.runCurrent()
-        assertEquals("Run: pnpm test", text())
+        assertEquals("Run this command? pnpm test", text())
         assertNotEquals(old.identifier, intent().identifier)
         notices.answer(old)
         testScheduler.runCurrent()
@@ -821,7 +821,7 @@ class NoticeAnswersTest {
         notices.dismiss(notice().extras.getString("token"))
         testScheduler.runCurrent()
         assertEquals(5, fake.params("timeline.fetch").size)
-        assertEquals("Run: pnpm test", text("s5"))
+        assertEquals("Run this command? pnpm test", text("s5"))
         post("s2", "next")
         testScheduler.runCurrent()
         val fresh = intent(id = "s2")
@@ -841,7 +841,7 @@ class NoticeAnswersTest {
         } finally {
             LateNotifications.late = false
         }
-        assertEquals("Run: pnpm test", text())
+        assertEquals("Run this command? pnpm test", text())
         notices.answer(intent())
         testScheduler.runCurrent()
         assertEquals(1, answers.size)
@@ -1042,7 +1042,7 @@ class NoticeAnswersTest {
         asks = true
         refresh()
         testScheduler.runCurrent()
-        assertEquals("Run: pnpm test", text("s2"))
+        assertEquals("Run this command? pnpm test", text("s2"))
         assertEquals(2, notice("s2").actions.size)
     }
 }

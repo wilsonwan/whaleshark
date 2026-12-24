@@ -1742,6 +1742,7 @@ class FakeMachine(
     }
 
     private suspend fun answer(id: String, row: JsonObject, answer: JsonObject) {
+        val answered = setOf("label", "allows")
         val dismissed = answer["answers"] == JsonNull || answer["value"] == JsonNull
         revise(id, row) {
             put("outcome", if (dismissed) "dismissed" else "answered")
@@ -1751,7 +1752,8 @@ class FakeMachine(
                         row.getValue("details").jsonObject.getValue("choices").jsonArray.single {
                             it.jsonObject["id"] == answer["choice"]
                         }
-                    put("choice", JsonObject(choice.jsonObject - "id"))
+                    put("choice", JsonObject(choice.jsonObject.filterKeys { it in answered }))
+                    answer["instead"]?.let { put("instead", it) }
                 }
                 "question" -> if (!dismissed) put("answers", answer.getValue("answers"))
                 "trust" -> put("trusted", answer.getValue("trusted"))

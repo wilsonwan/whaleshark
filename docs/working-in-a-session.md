@@ -65,7 +65,7 @@ takes you back.
 - **Approval:** the agent wants to run a command or change a file. The title says in one sentence what
   will happen, for example "Push the branch fix-sign-in to GitHub?". The whole command is below it.
   When the title is "Run this command?", Whaleshark is not sure what the command does, so read it.
-  Then press **Allow** or **Deny**. On the desktop, the line above the buttons sets how far your yes
+  Then press **Allow** or **Deny**. The line above the buttons sets how far your yes
   reaches, if the agent offers more than this one time. If you write or say what to do instead, the
   button becomes **Send**: the agent does not do it, and gets your words.
 - **Question:** choose an answer or write your own, then press **Send answer**, or **Send answers** when
