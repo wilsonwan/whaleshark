@@ -1024,6 +1024,14 @@ internal fun ShellScreen(shell: Shell) {
                                         back.takeIf { !wide || !inSettings },
                                     )
                                 },
+                                {
+                                    DiagnosticsPage(
+                                        all,
+                                        back.takeIf { !wide || !inSettings },
+                                        ::compose,
+                                        ::openSession,
+                                    )
+                                },
                             )
                     }
                     SideSheet(
@@ -1526,9 +1534,11 @@ private fun SettingsPage(
     connections: @Composable (back: (() -> Unit)?) -> Unit,
     hub: HubOwner?,
     notifications: @Composable () -> Unit,
+    diagnostics: @Composable () -> Unit,
 ) {
     when (page) {
         "notifications" -> notifications()
+        "diagnostics" -> diagnostics()
         "connections" -> connections(back)
         "hub" ->
             hub?.let { owner ->

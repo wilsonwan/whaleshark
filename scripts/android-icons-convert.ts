@@ -7,6 +7,7 @@ export type Shape = [tag: string, attributes: Record<string, string>];
 
 /** The Lucide icons the Android app draws, by their name in Kotlin. */
 export const lucideIcons = {
+  activity: "activity",
   server: "server",
   cloud: "cloud",
   monitor: "monitor",

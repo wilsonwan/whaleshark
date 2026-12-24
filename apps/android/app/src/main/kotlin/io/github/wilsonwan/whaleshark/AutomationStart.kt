@@ -16,7 +16,7 @@ import io.github.wilsonwan.whaleshark.theme.automationTemplates
 internal class AutomationStart(val message: String)
 
 /** Why a new session on [machine] cannot take a message now, or null. */
-private fun blocked(machine: MachineSessions): String? {
+internal fun blocked(machine: MachineSessions): String? {
     val form = machine.newSession
     val key = DraftKey(machine.machineId, null)
     return when {

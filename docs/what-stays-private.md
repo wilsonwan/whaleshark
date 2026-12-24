@@ -47,8 +47,7 @@ is gone when the app closes.
   is written as "other".
 - **How long:** it takes at most 32 MB. The oldest part goes when it is full, which takes days or weeks.
 - **How to switch it off:** open **Settings**, then **Diagnostics**, and turn off **Keep a record of
-  what happened**. On the phone it is in **Settings**, then **Sessions**. That also deletes it. Each
-  computer has its own switch.
+  what happened**, on the desktop or on the phone. That also deletes it. Each computer has its own switch.
 
 **Settings**, then **Diagnostics** shows what the record says: what failed, what got slower and where
 the time went. Each computer reads its own record and answers only your app. The titles of the sessions

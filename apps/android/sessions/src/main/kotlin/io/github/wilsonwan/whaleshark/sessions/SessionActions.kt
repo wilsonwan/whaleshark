@@ -21,6 +21,7 @@ import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.Project
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
+import io.github.wilsonwan.whaleshark.protocol.ReportRange
 import io.github.wilsonwan.whaleshark.protocol.RequestDetails
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
@@ -36,6 +37,8 @@ import io.github.wilsonwan.whaleshark.protocol.archivedSessions
 import io.github.wilsonwan.whaleshark.protocol.changeSettings as settingsCall
 import io.github.wilsonwan.whaleshark.protocol.checkTitleApi
 import io.github.wilsonwan.whaleshark.protocol.compactSession
+import io.github.wilsonwan.whaleshark.protocol.diagnosticsReport
+import io.github.wilsonwan.whaleshark.protocol.exportRecord as exportCall
 import io.github.wilsonwan.whaleshark.protocol.fetchTimeline
 import io.github.wilsonwan.whaleshark.protocol.findFiles
 import io.github.wilsonwan.whaleshark.protocol.getPullRequest
@@ -356,6 +359,14 @@ class SessionActions(
 
     suspend fun usageLimits(connection: Connected, refresh: Boolean) =
         withContext(dispatcher) { client.call(limitsCall(refresh), writeOn = connection) }
+
+    suspend fun diagnostics(connection: Connected, range: ReportRange, zone: String) =
+        withContext(dispatcher) {
+            client.call(diagnosticsReport(range, zone), writeOn = connection)
+        }
+
+    suspend fun exportRecord(connection: Connected, hours: Int) =
+        withContext(dispatcher) { client.call(exportCall(hours), writeOn = connection) }
 
     suspend fun gitStatus(connection: Connected, session: String) =
         withContext(dispatcher) {

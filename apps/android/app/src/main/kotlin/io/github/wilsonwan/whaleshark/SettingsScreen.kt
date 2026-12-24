@@ -115,6 +115,13 @@ internal val settingsEntries =
         ),
         SettingsEntry("mcp", "MCP servers", "Agents", LineIcons.plug, "tools servers"),
         SettingsEntry(
+            "diagnostics",
+            "Diagnostics",
+            ABOUT,
+            LineIcons.activity,
+            "slow failed failures error errors log logs telemetry performance speed time keep a record of what happened delete turn off save to a file export debug problems",
+        ),
+        SettingsEntry(
             "about",
             "About",
             ABOUT,
