@@ -1,9 +1,12 @@
 import { z } from "zod";
+import { entityIdSchema } from "./directory.ts";
 import { maxDataBytes, maxTransfer } from "./frame.ts";
 import { boundedText } from "./messages.ts";
 
 /** The server shows devices with the `devices.*` methods. */
 export const devicesFeature = "devices";
+/** The server says in `Device.use` which agent acts on a device, and takes `devices.giveBack`. */
+export const deviceUseFeature = "device-use";
 
 /** The most devices a list holds. */
 export const maxDevices = 64;
@@ -27,8 +30,38 @@ export const deviceQualities = ["high", "low", "still"] as const;
 /** `gone`: the device stopped or was unplugged. `failed`: its picture cannot be had. */
 export const deviceEndings = ["gone", "failed"] as const;
 
+/** What an agent does with a device. */
+export const deviceActs = [
+  "look",
+  "tap",
+  "hold",
+  "swipe",
+  "type",
+  "key",
+  "turn",
+  "install",
+  "open",
+  "log",
+] as const;
+/** For how many seconds at the end the server counts down until the agent goes on. */
+export const maxDeviceCountdown = 10;
+
 const deviceIdSchema = z.string().min(1).max(maxDeviceIdLength);
 const transferSchema = z.int().min(1).max(maxTransfer);
+
+export const deviceUseSchema = z.object({
+  /** The session whose agent acts on the device. No other agent does so meanwhile. */
+  session: entityIdSchema,
+  /** What the agent does now. Absent between two actions, and for one this version does not know. */
+  act: z.enum(deviceActs).optional().catch(undefined),
+  /** The person uses the device, so the agent waits. */
+  person: z
+    .object({
+      /** The seconds until the agent goes on without `devices.giveBack`, once they are few. */
+      goesOnIn: z.int().min(1).max(maxDeviceCountdown).optional(),
+    })
+    .optional(),
+});
 
 export const deviceSchema = z.object({
   /** Made by the server. It names one device for as long as the device is listed. */
@@ -39,6 +72,7 @@ export const deviceSchema = z.object({
   /** The version of its system for people, such as `17`. Absent while it is not known. */
   version: boundedText(maxDeviceVersionLength).optional(),
   state: z.enum(deviceStates),
+  use: deviceUseSchema.optional(),
 });
 
 export const deviceListSchema = z.object({
@@ -47,6 +81,8 @@ export const deviceListSchema = z.object({
   devices: z.array(deviceSchema).max(maxDevices),
 });
 
+export type DeviceAct = (typeof deviceActs)[number];
+export type DeviceUse = z.output<typeof deviceUseSchema>;
 export type Device = z.output<typeof deviceSchema>;
 export type DeviceList = z.output<typeof deviceListSchema>;
 export type DeviceQuality = (typeof deviceQualities)[number];
@@ -70,6 +106,8 @@ export const deviceMethods = {
     }),
     result: z.object({}),
   },
+  /** Lets the agent go on that waits because a person used the device. */
+  "devices.giveBack": { params: z.object({ device: deviceIdSchema }), result: z.object({}) },
   "devices.detach": { params: z.object({ transfer: transferSchema }), result: z.object({}) },
 };
 

@@ -6,6 +6,7 @@ import { browserAct } from "./browser-act.ts";
 import { browserRead } from "./browser-read.ts";
 import { askForSecret } from "./ask-for-secret.ts";
 import { checkPage } from "./check-page.ts";
+import { deviceTools } from "./device-tools.ts";
 import { readPage } from "./read-page.ts";
 import { defineTool, textInput, type ToolEntry } from "./catalogue.ts";
 import { forgeWriteTools } from "./forge-write-tools.ts";
@@ -100,6 +101,7 @@ export function firstTools(): ToolEntry[] {
     browserRead,
     browserAct,
     ...terminalTools,
+    ...deviceTools,
     ...sessionTools,
     ...scheduleTools,
     ...subagentTools,

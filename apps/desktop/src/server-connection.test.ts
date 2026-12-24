@@ -129,6 +129,7 @@ describe("hello and states", () => {
         "queue-actions",
         "devices",
         "device-input",
+        "device-use",
         "file-names",
         "message-keys",
         "go-on",

@@ -76,6 +76,7 @@ describe("the dictation methods", () => {
         "terminal-read",
         "devices",
         "device-input",
+        "device-use",
         "file-names",
         "go-on",
         "project-places",

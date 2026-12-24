@@ -24,8 +24,8 @@ your own computers.
   sound goes no further.
 - **Read aloud** with **A model on a computer** sends the text to the computer you choose and no
   further.
-- The screen of an emulator goes only to your app, while you look at it. It is not kept, and is in no
-  record.
+- The screen of an emulator goes to your app while you look at it, and to an agent that you let work
+  when it reads the screen, takes a picture or reads the log. Whaleshark's record holds nothing of it.
 - **Read aloud** with the phone's own voice stays on the phone, unless you choose a voice marked
   **Online**.
 

@@ -111,6 +111,7 @@ describe("client connection", () => {
           "queue-actions",
           "devices",
           "device-input",
+          "device-use",
           "file-names",
           "message-keys",
           "go-on",

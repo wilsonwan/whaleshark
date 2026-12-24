@@ -109,13 +109,18 @@ export class Adb {
   }
 
   /** What a command on the device prints. Rejects when that is over `maxBytes` or takes too long. */
-  async run(serial: string, command: string, maxBytes = maxAnswerBytes): Promise<Buffer> {
+  async run(
+    serial: string,
+    command: string,
+    maxBytes = maxAnswerBytes,
+    withinMs = answerMs,
+  ): Promise<Buffer> {
     const socket = await this.device(serial, `exec:${command}`);
     let isLate = false;
     const timer = setTimeout(() => {
       isLate = true;
       socket.destroy(new Error("late"));
-    }, answerMs);
+    }, withinMs);
     try {
       const chunks: Buffer[] = [];
       let size = 0;

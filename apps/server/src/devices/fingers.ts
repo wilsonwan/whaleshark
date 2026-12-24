@@ -10,6 +10,10 @@ export class Fingers {
   static #next = 0;
   readonly #down = new Map<number, Touch>();
 
+  get areDown(): boolean {
+    return this.#down.size > 0;
+  }
+
   /** The touch to pass on, or undefined for a finger that is not on this screen. */
   touch(touch: Touch): Touch | undefined {
     const known = this.#down.get(touch.finger);
