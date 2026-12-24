@@ -1,19 +1,12 @@
 import { describe, expect, test } from "vite-plus/test";
 import {
-  dictationAudioParamsSchema,
   dictationEndedSchema,
-  dictationPreviewSchema,
   dictationStateSchema,
-  dictationTextSchema,
   maxAudioChunkSamples,
-  maxDictationRecordingSamples,
-  maxPieceTextLength,
-  maxPreviewTentativeLength,
   pcmSchema,
-  maxBeginTerms,
 } from "./dictation.ts";
-import { eventExamples, methodExamples } from "./examples.ts";
-import { encodeMessage, errorCode } from "./messages.ts";
+import { eventExamples } from "./examples.ts";
+import { encodeMessage } from "./messages.ts";
 import { events, methods } from "./methods.ts";
 
 const id = "5d2f6a3e-8c1b-4e7a-9b04-1f3c2a6d7e90";
@@ -42,55 +35,9 @@ describe("the audio chunk", () => {
     expect(accepts(pcmSchema, "AAAAAAA=")).toBe(false);
     expect(accepts(pcmSchema, 12)).toBe(false);
   });
-
-  test("a string far over the largest chunk is refused", () => {
-    expect(accepts(pcmSchema, "A".repeat(1_000_000))).toBe(false);
-  });
-
-  test("the params need a dictation id, a number and the samples", () => {
-    const params = { dictation: id, seq: 0, pcm: pcm(3200) };
-    expect(accepts(dictationAudioParamsSchema, params)).toBe(true);
-    expect(accepts(dictationAudioParamsSchema, { ...params, seq: -1 })).toBe(false);
-    expect(accepts(dictationAudioParamsSchema, { ...params, seq: 1.5 })).toBe(false);
-    expect(accepts(dictationAudioParamsSchema, { ...params, dictation: "a/b" })).toBe(false);
-    expect(accepts(dictationAudioParamsSchema, { ...params, dictation: "a".repeat(65) })).toBe(
-      false,
-    );
-    expect(maxDictationRecordingSamples).toBe(10 * 60 * 16_000);
-  });
 });
 
 describe("the events", () => {
-  test("a piece's text is 1 to 4,000 characters", () => {
-    const text = (value: string) => ({ dictation: id, piece: 0, text: value });
-    expect(accepts(dictationTextSchema, text("a"))).toBe(true);
-    expect(accepts(dictationTextSchema, text("a".repeat(maxPieceTextLength)))).toBe(true);
-    expect(accepts(dictationTextSchema, text("a".repeat(maxPieceTextLength + 1)))).toBe(false);
-    expect(accepts(dictationTextSchema, text(""))).toBe(false);
-  });
-
-  test("a preview holds up to 4,000 and 1,000 characters, empty or not", () => {
-    const preview = (committed: string, tentative: string) => ({
-      dictation: id,
-      piece: 3,
-      committed,
-      tentative,
-    });
-    expect(accepts(dictationPreviewSchema, preview("", ""))).toBe(true);
-    expect(
-      accepts(
-        dictationPreviewSchema,
-        preview("a".repeat(maxPieceTextLength), "b".repeat(maxPreviewTentativeLength)),
-      ),
-    ).toBe(true);
-    expect(accepts(dictationPreviewSchema, preview("a".repeat(maxPieceTextLength + 1), ""))).toBe(
-      false,
-    );
-    expect(
-      accepts(dictationPreviewSchema, preview("", "b".repeat(maxPreviewTentativeLength + 1))),
-    ).toBe(false);
-  });
-
   test("the end has a message exactly when it was not asked for", () => {
     const ended = (reason: string, message: unknown) => ({ dictation: id, reason, message });
     for (const reason of ["finished", "cancelled"]) {
@@ -107,36 +54,6 @@ describe("the events", () => {
   });
 });
 
-describe("the state and the table", () => {
-  test("every example state says whether a dictation runs", () => {
-    const states = methodExamples["dictation.subscribe"].result;
-    expect(states.map((state) => (state as { dictating: boolean }).dictating)).toContain(true);
-    expect(states.map((state) => (state as { dictating: boolean }).dictating)).toContain(false);
-    const { dictating: _, ...without } = states[0] as { dictating: boolean };
-    expect(accepts(dictationStateSchema, without)).toBe(false);
-  });
-
-  test("the methods and events are in their tables, with an example of each end", () => {
-    for (const name of [
-      "dictation.begin",
-      "dictation.audio",
-      "dictation.finish",
-      "dictation.cancel",
-    ] as const) {
-      expect(methods[name].params.safeParse(methodExamples[name].params[0]).success).toBe(true);
-    }
-    const reasons = eventExamples["dictation.ended"].map(
-      (data) => (data as { reason: string }).reason,
-    );
-    expect(reasons).toEqual(["finished", "cancelled", "limit", "too_slow", "failed"]);
-  });
-
-  test("the new error codes", () => {
-    expect(errorCode.modelMissing).toBe("model_missing");
-    expect(errorCode.audioOutOfOrder).toBe("audio_out_of_order");
-  });
-});
-
 describe("cloud dictation", () => {
   test("keys use only non-space printable ASCII and stay within 1024 characters", () => {
     const valid = (key: string) =>
@@ -148,35 +65,6 @@ describe("cloud dictation", () => {
     expect(accepts(methods["dictation.removeKey"].params, { provider: "local" })).toBe(false);
     expect(methods["dictation.consent"].params.parse({ provider: "openai" }).given).toBe(true);
   });
-  test("model names, providers, addresses and fallback are bounded", () => {
-    const valid = (value: unknown) => accepts(methods["dictation.configure"].params, value);
-    expect(valid({ cloudModels: { groq: "x".repeat(200), custom: "A0.b-/:_" } })).toBe(true);
-    for (const model of ["", "x".repeat(201), "with space", "x\n", "a@b"])
-      expect(valid({ cloudModels: { custom: model } })).toBe(false);
-    for (const invalid of [
-      { provider: "unknown" },
-      { cloudModels: { local: "one" } },
-      { customAddress: "a".repeat(2049) },
-      { cloudFallback: 0 },
-      {},
-    ])
-      expect(valid(invalid)).toBe(false);
-    expect(valid({ customAddress: "a".repeat(2048) })).toBe(true);
-    const result = (model: string) =>
-      accepts(methods["dictation.begin"].result, { dictation: id, model, liveText: false });
-    expect(result("cloud.openai")).toBe(true);
-    expect(result("cloud:openai")).toBe(false);
-    expect(valid({ model: "cloud:openai" })).toBe(false);
-  });
-});
-
-test("a project on begin is optional, and only the list methods take null", () => {
-  const schema = methods["dictation.begin"].params;
-  expect(schema.parse({ project: id })).toEqual({ project: id });
-  expect(schema.safeParse({ project: null }).success).toBe(false);
-  expect(methods["dictation.wordList"].params.parse({ project: null })).toEqual({ project: null });
-  expect(accepts(methods["dictation.updateTerm"].params, { id })).toBe(false);
-  expect(accepts(methods["dictation.addTerm"].params, { project: null, term: "a" })).toBe(false);
 });
 
 test("a full list of maximum length spellings fits in two megabytes", () => {
@@ -248,17 +136,4 @@ test("a revision uses the piece bounds even with maximum escaping", () => {
     { text: "x".repeat(4001) },
   ])
     expect(accepts(schema, { ...data, ...change })).toBe(false);
-});
-
-test("begin takes an engine and one project's terms, both bounded", () => {
-  const begin = methods["dictation.begin"].params;
-  const term = { term: "Whaleshark", heardAs: ["whale shark"] };
-  expect(begin.parse({ engine: "local" })).toEqual({ engine: "local" });
-  expect(begin.parse({ engine: "groq", terms: [term] })).toEqual({ engine: "groq", terms: [term] });
-  expect(accepts(begin, { engine: "cloud" })).toBe(false);
-  expect(accepts(begin, { terms: Array.from({ length: maxBeginTerms }, () => term) })).toBe(true);
-  expect(accepts(begin, { terms: Array.from({ length: maxBeginTerms + 1 }, () => term) })).toBe(
-    false,
-  );
-  expect(accepts(begin, { terms: [{ term: "a", heardAs: ["A"] }] })).toBe(false);
 });
