@@ -106,8 +106,16 @@ internal class ArchivedSessions(private val machine: MachineSessions) {
         protect()
     }
 
+    private var found = emptyList<String>()
+
+    /** Keeps the archived sessions that a search found in the directory. */
+    fun hold(ids: List<String>) {
+        found = ids
+        protect()
+    }
+
     private fun protect(extra: List<String> = emptyList()) {
-        directory.retainArchives(listOfNotNull(machine.selected.value) + visible + extra)
+        directory.retainArchives(listOfNotNull(machine.selected.value) + visible + extra + found)
     }
 
     fun observe() {

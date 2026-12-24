@@ -42,6 +42,7 @@ import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.launch
@@ -131,6 +132,7 @@ internal fun Conversation(
         }
     var returning by rememberSaveable { mutableStateOf(false) }
     var toEnd by remember(store) { mutableStateOf(false) }
+    val going by rememberUpdatedState(machine.place?.session == store.session)
     LaunchedEffect(store, list) {
         store.snapshot
             .runningFold(Page(TimelineSnapshot())) { previous, snapshot ->
@@ -144,6 +146,7 @@ internal fun Conversation(
                 val fresh = next.snapshot
                 if (
                     (returning || near) &&
+                        !going &&
                         !fresh.detached &&
                         fresh.cursor != null &&
                         (old.items !== fresh.items || returning)
@@ -166,8 +169,23 @@ internal fun Conversation(
         }
         onDispose {}
     }
+    val shownRows by rememberUpdatedState(rows)
+    LaunchedEffect(store, machine.place) {
+        val place = machine.place?.takeIf { it.session == store.session } ?: return@LaunchedEffect
+        val loaded = store.loadTo(place.seq)
+        val items = store.snapshot.value.items
+        snapshotFlow { page.snapshot.items.firstOrNull()?.seq == items.firstOrNull()?.seq }
+            .first { it }
+        withFrameNanos {}
+        val index = shownRows.indexOf(place.item, place.seq)
+        if (loaded && index >= 0) {
+            following = false
+            list.scrollToItem(index)
+        }
+        machine.place = null
+    }
     DisposableEffect(pulls) {
-        if (near && !page.snapshot.detached) list.requestScrollToItem(counted(page))
+        if (near && !going && !page.snapshot.detached) list.requestScrollToItem(counted(page))
         onDispose {}
     }
     val end = rows.size + if (works) 1 else 0

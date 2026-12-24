@@ -687,6 +687,7 @@ class SessionExamplesTest {
                 )
             "sessions.get" ->
                 getSessions(p.getValue("sessions").jsonArray.map { it.jsonPrimitive.content })
+            "sessions.search" -> searchConversations(p.str("query"))
             "sessions.snooze" -> snoozeSession(session(), p["until"]?.jsonPrimitive?.longOrNull)
             "sessions.markRead" -> markRead(session(), p["seq"]?.jsonPrimitive?.long)
             "sessions.markUnread" -> markUnread(session())
@@ -969,6 +970,7 @@ class SessionExamplesTest {
                 "sessions.archive",
                 "sessions.archived",
                 "sessions.get",
+                "sessions.search",
                 "sessions.snooze",
                 "sessions.markRead",
                 "sessions.markUnread",
@@ -1220,6 +1222,7 @@ class SessionExamplesTest {
                     is FilePage,
                     is FileSearch,
                     is FoundFiles,
+                    is FoundPlaces,
                     is PageRead -> compareFields(raw, result)
                     is PageRecord -> compareFields(raw["page"], result)
                     is UsageReport -> {
