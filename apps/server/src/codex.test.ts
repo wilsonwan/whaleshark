@@ -310,6 +310,39 @@ function alive(pid: number): boolean {
 
 const wait = { timeout: 20_000, interval: 5 };
 
+describe("the adapter's description", () => {
+  const adapter = codexAdapter({ locate: () => undefined });
+
+  test("is Codex, with all modes enforced by the agent, with conversation capabilities and HTTP tools", async () => {
+    expect(adapter.id).toBe("codex");
+    expect(adapter.name).toBe("Codex");
+    expect(adapter.permissionModes).toEqual(
+      ["ask", "accept-edits", "auto", "full-access"].map((mode) => ({ mode, enforcedBy: "agent" })),
+    );
+    expect(adapter.capabilities).toEqual({
+      models: true,
+      compact: true,
+      contextUsage: true,
+      limits: true,
+      limitStop: true,
+      spendReset: true,
+      subagents: true,
+      stopSubagent: false,
+      relayedServers: true,
+      steer: true,
+      images: true,
+      files: true,
+      audio: false,
+      commands: true,
+    });
+    expect(adapter.tools).toBe("http");
+    expect(typeof adapter.title).toBe("function");
+    await expect(
+      adapter.listModels({ clean: plainText, env: {}, signal: new AbortController().signal }),
+    ).rejects.toThrow(notInstalledText);
+  });
+});
+
 describe("open", () => {
   const sessions: AdapterSession[] = [];
 
@@ -714,6 +747,17 @@ describe("open", () => {
         wait,
       );
       expect(h.received().map((message) => message.method)).not.toContain("turn/start");
+    });
+
+    test("a copy of a thread Codex cannot find is reported gone", async () => {
+      const h = harness();
+      const { session, events } = await open(
+        h,
+        { FAKE_RESUME_ERROR: "no rollout found for thread id old-thread" },
+        { copyOf: { reference: "old-thread" } },
+      );
+      await session.startTurn("aside", []);
+      await vi.waitFor(() => expect(events).toEqual([{ type: "conversation-gone" }]), wait);
     });
 
     test("a thread Codex cannot find is reported gone, and the turn is left to the server", async () => {

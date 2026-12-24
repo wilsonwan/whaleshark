@@ -175,15 +175,21 @@ describe("a request from Codex", () => {
     expect(sent().map((message) => message.id)).toEqual(["abc-1", 0]);
   });
 
-  test.each([["an id that is an object", '{"id":{"a":1},"method":"x"}']])(
-    "with %s is dropped and not answered",
-    (_name, line) => {
-      const { rpc, written, drops } = setup();
-      rpc.push(`${line}\n`);
-      expect(written).toEqual([]);
-      expect(drops).toEqual(["a request from Codex without a usable id"]);
-    },
-  );
+  test("keeps the id as it came, a number or text", () => {
+    const { rpc, sent } = setup();
+    rpc.push('{"id":"abc-1","method":"x"}\n{"id":0,"method":"y"}\n');
+    expect(sent().map((message) => message.id)).toEqual(["abc-1", 0]);
+  });
+
+  test.each([
+    ["an id that is an object", '{"id":{"a":1},"method":"x"}'],
+    ["an id of 257 characters", `{"id":"${"i".repeat(257)}","method":"x"}`],
+  ])("with %s is dropped and not answered", (_name, line) => {
+    const { rpc, written, drops } = setup();
+    rpc.push(`${line}\n`);
+    expect(written).toEqual([]);
+    expect(drops).toEqual(["a request from Codex without a usable id"]);
+  });
 
   test("gets no answer while more than 1 MiB of what was written to Codex is still unread", () => {
     const { rpc, written, drops, state } = setup();

@@ -54,22 +54,25 @@ async function pass<T>(clock: TestClock, call: Promise<T>) {
   return call.finally(() => clearInterval(timer));
 }
 
-test("a message runs with a model that is listed last, and the listing has it too", async () => {
-  const { adapter, options, clock, events } = setup("models-late");
-  const session = await adapter.open({ ...options, model: "account/own" });
-  try {
-    await session.startTurn("models", []);
-    await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
-    const signal = new AbortController().signal;
-    const listed = await pass(
-      clock,
-      adapter.listModels({ clean: plainText, env: options.env, signal }),
-    );
-    expect(listed.map((model) => model.id)).toContain("account/own");
-  } finally {
-    await session.close();
-  }
-});
+test.each(["models-steps", "models-late"])(
+  "a message runs with a model that is listed last, and the listing has it too (%s)",
+  async (scenario) => {
+    const { adapter, options, clock, events } = setup(scenario);
+    const session = await adapter.open({ ...options, model: "account/own" });
+    try {
+      await session.startTurn("models", []);
+      await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+      const signal = new AbortController().signal;
+      const listed = await pass(
+        clock,
+        adapter.listModels({ clean: plainText, env: options.env, signal }),
+      );
+      expect(listed.map((model) => model.id)).toContain("account/own");
+    } finally {
+      await session.close();
+    }
+  },
+);
 
 test("looks for an executable on PATH, then in the two home folders", () => {
   const env = { HOME: home, PATH: folder };

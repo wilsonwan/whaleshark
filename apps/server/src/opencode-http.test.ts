@@ -467,11 +467,12 @@ const withTools = [
   })),
 ];
 
-test("an empty runtime list does not hide a configured server of the same name", async () => {
+test.each([
+  ["whaleshark.other", false],
+  ["whaleshark", true],
+] as const)("an empty runtime list does not hide configured %s", async (name, disabled) => {
   const { session, state, requests, tools, events, finish } = preparingTools();
-  state.config = [
-    { type: "document", info: { mcp: { servers: { whaleshark: { disabled: true } } } } },
-  ];
+  state.config = [{ type: "document", info: { mcp: { servers: { [name]: { disabled } } } } }];
   await session.setMode("ask");
   for (const text of ["first", "next"]) {
     await session.startTurn(text);
@@ -672,7 +673,7 @@ test.each(["close", "exit"])(
   },
 );
 
-test.each([200, 307, 403])(
+test.each([200, 302, 307, 308, 403, 503])(
   "a registration status of %i never forwards the grant or exposes peer text",
   async (status) => {
     const { http, open, clock, logs, raw, drops, events } = setup();
@@ -742,18 +743,21 @@ test("only entire distinct catalogue names can produce an action", () => {
     expect(() => toolActions(names)).toThrow();
 });
 
-test.each(["create", "resume", "refused"])(
+test.each(["create", "resume", "no tools", "empty", "refused"])(
   "%s rebuilds ordered permissions at every mode switch and turn",
   async (kind) => {
-    const tools = {
-      ...grant(),
-      preAllowed: ["show_message", "terminal_read", "ask_for_secret"],
-      asksPerson: ["schedule_create"],
-    };
+    const tools =
+      kind === "no tools"
+        ? undefined
+        : {
+            ...grant(),
+            preAllowed: kind === "empty" ? [] : ["show_message", "terminal_read", "ask_for_secret"],
+            asksPerson: kind === "empty" ? [] : ["schedule_create"],
+          };
     const allows =
       kind === "refused"
         ? []
-        : [...tools.preAllowed, ...tools.asksPerson].map((name) => ({
+        : [...(tools?.preAllowed ?? []), ...(tools?.asksPerson ?? [])].map((name) => ({
             action: "whaleshark_" + name,
             resource: "*",
             effect: "allow",
@@ -834,10 +838,10 @@ test.each(["create", "resume", "refused"])(
         expect(effect(rules, "whaleshark_terminal_read", "*")).toBe("deny");
       }
     }
-    expect(puts).toBe(1);
-    expect(lists).toBe(kind === "refused" ? 1 : 5);
+    expect(puts).toBe(tools ? 1 : 0);
+    expect(lists).toBe(!tools ? 0 : kind === "refused" ? 1 : 5);
     await session.close();
-    expect(tools.release).toHaveBeenCalledOnce();
+    if (tools) expect(tools.release).toHaveBeenCalledOnce();
   },
 );
 
@@ -913,30 +917,35 @@ test("a permission request is bounded as a whole and /config denials are not scr
   expect(raw.join("").includes(token)).toBe(false);
 });
 
-test("only the current enqueue admits events after the acknowledgement", async () => {
-  const { session, send, begin, events, id } = transport();
-  await session.startTurn("first");
-  begin();
-  const previous = id();
-  send("session.execution.succeeded");
-  await waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
-  events.length = 0;
-  await session.startTurn("second");
-  send("session.inbox.enqueued", { inboxID: previous });
-  send("session.inbox.delivered", { inboxID: previous });
-  send("session.execution.started");
-  send("session.text.ended", { ...livePart, text: "old" });
-  send("session.execution.failed", { error: { type: "old", message: "old" } });
-  begin();
-  send("session.text.ended", { ...livePart, text: "current" });
-  send("session.execution.succeeded");
-  await waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
-  await session.close();
-  expect(events).toMatchObject([
-    { type: "item-added", content: { text: "current" } },
-    { type: "turn-ended", outcome: "done" },
-  ]);
-});
+test.each(["session.idle", "session.execution.failed"])(
+  "only the current enqueue admits events after the acknowledgement (%s)",
+  async (end) => {
+    const { session, send, begin, events, id } = transport();
+    await session.startTurn("first");
+    begin();
+    const previous = id();
+    send("session.execution.succeeded");
+    await waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
+    events.length = 0;
+    await session.startTurn("second");
+    send("session.inbox.enqueued", { inboxID: previous });
+    send("session.inbox.delivered", { inboxID: previous });
+    if (end !== "session.idle") {
+      send("session.execution.started");
+      send("session.text.ended", { ...livePart, text: "old" });
+    }
+    send(end, { error: { type: "old", message: "old" } });
+    begin();
+    send("session.text.ended", { ...livePart, text: "current" });
+    send("session.execution.succeeded");
+    await waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
+    await session.close();
+    expect(events).toMatchObject([
+      { type: "item-added", content: { text: "current" } },
+      { type: "turn-ended", outcome: "done" },
+    ]);
+  },
+);
 
 test.each(["delivered", "interrupted"])(
   "reconnect before the user message is stored (%s)",
@@ -1174,6 +1183,8 @@ test.each(["before", "after"])(
 
 test.each([
   { first: "events", list: "running", input: 10, outcome: "done" },
+  { first: "events", list: "idle", input: 10, outcome: "failed" },
+  { first: "list", list: "running", input: 10, outcome: "done" },
   { first: "list", list: "idle", input: 21, outcome: "failed" },
 ])(
   "usage counts once when the $first arrive first and the list is $list",
@@ -1323,14 +1334,17 @@ test("sixteen requests can be open, a seventeenth closes the connection", async 
   expect(close).toHaveBeenCalledOnce();
 });
 
-test("an invalid request id cannot become a route", async () => {
-  const { session, begin, send, events, paths } = transport();
-  await session.startTurn("test");
-  begin();
-  send("permission.asked", { ...permission, id: "../ab" });
-  await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "failed" }));
-  expect(paths).toHaveLength(2);
-});
+test.each(["", "../ab", "x".repeat(1025)])(
+  "an invalid request id cannot become a route (%#)",
+  async (id) => {
+    const { session, begin, send, events, paths } = transport();
+    await session.startTurn("test");
+    begin();
+    send("permission.asked", { ...permission, id });
+    await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "failed" }));
+    expect(paths).toHaveLength(2);
+  },
+);
 
 test("passwords in approval reasons and form text never reach a client or the log", async () => {
   const { session, begin, send, events, password, raw, credential } = transport();
@@ -1938,6 +1952,73 @@ test("attachment input and history keep data URLs and file names out of raw logs
   expect(raw.join(" ")).not.toContain("aW1hZ2U=");
 });
 
+test.each(["session.step.failed", "session.execution.failed"])(
+  "logs only bounded diagnostic fields for %s",
+  async (type) => {
+    const f = transport();
+    const error = {
+      type: "provider.invalid-request",
+      status: 400,
+      message: "private",
+      response: "private",
+      extra: "private",
+    };
+    for (const value of [
+      error,
+      { ...error, response: undefined },
+      { ...error, type: "a".repeat(64) },
+      { ...error, type: "a".repeat(65), status: "400" },
+      { ...error, type: "bad value", status: null },
+    ])
+      f.send(type, { error: value });
+    await waitFor(() =>
+      expect(f.raw.filter((line) => line.startsWith("OpenCode " + type))).toEqual([
+        "OpenCode " + type + " type=provider.invalid-request status=400",
+        "OpenCode " + type + " type=provider.invalid-request status=400",
+        "OpenCode " + type + " type=" + "a".repeat(64) + " status=400",
+        "OpenCode " + type,
+        "OpenCode " + type,
+      ]),
+    );
+    expect(f.raw.join(" ")).not.toContain("private");
+    await f.session.close();
+  },
+);
+
+test.each(["string", "multiselect"])(
+  "a single-value %s answer with both a selection and text deletes the form and explains why",
+  async (type) => {
+    const { session, begin, send, events, logs, raw } = transport();
+    await session.startTurn("test");
+    begin();
+    send("form.created", {
+      form: {
+        ...form,
+        fields: [
+          {
+            type,
+            maxItems: 1,
+            key: "name",
+            custom: true,
+            options: [{ label: "Blue", value: "b" }],
+          },
+        ],
+      },
+    });
+    await waitFor(() => expect(events.at(-1)).toMatchObject({ type: "request" }));
+    session.answer(events.filter((e) => e.type === "request")[0].key, {
+      kind: "question",
+      answers: [{ chosen: ["Blue"], written: "green" }],
+    });
+    expect(logs).toEqual(["OpenCode asked a question Whaleshark cannot show."]);
+    expect(events.at(-1)).toMatchObject({ content: { kind: "notice" } });
+    expect(raw.join(" ")).toContain("DELETE /api/session/ses_a/form/frm_1");
+    send("session.execution.succeeded");
+    await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+    await session.close();
+  },
+);
+
 test("recovered compactions recognise live replay by id and older durable events without ids", async () => {
   const f = transport({
     page: (id) =>
@@ -1974,65 +2055,4 @@ test("recovered compactions recognise live replay by id and older durable events
   await waitFor(() => expect(f.events.at(-1)?.type).toBe("turn-ended"));
   expect(f.events.filter((e) => e.type === "item-added")).toHaveLength(1);
   await f.session.close();
-});
-
-test("logs only bounded diagnostic fields of a failure", async () => {
-  const type = "session.execution.failed";
-  const f = transport();
-  const error = {
-    type: "provider.invalid-request",
-    status: 400,
-    message: "private",
-    response: "private",
-    extra: "private",
-  };
-  for (const value of [
-    error,
-    { ...error, response: undefined },
-    { ...error, type: "a".repeat(64) },
-    { ...error, type: "a".repeat(65), status: "400" },
-    { ...error, type: "bad value", status: null },
-  ])
-    f.send(type, { error: value });
-  await waitFor(() =>
-    expect(f.raw.filter((line) => line.startsWith("OpenCode " + type))).toEqual([
-      "OpenCode " + type + " type=provider.invalid-request status=400",
-      "OpenCode " + type + " type=provider.invalid-request status=400",
-      "OpenCode " + type + " type=" + "a".repeat(64) + " status=400",
-      "OpenCode " + type,
-      "OpenCode " + type,
-    ]),
-  );
-  expect(f.raw.join(" ")).not.toContain("private");
-  await f.session.close();
-});
-
-test("a single-value answer with both a selection and text deletes the form and explains why", async () => {
-  const { session, begin, send, events, logs, raw } = transport();
-  await session.startTurn("test");
-  begin();
-  send("form.created", {
-    form: {
-      ...form,
-      fields: [
-        {
-          type: "string",
-          key: "name",
-          custom: true,
-          options: [{ label: "Blue", value: "b" }],
-        },
-      ],
-    },
-  });
-  await waitFor(() => expect(events.at(-1)).toMatchObject({ type: "request" }));
-  session.answer(events.filter((e) => e.type === "request")[0].key, {
-    kind: "question",
-    answers: [{ chosen: ["Blue"], written: "green" }],
-  });
-  expect(logs).toEqual(["OpenCode asked a question Whaleshark cannot show."]);
-  expect(events.at(-1)).toMatchObject({ content: { kind: "notice" } });
-  expect(raw.join(" ")).toContain("DELETE /api/session/ses_a/form/frm_1");
-  send("session.execution.succeeded");
-  await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
-  await session.close();
 });

@@ -319,22 +319,51 @@ describe("on one server", () => {
     expect(agentPids(server, session)).toHaveLength(2);
   });
 
-  test("losing touch fails the turn, closes the server and keeps the reference", async () => {
+  test("create in ask, switch while closed and replace the saved rules on resume", async () => {
+    const { client, session } = await conversation("ask");
+    const settings = join(folder, "opencode.json");
+    onTestFinished(() => rmSync(settings, { force: true }));
+    const deny = { action: "shell", resource: "pwd", effect: "deny" };
+    writeFileSync(settings, JSON.stringify({ permissions: [deny] }));
+    expect(await turn(client, session, "env")).toBe("done");
+    const file = join(home, ".opencode-stand-in", reference(session) as string);
+    const rules = () => JSON.parse(readFileSync(file, "utf8")).permissions;
+    const edits = () => rules().some((r: { action: string }) => r.action === "edit");
+    const initial = rules();
+    expect(initial[0].effect).toBe("ask");
+    expect(edits()).toBe(false);
+    expect(initial.at(-1)).toEqual(deny);
+    const updated = { ...deny, resource: "cat notes.txt" };
+    writeFileSync(settings, JSON.stringify({ permissions: [updated] }));
+    const next = await shared.restart();
+    await next.client.call("sessions.setMode", { session, mode: "accept-edits" });
+    expect(rules()).toEqual(initial);
+    expect(await turn(next, session, "env")).toBe("done");
+    expect(rules()[0].effect).toBe("ask");
+    expect(edits()).toBe(true);
+    expect(rules().at(-1)).toEqual(updated);
+    writeFileSync(settings, JSON.stringify({ permissions: [deny] }));
+    await next.client.call("sessions.setMode", { session, mode: "ask" });
+    expect(rules().at(-1)).toEqual(deny);
+  });
+
+  test.each([
+    ["loop", "Whaleshark lost touch with OpenCode's server."],
+    ["denied", "OpenCode's server refused Whaleshark's password."],
+  ])("%s fails the turn, closes the server and keeps the reference", async (script, error) => {
     const { server, client, session } = await conversation();
     const logged = server.stderr().length;
-    expect(await turn(client, session, "loop")).toBe("error");
-    expect((await timeline(client, session)).at(-1)).toMatchObject({
-      outcome: "failed",
-      error: "Whaleshark lost touch with OpenCode's server.",
-    });
+    expect(await turn(client, session, script)).toBe("error");
+    expect((await timeline(client, session)).at(-1)).toMatchObject({ outcome: "failed", error });
     const [pid] = agentPids(server, session);
     await waitUntilGone(pid);
-    expect(
-      server
-        .stderr()
-        .slice(logged)
-        .match(/Reconnecting to OpenCode/g),
-    ).toHaveLength(5);
+    if (script === "loop")
+      expect(
+        server
+          .stderr()
+          .slice(logged)
+          .match(/Reconnecting to OpenCode/g),
+      ).toHaveLength(5);
     const saved = reference(session);
     expect(saved).toMatch(/^ses_/);
     expect(await turn(client, session, "history")).toBe("done");
@@ -722,6 +751,34 @@ describe("usage and limits on one server", () => {
     });
     expect(limitWait?.resetsAt).toBeGreaterThanOrEqual(start + 600_000);
     expect(limitWait?.resetsAt).toBeLessThanOrEqual(Date.now() + 600_000);
+  });
+
+  test("live and recovered quota failures keep only the structured reset and a scrubbed message", async () => {
+    const { client, session } = await conversation();
+    for (const arg of ["reset", "unknown", "recover-reset", "recover", "ordinary"]) {
+      const start = Date.now();
+      expect(await turn(client, session, "limit-stop " + arg)).toBe("error");
+      const end = (await timeline(client, session)).findLast((item) => item.kind === "turn-end");
+      expect(end).toMatchObject({
+        kind: "turn-end",
+        outcome: "failed",
+        error: "Usage limit reached. [hidden]",
+      });
+      const { limitWait } = await entityData(client, "session", session);
+      if (arg === "ordinary") {
+        expect(end).not.toHaveProperty("limit");
+        expect(limitWait).toBeNull();
+        continue;
+      }
+      if (arg.endsWith("reset")) {
+        expect(limitWait?.resetsAt).toBeGreaterThanOrEqual(start + 600_000);
+        expect(limitWait?.resetsAt).toBeLessThanOrEqual(Date.now() + 600_000);
+      } else expect(limitWait?.resetsAt).toBeNull();
+      expect(end).toMatchObject({ limit: { resetsAt: limitWait?.resetsAt } });
+    }
+    expect(readFileSync(join(dataDir, "logs", "agents.log"), "utf8")).not.toContain(
+      "private quota response",
+    );
   });
 });
 

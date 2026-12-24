@@ -8,6 +8,7 @@ import { codexAdapter } from "./codex.ts";
 import { CodexTools, toolsUnavailable } from "./codex-tools.ts";
 import { readConfig } from "./codex-models.ts";
 import { CodexRpc, type Fields } from "./codex-rpc.ts";
+import { GivenSecrets } from "./given-secrets.ts";
 import { CodexOutput } from "./codex-output.ts";
 import { ToolsEndpoint } from "./tools/endpoint.ts";
 import { catalogueOf } from "./tools/find-tools.ts";
@@ -464,6 +465,21 @@ test("a name used by an existing Codex namespace excludes just that relay", asyn
   expect(access.release).not.toHaveBeenCalled();
 });
 
+test("the exact set of allowances comes from the grant", async () => {
+  const preAllowed = ["show_message", "find_tools", "keep_working"];
+  const { config, access } = fixture({ ...grant(), preAllowed });
+  const settings = await config();
+  const { http_headers, ...server } = settings!.mcp_servers.whaleshark;
+  expect(Object.keys(http_headers)).toEqual(["Authorization"]);
+  expect(http_headers.Authorization === "Bearer " + access.token).toBe(true);
+  expect(server).toEqual({
+    url: access.url,
+    tool_timeout_sec: 86400,
+    startup_timeout_sec: 30,
+    tools: Object.fromEntries(preAllowed.map((name) => [name, { approval_mode: "approve" }])),
+  });
+});
+
 test("starting cannot displace readiness while the status request is outstanding", async () => {
   const { config, tools, notify, reply, thread, clock, rpc, access, warnings, sent } = fixture();
   await config();
@@ -713,29 +729,52 @@ test.each([false, true])(
   },
 );
 
-test("a large completion holds only the undecided bytes across items", () => {
-  const marker = "y-fixture-marker-012345678901234567890123456789";
-  const output = new CodexOutput(marker);
-  const events: AdapterEvent[] = [];
+test.each([true, false])(
+  "a large completion holds only the undecided bytes across items (matching %s)",
+  (matching) => {
+    const marker = "y-fixture-marker-012345678901234567890123456789";
+    const output = new CodexOutput(marker);
+    const events: AdapterEvent[] = [];
+    const report = (key: string, text: string) =>
+      output.report(
+        { type: "item-added", key, content: { kind: "agent", streaming: false, text } },
+        (event) => events.push(event),
+      );
+    const size = 8 * 1024 * 1024;
+    report("a", "y".repeat(size));
+    const first = events.shift();
+    const sent = first?.type === "item-added" ? first.content.text : "";
+    expect(size - Buffer.byteLength(String(sent))).toBe(1);
+    expect(first).toMatchObject({ content: { streaming: true } });
+    report("b", matching ? marker.slice(1) + "." : "y".repeat(size) + ".");
+    expect(events[0]).toMatchObject({
+      type: "item-changed",
+      key: "a",
+      appendText: true,
+      content: { streaming: false, text: matching ? "[secret]" : "y" },
+    });
+    if (matching) expect(events[1]).toMatchObject({ content: { text: "[secret]." } });
+  },
+);
+
+test("a decided boundary adds no held bytes to the next large message", () => {
+  const output = new CodexOutput("y-fixture-marker-012345678901234567890123456789");
+  const send = vi.fn();
   const report = (key: string, text: string) =>
     output.report(
       { type: "item-added", key, content: { kind: "agent", streaming: false, text } },
-      (event) => events.push(event),
+      send,
     );
-  const size = 8 * 1024 * 1024;
-  report("a", "y".repeat(size));
-  const first = events.shift();
-  const sent = first?.type === "item-added" ? first.content.text : "";
-  expect(size - Buffer.byteLength(String(sent))).toBe(1);
-  expect(first).toMatchObject({ content: { streaming: true } });
-  report("b", marker.slice(1) + ".");
-  expect(events[0]).toMatchObject({
-    type: "item-changed",
-    key: "a",
-    appendText: true,
-    content: { streaming: false, text: "[secret]" },
-  });
-  expect(events[1]).toMatchObject({ content: { text: "[secret]." } });
+  report("a", "before y");
+  const scrub = vi.spyOn(GivenSecrets.prototype, "scrub");
+  try {
+    const size = 8 * 1024 * 1024;
+    report("b", ".".repeat(size));
+    expect(scrub.mock.calls.map(([text]) => Buffer.byteLength(text))).toEqual([size]);
+    expect(send.mock.calls[0]?.[0]).toMatchObject({ key: "a", content: { text: "before y" } });
+  } finally {
+    scrub.mockRestore();
+  }
 });
 
 test("ending without a turn end closes the published prefix and discards the undecided suffix", () => {

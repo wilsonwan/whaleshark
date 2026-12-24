@@ -26,6 +26,7 @@ import {
   slowStart,
   standInModel,
   standInStderrLine,
+  loginStatusText,
   startupError,
   turnRefusedText,
   type StartMode,
@@ -55,11 +56,14 @@ import {
   waitForOpenRequests,
   waitForState,
   waitUntilGone,
+  root,
 } from "./test-session-server.ts";
 import { codexStandInVersion } from "./test-setups.ts";
 import { storedFiles, type ProtocolClient, type ServerProcess } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
+
+const codex = (client: ProtocolClient, project?: string) => startSession(client, codexId, project);
 
 function withoutRunFields(items: TimelineItem[]): unknown[] {
   return items.map(({ id: _id, seq: _seq, rev: _rev, time: _time, ...rest }) =>
@@ -476,6 +480,96 @@ describe("a turn", () => {
     expect(interrupts).toHaveLength(1);
     expect(interrupts[0]?.params).toEqual({ threadId: storedReference(session), turnId: "turn-1" });
   });
+
+  test("trust: a project answered not trusted fails the turn the same way, and starts no process", async () => {
+    const { server, client } = await shared.connected();
+    const path = join(root, "asked");
+    mkdirSync(path);
+    const { id: project } = (await client.client.call("projects.add", { path })).project;
+    const session = await codex(client, project);
+    await client.client.call("sessions.send", { session, text: "default" });
+    const [request] = await waitForOpenRequests(client, session);
+    expect(request?.details.kind).toBe("trust");
+    await client.client.call("sessions.answer", {
+      session,
+      request: request?.request as string,
+      answer: { kind: "trust", trusted: false },
+    });
+    await waitForState(client, session, "error");
+    expect((await entityData(client, "project", project)).trust).toBe("untrusted");
+    expect(known(await timeline(client, session)).at(-1)).toMatchObject({
+      outcome: "failed",
+      error: untrustedText,
+      untrusted: true,
+    });
+    expect(agentPids(server, session)).toEqual([]);
+  });
+
+  test("what login status prints is in no reply and no log", async () => {
+    const { server, client, session } = await shared.open();
+    const reply = JSON.stringify(await client.client.call("agents.list", {}));
+    expect(await turn(client, session, "default")).toBe("done");
+    const logged = [
+      server.stderr(),
+      server.stdout(),
+      readFileSync(join(dataDir, "logs", "agents.log"), "utf8"),
+    ];
+    for (const secret of [loginStatusText, "stand-in-secret@example.com"]) {
+      expect(reply).not.toContain(secret);
+      for (const text of logged) expect(text).not.toContain(secret);
+    }
+  });
+});
+
+describe("the mode Codex would run in", () => {
+  useSessionServers();
+
+  test.each([["other-policy", ['"on-request"', '"dangerFullAccess"']]] as const)(
+    "%s: no turn is sent, and the turn fails naming what Codex would run in",
+    async (mode, named) => {
+      const server = await start("codex");
+      const client = await connect();
+      const project = await addProject(client);
+      const session = await codex(client, project);
+      chooseStart(mode);
+      expect(await turn(client, session, "default")).toBe("error");
+      const items = known(await timeline(client, session));
+      expect(kinds(items)).toEqual(["user", "turn-end"]);
+      const end = items[1];
+      if (end?.kind !== "turn-end") throw new Error("expected a turn end");
+      expect(end).toMatchObject({ outcome: "failed" });
+      for (const part of named) expect(end.error).toContain(part);
+      expect(end.error).toContain("full access");
+      expect(sentRequests(session).map((request) => request.method)).toEqual([
+        "initialize",
+        "initialized",
+        "model/list",
+        "model/list",
+        "config/read",
+        "thread/start",
+      ]);
+      expect(storedReference(session)).toBeNull();
+      await waitUntilGone(agentPids(server, session)[0] as number);
+
+      const { agents } = await client.client.call("agents.list", {});
+      expect(agents).toMatchObject([
+        {
+          id: codexId,
+          state: "ready",
+          permissionModes: ["ask", "accept-edits", "auto"].map((mode) => ({
+            mode,
+            enforcedBy: "agent",
+          })),
+        },
+      ]);
+      expect(
+        await refusal(
+          client.client.call("sessions.start", { project, agent: codexId, mode: "full-access" }),
+        ),
+      ).toMatchObject({ code: errorCode.modeUnavailable });
+      expect(await turn(client, session, "exit")).toBe("done");
+    },
+  );
 });
 
 describe("Codex conversations", () => {
@@ -885,6 +979,13 @@ describe("Codex requests", () => {
     expect(readFileSync(join(config, "config.toml"), "utf8")).toBe("sentinel");
   });
 
+  test("a legacy approval receives the unsupported-method error", async () => {
+    const { server, client, session, items } = await setup();
+    expect(await turn(client, session, "unsupported")).toBe("done");
+    expect(JSON.parse(lastAgentText(await items()))).toMatchObject({ code: -32601 });
+    expect(server.stderr()).toContain("a request from Codex, which was refused");
+  });
+
   test("a live switch leaves the approval open and a later switch preserves the thread and model", async () => {
     const { client, session, send, answer, items } = await setup();
     const [prompt] = await send("ask");
@@ -967,6 +1068,40 @@ describe("Codex requests", () => {
     });
   });
 
+  test("a declined edit shows the file and no command output", async () => {
+    const { client, session, send, answer, items } = await setup();
+    const [prompt] = await send("ask-edit");
+    expect(prompt?.details).toMatchObject({
+      title: "Edit files",
+      subject: { kind: "edit", changes: [{ path: "example.txt" }] },
+    });
+    await answer(prompt!.request, "deny");
+    await waitForState(client, session, "done");
+    const tool = (await items())[1];
+    expect(tool).toMatchObject({ status: "declined", tool: { kind: "edit" } });
+    expect(tool).not.toHaveProperty("tool.output");
+  });
+
+  test("two commands can be answered in reverse order", async () => {
+    const { client, session, send, answer, items } = await setup();
+    const [one, two] = await send("ask-twice", 2);
+    await answer(two!.request, "allow-once");
+    await vi.waitFor(
+      async () =>
+        expect((await items()).filter((i) => i.kind === "tool").map((i) => i.status)).toEqual([
+          "running",
+          "done",
+        ]),
+      { timeout: 10000 },
+    );
+    await answer(one!.request, "deny");
+    await waitForState(client, session, "done");
+    expect((await items()).filter((i) => i.kind === "tool").map((i) => i.status)).toEqual([
+      "declined",
+      "done",
+    ]);
+  });
+
   test("early duplicate and same-item requests keep numeric and string ids separate", async () => {
     const { client, session, send, answer, items } = await setup();
     const [one, two] = await send("early-ask", 2);
@@ -996,6 +1131,103 @@ describe("Codex requests", () => {
         });
     },
   );
+
+  test("non-blocking questions carry chosen and written answers", async () => {
+    const { client, session, send, items } = await setup();
+    const [prompt] = await send("question");
+    await client.client.call("sessions.answer", {
+      session,
+      request: prompt!.request,
+      answer: {
+        kind: "question",
+        answers: [
+          { chosen: ["Blue"], written: null },
+          { chosen: [], written: "Here" },
+        ],
+      },
+    });
+    await waitForState(client, session, "done");
+    expect(JSON.parse(lastAgentText(await items()))).toEqual({
+      answers: { colour: { answers: ["Blue"] }, note: { answers: ["Here"] } },
+    });
+  });
+
+  test.each(["withdraw"])("%s closes the request without a reply", async (script) => {
+    const { client, session, send, items } = await setup();
+    await send(script);
+    writeFileSync(join(standInFolder(), releaseFileName), "");
+    await waitForState(client, session, "done");
+    expect((await items()).find((i) => i.kind === "request")).toMatchObject({
+      outcome: "cancelled",
+    });
+    expect(sentRequests(session).some((m) => m.id === "withdrawn")).toBe(false);
+  });
+
+  test("only an active child asks on its parent", async () => {
+    const { client, session, send, answer, items } = await setup("auto");
+    const [prompt] = await send("subagent-ask");
+    const starts = readFileSync(join(standInFolder(), "child-starts"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(starts).toContainEqual(
+      expect.objectContaining({
+        method: "thread/started",
+        params: expect.objectContaining({
+          thread: expect.objectContaining({
+            id: "child",
+            cliVersion: expect.any(String),
+            createdAt: expect.any(Number),
+            updatedAt: expect.any(Number),
+            modelProvider: "openai",
+            projectId: null,
+            cwd: folder,
+            sessionId: expect.any(String),
+            preview: "",
+            ephemeral: false,
+            parentThreadId: expect.any(String),
+            source: {
+              subAgent: {
+                thread_spawn: {
+                  parent_thread_id: expect.any(String),
+                  depth: 1,
+                  agent_role: "explorer",
+                  agent_nickname: null,
+                  agent_path: null,
+                },
+              },
+            },
+            status: expect.anything(),
+            turns: [],
+          }),
+        }),
+      }),
+    );
+    expect(starts).toContainEqual(
+      expect.objectContaining({
+        method: "turn/started",
+        params: expect.objectContaining({
+          threadId: "child",
+          turn: expect.objectContaining({ id: "active", status: "inProgress", items: [] }),
+        }),
+      }),
+    );
+    const messages = rawEntries(session)
+      .filter((line) => line.startsWith("{"))
+      .map((line) => JSON.parse(line));
+    expect(messages).toContainEqual({ method: "thread/started" });
+    expect(messages).toContainEqual({ method: "turn/started" });
+    expect(JSON.stringify(messages)).not.toContain('"child"');
+    expect(prompt?.details).toMatchObject({ reason: "From a subagent." });
+    await answer(prompt!.request, "deny");
+    await waitForState(client, session, "done");
+    expect(JSON.parse(lastAgentText(await items()))).toMatchObject([
+      { result: { decision: "decline" } },
+      { error: { code: -32602 } },
+      { error: { code: -32602 } },
+    ]);
+    expect((await items()).filter((i) => i.kind === "request")).toHaveLength(1);
+  });
   test("elicitation is cancelled, and secret questions are absent from history and logs", async () => {
     const { server, client, session, items } = await setup();
     expect(await turn(client, session, "elicit")).toBe("done");

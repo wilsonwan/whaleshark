@@ -109,7 +109,7 @@ test("the queue gives Codex an empty private folder and its writer environment; 
   h.ended();
 });
 
-test.each(["branchName", "cleanUp"] as const)(
+test.each(["branchName", "pullRequestText", "cleanUp"] as const)(
   "%s uses the requested model and level for the isolated turn",
   async (operation) => {
     const h = await setup();
@@ -123,6 +123,7 @@ test.each(["branchName", "cleanUp"] as const)(
     ).resolves.toBe("Task Private question");
     const instructions = {
       branchName: "Write a branch name",
+      pullRequestText: "JSON object",
       cleanUp: "misheard",
     };
     expect(h.reports()[3]).toMatchObject({
@@ -134,14 +135,17 @@ test.each(["branchName", "cleanUp"] as const)(
   },
 );
 
-test("a chosen model alone keeps the default level", async () => {
+test.each([
+  [{ thinkingLevel: "medium" }, "gpt-6-luna", "medium"],
+  [{ model: "other" }, "other", "minimal"],
+] as const)("a partial choice %j keeps the other default", async (choice, model, effort) => {
   const h = await setup();
-  await h.adapter.title!({ ...h.options, model: "other" });
-  expect(h.reports()[4]).toMatchObject({ model: "other", effort: "minimal" });
+  await h.adapter.title!({ ...h.options, ...choice });
+  expect(h.reports()[4]).toMatchObject({ model, effort });
   h.ended();
 });
 
-test.each(["unlisted", "unsupported", "unsafe", "saved", "substitute", "effort"])(
+test.each(["unlisted", "unsupported", "missing", "unsafe", "saved", "substitute", "effort"])(
   "%s fails before any turn",
   async (mode) => {
     const h = await setup(mode);
@@ -157,17 +161,23 @@ test.each(["unlisted", "unsupported", "unsafe", "saved", "substitute", "effort"]
   },
 );
 
-test.each(["tool", "command", "command-approval", "changed-effort", "permission", "failed"])(
-  "%s fails immediately and ends the process without another turn",
-  async (mode) => {
-    const h = await setup(mode);
-    await expect(h.adapter.title!(h.options)).rejects.toThrow(
-      "Codex could not write the requested text.",
-    );
-    expect(h.reports().filter((r) => r.method === "turn/start")).toHaveLength(1);
-    h.ended();
-  },
-);
+test.each([
+  "tool",
+  "command",
+  "command-approval",
+  "changed-effort",
+  "permission",
+  "form",
+  "unknown",
+  "failed",
+])("%s fails immediately and ends the process without another turn", async (mode) => {
+  const h = await setup(mode);
+  await expect(h.adapter.title!(h.options)).rejects.toThrow(
+    "Codex could not write the requested text.",
+  );
+  expect(h.reports().filter((r) => r.method === "turn/start")).toHaveLength(1);
+  h.ended();
+});
 
 test("a cancelled job starts no writer", async () => {
   const h = await setup();
@@ -177,22 +187,54 @@ test("a cancelled job starts no writer", async () => {
   expect(h.options.processes.pids.size).toBe(0);
 });
 
-test.each(["initialize", "turn/start"])("abort during %s ends the process", async (mode) => {
-  const h = await setup(mode);
-  const result = h.adapter.title!(h.options);
-  await expect.poll(() => h.reports().some((r) => r.method === mode)).toBe(true);
-  h.controller.abort();
-  await expect(result).rejects.toThrow();
-  h.ended();
+test("abort as the process starts ends it before initialization", async () => {
+  const h = await setup();
+  const pids: number[] = [];
+  await expect(
+    h.adapter.title!({
+      ...h.options,
+      processes: {
+        add(pid) {
+          pids.push(pid);
+          h.options.processes.add(pid);
+          h.controller.abort();
+        },
+        remove(pid) {
+          h.options.processes.remove(pid);
+        },
+      },
+    }),
+  ).rejects.toThrow();
+  expect(pids).toHaveLength(1);
+  expect(h.options.processes.pids.size).toBe(0);
+  expect(isRunning(pids[0])).toBe(false);
+  expect(h.reports().some((r) => r.method === "initialize")).toBe(false);
 });
 
-test("the deadline ends a retrying job without applying an answer", async () => {
-  const h = await setup("retrying");
-  h.queue.add("session", h.options.text, h.clock.now(), h.adapter);
-  await expect.poll(() => h.reports().at(-1)?.retrying).toBe(true);
-  h.clock.advance(120_000);
-  await expect.poll(() => readdirSync(h.options.folder)).toEqual([]);
-  expect(h.logs).toEqual(["The title of session session timed out"]);
-  h.ended();
-  expect(h.titles).toEqual([]);
-});
+test.each(["initialize", "model/list", "thread/start", "turn/start", "retrying"])(
+  "abort during %s ends the process",
+  async (mode) => {
+    const h = await setup(mode);
+    const result = h.adapter.title!(h.options);
+    await expect.poll(() => h.reports().some((r) => r.method === mode || r.retrying)).toBe(true);
+    h.controller.abort();
+    await expect(result).rejects.toThrow();
+    h.ended();
+  },
+);
+
+test.each(["deadline", "shutdown"])(
+  "%s ends a retrying job without applying an answer",
+  async (mode) => {
+    const h = await setup("retrying");
+    h.queue.add("session", h.options.text, h.clock.now(), h.adapter);
+    await expect.poll(() => h.reports().at(-1)?.retrying).toBe(true);
+    if (mode === "deadline") {
+      h.clock.advance(120_000);
+      await expect.poll(() => readdirSync(h.options.folder)).toEqual([]);
+      expect(h.logs).toEqual(["The title of session session timed out"]);
+    } else await h.queue.close();
+    h.ended();
+    expect(h.titles).toEqual([]);
+  },
+);

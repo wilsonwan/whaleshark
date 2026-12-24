@@ -48,12 +48,14 @@ export interface StandInPlayer {
 export type StandInScript = (player: StandInPlayer) => Promise<void>;
 
 export const startModes = [
+  "mcp-failed",
   "mcp-never",
   "mcp-refused",
   "mcp-header-refused",
   "mcp-twice-refused",
   "mcp-unrelated",
   "mcp-output-end",
+  "mcp-clash",
   "fail-models",
   "live-model",
   "refuse-model",
@@ -63,6 +65,7 @@ export const startModes = [
   "early-compact",
   "hang-compact",
   "startup",
+  "other-policy",
   "other-sandbox",
   "mode-refused",
   "mode-fallback",
@@ -591,6 +594,20 @@ async function commandRequest(player: StandInPlayer, command: string, script: st
     }),
   );
   return String(decision);
+}
+
+async function withdraw(player: StandInPlayer, question: boolean) {
+  await begin(player, question ? "question-timeout" : "withdraw");
+  const id = "withdrawn";
+  await player.write({
+    id,
+    method: question ? askQuestion : askCommand,
+    params: question ? questions(player) : { ...scope(player), command: "pwd" },
+  });
+  await player.waitForFile(releaseFileName);
+  await player.notify("serverRequest/resolved", { threadId: player.thread, requestId: id });
+  await say(player, ["Withdrawn"], true);
+  await finish(player);
 }
 
 async function playMcp(player: StandInPlayer, script: string) {
@@ -1148,9 +1165,36 @@ export const standInScripts: Record<string, StandInScript> = {
     await item(player, "completed", edit(granted ? "completed" : "declined"));
     await finish(player);
   },
+  async "ask-edit"(player) {
+    await begin(player, "ask-edit");
+    const id = player.itemId();
+    const edit = (status: string) =>
+      fileChange(id, "example.txt", { type: "add" }, "Example", status);
+    await item(player, "started", edit("inProgress"));
+    const answer = await player.ask("item/fileChange/requestApproval", scope(player, id));
+    await item(
+      player,
+      "completed",
+      edit(
+        "result" in answer &&
+          ((answer.result as Fields).decision === "accept" ||
+            (answer.result as Fields).decision === "acceptForSession")
+          ? "completed"
+          : "declined",
+      ),
+    );
+    await reportAnswer(player, answer);
+  },
   async "ask-session"(player) {
     await begin(player, "ask-session");
     await say(player, [await commandRequest(player, "pwd", "ask-session")], true);
+    await finish(player);
+  },
+  async "ask-twice"(player) {
+    await begin(player, "ask-twice");
+    await Promise.all(
+      ["one", "two"].map((command) => commandRequest(player, command, "ask-twice")),
+    );
     await finish(player);
   },
   async "ask-permissions"(player) {
@@ -1166,6 +1210,27 @@ export const standInScripts: Record<string, StandInScript> = {
         },
       }),
     );
+  },
+  async question(player) {
+    await begin(player, "question");
+    await reportAnswer(player, await player.ask(askQuestion, questions(player)));
+  },
+  "question-timeout": (player) => withdraw(player, true),
+  withdraw: (player) => withdraw(player, false),
+  async "subagent-ask"(player) {
+    await begin(player, "subagent-ask");
+    await player.notify("thread/started", {
+      thread: player.childThread("child"),
+    });
+    await player.notify("turn/started", {
+      threadId: "child",
+      turn: { ...player.turnObject("inProgress", null), id: "active" },
+    });
+    const params = { ...scope(player), threadId: "child", turnId: "active", command: "pwd" };
+    const child = await player.ask(askCommand, params);
+    const foreign = await player.ask(askCommand, { ...params, threadId: "foreign" });
+    const stale = await player.ask(askCommand, { ...params, turnId: "stale" });
+    await reportAnswer(player, { result: [child, foreign, stale] });
   },
   async elicit(player) {
     await begin(player, "elicit");
@@ -1185,6 +1250,19 @@ export const standInScripts: Record<string, StandInScript> = {
     await commandRequest(player, "pwd", "reviewed");
     await say(player, ["Automatic review declined the command."], true);
     await finish(player);
+  },
+  async unsupported(player) {
+    await begin(player, "unsupported");
+    await reportAnswer(
+      player,
+      await player.ask("execCommandApproval", {
+        callId: "legacy",
+        conversationId: player.thread,
+        command: ["pwd"],
+        cwd: player.folder,
+        parsedCmd: [],
+      }),
+    );
   },
   async "early-ask"(player) {
     const params = { ...scope(player), command: "pwd" };

@@ -48,7 +48,10 @@ export async function playWriter(args: string[]) {
         send({
           id,
           result: {
-            data: [model("other", ["minimal", "high"]), model(luna, ["medium", "low", "high"])],
+            data: [
+              model("other", ["minimal", "high"]),
+              ...(mode === "missing" ? [] : [model(luna, ["medium", "low", "high"])]),
+            ],
             nextCursor: null,
           },
         });
@@ -94,8 +97,17 @@ export async function playWriter(args: string[]) {
             method: "item/commandExecution/requestApproval",
             params: { command: "echo test" },
           });
-        else if (mode === "permission")
-          send({ id: 8, method: "item/permissions/requestApproval", params: {} });
+        else if (mode === "permission" || mode === "form" || mode === "unknown")
+          send({
+            id: 8,
+            method:
+              mode === "permission"
+                ? "item/permissions/requestApproval"
+                : mode === "form"
+                  ? "item/tool/requestUserInput"
+                  : "other/request",
+            params: {},
+          });
         else if (mode === "failed")
           notify("error", { willRetry: false, error: { message: "private failure" } });
         else {

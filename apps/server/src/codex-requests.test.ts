@@ -1,6 +1,6 @@
 import { plainText } from "./clean-text.ts";
 import { expect, test, describe } from "vite-plus/test";
-import { requestDetailsSchema, type Answer } from "@whaleshark/protocol";
+import { maxItemBytes, requestDetailsSchema, type Answer } from "@whaleshark/protocol";
 import type { AdapterEvent } from "./adapter.ts";
 import { CodexMapping, maxEarlyNotifications } from "./codex-mapping.ts";
 import { CodexRequests } from "./codex-requests.ts";
@@ -16,7 +16,7 @@ import {
   type RpcId,
 } from "./codex-rpc.ts";
 import { TestClock } from "./test-sessions.ts";
-import { maxContentBytes } from "./item-size.ts";
+import { jsonBytes, maxContentBytes } from "./item-size.ts";
 
 const scope = { threadId: "parent", turnId: "turn", itemId: "item" };
 const question = {
@@ -264,8 +264,16 @@ test.each(
   [
     [],
     [question, question],
+    [{ ...question, id: "x".repeat(257) }],
     [{ ...question, options: [...question.options, ...question.options] }],
     [{ ...question, question: "x".repeat(4001) }],
+    [
+      {
+        ...question,
+        options: Array.from({ length: 17 }, (_, i) => ({ label: String(i), description: "" })),
+      },
+    ],
+    Array.from({ length: 9 }, (_, i) => ({ ...question, id: String(i) })),
     [question, { ...question, id: "private", question: "hidden", isSecret: true }],
   ].map((questions) => ({ questions })),
 )("rejects an invalid or private batch ($#)", ({ questions }) => {
@@ -394,6 +402,21 @@ test("supported requests use exact numeric and bounded string ids and respect ba
   h.requests.answer(h.open()[1]!.key, deny);
   expect(h.sent).toHaveLength(1);
   expect(h.errors).toHaveLength(3);
+});
+test("sixteen maximum-size early calls fit and are freed on a refused start", () => {
+  const h = setup(true);
+  const params = { ...scope, command: "x", pad: "" };
+  params.pad = "x".repeat(maxItemBytes - jsonBytes(params));
+  for (let i = 0; i < 16; i++) h.ask(commandApproval, params, i);
+  expect(h.requests.retainedBytes).toBe(16 * maxItemBytes);
+  expect(h.errors).toEqual([]);
+  h.ask(commandApproval, params, 17);
+  expect(h.errors).toHaveLength(1);
+  h.mapping.turnRefused();
+  expect(h.requests.retainedBytes).toBe(0);
+  const other = setup();
+  other.ask(commandApproval, { ...params, pad: params.pad + "x" });
+  expect(other.errors).toHaveLength(1);
 });
 test("a full edit is retained only while open and never offered with a shortened target", () => {
   const h = setup();

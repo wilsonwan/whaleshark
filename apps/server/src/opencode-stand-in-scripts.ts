@@ -367,11 +367,13 @@ export class OpenCodeScripts {
         break;
       }
       case "mcp-message":
-      case "mcp-find-secret": {
+      case "mcp-find-secret":
+      case "mcp-hold": {
         const tools = this.tools;
         if (!tools) throw new Error("Missing registration");
         const {
           toolsMessageText,
+          holdReason,
           secretTool,
           secretFindQuery,
           secretLabel,
@@ -391,11 +393,13 @@ export class OpenCodeScripts {
         const result =
           script === "mcp-message"
             ? await tools.call("show_message", { text: toolsMessageText })
-            : await tools.call(
-                secretTool,
-                { label: secretLabel, reason: secretReason },
-                { redacted: true, signal },
-              );
+            : script === "mcp-hold"
+              ? await tools.call("keep_working", { reason: holdReason, minutes: 1 })
+              : await tools.call(
+                  secretTool,
+                  { label: secretLabel, reason: secretReason },
+                  { redacted: true, signal },
+                );
         if (signal.aborted) return;
         if (result.kind !== "result" || result.isError)
           return this.#send("session.execution.failed", {
@@ -424,6 +428,25 @@ export class OpenCodeScripts {
         await this.#send("session.compaction.started", { reason: "auto" });
         await this.#send("session.compaction.ended", { reason: "auto", text: "Summary" });
         break;
+      case "limit-stop": {
+        const error = {
+          type: arg === "ordinary" ? "provider.rate-limit" : "provider.go-limit",
+          message: "Usage limit reached. " + process.env.OPENCODE_PASSWORD,
+          response: { body: "private quota response" },
+          retryAfterMs: arg?.endsWith("reset") ? 600_000 : undefined,
+        };
+        if (arg?.startsWith("recover")) {
+          this.#messages.unshift({
+            type: "idle",
+            time: { created: Date.now() },
+            outcome: "failed",
+            error,
+          });
+          this.stream?.end();
+          return;
+        }
+        return this.#send("session.execution.failed", { error });
+      }
       case "usage": {
         await this.#send("session.usage.updated", { tokens: { input: 9999 } });
         await this.#send("session.usage.recorded", { source: "title", ...usage });

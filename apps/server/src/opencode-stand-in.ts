@@ -152,7 +152,7 @@ async function serve() {
     },
   ];
   const account = { ...models[0]!, id: "own", name: "Own", providerID: "account" };
-  let listed = scenario === "models-late" ? [] : models;
+  let listed = scenario === "models-steps" || scenario === "models-late" ? [] : models;
   let loading = false;
   async function load() {
     if (loading) return;
@@ -160,7 +160,7 @@ async function serve() {
     if (!listed.length) {
       await setTimeout(100);
       listed = models;
-      events?.write('data: {"type":"plugin.updated"}\n\n');
+      if (scenario === "models-late") events?.write('data: {"type":"plugin.updated"}\n\n');
       await setTimeout(100);
       listed = [account, ...models];
       events?.write('data: {"type":"model.updated"}\n\n');
@@ -235,9 +235,13 @@ async function serve() {
         },
       });
     if (req.method === "GET" && pathname === "/api/mcp") {
+      if (scenario === "mcp-unreadable") return json({ data: null });
+      if (scenario === "mcp-unsupported") return json({}, 404);
       const data = [];
       if (tools && !(scripts && scenario === "mcp-missing"))
         data.push({ name: "whaleshark", status: { status: "connected" } });
+      if (scenario === "mcp-clash" || (scripts && scenario === "mcp-late-clash"))
+        data.push({ name: "whaleshark.extra", status: { status: "disabled" } });
       return json({ location: { directory: process.cwd() }, data });
     }
     if (req.method === "GET" && pathname === "/api/config") {
@@ -293,6 +297,7 @@ async function serve() {
       const { FakeTools } = await import("./fake-tool-scripts.ts");
       tools = await FakeTools.received({ url: config.url, token });
       if (scenario === "mcp-refused") return json({ message: token }, 403);
+      if (scenario === "mcp-lost") return res.destroy();
       if (scenario === "mcp-hang") return;
       res.writeHead(204).end();
       return;
@@ -388,6 +393,7 @@ async function serve() {
         process.stderr.write(`echo ${password} and ${password}\n`);
         return json({ message: `Rejected ${password} and ${password}` }, 400);
       }
+      if (script === "denied") return json({}, 401);
       const item = {
         id: body.id,
         sessionID: id,

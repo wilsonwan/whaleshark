@@ -1401,11 +1401,19 @@ export const testSetups: Record<string, ServerSetup> = {
     claudeCodeAdapter({ locate: () => standIn(standInVersion, "title-normal") }),
   ]),
   ...Object.fromEntries(
-    ["missing", "refused", "hang", "shutdown"].map((name) => [
-      `opencode-mcp-${name}`,
-      onlyOpenCode(`mcp-${name}`),
-    ]),
+    [
+      "clash",
+      "unreadable",
+      "unsupported",
+      "late-clash",
+      "missing",
+      "refused",
+      "lost",
+      "hang",
+      "shutdown",
+    ].map((name) => [`opencode-mcp-${name}`, onlyOpenCode(`mcp-${name}`)]),
   ),
+  "opencode-outdated": onlyOpenCode("normal", "2.5.0"),
   "opencode-no-steer": onlyOpenCode("normal", "2.5.1", ["steer"]),
   "opencode-nonloopback": onlyOpenCode("nonloopback"),
   "opencode-unprotected": onlyOpenCode("unprotected"),

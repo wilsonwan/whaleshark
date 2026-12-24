@@ -184,6 +184,7 @@ function threadObject(id: string, turns: number, withTurns: boolean): Fields {
 }
 
 function threadAnswer(id: string, turns: number, withTurns: boolean, params: Fields): Fields {
+  const policy = startMode === "other-policy" ? "on-request" : params.approvalPolicy;
   const config = params.config as Fields;
   const sandbox =
     startMode === "other-sandbox" || params.sandbox === "workspace-write"
@@ -205,7 +206,7 @@ function threadAnswer(id: string, turns: number, withTurns: boolean, params: Fie
     disabledPluginIds: [],
     cwd: process.cwd(),
     instructionSources: [],
-    approvalPolicy: params.approvalPolicy,
+    approvalPolicy: policy,
     approvalsReviewer: params.approvalsReviewer,
     sandbox,
     reasoningEffort: null,
@@ -294,14 +295,18 @@ function startup(threadId: string) {
     });
   for (const name of Object.keys(servers)) {
     const status =
-      startMode === "mcp-never" || startMode === "mcp-output-end" ? "starting" : "ready";
+      startMode === "mcp-failed"
+        ? "failed"
+        : startMode === "mcp-never" || startMode === "mcp-output-end"
+          ? "starting"
+          : "ready";
     void write({
       method: "mcpServer/startupStatus/updated",
       params: {
         threadId,
         name,
         status,
-        error: null,
+        error: status === "failed" ? "private startup diagnostic" : null,
       },
     });
   }
@@ -455,6 +460,11 @@ async function play(
     }),
     client,
     write(message) {
+      if (
+        name === "subagent-ask" &&
+        (message.method === "thread/started" || message.method === "turn/started")
+      )
+        appendFileSync(join(stateFolder, "child-starts"), JSON.stringify(message) + "\n");
       if (message.method === "turn/completed" && (message.params as Fields).threadId === thread)
         current.over = true;
       return write(message);
@@ -673,9 +683,10 @@ function request(id: unknown, method: string, params: Fields): void {
   else if (method === "config/read") {
     if ((params.cwd ?? process.cwd()) !== process.cwd() || params.includeLayers !== true)
       return void fail(id, invalidRequest, "Wrong folder");
+    const name = startMode === "mcp-clash" ? "WhaleShark" : "notes";
     const config = {
       mcp_servers: {
-        notes: {
+        [name]: {
           url: "https://example.invalid",
           http_headers: { Private: "private configuration value" },
         },
