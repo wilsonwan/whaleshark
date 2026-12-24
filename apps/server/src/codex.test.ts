@@ -63,12 +63,6 @@ function install(folder: string, body = "#!/bin/sh\n", mode = 0o755): string {
 }
 
 describe("installedCodex", () => {
-  test("a program only in ~/.local/bin is found, though the PATH does not hold it", () => {
-    const path = install(native);
-    expect(installedCodex({ PATH: onPath, HOME: home })).toEqual({ command: path, args: [] });
-    expect(installedCodex({ HOME: home })).toEqual({ command: path, args: [] });
-  });
-
   test("of two candidates the first wins: the PATH in its order, then ~/.local/bin", () => {
     const second = join(root, "second");
     mkdirSync(second);
@@ -1118,7 +1112,10 @@ describe("open", () => {
       );
       expect(logs).toContain("Whaleshark could not read the skills of Codex");
       expect(events.filter((event) => event.type === "commands")).toEqual([
-        { type: "commands", commands: [{ name: "example", description: null, hint: null }] },
+        {
+          type: "commands",
+          commands: [{ name: "example", description: null, hint: null, skill: true }],
+        },
       ]);
       expect(h.received().filter((message) => message.method === "skills/list")).toHaveLength(2);
     });

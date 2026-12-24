@@ -273,15 +273,15 @@ test("a computer offers the projects of the others, one by one or all", async ()
 
 test("a clone goes to the ticked computers too, and the ticks are remembered", async () => {
   const { user, office, laptop } = await start();
-  act(() => openAddProject("projects", "local", "github"));
+  act(() => openAddProject("projects", "local"));
   const form = () => within(screen.getByRole("dialog", { name: "Add project" }));
   const tick = (name: RegExp) => form().getByRole("checkbox", { name });
   expect(tick(/^laptop/).getAttribute("aria-checked")).toBe("true");
   expect(tick(/^shelf/).getAttribute("aria-checked")).toBe("false");
   expect(form().queryByRole("checkbox", { name: /^office/ })).toBeNull();
   await user.click(tick(/^shelf/));
-  await user.type(form().getByRole("textbox", { name: /^Search your/ }), address);
-  await user.click(form().getByRole("button", { name: "Clone" }));
+  await user.type(form().getByRole("textbox", { name: /owner\/name on GitHub/ }), address);
+  await user.click(form().getByRole("button", { name: /^Clone / }));
   await act(async () => office.replyTo("projects.clone", result({ clone: running().id })));
   await waitFor(() => expect(asked(laptop, "projects.bring")).toEqual([{ address }]));
   expect(JSON.parse(localStorage.getItem("whaleshark.projects-to-bring")!)).toMatchObject([

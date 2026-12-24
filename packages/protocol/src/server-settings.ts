@@ -170,6 +170,10 @@ export const followedLists = {
   projectNames: "projectNames",
   /** Whether its new sessions start in a worktree, by the same key. */
   projectWorktrees: "projectWorktrees",
+  /** The agent and model of its new sessions, or false to follow the computer, by the same key. */
+  projectAgents: "projectAgents",
+  /** Its icon, or false for the one a server finds, by the same key. */
+  projectIcons: "projectIcons",
   /** True for each `sharedKey` whose projects are different ones. */
   projectsApart: "projectsApart",
 } as const;

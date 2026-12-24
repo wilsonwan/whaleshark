@@ -66,7 +66,10 @@ test("a mark keeps its colours, and takes the text's colour where it has none", 
       { data: "M3 3z", fill: "D97757" },
     ],
   });
-  expect(marksKotlin({ one: mark })).toContain(
+  if ("outline" in mark) throw new Error("expected a solid mark");
+  const drawn = marksKotlin({ one: mark }, mark);
+  expect(drawn).toContain('val gitHubMark = agentMark("github", 24f, "M1 1h2z" to null, ');
+  expect(drawn).toContain(
     '  "one" to agentMark("one", 24f, "M1 1h2z" to null, "M3 3z" to Color(0xFFD97757)),\n',
   );
 });
@@ -94,7 +97,7 @@ test("a masked mark becomes gradients inside its outline", () => {
   expect(layer!.alphas).toHaveLength(25);
   expect(layer!.alphas[0]).toBeGreaterThan(0);
   expect(layer!.alphas.at(-1)).toBe(0);
-  const kotlin = marksKotlin({ one: mark });
+  const kotlin = marksKotlin({ one: mark }, { size: 24, paths: [] });
   expect(kotlin).toContain('"one" to gradientMark(');
   expect(kotlin).toContain("color = Color(0xFFD97757)");
   expect(kotlin).toContain("alphas = floatArrayOf(");
@@ -149,6 +152,7 @@ test("the installed marks cover every agent the web app has a mark for", () => {
     writeMarks(out);
     const kotlin = readFileSync(out, "utf8");
     expect(kotlin).toContain('"antigravity" to gradientMark(\n    "antigravity", 24f, "M21.751');
+    expect(kotlin).toContain('val gitHubMark = agentMark("github", 24f, "M12 0c');
     expect(kotlin.match(/RadialLayer\(/g)).toHaveLength(11);
     for (const color of ["FFE432", "FC413D", "00B95C", "3186FF", "FBBC04", "749BFF", "FFEE48"])
       expect(kotlin).toContain(`Color(0xFF${color})`);

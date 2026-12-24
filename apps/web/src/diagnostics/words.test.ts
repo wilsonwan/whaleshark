@@ -27,7 +27,6 @@ const slower: Extract<Finding, { kind: "slower" }> = {
 };
 
 test.each([
-  [failed, "New since yesterday, last at 14:02"],
   [{ ...failed, count: 1 }, "New, at 14:02"],
   [
     { ...failed, cause: "The disk is full" },

@@ -4,7 +4,6 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.Address
-import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -145,6 +144,11 @@ class ProjectsScreenTest : ShellFixture() {
         compose.onNodeWithText("No projects on office yet.").assertDoesNotExist()
     }
 
+    private fun openFolders() {
+        tap("add-project")
+        tap("look-elsewhere")
+    }
+
     @Test
     fun navigationMarksEnterAndListingFailures() = runTest {
         val fake = openProjects()
@@ -166,7 +170,7 @@ class ProjectsScreenTest : ShellFixture() {
         fake.folders["/git\t\u200b"] = folderResult("/real")
         fake.folders["/real"] = folderResult("/real")
         fake.folders["~/alias "] = folderResult("/real")
-        tap("add-project")
+        openFolders()
         tag("folder-loading").assertExists()
         tag("folder-add").assertIsNotEnabled()
         testScheduler.runCurrent()
@@ -223,7 +227,10 @@ class ProjectsScreenTest : ShellFixture() {
         )
         tag("folder").assertTextContains("/real")
         tag("folder-add").assertIsEnabled()
-        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        val back = { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.runOnUiThread(back)
+        tag("find").assertExists()
+        compose.runOnUiThread(back)
         tag("add-project").assertExists()
         tap("back")
         tag("home").assertExists()
@@ -233,7 +240,7 @@ class ProjectsScreenTest : ShellFixture() {
     fun addedProjectAppearsOnceAndIsAvailableInNewSession() = runTest {
         val fake = openProjects(FakeMachine.project())
         fake.folders[null] = folderResult("/added")
-        tap("add-project")
+        openFolders()
         testScheduler.runCurrent()
         tag("folder-add").assertIsEnabled()
         val gate = fake.hold("projects.add")
@@ -246,99 +253,9 @@ class ProjectsScreenTest : ShellFixture() {
         assertEquals(JsonPrimitive("/added"), fake.params("projects.add").single()["path"])
         gate.complete(Unit)
         testScheduler.runCurrent()
-        tag("project-row-added-2").assertIsSelected().performClick()
-        tap("back")
-        tag("project-row-added-2").assertIsNotSelected()
-        tap("back")
-        tap("place-SESSIONS")
-        tap("new-session")
-        testScheduler.runCurrent()
         tag("new-project").assertContentDescriptionEquals("Project: added").performClick()
         tag("new-project-added-2").assertExists()
         assertTrue(fake.params("projects.setTrust").isEmpty())
-    }
-
-    @Test
-    fun aNameAloneMakesTheFirstProject() = runTest {
-        val fake = openProjects(features = listOf(NEW_FOLDER))
-        fake.folders[null] = folderResult()
-        tap("add-project")
-        testScheduler.runCurrent()
-        tag("project-new").assertIsSelected()
-        tag("folder").assertDoesNotExist()
-        tag("new-folder-submit").assertIsNotEnabled()
-        for (bad in listOf("a/b", "-x", "..", "é".repeat(128))) {
-            tag("new-folder").performTextReplacement(bad)
-            tag("new-folder-submit").assertIsNotEnabled()
-            compose.onNodeWithText("Choose another name.", substring = true).assertExists()
-        }
-        tag("new-folder").performTextReplacement(" My app ")
-        compose.onNodeWithText("Makes an empty folder: ~/projects/My app").assertExists()
-        fake.failNext("projects.create", "already_exists", "Taken")
-        tap("new-folder-submit")
-        testScheduler.runCurrent()
-        compose
-            .onNodeWithText(
-                "There is already something named My app in ~/projects. Choose another name."
-            )
-            .assertExists()
-        tag("new-folder").performTextReplacement("My game")
-        compose.activityRule.scenario.recreate()
-        awaitTag("new-folder")
-        tag("new-folder").assertTextContains("My game")
-        twice("new-folder-submit")
-        testScheduler.runCurrent()
-        assertEquals(
-            listOf("My app", "My game").map { buildJsonObject { put("name", it) } },
-            fake.params("projects.create"),
-        )
-        tag("project-row-added-1")
-            .assertContentDescriptionEquals("My game, /home/projects/My game, Asks about trust")
-            .assertIsSelected()
-    }
-
-    @Test
-    fun theNextSessionOpensInTheNewFolder() = runTest {
-        val fake = openProjects(FakeMachine.project(), features = listOf(NEW_FOLDER))
-        fake.folders[null] = folderResult()
-        tap("add-project")
-        testScheduler.runCurrent()
-        tap("project-new")
-        tag("new-folder").performTextReplacement("My game")
-        tap("new-folder-submit")
-        testScheduler.runCurrent()
-        tap("back")
-        tap("place-SESSIONS")
-        tap("new-session")
-        testScheduler.runCurrent()
-        tag("new-project").assertContentDescriptionEquals("Project: My game")
-    }
-
-    @Test
-    fun aRepositoryAtHomeAProjectOrAnOldServerOpensTheFolders() = runTest {
-        val fake = openProjects(features = listOf(NEW_FOLDER))
-        val repository = buildJsonObject {
-            put("name", "code")
-            put("git", true)
-            put("link", false)
-            put("readable", true)
-        }
-        fake.folders[null] = folderResult("/home", null, repository)
-        fake.folders["/home"] = fake.folders[null]!!
-        tap("add-project")
-        testScheduler.runCurrent()
-        tag("project-existing").assertIsSelected()
-        tag("folder-0").assertExists()
-        tap("project-new")
-        tag("new-folder").assertExists()
-        tap("project-existing")
-        tag("folder-0").assertExists()
-        fake.drop()
-        fake.features = emptyList()
-        fake.connect()
-        testScheduler.runCurrent()
-        tag("project-new").assertDoesNotExist()
-        tag("folder-0").assertExists()
     }
 
     @Test
@@ -347,7 +264,7 @@ class ProjectsScreenTest : ShellFixture() {
         fake.folders[null] = folderResult()
         fake.folders["/home"] = folderResult("/home", "right")
         fake.failNext("projects.add", "already_added", "Already there")
-        tap("add-project")
+        openFolders()
         testScheduler.runCurrent()
         tap("folder-add")
         testScheduler.runCurrent()
@@ -360,7 +277,8 @@ class ProjectsScreenTest : ShellFixture() {
         compose.onNodeWithText("New name").assertExists()
         tap("back")
         tap("back")
-        tap("add-project")
+        tap("back")
+        openFolders()
         testScheduler.runCurrent()
         compose.onNodeWithText("/home is already a project.").assertExists()
         tag("folder-add").assertIsNotEnabled()
@@ -374,7 +292,7 @@ class ProjectsScreenTest : ShellFixture() {
         fake.folders[null] = folderResult()
         fake.folders["/home"] = folderResult()
         val gate = fake.hold("folders.list")
-        tap("add-project")
+        openFolders()
         testScheduler.runCurrent()
         tag("folder").performTextReplacement("~/work")
         RuntimeEnvironment.setQualifiers("w600dp-h900dp")
@@ -410,7 +328,7 @@ class ProjectsScreenTest : ShellFixture() {
     fun aListingIdCannotOpenAProjectAtAnotherPath() = runTest {
         val fake = openProjects(FakeMachine.project("wrong", "home", "/elsewhere"))
         fake.folders[null] = folderResult("/home", "wrong")
-        tap("add-project")
+        openFolders()
         testScheduler.runCurrent()
         tag("folder-add").assertIsNotEnabled()
         tag("folder-open").assertDoesNotExist()
@@ -426,7 +344,7 @@ class ProjectsScreenTest : ShellFixture() {
         fake.folders[null] = folderResult()
         fake.folders["/home"] = folderResult("/other", "other")
         fake.failNext("projects.add", "already_added", "Duplicate")
-        tap("add-project")
+        openFolders()
         testScheduler.runCurrent()
         tap("folder-add")
         testScheduler.runCurrent()
@@ -446,7 +364,7 @@ class ProjectsScreenTest : ShellFixture() {
         fake.folders[null] = folderResult()
         fake.folders["/home"] = folderResult("/home", "wrong")
         fake.failNext("projects.add", "already_added", "Duplicate")
-        tap("add-project")
+        openFolders()
         testScheduler.runCurrent()
         tap("folder-add")
         testScheduler.runCurrent()
@@ -465,7 +383,7 @@ class ProjectsScreenTest : ShellFixture() {
         fake.folders["/home"] = folderResult()
         fake.publishProjects = false
         val gate = fake.hold("projects.add")
-        tap("add-project")
+        openFolders()
         testScheduler.runCurrent()
         tap("folder-add")
         testScheduler.runCurrent()

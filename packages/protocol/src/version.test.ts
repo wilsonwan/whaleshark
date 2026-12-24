@@ -55,6 +55,9 @@ describe("compatibility", () => {
       "terminal-read",
       "file-names",
       "go-on",
+      "project-places",
+      "skills",
+      "project-choices",
     ]);
   });
 

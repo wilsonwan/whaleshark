@@ -910,6 +910,20 @@ async function askedToAllow() {
   return { ...all, token };
 }
 
+test("several files are named together, and are answered only on their card", async () => {
+  const { fake, part, close } = await asking();
+  const line = { kind: "request" as const, text: "Read 2 files?", files: 2 };
+  fake.changed(1, "e", 1, 2, [sessionEntity(id, 2, { ...needs, line })]);
+  send(fake, waiting);
+  commandRead(fake);
+  await settle();
+  expect(part.show).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ body: "Read 2 files? · Project" }),
+  );
+  expect(part.show.mock.calls[0]![0].answer).toBeUndefined();
+  close();
+});
+
 test("a command is allowed from its notice, once", async () => {
   const { fake, part, answer, close } = await asking();
   fake.changed(1, "e", 1, 2, [sessionEntity(id, 2, needs)]);

@@ -1,3 +1,4 @@
+import type { AgentVariablesReader } from "./variables.ts";
 import { type AgentCapabilities, type OfferedMode } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import type { AgentAdapter, AgentCheck, CheckOptions } from "./adapter.ts";
@@ -51,7 +52,7 @@ function adapterWith(
   return { adapter, pending };
 }
 
-function setup(adapters: readonly AgentAdapter[]) {
+function setup(adapters: readonly AgentAdapter[], variables?: AgentVariablesReader) {
   const clock = new TestClock();
   const logs: string[] = [];
   let environmentReads = 0;
@@ -63,6 +64,7 @@ function setup(adapters: readonly AgentAdapter[]) {
       environmentReads++;
       return { PATH: "/usr/bin" };
     },
+    ...(variables && { variables }),
     cacheMs: checkCacheMs,
     clock,
     log: (line) => logs.push(line),
@@ -176,6 +178,19 @@ test("a check that throws is unknown, and one line is logged without the check's
   expect(await result).toMatchObject({ state: "unknown", version: null });
   expect(logs).toEqual(['The check of the agent one failed: "it broke"']);
 });
+
+test.each(["ready", "signed-out", "unknown"] as const)(
+  "the message of a check that ends %s holds no secret of the agent",
+  async (state) => {
+    const { adapter, pending } = adapterWith("one");
+    const secret = "made-up-secret";
+    const { checks } = setup([adapter], () => ({ env: { KEY: secret }, secrets: [secret] }));
+    const result = checks.get(adapter);
+    await settled();
+    pending[0]?.resolve({ state, version: null, message: `The key ${secret} is old` });
+    expect(await result).toMatchObject({ state, message: "The key [secret] is old" });
+  },
+);
 
 test("each agent lists the modes it offers in ladder order, and none it has refused", async () => {
   const some: readonly OfferedMode[] = [

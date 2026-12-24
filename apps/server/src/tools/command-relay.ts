@@ -54,7 +54,7 @@ export interface RelayOptions {
   used?: (server: string) => void;
   resolve?: HttpOptions["resolve"];
   folder: (session: string) => Promise<{ path: string }>;
-  trusted: (project: string) => boolean;
+  trusted: (project: string, session: string) => boolean;
   notice: (session: string, text: string) => void;
   processes: AgentProcessRecorder;
   log: (line: string) => void;
@@ -240,7 +240,7 @@ export class CommandRelay {
         if (route.context.project !== project || route.transport.kind !== "command") continue;
         route.reading.abort();
         route.reading = new AbortController();
-        if (!this.#options.trusted(project))
+        if (!this.#options.trusted(project, route.session))
           for (const link of route.links)
             link.close(link.starting ? this.#untrusted(route) : undefined);
       }
@@ -352,7 +352,7 @@ export class CommandRelay {
       return;
     }
     const active = route.links.values().next().value;
-    if (!trusted(context.project)) return refuse(res, id, this.#untrusted(route));
+    if (!trusted(context.project, route.session)) return refuse(res, id, this.#untrusted(route));
     if (active?.starting) {
       refused("one start per address");
       return refuse(res, id, "The MCP server is already starting.");
@@ -410,7 +410,7 @@ export class CommandRelay {
       }
       const env = commandEnvironment(context.env, transport, secrets);
       if (link.closed) return;
-      if (!trusted(context.project)) return link.close(this.#untrusted(route));
+      if (!trusted(context.project, route.session)) return link.close(this.#untrusted(route));
       if (clock.now() - since >= startMs)
         return link.close("The MCP server " + name + " did not start within 30 seconds.");
       child = startCommand({

@@ -7,11 +7,14 @@ import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
 import { imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
+import { skillsFeature } from "./commands.ts";
 import { fileNamesFeature } from "./files.ts";
 import { conversationSearchFeature } from "./session-search.ts";
 import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
+import { projectChoicesFeature } from "./project-choices.ts";
+import { projectPlacesFeature } from "./project-places.ts";
 import { sharedProjectsFeature } from "./shared-projects.ts";
 import { sideChatsFeature } from "./side-chats.ts";
 import { terminalReadFeature } from "./terminals.ts";
@@ -77,6 +80,9 @@ export const supportedFeatures: readonly string[] = [
   fileNamesFeature,
   messageKeysFeature,
   goOnFeature,
+  projectPlacesFeature,
+  skillsFeature,
+  projectChoicesFeature,
 ];
 
 /**
@@ -149,6 +155,12 @@ export const androidAppName = "whaleshark-android";
  * capabilities have `sideChat`.
  * `terminal-read`: it gives the lines of a terminal as text with `terminals.read`.
  * `file-names`: it says which files the names in a text mean with `files.locate`.
+ * `project-places`: it says where projects may come from with `projects.places`, looks up one
+ * repository with `forge.repository`, has the setting `projectsFolder`, and asks about trust only
+ * for a folder that holds something an agent reads by itself.
+ * `skills`: it finds the skills of an agent before it starts with `skills.list`.
+ * `project-choices`: a project keeps the agent, model and permission mode of its new sessions and its
+ * icon, with `projects.setChoices` and `projects.icons`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -202,6 +214,9 @@ export const serverFeatures: readonly string[] = [
   terminalReadFeature,
   fileNamesFeature,
   goOnFeature,
+  projectPlacesFeature,
+  skillsFeature,
+  projectChoicesFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

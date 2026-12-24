@@ -68,6 +68,7 @@ import {
   togetherTitle,
   type PlacedApproval,
 } from "./together";
+import { answeredAt } from "./answered";
 import { answeringOf, type Answering } from "./answering";
 import {
   agentWords,
@@ -1117,6 +1118,7 @@ export function RequestCard({
       void source.answer(session.id, id, answer).then((outcome) => {
         const failure: Failure | null = outcome.ok ? null : outcome.failure;
         const busy = outcome.ok || failure?.code === errorCode.requestClosed;
+        if (outcome.ok) answeredAt.note(place);
         answering.update({ busy, sending: null, failure, wordsTaken: outcome.ok });
       });
     },
@@ -1126,6 +1128,7 @@ export function RequestCard({
       void answerEach(answers, inOrder, ({ request, answer }) =>
         source.answer(session.id, request, answer),
       ).then(({ taken, failure, wordsTaken }) => {
+        if (failure === null) answeredAt.note(place);
         const all = new Set([...answering.read().taken, ...taken]);
         answering.update({
           busy: failure === null,

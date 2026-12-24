@@ -75,6 +75,8 @@ object ProtocolLimits {
     const val MAX_FOUND_LINE_LENGTH = 400
     const val MAX_SNOOZE_MS = 366L * 24 * 60 * 60 * 1000
     const val MAX_HOLD_REASON_LENGTH = 80
+    const val MAX_BACKGROUND_ENTRIES = 32
+    const val MAX_BACKGROUND_TEXT_LENGTH = 200
     const val MAX_SECRET_LABEL_LENGTH = 100
     const val MAX_SECRET_REASON_LENGTH = 1000
     const val MIN_SECRET_LENGTH = 4

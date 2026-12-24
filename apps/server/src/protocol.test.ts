@@ -155,6 +155,9 @@ describe("hello and ping", () => {
         "terminal-read",
         "file-names",
         "go-on",
+        "project-places",
+        "skills",
+        "project-choices",
       ],
       app: { name: "whaleshark-server", version },
     };

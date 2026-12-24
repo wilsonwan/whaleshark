@@ -1,5 +1,5 @@
 import { payloadBytes, missedPing, replyProgress, startCountingPayload } from "./test-load.ts";
-import { statSync, mkdirSync, realpathSync } from "node:fs";
+import { statSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -132,7 +132,8 @@ export async function addProject(
   trust: ProjectTrust = "trusted",
 ): Promise<string> {
   const { id } = (await client.client.call("projects.add", { path: folder })).project;
-  if (trust !== "ask") await client.client.call("projects.setTrust", { project: id, trust });
+  if (trust === "ask") writeFileSync(join(folder, "CLAUDE.md"), "Whistle while you work.");
+  else await client.client.call("projects.setTrust", { project: id, trust });
   return id;
 }
 

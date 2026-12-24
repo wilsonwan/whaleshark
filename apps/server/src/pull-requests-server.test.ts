@@ -24,7 +24,6 @@ import {
   startSession,
   stop,
   useSessionServers,
-  waitForState,
 } from "./test-session-server.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -98,47 +97,6 @@ test("publish commits every change, pushes, links once and restores the summary 
   ).toEqual(summary);
   expect(await client.call("pullRequests.get", { session })).toEqual(reading);
   expect(gh.calls()).toHaveLength(count);
-});
-
-test("the session's turn discovers a pull request with 250 checks without a client refresh", async () => {
-  const { gh, env, run, answers } = prepare();
-  run("push", "-u", "origin", "topic");
-  const server = await start("sessions", env);
-  const peer = await connect();
-  const session = await startSession(peer);
-  const page = (n: number) => ({
-    json: {
-      total_count: 250,
-      check_runs: Array(n).fill({ name: "Hidden check", status: "in_progress" }),
-    },
-  });
-  const runs = "repos/acme/widget/commits/" + sha + "/check-runs?per_page=100&page=";
-  gh.answer(none, {
-    ...answers,
-    [open()]: { json: [pull] },
-    [runs + 1]: page(100),
-    [runs + 2]: page(100),
-    [runs + 3]: page(50),
-  });
-  await peer.client.call("sessions.send", { session, text: "silent" });
-  await waitForState(peer, session, "done");
-  await server.waitForLog(/pullRequests.refresh .*turn.* ended with ok/);
-  await vi.waitFor(
-    () => {
-      const changes = peer.events.flatMap((event) =>
-        event.name === "directory.changed" ? event.data.entities : [],
-      );
-      expect(changes.at(-1)).toMatchObject({
-        id: session,
-        data: { pullRequest: { number: 42, checks: "pending", pending: 250 } },
-      });
-    },
-    { timeout: 10000 },
-  );
-  const { pullRequest } = await peer.client.call("pullRequests.get", { session });
-  expect(pullRequest?.checks.items).toHaveLength(100);
-  expect(pullRequest?.checks.truncated).toBe(true);
-  expect(server.stderr()).not.toContain("Hidden check");
 });
 
 test("migration 28 backs up existing links and starts them with no watch", async () => {

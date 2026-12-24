@@ -90,6 +90,8 @@ function setup(
     limit?: number;
     maxQueued?: number;
     trust?: ProjectTrust;
+    holdsSomethingToTrust?: SessionsOptions["holdsSomethingToTrust"];
+    startsUntrusted?: boolean;
     offered?: readonly OfferedMode[];
     capabilities?: Partial<AgentCapabilities>;
     defaultMode?: PermissionMode;
@@ -129,12 +131,21 @@ function setup(
   const sessions = new Sessions({
     ...(options.turnEnded ? { turnEnded: options.turnEnded } : {}),
     ...(options.computerName && { computerName: options.computerName }),
+    ...(options.holdsSomethingToTrust && {
+      holdsSomethingToTrust: options.holdsSomethingToTrust,
+    }),
     ...(options.signInSeen && { signInSeen: options.signInSeen }),
     ...(options.variables ? { variables: options.variables } : {}),
     ...(options.prepareTools && { prepareTools: options.prepareTools }),
     db,
     directory,
-    adapters: [{ ...test.adapter, reopenMode: options.reopenMode }],
+    adapters: [
+      {
+        ...test.adapter,
+        reopenMode: options.reopenMode,
+        ...(options.startsUntrusted && { startsUntrusted: true }),
+      },
+    ],
     limit: options.limit ?? maxSessions,
     projects,
     modes,
@@ -2791,6 +2802,72 @@ describe("the trust request", () => {
     expect(environmentReads.count).toBe(0);
     expect(trustOf()).toBe("ask");
     expect(logs).toContain(`Opened the trust ${item?.request} in session ${id}`);
+  });
+
+  test("a folder with nothing to trust asks nothing, and its trust stays undecided", async () => {
+    const looked: string[] = [];
+    const { sending, requestItems, trustOf, storedTrust, last, sessions } = await undecided({
+      holdsSomethingToTrust: async (folder) => {
+        looked.push(folder);
+        return false;
+      },
+    });
+    const id = await sending();
+    expect(new Set(looked)).toEqual(new Set(["/srv/api"]));
+    expect(requestItems(id)).toEqual([]);
+    expect(last().turns).toEqual(["go"]);
+    expect(last().options.trusted).toBe(true);
+    expect([trustOf(), storedTrust()]).toEqual(["ask", "ask"]);
+    expect(sessions.isTrusted(projectId, id)).toBe(true);
+    expect(await sessions.sideChatSource(id).trusted()).toBe(true);
+  });
+
+  test("an agent that runs without what a folder brings along does so while nobody decided", async () => {
+    const { sending, last } = await undecided({
+      holdsSomethingToTrust: async () => false,
+      startsUntrusted: true,
+    });
+    await sending();
+    expect(last().options.trusted).toBe(false);
+    expect(last().turns).toEqual(["go"]);
+  });
+
+  test("something to trust that appears later closes the agent and asks before the next turn", async () => {
+    const folder = { holds: false };
+    const { sending, requestItems, answer, sessions, state, opened, last } = await undecided({
+      holdsSomethingToTrust: async () => folder.holds,
+    });
+    const id = await sending();
+    last().options.report({ type: "turn-ended", outcome: "done" });
+    await tick();
+    folder.holds = true;
+    expect(await sessions.sideChatSource(id).trusted()).toBe(false);
+    sessions.send({ session: id, text: "again" });
+    await tick();
+    expect(state(id)).toBe("needs-you");
+    expect(requestItems(id).map((item) => item.outcome)).toEqual(["open"]);
+    expect(sessions.isTrusted(projectId, id)).toBe(false);
+    expect(opened).toHaveLength(1);
+    expect(opened[0]!.turns).toEqual(["go"]);
+    answer(id, false);
+    await tick();
+    expect(opened).toHaveLength(2);
+    expect(last().options.trusted).toBe(false);
+    expect(last().turns).toEqual(["again"]);
+  });
+
+  test("a turn stopped while the folder is looked at opens nothing", async () => {
+    let answerLook!: (holds: boolean) => void;
+    const { sending, sessions, opened, requestItems, state } = await undecided({
+      holdsSomethingToTrust: () => new Promise((resolve) => (answerLook = resolve)),
+    });
+    const id = await sending();
+    const stopped = sessions.stop({ session: id });
+    answerLook(false);
+    await stopped;
+    expect(opened).toHaveLength(0);
+    expect(requestItems(id)).toEqual([]);
+    expect(state(id)).toBe("stopped");
   });
 
   test("a project set back to ask while the agent's environment is read is asked again before anything opens", async () => {

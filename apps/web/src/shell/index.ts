@@ -8,10 +8,10 @@ export {
   getOverlays,
   openAddProject,
   openFirstTalk,
+  openProjectSettings,
   openSettings,
   overlayOpen,
   type SettingsPage,
-  showAddedProject,
   subscribeOverlays,
   useOverlays,
 } from "./overlays";

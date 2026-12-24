@@ -1730,6 +1730,17 @@ test.each([1024, 1025])("Copilot checks option ids and values of length %i", (le
   ).toBe(valid);
 });
 
+test("Copilot's choices for full access count only when each is named as what it does", () => {
+  const [sandbox, access] = policy();
+  const withNames = (names: Record<string, string>) => {
+    const options = access!.options.map(({ value }) => ({ value, name: names[value]! }));
+    return copilotPolicy([sandbox, { ...access, options }]);
+  };
+  expect(withNames({ off: "Off", on: "On" })).toBe(true);
+  expect(withNames({ off: "On", on: "Off" })).toBe(false);
+  expect(withNames({ off: "Ask", on: " OFF " })).toBe(false);
+});
+
 test("a partial policy update cannot promote ask to full access", async () => {
   const run = await peer(
     ordinary(agentMode, "Interactive", "on"),

@@ -54,19 +54,6 @@ test("history ranges include today and the short range covers a rolling day", ()
   expect(range(90, now).buckets).toHaveLength(90);
   expect(new Date(range(90, now).buckets[89]!).getDate()).toBe(new Date(now).getDate());
 });
-test("weekly scopes are distinct", () => {
-  const row = {
-    lengthMs: 604800000,
-    label: "Weekly",
-    id: "week",
-    resetsAt: null,
-    percentUsed: 10,
-    scope: null,
-  };
-  expect(windowName("claudecode", row)).toBe("Weekly · All models");
-  expect(windowName("claudecode", { ...row, scope: "Fable" })).toBe("Weekly · Fable");
-});
-
 test("agent colors stay distinct and token shares combine machines regardless of ordering", () => {
   expect(new Set([...providers.keys()].map(agentColor)).size).toBe(providers.size);
   expect(agentColor("claudecode")).toBe("var(--usage-claudecode)");

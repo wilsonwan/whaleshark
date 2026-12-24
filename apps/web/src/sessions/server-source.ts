@@ -33,6 +33,7 @@ import {
   changedVariablesFeature,
   conversationSearchFeature,
   GrowingItems,
+  iconTypes,
   methods,
   errorCode,
   forgeSignInFeature,
@@ -315,14 +316,26 @@ const pageOf = ({ items, older }: Result<"timeline.fetch">): TimelinePage => ({
 
 const sameCursor = (a: Cursor, b: Cursor | undefined) => a.epoch === b?.epoch && a.seq === b.seq;
 
+type SharedFields = {
+  [Name in "sharedKey" | "address" | "apart" | "startAgent" | "startMode" | "icon"]?:
+    | Project[Name]
+    | undefined;
+};
+
 const sharing = ({
   sharedKey,
   address,
   apart,
-}: Pick<Project, "sharedKey" | "address" | "apart">): Partial<Project> => ({
+  startAgent,
+  startMode,
+  icon,
+}: SharedFields): Partial<Project> => ({
   ...(sharedKey !== undefined && { sharedKey }),
   ...(address !== undefined && { address }),
   ...(apart && { apart }),
+  ...(startAgent && { startAgent }),
+  ...(startMode !== undefined && { startMode }),
+  ...(icon !== undefined && { icon }),
 });
 
 export function createServerSource(
@@ -548,6 +561,7 @@ export function createServerSource(
         if (JSON.stringify(before) === JSON.stringify(project)) continue;
         projects.set(project.id, project);
         changedProjects.push(project);
+        if (before && before.icon !== project.icon) icons.again(project.id);
       } else if (entity.kind === "session") {
         const session = hold(entity, epoch);
         if (session) changedSessions.push(session);
@@ -559,6 +573,7 @@ export function createServerSource(
           titleWriter,
           titleApi,
           worktreeFolder,
+          projectsFolder,
           branchPrefix,
           branchNaming,
           branchInstructions,
@@ -590,6 +605,7 @@ export function createServerSource(
           ...(titleWriter !== undefined && { titleWriter }),
           ...(titleApi !== undefined && { titleApi }),
           ...(worktreeFolder !== undefined && { worktreeFolder }),
+          ...(projectsFolder !== undefined && { projectsFolder }),
           ...(branchPrefix !== undefined && { branchPrefix }),
           ...(branchNaming !== undefined && { branchNaming }),
           ...(branchInstructions !== undefined && { branchInstructions }),
@@ -1728,6 +1744,7 @@ export function createServerSource(
     switchAgent: (session, agent) =>
       call("sessions.switchAgent", { session, agent }, () => undefined, modelCallTimeoutMs),
     listCommands: (session) => call("sessions.commands", { session }, (result) => result),
+    listSkills: (agent, target) => call("skills.list", { agent, target }, (result) => result),
     findFiles: (target, query) => call("files.find", { target, query }, (result) => result),
     upload: async (name, bytes, signal) => {
       const outcome = await onMachine<"attachments.upload">(() =>
@@ -1882,6 +1899,13 @@ export function createServerSource(
     },
     requestDetails: requestDetailsOf,
     setMode: (session, mode) => call("sessions.setMode", { session, mode }, () => undefined),
+    holdsSomethingToTrust: (project) => call("projects.toTrust", { project }, ({ holds }) => holds),
+    setProjectChoices: (project, change) =>
+      call("projects.setChoices", { project, ...change }, () => undefined),
+    listProjectIcons: (project) =>
+      call("projects.icons", { project, types: [...iconTypes] }, ({ icons }) =>
+        icons.map(({ path, type, data }) => ({ path, url: `data:${type};base64,${data}` })),
+      ),
     setProjectTrust: (project, trust) =>
       call("projects.setTrust", { project, trust }, () => undefined),
     setProjectVariables: (project, env, changed) =>
@@ -2030,6 +2054,14 @@ export function createServerSource(
     listRepositories: (params) =>
       call("forge.repositories", { forge: "github", ...params }, (result) => result, 60_000),
     projectRepositories: () => call("projects.repositories", {}, ({ projects }) => projects),
+    projectPlaces: () => call("projects.places", {}, (result) => result),
+    readRepository: ({ owner, name }) =>
+      call(
+        "forge.repository",
+        { forge: "github", owner, name },
+        ({ repository }) => repository,
+        60_000,
+      ),
     addProject: (path) => {
       const invalid = checkPath(path);
       if (invalid) return Promise.resolve({ ok: false, failure: invalid });

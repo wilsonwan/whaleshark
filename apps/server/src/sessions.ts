@@ -131,6 +131,7 @@ import {
   type SessionClock,
 } from "./timeline.ts";
 import { filesOnly } from "./files-only.ts";
+import { filesLine, requestFiles, type RequestFiles } from "./files-together.ts";
 import { askWords, type RequestContext } from "./request-words.ts";
 import { placedBefore, RemovedEntries } from "./removed-entries.ts";
 import { LineFeed, RestingLines } from "./session-line.ts";
@@ -279,13 +280,16 @@ export interface SideChatSource {
   /** Whether a turn of the session runs. */
   working: boolean;
   folder: string;
-  trusted: boolean;
+  /** Whether an agent may start in the folder with what the folder brings along. */
+  trusted: () => Promise<boolean>;
   /** Replaces the secrets the session was given. */
   scrub: Readonly<Record<"content" | "withheld", (content: ItemContent) => ItemContent>>;
 }
 
 export interface SessionsProjects {
-  get(id: string): { path: string; trust: ProjectTrust } | undefined;
+  get(
+    id: string,
+  ): { path: string; trust: ProjectTrust; choices?: { startMode?: PermissionMode } } | undefined;
   writeTrust(id: string, trust: ProjectTrust): void;
   trustStored(id: string, trust: ProjectTrust): boolean;
 }
@@ -313,6 +317,8 @@ export interface SessionsOptions {
   /** The most sessions this server holds. */
   limit: number;
   projects: SessionsProjects;
+  /** Whether an agent that starts in the folder reads something there by itself. True when absent. */
+  holdsSomethingToTrust?: (folder: string) => Promise<boolean>;
   modes: AgentModes;
   defaultMode: () => PermissionMode;
   log: (line: string) => void;
@@ -511,6 +517,7 @@ interface WrittenRequest {
   seq: number;
   at: number;
   line: string;
+  files?: RequestFiles;
   next: SessionRecord;
 }
 
@@ -548,6 +555,8 @@ interface Live {
   stopVersion: number;
   switching: Set<SwitchKind>;
   stoppingSubagents: Map<string, () => void>;
+  /** Whether the last look into its folder found nothing that needs trust. */
+  needsNoTrust?: boolean;
   /** Why the agent closes when its turn ends, if it does. */
   closeAfterTurn: string | undefined;
   takesOnlyItems: boolean;
@@ -1035,7 +1044,8 @@ export class Sessions implements ToolSessions {
     const schedule = scheduled(params);
     if (schedule && !params.worktree && this.#movingSource(project.path))
       throw new DeliveryBlockedByMove();
-    const mode = schedule?.mode?.() ?? this.#startMode(params.agent, params.mode);
+    const mode =
+      schedule?.mode?.() ?? this.#startMode(params.agent, params.mode, project.choices?.startMode);
     this.#checkCap();
     return { adapter, mode };
   }
@@ -2432,8 +2442,9 @@ export class Sessions implements ToolSessions {
       session: live.record,
       refusal: this.#sideChatRefusal(live),
       working: live.turn !== undefined,
-      folder: this.#owner(id).record.worktree?.sessionFolder ?? project?.path ?? "",
-      trusted: project?.trust === "trusted",
+      folder: this.#folderOf(live),
+      trusted: async () =>
+        project?.trust === "trusted" || (project?.trust === "ask" && !(await this.#mustAsk(live))),
       scrub: {
         content: (content) => secrets.scrubContent(content),
         withheld: (content) => secrets.withheld(content),
@@ -2740,6 +2751,28 @@ export class Sessions implements ToolSessions {
     return this.#options.projects.get(live.record.project);
   }
 
+  /** The folder where its agent starts. */
+  #folderOf(live: Live) {
+    const { worktree } = this.#owner(live.record.id).record;
+    return worktree?.sessionFolder ?? this.#projectOf(live)?.path ?? "";
+  }
+
+  /** Whether a person has to decide about trust before the session's agent starts. */
+  async #mustAsk(live: Live): Promise<boolean> {
+    if (this.#projectOf(live)?.trust !== "ask") return false;
+    const holds = (await this.#options.holdsSomethingToTrust?.(this.#folderOf(live))) ?? true;
+    live.needsNoTrust = !holds;
+    return holds && this.#projectOf(live)?.trust === "ask";
+  }
+
+  /** Whether what the project's folder brings along may run in the session. */
+  isTrusted(project: string, session: string): boolean {
+    const trust = this.#options.projects.get(project)?.trust;
+    return (
+      trust === "trusted" || (trust === "ask" && this.#sessions.get(session)?.needsNoTrust === true)
+    );
+  }
+
   hasRunningTurn(agent: string): boolean {
     for (const live of this.#sessions.values()) {
       if (live.record.agent === agent && live.turn !== undefined) return true;
@@ -2759,7 +2792,11 @@ export class Sessions implements ToolSessions {
     return adapter;
   }
 
-  #startMode(agent: string, requested: PermissionMode | undefined): PermissionMode {
+  #startMode(
+    agent: string,
+    requested: PermissionMode | undefined,
+    ofProject: PermissionMode | undefined,
+  ): PermissionMode {
     const { modes, defaultMode } = this.#options;
     if (requested !== undefined) {
       if (!modes.offers(agent, requested)) {
@@ -2768,7 +2805,7 @@ export class Sessions implements ToolSessions {
       return requested;
     }
     const offered = modes.offered(agent).map((offer) => offer.mode);
-    const mode = chooseMode(offered, defaultMode());
+    const mode = chooseMode(offered, ofProject ?? defaultMode());
     if (mode === undefined && offered.length) {
       throw new MethodError(errorCode.modeUnavailable, defaultModeNotOffered);
     }
@@ -3374,6 +3411,11 @@ export class Sessions implements ToolSessions {
       await turn.record.step("earlier_agent", () => opening);
       if (this.#closed || live.turn !== turn) return;
     }
+    if (live.adapter !== undefined && this.#projectOf(live)?.trust === "ask") {
+      const mustAsk = await this.#mustAsk(live);
+      if (this.#closed || live.turn !== turn) return;
+      if (mustAsk) void this.#closeAgent(live, "its folder now holds something to trust");
+    }
     if (live.adapter?.closing) void this.#closeWithLastItems(live);
     const closing = this.#closing.get(live.record.id);
     if (closing) {
@@ -3450,7 +3492,9 @@ export class Sessions implements ToolSessions {
               thinkingLevel: live.record.thinkingLevel,
               ...(live.record.ultracode && { ultracode: true }),
               ...(this.#suggestsIn(live) && { promptSuggestions: true }),
-              trusted: project.trust === "trusted",
+              trusted:
+                project.trust === "trusted" ||
+                (project.trust === "ask" && !adapter.startsUntrusted),
               reference: live.record.reference,
               ...this.#titleOptions(live, generation, turn.firstTitle),
               ...(granted && { tools: granted.tools }),
@@ -3837,12 +3881,16 @@ export class Sessions implements ToolSessions {
 
   async #decided(live: Live, turn: Turn): Promise<boolean> {
     while (this.#projectOf(live)?.trust === "ask") {
-      const trusted = await this.#askTrust(live, turn);
+      const mustAsk = await this.#mustAsk(live);
       if (this.#closed || live.turn !== turn) return false;
-      if (trusted === undefined) {
+      const isStopped =
+        turn.stop !== undefined || (mustAsk && (await this.#askTrust(live, turn)) === undefined);
+      if (this.#closed || live.turn !== turn) return false;
+      if (isStopped) {
         this.#guard(() => this.#settle(live, { kind: "stopped" }));
         return false;
       }
+      if (!mustAsk) return true;
     }
     return true;
   }
@@ -3884,7 +3932,8 @@ export class Sessions implements ToolSessions {
       this.#store.updateSession(next);
     });
     const line = requestText(details, (text, options) => live.secrets.scrub(text, options));
-    return { id, seq, at, line, next };
+    const files = requestFiles(details);
+    return { id, seq, at, line, ...(files && { files }), next };
   }
 
   #asked(live: Live, details: RequestDetails, context?: RequestContext): RequestDetails {
@@ -5314,7 +5363,8 @@ export class Sessions implements ToolSessions {
 
   #latestLine(live: Live): SessionLine | null {
     const { record, turn, hold } = live;
-    const [oldest] = openRequests(live);
+    const open = openRequests(live);
+    const [oldest] = open;
     if (oldest === undefined && !turn && !hold) {
       if (live.restingLine?.state !== record.state) {
         const line = this.#restingLines.read(record, (text, options) =>
@@ -5325,7 +5375,7 @@ export class Sessions implements ToolSessions {
       return live.restingLine.line;
     }
     live.restingLine = undefined;
-    if (oldest) return { kind: "request", text: oldest.line };
+    if (oldest) return filesLine(open) ?? { kind: "request", text: oldest.line };
     return { kind: "step", text: turn?.step.text ?? holdText(hold?.reason) };
   }
 

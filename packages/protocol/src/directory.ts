@@ -19,6 +19,9 @@ export const maxMachineNameLength = 255;
 export const maxDisplayNameLength = 64;
 export const maxMachineIconLength = 32;
 
+/** The most bytes of the path of a project's icon. */
+export const maxProjectIconLength = 1024;
+
 /** The pictures a machine can have. A later version may add some. */
 export const machineIcons = [
   "server",
@@ -404,11 +407,13 @@ export const maxSessionLineLength = 160;
 /**
  * What is going on in a session: `request` is what it asks of the person, `step` what the agent
  * does now, and `answer` how the agent's last answer starts, or why the last turn failed. The text
- * is one line of plain text.
+ * is one line of plain text. `files` is there when a `request` line speaks for several requests that
+ * each only read, or only edit, files: how many files they are about together.
  */
 export const sessionLineSchema = z.object({
   kind: z.enum(["request", "step", "answer"]),
   text: boundedText(maxSessionLineLength),
+  files: safeCount().min(2).optional(),
 });
 
 export type SessionLine = z.output<typeof sessionLineSchema>;
@@ -509,6 +514,18 @@ export const entityKinds = {
         address: boundedText(2048).optional(),
         /** True when the person keeps apart those with this `sharedKey`. */
         apart: z.literal(true).optional(),
+        /**
+         * The agent and model chosen for its new sessions, on all of the person's computers. Absent
+         * while they follow the settings of the machine, and from older servers.
+         */
+        startAgent: newSessionAgentSchema.optional(),
+        /** The permission mode chosen for its new sessions on this machine: an open string. */
+        startMode: boundedText(maxModeIdLength).optional(),
+        /**
+         * The icon chosen, by its path in the project, and empty for the project's letter. Absent
+         * while it has the one `projects.icon` finds, and from older servers.
+         */
+        icon: z.string().max(maxProjectIconLength).optional(),
       }),
     ]),
   },
@@ -629,6 +646,8 @@ export const entityKinds = {
       titleApi: titleApiSchema.nullable().optional(),
       /** The folder new worktrees go into, or null for the default. Absent from older servers. */
       worktreeFolder: boundedText(maxPathLength).nullable().optional(),
+      /** The folder for new projects. Null for `newProjectsFolder`. Absent from older servers. */
+      projectsFolder: boundedText(maxPathLength).nullable().optional(),
       /** The prefix of the branch names the server forms. Absent from older servers. */
       branchPrefix: z.string().max(maxPathLength).optional(),
       /** How the server forms branch names. Absent from older servers. */

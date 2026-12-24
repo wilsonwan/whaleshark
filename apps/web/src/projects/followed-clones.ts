@@ -2,7 +2,7 @@ import { repositoryAddress } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import { newMachine, selectTarget, writingNewSession } from "../new-session";
 import type { Clone, CloneInput, Outcome, SessionSource } from "../sessions";
-import { getOverlays, showAddedProject } from "../shell";
+import { closeAddProject, getOverlays } from "../shell";
 import { openSession } from "./open-session";
 
 interface Followed {
@@ -13,7 +13,7 @@ interface Followed {
 }
 
 let followed: Followed = { seen: new Set(), started: new Set() };
-let watched: string | null = null;
+let watched: { id: string; arrive: (project: string) => void } | null = null;
 const listeners = new Set<() => void>();
 
 function publish(next: Followed) {
@@ -38,11 +38,12 @@ export function noteRunning(clones: readonly Clone[]) {
     publish({ ...followed, seen: new Set([...followed.seen, ...added.map((job) => job.id)]) });
 }
 
-/** Marks the clone the Add project dialog shows. It goes to the project once that is there. */
-export function watchClone(id: string) {
-  watched = id;
+/** Marks the clone the Add project dialog shows, which hears of its project. */
+export function watchClone(id: string, arrive: (project: string) => void) {
+  const mine = { id, arrive };
+  watched = mine;
   return () => {
-    if (watched === id) watched = null;
+    if (watched === mine) watched = null;
   };
 }
 
@@ -76,9 +77,9 @@ export function sameClone(job: Clone, serverChooses: boolean): CloneInput {
 
 /** Closes the Add project dialog and leads to the project, chosen for the next session. */
 export function goToProject(project: string, source: SessionSource) {
-  if (getOverlays().addProject === "elsewhere") return openSession(project, source.machineId);
+  if (getOverlays().addProject !== "start") return openSession(project, source.machineId);
   selectTarget(source.machineId ?? newMachine(), project);
-  showAddedProject(project, source);
+  closeAddProject();
 }
 
 /** A clone asked for here is a project now. A new session being written keeps its own. */
@@ -86,7 +87,7 @@ export function finishClone(id: string, project: string, source: SessionSource) 
   const started = new Set(followed.started);
   if (!started.delete(id)) return;
   publish({ ...followed, started });
-  if (watched === id && getOverlays().addProject !== null) goToProject(project, source);
+  if (watched?.id === id && getOverlays().addProject !== null) watched.arrive(project);
   else if (!writingNewSession()) selectTarget(source.machineId ?? newMachine(), project);
 }
 

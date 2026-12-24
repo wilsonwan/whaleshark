@@ -1,4 +1,5 @@
 import { ClaudeLimits, readClaudeLimits } from "./claude-code-limits.ts";
+import { claudeCodeSkills } from "./skills/folders.ts";
 import type { ClaudeResets } from "./claude-code-resets.ts";
 import { ownMcpServers } from "./mcp/claude-code.ts";
 import { randomUUID, type UUID } from "node:crypto";
@@ -216,6 +217,8 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
     copies: true,
     onlyTools: true,
     projectMcpFiles: () => [".mcp.json"],
+    startsUntrusted: true,
+    skills: claudeCodeSkills,
     capabilities: {
       models: true,
       compact: true,

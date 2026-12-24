@@ -373,6 +373,7 @@ describe("one server", () => {
   test("a new session keeps its schedule and waits for the person to answer trust", async () => {
     const path = join(root, "untrusted");
     mkdirSync(path);
+    writeFileSync(join(path, "AGENTS.md"), "Whistle while you work.");
     const untrusted = (await client.client.call("projects.add", { path })).project.id;
     const {
       schedule: { id },

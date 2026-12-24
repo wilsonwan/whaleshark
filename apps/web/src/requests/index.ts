@@ -1,3 +1,4 @@
+export { NextPill } from "./NextPill";
 export { NextRequest } from "./NextRequest";
 export {
   type Answer,

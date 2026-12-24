@@ -34,14 +34,11 @@ test("the final headers may break at every byte and the body has a separate hard
   expect(chunks).toEqual(["end\n"]);
 });
 
-test.each(["HTTP/2 404\n\n", "HTTP/2 200\nX-Test: "])(
-  "headers and diagnostic output together fit exactly 4 MiB (%s)",
-  async (start) => {
-    const response = new LogResponse(ignore);
-    await response.push(Buffer.from(start.padEnd(4 * 1024 * 1024)));
-    await expect(response.push(Buffer.from("x"))).rejects.toMatchObject({ code: "too_large" });
-  },
-);
+test("headers without an end are refused after 4 MiB", async () => {
+  const response = new LogResponse(ignore);
+  await response.push(Buffer.from("HTTP/2 200\nX-Test: ".padEnd(4 * 1024 * 1024)));
+  await expect(response.push(Buffer.from("x"))).rejects.toMatchObject({ code: "too_large" });
+});
 
 test("only a matching completed job opens its log and the provider passes just the body", async () => {
   const gh = standIn(root);

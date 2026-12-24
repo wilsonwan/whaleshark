@@ -184,7 +184,6 @@ desktop/server.ts <- terminals/source.ts
 desktop/server.ts <- test/machines.ts
 desktop/server.ts <- test/server.ts
 desktop/server.ts <- usage/report.test.ts
-desktop/server.ts <- usage/source.test.ts
 desktop/server.ts <- worktrees/Move.tsx
 dictation/choose.ts <- machines/workspace.ts
 dictation/cloud-actions.ts <- machines/workspace.ts
@@ -275,7 +274,6 @@ git/PathText.tsx <- forge/Files.tsx
 git/PathText.tsx <- forge/PullFields.tsx
 git/PathText.tsx <- forge/PullRequest.tsx
 git/PathText.tsx <- palette/CommandPalette.tsx
-git/PathText.tsx <- projects/AddProjectDialog.tsx
 git/PathText.tsx <- projects/Clones.tsx
 git/PathText.tsx <- projects/RemoveProjectDialog.tsx
 git/PathText.tsx <- settings/ProjectWorktrees.tsx
@@ -328,7 +326,6 @@ git/paths.ts <- pages/VisualItem.tsx
 git/paths.ts <- pages/VisualMenu.tsx
 git/paths.ts <- pages/visuals.ts
 git/paths.ts <- palette/CommandPalette.tsx
-git/paths.ts <- projects/AddProjectDialog.tsx
 git/paths.ts <- projects/Clones.tsx
 git/paths.ts <- sessions/Origin.tsx
 git/paths.ts <- sessions/SessionRow.tsx
@@ -534,7 +531,6 @@ machines/name.ts <- mcp/Transfers.tsx
 machines/name.ts <- new-session/NewSessionView.tsx
 machines/name.ts <- pages/VisualBody.tsx
 machines/name.ts <- pages/VisualItem.tsx
-machines/name.ts <- projects/AddProjectDialog.tsx
 machines/name.ts <- projects/Clones.tsx
 machines/name.ts <- schedules/SchedulesView.tsx
 machines/name.ts <- settings/AboutPage.tsx
@@ -657,7 +653,6 @@ palette/CommandPalette.tsx <- App.crash.dom.test.tsx
 palette/CommandPalette.tsx <- App.tsx
 palette/recent.ts <- sessions/open.ts
 projects/AddProjectDialog.tsx <- App.tsx
-projects/AddProjectDialog.tsx <- settings/MachineWorktrees.tsx
 projects/Clones.tsx <- settings/ProjectsPage.tsx
 projects/ProjectIcon.tsx <- new-session/NewSessionView.tsx
 projects/ProjectIcon.tsx <- palette/steps.tsx
@@ -773,7 +768,6 @@ sessions/merged-source.ts <- requests/navigation.dom.test.tsx
 sessions/merged-source.ts <- timeline/Timeline.dom.test.tsx
 sessions/mock-agent.ts <- conversation/VoiceConversation.dom.test.tsx
 sessions/mock-folders.ts <- forge/Forge.dom.test.tsx
-sessions/mock-folders.ts <- projects/Clones.dom.test.tsx
 sessions/mock-folders.ts <- projects/ProjectDialogs.dom.test.tsx
 sessions/mock-folders.ts <- settings/Workspace.dom.test.tsx
 sessions/mock-inputs.ts <- files/mock-source.ts
@@ -805,7 +799,6 @@ sessions/mock.ts <- new-session/start.test.ts
 sessions/mock.ts <- pages/Visuals.dom.test.tsx
 sessions/mock.ts <- palette/CommandPalette.dom.test.tsx
 sessions/mock.ts <- permissions/ModePicker.dom.test.tsx
-sessions/mock.ts <- projects/Clones.dom.test.tsx
 sessions/mock.ts <- projects/ProjectDialogs.dom.test.tsx
 sessions/mock.ts <- projects/ProjectIcon.dom.test.tsx
 sessions/mock.ts <- schedules/Schedules.dom.test.tsx

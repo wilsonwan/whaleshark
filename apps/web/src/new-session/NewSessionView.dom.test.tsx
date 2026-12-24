@@ -147,7 +147,11 @@ describe("the project picker", () => {
     expect(projectPicker().textContent).toContain("alpha");
     await user.click(projectPicker());
     const options = await screen.findAllByRole("option");
-    expect(options.map((option) => option.textContent)).toEqual(["alpha", "beta", "From GitHub"]);
+    expect(options.map((option) => option.textContent)).toEqual([
+      "alpha",
+      "beta",
+      "Add a project…",
+    ]);
     await user.keyboard("{Escape}");
     await show({ kind: "session", id: "s1" });
     await show({ kind: "new" });

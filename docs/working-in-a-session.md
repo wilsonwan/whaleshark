@@ -15,8 +15,14 @@ should be and what must stay as it is.
   back, also after you close the app. Until then you can change or remove it. Files can be attached
   only while the computer is connected. On the phone, a message goes out in the background only while
   the app stays connected there. Otherwise it goes out when you open the app again.
-- Type `@` to name a file, or `/` for a command of the agent.
+- Type `@` to name a file of the project, or `/` for the commands of the agent. On the desktop, `/`
+  works at the start of any word. It lists the skills, your saved prompts and the commands of the
+  agent, and gets shorter with each letter. Both are also in the menu of **+** there. Skills are
+  listed before the agent has started, and the commands of some agents only after its first answer.
 - Press **+**, then **Attach files or images** to add a picture or a file.
+- On the desktop, press **+**, then **Saved prompts** to keep a text that you use often. It begins with
+  what stands in the box. Press a prompt to put it into the box, where you can still change it. Under a message of
+  your own, **Save as prompt** does the same. Your prompts are the same on all your devices.
 - Press **Dictate** to speak instead of type. The first time, you download a speech model. On the
   desktop, bars in the message box move with your voice, and point at them to see which model listens
   and where. Press the stop button to keep the words in the box, **Send** to send them as soon as they
@@ -76,6 +82,10 @@ On the phone, press **Read aloud** below an answer, beside **Copy** and **Share*
 Sometimes a session needs you. It waits until you answer. On the desktop the request is a card in the
 conversation. Press its title to fold it. When you scroll away from it, a button above the message box
 takes you back.
+
+After your answer you see how many other sessions need you, for example **2 more need you · Next**,
+above the message box. Press it to open the next one, also when that is on another computer.
+It goes away when you write.
 
 - **Approval:** the agent wants to run a command or change a file. The title says in one sentence what
   will happen, for example "Push the branch fix-sign-in to GitHub?". The whole command is below it.

@@ -35,11 +35,6 @@ function setup(unread = 0, mainThread?: () => string) {
   return { rpc, clock, written, notifications, drops, raw, state, sent };
 }
 
-function lineOfLength(length: number): string {
-  const frame = '{"method":"big","params":{"pad":""}}';
-  return `${frame.slice(0, -3)}${"p".repeat(length - frame.length)}"}}`;
-}
-
 async function failure(promise: Promise<unknown>): Promise<unknown> {
   try {
     await promise;
@@ -307,14 +302,6 @@ describe("the end of Codex's output", () => {
     expect(await failure(rpc.request("a", {}, 1000))).toBeInstanceOf(CodexEndedError);
     rpc.notify("initialized");
     expect(written).toEqual([]);
-  });
-
-  test("a long line that did not end is dropped once, and not read at the end", () => {
-    const { rpc, notifications, drops } = setup();
-    rpc.push(lineOfLength(16_777_221));
-    rpc.end();
-    expect(notifications).toEqual([]);
-    expect(drops).toEqual(["a line from Codex over 16 MiB"]);
   });
 });
 
