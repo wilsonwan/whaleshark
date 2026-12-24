@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -23,7 +24,7 @@ private val ClonePhase.words
             ClonePhase.CHECKING_OUT -> "Writing the files"
         }
 
-private const val AUTHENTICATION_FAILED = "authentication_failed"
+internal const val AUTHENTICATION_FAILED = "authentication_failed"
 
 /** One clone that runs or failed: how far it is or why it stopped, and what a person can do. */
 @Composable
@@ -60,7 +61,7 @@ internal fun CloneItem(
             style = MaterialTheme.typography.bodySmall,
         )
         when (val state = clone.state) {
-            is CloneState.Running -> Progress(state)
+            is CloneState.Running -> CloneProgress(state)
             is CloneState.Failed -> MessageLine(state.message.marked())
             else -> Unit
         }
@@ -95,7 +96,7 @@ internal fun CloneItem(
 }
 
 @Composable
-private fun Progress(state: CloneState.Running) {
+internal fun CloneProgress(state: CloneState.Running) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             state.phase.words,
@@ -115,15 +116,27 @@ private fun Progress(state: CloneState.Running) {
     else LinearProgressIndicator({ percent / 100f }, bar)
 }
 
-/** The clones that run on a computer, and those that failed while the app was open. */
+/**
+ * The clones that run on a computer, and those that failed while the app was open. A project that
+ * is brought there tells of its failure itself, and with [apart] of its clone too.
+ */
 @Composable
 internal fun CloneNotices(
     machine: MachineSessions,
     connection: Connected?,
     modifier: Modifier = Modifier,
     computer: String? = null,
+    apart: Boolean = false,
 ) {
-    for (clone in machine.clones.open) key(clone.id) {
+    val brought =
+        machine.bringing.list.all.collectAsState().value.filter {
+            it.machine == machine.machineId
+        }
+    val shown =
+        machine.clones.open.filter { clone ->
+            brought.none { it.isBroughtBy(clone) && (apart || it.failure != null) }
+        }
+    for (clone in shown) key(clone.id) {
         CloneItem(machine, clone, connection, modifier, computer) {
             Action("Dismiss", "dismiss-clone") { machine.clones.dismiss(clone.id) }
         }

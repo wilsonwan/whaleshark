@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -47,6 +46,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.TerminalRecord
 import io.github.wilsonwan.whaleshark.protocol.TerminalState
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
@@ -56,7 +56,6 @@ import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
 private const val DARK_BELOW = 0.5f
 private const val SELECTED = 0.3f
-private val terminalCorner = 16.dp
 
 @Composable
 internal fun TerminalRoute(
@@ -85,34 +84,63 @@ internal fun TerminalRoute(
             terminals.observe(false, connection)
         }
     }
-    TerminalScreen(terminals, sessions.name.takeIf { connection == null }, back)
+    val row = machine.directory().session(id)?.data as? EntityData.Session
+    val project = row?.project?.let { projectOf(sessions, it) }?.name
+    val composer = sessions.composer?.takeIf { it.id == id && row?.archivedAt == null }
+    TerminalScreen(
+        terminals,
+        sessions.name.takeIf { connection == null },
+        listOfNotNull(project, sessions.name).joinToString(" · "),
+        composer?.let {
+            { excerpt ->
+                it.ask(excerpt)
+                back()
+            }
+        },
+        back,
+    )
 }
 
-/** [awayFrom] names the computer while there is no connection to it. */
+/**
+ * [awayFrom] names the computer while there is no connection to it. With [ask] the lines of a
+ * terminal can go beside the message of the session.
+ */
 @Composable
-internal fun TerminalScreen(terminals: SessionTerminals, awayFrom: String?, back: () -> Unit) {
+internal fun TerminalScreen(
+    terminals: SessionTerminals,
+    awayFrom: String?,
+    place: String,
+    ask: ((Excerpt) -> Unit)?,
+    back: () -> Unit,
+) {
     val shown = terminals.shown
     val context = LocalContext.current
     var keyboard by remember(shown) { mutableStateOf(false) }
     var link by remember(shown) { mutableStateOf<String?>(null) }
+    var choosing by remember(shown) { mutableStateOf(false) }
     val runs = shown?.typing == true
+    if (choosing && shown != null) {
+        TerminalLines({ terminals.read(shown.record) }, awayFrom, { choosing = false }) { text ->
+            choosing = false
+            if (text.isNotEmpty())
+                ask?.invoke(Excerpt(ExcerptKind.TERMINAL, shown.record.name, text))
+        }
+        return
+    }
     val look = terminalLook()
     Page(
         "Terminal",
         back,
         Modifier.testTag("terminals"),
-        menu = terminalMenu(terminals, awayFrom == null) { keyboard = true },
-        actions =
-            listOf(
-                HeaderAction(
-                    LineIcons.plus,
-                    "New terminal",
-                    "terminal-new",
-                    enabled = terminals.listed && !terminals.starting,
-                    onClick = terminals::start,
-                )
-            ),
-        detail = shown?.let { { TerminalName(it.record) } },
+        menu =
+            terminalMenu(
+                terminals,
+                awayFrom == null,
+                { choosing = true }.takeIf { ask != null && terminals.readable },
+            ) {
+                keyboard = true
+            },
+        detail = { TerminalPlace(place) },
         bottom = if (runs) ({ TerminalKeyRow(shown) }) else null,
     ) {
         if (terminals.records.size > 1) TerminalTabs(terminals, shown?.record)
@@ -130,9 +158,8 @@ internal fun TerminalScreen(terminals: SessionTerminals, awayFrom: String?, back
                     Box(
                         Modifier.weight(1f)
                             .fillMaxWidth()
-                            .padding(start = 8.dp, top = 8.dp, end = 8.dp)
-                            .background(look.ground, RoundedCornerShape(terminalCorner))
-                            .padding(8.dp)
+                            .background(look.ground)
+                            .padding(start = 16.dp, top = 12.dp, end = 16.dp)
                             .onSizeChanged { shown.roomChanged() }
                     ) {
                         shown.drawing.Show(
@@ -177,9 +204,18 @@ private fun Context.copiedText() =
 private fun terminalMenu(
     terminals: SessionTerminals,
     online: Boolean,
+    chooseLines: (() -> Unit)?,
     type: () -> Unit,
 ): List<MenuEntry> {
-    val shown = terminals.shown ?: return emptyList()
+    val start =
+        MenuEntry(
+            "New terminal",
+            LineIcons.plus,
+            enabled = terminals.listed && !terminals.starting,
+            tag = "terminal-new",
+            act = terminals::start,
+        )
+    val shown = terminals.shown ?: return listOf(start)
     val context = LocalContext.current
     val reading = LocalReading.current
     val sizes = TextSize.entries
@@ -196,7 +232,17 @@ private fun terminalMenu(
             }
         }
     val typing = shown.typing && shown.ready
-    return listOf(
+    return listOfNotNull(
+        chooseLines?.let {
+            MenuEntry(
+                "Ask about lines",
+                LineIcons.messageCircleQuestionMark,
+                enabled = online && shown.record.state != TerminalState.LOST,
+                tag = "terminal-ask",
+                act = it,
+            )
+        },
+        start,
         MenuEntry(
             "Show keyboard",
             LineIcons.keyboard,
@@ -228,10 +274,10 @@ private fun terminalMenu(
 }
 
 @Composable
-private fun TerminalName(record: TerminalRecord) =
+private fun TerminalPlace(place: String) =
     Text(
-        fileLabel(listOfNotNull(record.name, record.title).joinToString(" · ")),
-        Modifier.testTag("terminal-name"),
+        fileLabel(place),
+        Modifier.testTag("terminal-place"),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         inlineContent = marks,
         maxLines = 1,

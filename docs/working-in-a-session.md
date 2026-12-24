@@ -86,7 +86,16 @@ You can write while the agent works.
 | Send a message when it is finished | Alt+Enter              | Hold **Send now**, then **Send when done** |
 | Stop it                            | **Stop**               | **Stop**                                   |
 
-Some agents cannot be corrected while they work. The button then says **Send when done**. A message in the queue has **Edit**, **Send now** and **Remove**. A report or a question of a subagent that waits there has only **Remove**.
+Some agents cannot be corrected while they work. The button then says **Send when done**.
+
+Messages that wait are rows above the message box.
+
+- Press a row to change its text. It keeps its place.
+- **Send now** gives it to the agent at once. It is missing while an agent works that cannot be corrected.
+- The cross removes it. The row then says **Removed** and offers **Undo** for a few seconds.
+- To change the order, drag the handle of a row on the desktop, or hold a row on the phone and move it.
+
+You cannot change or send a report or a question of a subagent that waits there, only move or remove it.
 
 ## See where a session stands
 
@@ -192,12 +201,17 @@ If a session has no terminal, press **Start a terminal** in the bottom pane.
 
 1. In the menu of the session, choose **Terminal**. It shows the same terminals as the desktop, with
    what they printed before. The first time, a new one starts in the folder of the session.
-2. Tap the terminal to open the keyboard. The row above it has the keys that a phone lacks. **Ctrl**
-   and **Alt** hold for the next key, so for Ctrl+C press **Ctrl**, then **c**.
+2. Tap the terminal to open the keyboard. The row above it has the keys that a phone lacks. **Stop**
+   ends what runs, as Ctrl+C does. **All keys** shows the others. **ctrl** and **alt** hold for the
+   next key.
 3. Press and hold to select and copy. **Paste** is in the menu, and asks first when the text has more
    than one line.
 
-**+** opens another terminal. The menu makes the text larger or smaller, and closes the terminal. If
+To ask about what a terminal printed, choose **Ask about lines** in its menu, then tap the first and
+the last line. For one line, tap it twice. The lines wait in the message box. If the menu does not have
+it, update Whaleshark on the computer.
+
+The menu also opens another terminal, makes the text larger or smaller, and closes the terminal. If
 the connection is lost, the terminal goes on when it is back.
 
 ## See a page on the phone

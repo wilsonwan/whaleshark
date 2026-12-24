@@ -29,16 +29,19 @@ import io.github.wilsonwan.whaleshark.protocol.PageRead
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.PortStreams
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
+import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_EDITS
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.SAY_INSTEAD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
+import io.github.wilsonwan.whaleshark.protocol.SHARED_PROJECTS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SPEECH_RECOMMENDATION
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
+import io.github.wilsonwan.whaleshark.protocol.TERMINAL_READ
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import io.github.wilsonwan.whaleshark.protocol.VisualCheck
 import io.github.wilsonwan.whaleshark.protocol.VisualChecks
@@ -121,12 +124,15 @@ internal class ProtocolSession(
             GITHUB_TOOL,
             NEW_FOLDER,
             GITHUB_REPOSITORIES,
+            SHARED_PROJECTS,
             SavedSettings.FEATURE,
             Hub.FEATURE,
             HubMcp.FEATURE,
             Hub.REACH,
             AppRecord.FEATURE,
             QUEUE_EDITS,
+            TERMINAL_READ,
+            QUEUE_ACTIONS,
             visuals?.let { VisualChecks.FEATURE },
         ),
 ) {

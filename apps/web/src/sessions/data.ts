@@ -563,6 +563,19 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** The session's queue, oldest first. */
   queue: (session: string) => Promise<Outcome<readonly QueueEntry[]>>;
   unqueue: (session: string, entry: string) => Promise<Outcome<void>>;
+  /** Changes a waiting message in its place. `attachments` are all it carries from now on. */
+  editQueued: (
+    session: string,
+    entry: string,
+    text: string,
+    attachments: string[],
+  ) => Promise<Outcome<void>>;
+  /** Puts a waiting message right before another one, or at the end for null. */
+  moveQueued: (session: string, entry: string, before: string | null) => Promise<Outcome<void>>;
+  /** Sends a waiting message ahead of the others, into the running turn if there is one. */
+  sendQueued: (session: string, entry: string) => Promise<Outcome<void>>;
+  /** Puts a message that `unqueue` removed a moment ago back in its place. */
+  restoreQueued: (session: string, entry: string) => Promise<Outcome<void>>;
   /** The agent's models, in the agent's order. Without `refresh` they may be 10 minutes old. */
   listModels: (
     ...args: [...T, agent: string, refresh?: ModelsRefresh]

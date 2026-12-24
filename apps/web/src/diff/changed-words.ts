@@ -11,14 +11,21 @@ const leastShared = 0.3;
 
 const word = /[\p{L}\p{N}\p{M}_]/u;
 const blank = /[ \t]/;
+const operator = /[-=<>!&|+*/%^~?:]/;
 /** Marks, joiners and skin tones belong to the character before them. */
 const joining = /[\p{M}\p{Emoji_Modifier}\u200d]/u;
 
-type Kind = "word" | "blank" | "other";
+type Kind = "word" | "blank" | "operator" | "other";
 interface Piece {
   text: string;
   start: number;
   kind: Kind;
+}
+
+function kindOf(char: string): Kind {
+  if (word.test(char)) return "word";
+  if (blank.test(char)) return "blank";
+  return operator.test(char) ? "operator" : "other";
 }
 
 function pieces(line: string): Piece[] {
@@ -27,7 +34,7 @@ function pieces(line: string): Piece[] {
   let joins = false;
   for (const char of line) {
     const last = found.at(-1);
-    const kind = word.test(char) ? "word" : blank.test(char) ? "blank" : "other";
+    const kind = kindOf(char);
     if (last && (joins || joining.test(char) || (kind !== "other" && kind === last.kind)))
       last.text += char;
     else found.push({ text: char, start, kind });

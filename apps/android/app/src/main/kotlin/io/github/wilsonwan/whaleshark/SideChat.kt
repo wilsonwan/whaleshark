@@ -101,7 +101,7 @@ internal fun WithSideChat(
     val connection = link as? MachineState.Connected
     val agent = connection?.let { row?.session?.run { sessions.agents.agent(it, agent) } }
     val offers = row != null && connection?.offersSideChat(row.session, agent) == true
-    val sheet = rememberSaveable(saver = SideChatSheet.saver) { SideChatSheet() }
+    val sheet = rememberSheet(session)
     val ends = row?.session?.archivedAt != null || agent != null && !offers
     LaunchedEffect(ends) { if (ends) sheet.close() }
     val state = sessions.sideChat(session)
@@ -118,6 +118,23 @@ internal fun WithSideChat(
     CompositionLocalProvider(LocalSideChat provides entry) {
         UnderSheet(sheet, state, link, speaker, page)
     }
+}
+
+/** The sheet of a [session], open as it was when Android ended the app with it on the screen. */
+@Composable
+private fun rememberSheet(session: String): SideChatSheet {
+    var note by windowNote()
+    val sheet =
+        rememberSaveable(saver = SideChatSheet.saver) {
+            val stop = note?.takeIf { it.startsWith("$session ") }?.substringAfterLast(' ')
+            SideChatSheet(SheetStop.entries.find { it.name == stop } ?: SheetStop.CLOSED)
+        }
+    DisposableEffect(sheet, sheet.stop) {
+        val own = if (sheet.open) "$session ${sheet.stop.name}" else null
+        note = own
+        onDispose { if (note == own) note = null }
+    }
+    return sheet
 }
 
 @Composable

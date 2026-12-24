@@ -11,7 +11,14 @@ internal class OpenQueue(private val machine: MachineSessions) {
         fun current() = owner.live(connection)?.queue?.version == version
     }
 
+    private class Known(
+        val owner: ComposerState,
+        val connection: Connected,
+        val entries: List<QueueEntry>,
+    )
+
     private val reading = mutableSetOf<String>()
+    private var known by mutableStateOf<Known?>(null)
     private var target by mutableStateOf<Target?>(null)
     private var result by
         mutableStateOf<SessionResult<List<QueueEntry>>?>(null, referentialEqualityPolicy())
@@ -25,6 +32,22 @@ internal class OpenQueue(private val machine: MachineSessions) {
 
     fun contains(owner: ComposerState, connection: Connected, entry: QueueEntry) =
         (current(owner, connection) as? SessionResult.Success)?.value?.any { it === entry } == true
+
+    /**
+     * The entries as the server last gave them, with what the person changed since. They stay while
+     * a newer list is read. Null until the first list came.
+     */
+    fun entries(owner: ComposerState, connection: Connected): List<QueueEntry>? =
+        known?.takeIf { it.owner === owner && it.connection === connection }?.entries
+
+    /** Shows [change] before the server has made it. */
+    fun expect(
+        owner: ComposerState,
+        connection: Connected,
+        change: (List<QueueEntry>) -> List<QueueEntry>,
+    ) {
+        entries(owner, connection)?.let { known = Known(owner, connection, change(it)) }
+    }
 
     fun observe() {
         if (target?.current() == true) return
@@ -53,7 +76,10 @@ internal class OpenQueue(private val machine: MachineSessions) {
             reading.remove(id)
             if (source === target && source.current()) {
                 result = reply
-                (reply as? SessionResult.Success)?.let { source.owner.followQueue(it.value) }
+                (reply as? SessionResult.Success)?.let {
+                    known = Known(source.owner, source.connection, it.value)
+                    source.owner.followQueue(it.value)
+                }
             } else target?.takeIf { it.owner.id == id && it.current() }?.let(::read)
         }
     }

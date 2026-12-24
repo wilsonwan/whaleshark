@@ -1,0 +1,335 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalLookColors
+
+private const val UNDO_MS = 6000L
+private const val ROW_TEXT = 300
+private const val LIST_SHARE = 0.3f
+private val listHeight = 196.dp
+private val listShape = RoundedCornerShape(20.dp)
+
+/** The messages that wait for the agent, as rows of one surface on top of the box. */
+@Composable
+internal fun WaitingMessages(
+    controls: ComposerState,
+    session: EntityData.Session,
+    connection: Connected,
+    agent: Agent?,
+    room: Dp,
+) {
+    if (session.queue == null) return
+    val queue = controls.machine.queue
+    val read = queue.current(controls, connection)
+    if (read is SessionResult.Failure) {
+        Box(Modifier.padding(horizontal = 16.dp)) {
+            FailureLine(read.displayMessage(), "retry-queue") {
+                queue.refresh(controls, connection)
+            }
+        }
+        return
+    }
+    val list = rememberLazyListState()
+    val drag = rememberRowDrag(list)
+    val waiting = controls.waiting
+    val rows = waiting.rows(connection).inOrder(drag.order)
+    if (rows.isEmpty()) return
+    val ids = rows.map { it.id }
+    val look = LocalLookColors.current
+    ShowNewest(ids) { list.animateScrollToItem(ids.lastIndex) }
+    val acts = QUEUE_ACTIONS in connection.features
+    val here = rows.filter { waiting.removal(it.id) == null }
+    val time =
+        LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
+            UNDO_MS,
+            containsText = true,
+            containsControls = true,
+        ) ?: UNDO_MS
+    fun place(entry: QueueEntry, order: List<String>) {
+        val next = order.drop(order.indexOf(entry.id) + 1).find { waiting.removal(it) == null }
+        waiting.move(connection, entry, next)
+    }
+    fun act(entry: QueueEntry, action: QueueAction) =
+        controls.unqueue(connection, session.agent, entry, action)
+    fun actions(entry: QueueEntry): WaitingActs {
+        val free = !controls.busy(Operation.UNQUEUE) && !waiting.sends(entry)
+        val at = here.indexOf(entry)
+        val others = here.map { it.id } - entry.id
+        fun step(by: Int) {
+            drag.keepPlace()
+            place(entry, others.toMutableList().apply { add(at + by, entry.id) })
+        }
+        return WaitingActs(
+            edit = {
+                    act(entry, QueueAction.EDIT)
+                }
+                    .takeIf {
+                        free &&
+                            if (entry.editsInPlace(connection)) controls.canEdit
+                            else controls.canRecover
+                    },
+            send = {
+                    if (acts) waiting.send(connection, entry) else act(entry, QueueAction.SEND_NOW)
+                }
+                    .takeIf { !session.running || acts && agent?.steer == true },
+            canSend = free && (acts || controls.canRecover),
+            remove = {
+                    if (acts) waiting.remove(connection, entry, time)
+                    else act(entry, QueueAction.REMOVE)
+                }
+                    .takeIf { free },
+            up = { step(-1) }.takeIf { acts && at > 0 },
+            down = { step(1) }.takeIf { acts && at < here.lastIndex },
+        )
+    }
+    Surface(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        listShape,
+        look.group,
+    ) {
+        LazyColumn(
+            Modifier.heightIn(max = minOf(listHeight, room * LIST_SHARE)).testTag("waiting"),
+            list,
+        ) {
+            items(rows, { it.id }) { entry ->
+                val held = drag.row == entry.id
+                val motion =
+                    Modifier.animateItem(
+                            placementSpec =
+                                if (held) null
+                                else spring(visibilityThreshold = IntOffset.VisibilityThreshold)
+                        )
+                        .held(drag, entry.id)
+                        .background(if (held) look.quiet else look.group, listShape)
+                val removal = waiting.removal(entry.id)
+                when {
+                    removal != null -> RemovedRow(motion, entry.id) { waiting.undo(removal) }
+                    entry.id == controls.editing ->
+                        EditedRow(motion, entry, !controls.sending && !controls.dictating) {
+                            controls.stopEditing()
+                        }
+                    entry.kind != "follow-up" -> WaitingRow(motion, entry, session.running, null)
+                    else ->
+                        WaitingRow(
+                            motion,
+                            entry,
+                            session.running,
+                            actions(entry),
+                            if (!acts || here.size < 2) Modifier
+                            else Modifier.movedBy(drag, entry.id, ids) { place(entry, it) },
+                            if (session.running) null else entry.asDraft().attachmentProblem(agent),
+                        )
+                }
+            }
+        }
+    }
+}
+
+/** Calls [show] when a message was added at the end. */
+@Composable
+private fun ShowNewest(ids: List<String>, show: suspend () -> Unit) {
+    var seen by remember { mutableStateOf(ids.toSet()) }
+    LaunchedEffect(ids) {
+        val added = ids.last() !in seen
+        seen = ids.toSet()
+        if (added) show()
+    }
+}
+
+/** What can be done with a row now. Null for what cannot. */
+private class WaitingActs(
+    val edit: (() -> Unit)?,
+    val send: (() -> Unit)?,
+    val canSend: Boolean,
+    val remove: (() -> Unit)?,
+    val up: (() -> Unit)?,
+    val down: (() -> Unit)?,
+)
+
+private fun statusOf(entry: QueueEntry, running: Boolean) =
+    when {
+        entry.kind == "steer" -> "Waiting for the agent"
+        entry.kind != "follow-up" -> "Waiting"
+        running -> "Waits until it is done"
+        else -> "Waits until you continue"
+    }
+
+@Composable
+private fun WaitingRow(
+    modifier: Modifier,
+    entry: QueueEntry,
+    running: Boolean,
+    actions: WaitingActs?,
+    hold: Modifier = Modifier,
+    problem: String? = null,
+) {
+    val word = remember(entry) { entry.subagentWord() }
+    Row(
+        modifier.fillMaxWidth().padding(end = if (actions == null) 16.dp else 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RowText(
+            entry,
+            word,
+            if (word != null) null else problem ?: statusOf(entry, running),
+            problem != null,
+            Modifier.weight(1f)
+                .then(
+                    if (actions == null || word != null) Modifier
+                    else
+                        Modifier.clickable(
+                                actions.edit != null,
+                                onClickLabel = "Change",
+                                role = Role.Button,
+                            ) {
+                                actions.edit?.invoke()
+                            }
+                            .testTag("edit-${entry.id}")
+                )
+                .semantics(mergeDescendants = true) {
+                    val moves =
+                        listOfNotNull(
+                            actions?.up?.let { act("Move up", it) },
+                            actions?.down?.let { act("Move down", it) },
+                        )
+                    if (moves.isNotEmpty()) customActions = moves
+                }
+                .then(hold),
+        )
+        if (actions == null) return@Row
+        if (actions.send != null && word == null)
+            TextButton(
+                actions.send,
+                Modifier.heightIn(min = touchTarget).testTag("now-${entry.id}"),
+                enabled = actions.canSend && problem == null,
+            ) {
+                Text("Send now")
+            }
+        IconAction(
+            LineIcons.x,
+            "Remove",
+            "remove-${entry.id}",
+            enabled = actions.remove != null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        ) {
+            actions.remove?.invoke()
+        }
+    }
+}
+
+private fun act(label: String, action: () -> Unit) =
+    CustomAccessibilityAction(label) {
+        action()
+        true
+    }
+
+@Composable
+private fun EditedRow(
+    modifier: Modifier,
+    entry: QueueEntry,
+    canStop: Boolean,
+    stop: () -> Unit,
+) {
+    Row(
+        modifier.fillMaxWidth().padding(end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RowText(
+            entry,
+            null,
+            "You are changing it below",
+            false,
+            Modifier.weight(1f).semantics(mergeDescendants = true) {},
+        )
+        IconAction(LineIcons.x, "Stop changing it", "stop-editing", enabled = canStop) { stop() }
+    }
+}
+
+@Composable
+private fun RowText(
+    entry: QueueEntry,
+    word: SubagentWord?,
+    status: String?,
+    problem: Boolean,
+    modifier: Modifier,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val text =
+        remember(entry, word) {
+            if (word == null) revealHidden(entry.text.take(ROW_TEXT).oneLine())
+            else {
+                val kind = if (word.question) "Question" else "Report"
+                revealHidden("$kind of ${word.title} is waiting")
+            }
+        }
+    val files =
+        when (val size = entry.attachments.size) {
+            0 -> null
+            1 -> "1 attachment"
+            else -> "$size attachments"
+        }
+    Column(
+        modifier.heightIn(min = 56.dp).padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+        Arrangement.Center,
+    ) {
+        if (status != null)
+            Text(
+                listOfNotNull(status, files?.takeIf { text.isNotBlank() && !problem })
+                    .joinToString(" · "),
+                Modifier.semantics { if (problem) liveRegion = LiveRegionMode.Polite },
+                color = if (problem) MaterialTheme.colorScheme.error else muted,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        if (text.isNotBlank())
+            Text(
+                text,
+                color = if (word == null) MaterialTheme.colorScheme.onSurface else muted,
+                inlineContent = marks,
+                maxLines = lineLimit,
+                overflow = TextOverflow.Ellipsis,
+                style = quietText,
+            )
+        else if (files != null) Text(files, style = quietText)
+    }
+}
+
+@Composable
+private fun RemovedRow(modifier: Modifier, id: String, undo: () -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "Removed",
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            color = muted,
+            style = quietText,
+        )
+        Text(" ·", Modifier.clearAndSetSemantics {}, color = muted, style = quietText)
+        TextButton(undo, Modifier.heightIn(min = touchTarget).testTag("undo-$id")) { Text("Undo") }
+    }
+}

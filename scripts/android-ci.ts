@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout } from "node:timers/promises";
 import { failedDownload } from "./step-failure.ts";
@@ -28,20 +28,26 @@ export const gradleTasks = {
     "--exclude-task",
     appTests,
   ],
-  release: ["assembleDebug", ":app:compileReleaseSources", ":app:lintVitalAnalyzeRelease"],
+  release: [":app:compileReleaseSources", ":app:lintVitalAnalyzeRelease"],
 } as const;
 export type AndroidJob = keyof typeof gradleTasks;
 
 const retrySeconds = [30, 60, 120, 240];
 
+/** Gradle keeps a compiled build script in a folder of its own, and reads this file of it at every use. */
+const scriptMetadata = "metadata.bin";
+
 function gradleCacheEntries(gradleHome: string) {
   const downloads = globSync(["wrapper/dists/*/*/*.zip.ok", "caches/modules-2/files-*/*/*/*/*/*"], {
     cwd: gradleHome,
   });
-  const build = globSync("caches/build-cache-*/*", { cwd: gradleHome }).filter(
+  const results = globSync("caches/build-cache-*/*", { cwd: gradleHome }).filter(
     (entry) => !entry.endsWith(".lock") && !entry.endsWith("/gc.properties"),
   );
-  return { downloads, build };
+  const scripts = globSync(`caches/*/kotlin-dsl/{accessors,scripts}/*/${scriptMetadata}`, {
+    cwd: gradleHome,
+  });
+  return { downloads, build: [...results, ...scripts] };
 }
 
 /**
@@ -59,7 +65,8 @@ function neverRead(file: string) {
 function removeUnused(restored: readonly string[]) {
   const unused = restored.filter(neverRead);
   if (unused.length === restored.length) return 0;
-  for (const file of unused) rmSync(file);
+  for (const file of unused)
+    rmSync(basename(file) === scriptMetadata ? dirname(file) : file, { recursive: true });
   return unused.length;
 }
 

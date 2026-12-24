@@ -48,6 +48,7 @@ export const appFailures = {
 
 export const queueFullText = "The queue is full. Wait for a reply, or remove a queued message.";
 export const alreadySentText = "That message was already sent to the agent.";
+export const leftQueueText = "That message is no longer waiting.";
 export const unsupportedText = "The agent does not offer this.";
 
 export const expiredAttachmentText = "An attachment has expired. Attach it again.";

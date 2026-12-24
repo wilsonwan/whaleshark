@@ -1,6 +1,13 @@
 package io.github.wilsonwan.whaleshark
 
 import android.Manifest
+import android.os.Parcel
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -68,6 +75,20 @@ class SideChatTest : ConversationFixture() {
 
     private fun TouchInjectionScope.pull(by: Int, steps: Int = 10) =
         repeat(steps) { moveBy(Offset(0f, -dp(by) / steps)) }
+
+    private fun Map<String, List<Any?>>.writtenAndRead(): Map<String, List<Any?>> {
+        val parcel = Parcel.obtain()
+        try {
+            parcel.writeMap(this)
+            parcel.setDataPosition(0)
+            val loader = SideChatTest::class.java.classLoader
+            return buildMap {
+                parcel.readMap(this, loader, String::class.java, List::class.java)
+            }
+        } finally {
+            parcel.recycle()
+        }
+    }
 
     private fun FakeMachine.count(method: String) = calls.count { it.method == method }
 
@@ -261,9 +282,7 @@ class SideChatTest : ConversationFixture() {
                         }
                 },
             )
-        await(hasText("Shipping is free."))
-        text("Shipping is free.").performTouchInput { longClick(centerLeft.copy(x = 4f)) }
-        compose.waitForIdle()
+        holdFirstWord("Shipping is free.")
         tag("ask-aside").performClick()
         repeat(3) { settle() }
         compose.onNode(hasTestTag("excerpt-0") and inSheet).assertTextEquals("Shipping")
@@ -353,6 +372,38 @@ class SideChatTest : ConversationFixture() {
         tag("session-side-chat").assertIsDisplayed()
         open("s")
         tag("side-chat").assertIsDisplayed()
+    }
+
+    @Test
+    fun itIsOpenAgainAfterAndroidEndedTheAppAndStaysClosedWhenItWasClosed() = runTest {
+        var saved by mutableStateOf(SaveableStateRegistry(null) { true })
+        var running by mutableStateOf(true)
+        around = {
+            if (running) CompositionLocalProvider(LocalSaveableStateRegistry provides saved, it)
+        }
+        fun startAgain() {
+            val left = compose.runOnIdle { saved.performSave().writtenAndRead() }
+            running = false
+            settle()
+            tag("side-chat").assertDoesNotExist()
+            saved = SaveableStateRegistry(left) { true }
+            owner.value = Any()
+            running = true
+            repeat(3) { settle() }
+        }
+        show()
+        openFromMenu()
+        compose.onNodeWithTag("side-chat-top").performSemanticsAction(SemanticsActions.Expand)
+        repeat(3) { settle() }
+        val full = tag("side-chat").getBoundsInRoot()
+        startAgain()
+        tag("side-chat").assertIsDisplayed()
+        assertEquals(full, tag("side-chat").getBoundsInRoot())
+        tag("close-side-chat").performClick()
+        repeat(3) { settle() }
+        startAgain()
+        tag("side-chat").assertDoesNotExist()
+        await(hasTestTag("timeline"))
     }
 
     @Test

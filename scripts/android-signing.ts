@@ -140,6 +140,29 @@ export async function packageApk(env: NodeJS.ProcessEnv, source = apk) {
   writeFileSync(target + ".sha256", `${hash.digest("hex")}  ${name}\n`);
 }
 
+/** Proves that signing settings that are incomplete, or name no keystore, leave a debug build alone. */
+export function checkDebugBuilds(jobEnv: NodeJS.ProcessEnv, runGradle: RunGradle = spawnSync) {
+  const env = withoutSigning(jobEnv);
+  const incomplete = { ...env, WHALESHARK_SIGNING_KEY_ALIAS: "throwaway" };
+  const missingStore = {
+    ...incomplete,
+    WHALESHARK_SIGNING_KEYSTORE: tempFile(env, storeName),
+    WHALESHARK_SIGNING_STORE_PASSWORD: randomBytes(32).toString("hex"),
+    WHALESHARK_SIGNING_KEY_PASSWORD: randomBytes(32).toString("hex"),
+  };
+  for (const debugEnv of [incomplete, missingStore]) {
+    const debug = runGradle("./gradlew", ["assembleDebug", "--max-workers=4"], {
+      ...gradleOptions,
+      env: { ...debugEnv, [nightlyVariable]: undefined },
+    });
+    if (debug.status !== 0)
+      throw shownFailure(
+        "The debug build failed with incomplete or unusable signing settings.",
+        debug,
+      );
+  }
+}
+
 export interface CheckSigningDeps {
   runGradle?: RunGradle;
   keytool?: (
@@ -206,23 +229,6 @@ export async function checkSigning(jobEnv: NodeJS.ProcessEnv, deps: CheckSigning
     return result.stdout;
   };
   const partialEnv = { ...env, WHALESHARK_SIGNING_KEY_ALIAS: testEnv[names.alias] };
-  const missingStore = {
-    ...partialEnv,
-    WHALESHARK_SIGNING_KEYSTORE: tempFile(env, storeName),
-    WHALESHARK_SIGNING_STORE_PASSWORD: testEnv[names.storePassword],
-    WHALESHARK_SIGNING_KEY_PASSWORD: testEnv[names.keyPassword],
-  };
-  for (const debugEnv of [partialEnv, missingStore]) {
-    const debug = runGradle("./gradlew", ["assembleDebug", "--max-workers=4"], {
-      ...gradleOptions,
-      env: { ...debugEnv, [nightlyVariable]: undefined },
-    });
-    if (debug.status !== 0)
-      throw shownFailure(
-        "The debug build failed with incomplete or unusable signing settings.",
-        debug,
-      );
-  }
   const generate = [
     "-genkeypair",
     "-keyalg",
