@@ -20,9 +20,10 @@ should be and what must stay as it is.
   agent, and gets shorter with each letter. Both are also in the menu of **+** there. Skills are
   listed before the agent has started, and the commands of some agents only after its first answer.
 - Press **+**, then **Attach files or images** to add a picture or a file.
-- On the desktop, press **+**, then **Saved prompts** to keep a text that you use often. It begins with
-  what stands in the box. Press a prompt to put it into the box, where you can still change it. Under a message of
-  your own, **Save as prompt** does the same. Your prompts are the same on all your devices.
+- Press **+**, then **Saved prompts** to keep a text that you use often. It begins with what stands in
+  the box. Press a prompt to put it into the box, where you can still change it. Under a message of
+  your own, **Save as prompt** does the same. On the phone, press and hold the message for it. Your
+  prompts are the same on all your devices.
 - Press **Dictate** to speak instead of type. The first time, you download a speech model. On the
   desktop, bars in the message box move with your voice, and point at them to see which model listens
   and where. Press the stop button to keep the words in the box, **Send** to send them as soon as they

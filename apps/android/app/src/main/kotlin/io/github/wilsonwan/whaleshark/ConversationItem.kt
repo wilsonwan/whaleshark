@@ -293,7 +293,11 @@ internal fun UserText(
     }
     BoxWithConstraints(Modifier.fillMaxWidth(), Alignment.CenterEnd) {
         Box(Modifier.widthIn(max = maxWidth * WIDEST_MESSAGE)) {
-            if (message.text.isEmpty()) Body() else Copyable(message.text) { Body() }
+            if (message.text.isEmpty()) Body()
+            else
+                Copyable(message.text, prompt = author == null && message.automatic == null) {
+                    Body()
+                }
         }
     }
 }
