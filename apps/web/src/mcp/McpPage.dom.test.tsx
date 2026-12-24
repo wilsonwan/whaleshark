@@ -363,7 +363,7 @@ test("older and empty servers, hostile credential errors and checked calls", asy
       <McpPage />
     </SourceProvider>,
   );
-  expect(screen.getByText(/Update the server on/)).toBeTruthy();
+  expect(screen.getByText(/too old to give its agents extra tools/)).toBeTruthy();
   act(() =>
     fake.changed(1, "e1", 1, 2, [
       { kind: "mcp", id: "machine", seq: 2, data: { servers: [], switches: [] } },
@@ -477,7 +477,7 @@ test("failed directory sync can be retried on the same connection", async () => 
   click("Retry");
   expect(fake.waiting()).toContain("directory.subscribe");
   await act(async () => fake.subscribed(1, { epoch: "e", seq: 1, entities: [], reset: true }));
-  expect(screen.getByText(/Update the server on/)).toBeTruthy();
+  expect(screen.getByText(/too old to give its agents extra tools/)).toBeTruthy();
   source.close();
 });
 

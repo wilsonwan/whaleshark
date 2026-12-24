@@ -1,7 +1,7 @@
 import { errorCode, wordListLimit, type WordListTerm } from "@whaleshark/protocol";
 import { Pencil, Search, Trash2 } from "lucide-react";
 import { useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { dictationMessage, unavailableLines } from "../dictation/display";
+import { dictationMessage } from "../dictation/display";
 import { useDictation, useDictationSource } from "../dictation/source";
 import { inSentence, useMachineName } from "../machines/name";
 import { useSource, useSourceState, splitId } from "../sessions";
@@ -13,6 +13,8 @@ import { Select } from "../ui/SearchSelect";
 import { Tooltip } from "../ui/Tooltip";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 import { useTermWrite, TermDialog, type TermAction, fullList, updateServer } from "./TermDialog";
+import { UnavailableDictation } from "./UnavailableDictation";
+import { UpdateAfter } from "../connection";
 
 export function WordListPage() {
   const status = useDictation();
@@ -35,7 +37,7 @@ export function WordListPage() {
         </p>
       )}
       {status.status === "unavailable" ? (
-        <p role="status">{unavailableLines[status.reason]}</p>
+        <UnavailableDictation reason={status.reason} />
       ) : (
         <SettingsGroup
           label="Word list"
@@ -150,6 +152,7 @@ function Terms({
               }
             />
           </p>
+          <UpdateAfter failure={result.failure} updated={list.refresh} />
           <Button onClick={list.refresh}>Try again</Button>
         </div>
       ) : (

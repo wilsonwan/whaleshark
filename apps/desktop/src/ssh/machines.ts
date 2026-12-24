@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   listedComputerSchema,
   type HostKey,
@@ -25,6 +26,7 @@ import { sameHostKey, type KnownKeys } from "./known-keys";
 import type { OpenSshGate } from "./openssh";
 import type { OwnSshFiles } from "./own-files";
 import type { Reached } from "./reached";
+import type { UpdateStage } from "../setup/updates";
 import { settleServers } from "./server-ids";
 import type { HostTarget } from "./tailnet";
 import { storeProblemMessage, type KnownComputer, type MachineStore } from "./store";
@@ -52,6 +54,7 @@ export interface MachineSummary {
   listed?: true;
   /** The person is still adding it, so the server is to be installed there once. */
   adding?: true;
+  update?: UpdateStage;
 }
 
 export type JoinResult =
@@ -142,6 +145,7 @@ interface Link {
   entry?: MachineEntry;
   connection: ServerConnection;
   active: boolean;
+  update?: UpdateStage;
   off: () => void;
 }
 
@@ -179,6 +183,7 @@ export class MachineRegistry {
   #problem: boolean;
   #poll: ReturnType<typeof setInterval> | undefined;
   #wasOnline = true;
+  #changes = 0;
   #closed = false;
   #pageNumber = 0;
   #selection = 1;
@@ -298,8 +303,12 @@ export class MachineRegistry {
 
   #changed(): void {
     if (this.#closed || this.#listeners.size === 0) return;
+    const change = ++this.#changes;
     const list = this.list();
-    for (const listener of this.#listeners) listener(list);
+    for (const listener of this.#listeners) {
+      listener(list);
+      if (change !== this.#changes) return;
+    }
   }
 
   #persist(machines: MachineEntry[], chosen: string | undefined): boolean {
@@ -356,6 +365,14 @@ export class MachineRegistry {
     this.#persist(this.#entries(), this.#current?.id);
   }
 
+  /** Where the update of the server there stands, for the page. */
+  setUpdate(id: string, update: UpdateStage | undefined): void {
+    const link = this.#links.get(id);
+    if (!link || isDeepStrictEqual(link.update, update)) return;
+    link.update = update;
+    this.#changed();
+  }
+
   /** Nothing is installed there by itself from now on. */
   added(id: string): void {
     const link = this.#links.get(id);
@@ -410,6 +427,7 @@ export class MachineRegistry {
         route: link.routeNumber,
         state: link.connection.pageState,
       };
+      if (link.update) summary.update = link.update;
       if (link === this.#current) summary.selection = this.#selection;
       if (link.connection.directory.watching) summary.activity = link.connection.directory.activity;
       if (entry) {

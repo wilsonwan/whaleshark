@@ -17,8 +17,10 @@ import { inSentence } from "../machines/name";
 import { Revealed } from "../ui/Revealed";
 import { Switch } from "../ui/Switch";
 import { Tooltip } from "../ui/Tooltip";
+import { UpdateHere } from "../connection";
 
 type State = PullRequestSummary["watch"];
+const tooOld = "The server is too old to watch pull requests.";
 const description =
   "Wake the session's agent when a check fails or someone comments. Stops after five wakes in a row that did not fix it.";
 function watchPosition(summary: WatchTarget["link"] | null) {
@@ -191,7 +193,7 @@ export function Watch({ session, target }: { session: Session; target: WatchTarg
       const { code, message } = result.failure;
       const error =
         code === "unknown_method"
-          ? "Update the server to watch pull requests."
+          ? tooOld
           : code === "uncertain"
             ? message + " The change may have happened. Check before trying again."
             : message;
@@ -268,6 +270,9 @@ export function Watch({ session, target }: { session: Session; target: WatchTarg
         <span role="alert" className="text-error">
           <Revealed controls text={error} />
         </span>
+      )}
+      {error === tooOld && (
+        <UpdateHere machine={session.machine} updated={() => showError(undefined)} />
       )}
     </div>
   );

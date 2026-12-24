@@ -6,6 +6,7 @@ import { Revealed } from "../ui/Revealed";
 import type { Bar } from "./dictate";
 import type { Draft } from "./drafts";
 import { useModelLoading } from "./model-loading";
+import { UpdateHere } from "../connection";
 
 const plain = (text: string) => text.replace(/\p{Cc}/gu, " ");
 
@@ -90,6 +91,12 @@ export function DictationBar({ draft, bar }: { draft: Draft; bar?: Bar }) {
                 <Button variant="primary" onClick={bar.connect}>
                   Connect
                 </Button>
+              )}
+              {bar.kind === "error" && bar.outdated !== undefined && (
+                <UpdateHere
+                  machine={bar.outdated}
+                  updated={() => draft.update({ dictation: undefined })}
+                />
               )}
               {bar.kind === "missing" && (
                 <Button variant="primary" onClick={bar.download}>

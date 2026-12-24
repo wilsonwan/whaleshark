@@ -4,6 +4,10 @@ import {
   LinuxLifetime,
   ServerSetup,
   SetupMessage,
+  UpdateAll,
+  UpdateButton,
+  UpdateState,
+  useUpdateStage,
   useDesktop,
   useInstallFailed,
   useInstallStep,
@@ -36,6 +40,9 @@ import { cx } from "../ui/classes";
 import { Detail, FoldButton } from "../ui/FoldedRow";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
+import { updateByItself } from "./machine-settings";
+import { SwitchSetting } from "./SettingRows";
+import { updatesByItself } from "./SessionsPage";
 import { InStepProblem, InStepText } from "./InStepLine";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 
@@ -131,7 +138,9 @@ function MachineRow({
   const details = useId();
   const connected = state.state === "connected";
   const connects = entry && !notListed && (!row.active || state.state === "needs-person");
+  const updates = !!useUpdateStage(row.id);
   const triesAgain =
+    !updates &&
     !connects &&
     !notListed &&
     !installing &&
@@ -173,6 +182,7 @@ function MachineRow({
             Connect
           </Button>
         ) : null}
+        <UpdateButton id={row.id} />
         {triesAgain ? <Button onClick={onTryAgain}>Try again</Button> : null}
         <Menu
           align="end"
@@ -217,6 +227,7 @@ function MachineRow({
           </dl>
           {connected ? <LinuxHere state={state} /> : null}
           {entry ? null : <LinuxLifetime />}
+          {connected ? <UpdatesByItself id={row.id} /> : null}
         </div>
       ) : null}
       <div className="flex flex-col gap-1 pr-3.5 pb-1.5 pl-9.5 not-has-[button,p]:hidden">
@@ -231,6 +242,9 @@ function MachineRow({
             {message}
           </p>
         ) : null}
+        <div className="flex flex-col gap-1 text-small not-has-[p]:hidden">
+          <UpdateState id={row.id} brief={!expanded} />
+        </div>
         {expanded ? null : <InStepProblem computer={row.id} />}
         {row.awakeProblem && (
           <p role="status" className="text-small text-muted">
@@ -241,6 +255,22 @@ function MachineRow({
         {notListed ? null : <ServerSetup state={state} row brief={connected && !expanded} />}
         <SetupMessage id={row.id} />
       </div>
+    </div>
+  );
+}
+
+/** Nothing for a server that does not have the setting. */
+function UpdatesByItself({ id }: { id: string }) {
+  const settings = useSourceState()?.machines.find((row) => row.id === id)?.settings;
+  if (settings?.updateByItself === undefined) return null;
+  return (
+    <div className="-ml-3.5">
+      <SwitchSetting
+        own={id}
+        setting={updateByItself}
+        name="Update by itself"
+        description={updatesByItself}
+      />
     </div>
   );
 }
@@ -337,6 +367,7 @@ export function ConnectionsPage() {
             ) : null
           }
         >
+          <UpdateAll />
           {rows.map((row) => (
             <MachineRow
               key={row.id}

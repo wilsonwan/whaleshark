@@ -112,7 +112,7 @@ export function attemptResults(
                   )
                 : failed(
                     `The server on ${where} is too old for this app.`,
-                    "Update the server there, then try again.",
+                    "Update the server there.",
                   ),
       };
     case "not-running":
@@ -129,7 +129,7 @@ export function attemptResults(
         versions: failed(
           `The server speaks protocol ${state.serverProtocol}, and this app speaks protocol ${state.appProtocol}.`,
           sideToUpdate(state.serverProtocol, state.appProtocol) === "server"
-            ? "Update the server."
+            ? "Update the server there."
             : "Update this app.",
         ),
       };

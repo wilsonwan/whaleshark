@@ -33,6 +33,7 @@ import { whole } from "./Links";
 import { hidden, ScriptText } from "./Script";
 import { dayNames, dayText } from "./timing";
 import { oldScriptAdvice } from "./source";
+import { TooOld } from "../connection";
 
 /** What a new automation starts with, from a template or a copy. */
 export interface Draft {
@@ -704,7 +705,7 @@ export function Editor({
                     </>
                   )}
                   {original?.check?.approved === false && text === original.check.script && (
-                    <p className="text-small text-muted">{oldScriptAdvice}</p>
+                    <TooOld className="text-small text-muted">{oldScriptAdvice}</TooOld>
                   )}
                 </>
               )

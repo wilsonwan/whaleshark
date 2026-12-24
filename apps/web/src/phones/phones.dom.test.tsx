@@ -248,10 +248,10 @@ test("Add by hand explains it, and a phone that asks meanwhile still gets the qu
   expect(dialog("Let this phone in?").getByText("042 917")).toBeTruthy();
 });
 
-test("an older server says to update it", async () => {
+test("an older server says that it is too old", async () => {
   const { user, asked } = await connections(connectedState(1, "0.6.0"));
   await user.click(add());
-  expect(dialog("Add a phone").getByText(/too old to let a phone in. Update it/)).toBeTruthy();
+  expect(dialog("Add a phone").getByText(/too old to let a phone in/)).toBeTruthy();
   expect(asked("phones.pair")).toEqual([]);
   expect(asked("phones.subscribe")).toEqual([]);
 });

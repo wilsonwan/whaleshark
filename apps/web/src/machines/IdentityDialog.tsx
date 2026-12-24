@@ -15,6 +15,7 @@ import { Field } from "./Field";
 import { nameProblem } from "./fields";
 import { IconField } from "./IconField";
 import { inSentence } from "./name";
+import { UpdateHere } from "../connection";
 
 function blocked(connection: ConnectionStatus, name: string): string | null {
   if (connection.source === "sample") return null;
@@ -22,7 +23,7 @@ function blocked(connection: ConnectionStatus, name: string): string | null {
     connection.tooOld ||
     (connection.state.state === "not-installed" && connection.state.reason !== "missing") ||
     (ready(connection) && connection.icon === undefined);
-  if (outdated) return `Update the server on ${inSentence(name)} to change its name and icon.`;
+  if (outdated) return `The server on ${inSentence(name)} is too old to change its name and icon.`;
   return ready(connection) ? null : "Connect to change its name and icon.";
 }
 
@@ -94,9 +95,12 @@ export function IdentityDialog({
         }}
       >
         {reason ? (
-          <p role="status" className="wrap-anywhere">
-            {reason}
-          </p>
+          <div className="flex flex-col items-start gap-2">
+            <p role="status" className="wrap-anywhere">
+              {reason}
+            </p>
+            <UpdateHere machine={machine} />
+          </div>
         ) : (
           <div className="flex flex-col gap-3">
             <Field label="Name" error={problem ?? failure}>

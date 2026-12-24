@@ -27,6 +27,7 @@ import {
 import { PathText } from "./PathText";
 import { useGitConnection, useGitSource, type GitRepository, type GitStatus } from "./source";
 import type { GitSnapshot, GitStore } from "./store";
+import { UpdateAfter } from "../connection";
 
 function Header({ repository }: { repository: GitRepository }) {
   const branch = branchLine(repository);
@@ -224,6 +225,7 @@ function Body({
       {connected && status.kind === "failed" ? (
         <div className="flex flex-col items-start gap-2 px-3 py-2">
           <p className="text-error">{status.failure.message}</p>
+          <UpdateAfter failure={status.failure} updated={store.retry} />
           <Button onClick={store.retry}>Try again</Button>
           {shown ? null : <NoticeLine snapshot={snapshot} />}
         </div>

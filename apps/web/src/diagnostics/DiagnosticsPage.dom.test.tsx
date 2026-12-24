@@ -1,9 +1,11 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { diagnosticsFeature, recordFeature, type DiagnosticsReport } from "@whaleshark/protocol";
 import { afterEach, expect, test, vi } from "vite-plus/test";
+import type { Desktop } from "../desktop";
 import { ok, failed, type ConnectionStatus, type Outcome, type SourceState } from "../sessions";
 import {
   createMockSource,
+  createWorkspace,
   currentView,
   getHistory,
   openSettings,
@@ -11,6 +13,7 @@ import {
   sampleSettings,
   type MockSource,
 } from "../test/app";
+import { connectedState, fakeMachines, localSummary, sshState, sshSummary } from "../test/machines";
 import { project, session } from "../test/sessions";
 import { sampleDiagnostics } from "./sample-report";
 
@@ -69,7 +72,7 @@ function connection(machine: string, change: object): ConnectionStatus {
 }
 
 /** The app with these computers, on the page. */
-async function open(computers: readonly Computer[]) {
+async function open(computers: readonly Computer[], desktop?: Desktop) {
   const sample = { projects: [project("p1")], sessions: [rename] };
   const sources = computers.map(({ answer, exported }) => {
     const source = createMockSource(sample);
@@ -93,7 +96,10 @@ async function open(computers: readonly Computer[]) {
   const state = { ...here.getState()!, machines };
   here.getState = () => state;
   here.forMachine = (id) => sources[machines.findIndex((machine) => machine.id === id)]!;
-  const { user } = renderApp({ source: here });
+  const { user } = renderApp({
+    source: here,
+    ...(desktop && { desktop, workspace: createWorkspace(desktop) }),
+  });
   await act(async () => openSettings("diagnostics"));
   const page = within(await screen.findByRole("dialog", { name: "Diagnostics" }));
   return { user, page, sources };
@@ -175,6 +181,36 @@ test("a computer that is away, too old, off or in trouble has one line, and the 
   ).toBeTruthy();
   expect(page.getByText("The record on shelf is off.")).toBeTruthy();
   expect(page.getByText("barn could not be read. The record could not be read.")).toBeTruthy();
+});
+
+test("a computer whose server is too old for the page has the update there", async () => {
+  const update = vi.fn(async () => ({ ok: true as const }));
+  const desktop = {
+    app: { version: "2.0.0" },
+    instance: { kind: "default" },
+    carriedServer: { version: "2.0.0" },
+    machines: fakeMachines([
+      localSummary(connectedState(1, "2.0.0")),
+      sshSummary("cellar", "cellar", sshState("cellar", connectedState(2)), {
+        update: { state: "older", asks: false },
+      }),
+    ]).part,
+    setup: { jobs: async () => [], onProgress: () => () => {}, update },
+  } as unknown as Desktop;
+  const cellar = connection("cellar", {});
+  if (cellar.source !== "server" || cellar.state.state !== "connected") throw new Error();
+  const { page, user } = await open(
+    [
+      { name: "desk", answer: answers(report()) },
+      {
+        name: "cellar",
+        connection: { ...cellar, state: { ...cellar.state, features: [recordFeature] } },
+      },
+    ],
+    desktop,
+  );
+  await user.click(await page.findByRole("button", { name: "Update the server on cellar" }));
+  expect(update).toHaveBeenCalledExactlyOnceWith("cellar");
 });
 
 test("nothing found, too little to compare and nothing recorded are three different things", async () => {

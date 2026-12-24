@@ -1,0 +1,295 @@
+import { settingsEntityId } from "@whaleshark/protocol";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { expect, test, vi } from "vite-plus/test";
+import type { Desktop, DesktopSetup } from "../desktop";
+import type { UpdateStage } from "../machines";
+import { openSettings } from "../shell";
+import { openConnections, renderNotice } from "../test/connection-notice";
+import { renderApp, createWorkspace } from "../test/app";
+import {
+  anvilId,
+  connectedState,
+  fakeMachines,
+  forgeId,
+  localSummary,
+  sshState,
+  sshSummary,
+  unfoldComputer,
+} from "../test/machines";
+import { fakeServer, sessionEntity, sourceOf } from "../test/server";
+import { waitingWords, whatStops } from "./ServerUpdate";
+
+const older: UpdateStage = { state: "older", asks: false };
+const waiting: UpdateStage = { state: "waiting", busy: true, keepOpen: false };
+const updating: UpdateStage = { state: "updating", keepOpen: false };
+const failed: UpdateStage = { state: "failed", problem: "There is no space.", asks: false };
+
+function setupApi() {
+  const done = async () => ({ ok: true as const });
+  return {
+    jobs: async () => [],
+    resume: vi.fn(done),
+    probe: vi.fn(async () => ({ ok: true as const, report: { current: "1.0.0" } })),
+    install: vi.fn(done),
+    update: vi.fn(done),
+    hurryUpdate: vi.fn<DesktopSetup["hurryUpdate"]>(done),
+    cancelUpdate: vi.fn<DesktopSetup["cancelUpdate"]>(done),
+    updateStops: vi.fn<DesktopSetup["updateStops"]>(async () => true),
+    cancelInstall: vi.fn(done),
+    rollbackPreview: vi.fn(done),
+    rollback: vi.fn(done),
+    enableLinger: vi.fn(done),
+    onProgress: () => () => {},
+  } satisfies DesktopSetup;
+}
+
+/** The app with this computer, Forge and Anvil, or only the notice of this computer. */
+function start(
+  stages: { forge?: UpdateStage; anvil?: UpdateStage; here?: UpdateStage },
+  version = "1.0.0",
+  isNotice = false,
+) {
+  const list = (
+    { forge, anvil, here }: typeof stages,
+    now = version,
+    forgeState: object = connectedState(2),
+  ) => [
+    localSummary(connectedState(1, now), { update: here }),
+    sshSummary(forgeId, "Forge", sshState(forgeId, forgeState), { update: forge }),
+    sshSummary(anvilId, "Anvil", sshState(anvilId, connectedState(3)), { update: anvil }),
+  ];
+  const machines = fakeMachines(list(stages));
+  const api = setupApi();
+  const fake = fakeServer(connectedState(1, version));
+  const server = { ...fake.server, install: vi.fn(async () => ({ ok: true as const })) };
+  machines.part.server = (id) =>
+    id === "local" ? server : fakeServer(sshState(id, connectedState(2))).server;
+  const desktop: Desktop = {
+    app: { version: "2.0.0" },
+    instance: { kind: "default" },
+    carriedServer: { version: "2.0.0" },
+    server,
+    machines: machines.part,
+    setup: api,
+  };
+  const { user } = isNotice
+    ? renderNotice({ desktop, source: sourceOf(fake) })
+    : renderApp({ desktop, workspace: createWorkspace(desktop) });
+  const asksForTheDirectory = () =>
+    waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
+  return {
+    api,
+    user,
+    fake,
+    asksForTheDirectory,
+    set: (...next: Parameters<typeof list>) => act(async () => machines.set(list(...next))),
+  };
+}
+async function connections() {
+  openConnections();
+  return within(await screen.findByRole("dialog", { name: "Connections" }));
+}
+async function rowOf(name: string) {
+  return within((await connections()).getByRole("group", { name }));
+}
+
+test("one press on the row updates, without a question", async () => {
+  const { api, user, set } = start({ forge: older });
+  const row = await rowOf("Forge");
+  expect(row.getByText("The server is older")).toBeTruthy();
+  await user.click(row.getByRole("button", { name: "Update the server on Forge" }));
+  expect(api.update).toHaveBeenCalledExactlyOnceWith(forgeId);
+  expect(screen.queryByRole("dialog", { name: "Update now?" })).toBeNull();
+  await set({ forge: updating });
+  expect(row.getByText("Updating the server…")).toBeTruthy();
+  expect(row.queryByText("Keep the app open.")).toBeNull();
+  expect(row.queryByRole("button", { name: /Update/ })).toBeNull();
+  await set({});
+  expect(row.queryByRole("status")).toBeNull();
+  expect(row.queryByRole("button", { name: "Dismiss" })).toBeNull();
+});
+
+test("while the server starts again, the row says only that it updates", async () => {
+  const { set } = start({ forge: older });
+  await rowOf("Forge");
+  const row = unfoldComputer("Forge");
+  await row.findByRole("button", { name: "Check again" });
+  await set({ forge: updating }, "1.0.0", { state: "connecting" });
+  expect(row.getByText("Updating the server…")).toBeTruthy();
+  expect(row.queryByText(/Installed server/)).toBeNull();
+  expect(row.queryByRole("button", { name: "Check again" })).toBeNull();
+});
+
+test("a server that nobody can ask is updated after one question", async () => {
+  const { api, user } = start({ forge: { state: "older", asks: true } });
+  const row = await rowOf("Forge");
+  const press = () => user.click(row.getByRole("button", { name: "Update the server on Forge" }));
+  await press();
+  const question = within(await screen.findByRole("dialog", { name: "Update now?" }));
+  expect(question.getByText(/cannot tell whether something runs on Forge/)).toBeTruthy();
+  await waitFor(() =>
+    expect(document.activeElement).toBe(question.getByRole("button", { name: "Cancel" })),
+  );
+  await user.keyboard("{Enter}");
+  expect(api.update).not.toHaveBeenCalled();
+  await press();
+  await user.click(await screen.findByRole("button", { name: "Update now" }));
+  expect(api.update).toHaveBeenCalledExactlyOnceWith(forgeId, "now");
+});
+
+test("a waiting update can be cancelled, or hurried after a word about what stops", async () => {
+  const { api, user } = start({ forge: waiting });
+  const row = await rowOf("Forge");
+  expect(row.getByText("Updates when its work is done")).toBeTruthy();
+  await user.click(row.getByRole("button", { name: "Cancel" }));
+  expect(api.cancelUpdate).toHaveBeenCalledExactlyOnceWith(forgeId);
+  await user.click(row.getByRole("button", { name: "Update now" }));
+  const question = within(await screen.findByRole("dialog", { name: "Update now?" }));
+  expect(question.getByText(/This stops what runs on Forge now/)).toBeTruthy();
+  expect(api.hurryUpdate).not.toHaveBeenCalled();
+  await user.click(question.getByRole("button", { name: "Update now" }));
+  expect(api.hurryUpdate).toHaveBeenCalledExactlyOnceWith(forgeId);
+});
+
+test("Update now goes at once when nothing runs there, and says when it could not", async () => {
+  const { api, user } = start({ forge: { ...waiting, busy: false } });
+  api.updateStops.mockResolvedValue(false);
+  api.hurryUpdate.mockResolvedValue({ ok: false, message: "Forge cannot be reached." });
+  const row = await rowOf("Forge");
+  await user.click(row.getByRole("button", { name: "Update now" }));
+  expect((await row.findByRole("alert")).textContent).toBe("Forge cannot be reached.");
+  expect(screen.queryByRole("dialog", { name: "Update now?" })).toBeNull();
+});
+
+test("an update that needs the app says to keep it open, and does not hurry past work", async () => {
+  start({ forge: { ...waiting, keepOpen: true } });
+  const row = await rowOf("Forge");
+  expect(row.getByText("Keep the app open.")).toBeTruthy();
+  expect(row.queryByRole("button", { name: "Update now" })).toBeNull();
+  expect(row.getByRole("button", { name: "Cancel" })).toBeTruthy();
+});
+
+test("a failure is one line on the row with Try again", async () => {
+  const { api, user } = start({ forge: failed });
+  const row = await rowOf("Forge");
+  expect(row.getByText("The update did not work")).toBeTruthy();
+  await user.click(row.getByRole("button", { name: "Try again to update the server on Forge" }));
+  expect(api.update).toHaveBeenCalledExactlyOnceWith(forgeId);
+});
+
+test("Update all begins every older server, and is there for two or more", async () => {
+  const { api, user, set } = start({ forge: older, anvil: failed });
+  const page = await connections();
+  expect(page.getByText("2 older servers")).toBeTruthy();
+  await user.click(page.getByRole("button", { name: "Update all" }));
+  expect(api.update.mock.calls).toEqual([[forgeId], [anvilId]]);
+  await set({ forge: older, anvil: updating });
+  expect(page.queryByRole("button", { name: "Update all" })).toBeNull();
+  await set({ forge: older, anvil: { state: "older", asks: true } });
+  expect(page.queryByRole("button", { name: "Update all" })).toBeNull();
+});
+
+test("the side bar has nothing about updates", async () => {
+  start({ here: older, forge: waiting, anvil: failed });
+  await screen.findByRole("button", { name: /^Connections/ });
+  expect(screen.queryByRole("button", { name: /Update|Try again|Cancel/ })).toBeNull();
+  expect(screen.queryByText(/Updates when|did not work|older server/)).toBeNull();
+});
+
+test("a page that needs a newer server updates it and goes on by itself", async () => {
+  const { api, user, fake, set, asksForTheDirectory } = start({ here: older }, "0.0.1", true);
+  await asksForTheDirectory();
+  await act(async () =>
+    fake.replyTo("directory.subscribe", {
+      outcome: "error",
+      code: "unknown_method",
+      message: "No such method",
+    }),
+  );
+  const notice = within(await screen.findByRole("region", { name: "Connection" }));
+  await user.click(notice.getByRole("button", { name: "Update the server on this computer" }));
+  expect(api.update).toHaveBeenCalledExactlyOnceWith("local");
+  await set({ here: updating });
+  expect(notice.getByText("Updating the server…")).toBeTruthy();
+  await set({}, "2.0.0");
+  act(() => fake.setState(connectedState(4, "2.0.0")));
+  await asksForTheDirectory();
+  await act(async () => fake.subscribed(4, { epoch: "e", seq: 1, reset: true, entities: [] }));
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Connection" })).toBeNull());
+});
+
+test("the page of a computer switches its updates off for that computer alone", async () => {
+  const { user, fake, asksForTheDirectory } = start({}, "2.0.0");
+  await asksForTheDirectory();
+  await act(async () =>
+    fake.subscribed(1, {
+      epoch: "e",
+      seq: 1,
+      reset: true,
+      entities: [
+        {
+          kind: "settings",
+          id: settingsEntityId,
+          seq: 1,
+          data: {
+            defaultPermissionMode: "ask",
+            defaultProjectTrust: "ask",
+            updateByItself: true,
+            onlyHere: [],
+          },
+        },
+      ],
+    }),
+  );
+  await connections();
+  const row = unfoldComputer("This computer");
+  const byItself = await row.findByRole("switch", { name: "Update by itself" });
+  expect(byItself.getAttribute("aria-checked")).toBe("true");
+  await user.click(byItself);
+  await waitFor(() => expect(fake.waiting()).toContain("settings.update"));
+  expect(fake.requests.find(({ method }) => method === "settings.update")!.params).toMatchObject({
+    updateByItself: false,
+    scope: "here",
+  });
+});
+
+test("the switch is also in the settings that can be the same everywhere", async () => {
+  renderApp();
+  act(() => openSettings("sessions"));
+  const page = within(await screen.findByRole("dialog", { name: "Sessions" }));
+  expect(page.getByRole("switch", { name: "Update by itself" })).toBeTruthy();
+});
+
+test("the words name what waits and what stops", () => {
+  expect(waitingWords([])).toBe("Updates when its work is done");
+  expect(waitingWords(["Paint the fence"])).toBe(
+    "Updates when its work is done. “Paint the fence” needs you",
+  );
+  expect(waitingWords(["a", "b"])).toBe("Updates when its work is done. 2 sessions need you");
+  expect(whatStops("Forge", ["a"])).toBe("This stops the work in “a” on Forge.");
+  expect(whatStops("Forge", ["a", "b", "c", "d", "e"])).toBe(
+    "This stops the work in “a”, “b”, “c” and 2 more on Forge.",
+  );
+});
+
+test("a session that waits for the person is named while the update waits", async () => {
+  const { fake, asksForTheDirectory } = start({ here: waiting });
+  await asksForTheDirectory();
+  await act(async () =>
+    fake.subscribed(1, {
+      epoch: "e",
+      seq: 1,
+      reset: true,
+      entities: [
+        { kind: "project", id: "p1", seq: 1, data: { name: "garden", path: "/garden" } },
+        sessionEntity("s", 1, {
+          state: "needs-you",
+          title: "Paint the fence",
+          request: { id: "r1", kind: "question", at: 1, seq: 1 },
+        }),
+      ],
+    }),
+  );
+  const row = await rowOf("This computer");
+  expect(row.getByText("Updates when its work is done. “Paint the fence” needs you")).toBeTruthy();
+});

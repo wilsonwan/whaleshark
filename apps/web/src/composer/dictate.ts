@@ -47,6 +47,7 @@ export type Bar =
       cleanUp?: string;
       /** Connects the connection that dictation runs on. */
       connect?: () => void;
+      outdated?: string;
       /** Offers to choose another place for dictation. */
       choose?: boolean;
     }
@@ -221,6 +222,7 @@ export function dictate(
         kind: "error",
         message: target.message,
         ...(target.connect && { connect: target.connect }),
+        ...(target.outdated !== undefined && { outdated: target.outdated }),
         choose: true,
       },
     });

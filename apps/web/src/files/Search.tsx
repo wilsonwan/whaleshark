@@ -8,6 +8,7 @@ import { Input } from "../ui/Input";
 import { FileText } from "./FileText";
 import { validQuery, type FilesSearchResult } from "./source";
 import type { FilesStore } from "./store";
+import { UpdateAfter } from "../connection";
 
 function summary({ files, complete, skipped }: FilesSearchResult) {
   const lines = files.reduce((n, file) => n + file.lines.length + file.more, 0);
@@ -84,6 +85,7 @@ export function Search({ store }: { store: FilesStore }) {
                   ? "Another search replaced this one."
                   : plainText(failure.message)}{" "}
                 <Button onClick={store.search}>Try again</Button>
+                <UpdateAfter failure={failure} updated={store.search} />
               </>
             ) : result ? (
               <>

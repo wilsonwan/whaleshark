@@ -5,7 +5,7 @@ import { inSentence } from "../machines/name";
 import { Button } from "../ui/Button";
 import { canCheck, check, useUpdate } from "../update/current";
 import { localMachine } from "../desktop/server";
-import { useDesktop } from "./ServerSetup";
+import { useDesktop } from "./setup-context";
 
 const dismissedFor = new WeakMap<MachinesStore, Set<number>>();
 

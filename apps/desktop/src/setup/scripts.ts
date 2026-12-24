@@ -5,4 +5,8 @@ export {
   lingerScript,
   rollbackScript,
   scripts,
+  handOverScript,
+  hurryUpdateScript,
+  cancelUpdateScript,
+  updateCodes,
 } from "@whaleshark/server-release/setup";

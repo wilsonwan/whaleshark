@@ -9,6 +9,8 @@ export interface Candidate {
   computer?: string;
   name: string;
   detail: string;
+  /** Its server is too old to be the hub. */
+  isOld?: true;
   canBe: boolean;
   /** Whether it is a good choice, as far as its server can know. */
   isGood: boolean;
@@ -35,10 +37,11 @@ export function candidates(machines: readonly MachineSummary[], picture: HubPict
       detail: hub
         ? asHub(hub)
         : isOld
-          ? "Update its server first"
+          ? "Its server is too old"
           : state.state === "connected"
             ? "Looking…"
             : "Not connected",
+      ...(isOld && { isOld: true as const }),
       canBe: !!hub,
       isGood: hub?.closed === undefined && hub?.stays === "on",
     };
@@ -50,6 +53,8 @@ export function candidates(machines: readonly MachineSummary[], picture: HubPict
 export interface Place extends NamedComputer {
   text: string;
   problem?: JoinProblem;
+  /** Its server is too old for this. */
+  isOld?: true;
   canRetry: boolean;
   isMember: boolean;
 }
@@ -90,6 +95,8 @@ export interface ReachedPlace extends NamedComputer {
   text: string;
   /** Absent where a person can change nothing about it here. */
   isOn?: boolean;
+  /** Its server is too old for this. */
+  isOld?: true;
 }
 
 export function reachedPlaces(
@@ -136,11 +143,11 @@ function reaching(
   hub: HubState | undefined,
   { states, old, withReach }: HubPicture,
   isOut: boolean,
-): Pick<ReachedPlace, "text" | "isOn"> {
+): Pick<ReachedPlace, "text" | "isOn" | "isOld"> {
   const state = states.get(computer);
   const here = state?.reachHere;
   if (old.has(computer) || (state && !withReach.has(computer)))
-    return { text: "Update its server to reach it through the hub" };
+    return { text: "Its server is too old to be reached through the hub", isOld: true };
   if (isOut) return { text: "Left out", isOn: false };
   if (here?.state === "no-ssh")
     return { text: "It has no SSH server, so it cannot be reached like this" };
@@ -160,14 +167,14 @@ function standing(
   member: HubMember | undefined,
   { states, old, joining, problems }: HubPicture,
   ago: (time: number) => string,
-): Pick<Place, "text" | "problem" | "canRetry"> {
+): Pick<Place, "text" | "problem" | "canRetry" | "isOld"> {
   const state = states.get(computer);
   const link = state?.link;
   const problem = problems.get(computer);
   const says = (text: string) => ({ text, canRetry: false });
   if (joining.has(computer)) return says("Joining…");
   if (problem) return { text: "Could not join", problem, canRetry: true };
-  if (old.has(computer)) return says("Update its server to join");
+  if (old.has(computer)) return { ...says("Its server is too old to join"), isOld: true };
   if (link && link.state !== "new" && link.state !== "reached") {
     const { message, command } = link;
     return {

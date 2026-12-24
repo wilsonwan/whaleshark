@@ -10,7 +10,7 @@ function inStepText(inStep: InStep, now: number): string {
     case "off":
       return "Settings are not shared, as chosen in General";
     case "old-server":
-      return "Settings are not shared, because the server there is too old. Update it.";
+      return "Settings are not shared, because the server there is too old";
     case "clock":
       return "Settings are not all shared, because the clocks here and there are more than a day apart. Set the right time on both, then connect again.";
     case "refused":

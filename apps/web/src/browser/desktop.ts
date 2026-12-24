@@ -6,7 +6,7 @@ export const reasons = {
   "needs-person": "Choose Connect to sign in.",
   syncing: "Waiting for this connection’s directory and forwarding settings.",
   archived: "An archived session cannot forward ports.",
-  update: "Update the server to forward ports from Windows.",
+  update: "The server is too old to forward ports from Windows.",
   forwarding_disabled: forwardingDisabledMessage,
   bind: "Could not listen on a port on this computer.",
   connect_failed: "Could not connect to the port over this connection.",

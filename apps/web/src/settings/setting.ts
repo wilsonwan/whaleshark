@@ -147,13 +147,14 @@ function unavailable(target: SettingsTarget): string {
   const { machine, name, connection } = target;
   if (machine === null) return "Choose a connection to change this setting.";
   return ready(connection) || (connection.source === "server" && connection.tooOld)
-    ? `Update the server on ${name} to change this setting.`
+    ? `The server on ${name} is too old for this setting.`
     : "Connect to change this setting.";
 }
 
 /**
   A setting as the chosen connections have it. Writing sends the change once to each of them that is
-  connected and has the setting. With `own`, it is only of that connection.
+  connected and has the setting. With `own`, it is only of that connection, and for a connection by
+  its id a change of a shared setting also stays there.
   A shared setting changes for every computer while all are chosen, apart from those with a value of
   their own, and otherwise for the chosen one only.
 */
@@ -199,6 +200,8 @@ export function useSetting<Value>(setting: Setting<Value>, own: Own = false) {
         : `The servers on ${names} are too old for this setting, so they are left out.`,
     );
   }
+  const outdated =
+    known.length === 0 && tooOld[0]?.target.machine ? tooOld[0].target.machine : undefined;
   if (known.length === 0 && targets[0]) lines.push(unavailable(tooOld[0]?.target ?? targets[0]));
 
   const failures = rows.flatMap(({ target, failure }) => {
@@ -216,6 +219,8 @@ export function useSetting<Value>(setting: Setting<Value>, own: Own = false) {
     disabled: writable.length === 0 || groupSaving(),
     saving: writable.some(({ target }) => saving(target, group, setting.id)),
     lines,
+    /** The computer whose server does not have the setting, when no other has it either. */
+    outdated,
     failure: failures.length > 0 ? failures.join("\n") : null,
     /** The connections with a value of their own, which a change for all of them leaves. */
     apart: apart.map((row) => row.target),
@@ -234,13 +239,14 @@ export function useSetting<Value>(setting: Setting<Value>, own: Own = false) {
     /** Resolves once every server has answered, with whether one or more took the change. */
     async write(next: Value): Promise<boolean> {
       if (writable.length === 0 || groupSaving()) return false;
-      const scope: SettingsScope = all || !several ? "everywhere" : "here";
+      const scope: SettingsScope =
+        typeof own !== "string" && (all || !several) ? "everywhere" : "here";
       const taken = await Promise.all(
         writable.map(({ target }) =>
           put(target, setting, () =>
             target.source.updateSettings({
               ...setting.change(next),
-              ...(!own && isShared(target.settings, setting.id) && { scope }),
+              ...(own !== true && isShared(target.settings, setting.id) && { scope }),
             }),
           ),
         ),

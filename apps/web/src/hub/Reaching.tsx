@@ -7,6 +7,7 @@ import type { HubComputers, HubPicture } from "./computers";
 import { useChosenHub } from "./context";
 import { EndsWay } from "./EndsWay";
 import { endsWay, reachedPlaces, throughHub, type ReachedPlace } from "./words";
+import { UpdateOf } from "../connection";
 
 const name = "Reach my computers through the hub";
 
@@ -35,7 +36,7 @@ export function Reaching({
         name={name}
         description={
           isOld
-            ? "Update the server on the hub first"
+            ? "The server on the hub is too old for this"
             : "The SSH server of each computer can then be reached from the hub"
         }
         control={(id) => (
@@ -53,6 +54,7 @@ export function Reaching({
           />
         )}
       />
+      {isOld ? <UpdateOf computer={computer} className="px-3.5 pb-1.5" /> : null}
       {reach.isOn && !reach.isUsed ? (
         <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5">
           <span className="text-small text-muted">
@@ -90,7 +92,7 @@ export function Reaching({
 }
 
 function PlaceRow({
-  place: { name, text, isOn },
+  place: { computer, name, text, isOn, isOld },
   onChange,
 }: {
   place: ReachedPlace;
@@ -100,6 +102,7 @@ function PlaceRow({
     <SettingsRow
       name={name}
       description={text}
+      note={isOld ? <UpdateOf computer={computer} /> : undefined}
       control={(id) =>
         isOn === undefined ? null : (
           <Switch aria-labelledby={id} checked={isOn} onCheckedChange={onChange} />

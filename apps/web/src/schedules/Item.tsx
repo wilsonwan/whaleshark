@@ -27,6 +27,7 @@ import { Runs, when } from "./Runs";
 import { firstLine, hidden, ScriptText } from "./Script";
 import { oldScriptAdvice, type Detail, type Row, type Schedules } from "./source";
 import { nextFull, whenText } from "./timing";
+import { TooOld } from "../connection";
 
 /** Prompts up to these sizes are shown whole. */
 const shortPrompt = { characters: 700, lines: 10 };
@@ -299,7 +300,7 @@ export function Automation({
               Turned off: <Revealed text={value.disabledReason} controls />
             </p>
           )}
-          {value.waiting && <p>{oldScriptAdvice}</p>}
+          {value.waiting && <TooOld machine={machine}>{oldScriptAdvice}</TooOld>}
           <ItemColumns
             main={
               <>

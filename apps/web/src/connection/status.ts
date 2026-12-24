@@ -96,9 +96,7 @@ export function noticeText(
           }
         : undefined;
     case "connected":
-      return tooOld
-        ? { title: `The server on ${where} is too old for this app. Update the server.` }
-        : undefined;
+      return tooOld ? { title: `The server on ${where} is too old for this app.` } : undefined;
     case "not-running":
       return { title: `No Whaleshark server is running on ${where}.` };
     case "unavailable":
@@ -132,7 +130,7 @@ function notInstalledNotice(
       };
     case "old":
       return {
-        title: `The server on ${where} is too old for this app. Update the server.`,
+        title: `The server on ${where} is too old for this app.`,
         ...(!local && { advice: "This app checks again every 5 minutes." }),
       };
     case "no-linux":

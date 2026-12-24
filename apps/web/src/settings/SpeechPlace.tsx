@@ -22,6 +22,7 @@ import { SegmentedControl } from "../ui/SegmentedControl";
 import { MissingLine } from "./CloudRows";
 import { ComputerRow, notConnectedHere } from "./ComputerRow";
 import { SettingsRow } from "./SettingsGroup";
+import { TooOld } from "../connection";
 
 interface Place {
   /** The connection chosen, `sessionComputer`, or null when this device has none to the one chosen. */
@@ -78,13 +79,16 @@ export function useSpeechPlaces(): SpeechPlaces {
   };
 }
 
+const isOld = (status: DictationStatus) =>
+  status.status === "available" ? !status.engines : status.reason === "no-dictation";
+
 function stateLine(status: DictationStatus): string | undefined {
-  if (status.status === "available") return status.engines ? undefined : "Needs a newer server";
+  if (status.status === "available") return status.engines ? undefined : "The server is too old";
   switch (status.reason) {
     case "not-connected":
       return "Not connected";
     case "no-dictation":
-      return "No dictation. Update its server.";
+      return "The server is too old for dictation";
     default:
       return unavailableLines[status.reason];
   }
@@ -163,6 +167,13 @@ export function SpeechRows({ places }: { places: SpeechPlaces }) {
         {whereSoundGoes(places)}
         {differs && " Until you choose, each computer keeps what was chosen for it before."}
       </div>
+      {machines.map(({ id, name }, index) =>
+        isOld(statuses[index]!) ? (
+          <TooOld key={id} machine={id} className="px-3.5 py-1.5 text-small">
+            The server on {inSentence(name)} is too old to choose it here.
+          </TooOld>
+        ) : null,
+      )}
     </>
   );
 }

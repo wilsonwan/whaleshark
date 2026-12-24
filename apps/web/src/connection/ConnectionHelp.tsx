@@ -7,7 +7,8 @@ import { cx } from "../ui/classes";
 import { Dialog } from "../ui/Dialog";
 import { Revealed } from "../ui/Revealed";
 import { checkLog, runCheck, stepsFor, type Step, type StepState } from "./check";
-import { useDesktop } from "./ServerSetup";
+import { UpdateHere } from "./ServerUpdate";
+import { useDesktop } from "./setup-context";
 
 const icons: Record<StepState["outcome"], React.ReactNode> = {
   waiting: <CircleDashed className="text-subtle" />,
@@ -140,6 +141,9 @@ export function ConnectionHelp({
               )}
               {step.state.outcome === "failed" && (
                 <span className="text-small font-medium text-primary">{step.state.advice}</span>
+              )}
+              {step === failed && !running && (
+                <UpdateHere machine={machine.id} updated={() => setRound((count) => count + 1)} />
               )}
             </span>
           </li>

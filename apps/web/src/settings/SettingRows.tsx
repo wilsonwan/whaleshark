@@ -8,6 +8,7 @@ import { OnlyHere } from "./OnlyHere";
 import { SettingsRow } from "./SettingsGroup";
 import type { Own } from "./scope";
 import { useDraft, useSetting, type Setting, type SettingState } from "./setting";
+import { UpdateHere } from "../connection";
 
 interface Names {
   name: string;
@@ -33,8 +34,12 @@ export function SettingRow<Value>({
       description={description && <span className="whitespace-normal">{description}</span>}
       lines={state.lines}
       note={
-        state.onlyHere && (
-          <OnlyHere disabled={state.disabled} onFollow={() => void state.follow()} />
+        state.outdated !== undefined ? (
+          <UpdateHere machine={state.outdated} />
+        ) : (
+          state.onlyHere && (
+            <OnlyHere disabled={state.disabled} onFollow={() => void state.follow()} />
+          )
         )
       }
       failure={error ?? state.failure}

@@ -20,7 +20,7 @@ export type TermAction = { opener: HTMLElement } & (
   | { kind: "edit" | "delete"; entry: WordListTerm }
 );
 export const fullList = "This list is full. It holds 500 words.";
-export const updateServer = "Update the server to use word lists.";
+export const updateServer = "The server is too old for word lists.";
 
 function failureMessage({ code, message }: Failure) {
   switch (code) {

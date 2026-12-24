@@ -33,7 +33,7 @@ export function downloadPercent(received: number, total: number): number {
 
 export const unavailableLines: Record<UnavailableReason, string> = {
   "not-connected": "Not connected",
-  "no-dictation": "This server has no dictation. Update it to use dictation.",
+  "no-dictation": "The server is too old for dictation.",
   subscribing: "Reading dictation…",
   unreadable: "Dictation could not be read. The app asks again shortly.",
 };

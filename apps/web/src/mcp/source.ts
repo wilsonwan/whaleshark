@@ -31,7 +31,7 @@ export type Dispatch = (target: Target, action: Action) => Promise<Outcome<void>
 
 export const stale = "Something changed in the meantime. Reload and look again.";
 export const uncertain = "It is not certain that this worked. Check the list before you try again.";
-export const unsupported = "Update the server on this connection to use this action.";
+export const unsupported = "The server on this connection is too old for this.";
 export function outcome(method: Write, reply: RequestOutcome): Outcome<void> {
   if (reply.outcome === "result") return ok(undefined);
   if (reply.outcome === "failure") return failed(uncertain, "uncertain");

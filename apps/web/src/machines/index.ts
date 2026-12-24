@@ -17,5 +17,6 @@ export type {
   JoinWay,
   MachineSummary,
   TrustedWay,
+  UpdateStage,
 } from "./interface";
 export { inSentence, localMachine, useMachineName, useSessionMachine } from "./name";

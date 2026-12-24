@@ -67,9 +67,7 @@ test("keeps failures and rejects excluded paths before making a request", async 
       failure: {
         code,
         message:
-          code === "unknown_method"
-            ? "This server cannot show files yet. Update the server."
-            : "server message",
+          code === "unknown_method" ? "The server is too old to show files." : "server message",
       },
     });
   }

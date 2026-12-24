@@ -194,7 +194,9 @@ describe("moving a session to a worktree", () => {
     expect(dialog().textContent).not.toContain("overflow");
     move.mockResolvedValueOnce(failed("not known", "unknown_method"));
     await user.click(button());
-    expect(dialog().textContent).toContain("Update the server");
+    expect(dialog().textContent).toContain(
+      "The server is too old to move a session to a worktree.",
+    );
   });
   test("Branch reveals hidden characters, keeps Ctrl+K and composing Enter, and a changed folder blocks dispatch", async () => {
     const { source, start, user, move } = await setup();

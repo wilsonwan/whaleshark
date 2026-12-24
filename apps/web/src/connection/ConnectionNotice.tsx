@@ -12,13 +12,13 @@ import {
   offer,
   ServerSetup,
   SetupMessage,
-  useDesktop,
   useInstallFailed,
   useInstallStep,
   upToDate,
   useSetupResult,
   useSetupRows,
 } from "./ServerSetup";
+import { useDesktop } from "./setup-context";
 import { noticeText, sideToUpdate, type NoticeText } from "./status";
 
 function Retry({
@@ -125,7 +125,7 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
   const stateMessage = row?.info && offer(row.info, state, inSentence(machine.name)).message;
   const show = !!(
     (stateMessage && stateMessage !== upToDate) ||
-    (row?.progress && !row.progress.automatic) ||
+    row?.progress ||
     row?.result?.message ||
     (row?.info?.current && row.info.system && row.info.system.linger !== "yes")
   );
@@ -220,7 +220,7 @@ function ConnectionDetails({
         <>
           <p className="text-primary">
             {sideToUpdate(state.serverProtocol, state.appProtocol) === "server"
-              ? "Update the server"
+              ? "The server is too old for this app"
               : "Update this app"}
           </p>
           <p className="text-muted">

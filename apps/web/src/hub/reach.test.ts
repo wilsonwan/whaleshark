@@ -143,7 +143,7 @@ test("says for each computer whether the hub leads to it, and offers no switch w
   await flush();
   expect(texts()).toEqual([
     ["Ash", "It has no SSH server, so it cannot be reached like this", undefined],
-    ["Birch", "Update its server to reach it through the hub", undefined],
+    ["Birch", "Its server is too old to be reached through the hub", undefined],
     ["Cedar", "Not on the hub now. It follows when it is next connected.", true],
     ["Dogwood", "It tries again.", true],
   ]);

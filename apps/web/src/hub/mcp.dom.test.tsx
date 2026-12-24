@@ -298,10 +298,10 @@ test("a name that this computer has itself keeps the hub's server out, with the 
   expect(hub.getByText(/a server of Desk itself has or had the name hub-tickets/)).toBeTruthy();
 });
 
-test("an earlier version on the hub gets a sentence about updating and no way to add there", async () => {
+test("an earlier version on the hub says that it is too old and no way to add there", async () => {
   const { user } = await openMcp({ hubFeatures: [hubFeature, otherComputersFeature] });
   expect(
-    await screen.findByText("Update the server on Shelf to run MCP servers on the hub."),
+    await screen.findByText("The server on Shelf is too old to run MCP servers on the hub."),
   ).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Add a server" }));
   const add = await dialog("Add server");

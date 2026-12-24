@@ -37,7 +37,7 @@ export interface ReadAloudSource {
 
 export const unavailableLines: Record<UnavailableReason, string> = {
   "not-connected": "Not connected",
-  "no-read-aloud": "This server cannot read aloud. Update it to use its voice.",
+  "no-read-aloud": "The server is too old to read aloud with its voice.",
   subscribing: "Reading the voice's state…",
   unreadable: "The voice's state could not be read. The app asks again shortly.",
 };

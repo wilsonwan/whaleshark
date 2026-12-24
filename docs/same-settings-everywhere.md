@@ -69,7 +69,7 @@ on all my devices**. This device keeps the settings it has. It sends no more cha
 
 **Settings**, then **Connections**, shows a line at a computer when you need to do something:
 
-- **The server there is too old:** update the server on that computer.
+- **The server there is too old:** press **Update** there.
 - **The clocks are more than a day apart:** set the right date and time on both computers.
 
 The details of a computer there, or its own page on the phone, say when its settings were last the same

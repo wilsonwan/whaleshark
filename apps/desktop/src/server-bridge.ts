@@ -5,6 +5,7 @@ import { methods } from "@whaleshark/protocol";
 import type { AskpassServer, PromptPage } from "./ssh/askpass-server";
 import type { IpcMainEvent, IpcMainInvokeEvent } from "electron";
 import type { Setup } from "./setup/actions";
+import type { ServerUpdates } from "./setup/updates";
 import {
   browserChannels,
   microphoneDeniedChannel,
@@ -338,7 +339,8 @@ export function installPromptsBridge(
 export function installSetupBridge(
   ipc: ServerIpc,
   window: BridgedWindow,
-  setup: Pick<Setup, "invoke" | "progress" | "jobs">,
+  setup: Pick<Setup, "progress" | "jobs">,
+  updates: Pick<ServerUpdates, "invoke">,
 ) {
   ipc.handle(setupChannels.jobs, (event, ...args) =>
     !window.isDestroyed() && fromOwnPage(window, event) && args.length === 0
@@ -347,7 +349,7 @@ export function installSetupBridge(
   );
   ipc.handle(setupChannels.action, (event, action, machine, ...args) =>
     !window.isDestroyed() && fromOwnPage(window, event)
-      ? setup.invoke(action, machine, ...args)
+      ? updates.invoke(action, machine, ...args)
       : undefined,
   );
   setup.progress = (progress) => {

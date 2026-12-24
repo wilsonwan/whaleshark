@@ -40,6 +40,7 @@ import { MissingLine } from "./CloudRows";
 import { CloudVoice } from "./CloudVoice";
 import { ComputerRow, notConnectedHere } from "./ComputerRow";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
+import { UpdateHere } from "../connection";
 
 type MachineRow = ReturnType<typeof useMachines>["machines"][number];
 type ServiceState = ReadAloudCloud["services"][number];
@@ -180,7 +181,7 @@ export function ReadAloudPage() {
         {kind === "device" ? (
           <DeviceVoiceRow />
         ) : !source || !state ? (
-          <UnavailableRow status={status} />
+          <UnavailableRow status={status} machine={places.machine?.id ?? ""} />
         ) : kind === "model" ? (
           <>
             <ModelRow source={source} state={state} />
@@ -197,7 +198,8 @@ export function ReadAloudPage() {
         ) : (
           <SettingsRow
             name="Service"
-            description="This server cannot use a cloud service. Update it to read with one."
+            description="The server is too old to read with a cloud service."
+            note={<UpdateHere machine={places.machine?.id ?? ""} />}
             control={() => null}
           />
         )}
@@ -327,13 +329,19 @@ function ModelVoiceRow({ state }: { state: ReadAloudState }) {
   );
 }
 
-function UnavailableRow({ status }: { status: ReadAloudStatus | undefined }) {
+function UnavailableRow({
+  status,
+  machine,
+}: {
+  status: ReadAloudStatus | undefined;
+  machine: string;
+}) {
+  const reason = status?.status === "unavailable" ? status.reason : "not-connected";
   return (
     <SettingsRow
       name="Voice"
-      description={
-        unavailableLines[status?.status === "unavailable" ? status.reason : "not-connected"]
-      }
+      description={unavailableLines[reason]}
+      note={reason === "no-read-aloud" && <UpdateHere machine={machine} />}
       control={() => null}
     />
   );

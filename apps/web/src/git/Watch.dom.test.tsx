@@ -261,7 +261,7 @@ test("a refused watch restores the switch and applies the matching recovery", as
     send.mockResolvedValueOnce(failed("Rejected\u202e.", code));
     await click();
     expect(checked()).toBe("false");
-    if (code === "unknown_method") expect(screen.getByText(/Update the server/)).toBeTruthy();
+    if (code === "unknown_method") expect(screen.getByText(/too old to watch/)).toBeTruthy();
     else expect(screen.getByRole("alert").querySelector("[data-hidden-character]")).toBeTruthy();
     if (code === "uncertain")
       expect(screen.getByRole("alert").textContent).toContain("may have happened");

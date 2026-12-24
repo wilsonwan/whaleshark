@@ -15,7 +15,8 @@ import type {
   WriteResult,
 } from "./source";
 
-export const noGitSupport = "This server has no Git support yet. Update the server.";
+export const oldForPullRequests = "The server is too old to publish pull requests.";
+export const noGitSupport = "The server is too old to work with Git.";
 
 /**
   How long the app waits for each Git write: the server's own time limit for it, from its Git
@@ -88,7 +89,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
           ? "This server cannot suggest pull request text yet."
           : method.startsWith("git.")
             ? noGitSupport
-            : "This server cannot publish pull requests yet. Update the server.";
+            : oldForPullRequests;
       const message = outcome.code === errorCode.unknownMethod ? unsupported : outcome.message;
       return failed(message, outcome.code);
     }

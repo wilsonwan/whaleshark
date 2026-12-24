@@ -4,6 +4,7 @@ import { lineCountsText, hiddenDiffText } from "./model";
 import { PathText } from "./PathText";
 import { plainText, splitPath } from "./paths";
 import type { GitSnapshot, GitStore } from "./store";
+import { UpdateAfter } from "../connection";
 
 function Counts({ added, removed }: { added: number | null; removed: number | null }) {
   const text = lineCountsText(added, removed);
@@ -34,6 +35,7 @@ export function GitDiff({ store, snapshot }: { store: GitStore; snapshot: GitSna
         {diff.kind === "failed" ? (
           <div className="flex flex-col items-start gap-2 px-3 py-2">
             <p className="text-error">{diff.failure.message}</p>
+            <UpdateAfter failure={diff.failure} updated={store.retryDiff} />
             <Button onClick={store.retryDiff}>Try again</Button>
           </div>
         ) : null}

@@ -2,7 +2,9 @@ export {
   type Desktop,
   type DesktopPlatform,
   type DesktopSetup,
+  type Progress,
   readDesktop,
+  type SetupReply,
   type SetupReport,
 } from "./desktop";
 export { type DesktopLinux, type LinuxSetup, type LinuxState, useLinux } from "./linux";

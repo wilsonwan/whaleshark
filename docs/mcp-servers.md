@@ -112,7 +112,7 @@ it…**. **Only for … again**, with the name of the hub, takes it back.
 ### When the hub is off
 
 Sessions go on without these tools and say so in one line. The tools are back at the latest in the next
-session. If the page says that Whaleshark must be updated on the hub, do that first.
+session. If the page says that the server on the hub is too old, press **Update** there.
 
 ## Import the ones you have
 
@@ -131,7 +131,7 @@ Press **Import servers**.
 
 For a server on the hub, the button also names the hub, because the key or the sign-in is saved there.
 
-If the page says that the server is too old, press **Update**, or **Update the server** in the desktop app.
+If the page says that the server is too old, press **Update**.
 
 ## Sign out or remove
 

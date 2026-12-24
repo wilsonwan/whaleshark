@@ -159,6 +159,32 @@ describe("the list", () => {
     expect(summary).not.toHaveProperty("port");
   });
 
+  test("reads where an update stands, and drops one that it does not know", async () => {
+    const { raw } = rawMachines();
+    const readUpdate = async (update: unknown) => {
+      raw.list.mockResolvedValueOnce([{ ...localSummary, update }]);
+      return (await readMachines(raw)!.list())[0]!;
+    };
+    const stages = [
+      { state: "older", asks: true },
+      { state: "waiting", busy: true, keepOpen: false },
+      { state: "updating", keepOpen: true },
+      { state: "failed", problem: "No space.", asks: false },
+    ];
+    for (const update of stages)
+      expect((await readUpdate({ ...update, extra: 1 })).update).toEqual(update);
+    for (const update of [
+      null,
+      "older",
+      { state: "older" },
+      { state: "waiting", busy: 1, keepOpen: false },
+      { state: "updating" },
+      { state: "failed", asks: false },
+      { state: "paused" },
+    ])
+      expect(await readUpdate(update)).not.toHaveProperty("update");
+  });
+
   test("reads a malformed state as unreadable, on the machine it belongs to", async () => {
     const { raw } = rawMachines();
     raw.list.mockResolvedValueOnce([{ ...sshSummary, state: { state: "listening", socket } }]);

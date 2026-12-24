@@ -17,6 +17,7 @@ import { useChosenHub, useHub, useHubPicture } from "./context";
 import { EndsWay } from "./EndsWay";
 import { Reaching } from "./Reaching";
 import { asHub, candidates, endsWay, placesOf, throughHub, type Place } from "./words";
+import { UpdateHere, UpdateOf } from "../connection";
 
 const another = "Another computer";
 
@@ -249,12 +250,14 @@ function ComputerLine({
   name,
   mark,
   detail,
+  below,
   end,
 }: {
   icon?: ReactNode;
   name: string;
   mark?: ReactNode;
   detail?: string | undefined;
+  below?: ReactNode;
   end?: ReactNode;
 }) {
   return (
@@ -266,6 +269,7 @@ function ComputerLine({
           {mark}
         </span>
         {detail ? <span className="text-small text-muted">{detail}</span> : null}
+        {below}
       </div>
       {end}
     </div>
@@ -273,7 +277,7 @@ function ComputerLine({
 }
 
 function PlaceRow({
-  place: { name, text, problem, canRetry },
+  place: { computer, name, text, problem, canRetry, isOld },
   onRetry,
   onRemove,
 }: {
@@ -286,6 +290,7 @@ function PlaceRow({
       <ComputerLine
         name={name}
         detail={text}
+        below={isOld ? <UpdateOf computer={computer} /> : null}
         end={
           <span className="flex items-center gap-2">
             {canRetry ? (
@@ -399,6 +404,7 @@ function Candidates({
           name={one.name}
           mark={one === best ? <Badge variant="accent">Suggested</Badge> : null}
           detail={one.detail}
+          below={one.isOld ? <UpdateHere machine={one.connection} /> : null}
           end={
             <Button
               variant={one === best ? "primary" : "default"}

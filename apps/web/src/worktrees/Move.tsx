@@ -23,6 +23,7 @@ import { CopyReport } from "./CopyNotice";
 import { moveReason } from "../sessions/worktree-actions";
 import { registerMove } from "./move-command";
 import { WorktreeInput } from "./WorktreeInput";
+import { UpdateAfter } from "../connection";
 
 interface Target {
   source: SessionSource;
@@ -67,7 +68,7 @@ function Paths({ title, list: { count, paths } }: { title: string; list: MoveRes
 }
 
 function message({ code, message }: Failure) {
-  if (code === "unknown_method") return "Update the server to move a session to a worktree.";
+  if (code === "unknown_method") return "The server is too old to move a session to a worktree.";
   if (code === "changed") return "Files changed during the move. Nothing was moved. Try again.";
   if (code === "not_connected") return "Not connected. The move was not sent.";
   return Array.from(message.slice(0, 2 * maxErrorTextLength))
@@ -236,9 +237,12 @@ function MoveDialog({
           </>
         ) : (
           failure && (
-            <p role="alert" className="text-error">
-              <PathText text={message(failure)} />
-            </p>
+            <>
+              <p role="alert" className="text-error">
+                <PathText text={message(failure)} />
+              </p>
+              <UpdateAfter failure={failure} />
+            </>
           )
         )}
       </div>

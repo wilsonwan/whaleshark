@@ -180,6 +180,11 @@ export function parseProbe({ output, code }: Result): Facts {
   };
 }
 
+/** False for a version that failed there, that a person went back from, or that was cancelled. */
+export function mayUpdateByItself({ result }: Pick<Facts, "result">, carried: string) {
+  return !result || result.outcome === "done" || compare(result.version, carried) !== 0;
+}
+
 export function cpu(arch: string): BundleArch | undefined {
   if (arch === "x86_64") return "x64";
   if (arch === "aarch64" || arch === "arm64") return "arm64";

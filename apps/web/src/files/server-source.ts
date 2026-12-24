@@ -15,7 +15,7 @@ export function createFilesServerSource(server: DesktopServer): FilesSource {
     if (reply.outcome === "failure") return failed(appFailures[reply.reason]);
     return failed(
       reply.code === errorCode.unknownMethod
-        ? "This server cannot show files yet. Update the server."
+        ? "The server is too old to show files."
         : reply.message,
       reply.code,
     );

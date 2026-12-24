@@ -20,6 +20,15 @@ import {
   type MachineState,
 } from "../desktop/server";
 import { withDistinctNames } from "./distinct";
+import { textField } from "./setup-report";
+
+export type UpdateStage =
+  /** With `asks`, nobody can tell whether something runs there, so the person has to say. */
+  | { state: "older"; asks: boolean }
+  /** Goes on when the work there is done. With `keepOpen`, only while the app is open. */
+  | { state: "waiting"; busy: boolean; keepOpen: boolean }
+  | { state: "updating"; keepOpen: boolean }
+  | { state: "failed"; problem: string; asks: boolean };
 
 export interface MachineSummary {
   id: string;
@@ -36,6 +45,8 @@ export interface MachineSummary {
   selection?: number;
   state: MachineState;
   activity?: "idle" | "busy" | "unknown";
+  /** Where the update of its server stands. Absent when there is none to do. */
+  update?: UpdateStage;
   host?: string;
   user?: string;
   port?: number;
@@ -171,6 +182,15 @@ const isPort = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= 65535;
 const cut = (text: string) => Array.from(text).slice(0, maxNoteLength).join("");
 
+function readStage(value: unknown): UpdateStage | undefined {
+  const { state, asks, busy, keepOpen, problem } = record(value) ?? {};
+  const isFlag = (flag: unknown): flag is boolean => typeof flag === "boolean";
+  if (state === "older" && isFlag(asks)) return { state, asks };
+  if (state === "waiting" && isFlag(busy) && isFlag(keepOpen)) return { state, busy, keepOpen };
+  if (state === "updating" && isFlag(keepOpen)) return { state, keepOpen };
+  if (state === "failed" && isFlag(asks) && textField(problem)) return { state, problem, asks };
+}
+
 function readSummary(value: unknown): MachineSummary | undefined {
   const summary = record(value);
   if (!summary) return undefined;
@@ -203,6 +223,8 @@ function readSummary(value: unknown): MachineSummary | undefined {
     read.selection = summary.selection;
   if (summary.activity === "idle" || summary.activity === "busy" || summary.activity === "unknown")
     read.activity = summary.activity;
+  const update = readStage(summary.update);
+  if (update) read.update = update;
   if (kind === "local") return read;
   if (!isText(summary.host)) return undefined;
   read.host = summary.host;

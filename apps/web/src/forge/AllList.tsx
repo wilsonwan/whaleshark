@@ -35,6 +35,7 @@ import type { ReadItem } from "./reads";
 import { outsideGitHub, Problem } from "./Problem";
 import { defaultFields, showOf } from "./show";
 import { forgetForgeAnswers, readProjectPage, type Page } from "./all-reads";
+import { UpdateAfter } from "../connection";
 
 type Result =
   | { state: "reading" }
@@ -312,9 +313,10 @@ export function AllList({
         <Empty tab={tab} fields={fields} change={change} />
       )}
       {failures.map(({ project, failure }) => (
-        <p key={project.id} className="px-2.5 text-small text-muted">
+        <div key={project.id} className="px-2.5 text-small text-muted">
           <Revealed controls text={project.name + ": " + failure.message} />
-        </p>
+          <UpdateAfter failure={failure} machine={project.machine} updated={refresh} />
+        </div>
       ))}
       {outside.length > 0 && (
         <p className="px-2.5 text-small text-muted">

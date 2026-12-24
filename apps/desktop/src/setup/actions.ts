@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { ServerRelease } from "@whaleshark/server-release";
-import { isReleaseVersion, releaseKind } from "../../../../scripts/release-manifest";
+import { releaseKind } from "../../../../scripts/release-manifest";
 import type { InstallResult } from "../carried-server";
 import type { AttemptKind } from "../server-connection";
 import type { CarrierDeps, CommandQueue } from "../ssh/carrier";
@@ -18,15 +18,25 @@ import {
   noRelease,
   ownReport,
   outdatedBuild,
+  mayUpdateByItself,
   parseProbe,
   remoteReport,
   report,
   tooOld,
+  type Facts,
   type Report,
 } from "./probe";
 import type { LeftVersion } from "./left-version";
 import { rollbackResult, type Preview } from "./rollback";
-import { localRollback, runRemote, SetupError, type Step, type Local, type RemoteRun } from "./run";
+import {
+  localRollback,
+  localScript,
+  runRemote,
+  SetupError,
+  type Step,
+  type Local,
+  type RemoteRun,
+} from "./run";
 import {
   enableSystemdScript,
   keepUserScript,
@@ -42,14 +52,17 @@ import {
   probeScript,
   rollbackScript,
   scripts,
+  handOverScript,
+  hurryUpdateScript,
+  cancelUpdateScript,
+  updateCodes,
 } from "./scripts";
 
 export type Reply = InstallResult & {
   report?: Report;
   preview?: Preview;
-  /** An update that the app began by itself failed, and `follow` with `again` tries it once more. */
-  again?: true;
-  details?: string;
+  /** That computer cannot do the update alone, so the app has to stay for it. */
+  notTaken?: true;
 };
 export type Progress = {
   machine: string;
@@ -60,8 +73,6 @@ export type Progress = {
   /** The install has not begun to change that computer. */
   cancellable?: boolean;
   report?: Report;
-  /** The app began this by itself. */
-  automatic?: true;
 };
 type Target = NonNullable<ReturnType<MachineRegistry["target"]>>;
 type Remote = Omit<RemoteRun, "signal" | "progress">;
@@ -69,17 +80,21 @@ interface Options extends Local {
   registry: MachineRegistry;
   commands: { get(connection: ServerConnection): CommandQueue | undefined };
   release?: ServerRelease;
-  local?: { version: string; install: () => Promise<InstallResult> };
+  /** `folder` holds the release itself. */
+  local?: { version: string; folder?: string; install: () => Promise<InstallResult> };
   /** The server of this computer runs in a Linux system of Windows. */
   linux?: Pick<LinuxHere, "restart" | "forget" | "drive">;
-  /** Without it, the server of this computer is never updated by itself. */
-  left?: Pick<LeftVersion, "is" | "leave">;
+  left?: Pick<LeftVersion, "leave">;
+  localScript?: typeof localScript;
 }
 type Action =
   | "probe"
   | "install"
   | "update"
-  | "follow"
+  | "look"
+  | "handOver"
+  | "hurryHanded"
+  | "cancelHanded"
   | "cancelUpdate"
   | "cancelInstall"
   | "rollbackPreview"
@@ -94,7 +109,10 @@ type Request = {
   confirmed?: boolean;
   /** The person was told that a service there will be replaced. */
   replace?: boolean;
+  /** Hands an update over that does not wait until nothing runs there. */
+  now?: boolean;
 };
+type Seen = Pick<Facts, "update" | "result">;
 type Waiting = "cancel" | "now" | "elapsed";
 interface Job {
   target: Target;
@@ -109,6 +127,15 @@ interface Job {
   report?: Report;
 }
 
+const handedActions: ReadonlySet<Action> = new Set([
+  "look",
+  "handOver",
+  "hurryHanded",
+  "cancelHanded",
+]);
+/** Another action waits for one of these to end, and the page does not hear of them. */
+const isQuiet = ({ action, kind }: Request) => handedActions.has(action) && kind === "background";
+const changedThere = "The installed server changed. Check again.";
 const cancelled = { ok: true as const };
 const stageProblems: Partial<Record<Step, string>> = {
   download: "The server could not be downloaded.",
@@ -162,14 +189,20 @@ export class Setup {
   #options: Options;
   #jobs = new Map<string, Job>();
   #previews = new WeakMap<AbortSignal, { plan: Preview; state: Target["connection"]["state"] }>();
+  #seen = new WeakMap<AbortSignal, Seen>();
   progress: (event: Progress) => void = () => {};
+  /** An update that the app does itself went on or ended, or a computer told of one. */
+  changed: (id: string) => void = () => {};
   constructor(options: Options) {
     this.#options = options;
   }
 
   jobs() {
     return [...this.#jobs.values()]
-      .filter((job) => !job.target.signal.aborted)
+      .filter(
+        ({ target, request: { action } }) =>
+          !target.signal.aborted && action !== "update" && !handedActions.has(action),
+      )
       .map((job) => job.progress);
   }
 
@@ -186,14 +219,6 @@ export class Setup {
       return this.#start(target, { action: "probe", kind: "background" });
     }
     const [when, confirmed] = args;
-    if (action === "follow") {
-      if (id !== "local" || args.length > 1 || (when !== undefined && when !== "again"))
-        return invalid;
-      const running = this.#jobs.get(id);
-      if (running && !running.target.signal.aborted) return { ok: true };
-      if (!this.#follows(target, when === "again")) return { ok: true };
-      return this.#start(target, { action, kind: "background", when: "idle" });
-    }
     if (action === "update") {
       if (
         args.length > 2 ||
@@ -231,19 +256,44 @@ export class Setup {
   #linux(id: string) {
     return id === "local" ? this.#options.linux : undefined;
   }
-  /** Whether the app carries a newer release of the same kind than the release that runs here. */
-  #follows({ connection: { state } }: Target, again: boolean) {
-    const { local, release, left } = this.#options;
-    const carried = local?.version ?? release?.version;
-    if (!left || !carried || state.state !== "connected") return false;
-    const running = state.server.version;
-    return (
-      isReleaseVersion(running) &&
-      isReleaseVersion(carried) &&
-      releaseKind(running) === releaseKind(carried) &&
-      compare(running, carried) < 0 &&
-      (again || !left.is(carried))
-    );
+  /** The release that this app would install there. */
+  carriedVersion(id: string) {
+    const { local, release } = this.#options;
+    return this.#carried(id) ? local?.version : release?.version;
+  }
+  /** What that computer told last of an update that it does alone. */
+  seen(id: string): Seen | undefined {
+    const target = this.#options.registry.target(id);
+    return target && this.#seen.get(target.signal);
+  }
+  /** The update that the app itself does there now. */
+  updating(id: string): { waiting: boolean } | undefined {
+    const job = this.#jobs.get(id);
+    return job && !job.target.signal.aborted && job.request.action === "update"
+      ? { waiting: job.progress.waiting === true }
+      : undefined;
+  }
+  /** Asks what became of an update there, without a prompt. */
+  look(id: string) {
+    return this.#handed(id, { action: "look", kind: "background" });
+  }
+  /**
+   * Leaves the update to that computer, or joins the one that is there. With `now` it does not wait
+   * until nothing runs. A `background` one ends without a word where an update must not begin by
+   * itself.
+   */
+  handOver(id: string, kind: AttemptKind, now = false) {
+    return this.#handed(id, { action: "handOver", kind, now });
+  }
+  hurryHanded(id: string) {
+    return this.#handed(id, { action: "hurryHanded", kind: "person" });
+  }
+  cancelHanded(id: string) {
+    return this.#handed(id, { action: "cancelHanded", kind: "person" });
+  }
+  #handed(id: string, request: Request) {
+    const target = this.#options.registry.target(id);
+    return target ? this.#start(target, request) : Promise.resolve(fail(gone));
   }
   localInstall() {
     const target = this.#options.registry.target("local");
@@ -253,7 +303,15 @@ export class Setup {
   async #start(target: Target, request: Request): Promise<Reply> {
     const { id, signal, connection, name } = target;
     const { action } = request;
-    const job = this.#jobs.get(id);
+    let job = this.#jobs.get(id);
+    while (
+      job &&
+      !job.target.signal.aborted &&
+      (isQuiet(job.request) || (handedActions.has(action) && job.request.action === "probe"))
+    ) {
+      await job.result;
+      job = this.#jobs.get(id);
+    }
     if (job && !job.target.signal.aborted) {
       if (job.wake && action === "cancelUpdate") {
         job.wake("cancel");
@@ -275,14 +333,19 @@ export class Setup {
     }
     if (action === "cancelUpdate") return fail("There is no waiting update.");
     if (action === "cancelInstall") return fail("There is no install to cancel.");
-    const step = action === "localInstall" ? "install" : action === "follow" ? "probe" : action;
+    const step =
+      action === "localInstall"
+        ? "install"
+        : handedActions.has(action)
+          ? "probe"
+          : (action as Step);
     const stop = action === "install" && id !== "local" ? new AbortController() : undefined;
     const current: Job = {
       target,
       request,
       progress: stop
         ? { machine: id, step: "probe", installing: true, cancellable: true }
-        : { machine: id, step, ...(action === "follow" && { automatic: true }) },
+        : { machine: id, step },
       result: Promise.resolve({ ok: true }),
       signal: stop ? AbortSignal.any([signal, stop.signal]) : signal,
       stop,
@@ -306,6 +369,7 @@ export class Setup {
       .then((reply: Reply) => {
         if (this.#jobs.get(id) === current) this.#jobs.delete(id);
         if (stop && !signal.aborted) this.#options.registry.added(id);
+        this.changed(id);
         return current.report && !signal.aborted ? { ...reply, report: current.report } : reply;
       });
     return current.result;
@@ -317,14 +381,14 @@ export class Setup {
       machine: job.target.id,
       step,
       waiting,
-      ...(job.request.action === "follow" && { automatic: true }),
       ...(job.progress.installing && {
         installing: true,
         cancellable: !!job.stop,
         report: job.report,
       }),
     };
-    this.progress(job.progress);
+    if (!isQuiet(job.request)) this.progress(job.progress);
+    this.changed(job.target.id);
   }
   #remote(job: Job, options: Remote) {
     const { signal } = job;
@@ -371,7 +435,94 @@ export class Setup {
         );
     signal.throwIfAborted();
     job.report = info;
+    if (info.system) this.#seen.set(signal, info.system);
     return info;
+  }
+
+  /** Runs a script of an update there, also on the computer of the app. */
+  #script(job: Job, script: string, kind: AttemptKind, action: "probe" | "handOver") {
+    const { id, signal } = job.target;
+    if (!this.#carried(id)) return this.#remote(job, { action, kind, script });
+    const run = this.#options.localScript ?? localScript;
+    return run(this.#options, script, { action, signal, progress: () => {} });
+  }
+
+  async #look(job: Job, kind: AttemptKind): Promise<{ info: Report; facts: Facts }> {
+    const info = await this.#probe(job, kind);
+    const { signal } = job.target;
+    const facts = info.system ?? parseProbe(await this.#script(job, probeScript, kind, "probe"));
+    signal.throwIfAborted();
+    this.#seen.set(signal, facts);
+    return { info, facts };
+  }
+
+  async #handOver(job: Job): Promise<Reply> {
+    const { target, request } = job;
+    const { id, connection, signal } = target;
+    const { kind, now = false } = request;
+    const { release, local } = this.#options;
+    const person = kind === "person";
+    const carried = this.carriedVersion(id);
+    if (!carried) return fail(noRelease);
+    for (let again = false; ; again = true) {
+      const { info, facts } = await this.#look(job, again ? "background" : kind);
+      const { state } = connection;
+      const there = facts.update;
+      if (there && compare(there.version, carried) >= 0) {
+        if (now && person) await this.#script(job, hurryUpdateScript(there.id), kind, "handOver");
+        return { ok: true };
+      }
+      if (tooOld(state) && facts.current && compare(facts.current, carried) === 0) {
+        await this.#options.registry.retry(id, kind);
+        return { ok: true };
+      }
+      const isInstalled = state.state === "connected" && facts.current === state.server.version;
+      if (
+        !person &&
+        (!isInstalled ||
+          info.unsupported ||
+          info.missing ||
+          info.adds ||
+          !mayUpdateByItself(facts, carried))
+      )
+        return { ok: true };
+      checkChange(info, state, true);
+      const arch = cpu(facts.arch);
+      if (!release || release.version !== carried || !arch) return { ok: true, notTaken: true };
+      await this.#checkDrive(id, facts.free);
+      await this.#tools(job, info);
+      if (this.#linux(id) && facts.linger !== "yes") await this.#keepUser(job).catch(() => {});
+      const run = randomBytes(6).toString("hex");
+      const by = person ? "person" : "itself";
+      const bundle = this.#carried(id) ? local?.folder : undefined;
+      const script = handOverScript(release, arch, run, { by, now, replaces: there?.id, bundle });
+      const { code, output } = await this.#script(job, script, kind, "handOver");
+      if (code === updateCodes.notTaken) return { ok: true, notTaken: true };
+      if (code === updateCodes.changed) {
+        if (again) return fail(changedThere);
+        continue;
+      }
+      if (code) throw output.failure(code, "The computer did not take the update.");
+      this.#seen.set(signal, {
+        update: { id: run, by, state: "download", version: carried },
+        result: facts.result,
+      });
+      await this.#look(job, "background").catch(() => {});
+      return { ok: true };
+    }
+  }
+
+  async #changeHanded(job: Job): Promise<Reply> {
+    const { target, request } = job;
+    const id = this.#seen.get(target.signal)?.update?.id;
+    if (!id) return fail(changedThere);
+    const script =
+      request.action === "hurryHanded" ? hurryUpdateScript(id) : cancelUpdateScript(id);
+    const { code, output } = await this.#script(job, script, "person", "handOver");
+    await this.#look(job, "background").catch(() => {});
+    const refused = code === updateCodes.changed || code === updateCodes.tooLate;
+    if (code && !refused) throw output.failure(code, "The update there could not be changed.");
+    return { ok: true };
   }
   async #refresh(job: Job, retry?: AttemptKind) {
     if (job.signal.aborted) return;
@@ -402,7 +553,12 @@ export class Setup {
       return this.#local(job);
     }
     if (action === "enableSystemd") return this.#systemd(job);
-    if (action === "follow") return this.#follow(job);
+    if (action === "look") {
+      await this.#look(job, kind);
+      return { ok: true };
+    }
+    if (action === "handOver") return this.#handOver(job);
+    if (action === "hurryHanded" || action === "cancelHanded") return this.#changeHanded(job);
     if (action === "enableLinger") {
       const { code } = await this.#remote(job, { action, kind, script: lingerScript });
       if (code !== 0)
@@ -577,49 +733,6 @@ export class Setup {
     return guard;
   }
 
-  /** Whether something other than a session goes on there. Undefined when the server cannot tell. */
-  async #otherwiseBusy({ connection }: Target): Promise<boolean | undefined> {
-    const reply = await connection.request("server.activity", {});
-    return reply.outcome === "result" ? (reply.result as { busy: boolean }).busy : undefined;
-  }
-
-  /** Brings the server of this computer to the version of the app. */
-  async #follow(job: Job): Promise<Reply> {
-    const { target } = job;
-    const { connection, signal } = target;
-    const { state } = connection;
-    const info = await this.#probe(job, "background").catch(() => undefined);
-    signal.throwIfAborted();
-    if (
-      !info?.version ||
-      state.state !== "connected" ||
-      info.current !== state.server.version ||
-      info.unsupported ||
-      info.missing ||
-      info.adds ||
-      (await this.#otherwiseBusy(target)) === undefined
-    )
-      return { ok: true };
-    const { version: carried } = info;
-    let message = "Could not complete server setup.";
-    try {
-      const reply = await this.#change(job);
-      const current = job.report?.current;
-      if (reply.ok && (!current || compare(current, carried) >= 0)) return { ok: true };
-      message = reply.message ?? `It still is version ${current}.`;
-    } catch (error) {
-      if (error instanceof SetupError) message = error.message;
-    }
-    signal.throwIfAborted();
-    this.#options.left!.leave(carried);
-    return {
-      ok: false,
-      message: `The server on this computer was not updated to ${carried}.`,
-      details: message,
-      again: true,
-    };
-  }
-
   /** The disk of Linux is a file on a Windows drive, which can be full while that disk is not. */
   async #checkDrive(id: string, freeInLinux: number) {
     const drive = await this.#linux(id)?.drive();
@@ -631,7 +744,7 @@ export class Setup {
     const { target, request } = job;
     const { id, connection, signal, name } = target;
     const update = request.action !== "install";
-    const kind = request.action === "follow" ? "background" : "person";
+    const kind = "person";
     if (!this.#carried(id) && !this.#options.release) return fail(noRelease);
     const original = connection.state;
     const exception = tooOld(original);
@@ -704,16 +817,10 @@ export class Setup {
   async #scheduled(job: Job, staged: Report, install?: string): Promise<Reply> {
     const { target } = job;
     const { connection, signal } = target;
-    const automatic = job.request.action === "follow";
-    let ready = automatic && (await connection.directory.fresh());
     for (;;) {
-      let why: Waiting = "elapsed";
-      if (!ready) {
-        const wake = wait(job);
-        this.#progress(job, "update", true);
-        why = await wake;
-      }
-      ready = false;
+      const wake = wait(job);
+      this.#progress(job, "update", true);
+      const why = await wake;
       if (why === "cancel") return cancelled;
       const state = connection.state;
       const revision = connection.directory.revision;
@@ -739,8 +846,6 @@ export class Setup {
         checkChange(latest, state, true);
         if (staged.system && latest.system && cpu(staged.system.arch) !== cpu(latest.system.arch))
           return fail("The computer changed. Check again before updating.");
-        if (automatic && why !== "now" && (await this.#otherwiseBusy(target)) !== false)
-          throw new IdleChanged(idleProblem(target));
         const guard = await this.#idle(target);
         if (job.cancelled) return cancelled;
         return this.#install(job, install, guard);

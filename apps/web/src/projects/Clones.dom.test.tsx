@@ -282,7 +282,7 @@ test("subscription failure offers Retry and an older machine keeps Existing fold
   await act(async () =>
     fake.replyTo("clones.subscribe", { outcome: "error", code: "unknown_method", message: "Old" }),
   );
-  expect(form().getByRole("alert").textContent).toContain("Update");
+  expect(form().getByRole("alert").textContent).toContain("too old to clone");
   expect(button("Clone").disabled).toBe(true);
   shortcut("1");
   expect(form().getByRole("listbox")).toBeTruthy();

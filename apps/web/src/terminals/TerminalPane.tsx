@@ -10,7 +10,7 @@ import {
 } from "react";
 import type { Terminal } from "@whaleshark/protocol";
 import { machineOf } from "../composer/drafts";
-import { connectionSummary } from "../connection";
+import { connectionSummary, UpdateAfter } from "../connection";
 import { connectionId } from "../files";
 import { plainText } from "../git/paths";
 import { splitId, useSource, useConnection, useSourceState, type Session } from "../sessions";
@@ -161,10 +161,11 @@ function SessionTerminals({
             </p>
           ) : null}
           {error ? (
-            <p>
+            <div>
               {plainText(error.message)}{" "}
               <Button onClick={() => void list.refresh()}>Try again</Button>
-            </p>
+              <UpdateAfter failure={error} updated={() => void list.refresh()} />
+            </div>
           ) : null}
           {startFailure ? (
             <p>

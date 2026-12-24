@@ -11,6 +11,7 @@ import { IconButton } from "../ui/IconButton";
 import { fileSize, lineHeight, type OpenFile } from "./document";
 import { FileText } from "./FileText";
 import type { FilesStore } from "./store";
+import { UpdateAfter } from "../connection";
 
 function Lines({ file, store }: { file: OpenFile; store: FilesStore }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -142,6 +143,7 @@ export function Viewer({ file, store }: { file: OpenFile; store: FilesStore }) {
               ? "This file no longer exists."
               : plainText(file.failure.message)}{" "}
             <Button onClick={() => store.retry()}>Try again</Button>
+            <UpdateAfter failure={file.failure} updated={() => store.retry()} />
           </div>
         ) : file.changed ? (
           <div>

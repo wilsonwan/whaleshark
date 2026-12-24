@@ -18,6 +18,7 @@ interface View {
   agents: Map<string, string>;
   allowed?: boolean;
   keepAwake?: boolean;
+  updateByItself?: boolean;
 }
 
 /** What a server calls its machine when it cannot read a name. */
@@ -59,6 +60,8 @@ function apply(view: View, entities: Entity[]) {
       view.allowed = entity.data.allowPortForwardStreams;
       changed ||= view.keepAwake !== entity.data.keepAwake;
       view.keepAwake = entity.data.keepAwake;
+      changed ||= view.updateByItself !== entity.data.updateByItself;
+      view.updateByItself = entity.data.updateByItself;
     }
     if (entity.kind !== "session") continue;
     const archived = entity.data.archivedAt != null;
@@ -125,6 +128,10 @@ export class Directory {
   /** False once the person lets the computer sleep while an agent works. */
   get keepAwake() {
     return this.#view?.keepAwake;
+  }
+  /** Whether the server may be updated without a press. Undefined for one that has no such setting. */
+  get updateByItself() {
+    return this.#view?.updateByItself;
   }
   /** The last name the server gave its machine, kept while it is not connected. */
   get machineName() {

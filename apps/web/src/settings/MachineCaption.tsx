@@ -1,5 +1,5 @@
 import { Layers } from "lucide-react";
-import { directorySummary } from "../connection";
+import { directorySummary, TooOld } from "../connection";
 import { ConnectionIcon, inSentence } from "../machines";
 import { useSavedSetting } from "../saved-settings";
 import { ready, useSource } from "../sessions";
@@ -48,13 +48,23 @@ export function MachineScope({ own }: { own: boolean }) {
   );
 }
 
-/** Names the connections that a change leaves as they are, while all are chosen. */
+/**
+  Names the connections that a change leaves as they are, while all are chosen, or offers the
+  update of the chosen one when its server is too old.
+*/
 export function LeftOut() {
-  const { machines, all } = useScope();
+  const { machines, all, chosen } = useScope();
   const [sameEverywhere] = useSavedSetting("sameEverywhere");
   const names = machines
     .filter((machine) => !ready(machine.connection))
     .map((machine) => inSentence(machine.name));
+  const shown = all ? undefined : (machines.find(({ id }) => id === chosen) ?? machines[0]);
+  if (shown?.connection.source === "server" && shown.connection.tooOld)
+    return (
+      <TooOld machine={shown.id} className="pb-2 text-small text-muted">
+        The server on {inSentence(shown.name)} is too old to change these settings here.
+      </TooOld>
+    );
   if (!all || names.length === 0) return null;
   return (
     <p role="status" className="pb-2 text-small text-muted wrap-anywhere">

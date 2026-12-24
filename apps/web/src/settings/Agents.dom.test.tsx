@@ -755,7 +755,13 @@ describe("Sessions page", () => {
       within(dialog)
         .getAllByRole("heading", { level: 3 })
         .map((heading) => heading.textContent),
-    ).toEqual(["New sessions", "When a limit stops an agent", "Titles and branch names", "Power"]);
+    ).toEqual([
+      "New sessions",
+      "When a limit stops an agent",
+      "Titles and branch names",
+      "Updates",
+      "Power",
+    ]);
     expect(within(group).getByText("What a new session may do without asking")).toBeTruthy();
     expect(within(group).queryByText(/to change this setting/)).toBeNull();
     expect(within(dialog).queryByRole("combobox", { name: "Applies to" })).toBeNull();

@@ -25,7 +25,7 @@ export function createForgeServerSource(server: DesktopServer, project: string):
       );
     return failed(
       reply.code === errorCode.unknownMethod
-        ? "This server cannot show the forge yet. Update the server."
+        ? "The server is too old to show the forge."
         : reply.message,
       reply.code,
     );
