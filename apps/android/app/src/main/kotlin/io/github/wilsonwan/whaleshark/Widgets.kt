@@ -318,17 +318,18 @@ internal class WidgetFeed(
     }
 
     private suspend fun readLimits(connected: List<Machine>) {
-        val readings = connected.flatMap { machine ->
-            val sessions = machine.sessions ?: return@flatMap emptyList()
-            val connection = sessions.connection ?: return@flatMap emptyList()
+        val answers = connected.mapNotNull { machine ->
+            val sessions = machine.sessions ?: return@mapNotNull null
+            val connection = sessions.connection ?: return@mapNotNull null
             when (val result = sessions.actions.usageLimits(connection, false)) {
                 is SessionResult.Success ->
                     result.value.map { Reading(machine.entry.id, machine.name, it) }
-                is SessionResult.Failure -> emptyList()
+                is SessionResult.Failure -> null
             }
         }
+        if (answers.isEmpty()) return
         val limits =
-            accounts(readings).flatMap { plan ->
+            accounts(answers.flatten()).flatMap { plan ->
                 plan.limits.windows.map {
                     WidgetLimit(
                         plan.agent,

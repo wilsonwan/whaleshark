@@ -379,5 +379,17 @@ class WidgetFeedTest : ShellFixture() {
             listOf(WidgetLimit("claudecode", "Claude Code · 5h", 60.0, null)),
             state.limits.items,
         )
+        fake.failNext("usage.limits", "failed", "Try later")
+        val asked = fake.params("usage.limits").size
+        app.widgets.wanted()
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            fake.params("usage.limits").size > asked
+        }
+        testScheduler.runCurrent()
+        compose.waitForIdle()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(state.limits, store.read().limits)
     }
 }
