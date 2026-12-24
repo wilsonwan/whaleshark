@@ -198,6 +198,16 @@ describe("settings window", () => {
     );
   });
 
+  test.each([
+    ["archive", "general/Before archiving a session with subagents"],
+    ["delete automation", "general/Before deleting an automation"],
+    ["close terminal", "general/Before closing a terminal that is busy"],
+  ])("%s finds the setting that says it in another form", (query, found) => {
+    expect(findSettings(query, "linux").map((item) => `${item.page}/${item.name}`)).toContain(
+      found,
+    );
+  });
+
   test("each searchable setting has a unique name, and a search needs every word", () => {
     const names = settingsItems.map((item) => `${item.page}/${item.name}`);
     expect(new Set(names).size).toBe(names.length);
