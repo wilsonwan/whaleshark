@@ -88,6 +88,15 @@ takes you back.
   there are several. **Dismiss** lets the agent go on without one.
 - **Secret:** the agent needs a password or key. Press **Provide** or **Decline**.
 
+## When the agent fails
+
+The end of the conversation says why the agent stopped. **Details** has the words of the error itself.
+
+- **Try again** carries on where the agent stopped. To use another model, choose it in the message box
+  first.
+- **Go on then** appears when a usage limit stopped the agent and Whaleshark knows when the limit
+  ends. The session then goes on by itself. Press **Undo** to take that back, or just write.
+
 ## Steer, queue and stop
 
 You can write while the agent works.

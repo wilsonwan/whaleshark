@@ -996,6 +996,7 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         kind: "turn-end",
         outcome: "failed",
         error: "The model provider returned 529: overloaded.",
+        why: "The agent stopped: its service is too busy right now.",
         time: ago(25 * day),
       },
     ],

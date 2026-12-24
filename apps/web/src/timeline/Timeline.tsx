@@ -1,4 +1,4 @@
-import type { SessionLinks } from "@whaleshark/protocol";
+import { goOnFeature, type SessionLinks } from "@whaleshark/protocol";
 import { PageHeader } from "../shell";
 import { PicturesSession } from "../pictures";
 import { ReadingSession, ReadingFollower } from "../read-aloud";
@@ -156,14 +156,23 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     ask && canHaveSideChat(session, capabilities)
       ? (excerpt: Excerpt) => askInSideChat(source, session, excerpt)
       : undefined;
+  const canGoOn =
+    connection.source === "sample" ||
+    (connection.state.state === "connected" && connection.state.features.includes(goOnFeature));
   const again = useMemo(
     () =>
       sendAgain(
         source,
-        { id: session.id, project: session.project, archivedAt: session.archivedAt },
+        {
+          id: session.id,
+          project: session.project,
+          archivedAt: session.archivedAt,
+          limitWait: session.limitWait,
+        },
         items,
+        canGoOn,
       ),
-    [source, session.id, session.project, session.archivedAt, items],
+    [source, session.id, session.project, session.archivedAt, session.limitWait, items, canGoOn],
   );
   const active = session.state === "working" || session.state === "needs-you";
   const { list: models } = useModelList(source, session.agent, false);

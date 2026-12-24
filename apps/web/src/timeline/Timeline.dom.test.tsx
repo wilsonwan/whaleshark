@@ -1589,7 +1589,7 @@ describe("the timeline in the app", () => {
 
   describe("the conversation", () => {
     test("is a region named Conversation that is a tab stop, with an article per item, messages in Markdown, a mark for a change of model, and each turn end outcome", async () => {
-      setUp({
+      const { source } = setUp({
         items: [
           userDraft("u1", "Some **bold** words\nand a second line"),
           agentDraft("a1", "Hi there"),
@@ -1635,14 +1635,12 @@ describe("the timeline in the app", () => {
         "Interrupted",
       );
       const failed = within(region).getByRole("article", { name: "Failed" });
-      expect(failed.textContent).toBe("FailedOut of memoryOpen Sample agent in Settings");
+      expect(failed.textContent).toBe("The agent stopped because of an error.DetailsTry again");
+      const send = vi.spyOn(source, "send");
       await act(async () => {
-        fireEvent.click(
-          within(failed).getByRole("button", { name: "Open Sample agent in Settings" }),
-        );
+        fireEvent.click(within(failed).getByRole("button", { name: "Try again" }));
       });
-      const settings = within(screen.getByRole("dialog", { name: "Agents" }));
-      expect(settings.getByRole("heading", { name: "Sample agent" })).toBeTruthy();
+      expect(send).toHaveBeenCalledWith("a", "Continue where you stopped.", "start");
     });
 
     test("a message has its time, with the date when it is not from today", async () => {
@@ -2386,7 +2384,7 @@ describe("the timeline in the app", () => {
       expect(region.querySelectorAll("[data-meta]")).toHaveLength(1);
     });
 
-    test("a limit that stopped a turn is one line that opens what the agent said", async () => {
+    test("a limit that stopped a turn keeps what the agent said closed", async () => {
       setUp({
         items: [
           userDraft("u1"),
@@ -2401,7 +2399,7 @@ describe("the timeline in the app", () => {
         ],
       });
       const region = await open();
-      const line = within(region).getByRole("button", { name: /^A usage limit stopped this turn/ });
+      const line = within(region).getByRole("button", { name: "Details" });
       expect(within(region).queryByText("Weekly limit reached")).toBeNull();
       act(() => line.click());
       expect(within(region).getByText("Weekly limit reached")).toBeTruthy();

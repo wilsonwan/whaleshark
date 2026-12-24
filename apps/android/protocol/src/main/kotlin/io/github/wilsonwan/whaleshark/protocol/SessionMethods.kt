@@ -253,6 +253,7 @@ object SessionMethods {
     val get = SessionMethod("sessions.get", ::readSessions)
     val search = SessionMethod("sessions.search", ::readFoundPlaces)
     val snooze = SessionMethod("sessions.snooze") { Unit }
+    val goOn = SessionMethod("sessions.goOn") { Unit }
     val markRead = SessionMethod("sessions.markRead") { Unit }
     val markUnread = SessionMethod("sessions.markUnread") { Unit }
     val stop = SessionMethod("sessions.stop") { Unit }
@@ -426,6 +427,7 @@ object SessionMethods {
                 get,
                 search,
                 snooze,
+                goOn,
                 markRead,
                 markUnread,
                 stop,

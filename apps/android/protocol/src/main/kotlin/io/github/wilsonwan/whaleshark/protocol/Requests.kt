@@ -24,6 +24,9 @@ sealed interface ApprovalSubject {
 /** The server takes what to do instead with a refusal. */
 const val SAY_INSTEAD = "say-instead"
 
+/** The server continues one session by itself after its usage limit. */
+const val GO_ON = "go-on"
+
 /** What an approval asks about a command when the server cannot say safely what it does. */
 const val PLAIN_COMMAND_WORDS = "Run this command?"
 

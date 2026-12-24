@@ -461,14 +461,14 @@ test("recorded limits, the server notice, automatic messages and another session
   vi.spyOn(source, "listAgents").mockResolvedValue(ok([agentWith(sampleAgents[0]!.id, {})]));
   await act(async () => listAgents(source, true));
   const failures = screen.getAllByRole("article", { name: "Failed" });
-  expect(failures[0]?.textContent).toBe("FailedOrdinary failureOpen Sample agent in Settings");
+  expect(failures[0]?.textContent).toBe("The agent stopped because of an error.Details");
   expect(failures[1]?.textContent).toContain(
-    "A usage limit stopped this turn. The reset time is not known.",
+    "The usage limit is reached. The agent did not say when it ends.",
   );
   expect(failures[1]?.textContent).not.toContain("Request refused");
-  fireEvent.click(within(failures[1]!).getByRole("button", { name: /A usage limit stopped/ }));
+  fireEvent.click(within(failures[1]!).getByRole("button", { name: "Details" }));
   expect(failures[1]?.textContent).toContain("Request refused");
-  expect(failures[2]?.textContent).toContain("Resets at 13:00 (in 1h)");
+  expect(failures[2]?.textContent).toContain("It ends at 13:00, in 1h.");
   const label = "Sent by Whaleshark after the limit reset";
   const automatic = screen.getByRole("article", { name: label });
   expect(automatic.textContent).toContain(label);
@@ -499,17 +499,13 @@ test("the composer follows server actions and a cleared wait without sending or 
         ],
       }),
     );
-    const continues = screen.queryByText(
-      "Continuation scheduled one minute after the reset. Sending a message cancels it.",
-    );
     const snoozed = screen.queryByText("Snoozed until the limit resets.");
-    expect([!!continues, !!snoozed]).toEqual([action === "continue", action === "snooze"]);
-    expect(screen.queryByText(/A usage limit stopped/)).toBeNull();
+    expect(!!snoozed).toBe(action === "snooze");
   }
   act(() =>
     source.put({ sessions: [session("s", { state: "working", snoozedUntil: T0 + hour })] }),
   );
-  expect(screen.queryByText(/Continuation scheduled|Snoozed until the limit/)).toBeNull();
+  expect(screen.queryByText(/Snoozed until the limit/)).toBeNull();
   expect(send).not.toHaveBeenCalled();
   expect(snooze).not.toHaveBeenCalled();
 });

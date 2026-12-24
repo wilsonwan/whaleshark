@@ -62,6 +62,8 @@ export type TurnEnd = ItemFields & { kind: "turn-end" } & (
         signedOut?: { words: string | null };
         /** The agent does not run in a project that is not trusted. */
         untrusted?: true;
+        /** Why it failed, in one plain sentence. */
+        why?: string;
       }
     | { outcome: Exclude<TurnOutcome, "failed">; error?: never }
   );

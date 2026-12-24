@@ -215,6 +215,7 @@ export type RowAction =
   | "rename"
   | "snooze"
   | "wake"
+  | "go on"
   | "archive"
   | "unarchive"
   | "mark as read"
@@ -510,6 +511,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Hides the session until the time, in milliseconds since the epoch. */
   snooze: (id: string, until: number) => Promise<Outcome<void>>;
   wake: (id: string) => Promise<Outcome<void>>;
+  /** Continues the session by itself once its usage limit resets, or takes that back. */
+  goOn: (id: string, on: boolean) => Promise<Outcome<void>>;
   archive: (id: string) => Promise<Outcome<void>>;
   unarchive: (id: string) => Promise<Outcome<void>>;
   /** Marks the session read, whatever made it unread. */
