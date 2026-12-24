@@ -21,12 +21,14 @@ internal data class WidgetSession(
     val unread: Boolean = false,
     /** When it asked for the person, or else last moved. */
     val at: Long = 0,
+    /** Whether its computer was away while others were read, so that this is only last known. */
+    val away: Boolean = false,
 ) {
     val needsYou
-        get() = state == SessionState.NEEDS_YOU
+        get() = state == SessionState.NEEDS_YOU && !away
 
     val finished
-        get() = !needsYou && state != SessionState.WORKING
+        get() = state != SessionState.NEEDS_YOU && state != SessionState.WORKING
 
     /** The session without what the person or the agent wrote in it. */
     fun masked() = copy(title = "Session in $project", line = null)
@@ -70,7 +72,10 @@ internal fun mergeSessions(
             items = known.items.filter { it.target.machine in machines },
             live = false,
         )
-    val kept = known.items.filter { it.target.machine in machines && it.target.machine !in fresh }
+    val kept =
+        known.items
+            .filter { it.target.machine in machines && it.target.machine !in fresh }
+            .map { it.copy(away = true) }
     val order =
         compareByDescending<WidgetSession> { it.needsYou }
             .thenByDescending { it.pinnedAt != null }
@@ -132,6 +137,7 @@ private fun WidgetSession.json() =
         .put("pinnedAt", pinnedAt)
         .put("unread", unread)
         .put("at", at)
+        .put("away", away)
 
 private fun WidgetLimit.json() =
     JSONObject()
@@ -167,6 +173,7 @@ private fun JSONObject.session() =
         if (has("pinnedAt")) getLong("pinnedAt") else null,
         getBoolean("unread"),
         getLong("at"),
+        optBoolean("away"),
     )
 
 private fun JSONObject.limit() =

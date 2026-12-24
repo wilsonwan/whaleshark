@@ -71,6 +71,20 @@ class WidgetDataTest {
     }
 
     @Test
+    fun sessionsOfAComputerThatIsAwayAreLastAndAskForNothing() {
+        val known = Known(listOf(live("off", "asks", true, at = 9), live("off", "runs", at = 8)))
+        val fresh = mapOf("on" to listOf(live("on", "old", at = 1)))
+        val merged = mergeSessions(known, fresh, setOf("on", "off"), 10)
+        val shown = WidgetChoice().shown(merged.items, 10)
+        assertEquals(emptyList<String>(), shown.asking.ids())
+        assertEquals(listOf("old", "asks", "runs"), shown.rows.ids())
+        assertEquals(listOf(false, true, true), shown.rows.map { it.away })
+        val back = mapOf("on" to fresh.getValue("on"), "off" to known.items)
+        val again = mergeSessions(merged, back, setOf("on", "off"), 11)
+        assertEquals(listOf("asks"), WidgetChoice().shown(again.items, 11).asking.ids())
+    }
+
+    @Test
     fun nothingIsStoredAgainWhileTheSessionsStayTheSame() {
         val sessions = listOf(live("a", "1"))
         val known = Known(sessions, at = 1000, live = true)
@@ -174,7 +188,11 @@ class WidgetViewsTest {
         assertEquals(WidgetState(), store.read())
         val state =
             WidgetState(
-                Known(listOf(live("a", "1", true, pinnedAt = 4), live("a", "2")), 7, true),
+                Known(
+                    listOf(live("a", "1", true, pinnedAt = 4), live("a", "2").copy(away = true)),
+                    7,
+                    true,
+                ),
                 Known(
                     listOf(
                         WidgetLimit("codex", "Codex · 5h", 12.5, 99),
@@ -361,5 +379,17 @@ class WidgetFeedTest : ShellFixture() {
             listOf(WidgetLimit("claudecode", "Claude Code · 5h", 60.0, null)),
             state.limits.items,
         )
+        fake.failNext("usage.limits", "failed", "Try later")
+        val asked = fake.params("usage.limits").size
+        app.widgets.wanted()
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            fake.params("usage.limits").size > asked
+        }
+        testScheduler.runCurrent()
+        compose.waitForIdle()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(state.limits, store.read().limits)
     }
 }
