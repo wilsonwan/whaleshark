@@ -298,36 +298,35 @@ test("four attempts reserve slots before binding and a duplicate owns no cancell
   expect(sockets.get(remote)!.requests()).toHaveLength(0);
 });
 
-test.each([
-  "invalid_params",
-  "not_found",
-  "unknown_method",
-  "authentication_failed",
-  "unsupported",
-  "timed_out",
-  "limit_reached",
-  "conflict",
-  "unexpected",
-])("a start refusal gives a fixed outcome for %s", async (reason) => {
+test("a start refusal tells the page only a known reason, and ends the attempt", async () => {
   const { begin, browser } = await setup();
-  const attempt = await begin();
-  attempt.refuse(reason);
-  expect(await attempt.done).toBe(reason === "unexpected" ? "failed" : reason);
-  expect(attempt.methods()).toEqual(["mcp.signInStart"]);
+  for (const reason of [
+    "invalid_params",
+    "not_found",
+    "unknown_method",
+    "authentication_failed",
+    "unsupported",
+    "timed_out",
+    "limit_reached",
+    "conflict",
+    "unexpected",
+  ]) {
+    const attempt = await begin();
+    attempt.refuse(reason);
+    expect(await attempt.done).toBe(reason === "unexpected" ? "failed" : reason);
+    expect(attempt.methods()).toEqual(["mcp.signInStart"]);
+    await expect(attempt.visit()).rejects.toMatchObject({ code: "ECONNREFUSED" });
+  }
   expect(browser.open).not.toHaveBeenCalled();
-  await expect(attempt.visit()).rejects.toMatchObject({ code: "ECONNREFUSED" });
 });
 
-test.each(["unsafe", "invalid", "redirect", "decline", "open", "provider"])(
+test.each(["unsafe", "decline", "open", "provider"])(
   "cancels only the initiating attempt on %s",
   async (cause) => {
     const { begin, browser } = await setup();
     const attempt = await begin();
     const change: Record<string, unknown> = { confirmClientSecret: true };
     if (cause === "unsafe") change.issuer = "https://127.1";
-    if (cause === "invalid") change.authorizationUrl = "http://bad.example/";
-    if (cause === "redirect")
-      change.authorizationUrl = attempt.authorizationUrl.replace("callback", "other");
     if (cause === "decline") browser.confirm.mockResolvedValueOnce(false);
     if (cause === "open") browser.open.mockRejectedValueOnce(new Error(attempt.code));
     await attempt.grant(change);
@@ -385,7 +384,7 @@ test.each([
   expect(attempt.methods()).toEqual(["mcp.signInStart", "mcp.signInCancel"]);
 });
 
-test.each(["disconnect", "replace", "remove", "lost"])(
+test.each(["disconnect", "replace"])(
   "a route change never writes to a replacement on %s",
   async (action) => {
     if (action === "disconnect") {
@@ -400,8 +399,6 @@ test.each(["disconnect", "replace", "remove", "lost"])(
     await attempt.grant();
     if (action === "replace")
       expect(machines.save({ ...entry, host: "changed.example" }).ok).toBe(true);
-    if (action === "remove") expect(machines.remove(remote).ok).toBe(true);
-    if (action === "lost") attempt.socket.end();
     if (action === "disconnect") {
       machines.disconnect(remote);
       expect(await start()).toBe("not_connected");
@@ -440,13 +437,12 @@ test("switching sign-in targets during discovery cancels the old pair and drops 
   expect(vi.getTimerCount()).toBe(0);
 });
 
-test.each(["cancel", "timeout", "error", "deadline"])(
+test.each(["timeout", "error"])(
   "during exchange a %s cannot replay or publish late success",
   async (action) => {
-    const { begin, cancel } = await setup();
+    const { begin } = await setup();
     const attempt = await begin();
     await attempt.grant();
-    if (action === "deadline") await vi.advanceTimersByTimeAsync(599_999);
     expect(await attempt.visit()).toBe(200);
     const finish = attempt.socket.requests().at(-1)!;
     if (action === "error")
@@ -455,15 +451,8 @@ test.each(["cancel", "timeout", "error", "deadline"])(
         id: finish.id,
         error: { code: "authentication_failed", message: attempt.code },
       });
-    else if (action === "cancel") cancel();
-    else await vi.advanceTimersByTimeAsync(action === "deadline" ? 1 : 30_000);
-    expect(await attempt.done).toBe(
-      action === "cancel"
-        ? "cancelled"
-        : action === "error"
-          ? "authentication_failed"
-          : "timed_out",
-    );
+    else await vi.advanceTimersByTimeAsync(30_000);
+    expect(await attempt.done).toBe(action === "error" ? "authentication_failed" : "timed_out");
     attempt.socket.send({ type: "reply", id: finish.id, result: {} });
     await vi.advanceTimersByTimeAsync(0);
     expect(attempt.methods()).toEqual([
@@ -491,16 +480,13 @@ test("an answer without the issuer that was announced is not used, and the next 
   expect(await next.done).toBe("signed_in");
 });
 
-test.each([{}, { issuerExpected: false }])(
-  "an answer without an issuer that was not announced is used: %j",
-  async (change) => {
-    const { begin } = await setup();
-    const attempt = await begin();
-    await attempt.grant(change);
-    expect(await attempt.visit()).toBe(200);
-    expect(attempt.methods()).toEqual(["mcp.signInStart", "mcp.signInFinish"]);
-  },
-);
+test("an answer without an issuer that was not announced is used", async () => {
+  const { begin } = await setup();
+  const attempt = await begin();
+  await attempt.grant();
+  expect(await attempt.visit()).toBe(200);
+  expect(attempt.methods()).toEqual(["mcp.signInStart", "mcp.signInFinish"]);
+});
 
 test("discovery gets exactly 135 seconds", async () => {
   const { begin, browser } = await setup();

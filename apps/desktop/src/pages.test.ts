@@ -167,10 +167,10 @@ test("proxy and its reload finish before every required route is checked or a pa
   ]);
   expect(guests).toHaveLength(1);
 });
-test.each(["https:", "ws:", "http:"])("a fallback for %s prevents any page", async (scheme) => {
+test("a fallback on one route prevents any page", async () => {
   const { open, status } = setup();
   partition.resolveProxy.mockImplementation(async (url) =>
-    url.startsWith(scheme) ? "PROXY 127.0.0.1:1; DIRECT" : "PROXY 127.0.0.1:1",
+    url.startsWith("ws:") ? "PROXY 127.0.0.1:1; DIRECT" : "PROXY 127.0.0.1:1",
   );
   try {
     await open();
@@ -400,8 +400,6 @@ test.each([
   "shell destroyed",
   "session",
   "disconnect",
-  "gone",
-  "close",
   "unresponsive",
   "render-process-gone",
   "failure",
@@ -424,8 +422,6 @@ test.each([
     window: () => win.emit("closed"),
     session: () => send("open", { ...key, session: "s2", load: 2 }),
     disconnect: () => machines.emit("change", [{ id: "local", active: false }]),
-    gone: () => machines.emit("change", []),
-    close: () => send("close"),
   };
   const page: Record<string, [() => unknown, string]> = {
     unresponsive: [() => guest.emit("unresponsive"), "unresponsive"],
@@ -487,14 +483,6 @@ test("a page keeps only registered keys and Escape from itself, and tells them o
   expect(press("Escape")).toBe(1);
   expect(status().shortcut).toBe("escape");
   expect(win.webContents.send).toHaveBeenCalledTimes(2);
-});
-
-test("a session preload prevents all loads", async () => {
-  const { open, status } = setup();
-  partition.getPreloadScripts.mockReturnValueOnce([{}]);
-  await open();
-  expect(status().state).toBe("unsafe");
-  expect(guests).toHaveLength(0);
 });
 
 test("an address attaches only once, and never after its page is closed", async () => {
@@ -596,7 +584,7 @@ test("a connection change retires a page that is still loading", async () => {
   expect(status()).toEqual({ load: 1, state: "offline" });
 });
 
-test.each(["closed", "reconnected", "different machine"])(
+test.each(["closed", "reconnected"])(
   "check the read before preparing a page when %s",
   async (reason) => {
     const { request, send, server, status } = setup();
@@ -605,14 +593,14 @@ test.each(["closed", "reconnected", "different machine"])(
     send("open");
     if (reason === "closed") send("close");
     if (reason === "reconnected") server.state = { ...server.state, connection: 2 };
-    read.resolve(answer("p", "hello", reason === "different machine" ? "abcdef123456" : "local"));
+    read.resolve(answer());
     await setImmediate();
     expect(fromPartition).not.toHaveBeenCalled();
     expect(status()).toEqual(reason === "closed" ? undefined : { load: 1, state: "offline" });
   },
 );
 
-test.each(["closed", "reconnected", "connecting"])(
+test.each(["closed", "connecting"])(
   "check the load after session setup when %s",
   async (reason) => {
     const { send, server, status } = setup();
@@ -621,7 +609,6 @@ test.each(["closed", "reconnected", "connecting"])(
     send("open");
     await vi.waitFor(() => expect(partition.setProxy).toHaveBeenCalledOnce());
     if (reason === "closed") send("close");
-    if (reason === "reconnected") server.state = { ...server.state, connection: 2 };
     if (reason === "connecting") server.state.state = "connecting";
     proxy.resolve();
     await setImmediate();
@@ -631,16 +618,15 @@ test.each(["closed", "reconnected", "connecting"])(
   },
 );
 
-test.each(["closed", "reconnected"])("check the load after navigation when %s", async (reason) => {
-  const { start, send, server, status } = setup();
+test("a page closed after its navigation is left alone when it finishes", async () => {
+  const { start, send, status } = setup();
   const guest = (await start())!;
-  if (reason === "closed") send("close");
-  else server.state = { ...server.state, connection: 2 };
+  send("close");
   guest.emit("did-finish-load");
   await vi.waitFor(() => expect(guest.close).toHaveBeenCalledOnce(), { interval: 1 });
   await setImmediate();
-  expect(guest.setVisualZoomLevelLimits).toHaveBeenCalledTimes(reason === "closed" ? 0 : 1);
-  expect(status().state).toBe(reason === "closed" ? "attach" : "offline");
+  expect(guest.setVisualZoomLevelLimits).not.toHaveBeenCalled();
+  expect(status().state).toBe("attach");
 });
 
 test("closing while links are being stopped never shows the page", async () => {

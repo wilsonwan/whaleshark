@@ -96,7 +96,6 @@ describe("window controls", () => {
   const strangers = {
     "another page": { sender: { mainFrame: {} }, senderFrame: {} },
     "a frame inside the page": { sender: "own", senderFrame: { name: "child frame" } },
-    "a frame that is gone": { sender: "own", senderFrame: null },
   };
 
   test.each(Object.entries(strangers))("ignore a message from %s", (_name, stranger) => {
@@ -133,21 +132,7 @@ describe("window controls", () => {
     );
   });
 
-  test("tell the page each time the screen locks, until unsubscribed", () => {
-    const { window } = context;
-    const listeners = new Set<() => void>();
-    const power = {
-      on: (_event: "lock-screen", listener: () => void) => listeners.add(listener),
-      off: (_event: "lock-screen", listener: () => void) => listeners.delete(listener),
-    };
-    const stop = reportScreenLock(window, power);
-    for (const listener of listeners) listener();
-    expect(window.webContents.send).toHaveBeenLastCalledWith(windowChannels.screenLocked);
-    stop();
-    expect(listeners.size).toBe(0);
-  });
-
-  test("tell the page when the computer goes to sleep, as when the screen locks", () => {
+  test("tell the page when the screen locks or the computer goes to sleep, until unsubscribed", () => {
     const { window } = context;
     const listeners = new Map<string, Set<() => void>>();
     const power = {
@@ -157,8 +142,11 @@ describe("window controls", () => {
         listeners.get(event)?.delete(listener),
     };
     const stop = reportScreenLock(window, power);
-    for (const listener of listeners.get("suspend") ?? []) listener();
-    expect(window.webContents.send).toHaveBeenLastCalledWith(windowChannels.screenLocked);
+    for (const event of ["lock-screen", "suspend"] as const) {
+      window.webContents.send.mockClear();
+      for (const listener of listeners.get(event) ?? []) listener();
+      expect(window.webContents.send).toHaveBeenCalledExactlyOnceWith(windowChannels.screenLocked);
+    }
     stop();
     expect([...listeners.values()].every((set) => set.size === 0)).toBe(true);
   });

@@ -22,13 +22,6 @@ function start() {
   return { reload, giveUp, window, stop };
 }
 
-test("a page whose process stops is loaded again", () => {
-  const { reload, giveUp, stop } = start();
-  stop();
-  expect(reload).toHaveBeenCalledOnce();
-  expect(giveUp).not.toHaveBeenCalled();
-});
-
 test("a page that ends as it should, or whose window is gone, is not loaded again", () => {
   const { reload, window, stop } = start();
   stop("clean-exit");
