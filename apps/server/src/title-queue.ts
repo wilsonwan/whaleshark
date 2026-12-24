@@ -48,7 +48,10 @@ interface CleanUpRequest {
 interface TitleJob {
   result:
     | { session: string }
-    | { resolve: (answer: string | undefined) => void; urgent?: true }
+    | {
+        resolve: (answer: string | undefined) => void;
+        kind: "branch_name" | "commit" | "pull_request";
+      }
     | CleanUpRequest;
   text: string;
   write: NonNullable<AgentAdapter["title"]>;
@@ -58,7 +61,7 @@ interface TitleJob {
   controller: AbortController;
 }
 
-const urgent = ({ result }: TitleJob) => "urgent" in result && result.urgent === true;
+const urgent = ({ result }: TitleJob) => "kind" in result && result.kind === "branch_name";
 
 interface TitleQueueOptions {
   clock: SessionClock;
@@ -92,13 +95,16 @@ export class TitleQueue {
       this.#enqueue({ session }, prefix(text, 2000), sent, adapter.title.bind(adapter), adapter.id);
   }
 
-  pullRequest(
+  gitText(
+    kind: "commit" | "pull_request",
     text: string,
     startedAt: number,
     write: TitleJob["write"],
     agent?: string,
   ): Promise<string | undefined> {
-    return new Promise((resolve) => this.#enqueue({ resolve }, text, startedAt, write, agent));
+    return new Promise((resolve) =>
+      this.#enqueue({ resolve, kind }, text, startedAt, write, agent),
+    );
   }
 
   /** Runs at once beside the other jobs, because a start waits for it. */
@@ -111,7 +117,7 @@ export class TitleQueue {
   ): Promise<string | undefined> {
     return new Promise((resolve) => {
       const job = this.#enqueue(
-        { resolve, urgent: true },
+        { resolve, kind: "branch_name" },
         prefix(text, 2000),
         startedAt,
         write,
@@ -264,13 +270,7 @@ export class TitleQueue {
       "short_text",
       {
         "whaleshark.short_text":
-          "session" in result
-            ? "title"
-            : "complete" in result
-              ? "clean_up"
-              : urgent(job)
-                ? "branch_name"
-                : "pull_request",
+          "session" in result ? "title" : "complete" in result ? "clean_up" : result.kind,
         [genAi.agent]: known(genAi.agent, job.agent),
         [genAi.conversation]: "session" in result ? result.session : undefined,
         "whaleshark.queued": Math.max(0, this.#options.clock.now() - job.queued) / 1000,

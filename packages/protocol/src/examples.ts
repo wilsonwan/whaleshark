@@ -6628,6 +6628,26 @@ const gitPush = {
   ],
 };
 
+const gitWriteMessage = {
+  params: [
+    { session: sessionId, staged: false },
+    { session: sessionId, staged: true },
+    { session: sessionId, staged: false, paths: ["src/login.ts"] },
+  ],
+  result: [
+    { message: "Add the discount code", generated: true },
+    { message: "", generated: false },
+  ],
+};
+
+const gitStartBranch = {
+  params: [{ target: gitSessionTarget, hint: "Add the discount code" }],
+  result: [
+    { branch: "add-the-discount-code", status: statusAfterWrite },
+    { branch: "add-the-discount-code-2", status: null },
+  ],
+};
+
 const fileVersion = "2049-1835521-4182-1765451100123456789";
 const runLine = '{"run": 1, "status": "passed"}\n';
 const runPage = runLine.repeat(Math.floor((1024 * 1024) / runLine.length));
@@ -7069,6 +7089,8 @@ export const methodExamples: Record<
   "git.fetch": gitFetch,
   "git.pull": gitPull,
   "git.push": gitPush,
+  "git.writeMessage": gitWriteMessage,
+  "git.startBranch": gitStartBranch,
   "pullRequests.watch": pullWatch,
   "pullRequests.get": pullGet,
   "pullRequests.refresh": pullRefresh,

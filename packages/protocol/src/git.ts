@@ -321,6 +321,40 @@ export const gitCommitResultSchema = z.object({
   status: statusAfterWrite,
 });
 
+export const gitWriteMessageParamsSchema = z.object({
+  session: entityIdSchema,
+  /** Describes only what is staged. Without it, every change in the folder. */
+  staged: z.boolean(),
+  /** Describes only these files, staged or not. A rename needs both of its paths. */
+  paths: distinctPaths.optional(),
+});
+
+/** In characters. */
+export const maxGitWrittenMessageLength = 200;
+
+export const gitWriteMessageResultSchema = z.object({
+  /** One line, empty when there is nothing to describe. */
+  message: z
+    .string()
+    .refine(
+      (message) => !longerThan(message, maxGitWrittenMessageLength) && !/[\r\n]/.test(message),
+      `expected one line of at most ${maxGitWrittenMessageLength} characters`,
+    ),
+  /** False when no model wrote it, and it is the title of the session. */
+  generated: z.boolean(),
+});
+
+export const gitStartBranchParamsSchema = z.object({
+  target: gitTargetSchema,
+  /** What the branch is for. The server makes the name from it. */
+  hint: boundedText(maxGitCommitMessageLength),
+});
+
+export const gitStartBranchResultSchema = z.object({
+  branch: boundedText(maxPathLength),
+  status: statusAfterWrite,
+});
+
 export const gitTargetParamsSchema = z.object({ target: gitTargetSchema });
 
 export const gitPullResultSchema = z.object({

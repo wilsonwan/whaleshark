@@ -380,7 +380,7 @@ const DiffBlock = memo(function DiffBlock({
               <span
                 className={cx(
                   "pr-3",
-                  wrap ? "min-w-0 break-all whitespace-pre-wrap" : "whitespace-pre",
+                  wrap ? "min-w-0 wrap-break-word whitespace-pre-wrap" : "whitespace-pre",
                 )}
               >
                 {line ? <Tokens tokens={line} /> : <Revealed text={row.text} />}
@@ -438,7 +438,7 @@ function SplitSide({
       <span
         className={cx(
           "min-w-0 pr-3",
-          wrap ? "break-all whitespace-pre-wrap" : "overflow-hidden whitespace-pre",
+          wrap ? "min-w-0 wrap-break-word whitespace-pre-wrap" : "overflow-hidden whitespace-pre",
         )}
       >
         {drawn ? <Tokens tokens={drawn} /> : <Revealed text={row.text} />}

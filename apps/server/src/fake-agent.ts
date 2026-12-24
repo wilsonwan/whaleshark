@@ -41,7 +41,7 @@ const eventTypes = new Set([
 async function fakeTitle(
   { text, folder, signal, processes, env, model, thinkingLevel }: TitleOptions,
   answer: TitleAnswer,
-  operation: "--title" | "--pull-request" | "--clean-up",
+  operation: "--title" | "--pull-request" | "--commit" | "--clean-up",
   { clock, models }: FakeOptions,
 ): Promise<string> {
   signal.throwIfAborted();
@@ -134,6 +134,8 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
       fakeTitle(request, options.titleAnswer ?? "normal", "--clean-up", options),
     pullRequestText: (request) =>
       fakeTitle(request, options.titleAnswer ?? "normal", "--pull-request", options),
+    commitText: (request) =>
+      fakeTitle(request, options.titleAnswer ?? "normal", "--commit", options),
     check: async () => ({ state: "ready", version: null }),
     async readLimits({ signal }) {
       if (options.limits === "limits-fail")

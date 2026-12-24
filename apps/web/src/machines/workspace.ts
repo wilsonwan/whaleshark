@@ -235,6 +235,8 @@ function bindTools(machine: string, tools: Tools, source: SessionSource): Tools 
       baseFiles: (id) => call(id, (key) => git.baseFiles(key)),
       stage: (id, change) => call(id, (key) => git.stage(key, change)),
       unstage: (id, change) => call(id, (key) => git.unstage(key, change)),
+      writeMessage: (id, staged) => call(id, (key) => git.writeMessage(key, staged)),
+      startBranch: (id, hint) => call(id, (key) => git.startBranch(key, hint)),
       commit: (id, text) => call(id, (key) => git.commit(key, text)),
       fetch: (id) => call(id, (key) => git.fetch(key)),
       pull: (id) => call(id, (key) => git.pull(key)),

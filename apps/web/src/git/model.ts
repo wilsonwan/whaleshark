@@ -303,7 +303,7 @@ export function commitAvailability(
 ): Availability {
   if (!moment.connected) return refuse(notConnected);
   if (message.trim() === "") return refuse("Write a commit message");
-  if (repository.counts.staged === 0) return refuse("Stage files to commit");
+  if (isClean(repository)) return refuse("There are no changes to commit");
   if (repository.counts.conflicted > 0) return refuse("Resolve the conflicts first");
   if (repository.operation !== null) {
     return refuse(`${operationPhrase(repository.operation)} is in progress`);

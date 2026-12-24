@@ -9,7 +9,7 @@ export async function testTitle(
   answer: string,
   text: string,
   options: Record<string, unknown>,
-  operation: "--title" | "--pull-request" | "--clean-up" = "--title",
+  operation: "--title" | "--pull-request" | "--commit" | "--clean-up" = "--title",
 ): Promise<string> {
   const folder = process.cwd();
   const files = readdirSync(folder);
@@ -61,6 +61,8 @@ export async function testTitle(
         return text;
     }
   }
+  if (operation === "--commit" && ["normal", "held", "retry"].includes(answer))
+    return "Update " + text.split("\nFiles\n")[1]?.split(" ")[1] + ".";
   if (operation === "--pull-request") {
     const title = "Title: Update " + text.split("\nBranch\n")[1]?.split("\n")[0] + ".";
     const description = "Review @alice and @org/team.";

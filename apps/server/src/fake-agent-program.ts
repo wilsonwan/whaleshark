@@ -14,7 +14,12 @@ const [
 ] = process.argv.slice(2);
 
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
-if (sessionId === "--title" || sessionId === "--pull-request" || sessionId === "--clean-up") {
+if (
+  sessionId === "--title" ||
+  sessionId === "--pull-request" ||
+  sessionId === "--commit" ||
+  sessionId === "--clean-up"
+) {
   const { testTitle } = await import("./test-title.ts");
   const line: unknown = (await once(input, "line"))[0];
   if (typeof line !== "string") process.exit(1);

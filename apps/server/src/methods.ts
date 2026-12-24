@@ -56,6 +56,7 @@ import { listSessionPorts } from "./session-ports.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
+import { CommitTexts } from "./commit-text.ts";
 import { GitWriter, GitWriteSlots } from "./git-write.ts";
 import { Guests } from "./guests/index.ts";
 import { foldersOf } from "./guests/folders.ts";
@@ -617,6 +618,14 @@ function serverHandlers(
     clock: sessionClock,
     targets: gitTargets,
     slots: gitSlots,
+    log: parts.log,
+    branchNaming: () => settings.values,
+  });
+  const commitTexts = new CommitTexts({
+    dataDir: parts.dataDir,
+    sessions,
+    forges,
+    clock: sessionClock,
     log: parts.log,
   });
   const pullRequests = new PullRequests({
@@ -1208,6 +1217,8 @@ function serverHandlers(
       if (params.target.session) pullRequests.after(params.target.session, "push");
       return result;
     },
+    "git.writeMessage": (params) => commitTexts.write(params),
+    "git.startBranch": (params) => gitWriter.startBranch(params),
     "links.list": (params) => pullRequests.list(params),
     "links.refresh": (params) => pullRequests.refreshLinks(params),
     "links.get": (params) => pullRequests.getLink(params),

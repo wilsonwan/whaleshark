@@ -9,6 +9,11 @@ export const pullRequest = [
   "Write a short imperative title of at most 72 code points and a Markdown description of what changed and why, listing the main changes.",
   "Use only supplied facts. Mention testing only if supplied. Include no greeting, attribution, footer or trailer.",
 ].join(" ");
+export const commitText = [
+  "Return only the text of a commit for the patch: one imperative line of at most 72 code points, naming what the change does.",
+  "Commits are earlier ones: follow their language and style, and do not describe them.",
+  "Use only supplied facts. Include no quotes, attribution or trailer.",
+].join(" ");
 export const cleanUp =
   "Correct likely misheard terms in the dictated message. Return only the text, keeping everything else exactly as given.";
 

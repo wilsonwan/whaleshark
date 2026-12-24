@@ -152,6 +152,11 @@ function title(text: string, scrub: Scrub) {
   return protect(subjectLine(text, scrub), maxTitleLength);
 }
 
+/** The first line of an answer as a commit's text, which a forge shows without Markdown. */
+export function textLine(text: string, scrub: Scrub = unchanged) {
+  return subjectLine(text, scrub).trim();
+}
+
 function body(text: string, scrub: Scrub) {
   const clean = normalise(scrub(text))
     .replace(/(?![\n\t])\p{Cc}/gu, "")
