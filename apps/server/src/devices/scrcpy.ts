@@ -4,7 +4,8 @@ import type { Socket } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
 import type { Adb } from "./adb.ts";
 import type { Video, VideoQuality, VideoSink } from "./platform.ts";
-import { renewMessage, ScrcpyStream } from "./scrcpy-stream.ts";
+import { controlMessage, renewMessage } from "./scrcpy-control.ts";
+import { ScrcpyStream, type ScreenSize } from "./scrcpy-stream.ts";
 import { videoProgram } from "./video-program.ts";
 
 const settings: Record<VideoQuality, { size: number; bitsPerSecond: number; pictures: number }> = {
@@ -61,7 +62,14 @@ export function scrcpyVideo(
 ): Video {
   const run = randomInt(0x7fff_ffff).toString(16).padStart(8, "0");
   const sockets = new Set<Socket>();
-  const stream = new ScrcpyStream(sink);
+  let size: ScreenSize | undefined;
+  const stream = new ScrcpyStream({
+    size: (next) => {
+      size = next;
+      sink.size(next);
+    },
+    picture: (picture) => sink.picture(picture),
+  });
   let control: Socket | undefined;
   let isDone = false;
   let printed = "";
@@ -118,5 +126,11 @@ export function scrcpyVideo(
   }
   start().catch((error: unknown) => end((error as Error).message));
 
-  return { stop, renew: () => control?.write(renewMessage) };
+  return {
+    stop,
+    renew: () => control?.write(renewMessage),
+    act: (input) => {
+      if (size) control?.write(controlMessage(input, size));
+    },
+  };
 }

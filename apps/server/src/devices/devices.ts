@@ -1,11 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
 import {
   decodeDeviceAnswer,
+  decodeDeviceInput,
   errorCode,
   maxConnectionDeviceViews,
   maxDevices,
   type Device,
   type DeviceEnding,
+  type DeviceInput,
   type DeviceList,
   type DeviceQuality,
 } from "@whaleshark/protocol";
@@ -13,6 +15,7 @@ import type { Transfers } from "../connection.ts";
 import { MethodError } from "../method-error.ts";
 import type { Call } from "../methods.ts";
 import type { SessionClock } from "../timeline.ts";
+import { Fingers } from "./fingers.ts";
 import { PictureLine } from "./picture-line.ts";
 import type { DevicePlatform } from "./platform.ts";
 import { SharedVideo } from "./shared-video.ts";
@@ -32,6 +35,7 @@ interface View {
   transfer: number;
   sendEvent: Call["sendEvent"];
   line: PictureLine;
+  fingers: Fingers;
   quality: DeviceQuality;
   unfollow(): void;
   video?: SharedVideo;
@@ -129,12 +133,15 @@ export class Devices {
       sendEvent,
       quality: this.#options.platform.video ? quality : "still",
       line,
+      fingers: new Fingers(),
       unfollow,
     };
     const received = (data: Uint8Array) => {
       const answer = decodeDeviceAnswer(data);
       if (answer?.type === "confirm") line.confirm(answer.received);
       if (answer?.type === "renew") line.restart();
+      const input = answer ? undefined : decodeDeviceInput(data);
+      if (input) this.#act(view, input);
     };
     if (!transfers.open(transfer, () => this.#remove(view), received))
       throw new MethodError(
@@ -175,9 +182,15 @@ export class Devices {
     view.video.add(view.line);
   }
 
+  #act({ video, fingers }: View, input: DeviceInput): void {
+    const own = input.type === "touch" ? fingers.touch(input) : input;
+    if (own) video?.act(own);
+  }
+
   #leave(view: View): void {
-    const { video } = view;
+    const { video, fingers } = view;
     if (!video) return;
+    for (const touch of fingers.lift()) video.act(touch);
     video.delete(view.line);
     if (video.isWatched) return;
     for (const [key, each] of this.#videos) if (each === video) this.#videos.delete(key);

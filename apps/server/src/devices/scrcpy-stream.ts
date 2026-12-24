@@ -1,8 +1,5 @@
 import type { DevicePicture } from "@whaleshark/protocol";
 
-/** The control message that asks for a new full picture. */
-export const renewMessage = Uint8Array.of(17);
-
 const headBytes = 12;
 const h264 = 0x68323634;
 const maxPacketBytes = 16 * 1024 * 1024;
