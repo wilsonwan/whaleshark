@@ -160,12 +160,15 @@ export function workWords(
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** When a running step started, moved on by the time it waited for the person. */
+export const workingSince = ({ time, waited = 0 }: ToolCall) => time + waited;
+
 export interface Activity {
   verb: string;
   subject: string;
   /** How many other steps run beside it. */
   others: number;
-  /** When it started, in milliseconds since the epoch. */
+  /** When it started, in milliseconds since the epoch, moved on by the time it waited. */
   start: number;
 }
 
@@ -179,10 +182,10 @@ export function activityOf(
   );
   const call = running.at(-1);
   if (call) {
-    const { tool, time } = call;
+    const { tool } = call;
     const verb = toolVerb(tool, "running");
     const subject = callSubject(call);
-    return { verb, subject, others: running.length - 1, start: time };
+    return { verb, subject, others: running.length - 1, start: workingSince(call) };
   }
   const last = steps.at(-1);
   const item = last && itemsOf(last).at(-1);

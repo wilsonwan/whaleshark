@@ -1737,6 +1737,9 @@ describe("requests", () => {
     answer(requestItems()[0]!.request, allow);
     expect(data()?.workingSince).toBe(started + 60_000);
     clock.advance(2000);
+    const waited = () =>
+      items(id).flatMap((item) => (item.kind === "tool" ? [item.waited ?? null] : []));
+    expect(waited()).toEqual([60_000, null]);
     end("asks", "pnpm build");
     end("runs", "pnpm test");
     report({ type: "turn-ended", outcome: "done" });
@@ -1744,6 +1747,7 @@ describe("requests", () => {
     expect(items(id).flatMap((item) => (item.kind === "tool" ? [item.duration] : []))).toEqual([
       3000, 63_000,
     ]);
+    expect(waited()).toEqual([null, null]);
   });
 
   test("a command stopped while it waits ran only until it asked", async () => {

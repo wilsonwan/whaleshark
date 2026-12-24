@@ -1,5 +1,6 @@
 import { checkName } from "./reader";
 import { useWaitingSteps } from "./waiting";
+import { workingSince } from "./work";
 import { StepIcon, stepPanel, stepRow } from "./Step";
 import { Elapsed } from "./Jobs";
 import { Check, CircleMinus, Clock, X } from "lucide-react";
@@ -243,7 +244,7 @@ export function ToolLine({
       </span>
       {waits ? null : status === "running" ? (
         <span className="shrink-0 text-muted">
-          <Elapsed start={call.time} />
+          <Elapsed start={workingSince(call)} />
         </span>
       ) : (
         <LineEnd call={call} failed={failed && !check} />

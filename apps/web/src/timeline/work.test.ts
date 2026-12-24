@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import type { TimelineItem, Tool, ToolStatus } from "./model";
+import type { TimelineItem, Tool, ToolCall, ToolStatus } from "./model";
 import { readerRows } from "./reader";
 import { approvalChoices, type ApprovalSubject } from "../requests";
 import { waitingSteps } from "./waiting";
@@ -7,7 +7,7 @@ import { activityOf, failedSteps, groupWork, itemsOf, workWords, type WorkRow } 
 
 let seq = 0;
 const base = () => ({ id: `i${++seq}`, seq, rev: seq, time: seq * 1000 });
-const step = (tool: Tool, status: ToolStatus = "done"): TimelineItem => ({
+const step = (tool: Tool, status: ToolStatus = "done"): ToolCall => ({
   ...base(),
   kind: "tool",
   tool,
@@ -151,6 +151,9 @@ test("the activity is the newest step that runs", () => {
     subject: "pnpm build",
     others: 0,
     start: first.time,
+  });
+  expect(activityOf(stepsOf({ ...first, waited: 5000 }))).toMatchObject({
+    start: first.time + 5000,
   });
   expect(activityOf(stepsOf(first, next))).toMatchObject({
     verb: "Reading",
