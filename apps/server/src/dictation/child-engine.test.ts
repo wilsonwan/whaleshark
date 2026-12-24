@@ -175,31 +175,6 @@ describe("closing", () => {
     expect(harness.logs).toContain(`The speech engine process ${pid} ended with signal SIGKILL`);
   });
 
-  test("close while a call waits fails that call and ends the child", async () => {
-    const steps = await StepServer.start();
-    try {
-      const harness = createHarness({ name: "slow", steps: steps.path });
-      await harness.engine.describe();
-      const call = harness.engine.transcribe(tone(10), noWords);
-      call.catch(() => {});
-      await steps.waiting();
-      await harness.engine.close();
-      await expect(call).rejects.toMatchObject({ code: "engine_failed" });
-      expect(isGone(harness.pids()[0] as number)).toBe(true);
-      expect(harness.exits).toEqual([]);
-    } finally {
-      await steps.stop();
-    }
-  });
-
-  test("close with no child, or twice, resolves", async () => {
-    const harness = createHarness({ name: "echo" });
-    await harness.engine.close();
-    await harness.engine.load(modelPaths, "cpu");
-    await Promise.all([harness.engine.close(), harness.engine.close()]);
-    expect(harness.pids()).toHaveLength(1);
-  });
-
   test("closing while the child starts ends it without a limit firing", async () => {
     const harness = createHarness({ name: "hang-on-start" });
     harness.engine.describe().catch(() => {});

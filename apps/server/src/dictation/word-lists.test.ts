@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, test } from "vite-plus/test";
-import { wordListTermSchema } from "@whaleshark/protocol";
+import { followedLists, wordListTermSchema } from "@whaleshark/protocol";
 import { setupConnection } from "../test-connection.ts";
 import { migrations } from "../migrations.ts";
 import { openStorage } from "../storage.ts";
@@ -219,21 +220,25 @@ test("each list holds 500 entries, merged newest first with project priority", (
   const { connect, db, clock } = setup();
   project(db);
   const client = connect();
-  const lists = new WordLists(
-    { db, log: () => {} },
-    new SavedSettings(db, () => clock.now()),
-    clock,
-  );
-  for (const list of [null, "p"]) {
-    for (let i = 0; i < 500; i++) {
-      clock.advance(1);
-      const heardAs = i === 0 ? (list ? ["shared"] : ["shared", "p1", "other"]) : [];
-      lists.write({ project: list, term: (list ?? "home") + i, heardAs });
-    }
+  const saved = new SavedSettings(db, () => clock.now());
+  const lists = new WordLists({ db, log: () => {} }, saved, clock);
+  const personal = Array.from({ length: 499 }, (_, i) => {
+    clock.advance(1);
+    const heardAs = i === 0 ? ["shared", "p1", "other"] : [];
+    return { id: `home-${i}`, term: `home${i}`, heardAs, updated: clock.now() };
+  });
+  const partOf = (term: string) => createHash("sha256").update(term).digest("hex").slice(0, 32);
+  saved.change(followedLists.words, new Map(personal.map((entry) => [partOf(entry.term), entry])));
+  clock.advance(1);
+  lists.write({ project: null, term: "home499", heardAs: [] });
+  for (let i = 0; i < 500; i++) {
+    clock.advance(1);
+    lists.write({ project: "p", term: `p${i}`, heardAs: i === 0 ? ["shared"] : [] });
+  }
+  for (const list of [null, "p"])
     expect(
       client.call("dictation.addTerm", { project: list, term: "extra", heardAs: [] }).error?.code,
     ).toBe("word_list_full");
-  }
   const merged = lists.merged("p");
   expect(merged).toHaveLength(1000);
   expect(merged[0].term).toBe("p499");

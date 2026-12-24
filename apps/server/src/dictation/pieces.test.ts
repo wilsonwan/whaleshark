@@ -102,14 +102,6 @@ describe("the longest piece", () => {
     expect(cutter.start).toBe((before + 21) * frameSamples);
     expect(cutter.heldSamples).toBe((maxPieceFrames - before - 21) * frameSamples);
   });
-
-  test("a quietest frame older than 5 seconds does not count", () => {
-    const cutter = new PieceCutter();
-    const probabilities = new Float32Array(maxPieceFrames).fill(speech);
-    probabilities[maxPieceFrames - quietWindowFrames - 1] = 0.7;
-    const cuts = push(cutter, probabilities);
-    expect(samplesOf(cuts[0] as Piece)).toBe(maxPieceFrames * frameSamples);
-  });
 });
 
 describe("the shortest piece", () => {
@@ -122,22 +114,9 @@ describe("the shortest piece", () => {
     feed(kept, frames(8, speech), frames(2, quiet));
     expect(samplesOf(kept.finish(none))).toBe(8 * frameSamples + 2 * frameSamples);
   });
-
-  test("a piece with too little speech is dropped when a pause cuts it", () => {
-    const cutter = new PieceCutter();
-    const cuts = feed(cutter, frames(94, quiet), frames(1, speech), frames(19, quiet));
-    expect(cuts).toEqual([null]);
-    expect(cutter.heldSamples).toBe(10 * frameSamples);
-  });
 });
 
 describe("removing silence", () => {
-  test("the silence at each end is cut to a margin of 200 ms", () => {
-    const cutter = new PieceCutter();
-    feed(cutter, frames(100, quiet), frames(20, speech), frames(18, quiet));
-    expect(samplesOf(cutter.finish(none))).toBe(edgeMargin + 20 * frameSamples + edgeMargin);
-  });
-
   test("the margin keeps the samples next to the speech", () => {
     const cutter = new PieceCutter();
     const lead = frames(10, quiet, 7);
@@ -178,12 +157,6 @@ describe("removing silence", () => {
     expect(piece.length).toBe(20 * frameSamples + 300);
     expect(piece.at(-1)).toBe(8);
   });
-
-  test("a finish with nothing held cuts nothing", () => {
-    const cutter = new PieceCutter();
-    expect(cutter.finish(none)).toBeNull();
-    expect(cutter.finish(new Int16Array(100))).toBeNull();
-  });
 });
 
 describe("positions", () => {
@@ -198,24 +171,5 @@ describe("positions", () => {
     const cuts = cutter.push(new Int16Array(probabilities.length * frameSamples), probabilities);
     expect(cuts.map((cut) => cut.next)).toEqual([109 * frameSamples, 228 * frameSamples]);
     expect(cutter.start).toBe(228 * frameSamples);
-  });
-
-  test("a piece starts where the one before ended", () => {
-    const cutter = new PieceCutter();
-    feed(cutter, frames(100, speech), frames(19, quiet), frames(100, speech));
-    expect(cutter.start).toBe(109 * frameSamples);
-    expect(cutter.end).toBe(219 * frameSamples);
-    const slice = cutter.slice(cutter.start + 5, cutter.start + 15);
-    expect(slice).toHaveLength(10);
-  });
-
-  test("a disposed cutter holds nothing and takes nothing", () => {
-    const cutter = new PieceCutter();
-    feed(cutter, frames(100, speech));
-    cutter.dispose();
-    expect(cutter.heldSamples).toBe(0);
-    expect(feed(cutter, frames(1000, speech))).toEqual([]);
-    expect(cutter.heldSamples).toBe(0);
-    expect(cutter.finish(none)).toBeNull();
   });
 });

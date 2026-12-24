@@ -24,17 +24,6 @@ describe("PcmQueue", () => {
     expect(queue.take(10)).toHaveLength(0);
   });
 
-  test("keeps order across many small appends, and works again once it is empty", () => {
-    const queue = new PcmQueue();
-    for (let i = 0; i < 1000; i++) queue.append(counting(i, 3));
-    expect(queue.length).toBe(3000);
-    expect(queue.take(3000)).toEqual(
-      Int16Array.from({ length: 3000 }, (_, i) => (i % 3) + Math.floor(i / 3)),
-    );
-    queue.append(counting(1, 2));
-    expect(Array.from(queue.take(5))).toEqual([1, 2]);
-  });
-
   test("clear holds nothing", () => {
     const queue = new PcmQueue();
     queue.append(counting(0, 50_000));

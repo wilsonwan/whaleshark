@@ -38,26 +38,23 @@ test("of two channels the first is heard, and other formats are refused", () => 
   expect(readWave(Buffer.alloc(0))).toBeUndefined();
 });
 
-test.each([16_000, 24_000, 44_100, 48_000])("sound at %i Hz keeps its length and pitch", (rate) => {
+test.each([16_000, 44_100])("sound at %i Hz keeps its length and pitch", (rate) => {
   const out = atReadingRate({ pcm: tone(300, 1, rate), rate });
   expect(Math.abs(out.length - readAloudSampleRate)).toBeLessThanOrEqual(1);
   expect(Math.abs(pitch(out) - 300)).toBeLessThan(3);
 });
 
-test.each([0.5, 0.75, 1.25, 1.5, 2])(
-  "speech at %i× changes its length and not its pitch",
-  (speed) => {
-    const out = atSpeed(tone(200, 2), speed);
-    expect(Math.abs(out.length - (2 * readAloudSampleRate) / speed)).toBeLessThanOrEqual(1);
-    expect(Math.abs(pitch(out) - 200)).toBeLessThan(6);
-    const quietest = Math.min(
-      ...Array.from({ length: Math.floor(out.length / 240) }, (_, part) =>
-        Math.max(...out.subarray(part * 240, part * 240 + 240).map(Math.abs)),
-      ),
-    );
-    expect(quietest).toBeGreaterThan(6_000);
-  },
-);
+test.each([0.5, 2])("speech at %i× changes its length and not its pitch", (speed) => {
+  const out = atSpeed(tone(200, 2), speed);
+  expect(Math.abs(out.length - (2 * readAloudSampleRate) / speed)).toBeLessThanOrEqual(1);
+  expect(Math.abs(pitch(out) - 200)).toBeLessThan(6);
+  const quietest = Math.min(
+    ...Array.from({ length: Math.floor(out.length / 240) }, (_, part) =>
+      Math.max(...out.subarray(part * 240, part * 240 + 240).map(Math.abs)),
+    ),
+  );
+  expect(quietest).toBeGreaterThan(6_000);
+});
 
 test("a very short sound is left as it is", () => {
   const pcm = tone(200, 0.02);

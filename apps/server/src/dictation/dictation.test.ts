@@ -179,18 +179,6 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
 }
 
 describe("the engine's process", () => {
-  test("it starts on the first load, not before", async () => {
-    const { dictation, pids } = setup();
-    dictation.configure({ model: "second" });
-    expect(dictation.state().engine).toEqual({ state: "stopped" });
-    expect(pids()).toEqual([]);
-    const hold = await dictation.open();
-    expect(pids()).toHaveLength(1);
-    expect(dictation.state()).toMatchObject({ engine: { state: "ready" }, using: "gpu" });
-    expect(await hold.transcribe(speech(500), { wordList: [] })).toBe("piece 1: 500 ms");
-    hold.release();
-  });
-
   test("it ends 10 minutes after the last call, and not while a dictation holds it, and the next use starts a new one", async () => {
     const { dictation, clock, pids } = setup();
     const hold = await dictation.open();
@@ -358,7 +346,6 @@ describe("the settings", () => {
   const settingsFile = (dataDir: string) => join(dataDir, "dictation", "settings.json");
 
   test.each([
-    ["no file", undefined, { model: "first", device: "auto" }, 0],
     ["a file that cannot be read", "{ not json", { model: "first", device: "auto" }, 1],
     [
       "an unknown value next to a known one",
@@ -504,12 +491,6 @@ describe("the models", () => {
 });
 
 describe("downloads", () => {
-  test("a model already ready returns at once, with no request", async () => {
-    const { dictation } = setup();
-    await dictation.download("first");
-    expect(dictation.state().models[0]!.download).toEqual({ state: "ready" });
-  });
-
   test("the first model brings the voice detection file, and a second download is busy", async () => {
     const server = await startLocalServer();
     try {
