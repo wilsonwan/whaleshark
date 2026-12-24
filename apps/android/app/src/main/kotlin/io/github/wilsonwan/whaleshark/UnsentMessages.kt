@@ -1,6 +1,5 @@
 package io.github.wilsonwan.whaleshark
 
-import androidx.compose.runtime.snapshotFlow
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
@@ -10,7 +9,6 @@ import java.util.UUID
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Sends what waits for the sessions of one computer, one after the other in each. */
@@ -188,8 +186,8 @@ internal class UnsentMessages(private val machine: MachineSessions) {
             }
         }
         var result = write(delivery)
-        if (late && delivery != Delivery.QUEUE && row.queue != null && result.waits())
-            result = write(Delivery.QUEUE)
+        val others = if (late && row.queue != null) message.delivery.whileRunning() else emptyList()
+        for (other in others - setOfNotNull(delivery)) if (result.waits()) result = write(other)
         val same = machine.connection === connection
         when {
             result is Success -> {
@@ -243,11 +241,8 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         box: DraftKey = place,
         draft: Draft = message.content.draft(),
     ): Boolean {
-        val drafts = machine.drafts
-        snapshotFlow { drafts.reserved(box) }.first { !it }
+        machine.drafts.giveBack(box, draft, why)
         outbox.change(place) { all -> all.filter { it.key != message.key } }
-        drafts.giveBack(box, draft)
-        drafts.warnings[box] = why
         outbox.save()
         return true
     }
@@ -291,10 +286,13 @@ internal fun UnsentMessage.isIn(item: TimelineItem) =
 
 private fun Delivery?.now(row: EntityData.Session) =
     when {
-        row.running -> if (this == Delivery.STEER) this else Delivery.QUEUE
+        row.running -> whileRunning().first()
         this == Delivery.STEER -> Delivery.START
         else -> this
     }
+
+private fun Delivery?.whileRunning() =
+    if (this == Delivery.STEER) listOf(Delivery.STEER, Delivery.QUEUE) else listOf(Delivery.QUEUE)
 
 private fun SessionResult<Unit>?.waits() =
     this is Failure && (code == ErrorCodes.SESSION_BUSY || code == ErrorCodes.UNSUPPORTED)

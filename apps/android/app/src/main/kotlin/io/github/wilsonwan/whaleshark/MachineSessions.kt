@@ -259,7 +259,9 @@ internal class MachineSessions(
                         controls.request?.let { old ->
                             if (summary != null) controls.files.carry(old, summary)
                         }
-                        controls.request?.leave(ended = !removed && key == id && summary == null)
+                        controls.request?.let { old ->
+                            old.leave(ended = epoch != null && summary?.id != old.summary.id)
+                        }
                         if (summary != null && controls.failure == ENDED_REQUEST)
                             controls.failure = null
                         controls.request = null

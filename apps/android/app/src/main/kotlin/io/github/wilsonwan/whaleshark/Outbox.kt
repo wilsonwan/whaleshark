@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.protocol.Delivery
 import io.github.wilsonwan.whaleshark.protocol.QueueEntry
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -45,10 +46,14 @@ internal data class UnsentMessage(
 }
 
 /** The messages that wait on this phone, oldest first. [files] keeps them when the app closes. */
-internal class Outbox(private val files: OutboxFiles? = null) {
+internal class Outbox(
+    private val files: OutboxFiles? = null,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+) {
     private var entries by mutableStateOf<Map<DraftKey, List<UnsentMessage>>>(emptyMap())
     private var arriving by mutableStateOf<Map<DraftKey, List<UnsentMessage>>>(emptyMap())
     private var written = emptyMap<DraftKey, List<UnsentMessage>>()
+    private var loaded = false
     private val saving = Mutex()
 
     operator fun get(key: DraftKey) = entries[key].orEmpty()
@@ -79,19 +84,24 @@ internal class Outbox(private val files: OutboxFiles? = null) {
         arriving = arriving.filterKeys { it.machine != id }
     }
 
-    suspend fun load() {
-        val kept = withContext(Dispatchers.IO) { files?.read() }.orEmpty()
-        written = kept
-        entries = kept + entries
+    /** Puts the messages that the phone kept before those written since the app opened. */
+    suspend fun load() = saving.withLock { read() }
+
+    private suspend fun read() {
+        if (loaded || files == null) return
+        written = withContext(io) { files.read() }
+        loaded = true
+        for ((key, kept) in written) change(key) { new -> (kept + new).distinctBy { it.key } }
     }
 
     /** Returns once the phone has what the outbox has now. */
     suspend fun save() {
         if (files == null) return
         saving.withLock {
+            read()
             val next = entries
             val done =
-                withContext(Dispatchers.IO) {
+                withContext(io) {
                     (written.keys + next.keys).filter { key ->
                         try {
                             if (written[key] != next[key]) files.write(key, next[key].orEmpty())

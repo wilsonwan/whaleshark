@@ -6,6 +6,7 @@ import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionActions
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -72,6 +73,9 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     var busy by mutableStateOf(false)
         private set
 
+    /** Whether the request is over, and only the reply to an answer is waited for. */
+    private var endsLater = false
+
     var failure by mutableStateOf<String?>(null)
         private set
 
@@ -128,10 +132,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     }
 
     fun leave(ended: Boolean = false) {
-        if (ended) {
-            machine.drafts.answers.forget(saved)
-            instead.forget()
-        }
+        if (ended) end()
         if (ended && !busy && (sheet != null || failure == ENDED_REQUEST))
             composer.failure = ENDED_REQUEST
         dismiss()
@@ -187,15 +188,31 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     private fun ItemContent.Request?.isClosed() =
         this?.request == summary.id && outcome != RequestOutcome.OPEN
 
-    private fun close(notify: Boolean = true) {
+    private fun close(notify: Boolean = true, taken: Boolean = false) {
         dismiss()
-        machine.drafts.answers.forget(saved)
-        instead.forget()
         closed = true
+        end(taken)
         if (notify) onClosed?.invoke()
         read?.cancel()
         result = null
         responses = emptyList()
+    }
+
+    /** Moves the words that no answer took to the message box, once no answer is on its way. */
+    private fun end(taken: Boolean = false) {
+        endsLater = busy
+        if (busy) return
+        val answers = machine.drafts.answers
+        val words = (answers.written(saved) + instead.draft.text).filter { it.isNotBlank() }
+        answers.forget(saved)
+        instead.forget()
+        if (taken || words.isEmpty() || composer.files.answers(summary.id)) return
+        val asked = if (summary.kind == "question") "question" else "request"
+        val why = "The $asked no longer waits for an answer. What you wrote is in the box."
+        val box = DraftKey(machine.machineId, composer.id)
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            machine.drafts.giveBack(box, Draft(words.joinToString("\n")), why)
+        }
     }
 
     private fun current(connection: Connected): Boolean {
@@ -303,10 +320,11 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     fun finish(connection: Connected, sent: SessionResult<Unit>?, notify: Boolean = true) {
         busy = false
         if (sent is SessionResult.Success) composer.answered = true
+        if (endsLater) end(taken = sent is SessionResult.Success)
         if (composer.request !== this || closed) return
         when (sent) {
             null -> Unit
-            is SessionResult.Success -> close(notify)
+            is SessionResult.Success -> close(notify, taken = true)
             is SessionResult.Failure -> {
                 val ended =
                     sent.code == ErrorCodes.REQUEST_CLOSED || sent.code == ErrorCodes.NOT_FOUND

@@ -72,7 +72,7 @@ internal fun OpeningSession(
                     menu =
                         if (row == null) emptyList()
                         else listOf(MenuEntry("Details", LineIcons.info, act = inert)),
-                    detail = row?.let { { Place(row, place, offline(machine.name, state)) } },
+                    detail = row?.let { { Place(row, place) } },
                 ) {
                     if (connected) LoadingConversation(row?.waitingRequest?.kind)
                 }
@@ -325,11 +325,7 @@ private fun ConversationBody(
         detail =
             row?.let {
                 {
-                    Place(
-                        row,
-                        machine.takeIf { several },
-                        if (connected) null else offline(machine, state),
-                    )
+                    Place(row, machine.takeIf { several })
                 }
             },
         bottom = box,
@@ -523,30 +519,15 @@ private val TimelineSnapshot.openRequests
     }
 
 @Composable
-private fun Place(row: SessionRow, machine: String?, offline: Offline?) {
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(
-        Modifier.semantics(mergeDescendants = true) { stateDescription = row.status.words },
-        Arrangement.spacedBy(6.dp),
-        Alignment.CenterVertically,
-    ) {
-        Text(
-            listOfNotNull(machine, row.project).joinToString(" · "),
-            Modifier.weight(1f, fill = false),
-            color = muted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodySmall,
-        )
-        if (offline != null && offline.away != Away.ON_ITS_WAY)
-            Text(
-                "Not up to date",
-                color = offline.color,
-                maxLines = 1,
-                style = MaterialTheme.typography.bodySmall,
-            )
-    }
-}
+private fun Place(row: SessionRow, machine: String?) =
+    Text(
+        listOfNotNull(machine, row.project).joinToString(" · "),
+        Modifier.semantics { stateDescription = row.status.words },
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        style = MaterialTheme.typography.bodySmall,
+    )
 
 @Composable
 internal fun PlaceLine(machine: String, project: String?) =

@@ -204,6 +204,18 @@ class RequestInTheBoxTest : ConversationFixture() {
     }
 
     @Test
+    fun aHalfAnswerStandsInTheMessageBoxWhenItsQuestionClosesElsewhere() = runTest {
+        val machine = open(3) { play("s", Turn.QUESTION) }
+        settle()
+        tag("written-0").performTextInput("half written")
+        machine.change(FakeMachine.session("s"))
+        settle()
+        assertEquals("half written", checkNotNull(sessions.composer).draft.text)
+        text("The question no longer waits for an answer. What you wrote is in the box.")
+            .assertExists()
+    }
+
+    @Test
     fun aSavedActivityHoldsHalfAnswers() {
         val answers = (compose.activity.application as ScriptedApp).answers
         val key = AnswerKey("m", "s", "e", "r", 1)

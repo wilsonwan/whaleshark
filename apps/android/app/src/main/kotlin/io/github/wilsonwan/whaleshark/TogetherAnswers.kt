@@ -83,12 +83,18 @@ internal class TogetherAnswers(private val composer: ComposerState) {
         }
     }
 
+    /** Whether the answer to [request] has arrived or is on its way. */
+    fun answers(request: String) =
+        given[request]?.taken == true || asking != null && sent.any { it.id == request }
+
     private fun settle(connection: Connected) {
         val left = sent.filter { given[it.id]?.taken != true }
         val request = composer.request
         if (left.isEmpty()) composer.answered = true
+        val first = asking?.takeIf { it !== request }
         asking = null
         sent = emptyList()
+        first?.finish(connection, given[first.summary.id]?.result)
         if (request == null) return
         left.firstOrNull()?.let { carry(request, it.request) }
         if (given[request.summary.id] == null) request.finish(connection, null) else arrive(request)
