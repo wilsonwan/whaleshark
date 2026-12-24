@@ -19,8 +19,8 @@ internal data class LiveSession(
 internal class Timed(val at: Long, val session: LiveSession)
 
 /**
- * What the ongoing notice shows. [sessions] are the running ones, the one a tap opens first; [done]
- * counts those that stopped running since watching began.
+ * What the ongoing notice shows. [sessions] are the running ones without a notice of their own, the
+ * one a tap opens first; [done] counts those that stopped running since watching began.
  */
 internal data class Ongoing(
     val sessions: List<LiveSession> = emptyList(),
@@ -107,7 +107,7 @@ internal fun NotificationCompat.Builder.live(
     setContentTitle(info.title)
     setContentText(info.text)
     setCategory(NotificationCompat.CATEGORY_PROGRESS)
-    if (promoted) {
+    if (promoted && (info.sessions.isNotEmpty() || info.reconnecting != null)) {
         setRequestPromotedOngoing(true)
         setShortCriticalText(info.chip)
         val style = NotificationCompat.ProgressStyle()

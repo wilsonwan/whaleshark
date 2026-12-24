@@ -159,6 +159,43 @@ class WatchServiceTest : ShellFixture() {
     }
 
     @Test
+    fun aSessionWithANoticeOfItsOwnIsNotInTheLastingOne() = runTest {
+        grant()
+        val fake = openList()
+        fake.setState("working")
+        fake.setState("working", "s2")
+        promote()
+        val base = FakeMachine.session("s2")
+        val data = buildJsonObject {
+            base.getValue("data").jsonObject.forEach { (k, v) -> put(k, v) }
+            put("state", "needs-you")
+            put("unread", true)
+            putJsonObject("request") {
+                put("kind", "question")
+                put("id", "r")
+                put("seq", 1)
+                put("at", 1)
+            }
+        }
+        fake.change(JsonObject(base + ("data" to data)))
+        fun lasting() =
+            active
+                .single { it.id == WATCH_ID }
+                .notification
+                .extras
+                .getCharSequence(Notification.EXTRA_TITLE)
+        fake.notifySession(notice("9", "needs-you", "s2"))
+        testScheduler.runCurrent()
+        compose.waitForIdle()
+        owner.refresh()
+        val own = active.single { it.id == 1 }.notification
+        assertEquals("New session", lasting())
+        owner.notices.dismiss(shadowOf(own.deleteIntent).savedIntent.identifier)
+        owner.refresh()
+        assertEquals("2 sessions, one needs you", lasting())
+    }
+
+    @Test
     fun verifiedNavigationWaitsForCurrentDirectoryAndSurvivesRotation() = runTest {
         grant()
         val fake = openList()

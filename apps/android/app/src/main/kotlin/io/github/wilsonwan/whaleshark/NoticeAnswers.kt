@@ -50,6 +50,8 @@ internal class NoticeAnswers(
     private val posted: () -> Boolean,
     private val render: (String?, NoticePreview?, List<NotificationCompat.Action>) -> Unit,
     private val remove: () -> Unit,
+    private val answered: () -> Unit,
+    private val recheck: () -> Unit,
 ) {
     private val keyguard = context.getSystemService(KeyguardManager::class.java)
     private val directory = machine.link.directory
@@ -61,6 +63,11 @@ internal class NoticeAnswers(
     private var details: RequestDetails? = null
     private var read: Job? = null
     private var lost = false
+
+    /** Whether an answer is on its way, so that the request may be gone before its reply. */
+    var sent = false
+        private set
+
     private var expiry: Job? = null
     @Volatile private var source: Connected? = null
     @Volatile private var cancelled = false
@@ -95,10 +102,10 @@ internal class NoticeAnswers(
 
     fun follow() {
         if (cancelled || expiry != null) return
-        request.onClosed = remove
+        request.onClosed = { if (!sent) remove() }
         request.checkTimeline()
         if (request.closed) {
-            remove()
+            if (!sent) remove()
             return
         }
         val next = machine.connection?.takeIf { directory.activity.value.current && saved() }
@@ -203,7 +210,8 @@ internal class NoticeAnswers(
                                     if (!current(connection) || !posted()) false
                                     else {
                                         locked = keyguard.isDeviceLocked
-                                        !locked
+                                        sent = !locked
+                                        sent
                                     }
                                 }
                             }
@@ -212,6 +220,12 @@ internal class NoticeAnswers(
                     request.finish(connection, result, notify = false)
                 }
                 if (cancelled) return@launch
+                if (result is SessionResult.Success) return@launch answered()
+                if (sent) {
+                    sent = false
+                    recheck()
+                    if (cancelled) return@launch
+                }
                 if (
                     result is SessionResult.Failure &&
                         result.replyLost &&
@@ -222,7 +236,6 @@ internal class NoticeAnswers(
                 }
                 if (source !== connection) return@launch
                 when {
-                    result is SessionResult.Success -> remove()
                     result is SessionResult.Failure &&
                         (result.code == ErrorCodes.REQUEST_CLOSED ||
                             result.code == ErrorCodes.NOT_FOUND) -> {

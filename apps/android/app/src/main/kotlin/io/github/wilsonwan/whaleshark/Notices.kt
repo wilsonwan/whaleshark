@@ -36,6 +36,15 @@ private const val HUB_TEXT = 140
 private const val AN_AUTOMATION = "An automation"
 private const val GUEST_LINK = "guest-link"
 
+/** The cause of a notice whose request was answered, while the agent goes on. */
+private const val WORKING = "working"
+
+/** The result of a turn comes over another way than the state of its session, a moment later. */
+private const val RESULT_GRACE = 5_000L
+
+/** The least time between two changes of what a working agent does. */
+private const val WORK_EVERY = 5_000L
+
 /** Not the id of any machine. A change belongs to all computers that tell it. */
 private const val ALL_COMPUTERS = "computers"
 
@@ -48,7 +57,7 @@ private val SessionNotice.channel
         when {
             subject.automation -> AUTOMATIONS
             subject.spoken -> GUESTS
-            cause == "needs-you" -> "needs-you"
+            cause == "needs-you" || cause == WORKING -> "needs-you"
             else -> "turns"
         }
 
@@ -131,7 +140,9 @@ internal fun noticeText(raw: String, limit: Int = 100): String = buildString {
 
 class NoticeDismissed : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        (context.applicationContext as WhalesharkApp).watch.notices.dismiss(intent.identifier)
+        val watch = (context.applicationContext as WhalesharkApp).watch
+        watch.notices.dismiss(intent.identifier)
+        watch.refresh()
     }
 }
 
@@ -167,6 +178,13 @@ internal class Notices(
 
         /** Android lists a notification only some time after it was posted. */
         var listed = false
+
+        val works
+            get() = notice.cause == WORKING
+
+        /** When its agent was first seen not to work any more. */
+        var over: Long? = null
+        var stepAt: Long? = null
     }
 
     private val children = linkedMapOf<NoticeDestination, Child>()
@@ -207,7 +225,7 @@ internal class Notices(
                     subject(extras::getString) ?: NoticeSubject(""),
                 )
             val token = extras.getString("token")
-            if (token == null || key.tag != item.tag) {
+            if (token == null || key.tag != item.tag || extras.getString("cause") == WORKING) {
                 manager.cancel(item.tag, 1)
                 continue
             }
@@ -366,9 +384,81 @@ internal class Notices(
     fun reconcile(machine: String, directory: DirectorySnapshot) {
         remove { key, child ->
             key.machine == machine &&
-                if (child.epoch.isEmpty()) child.isOver(directory)
-                else child.epoch != directory.cursor?.epoch || !child.notice.matches(directory)
+                child.actions?.sent != true &&
+                when {
+                    child.works -> child.stopped(directory)
+                    child.epoch.isEmpty() -> child.isOver(directory)
+                    else ->
+                        child.epoch != directory.cursor?.epoch || !child.notice.matches(directory)
+                }
         }
+        for ((key, child) in children.toMap()) if (key.machine == machine && child.works)
+            showWork(key, child, directory)
+    }
+
+    private fun Child.stopped(directory: DirectorySnapshot): Boolean {
+        val row = directory.sessionData(notice.subject.id)
+        if (row == null || row.archivedAt != null || epoch != directory.cursor?.epoch) return true
+        val goesOn =
+            row.state == SessionState.WORKING ||
+                (row.request != null && row.request?.id == notice.request?.id)
+        over = if (goesOn) null else over ?: elapsed()
+        return over?.let { elapsed() - it >= RESULT_GRACE } == true
+    }
+
+    private fun step(row: EntityData.Session?) =
+        row?.line
+            ?.takeIf { it.kind == SessionLineKind.STEP && !hidden() && asks() }
+            ?.let { noticeText(hideKeys(it.text), HUB_TEXT) }
+
+    private fun soon(child: Child) = child.stepAt?.let { elapsed() - it < WORK_EVERY } == true
+
+    private fun showWork(key: NoticeDestination, child: Child, directory: DirectorySnapshot) {
+        val step = step(directory.sessionData(key.id))
+        if (step == null || step == child.ending || soon(child)) return
+        val next = child.working(step)
+        children[key] = next
+        render(key, next)
+    }
+
+    private fun Child.working(step: String?) =
+        Child(
+                notice.copy(cause = WORKING),
+                "$title · Working",
+                token,
+                epoch,
+                title,
+                subText,
+                step,
+            )
+            .also {
+                it.listed = listed
+                it.over = over
+                if (step != null) it.stepAt = elapsed()
+            }
+
+    /** The notice of a request that was answered in it goes on as that of the working agent. */
+    private fun answered(key: NoticeDestination, child: Child) {
+        if (children[key] !== child) return
+        child.actions?.cancel()
+        val next = child.working(null)
+        if (blocked(next.notice)) return opened(key)
+        children[key] = next
+        render(key, next)
+        summary()
+    }
+
+    /** When [reconcile] has to be called again, although nothing came from a computer. */
+    val due
+        get() = children.values.mapNotNull { it.over?.plus(RESULT_GRACE) }.minOrNull()
+
+    /** The sessions that have a notice of their own while they run. */
+    val running
+        get() = children.filterValues { it.works || it.notice.cause == "needs-you" }.keys.toSet()
+
+    /** Nothing tells how the work goes on any other machine. */
+    fun retainWork(machines: Set<String>) = remove { key, child ->
+        child.works && key.machine !in machines
     }
 
     private fun Child.isOver(directory: DirectorySnapshot) =
@@ -462,7 +552,7 @@ internal class Notices(
                 },
                 FromHub(computer, elapsed(), directory),
             )
-        put(target, child, silent)
+        put(target, child, !silent)
     }
 
     /**
@@ -492,7 +582,7 @@ internal class Notices(
                 text ?: names,
                 computers = computers,
             )
-        put(key, child, silent = true)
+        put(key, child, alert = false)
     }
 
     private val lettingIn = mutableMapOf<NoticeSubject, Long>()
@@ -502,7 +592,7 @@ internal class Notices(
         for ((key, child) in children.toMap()) if (key.machine == computer) {
             val target = NoticeDestination(connection, key.subject)
             discard(key)
-            if (target !in children) put(target, child, silent = true) else summary()
+            if (target !in children) put(target, child, alert = false) else summary()
         }
     }
 
@@ -534,8 +624,10 @@ internal class Notices(
     private fun blocked(n: SessionNotice) =
         manager.getNotificationChannel(n.channel)?.importance == NotificationManager.IMPORTANCE_NONE
 
-    private fun put(key: NoticeDestination, child: Child, silent: Boolean) {
-        children.remove(key)?.actions?.cancel()
+    private fun put(key: NoticeDestination, child: Child, alert: Boolean) {
+        val before = children.remove(key)
+        before?.actions?.cancel()
+        val silent = !alert || before?.works == true && child.notice.cause == "finished"
         children[key] = child
         trim()
         render(key, child, silent = silent, initial = true)
@@ -589,7 +681,7 @@ internal class Notices(
                     ?.takeIf { !hidden() && asks() },
                 same?.hub,
             )
-        put(key, child, silent = mode == NoticeDelivery.SILENT || same != null)
+        put(key, child, alert = mode == NoticeDelivery.ALERT && same == null)
         return false
     }
 
@@ -618,6 +710,7 @@ internal class Notices(
         for ((key, child) in children.toMap()) {
             if (key.machine != id || child.notice.cause != "needs-you" || children[key] !== child)
                 continue
+            if (child.actions?.sent == true) continue
             if (hidden() || !asks()) {
                 child.actions?.cancel()
                 if (child.actions != null) render(key, child)
@@ -654,6 +747,8 @@ internal class Notices(
                                 render(key, child, status, preview, actions)
                         },
                         { if (children[key] === child) opened(key) },
+                        { answered(key, child) },
+                        { reconcile(id, machine.link.directory.snapshot.value) },
                     )
             }
             child.actions?.follow()
@@ -699,6 +794,7 @@ internal class Notices(
                 n.subject.guest -> n.guestTitle(hidden = true)
                 n.subject.change -> n.changeTitle(hidden = true)
                 needs -> "A session needs you"
+                child.works -> "A session is working"
                 else -> "A session " + n.cause
             }
         val notification =
@@ -717,6 +813,7 @@ internal class Notices(
                 }
                 .setContentIntent(tap(key.takeUnless { it.subject.change }))
                 .apply { if (n.subject.change) setTimeoutAfter(DAY) }
+                .apply { if (child.works) setProgress(0, 0, true) }
                 .setAutoCancel(true)
                 .setDeleteIntent(delete(token))
                 .setGroup(GROUP)
