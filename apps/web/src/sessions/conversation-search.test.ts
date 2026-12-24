@@ -1,0 +1,81 @@
+import { conversationSearchFeature } from "@whaleshark/protocol";
+import { expect, test } from "vite-plus/test";
+import { connectedState, fakeServer, result, sessionEntity } from "../test/server";
+import { searchParts, type InsideAnswer } from "./conversation-search";
+import type { ArchivePart } from "./merged-archive";
+import { createServerSource } from "./server-source";
+import { translated } from "./whole-id";
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+async function computer(name: string, features = [conversationSearchFeature]) {
+  const server = fakeServer(connectedState(1, "1.0.0", features) as never);
+  const source = createServerSource(server.server);
+  await settle();
+  server.replyTo("directory.subscribe", result({ epoch: name, seq: 1, reset: true, entities: [] }));
+  await settle();
+  const part: ArchivePart = {
+    source,
+    name,
+    translate: translated(name),
+    ready: () => true,
+    retired: new AbortController().signal,
+  };
+  const found = (time: number) =>
+    server.replyTo(
+      "sessions.search",
+      result({
+        epoch: name,
+        complete: true,
+        sessions: [sessionEntity("s1", 2, { archivedAt: 5 })],
+        places: [
+          { session: "s1", item: "i4", seq: 4, time, line: [{ text: "found", found: true }] },
+        ],
+      }),
+    );
+  return { server, source, part, found };
+}
+
+test("each computer answers for itself, one that is slow holds up nothing, and an older one is not asked", async () => {
+  const fast = await computer("alpha");
+  const slow = await computer("bravo");
+  const old = await computer("coral", []);
+  const answers: InsideAnswer[] = [];
+  const stop = searchParts([slow.part, fast.part, old.part])(" words ", (from) =>
+    answers.push(from),
+  );
+  expect(answers.map(({ name, state }) => [name, state])).toEqual([
+    ["bravo", "searching"],
+    ["alpha", "searching"],
+  ]);
+  expect(old.server.requests.some(({ method }) => method === "sessions.search")).toBe(false);
+  expect(fast.server.requests.find(({ method }) => method === "sessions.search")?.params).toEqual({
+    query: "words",
+  });
+  fast.found(10);
+  await settle();
+  expect(answers.at(-1)).toMatchObject({
+    name: "alpha",
+    state: "found",
+    places: [{ seq: 4, session: { id: "alpha/s1", archivedAt: 5 } }],
+  });
+  expect(fast.source.getState()?.sessions.map(({ id }) => id)).toEqual(["s1"]);
+  stop();
+  slow.found(20);
+  await settle();
+  expect(answers).toHaveLength(3);
+});
+
+test("a computer that cannot answer says so", async () => {
+  const { server, part } = await computer("alpha");
+  const answers: InsideAnswer[] = [];
+  searchParts([part])("words", (from) => answers.push(from));
+  server.replyTo("sessions.search", {
+    outcome: "error",
+    connection: 1,
+    code: "failed",
+    message: "No",
+  } as never);
+  await settle();
+  expect(answers.at(-1)).toMatchObject({ name: "alpha", state: "failed" });
+});

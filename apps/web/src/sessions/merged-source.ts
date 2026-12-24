@@ -13,6 +13,7 @@ import type {
 } from "./data";
 import { FollowSlots } from "./follow-slots";
 import { mergedArchive, type ArchivePart } from "./merged-archive";
+import { searchParts, type SearchInside } from "./conversation-search";
 import { noticeField } from "../notifications";
 import { ready } from "./ready";
 import { bind, routed } from "./routing";
@@ -335,6 +336,7 @@ export function mergedSource(
     },
     loadArchived: (retryFailed?: boolean) => archive.loadArchived(retryFailed),
     searchArchived: (text: string) => archive.searchArchived(text),
+    searchInside: ((text, answer) => searchParts(included())(text, answer)) as SearchInside,
   };
   const known = (id: string) => rows.some((row) => row.id === id);
   const merged = routed(directory, (id) => parts.get(id), known, flush);

@@ -106,6 +106,7 @@ import { Awake } from "./awake/awake.ts";
 import type { SleepBlock } from "./awake/sleep-block.ts";
 import { TerminalJobs } from "./terminals/jobs.ts";
 import { Terminals } from "./terminals/terminals.ts";
+import { ConversationSearch } from "./search/search.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 import type { ToolEntry } from "./tools/catalogue.ts";
 import type { ConversationMethods } from "./tools/session-tools.ts";
@@ -795,6 +796,14 @@ function serverHandlers(
     now: () => sessionClock.now(),
     log: parts.log,
   });
+  const search = new ConversationSearch({
+    dataDir: parts.dataDir,
+    clock: sessionClock,
+    log: parts.log,
+    sessions: (ids) => sessions.read({ sessions: ids }),
+    epoch: () => parts.directory.epoch,
+  });
+  parts.onStop(() => search.close());
   const schedules = new Schedules({
     ...parts,
     sessions,
@@ -1080,6 +1089,7 @@ function serverHandlers(
     "sessions.markUnread": (params) => sessions.markUnread(params),
     "sessions.archived": (params) => sessions.archivedPage(params),
     "sessions.get": (params) => sessions.read(params),
+    "sessions.search": (params) => search.find(params),
     "projects.setTrust": (params) => {
       if (projects.setTrust(params.project, params.trust)) sessions.trustChanged(params.project);
       return {};
@@ -1132,7 +1142,7 @@ function serverHandlers(
       return {};
     },
     "projects.removal": ({ id }) => removals.preview(id),
-    "projects.remove": ({ id }) => removals.remove(id),
+    "projects.remove": ({ id }) => removals.remove(id).finally(() => search.refresh()),
     ...saved.handlers,
     "favorites.add": (params) => {
       favorites.add(params);

@@ -139,7 +139,7 @@ describe("command palette", () => {
     await user.clear(search);
     await user.paste("nothing like this");
     expect(titles()).toEqual([]);
-    expect(screen.getByText("No matches for “nothing like this”")).toBeTruthy();
+    expect(await screen.findByText("No matches for “nothing like this”")).toBeTruthy();
     await user.clear(search);
     await user.paste("open keyboard");
     await user.keyboard("{Enter}");
@@ -348,6 +348,56 @@ describe("archived sessions from the server in the palette", () => {
     );
     expect(found[1]!.textContent).toContain("Archived");
     expect(found[0]!.textContent).not.toContain("Archived");
+  });
+});
+
+describe("words inside conversations", () => {
+  const written = (text: string, id = "m1") => ({ id, kind: "user", text, time: T0 }) as const;
+
+  test("show in a group after the sessions with the words marked, and Enter opens the conversation there", async () => {
+    const { user, source } = start([
+      session("a", { project: "p1", title: "Roll out the checkout" }),
+      session("b", { project: "p2", title: "Checkout tests" }),
+      session("c", { project: "p2", title: "Old one", archivedAt: T0 }),
+    ]);
+    source.write("a", written("The page has a failing test. I will fix it"));
+    source.write("c", written("Three tests fail"));
+    const dialog = await openPalette(user);
+    await user.paste("test");
+    expect(options(dialog, "Sessions")).toEqual(["Checkout tests"]);
+    await waitFor(() =>
+      expect(new Set(options(dialog, "In conversations"))).toEqual(
+        new Set(["Old one", "Roll out the checkout"]),
+      ),
+    );
+    expect(groupLabels(dialog).slice(0, 2)).toEqual(["Sessions", "In conversations"]);
+    const row = within(dialog).getByRole("option", { name: /Roll out the checkout/ });
+    expect(row.querySelector("mark")!.textContent).toBe("test");
+    expect(row.textContent).toContain("a failing test. I will");
+    await user.click(row);
+    await closed();
+    await waitFor(() =>
+      expect(document.querySelector("[data-target]")?.textContent).toContain("failing test"),
+    );
+  });
+
+  test("are asked for once typing rests, and a refusal says so", async () => {
+    const asked = vi.fn();
+    const { user, source } = start([session("a", { project: "p1", title: "One" })], {
+      gate: (action) => (action === "search inside" ? { message: "No" } : undefined),
+    });
+    const search = source.searchInside;
+    source.searchInside = (text, answer) => {
+      asked(text);
+      return search(text, answer);
+    };
+    const dialog = await openPalette(user);
+    await user.keyboard("fail");
+    await waitFor(() =>
+      expect(within(dialog).getByText("Could not search conversations")).toBeTruthy(),
+    );
+    expect(asked.mock.calls).toEqual([["fail"]]);
+    expect(options(dialog, "In conversations")).toEqual([]);
   });
 });
 

@@ -179,6 +179,7 @@ const builtPrograms = {
   "voice-program": "src/read-aloud/voice-program.ts",
   "pi-extension": "src/pi-extension.ts",
   "host-main": "src/terminals/host-main.ts",
+  "search-program": "src/search/search-program.ts",
 };
 const fakeStubs: Readonly<Record<string, string>> = {
   "dictation/fake-backend.ts": `export function createFakeBackend() {

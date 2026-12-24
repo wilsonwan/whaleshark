@@ -36,7 +36,8 @@ export function useFeed(session: string) {
   const view = current?.view ?? { timeline: emptyTimeline, loadingOlder: false, reloads: 0 };
   const loadOlder = useCallback(() => feed?.loadOlder(), [feed]);
   const loadAll = useCallback(() => feed?.loadAll(), [feed]);
-  return { view, feed, said, loadOlder, loadAll };
+  const loadTo = useCallback((seq: number) => feed?.loadTo(seq), [feed]);
+  return { view, feed, said, loadOlder, loadAll, loadTo };
 }
 
 export function useSubagentStop({ id, agent }: Session, feed: Feed | undefined, reloads: number) {

@@ -42,6 +42,7 @@ import type { ServerState } from "../desktop/server";
 import type { OfferedMode, PermissionMode, ProjectTrust } from "../permissions";
 import type { Answer, Request } from "../requests/model";
 import type { EditsPage, TimelineItem, TimelinePage } from "../timeline/model";
+import type { SearchInside } from "./conversation-search";
 import type { Project, Session } from "./model";
 import type { Failure, FolderListing, ListFolderParams, Outcome } from "./project-actions";
 
@@ -516,6 +517,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     next search answers. Null when a newer search replaced this one before its answer was used.
   */
   searchArchived: (text: string) => Promise<Outcome<readonly Session[]> | null>;
+  /** The source holds the sessions of the places found until the next search. */
+  searchInside: SearchInside;
   /**
     The sessions the UI may show again: the one open and those in the history of views. The
     source never lets go of them while it holds them, and reads them again after a reset. Each

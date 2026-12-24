@@ -29,6 +29,7 @@ import type {
   TimelineChanged,
 } from "@whaleshark/protocol";
 import {
+  conversationSearchFeature,
   GrowingItems,
   methods,
   errorCode,
@@ -77,6 +78,7 @@ import type {
   TimelineListener,
 } from "./data";
 import { noArchived, noCapabilities } from "./data";
+import type { SearchInside } from "./conversation-search";
 import type { PlanStep, Project, Session, SessionState } from "./model";
 import {
   alreadySentText,
@@ -328,6 +330,7 @@ export function createServerSource(
   const used = new Set<string>();
   let retained = new Set<string>();
   let found = new Set<string>();
+  let foundInside = new Set<string>();
   let awaited: string[] = [];
   let settings: MachineSettings | null = null;
   let archivedCount: number | null = null;
@@ -412,7 +415,7 @@ export function createServerSource(
     subscribeRetryMs,
   );
 
-  const isKept = (id: string) => retained.has(id) || found.has(id);
+  const isKept = (id: string) => retained.has(id) || found.has(id) || foundInside.has(id);
 
   function currentStatus(): ConnectionStatus {
     const machine = machines.values().next().value;
@@ -1167,6 +1170,40 @@ export function createServerSource(
     );
   }
 
+  const searchInside: SearchInside = (text, answer) => {
+    const whose = { computer: "", name: "" };
+    const query = cutQuery(text.trim());
+    const status = state;
+    const can = status.state === "connected" && status.features.includes(conversationSearchFeature);
+    if (!query || !can) return () => {};
+    let stopped = false;
+    answer({ ...whose, state: "searching" });
+    const sentOn = cursor?.epoch;
+    void ask("sessions.search", { query }).then((outcome) => {
+      if (stopped || closed) return;
+      if (outcome.outcome !== "result") return answer({ ...whose, state: "failed" });
+      const { epoch, places, sessions: entities, complete } = outcome.result;
+      if (epoch !== cursor?.epoch) {
+        staleReply(epoch, sentOn);
+        return answer({ ...whose, state: "failed" });
+      }
+      foundInside = new Set(entities.map(({ id }) => id));
+      report({ ...noChange, sessions: holdAll(entities, epoch) });
+      answer({
+        ...whose,
+        state: "found",
+        complete,
+        places: places.flatMap(({ session: id, seq, time, line }) => {
+          const session = sessions.get(id);
+          return session ? [{ session, seq, time, line }] : [];
+        }),
+      });
+    });
+    return () => {
+      stopped = true;
+    };
+  };
+
   function retain(ids: readonly string[]) {
     retained = new Set(ids);
     for (const id of ids) if (sessions.has(id)) touch(id);
@@ -1636,6 +1673,7 @@ export function createServerSource(
     markSeen,
     loadArchived,
     searchArchived,
+    searchInside,
     retain,
     showReference,
     switchAgent: (session, agent) =>

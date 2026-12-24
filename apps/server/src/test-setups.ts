@@ -354,6 +354,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "sessions.markRead": noSessions,
     "sessions.markUnread": noSessions,
     "sessions.archived": noSessions,
+    "sessions.search": noSessions,
     "sessions.moveToWorktree": noSessions,
     "sessions.worktree": noSessions,
     "worktrees.check": noSessions,

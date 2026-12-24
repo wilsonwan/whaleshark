@@ -1,0 +1,220 @@
+import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type { ItemContent } from "@whaleshark/protocol";
+import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { migrations } from "../migrations.ts";
+import { runMigrations } from "../migrate.ts";
+import { temporaryFolder } from "../test-support.ts";
+import { Conversations } from "./conversations.ts";
+import { SearchIndex, searchFileName } from "./index-file.ts";
+import { Searcher } from "./searcher.ts";
+
+let folder: string;
+let remove: () => Promise<void>;
+let db: DatabaseSync;
+let conversations: Conversations;
+let index: SearchIndex;
+let searcher: Searcher;
+
+beforeEach(async () => {
+  ({ path: folder, remove } = await temporaryFolder());
+  const path = join(folder, "server.db");
+  db = new DatabaseSync(path);
+  db.exec("PRAGMA journal_mode = WAL");
+  runMigrations({ db, path, pending: migrations, from: 0, backupNote: "" });
+  db.exec("INSERT INTO projects (id, name, path) VALUES ('p', 'shop-web', '/shop')");
+  open();
+});
+
+afterEach(async () => {
+  close();
+  db.close();
+  await remove();
+});
+
+function open() {
+  conversations = new Conversations(join(folder, "server.db"));
+  index = SearchIndex.open(join(folder, searchFileName));
+  searcher = new Searcher(conversations, index);
+}
+
+function close() {
+  conversations.close();
+  index.close();
+}
+
+let clock = 1_700_000_000_000;
+
+function session(id: string) {
+  db.prepare(
+    "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq) VALUES (?, 'p', 'fake', 'Title', 'done', 1, ?, 0)",
+  ).run(id, clock);
+}
+
+function write(sessionId: string, content: ItemContent, { open: isOpen = false } = {}) {
+  const seq = Number(db.prepare("SELECT seq FROM sessions WHERE id = ?").get(sessionId)?.seq) + 1;
+  const item = { id: `i${seq}`, seq, rev: seq, time: ++clock, ...content };
+  db.prepare(
+    "INSERT INTO timeline_items (session_id, seq, id, rev, open, body) VALUES (?, ?, ?, ?, ?, ?)",
+  ).run(sessionId, seq, item.id, seq, isOpen ? 1 : 0, JSON.stringify(item));
+  db.prepare("UPDATE sessions SET seq = ?, last_activity = ? WHERE id = ?").run(
+    seq,
+    clock,
+    sessionId,
+  );
+  return seq;
+}
+
+function rewrite(sessionId: string, seq: number, content: ItemContent) {
+  const rev = Number(db.prepare("SELECT seq FROM sessions WHERE id = ?").get(sessionId)?.seq) + 1;
+  const item = { id: `i${seq}`, seq, rev, time: clock, ...content };
+  db.prepare(
+    "UPDATE timeline_items SET rev = ?, open = 0, body = ? WHERE session_id = ? AND seq = ?",
+  ).run(rev, JSON.stringify(item), sessionId, seq);
+  db.prepare("UPDATE sessions SET seq = ? WHERE id = ?").run(rev, sessionId);
+}
+
+const user = (text: string): ItemContent => ({ kind: "user", text });
+const agent = (text: string, streaming = false): ItemContent => ({
+  kind: "agent",
+  author: "Fake",
+  model: null,
+  text,
+  streaming,
+});
+
+const places = (query: string) =>
+  searcher.find(query).places.map((place) => `${place.session}:${place.seq}`);
+
+test("finds the newest place of each session, newest first, archived ones too", () => {
+  session("a");
+  session("b");
+  session("c");
+  write("a", user("Fix the checkout"));
+  write("b", agent("The checkout works"));
+  write("a", agent("The Checkout is fixed"));
+  write("c", user("Something else"));
+  db.exec("UPDATE sessions SET archived_at = 1 WHERE id = 'b'");
+  expect(places("check")).toEqual(["a:2", "b:1"]);
+  expect(places("checkout fixed")).toEqual(["a:2"]);
+  expect(places("checkout else")).toEqual([]);
+  expect(places('" OR * NEAR(')).toEqual([]);
+});
+
+test("reads what people and agents wrote, and nothing else", () => {
+  session("a");
+  write("a", {
+    kind: "tool",
+    tool: {
+      kind: "command",
+      command: "echo hidden",
+      output: "hidden",
+      outputTruncated: false,
+      exitCode: 0,
+    },
+    status: "done",
+    duration: 1,
+  });
+  write("a", { kind: "thinking", text: "hidden", streaming: false });
+  write("a", { kind: "user", text: "hidden", automatic: "job-ended", automaticId: "1" });
+  write("a", {
+    kind: "request",
+    request: "r1",
+    details: { kind: "secret", label: "hidden", reason: "hidden" },
+    outcome: "answered",
+  });
+  write("a", {
+    kind: "request",
+    request: "r2",
+    details: {
+      kind: "question",
+      questions: [
+        { text: "Which colour?", header: null, options: [], multiple: false, written: true },
+      ],
+    },
+    outcome: "answered",
+    answers: [{ chosen: [], written: "Deep turquoise" }],
+  });
+  expect(places("hidden")).toEqual([]);
+  expect(places("colour")).toEqual(["a:5"]);
+  expect(places("turquoise")).toEqual(["a:5"]);
+});
+
+test("takes a text when it is finished, and its later version in place of the earlier", () => {
+  session("a");
+  const seq = write("a", agent("half", true), { open: true });
+  expect(places("half")).toEqual([]);
+  rewrite("a", seq, agent("whole answer"));
+  expect(places("whole")).toEqual(["a:1"]);
+  rewrite("a", seq, agent("corrected answer"));
+  expect(places("whole")).toEqual([]);
+  expect(places("corrected")).toEqual(["a:1"]);
+});
+
+test("fills in small steps, goes on after a restart, and says when it is not complete", () => {
+  for (const id of ["a", "b", "c"]) {
+    session(id);
+    for (let item = 0; item < 250; item++) write(id, user(`needle ${id}`));
+  }
+  const steps = searcher.fill();
+  steps.next();
+  expect([...index.sessions().keys()]).toEqual(["c"]);
+  close();
+  open();
+  expect([...searcher.fill()].length).toBe(5);
+  expect([...searcher.fill()]).toEqual([]);
+  expect(searcher.find("needle")).toMatchObject({ complete: true });
+  expect(places("needle")).toEqual(["c:250", "b:250", "a:250"]);
+});
+
+test("removes the words of a deleted session from the files too", () => {
+  session("a");
+  session("b");
+  for (let item = 0; item < 450; item++) write("a", user(`xylophone${item} secretive`));
+  write("b", user("kept"));
+  expect(places("secretive")).toHaveLength(1);
+  db.exec("DELETE FROM timeline_items WHERE session_id = 'a'; DELETE FROM sessions WHERE id = 'a'");
+  searcher.fill().next();
+  close();
+  open();
+  expect([...searcher.fill()].length).toBeGreaterThan(0);
+  expect(places("secretive")).toEqual([]);
+  expect(places("kept")).toEqual(["b:1"]);
+  for (const end of ["", "-wal"]) {
+    const bytes = readFileSync(join(folder, searchFileName + end), "latin1");
+    expect(bytes).not.toContain("xylophone");
+    expect(bytes).not.toContain("secretive");
+  }
+});
+
+test("follows a database that went back to an earlier copy", () => {
+  session("a");
+  write("a", user("first"));
+  write("a", user("second"));
+  expect(places("second")).toEqual(["a:2"]);
+  db.exec("DELETE FROM timeline_items WHERE seq = 2; UPDATE sessions SET seq = 1");
+  expect(places("second")).toEqual([]);
+  expect(places("first")).toEqual(["a:1"]);
+});
+
+test("makes a damaged index anew, and keeps it to its owner", () => {
+  session("a");
+  write("a", user("needle"));
+  expect(places("needle")).toEqual(["a:1"]);
+  close();
+  writeFileSync(join(folder, searchFileName), "not a database at all".repeat(500));
+  open();
+  expect(places("needle")).toEqual(["a:1"]);
+  expect(statSync(join(folder, searchFileName)).mode & 0o777).toBe(0o600);
+});
+
+test("finds words in scripts without spaces", () => {
+  session("a");
+  write("a", agent("明日は東京の天気がいいです。"));
+  write("a", agent("ฉันกินข้าวแล้ว"));
+  expect(places("天気")).toEqual(["a:1"]);
+  expect(places("東")).toEqual(["a:1"]);
+  expect(places("気天")).toEqual([]);
+  expect(places("ข้าว")).toEqual(["a:2"]);
+});

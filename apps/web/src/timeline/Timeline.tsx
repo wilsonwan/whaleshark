@@ -29,7 +29,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { RequestCard } from "../requests";
-import { useConnection, useSource, type Session } from "../sessions";
+import { arrivedAt, useConnection, useShownPlace, useSource, type Session } from "../sessions";
 import { SubagentStopContext } from "./SubagentLine";
 import { distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
@@ -87,6 +87,18 @@ function entryAt(column: HTMLElement | null, seq: number) {
   return isEntry(child) ? child : null;
 }
 
+/** The entry that shows the item at `seq`: its own, or else the last one that starts before it. */
+function seqShown(column: HTMLElement | null, seq: number) {
+  let shown: number | undefined;
+  for (const child of column?.children ?? []) {
+    if (!isEntry(child)) continue;
+    const own = Number(child.dataset.seq);
+    if (own > seq) return shown ?? own;
+    shown = own;
+  }
+  return shown;
+}
+
 /** The first row that ends below `top`, a place on the screen. */
 function rowBelow(column: HTMLElement | null, top: number) {
   const children = column?.children ?? [];
@@ -140,7 +152,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     () => ({ id: session.agent, name: session.agentName }),
     [session.agent, session.agentName],
   );
-  const { view, feed, said, loadOlder } = useFeed(session.id);
+  const { view, feed, said, loadOlder, loadTo } = useFeed(session.id);
   const stop = useSubagentStop(session, feed, view.reloads);
   const { items, loaded } = view.timeline;
   const now = useToday();
@@ -493,12 +505,28 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     goToRequest();
     if (scroller.current) requestCardIn(scroller.current)?.focus({ preventScroll: true });
   };
+  const place = useShownPlace(session.id);
   const opened = useRef(false);
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!loaded || opened.current || !element) return;
     opened.current = true;
-    if (wayToRequest(element)) goToRequest();
+    if (!place && wayToRequest(element)) goToRequest();
+  });
+
+  const askedFrom = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (!place || !loaded || view.loadingOlder) return;
+    const { from, hasOlder } = view.timeline;
+    if (hasOlder && from > place.seq && askedFrom.current !== from) {
+      askedFrom.current = from;
+      loadTo(place.seq);
+      return;
+    }
+    askedFrom.current = null;
+    arrivedAt(place);
+    const shownAt = seqShown(content.current, place.seq);
+    if (shownAt !== undefined) goTo(shownAt);
   });
 
   const jumpToLatest = () => {
