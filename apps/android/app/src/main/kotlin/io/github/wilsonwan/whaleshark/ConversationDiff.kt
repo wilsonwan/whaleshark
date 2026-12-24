@@ -3,7 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -26,21 +27,28 @@ import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 @Composable
 internal fun ConversationDiff(edit: Tool.Edit, named: Boolean = false) {
     var full by rememberSaveable { mutableStateOf(false) }
+    val words = rememberChangedWords(edit.changes)
     var left = 200
     var more = false
-    for (change in edit.changes) {
+    for ((file, change) in edit.changes.withIndex()) {
         if (left == 0 && change.hunks.orEmpty().any { it.lines.isNotEmpty() }) {
             more = true
             break
         }
         if (!named || change.change != ChangeKind.MODIFIED || change.binary) FileHeading(change)
-        for (hunk in change.hunks.orEmpty()) {
+        for ((part, hunk) in change.hunks.orEmpty().withIndex()) {
             val count = minOf(left, hunk.lines.size)
             Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                 ProvideTextStyle(
                     if (named) MaterialTheme.typography.bodySmall else LocalTextStyle.current
                 ) {
-                    repeat(count) { DiffText(hunk.lines[it], beyondText = true) }
+                    repeat(count) {
+                        DiffText(
+                            hunk.lines[it],
+                            beyondText = true,
+                            changed = words.of(file, part, it),
+                        )
+                    }
                 }
             }
             left -= count
@@ -62,10 +70,13 @@ internal fun ConversationDiff(edit: Tool.Edit, named: Boolean = false) {
                     Header("Diff", { full = false })
                     Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
                         LazyColumn(Modifier.testTag("full-diff")) {
-                            for (change in edit.changes) {
+                            for ((file, change) in edit.changes.withIndex()) {
                                 item { FileHeading(change) }
-                                for (hunk in change.hunks.orEmpty()) items(hunk.lines) {
-                                    DiffText(it)
+                                for ((part, hunk) in
+                                    change.hunks.orEmpty().withIndex()) itemsIndexed(hunk.lines) {
+                                    at,
+                                    line ->
+                                    DiffText(line, changed = words.of(file, part, at))
                                 }
                                 item { Omitted(change) }
                             }
@@ -103,6 +114,7 @@ internal fun DiffText(
     coordinates: String = "",
     inset: Dp = 0.dp,
     beyondText: Boolean = false,
+    changed: List<Span> = emptyList(),
 ) {
     val colors = LocalWhalesharkColors.current
     val (prefix, word, background, foreground) =
@@ -114,8 +126,19 @@ internal fun DiffText(
                 LineStyle(" ", "unchanged", ColorTokens.bgFill, ColorTokens.textPrimary)
         }
     val pieces =
-        remember(line, coordinates) {
-            lineChunks(coordinates + prefix + line.text).map(::revealHidden)
+        remember(line, coordinates, changed, colors) {
+            val before = coordinates + prefix
+            val text = buildAnnotatedString {
+                append(before + line.text)
+                changed.mark(line.kind, colors, before.length) { style, start, end ->
+                    addStyle(style, start, end)
+                }
+            }
+            var start = 0
+            lineChunks(text.text).map { chunk ->
+                val end = start + chunk.length
+                markedText(text.subSequence(start, end)).also { start = end }
+            }
         }
     val spoken =
         remember(pieces) {

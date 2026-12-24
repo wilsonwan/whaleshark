@@ -1,5 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import type { FileChange } from "../diff";
 import { createMockGitSource } from "../git/mock-source";
 import { createMockSource } from "../sessions/mock";
@@ -9,6 +9,7 @@ import { openSession, repositoryOf } from "../test/git";
 import { project, session } from "../test/sessions";
 import { toolItem, userItem } from "../test/timeline";
 import { filledAtOnce } from "./filling";
+import { resetSeenFiles } from "./seen";
 
 const change = (path: string, text: string): FileChange => ({
   change: "modified",
@@ -320,4 +321,49 @@ test("Edits that could not be read are read again on Try again", async () => {
   await user.click(within(panel).getByRole("button", { name: "Try again" }));
   await within(panel).findByRole("region", { name: edited[0] });
   expect(files(panel)).toEqual(edited);
+});
+
+describe("seen files", () => {
+  const seen = (panel: HTMLElement, path: string) =>
+    within(within(panel).getByRole("region", { name: path })).getByRole("button", { name: "Seen" });
+  const isOpen = (panel: HTMLElement, path: string) =>
+    within(within(panel).getByRole("region", { name: path }))
+      .getAllByRole("button")[0]!
+      .getAttribute("aria-expanded") === "true";
+
+  test("a file marked as seen closes, stays so after a restart, and opens again unmarked", async () => {
+    const { user, unmount } = start();
+    let panel = await showChanges();
+    await user.click(seen(panel, "src/first.ts"));
+    expect(seen(panel, "src/first.ts").getAttribute("aria-pressed")).toBe("true");
+    expect([isOpen(panel, "src/first.ts"), isOpen(panel, "src/second.ts")]).toEqual([false, true]);
+    const list = within(panel).getByRole("navigation", { name: "Changed files" });
+    expect(within(list).getAllByRole("img", { name: "Seen" })).toHaveLength(1);
+    unmount();
+    resetSeenFiles();
+
+    start();
+    panel = await showChanges();
+    expect(isOpen(panel, "src/first.ts")).toBe(false);
+    await user.click(seen(panel, "src/first.ts"));
+    expect(isOpen(panel, "src/first.ts")).toBe(true);
+    expect(seen(panel, "src/first.ts").getAttribute("aria-pressed")).toBe("false");
+  });
+
+  test("a file that changed again is not seen any more", async () => {
+    const { user, unmount } = start();
+    let panel = await showChanges();
+    await user.click(seen(panel, "src/first.ts"));
+    await user.click(seen(panel, "src/second.ts"));
+    unmount();
+    resetSeenFiles();
+
+    start([toolItem(5, { kind: "edit", changes: [change("src/first.ts", "three")] })]);
+    panel = await showChanges();
+    const first = within(panel).getByRole("region", { name: "src/first.ts, 2 edits" });
+    expect(within(first).getByRole("button", { name: "Seen" }).getAttribute("aria-pressed")).toBe(
+      "false",
+    );
+    expect(isOpen(panel, "src/second.ts")).toBe(false);
+  });
 });

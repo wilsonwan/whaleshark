@@ -72,9 +72,20 @@ internal fun LazyListScope.review(
         val file = changes.files[path]
         val folded = changes.folded(path)
         stickyHeader("file $path", "file") { at ->
-            FileHeading(entry, index, file?.count, changes, choosing, folded) {
-                changes.fold(path, !folded)
+            fun keepInView() {
                 if (list.firstVisibleItemIndex > at) list.requestScrollToItem(at)
+            }
+            FileHeading(
+                entry,
+                index,
+                file?.count,
+                changes,
+                choosing,
+                folded,
+                { seen -> if (seen) keepInView() },
+            ) {
+                changes.fold(path, !folded)
+                keepInView()
             }
         }
         if (folded) continue
@@ -130,6 +141,7 @@ private fun FileHeading(
     changes: SessionChanges,
     choosing: Boolean,
     folded: Boolean,
+    marked: (seen: Boolean) -> Unit,
     fold: () -> Unit,
 ) {
     if (!changes.readsAll) LaunchedEffect(changes, entry, changes.reads) { changes.read(entry) }
@@ -137,6 +149,7 @@ private fun FileHeading(
     val folder = entry.path.substringBeforeLast('/', "")
     val what = entry.what()
     val opens = entry.sides.isNotEmpty()
+    val canMark = !choosing && changes.files[entry.path]?.stamp != null
     val spoken = buildString {
         append("${name.text}, ${what ?: "Changed"}")
         if (folder.isNotEmpty()) append(", in ${fileLabel(folder).text}")
@@ -172,7 +185,10 @@ private fun FileHeading(
                     contentDescription = spoken
                     if (opens) stateDescription = if (folded) "Folded" else "Unfolded"
                 }
-                .padding(start = if (choosing) 0.dp else reviewSide, end = reviewSide)
+                .padding(
+                    start = if (choosing) 0.dp else reviewSide,
+                    end = if (canMark) 0.dp else reviewSide,
+                )
                 .padding(vertical = 8.dp),
             Arrangement.spacedBy(8.dp),
             Alignment.CenterVertically,
@@ -205,6 +221,11 @@ private fun FileHeading(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
         }
+        if (canMark)
+            SeenToggle(name.text, changes.seen(entry.path), "seen-$index") {
+                changes.see(entry.path, it)
+                marked(it)
+            }
     }
 }
 
@@ -277,6 +298,9 @@ private fun CodeLine(line: ReviewLine, digits: Int, comment: () -> Unit) {
                     start,
                     end,
                 )
+                line.changed.mark(line.kind, colors) { style, start, end ->
+                    addStyle(style, start, end)
+                }
             }
             buildAnnotatedString {
                 append(markedText(code))

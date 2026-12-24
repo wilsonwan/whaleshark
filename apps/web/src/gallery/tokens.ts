@@ -56,6 +56,8 @@ export const colourTokenGroups: ReadonlyArray<{
       ["--diff-add-fg", "Added line text"],
       ["--diff-del-bg", "Removed line fill"],
       ["--diff-del-fg", "Removed line text"],
+      ["--diff-add-word", "Added words fill"],
+      ["--diff-del-word", "Removed words fill"],
       ["--diff-hunk-bg", "Hunk header fill"],
       ["--diff-hunk-fg", "Hunk header text"],
       ["--user-msg-bg", "User message fill"],

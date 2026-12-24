@@ -36,6 +36,7 @@ internal class MachineSessions(
     private val recentModels: RecentModels = RecentModels(),
     private val keptChoices: KeptChoices = KeptChoices(),
     val comments: KeptComments = KeptComments(),
+    val seen: KeptSeen = KeptSeen(),
 ) {
     /** What messages call this connection. */
     var name by mutableStateOf(name)

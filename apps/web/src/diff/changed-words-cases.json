@@ -1,0 +1,89 @@
+[
+  {
+    "name": "one word",
+    "old": "const limit = 100;",
+    "next": "const limit = 2000;",
+    "changed": {
+      "old": ["100"],
+      "next": ["2000"]
+    }
+  },
+  {
+    "name": "a word more",
+    "old": "  return total;",
+    "next": "  return total * rate;",
+    "changed": {
+      "old": [],
+      "next": [" * rate"]
+    }
+  },
+  {
+    "name": "two places",
+    "old": "sum(items, 1, tax)",
+    "next": "sum(rows, 1, rate)",
+    "changed": {
+      "old": ["items", "tax"],
+      "next": ["rows", "rate"]
+    }
+  },
+  {
+    "name": "words side by side are one",
+    "old": "let name = first last;",
+    "next": "let name = given family;",
+    "changed": {
+      "old": ["first last"],
+      "next": ["given family"]
+    }
+  },
+  {
+    "name": "only the indent",
+    "old": "  call();",
+    "next": "    call();",
+    "changed": {
+      "old": ["  "],
+      "next": ["    "]
+    }
+  },
+  {
+    "name": "a name that grew",
+    "old": "userName",
+    "next": "userNames",
+    "changed": null
+  },
+  {
+    "name": "nothing in common",
+    "old": "import a from 'b';",
+    "next": "const x = 42;",
+    "changed": null
+  },
+  {
+    "name": "the same",
+    "old": "same",
+    "next": "same",
+    "changed": null
+  },
+  {
+    "name": "an empty line",
+    "old": "",
+    "next": "const x = 1;",
+    "changed": null
+  },
+  {
+    "name": "not English",
+    "old": "// größe 名前 ok",
+    "next": "// größe 名字 ok",
+    "changed": {
+      "old": ["名前"],
+      "next": ["名字"]
+    }
+  },
+  {
+    "name": "a joined emoji",
+    "old": "say 👩‍💻 now",
+    "next": "say 👩‍🚀 now",
+    "changed": {
+      "old": ["👩‍💻"],
+      "next": ["👩‍🚀"]
+    }
+  }
+]

@@ -72,7 +72,7 @@ test("the gallery shows every base component, colour token, type role and radius
     expect(rendered[name]!(section).length, `${name} is not rendered`).toBeGreaterThan(0);
   }
   const tokens = colourTokenGroups.flatMap(({ tokens }) => tokens.map(([name]) => name));
-  expect(tokens).toHaveLength(42);
+  expect(tokens).toHaveLength(44);
   for (const token of tokens) expect(screen.getByText(token)).toBeTruthy();
   const typeRoles = screen.getByRole("region", { name: "Type roles" });
   for (const role of ["Title", "Prose", "UI", "Small", "Code", "Meta", "Micro"]) {

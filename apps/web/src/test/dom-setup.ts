@@ -1,6 +1,6 @@
 import { cleanup } from "@testing-library/react";
 import { afterEach } from "vite-plus/test";
-import { resetComments } from "../changes";
+import { resetComments, resetSeenFiles } from "../changes";
 import { resetDrafts } from "../composer/drafts";
 import { forgetConversation } from "../conversation";
 import { resetComposerFocus } from "../composer/focus";
@@ -14,6 +14,7 @@ afterEach(() => {
   cleanup();
   resetDrafts();
   resetComments();
+  resetSeenFiles();
   leaveAllComputers();
   localStorage.clear();
   sessionStorage.clear();

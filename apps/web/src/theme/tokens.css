@@ -83,6 +83,8 @@
   --diff-add-fg: light-dark(#146b3e, #6ee7a8);
   --diff-del-bg: light-dark(#fef0f0, #2c1518);
   --diff-del-fg: light-dark(#b42b2b, #fca5a5);
+  --diff-add-word: light-dark(#b9ebcb, #1f5337);
+  --diff-del-word: light-dark(#fbc9c9, #642a2f);
   --diff-hunk-bg: light-dark(#f3f6fb, #161c28);
   --diff-hunk-fg: light-dark(#5a6882, #7e92b5);
 

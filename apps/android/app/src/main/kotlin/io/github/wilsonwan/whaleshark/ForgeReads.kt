@@ -232,6 +232,8 @@ internal fun DiffPane(
     val diff = s.diff
     val rows =
         remember(diff, s.pull?.threads) { diff?.diff?.rows(s.pull?.threads.orEmpty()).orEmpty() }
+    val words = rememberChangedWords(remember(diff) { listOfNotNull(diff?.diff) })
+    val inOrder = remember(words) { words.firstOrNull().orEmpty().flatten() }
     val interactive = enabled && store.canChoose(view)
     LazyColumn(Modifier.fillMaxSize().testTag("forge-diff"), state = position) {
         item {
@@ -305,7 +307,11 @@ internal fun DiffPane(
                     }
                     .horizontalScroll(rememberScrollState())
             ) {
-                DiffText(row.line, coordinates = "${row.old?:" "}  ${row.new?:" "}  ")
+                DiffText(
+                    row.line,
+                    coordinates = "${row.old?:" "}  ${row.new?:" "}  ",
+                    changed = inOrder.getOrNull(index).orEmpty(),
+                )
             }
             if (
                 start != null &&
