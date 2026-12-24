@@ -43,9 +43,9 @@ export const file = (): TreeEntry => ({ kind: "file" });
 export const link = (to: string): TreeEntry => ({ kind: "link", to });
 
 /** The most entries of every type a listing reads from one folder, as on the server. */
-export const maxEntriesRead = 20_000;
+const maxEntriesRead = 20_000;
 /** The most folders one listing returns, as on the server. */
-export const maxFoldersListed = 2000;
+const maxFoldersListed = 2000;
 export const maxProjects = 1000;
 /** The most links followed while one path is resolved, as Linux allows. */
 const maxLinks = 40;
@@ -122,7 +122,7 @@ function compareCodePoints(a: string, b: string): number {
 }
 
 /** Names sort ignoring case, with ties in byte order. */
-export function compareNames(a: string, b: string): number {
+function compareNames(a: string, b: string): number {
   return compareCodePoints(a.toLowerCase(), b.toLowerCase()) || compareCodePoints(a, b);
 }
 

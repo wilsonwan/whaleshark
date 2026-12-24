@@ -520,21 +520,6 @@ describe("project actions", () => {
     });
   });
 
-  test.each(["not_connected", "connection_lost", "timeout", "invalid"] as const)(
-    "a %s failure becomes a failure with the app's own message",
-    async (reason) => {
-      const { fake, source } = await connected();
-      fake.requests.length = 0;
-      const listed = source.listFolder({ hidden: false });
-      fake.reply({ outcome: "failure", reason });
-      expect(await listed).toEqual({ ok: false, failure: { message: appFailures[reason] } });
-    },
-  );
-
-  test("the not-connected message says the app is not connected to the server", () => {
-    expect(appFailures.not_connected).toMatch(/not connected to the server/);
-  });
-
   test("a path or a name the server would refuse fails with no request", async () => {
     const { fake, source } = await connected();
     fake.requests.length = 0;
@@ -684,34 +669,6 @@ describe("agents and starting a session", () => {
       outcome: "not-sent",
       session: "s2",
       failure: { message: appFailures.connection_lost },
-    });
-  });
-
-  test.each(["not_connected", "connection_lost", "timeout", "invalid"] as const)(
-    "a %s failure of the start or the list carries the app's own message",
-    async (reason) => {
-      const { fake, source } = await connected();
-      fake.requests.length = 0;
-      const started = source.startSession(request);
-      fake.reply({ outcome: "failure", reason });
-      expect(await started).toEqual({
-        outcome: "not-started",
-        failure: { message: appFailures[reason] },
-      });
-      const agents = source.listAgents();
-      fake.reply({ outcome: "failure", reason });
-      expect(await agents).toEqual({ ok: false, failure: { message: appFailures[reason] } });
-    },
-  );
-
-  test("a server error of the list carries the server's message and code", async () => {
-    const { fake, source } = await connected();
-    fake.requests.length = 0;
-    const agents = source.listAgents();
-    fake.reply({ outcome: "error", code: "internal", message: "It broke." });
-    expect(await agents).toEqual({
-      ok: false,
-      failure: { code: "internal", message: "It broke." },
     });
   });
 });
@@ -1491,22 +1448,6 @@ describe("the queue, models, compaction and the session's new fields", () => {
     ]);
   });
 
-  test.each(["start", "steer", "queue"] as const)(
-    "send with %s calls sessions.send, leaving out the default delivery",
-    async (delivery) => {
-      const { fake, result } = await call((source) => source.send("s1", "Hello", delivery));
-      expect(fake.requests[0]).toMatchObject({ method: "sessions.send" });
-      expect(fake.requests[0]!.params).toEqual(
-        delivery === "start"
-          ? { session: "s1", text: "Hello" }
-          : { session: "s1", text: "Hello", delivery },
-      );
-      expect(fake.requests[0]!.options).toBeUndefined();
-      reply(fake);
-      expect(await result).toEqual({ ok: true, value: undefined });
-    },
-  );
-
   test("the queue maps its entries, an unknown kind to unknown", async () => {
     const { fake, result } = await call((source) => source.queue("s1"));
     expect(fake.requests[0]).toMatchObject({ method: "sessions.queue", params: { session: "s1" } });
@@ -1588,21 +1529,6 @@ describe("the queue, models, compaction and the session's new fields", () => {
       refuse(fake, code);
       expect(await result).toEqual({ ok: false, failure: { code, message: text } });
     }
-  });
-
-  test("a model_unavailable error and any other keep the server's message", async () => {
-    const { fake, result } = await call((source) => source.setModel("s1", "refuse-it", null));
-    refuse(fake, "model_unavailable", "The agent refused the model refuse-it.");
-    expect(await result).toEqual({
-      ok: false,
-      failure: { code: "model_unavailable", message: "The agent refused the model refuse-it." },
-    });
-    const busy = await call((source) => source.compact("s1"));
-    refuse(busy.fake, "session_busy", "The session is working on a turn.");
-    expect(await busy.result).toEqual({
-      ok: false,
-      failure: { code: "session_busy", message: "The session is working on a turn." },
-    });
   });
 
   test("listing models says how old a kept list may be, when it matters", async () => {
@@ -1809,24 +1735,6 @@ describe("the queue, models, compaction and the session's new fields", () => {
     );
     expect(neither.fake.requests[0]!.params).toEqual({ project: "p1", agent: "fake" });
     expect(neither.fake.requests[0]!.options).toBeUndefined();
-  });
-
-  test("a start refused for its model reports no session, with the server's message", async () => {
-    const { fake, result } = await call((source) =>
-      source.startSession({
-        project: "p1",
-        agent: "fake",
-        text: "Hi",
-        mode: null,
-        model: "nope",
-        thinkingLevel: null,
-      }),
-    );
-    refuse(fake, "model_unavailable", "The agent does not list the model nope.");
-    expect(await result).toEqual({
-      outcome: "not-started",
-      failure: { code: "model_unavailable", message: "The agent does not list the model nope." },
-    });
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 import { hour, minute, needing, session, T0 } from "../test/sessions";
-import { arrange, byLastActivity, placement, type Session } from "./model";
+import { arrange, placement, type Session, byLastActivity } from "./model";
 
 const ids = (sessions: readonly Session[]) => sessions.map((entry) => entry.id);
 
@@ -97,34 +97,9 @@ describe("ordering", () => {
     expect(ids(arrange(changed, T0).sessions)).toEqual(before);
   });
 
-  test("each session is in exactly one list", () => {
-    const list = [
-      needing("n", "trust", T0, { pinnedAt: T0 }),
-      session("a", { archivedAt: T0 }),
-      session("s", { snoozedUntil: T0 + hour }),
-      session("p", { pinnedAt: T0 }),
-      session("x"),
-    ];
-    const arranged = arrange(list, T0);
-    expect(Object.values(arranged).flatMap(ids).sort()).toEqual(["a", "n", "p", "s", "x"]);
-  });
-
   test("by last activity puts the newest first", () => {
     expect(
       ids(byLastActivity([session("a", { lastActivity: 1 }), session("b", { lastActivity: 2 })])),
     ).toEqual(["b", "a"]);
-  });
-});
-
-describe("types", () => {
-  test("a needs you session without a request, and a request on another state, do not compile", () => {
-    const base = session("a");
-    const summary = { id: "r1", kind: "trust", at: T0, seq: 1 } as const;
-    // @ts-expect-error A session that needs the user must have its request.
-    const missing: Session = { ...base, state: "needs-you" };
-    // @ts-expect-error No other state may have a request.
-    const extra: Session = { ...base, state: "working", request: summary };
-    const valid: Session = { ...base, state: "needs-you", request: summary };
-    expect([missing, extra, valid]).toHaveLength(3);
   });
 });

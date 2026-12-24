@@ -3,7 +3,7 @@ import type { SessionSource } from "./data";
 import type { TimelineItem } from "../timeline";
 import { failed, ok } from "./project-actions";
 
-export const sideReplyDelay = 400;
+const sideReplyDelay = 400;
 
 export const sideReply = "Yes. The files in this session say the same.";
 

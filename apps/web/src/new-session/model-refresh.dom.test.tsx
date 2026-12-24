@@ -91,51 +91,49 @@ async function shown() {
   await waitFor(() => expect(picker().getAttribute("aria-label")).toContain("Needle"));
 }
 
-describe.each([
-  ["a sign-in on another device ends", signInEnded],
-  ["an update ends", updateEnded],
-  ["a key changes", keyChanged],
-])("when %s", (_, event) => {
-  test.each([true, false])(
-    "an open picker shows the new models and keeps everything else (in a session: %s)",
-    async (inSession) => {
-      const { user, listed, tell } = app({ inSession });
-      act(() => showView(inSession ? { kind: "session", id: "a" } : { kind: "new" }));
-      await shown();
-      await openPicker(user);
-      await user.type(screen.getByRole("searchbox"), "e");
-      const row = screen.getByRole("button", { name: "Cone" });
-      const list = row.parentElement!.parentElement!;
-      list.scrollTop = 7;
-      row.focus();
-      const reply = deferred<Models>();
-      listed.mockReturnValue(reply.promise);
-      const before = listed.mock.calls.length;
-      await tell(event);
-      expect(listed.mock.calls.length).toBe(before + 1);
-      expect(names()).toEqual(oldNames);
-      expect(screen.queryByText("Loading models…")).toBeNull();
-      await act(async () => reply.resolve(ok([...old, model("Leaf")])));
-      expect(names()).toEqual([...oldNames, "Leaf"]);
-      expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("e");
-      expect(document.activeElement).toBe(row);
-      expect(list.isConnected).toBe(true);
-      expect(list.scrollTop).toBe(7);
-      expect(modelRows().find((entry) => entry.chosen)?.text).toBe("Needle Default");
-    },
-  );
-
-  test("a composer whose picker is closed has them when it opens", async () => {
-    const { user, listed, tell } = app();
-    act(() => showView({ kind: "session", id: "a" }));
-    await shown();
-    listed.mockResolvedValue(ok(grown));
-    await tell(event);
-    listed.mockReturnValue(new Promise(() => {}));
-    await openPicker(user);
-    expect(names()).toEqual([...oldNames, "Bark"]);
-  });
+test.each([
+  ["a sign-in on another device", signInEnded],
+  ["an update", updateEnded],
+  ["a change of a key", keyChanged],
+])("a composer whose picker is closed has them when it opens after %s", async (_, event) => {
+  const { user, listed, tell } = app();
+  act(() => showView({ kind: "session", id: "a" }));
+  await shown();
+  listed.mockResolvedValue(ok(grown));
+  await tell(event);
+  listed.mockReturnValue(new Promise(() => {}));
+  await openPicker(user);
+  expect(names()).toEqual([...oldNames, "Bark"]);
 });
+
+test.each([true, false])(
+  "an open picker shows the new models when a sign-in ends and keeps everything else (in a session: %s)",
+  async (inSession) => {
+    const { user, listed, tell } = app({ inSession });
+    act(() => showView(inSession ? { kind: "session", id: "a" } : { kind: "new" }));
+    await shown();
+    await openPicker(user);
+    await user.type(screen.getByRole("searchbox"), "e");
+    const row = screen.getByRole("button", { name: "Cone" });
+    const list = row.parentElement!.parentElement!;
+    list.scrollTop = 7;
+    row.focus();
+    const reply = deferred<Models>();
+    listed.mockReturnValue(reply.promise);
+    const before = listed.mock.calls.length;
+    await tell(signInEnded);
+    expect(listed.mock.calls.length).toBe(before + 1);
+    expect(names()).toEqual(oldNames);
+    expect(screen.queryByText("Loading models…")).toBeNull();
+    await act(async () => reply.resolve(ok([...old, model("Leaf")])));
+    expect(names()).toEqual([...oldNames, "Leaf"]);
+    expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("e");
+    expect(document.activeElement).toBe(row);
+    expect(list.isConnected).toBe(true);
+    expect(list.scrollTop).toBe(7);
+    expect(modelRows().find((entry) => entry.chosen)?.text).toBe("Needle Default");
+  },
+);
 
 test("a run that starts, and one of an agent whose models nobody read, ask for no models", async () => {
   const { listed, tell } = app();

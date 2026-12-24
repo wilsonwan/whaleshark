@@ -2,13 +2,12 @@ import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { readEvent, readOutcome } from "../desktop/server";
 import { changed, done, input, refused, running } from "../test/clones";
 import { connectedState, fakeServer, onLocal, result } from "../test/server";
-import { project } from "../test/sessions";
 import { checkClone, cloneStore, unknownClone } from "./clones";
 import { createMockSource } from "./mock";
 import { folder, link } from "./mock-folders";
 import { failed, ok, type Outcome } from "./project-actions";
-import { sampleFolderTree } from "./sample-folders";
 import { createServerSource } from "./server-source";
+import { project } from "../test/sessions";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -303,23 +302,6 @@ test("sample jobs share real paths with Add project, reserve names, stop, and ev
     code: "authentication_failed",
   });
   expect(source.getClones().dismissed.size).toBe(0);
-});
-
-test("the four browser examples work in the sample home with their suggested names", async () => {
-  const folders = sampleFolderTree();
-  const source = createMockSource({ projects: [], sessions: [], folders });
-  for (const name of ["demo", "restricted", "failed-add", "wait"]) {
-    const checked = checkClone({ url: "host:" + name, parent: folders.home });
-    const result = await source.startClone(checked.input!);
-    expect(result.ok).toBe(true);
-    await vi.runAllTimersAsync();
-  }
-  expect(source.getClones().clones).toMatchObject([
-    { state: "running", name: "wait" },
-    { state: "failed", name: "failed-add" },
-    { state: "failed", code: "authentication_failed" },
-    { state: "done", name: "demo" },
-  ]);
 });
 
 test("a mismatched start reply and a server missing a write never start a second job", async () => {

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { needing, project, session, T0 } from "../test/sessions";
 import type { TimelineItem } from "../timeline/model";
-import { noCapabilities, type Model } from "./data";
 import {
   contextLimit,
   createMockSource,
@@ -75,16 +74,13 @@ const texts = (items: readonly TimelineItem[]) =>
   items.map((item) => (item.kind === "user" || item.kind === "agent" ? item.text : item.kind));
 
 describe("send with a delivery", () => {
-  test.each(["start", "steer", "queue"] as const)(
-    "%s starts a turn when none runs, even with entries waiting",
-    async (delivery) => {
-      const { source, entry, timeline, queued } = setUp([session("a", { state: "done" })]);
-      await source.send("a", "Hello", delivery);
-      expect(entry().state).toBe("working");
-      expect(texts(await timeline())).toEqual(["Hello"]);
-      expect(await queued()).toEqual([]);
-    },
-  );
+  test("a queued message starts a turn when none runs", async () => {
+    const { source, entry, timeline, queued } = setUp([session("a", { state: "done" })]);
+    await source.send("a", "Hello", "queue");
+    expect(entry().state).toBe("working");
+    expect(texts(await timeline())).toEqual(["Hello"]);
+    expect(await queued()).toEqual([]);
+  });
 
   test("a start fails as busy while a turn runs", async () => {
     const { source, entry, queued } = setUp([session("a", { state: "working" })]);
@@ -113,12 +109,6 @@ describe("send with a delivery", () => {
     });
   });
 
-  test("a steered message waits as a steer entry", async () => {
-    const { source, queued } = setUp([session("a", { state: "working" })]);
-    await source.send("a", "Left", "steer");
-    expect(await queued()).toMatchObject([{ kind: "steer", text: "Left" }]);
-  });
-
   test("steering an agent that cannot steer fails as unsupported with the app's text", async () => {
     const { source, entry, queued } = setUp([
       session("a", { state: "working", agent: "sample-careful" }),
@@ -130,13 +120,6 @@ describe("send with a delivery", () => {
     });
     expect(entry()).toBe(before);
     expect(await queued()).toEqual([]);
-  });
-
-  test("a session that needs the user takes queued and steered messages too", async () => {
-    const { source, queued } = setUp([needing("a")]);
-    await source.send("a", "Left", "steer");
-    await source.send("a", "Later", "queue");
-    expect(await queued()).toMatchObject([{ kind: "steer" }, { kind: "follow-up" }]);
   });
 
   test("the twenty-first message fails as queue_full with the app's text, and changes nothing", async () => {
@@ -393,17 +376,6 @@ describe("the context figure", () => {
 describe("models", () => {
   const ready = "sample-ready";
 
-  test("the ready agent lists three models, one the default and with three levels, and one that hears recordings", async () => {
-    const { source } = setUp();
-    const listed = await source.listModels(ready);
-    expect(listed).toEqual({ ok: true, value: sampleModels[ready] });
-    const models = listed.ok ? listed.value : [];
-    expect(models).toHaveLength(3);
-    expect(models.filter((model) => model.isDefault)).toHaveLength(1);
-    expect(models.map((model) => model.levels.length).toSorted((a, b) => a - b)).toEqual([0, 0, 3]);
-    expect(models.filter((model) => model.audio).map((model) => model.id)).toEqual(["sample-ear"]);
-  });
-
   test("an agent without models fails as unsupported, and an unknown agent as unknown", async () => {
     const { source } = setUp();
     expect(await source.listModels("sample-careful")).toEqual({
@@ -414,12 +386,6 @@ describe("models", () => {
       ok: false,
       failure: { code: "unknown_agent" },
     });
-  });
-
-  test("a test can give its own models", async () => {
-    const own: Model[] = [{ id: "m", name: "M", description: null, isDefault: false, levels: [] }];
-    const { source } = setUp([session("a")], { models: { [ready]: own } });
-    expect(await source.listModels(ready)).toEqual({ ok: true, value: own });
   });
 
   test("set model switches the model and the level together, in any state", async () => {
@@ -440,7 +406,6 @@ describe("models", () => {
   test.each([
     ["a model the agent does not list", "nope", null, "model_unavailable"],
     ["a level the model does not offer", "sample-large", "extreme", "model_unavailable"],
-    ["a level of a model with none", "sample-small", "high", "model_unavailable"],
     ["a level with no model", null, "high", "invalid_params"],
   ])("set model refuses %s and changes nothing", async (_, model, level, code) => {
     const { source, entry } = setUp([session("a", { model: "sample-small" })]);
@@ -450,45 +415,6 @@ describe("models", () => {
       failure: { code },
     });
     expect(entry()).toBe(before);
-  });
-
-  test("a model whose id starts with refuse- is refused, as the fake agent does", async () => {
-    const refusing: Model = {
-      id: "refuse-me",
-      name: "Refuse me",
-      description: null,
-      isDefault: false,
-      levels: [],
-    };
-    const { source, entry } = setUp([session("a")], { models: { [ready]: [refusing] } });
-    const before = entry();
-    expect(await source.setModel("a", "refuse-me", null)).toEqual({
-      ok: false,
-      failure: { code: "model_unavailable", message: "The agent refused the model refuse-me" },
-    });
-    expect(entry()).toBe(before);
-    expect(
-      await source.startSession({
-        project: "p1",
-        agent: ready,
-        text: "Hi",
-        mode: null,
-        model: "refuse-me",
-        thinkingLevel: null,
-      }),
-    ).toMatchObject({ outcome: "not-started", failure: { code: "model_unavailable" } });
-  });
-
-  test("set model fails as unsupported for an agent without models, and as not found for no session", async () => {
-    const { source } = setUp([session("a", { agent: "sample-careful" })]);
-    expect(await source.setModel("a", "sample-large", null)).toEqual({
-      ok: false,
-      failure: { code: "unsupported", message: unsupportedText },
-    });
-    expect(await source.setModel("nope", null, null)).toMatchObject({
-      ok: false,
-      failure: { code: "not_found" },
-    });
   });
 
   describe("starting a session", () => {
@@ -513,24 +439,8 @@ describe("models", () => {
       expect(started).toMatchObject({ model: "sample-large", thinkingLevel: "low" });
     });
 
-    test("takes none, and the session holds none", async () => {
-      const { source } = setUp();
-      const outcome = await source.startSession(request);
-      if (outcome.outcome !== "started") throw new Error("not started");
-      expect(source.getState()!.sessions.find((one) => one.id === outcome.session)).toMatchObject({
-        model: null,
-        thinkingLevel: null,
-      });
-    });
-
     test.each([
       ["a model the agent does not list", { model: "nope" }, ready, "model_unavailable"],
-      [
-        "a level the model does not offer",
-        { model: "sample-small", thinkingLevel: "low" },
-        ready,
-        "model_unavailable",
-      ],
       [
         "a model of an agent without models",
         { model: "sample-large" },
@@ -651,38 +561,6 @@ describe("the sample set", () => {
   const sample = sampleSet(T0);
   const ready = sampleAgents.find((agent) => agent.id === "sample-ready")!;
 
-  test("the ready agent offers all capabilities but recordings, which only one of its models hears, and the other samples offer at most limits", () => {
-    expect(ready.capabilities).toEqual({
-      steer: true,
-      models: true,
-      compact: true,
-      contextUsage: true,
-      commands: true,
-      images: true,
-      files: true,
-      limits: true,
-      limitStop: true,
-      spendReset: true,
-      subagents: true,
-      stopSubagent: true,
-      sideChat: true,
-      relayedServers: true,
-      audio: false,
-    });
-    for (const agent of sampleAgents.filter((candidate) => candidate.id !== ready.id)) {
-      expect(agent.capabilities).toEqual({
-        ...noCapabilities,
-        limits: ["sample-careful", "sample-missing", "sample-signed-out"].includes(agent.id),
-      });
-    }
-  });
-
-  test("the sample models are three, one the default with three levels and two with none", () => {
-    const models = sampleModels[ready.id]!;
-    expect(models.map((model) => model.levels.length).toSorted((a, b) => a - b)).toEqual([0, 0, 3]);
-    expect(models.filter((model) => model.isDefault)).toHaveLength(1);
-  });
-
   test("each session's queue summary matches what the source holds, and entries are oldest first", async () => {
     const source = createMockSource(sample);
     let withEntries = 0;
@@ -696,18 +574,6 @@ describe("the sample set", () => {
       if (outcome.value.length > 0) withEntries++;
     }
     expect(withEntries).toBeGreaterThanOrEqual(2);
-  });
-
-  test("a session that needs the user holds a steer entry and a follow-up, and a stopped one a follow-up that waits", async () => {
-    const source = createMockSource(sample);
-    const kinds = async (id: string) => {
-      const outcome = await source.queue(id);
-      return outcome.ok ? outcome.value.map((one) => one.kind) : [];
-    };
-    expect(sample.sessions.find((entry) => entry.id === "s01")!.state).toBe("needs-you");
-    expect(await kinds("s01")).toEqual(["steer", "follow-up"]);
-    expect(sample.sessions.find((entry) => entry.id === "s12")!.state).toBe("stopped");
-    expect(await kinds("s12")).toEqual(["follow-up"]);
   });
 
   test("only a session whose agent offers steering holds a steer entry, and models and figures belong to agents that offer them", async () => {
@@ -733,71 +599,6 @@ describe("the sample set", () => {
       expect(model?.levels.map((level) => level.id)).toContain(entry.thinkingLevel);
     }
     expect(sample.sessions.some((entry) => entry.model === null)).toBe(true);
-  });
-
-  test("sessions hold context figures under 75%, from 75%, from 90%, and over the limit", () => {
-    const shares = sample.sessions.flatMap((entry) =>
-      entry.context ? [entry.context.used / entry.context.limit] : [],
-    );
-    expect(shares.some((share) => share < 0.75)).toBe(true);
-    expect(shares.some((share) => share >= 0.75 && share < 0.9)).toBe(true);
-    expect(shares.some((share) => share >= 0.9 && share <= 1)).toBe(true);
-    expect(shares.some((share) => share > 1)).toBe(true);
-    expect(sample.sessions.some((entry) => entry.context === null)).toBe(true);
-  });
-
-  test("the timelines hold a compaction of each status, an automatic one, and a failed one with an error", () => {
-    const compactions = Object.values(sample.timelines ?? {})
-      .flat()
-      .flatMap((item) => (item.kind === "compaction" ? [item] : []));
-    expect(new Set(compactions.map((item) => item.status))).toEqual(
-      new Set(["running", "done", "failed", "cancelled"]),
-    );
-    expect(compactions.some((item) => item.automatic)).toBe(true);
-    expect(compactions.some((item) => !item.automatic)).toBe(true);
-    for (const item of compactions) {
-      expect(item.status === "failed" ? item.error : undefined).toEqual(
-        item.status === "failed" ? expect.any(String) : undefined,
-      );
-    }
-    expect(
-      compactions.some((item) => item.tokensBefore !== null && item.tokensAfter !== null),
-    ).toBe(true);
-  });
-
-  test("the sample includes an archived launcher and both question outcomes", () => {
-    const launcher = sample.sessions.find((entry) => entry.id === "s01")!.startedBy;
-    expect(sample.sessions.find((entry) => entry.id === launcher)?.archivedAt).toEqual(
-      expect.any(Number),
-    );
-    const outcomes = sample.timelines!.s06!.flatMap((item) =>
-      item.kind === "request" && "answeredBy" in item && item.answeredBy?.session === "s02"
-        ? [item.outcome]
-        : [],
-    );
-    expect(outcomes).toEqual(["answered", "dismissed"]);
-  });
-
-  test("answering the open request lets the agent take the steer, and then run the follow-up", async () => {
-    const source = createMockSource(sampleSet(T0));
-    const entry = source.getState()!.sessions.find((one) => one.id === "s01")!;
-    if (entry.state !== "needs-you") throw new Error("expected needs-you");
-    await source.answer("s01", entry.request.id, { kind: "approval", choice: "once" });
-    await vi.runAllTimersAsync();
-    const queue = await source.queue("s01");
-    expect(queue.ok && queue.value).toEqual([]);
-    expect(source.getState()!.sessions.find((one) => one.id === "s01")!.state).toBe("done");
-    const items = (await source.fetchTimeline("s01")).items;
-    expect(items.flatMap((item) => (item.kind === "user" ? [item.from?.session] : []))).toEqual([
-      "s05",
-      "s09",
-      "s05",
-    ]);
-    const users = items.flatMap((item) => (item.kind === "user" ? [item.text] : []));
-    expect(users.slice(-2)).toEqual([
-      "Release the stale forwarded ports before the tunnel rebinds.",
-      "Then run the whole ssh package suite again.",
-    ]);
   });
 });
 

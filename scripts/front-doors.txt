@@ -572,7 +572,6 @@ machines/workspace.ts <- settings/Voice.dom.test.tsx
 machines/workspace.ts <- test/app.tsx
 machines/workspace.ts <- usage/UsageWorkspace.dom.test.tsx
 mcp/Repository.tsx <- settings/ProjectsPage.tsx
-mcp/mock.ts <- sessions/mock.test.ts
 mcp/mock.ts <- sessions/mock.ts
 mcp/source.ts <- desktop/desktop.ts
 mcp/source.ts <- sessions/data.ts

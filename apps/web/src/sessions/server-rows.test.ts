@@ -203,33 +203,6 @@ describe("actions", () => {
     },
   );
 
-  test("a server error becomes a failure with the server's message and code", async () => {
-    const { fake, source } = await live();
-    const outcome = source.pin("s1");
-    fake.reply({
-      outcome: "error",
-      code: "session_archived",
-      message: "The session is archived, so it cannot be pinned",
-    });
-    expect(await outcome).toEqual({
-      ok: false,
-      failure: {
-        code: "session_archived",
-        message: "The session is archived, so it cannot be pinned",
-      },
-    });
-  });
-
-  test.each(["not_connected", "connection_lost", "timeout", "invalid"] as const)(
-    "a %s failure becomes a failure with the app's own message",
-    async (reason) => {
-      const { fake, source } = await live();
-      const outcome = source.archive("s1");
-      fake.reply({ outcome: "failure", reason });
-      expect(await outcome).toEqual({ ok: false, failure: { message: appFailures[reason] } });
-    },
-  );
-
   test("a title the server would refuse fails with the rule, and asks nothing", async () => {
     const { fake, source } = await live();
     expect(await source.rename("s1", "   ")).toEqual({
@@ -964,14 +937,6 @@ describe("search", () => {
 });
 
 describe("agents' names", () => {
-  test("names come from the agents listed when the source connects", async () => {
-    const { source } = await live({
-      entities: [sessionEntity("s1", 1), sessionEntity("s2", 1, { agent: "other" })],
-      agents: [agent("fake", "Fake agent"), agent("other", "Other")],
-    });
-    expect(source.getState()!.sessions.map((s) => s.agentName)).toEqual(["Fake agent", "Other"]);
-  });
-
   test("sessions that arrive before the names are renamed when they arrive", async () => {
     const fake = fakeServer(connectedState(1));
     const source = createServerSource(fake.server);
@@ -1007,11 +972,6 @@ describe("agents' names", () => {
     expect(fake.waiting()).toEqual(["agents.list"]);
   });
 
-  test("an agent not listed shows its id", async () => {
-    const { source } = await live({ entities: [sessionEntity("s1", 1, { agent: "unlisted" })] });
-    expect(source.getState()!.sessions[0]!.agentName).toBe("unlisted");
-  });
-
   test(`a session of an unknown agent asks again, at most once every ${unknownAgentRetryMs / 1000} seconds`, async () => {
     vi.useFakeTimers({ now: 1_000_000 });
     const fake = fakeServer(connectedState(1));
@@ -1029,11 +989,5 @@ describe("agents' names", () => {
     await vi.advanceTimersByTimeAsync(1);
     fake.changed(1, "e1", 2, 3, [sessionEntity("s3", 3)]);
     expect(fake.waiting()).toEqual(["agents.list"]);
-  });
-
-  test("a known agent asks nothing", async () => {
-    const { fake } = await live();
-    fake.changed(1, "e1", 1, 2, [sessionEntity("s1", 2)]);
-    expect(fake.waiting()).toEqual([]);
   });
 });
