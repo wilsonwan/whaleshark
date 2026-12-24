@@ -13,6 +13,10 @@ export interface AnswerState {
   chosen: ReadonlyArray<readonly number[]>;
   /** The id of the choice that says how far a yes reaches, once one was picked. */
   scope: string | null;
+  /** The ids of the requests that a yes to several leaves out, and refuses. */
+  refused: ReadonlySet<string>;
+  /** The ids of the requests whose answer was taken, while others were not. */
+  taken: ReadonlySet<string>;
 }
 
 const closedText = "The question no longer waits for an answer.";
@@ -25,18 +29,38 @@ const untouched: AnswerState = {
   failure: null,
   chosen: [],
   scope: null,
+  refused: new Set(),
+  taken: new Set(),
 };
 
-/** What a person has done with a request so far. It never holds a secret. */
+type Placed = Pick<RequestSummary, "id" | "seq">;
+
+/** What a person has done with a request, or with several shown as one. It never holds a secret. */
 export class Answering {
   #state = untouched;
   #listeners = new Set<() => void>();
   #fields: Draft[] = [];
   #instead: Draft | undefined;
   #touched: () => void;
+  #about = new Map<string, number>();
 
-  constructor(touched: () => void) {
+  constructor(request: Placed, touched: () => void) {
     this.#touched = touched;
+    this.add([request]);
+  }
+
+  /** Adds requests that are now shown with the first. */
+  add(requests: readonly Placed[]) {
+    for (const { id, seq } of requests) this.#about.set(id, seq);
+  }
+
+  isAbout = ({ id, seq }: Placed) => this.#about.get(id) === seq;
+
+  /** Of `waiting`, those still to answer. Once an answer is on its way, no other joins them. */
+  asked<T extends { request: string; seq: number }>(waiting: readonly T[]): readonly T[] {
+    const { busy, taken } = this.#state;
+    if (busy) return waiting.filter(({ request: id, seq }) => this.isAbout({ id, seq }));
+    return waiting.filter(({ request }) => !taken.has(request));
   }
 
   read = () => this.#state;
@@ -105,24 +129,25 @@ export class Answering {
 const kept = new WeakMap<SessionSource, Map<string, Answering>>();
 
 /**
-  The answering of a request. Once touched it is kept until the request closes, also while its
-  session is not shown and while the connection is away.
+  The answering of what a session waits with, whose oldest request is `request`. Once touched it is
+  kept until the last request it is about closes, also while its session is not shown and while the
+  connection is away. `place` names the session and where it runs.
 */
 export function answeringOf(
   source: SessionSource,
-  key: string,
+  place: string,
   session: string,
-  request: Pick<RequestSummary, "id" | "seq">,
+  request: Placed,
 ): Answering {
-  const byRequest = kept.get(source) ?? new Map<string, Answering>();
-  kept.set(source, byRequest);
-  const held = byRequest.get(key);
-  if (held) return held;
+  const bySession = kept.get(source) ?? new Map<string, Answering>();
+  kept.set(source, bySession);
+  const held = bySession.get(place);
+  if (held?.isAbout(request)) return held;
   let tracked = false;
-  const answering = new Answering(() => {
+  const answering = new Answering(request, () => {
     if (tracked) return;
     tracked = true;
-    byRequest.set(key, answering);
+    bySession.set(place, answering);
     const stops = [source.subscribe(check), source.subscribeConnection(check)];
     function check() {
       if (!ready(source.getConnection())) {
@@ -132,9 +157,9 @@ export function answeringOf(
       const state = source.getState();
       if (!state) return;
       const current = state.sessions.find((entry) => entry.id === session)?.request;
-      if (current?.id === request.id && current.seq === request.seq) return;
+      if (current && answering.isAbout(current)) return;
       for (const stop of stops) stop();
-      if (byRequest.get(key) === answering) byRequest.delete(key);
+      if (bySession.get(place) === answering) bySession.delete(place);
       answering.close();
     }
   });

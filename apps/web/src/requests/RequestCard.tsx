@@ -11,6 +11,7 @@ import {
   Eye,
   EyeOff,
   FilePen,
+  FileText,
   KeyRound,
   MessageCircleQuestionMark,
   ShieldCheck,
@@ -39,7 +40,14 @@ import {
 } from "../composer";
 import { DiffView, lineCounts, type FileChange } from "../diff";
 import { RunsOnHub } from "../hub";
-import { ready, useConnection, useSource, type Failure, type Session } from "../sessions";
+import {
+  ready,
+  useConnection,
+  useSource,
+  type Failure,
+  type Outcome,
+  type Session,
+} from "../sessions";
 import { Button, type ButtonVariant } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { count } from "../ui/count";
@@ -52,7 +60,14 @@ import { RadioGroup } from "../ui/RadioGroup";
 import { Revealed } from "../ui/Revealed";
 import { Select } from "../ui/Select";
 import { namedInputs } from "./inputs";
-import { saysReach, scopesOf, type Scope } from "./reach";
+import { countedButton, saysReach, scopesOf, type Scope } from "./reach";
+import {
+  filesKind,
+  filesNamed,
+  sharedScopes,
+  togetherTitle,
+  type PlacedApproval,
+} from "./together";
 import { answeringOf, type Answering } from "./answering";
 import {
   agentWords,
@@ -75,8 +90,15 @@ import {
 
 interface Reply {
   send: (button: string, answer: Answer) => void;
+  /** Answers several requests. When `inOrder`, the last only once the others are answered. */
+  sendEach: (button: string, answers: readonly Answered[], inOrder?: boolean) => void;
   busy: boolean;
   sending: string | null;
+}
+
+interface Answered {
+  request: string;
+  answer: Answer;
 }
 
 interface AskedProps<T> {
@@ -128,6 +150,8 @@ const kindIcons = {
 
 const subjectIcons = { command: <SquareTerminal />, edit: <FilePen />, tool: <Wrench /> };
 
+const filesIcons = { reads: <FileText />, edits: <FilePen /> };
+
 function iconOf(details: RequestDetails | null, kind: RequestSummary["kind"]) {
   return details?.kind === "approval" ? subjectIcons[details.subject.kind] : kindIcons[kind];
 }
@@ -135,13 +159,14 @@ function iconOf(details: RequestDetails | null, kind: RequestSummary["kind"]) {
 const codeBox =
   "rounded-row bg-control px-3 py-2 font-code text-code whitespace-pre-wrap text-primary wrap-anywhere";
 
-function FileDiff({ change: given }: { change: FileChange }) {
+function FileDiff({ change: given, before }: { change: FileChange; before?: ReactNode }) {
   const change: FileChange = given.binary ? given : { ...given, hunks: shownHunks(given.hunks) };
   const counts = !change.binary && change.hunks.length > 0 ? lineCounts(change.hunks) : null;
   const path = change.change === "renamed" ? `${change.oldPath} → ${change.path}` : change.path;
   return (
     <div className="min-w-0 overflow-hidden rounded-row bg-control">
       <div className="flex min-h-8 min-w-0 items-center gap-2 bg-control px-3 py-1">
+        {before}
         <span className="min-w-0 flex-1 font-code text-code wrap-anywhere">
           <Revealed text={path} />
         </span>
@@ -161,7 +186,14 @@ function FileDiff({ change: given }: { change: FileChange }) {
   );
 }
 
-function ApprovalAsked({ subject }: { subject: ApprovalDetails["subject"] }) {
+function ApprovalAsked({
+  subject,
+  before,
+}: {
+  subject: ApprovalDetails["subject"];
+  /** Shown before the name of the first file of an edit. */
+  before?: ReactNode;
+}) {
   switch (subject.kind) {
     case "command":
       return (
@@ -173,7 +205,11 @@ function ApprovalAsked({ subject }: { subject: ApprovalDetails["subject"] }) {
       return (
         <>
           {subject.changes.map((change, index) => (
-            <FileDiff key={`${index}:${change.path}`} change={change} />
+            <FileDiff
+              key={`${index}:${change.path}`}
+              change={change}
+              before={index === 0 ? before : undefined}
+            />
           ))}
           {subject.changesOmitted ? (
             <p className="text-small text-muted">
@@ -240,27 +276,27 @@ function useSaysInstead() {
 
 function ReachLine({
   scopes,
-  scope,
+  words,
   disabled,
   onChange,
 }: {
-  scopes: readonly Scope[];
-  scope: Scope;
+  scopes: ReadonlyArray<Pick<Scope, "words">>;
+  words: string;
   disabled: boolean;
-  onChange: (choice: string) => void;
+  onChange: (words: string) => void;
 }) {
   if (scopes.length === 1)
     return (
       <p className="text-muted wrap-anywhere">
-        <Revealed text={scope.words} />
+        <Revealed text={words} />
       </p>
     );
   return (
     <div className="-ml-3.5 w-fit max-w-full [--control:transparent]">
       <Select
         aria-label="How far this reaches"
-        items={scopes.map(({ choice, words }) => ({ value: choice.id, label: words }))}
-        value={scope.choice.id}
+        items={scopes.map(({ words }) => ({ value: words, label: words }))}
+        value={words}
         onValueChange={onChange}
         disabled={disabled}
       />
@@ -284,8 +320,8 @@ function ApprovalAsk({
   const { careful, lasting, usual } = carefulFirst(details.choices);
   const scopes = scopesOf(details.choices);
   const scope =
-    scopes && (scopes.find(({ choice }) => choice.id === answering.read().scope) ?? scopes[0]!);
-  const writing = !!instead && (instead.read().text.trim() !== "" || !!activeRecording(instead));
+    scopes && (scopes.find(({ words }) => words === answering.read().scope) ?? scopes[0]!);
+  const writing = isWriting(instead);
   const words = agentWords(details);
   const reason = details.reason ? (
     <p className="text-small whitespace-pre-line text-muted wrap-anywhere">
@@ -347,24 +383,214 @@ function ApprovalAsk({
       {scopes && scope && saysReach(scopes) && !writing ? (
         <ReachLine
           scopes={scopes}
-          scope={scope}
+          words={scope.words}
           disabled={reply.busy}
-          onChange={(choice) => answering.update({ scope: choice })}
+          onChange={(words) => answering.update({ scope: words })}
         />
       ) : null}
-      {instead ? (
-        <DictatedField
-          draft={instead}
-          session={session.id}
-          label="What to do instead"
-          placeholder="Or say what to do instead"
-          disabled={reply.busy}
-          onEnter={() => {
-            if (writing) refuse();
-          }}
-          onOpen={() => answering.update({ open: true })}
+      <InsteadField
+        draft={instead}
+        session={session.id}
+        disabled={reply.busy}
+        answering={answering}
+        onEnter={refuse}
+      />
+    </>,
+  );
+}
+
+const isWriting = (instead: Draft | null) =>
+  !!instead && (instead.read().text.trim() !== "" || !!activeRecording(instead));
+
+function InsteadField({
+  draft,
+  session,
+  disabled,
+  answering,
+  onEnter,
+}: {
+  draft: Draft | null;
+  session: string;
+  disabled: boolean;
+  answering: Answering;
+  onEnter: () => void;
+}) {
+  if (!draft) return null;
+  return (
+    <DictatedField
+      draft={draft}
+      session={session}
+      label="What to do instead"
+      placeholder="Or say what to do instead"
+      disabled={disabled}
+      onEnter={() => {
+        if (isWriting(draft)) onEnter();
+      }}
+      onOpen={() => answering.update({ open: true })}
+    />
+  );
+}
+
+function FileRequest({
+  asked: { request, details },
+  allowed,
+  disabled,
+  reason,
+  onChange,
+}: {
+  asked: PlacedApproval;
+  allowed: boolean;
+  disabled: boolean;
+  /** Why the agent asks, unless all of the requests say the same. */
+  reason: string | null;
+  onChange: (allowed: boolean) => void;
+}) {
+  const { name, folder } = filesNamed(details);
+  const tick = { checked: allowed, disabled, onCheckedChange: onChange };
+  const one = details.subject.kind === "edit" && details.subject.changes.length === 1;
+  return (
+    <li data-request={request} className="flex min-w-0 flex-col gap-1 py-1.5">
+      {one ? null : (
+        <Checkbox
+          {...tick}
+          label={<Revealed text={name} />}
+          description={folder ? <Revealed text={folder} /> : null}
+          className="w-fit max-w-full"
+        />
+      )}
+      {details.reads === undefined ? (
+        <ApprovalAsked
+          subject={details.subject}
+          before={one ? <Checkbox {...tick} aria-label={`Allow ${name}`} /> : undefined}
         />
       ) : null}
+      {reason ? (
+        <p className="text-small whitespace-pre-line text-muted wrap-anywhere">
+          <Revealed text={reason} />
+        </p>
+      ) : null}
+    </li>
+  );
+}
+
+/** Several requests about files, with a row for each. Those without a tick are refused. */
+function TogetherAsk({
+  asked,
+  reply,
+  parts,
+  session,
+  answering,
+  instead,
+}: Omit<AskedProps<never>, "details"> & {
+  asked: readonly PlacedApproval[];
+  session: Session;
+  answering: Answering;
+  instead: Draft | null;
+}) {
+  const { refused, scope: picked } = answering.read();
+  const scopes = sharedScopes(asked.map(({ details }) => details));
+  const scope = scopes.find(({ words }) => words === picked) ?? scopes[0]!;
+  const allowed = asked.filter(({ request }) => !refused.has(request));
+  const writing = isWriting(instead);
+  const reasons = new Set(asked.map(({ details }) => details.reason));
+  const shared = reasons.size === 1 ? asked[0]!.details.reason : null;
+  const denied = (item: PlacedApproval, text?: string): Answered => ({
+    request: item.request,
+    answer: {
+      kind: "approval",
+      choice: carefulFirst(item.details.choices).careful[0]!.id,
+      ...(text && { instead: text }),
+    },
+  });
+  const answers = asked.map((item, at) =>
+    refused.has(item.request)
+      ? denied(item)
+      : {
+          request: item.request,
+          answer: { kind: "approval" as const, choice: scope.choices[at]! },
+        },
+  );
+  const refuse = () => {
+    if (!instead || reply.busy) return;
+    finishBeforeSend(instead, session.agent, () => {
+      const text = instead.read().text.trim();
+      if (!text) return;
+      const last = asked.length - 1;
+      const all = asked.map((item, at) => denied(item, at === last ? text : undefined));
+      reply.sendEach("instead", all, true);
+    });
+  };
+  return parts(
+    <>
+      {shared ? (
+        <p className="text-small whitespace-pre-line text-muted wrap-anywhere">
+          <Revealed text={shared} />
+        </p>
+      ) : null}
+      <ul className="flex min-w-0 flex-col divide-y divide-line">
+        {asked.map((item) => (
+          <FileRequest
+            key={item.request}
+            asked={item}
+            allowed={!refused.has(item.request)}
+            disabled={reply.busy}
+            reason={shared === null ? item.details.reason : null}
+            onChange={(allowed) => {
+              const next = new Set(answering.read().refused);
+              if (allowed) next.delete(item.request);
+              else next.add(item.request);
+              answering.update({ refused: next });
+            }}
+          />
+        ))}
+      </ul>
+    </>,
+    writing ? (
+      <AnswerButton reply={reply} name="instead" variant="primary" onClick={refuse}>
+        Send
+      </AnswerButton>
+    ) : (
+      <>
+        <AnswerButton
+          reply={reply}
+          name="deny"
+          variant="quiet"
+          onClick={() =>
+            reply.sendEach(
+              "deny",
+              asked.map((item) => denied(item)),
+            )
+          }
+        >
+          Deny
+        </AnswerButton>
+        <AnswerButton
+          reply={reply}
+          name="allow"
+          variant="primary"
+          disabled={allowed.length === 0}
+          onClick={() => reply.sendEach("allow", answers)}
+        >
+          {countedButton(scope.button, allowed.length)}
+        </AnswerButton>
+      </>
+    ),
+    <>
+      {(scopes.length > 1 || scope.lasts) && !writing ? (
+        <ReachLine
+          scopes={scopes}
+          words={scope.words}
+          disabled={reply.busy}
+          onChange={(words) => answering.update({ scope: words })}
+        />
+      ) : null}
+      <InsteadField
+        draft={instead}
+        session={session.id}
+        disabled={reply.busy}
+        answering={answering}
+        onEnter={refuse}
+      />
     </>,
   );
 }
@@ -789,38 +1015,114 @@ function useFocusAfter(session: string) {
   };
 }
 
+const alone: readonly PlacedApproval[] = [];
+
+/** Sends the answers and says which were taken: a request that has ended needs none. */
+async function answerEach(
+  answers: readonly Answered[],
+  inOrder: boolean,
+  send: (answered: Answered) => Promise<Outcome<void>>,
+) {
+  const taken: string[] = [];
+  let failure: Failure | null = null;
+  const give = async (some: readonly Answered[]) => {
+    await Promise.all(
+      some.map(async (answered) => {
+        const outcome = await send(answered);
+        if (outcome.ok || outcome.failure.code === errorCode.requestClosed)
+          taken.push(answered.request);
+        else failure ??= outcome.failure;
+      }),
+    );
+  };
+  const last = inOrder ? answers.length - 1 : answers.length;
+  await give(answers.slice(0, last));
+  if (!failure) await give(answers.slice(last));
+  return { taken, failure: failure as Failure | null };
+}
+
+/** How long a row has to be in sight before a button may answer for it, in milliseconds. */
+const settleTime = 600;
+
+/** Brings a row that joins an open card into sight, and says when no row is that new any more. */
+function useArrivals(
+  answering: Answering,
+  asked: ReadonlyArray<Pick<PlacedApproval, "request" | "seq">>,
+) {
+  const body = useRef<HTMLDivElement>(null);
+  const seen = useRef<ReadonlySet<string>>(new Set());
+  const arrivedAt = useRef(-settleTime);
+  useLayoutEffect(() => {
+    const { current: before } = seen;
+    seen.current = new Set(asked.map(({ request }) => request));
+    answering.add(asked.map(({ request: id, seq }) => ({ id, seq })));
+    const newest = asked.findLast(({ request }) => !before.has(request));
+    if (!newest || asked.length === 1) return;
+    arrivedAt.current = performance.now();
+    const scroller = body.current;
+    const row = scroller?.querySelector(`[data-request="${CSS.escape(newest.request)}"]`);
+    if (before.size === 0 || !scroller || !row) return;
+    const below = row.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom;
+    if (below > 0) scroller.scrollTop += below;
+  }, [answering, asked]);
+  const settled = () => performance.now() - arrivedAt.current >= settleTime;
+  return { body, settled };
+}
+
 /** The request a session waits with, at its place in the conversation. */
 export function RequestCard({
   session,
   request: summary,
   known,
+  waiting = alone,
 }: {
   session: Session;
   request: RequestSummary;
   /** Its details, when the conversation holds them. */
   known?: RequestDetails;
+  /** The requests asked as one with this, itself among them. None when it is asked alone. */
+  waiting?: readonly PlacedApproval[];
 }) {
   const { id, seq, kind } = summary;
   const source = useSource();
   const keep = useKeepInPlace();
   const focus = useFocusAfter(session.id);
-  const { key, details, failure, retry, connected } = useRequestDetails(session.id, summary, known);
+  const { details, failure, retry, connected } = useRequestDetails(session.id, summary, known);
+  const place = JSON.stringify([source.routeKey, machineOf(useConnection()), session.id]);
   const answering = useMemo(
-    () => answeringOf(source, key, session.id, { id, seq }),
-    [source, key, session.id, id, seq],
+    () => answeringOf(source, place, session.id, { id, seq }),
+    [source, place, session.id, id, seq],
   );
   const state = useSyncExternalStore(answering.subscribe, answering.read);
+  const left = answering.asked(waiting);
+  const asked = left.length ? left : waiting;
+  const several = asked.length > 1 || state.taken.size > 0 ? asked : alone;
+  const { body: bodyRef, settled } = useArrivals(
+    answering,
+    several.length ? several : [{ request: id, seq }],
+  );
   const { open, chosen } = state;
   const reply: Reply = {
     busy: state.busy || !connected,
     sending: state.sending,
     send(button, answer) {
-      if (answering.read().busy || !details || !ready(source.getConnection())) return;
+      if (!details || !settled()) return;
+      if (answering.read().busy || !ready(source.getConnection())) return;
       answering.update({ busy: true, sending: button, failure: null });
       void source.answer(session.id, id, answer).then((outcome) => {
         const failure: Failure | null = outcome.ok ? null : outcome.failure;
         const busy = outcome.ok || failure?.code === errorCode.requestClosed;
         answering.update({ busy, sending: null, failure });
+      });
+    },
+    sendEach(button, answers, inOrder = false) {
+      if (!settled() || answering.read().busy || !ready(source.getConnection())) return;
+      answering.update({ busy: true, sending: button, failure: null });
+      void answerEach(answers, inOrder, ({ request, answer }) =>
+        source.answer(session.id, request, answer),
+      ).then(({ taken, failure }) => {
+        const all = new Set([...answering.read().taken, ...taken]);
+        answering.update({ busy: failure === null, sending: null, failure, taken: all });
       });
     },
   };
@@ -829,15 +1131,25 @@ export function RequestCard({
   const answered = fields.filter((field, index) => isAnswered(chosen[index], field)).length;
   const saysInstead = useSaysInstead();
   const instead = answering.insteadField();
-  const gist = details && requestGist(details);
+  const files = several.map(({ details }) => details);
+  const gist = several.length
+    ? files.map((file) => filesNamed(file).name).join(", ")
+    : details && requestGist(details);
   const folded = answered && fields.length > 1 ? `${answered} of ${fields.length} answered` : gist;
   const wide =
     details?.kind === "question" ||
     (details?.kind === "approval" && details.subject.kind === "edit");
 
+  const title = several.length
+    ? togetherTitle(files)
+    : details
+      ? requestTitle(details, session.agentName)
+      : arrivalWords[kind];
+
   const parts: Parts = (body, actions, foot) => (
     <>
       <div
+        ref={bodyRef}
         data-card-body
         className={cx(
           "-mx-1 flex max-h-[max(--spacing(24),45cqh)] min-w-0 flex-col gap-2 overflow-y-auto px-1 py-0.5",
@@ -859,10 +1171,8 @@ export function RequestCard({
       {...focus}
       tabIndex={-1}
       data-request-card=""
-      icon={iconOf(details, kind)}
-      title={
-        <Revealed text={details ? requestTitle(details, session.agentName) : arrivalWords[kind]} />
-      }
+      icon={several.length ? filesIcons[filesKind(files[0]!)!] : iconOf(details, kind)}
+      title={<Revealed text={title} />}
       summary={folded && !open ? <Revealed text={folded} /> : null}
       open={open}
       onOpenChange={(next) => keep(() => answering.update({ open: next }))}
@@ -875,7 +1185,16 @@ export function RequestCard({
             : "w-fit max-w-[min(100%,--spacing(140))]",
       )}
     >
-      {details === null ? (
+      {several.length ? (
+        <TogetherAsk
+          asked={several}
+          reply={reply}
+          parts={parts}
+          session={session}
+          answering={answering}
+          instead={saysInstead ? instead : null}
+        />
+      ) : details === null ? (
         parts(<LoadingLine failure={failure} onRetry={retry} />)
       ) : details.kind === "approval" ? (
         <ApprovalAsk

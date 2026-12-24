@@ -122,6 +122,7 @@ import {
   userContent,
   type SessionClock,
 } from "./timeline.ts";
+import { filesOnly } from "./files-only.ts";
 import { askWords, type RequestContext } from "./request-words.ts";
 import { LineFeed, RestingLines } from "./session-line.ts";
 import {
@@ -3669,7 +3670,16 @@ export class Sessions implements ToolSessions {
     if (details.kind !== "approval") return details;
     const asks = live.secrets.scrub(askWords(details, context));
     const { kind, title, ...rest } = details;
-    return { kind, title, asks, ...(context?.more && { more: context.more }), ...rest };
+    const files = filesOnly(details, this.#folder(live), context);
+    const hidden = files.reads !== undefined && live.secrets.scrub(files.reads) !== files.reads;
+    return {
+      kind,
+      title,
+      asks,
+      ...(context?.more && { more: context.more }),
+      ...rest,
+      ...(!hidden && files),
+    };
   }
 
   #registerRequest(

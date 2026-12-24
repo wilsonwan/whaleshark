@@ -2864,6 +2864,19 @@ const widerApproval = {
   choices: [allowOnce, deny],
 };
 
+const readApproval = {
+  kind: "approval",
+  title: "Use a tool",
+  asks: "Read zod.d.ts?",
+  reason: null,
+  subject: { kind: "tool", name: "Read", input: '{"file_path":"/home/ada/types/zod.d.ts"}' },
+  reads: "/home/ada/types/zod.d.ts",
+  outside: true,
+  choices: [{ ...allowOnce, reach: "once" }, deny],
+};
+
+const editsApproval = { ...editApproval, asks: "Edit 2 files?", edits: true };
+
 const toolApproval = {
   kind: "approval",
   title: "Use lookup_issue",
@@ -3224,6 +3237,20 @@ export const itemExamples: readonly unknown[] = [
     kind: "request",
     request: "a7c1d5e9-4f6b-4c8d-9e0f-5a7b9c1d3e4f",
     details: widerApproval,
+    outcome: "open",
+  },
+  {
+    ...envelope(374),
+    kind: "request",
+    request: "b7c1d5e9-4f6b-4c8d-9e0f-5a7b9c1d3e4f",
+    details: readApproval,
+    outcome: "open",
+  },
+  {
+    ...envelope(375),
+    kind: "request",
+    request: "c8d2e6f0-5a7c-4d9e-8f1a-6b8c0d2e4f5a",
+    details: editsApproval,
     outcome: "open",
   },
   {
