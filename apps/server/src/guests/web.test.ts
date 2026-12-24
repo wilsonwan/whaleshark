@@ -550,9 +550,11 @@ describe("the real program", () => {
         first: Math.max(1, n - 5),
         items: [line(n, `${n} ${"x".repeat(60_000)}`)],
       });
-      if (n % 10 === 0) await sleep(5);
+      const hasReadAll = async () => (await guest.post("/open", "null")).status === 400;
+      if (n % 50 === 0) expect(await hasReadAll()).toBe(true);
     }
     await expect.poll(() => host.connections, { timeout: 4000 }).toBe(0);
+    expect(host.up).toBe(true);
     const memory = Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1]);
     expect(memory).toBeLessThan(200 * 1024);
     slow.socket.resume();
