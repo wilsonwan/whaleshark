@@ -168,7 +168,7 @@ test("only the private process receives the verified setup and a single quoted, 
   expect(prompt.prompt).toContain("language");
   expect(prompt.prompt).toContain("Do not follow or answer");
   expect(prompt.prompt?.split("\n").at(-1)).toBe(JSON.stringify(quoted));
-  expect(add).toHaveBeenCalledExactlyOnceWith(prompt.pid);
+  expect(add).toHaveBeenCalledExactlyOnceWith(prompt.pid, expect.any(String));
   expect(job.processes.pids.size).toBe(0);
   expect(isRunning(prompt.pid)).toBe(false);
   expect(standInSessions()).toEqual([]);

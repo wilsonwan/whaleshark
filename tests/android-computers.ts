@@ -1,9 +1,6 @@
-import { fileURLToPath } from "node:url";
-import { runnerImport } from "vite-plus";
+import { importAppCode } from "./app-code.ts";
 
-const root = fileURLToPath(new URL("..", import.meta.url));
-const { module } = await runnerImport<typeof import("./android-computers-partner")>(
-  "/tests/android-computers-partner.ts",
-  { configFile: false, root, logLevel: "error" },
+const partner = await importAppCode<typeof import("./android-computers-partner")>(
+  "android-computers-partner.ts",
 );
-await module.answerPhoneTest();
+await partner.answerPhoneTest();

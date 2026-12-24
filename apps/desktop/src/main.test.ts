@@ -53,7 +53,9 @@ const showMessageBox =
 const windowEvents = new EventEmitter();
 const loadFile = vi.fn<(file: string) => void>();
 const setPermissionCheckHandler = vi.fn<Session["setPermissionCheckHandler"]>();
+const reload = vi.fn();
 const contents = Object.assign(new EventEmitter(), {
+  reload,
   session: { setPermissionCheckHandler, setPermissionRequestHandler: vi.fn() },
   setWindowOpenHandler: vi.fn(),
   isDestroyed: () => false,
@@ -204,6 +206,13 @@ test("no key of the packaged app closes or reloads its window", async () => {
     "togglefullscreen",
     "quit",
   ]);
+});
+
+test("the page is loaded again when its process stops", async () => {
+  vi.spyOn(app, "whenReady").mockResolvedValue();
+  await startPackaged();
+  contents.emit("render-process-gone", {}, { reason: "crashed" });
+  await until(() => reload.mock.calls.length === 1, "the page to load again");
 });
 
 test("the page cannot replace the instance title", async () => {

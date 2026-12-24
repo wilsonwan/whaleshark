@@ -32,6 +32,7 @@ export {
   useSpeechTarget,
 } from "./place";
 export { createSoundFeed, useUnheard } from "./sound";
+export { TryDictation } from "./TryDictation";
 export { registerDictation, toggleDictation } from "./shortcut";
 export {
   type CloudSettings,

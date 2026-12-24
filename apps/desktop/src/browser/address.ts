@@ -7,6 +7,7 @@ export function bounded(text: unknown): text is string {
 
 export function address(text: string, typed = false) {
   if (!bounded(text) || /[\s\p{Cc}\\]/u.test(text)) return;
+  if (typed && /^(?:127\.0\.0\.1|localhost)(?:[:/?#]|$)/i.test(text)) text = "http://" + text;
   const match = /^(https?):\/\/(127\.0\.0\.1|localhost)(?::([0-9]{1,5}))?(?=[/?#]|$)/i.exec(text);
   if (!match || (!typed && match[2] !== "127.0.0.1")) return;
   const port =
