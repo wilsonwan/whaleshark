@@ -159,6 +159,28 @@ class WatchServiceTest : ShellFixture() {
     }
 
     @Test
+    fun aTapOpensTheLastKnownSessionOfAComputerThatIsOff() = runTest {
+        val fake = openList()
+        fake.disconnect(MachineState.Reconnecting(Long.MAX_VALUE, "No route"))
+        owner.tap(Opening(NoticeDestination("m", "s1")))
+        awaitTag("conversation")
+        compose.onNodeWithText("Opening the session…").assertDoesNotExist()
+    }
+
+    @Test
+    fun aTapSaysThatAnUnknownSessionCannotBeOpenedWhileItsComputerIsOff() = runTest {
+        val fake = openList()
+        fake.disconnect(MachineState.Connecting(person = false))
+        owner.tap(Opening(NoticeDestination("m", "new")))
+        compose.onNodeWithText("Opening the session…").assertExists()
+        fake.disconnect(MachineState.Reconnecting(Long.MAX_VALUE, "No route"))
+        compose
+            .onNodeWithText("office cannot be reached, so this session cannot be opened.")
+            .assertExists()
+        compose.onNodeWithText("Opening the session…").assertDoesNotExist()
+    }
+
+    @Test
     fun aSessionWithANoticeOfItsOwnIsNotInTheLastingOne() = runTest {
         grant()
         val fake = openList()
