@@ -20,6 +20,7 @@ import {
   type FakeServer,
 } from "../test/server";
 import { project, session } from "../test/sessions";
+import { defaultMachine } from "./default-machine";
 import { mergedSource } from "./merged-source";
 import { createMockSource } from "./mock";
 import { arrange, type Session } from "./model";
@@ -796,6 +797,28 @@ test("an offline frontier stops hiding healthy rows and taking their next page",
   source.loadArchived();
   await tick();
   expect(b.requests[0]?.params).toEqual({ before: { id: "s/8", at: 8 } });
+});
+
+test("without a local server and a chosen connection, the first connection counts", async () => {
+  const { source, parts, machines, rows } = await mock();
+  machines.set([rows[1]!]);
+  await tick();
+  expect(source.getState()?.filter).toBeNull();
+  expect(source.getConnection()).toEqual(parts[1]!.getConnection());
+});
+
+test.each([
+  [forgeId, ["local", forgeId], forgeId],
+  [null, [forgeId, "local"], "local"],
+  [null, [forgeId, anvilId], forgeId],
+  [null, [], "local"],
+])("chosen %s among %j, the connection that counts is %s", (chosen, ids, expected) => {
+  expect(
+    defaultMachine(
+      chosen,
+      ids.map((id) => ({ id })),
+    ),
+  ).toBe(expected);
 });
 
 test("a local archive search survives removal of an excluded machine", async () => {
