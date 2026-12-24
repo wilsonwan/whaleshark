@@ -22,6 +22,8 @@ import { SharedVideo } from "./shared-video.ts";
 import { stillVideo } from "./stills.ts";
 
 const maxServerViews = 16;
+/** How long a device that could not encode the high quality in time is shown in the low one. */
+const slowForMs = 5 * 60_000;
 
 export interface DevicesOptions {
   platform: DevicePlatform;
@@ -52,6 +54,7 @@ export class Devices {
   readonly #watchers = new Set<(list: DeviceList) => void>();
   readonly #views = new Set<View>();
   readonly #videos = new Map<string, SharedVideo>();
+  readonly #slowUntil = new Map<string, number>();
   #list: DeviceList | undefined;
   #stopFollowing: (() => void) | undefined;
 
@@ -109,7 +112,10 @@ export class Devices {
       if (own.length >= maxConnectionDeviceViews || this.#views.size >= maxServerViews)
         throw new MethodError(errorCode.limitReached, "Too many devices are shown already.");
       const view = this.#open(params, call, stop);
-      call.afterReply(() => this.#show(view, view.quality));
+      const isSlow = (this.#slowUntil.get(view.device) ?? 0) > this.#options.clock.now();
+      call.afterReply(() =>
+        this.#show(view, isSlow && view.quality === "high" ? "low" : view.quality),
+      );
     } catch (error) {
       stop();
       throw error;
@@ -212,6 +218,7 @@ export class Devices {
         }
       },
       lagging: () => {
+        this.#slowUntil.set(device, clock.now() + slowForMs);
         for (const view of this.#viewsOf(video)) this.#showSmaller(view);
       },
     });
@@ -230,6 +237,8 @@ export class Devices {
   }
 
   #endGone(devices: readonly Device[]): void {
+    for (const id of this.#slowUntil.keys())
+      if (!devices.some((device) => device.id === id)) this.#slowUntil.delete(id);
     for (const view of this.#views)
       if (!devices.some(({ id, state }) => id === view.device && state === "ready"))
         this.#end(view, "gone");

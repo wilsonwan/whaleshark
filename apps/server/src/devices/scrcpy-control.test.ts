@@ -3,7 +3,8 @@ import { expect, test } from "vite-plus/test";
 import { controlMessage } from "./scrcpy-control.ts";
 
 const size = { width: 576, height: 1280 };
-const written = (input: DeviceInput) => controlMessage(input, size).toString("hex");
+const written = (input: Exclude<DeviceInput, { type: "rotate" }>) =>
+  controlMessage(input, size).toString("hex");
 
 test("a touch is at its place in the video, and has pressure while the finger is down", () => {
   const touch = { type: "touch", phase: "down", finger: 3, x: 0.5, y: 1 } as const;

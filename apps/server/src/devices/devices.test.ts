@@ -269,7 +269,18 @@ describe("the devices of a server", () => {
     await tenPictures(5_000, 90);
     expect(platform.running.map(({ quality }) => quality)).toEqual(["high"]);
     await tenPictures(5_600, 100);
-    expect(platform.running.map(({ quality }) => quality)).toEqual(["low"]);
+    const qualities = () => platform.running.map(({ quality }) => quality);
+    expect(qualities()).toEqual(["low"]);
+
+    const again = async () => {
+      await first.call("devices.detach", { transfer: 7 });
+      await second.call("devices.detach", { transfer: 7 });
+      await first.call("devices.attach", attach);
+      return qualities();
+    };
+    expect(await again()).toEqual(["low"]);
+    clock.advance(6 * 60_000);
+    expect(await again()).toEqual(["high"]);
   });
 
   test("start a video that ended again, and go over to single images when that does not help", async () => {

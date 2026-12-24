@@ -1,4 +1,5 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ import { systemSessionClock } from "../timeline.ts";
 import { Android } from "./android.ts";
 import { adbPortOf, findAdb } from "./android-tools.ts";
 import type { PlatformTools } from "./platform.ts";
+import { turnCommand } from "./scrcpy.ts";
 import { FakeAdb, type FakeDevice } from "./test-adb.ts";
 import { codec, packet, session } from "./test-video.ts";
 
@@ -124,7 +126,11 @@ describe("the Android devices of a computer", () => {
       socket.write(Buffer.concat([codec, session(576, 1280)]));
       socket.write(packet({ full: true, micros: 1_000n }, [7]));
     };
-    fake.set(emulator("Pixel_9\n17\n1\n", { open }));
+    const shell = (command: string) => {
+      if (command.startsWith("getprop")) return "Pixel_9\n17\n1\n";
+      return command.includes("user_rotation") ? "" : undefined;
+    };
+    fake.set(emulator("", { open, shell }));
     const platform = android();
     const { told, stop } = watching(platform);
     await until(() => told.length > 0, "the first list");
@@ -148,11 +154,29 @@ describe("the Android devices of a computer", () => {
       return written.length > 0;
     }, "the request for a full picture");
     expect(written[0]![0]).toBe(17);
+    video.act!({ type: "key", key: "home" });
+    await until(() => Buffer.concat(written).includes(Buffer.of(0, 0, 0, 0, 0, 3)), "the key");
+    video.act!({ type: "rotate" });
+    await until(() => fake.commands.at(-1)!.includes("user_rotation"), "the turn");
 
     video.stop();
     stop();
     await until(() => fake.openSockets === 0, "every connection to end");
     expect(seen).toHaveLength(2);
+  });
+
+  test("holds the screen sideways, and gives the turn back to the device the second time", () => {
+    const settings = `settings() { if [ "$1" = get ]; then cat "$3"; else echo "$4" > "$3"; fi; }`;
+    writeFileSync(join(folder, "accelerometer_rotation"), "1\n");
+    writeFileSync(join(folder, "user_rotation"), "0\n");
+    const turned = () => {
+      execFileSync("sh", ["-c", `${settings}\n${turnCommand}`], { cwd: folder });
+      return ["accelerometer_rotation", "user_rotation"].map((name) =>
+        readFileSync(join(folder, name), "utf8").trim(),
+      );
+    };
+    expect(turned()).toEqual(["0", "1"]);
+    expect(turned()).toEqual(["1", "0"]);
   });
 
   test("says why a video ended", async () => {

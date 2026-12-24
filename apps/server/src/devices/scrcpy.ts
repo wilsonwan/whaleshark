@@ -44,6 +44,17 @@ export function startCommand(run: string, quality: VideoQuality): string {
   ].join(" ");
 }
 
+/**
+ * Holds the screen sideways, and lets the device decide again the second time. The sensor of an
+ * emulator always says upright, and undoes scrcpy's own way to turn.
+ */
+export const turnCommand = [
+  'if [ "$(settings get system accelerometer_rotation)$(settings get system user_rotation)" = 01 ]',
+  "then settings put system user_rotation 0; settings put system accelerometer_rotation 1",
+  "else settings put system accelerometer_rotation 0; settings put system user_rotation 1",
+  "fi",
+].join("; ");
+
 /** What went wrong in our words, as the device's own words may hold what is on its screen. */
 export function problemOf(printed: string): string {
   if (!printed.includes("ERROR:")) return "The video of the device ended";
@@ -54,7 +65,7 @@ export function problemOf(printed: string): string {
 
 /** Runs scrcpy's server on the device, and passes on the video that it sends. */
 export function scrcpyVideo(
-  adb: Pick<Adb, "device" | "push">,
+  adb: Pick<Adb, "device" | "push" | "run">,
   program: string,
   serial: string,
   quality: VideoQuality,
@@ -130,7 +141,8 @@ export function scrcpyVideo(
     stop,
     renew: () => control?.write(renewMessage),
     act: (input) => {
-      if (size) control?.write(controlMessage(input, size));
+      if (input.type === "rotate") adb.run(serial, turnCommand).catch(() => {});
+      else if (size) control?.write(controlMessage(input, size));
     },
   };
 }

@@ -2,7 +2,7 @@ import type { DeviceInput, DeviceKey, DeviceTouchPhase } from "@whaleshark/proto
 import type { ScreenSize } from "./scrcpy-stream.ts";
 
 /** Messages on scrcpy's control socket, by the first byte. All numbers are big-endian. */
-const type = { key: 0, text: 1, touch: 2, scroll: 3, clipboard: 9, rotate: 11, renew: 17 } as const;
+const type = { key: 0, text: 1, touch: 2, scroll: 3, clipboard: 9, renew: 17 } as const;
 
 /** Asks for a new full picture. */
 export const renewMessage = Uint8Array.of(type.renew);
@@ -66,10 +66,11 @@ function writePlace(bytes: Buffer, at: number, place: { x: number; y: number }, 
 }
 
 /** `size` is that of the video, by which scrcpy finds the place on the screen. */
-export function controlMessage(input: DeviceInput, size: ScreenSize): Buffer {
+export function controlMessage(
+  input: Exclude<DeviceInput, { type: "rotate" }>,
+  size: ScreenSize,
+): Buffer {
   switch (input.type) {
-    case "rotate":
-      return Buffer.of(type.rotate);
     case "key": {
       const code = keyCodes[input.key];
       return Buffer.concat([keyMessage(0, code), keyMessage(1, code)]);
