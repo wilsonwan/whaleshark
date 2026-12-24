@@ -6,8 +6,11 @@ import kotlinx.serialization.json.put
 /** Says that the server lists the ports of a session's programs. */
 const val SESSION_PORTS = "session-ports"
 
-/** A port on the server's computer, and a name for the program that listens on it. */
-data class SessionPort(val port: Int, val program: String?)
+/**
+ * A port on the server's computer, and a name for the program that listens on it. [background] is
+ * the entry of the session's background that the program belongs to, where the server is sure.
+ */
+data class SessionPort(val port: Int, val program: String?, val background: String? = null)
 
 private fun readPort(fields: Fields): SessionPort {
     val port = fields.count("port")
@@ -16,6 +19,9 @@ private fun readPort(fields: Fields): SessionPort {
         port.toInt(),
         fields.optional("program") { value, path ->
             readText(value, path, ProtocolLimits.MAX_PORT_PROGRAM_LENGTH)
+        },
+        fields.optional("background") { value, path ->
+            readText(value, path, ProtocolLimits.MAX_ENTITY_ID_LENGTH)
         },
     )
 }

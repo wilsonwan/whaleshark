@@ -55,3 +55,7 @@ export const entryOf = (projects: readonly Project[], id: string): JoinedProject
 /** The project of an entry on one computer. */
 export const projectOn = (entry: JoinedProject, machine: string): Project | undefined =>
   entry.projects.find((project) => project.machine === machine);
+
+/** The entry with this id, or the one that has the project with it. */
+export const entryNamed = (projects: readonly Project[], id: string): JoinedProject | undefined =>
+  joinProjects(projects).find((entry) => entry.id === id) ?? entryOf(projects, id);

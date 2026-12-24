@@ -72,7 +72,7 @@ internal fun OpeningSession(
                     menu =
                         if (row == null) emptyList()
                         else listOf(MenuEntry("Details", LineIcons.info, act = inert)),
-                    detail = row?.let { { Place(row, place, offline(machine.name, state)) } },
+                    detail = row?.let { { Place(row, place) } },
                 ) {
                     if (connected) LoadingConversation(row?.waitingRequest?.kind)
                 }
@@ -234,6 +234,18 @@ private fun ConversationBody(
         if (sessions == null || book == null) null
         else subagentsShown(directory, id, sessions, book, connection, agent?.stopSubagent == true)
     var subagentsView by remember { mutableStateOf<SubagentsView?>(null) }
+    val background =
+        if (sessions == null || row == null || subagents == null) null
+        else
+            rememberBackground(
+                sessions,
+                id,
+                row.session.background.orEmpty(),
+                subagents,
+                connection,
+            ) {
+                openPage?.invoke(BROWSER)
+            }
     val links = sessions?.links
     val linkBook =
         if (sessions != null && row?.session?.links != null) rememberLinkBook(sessions, id)
@@ -313,11 +325,7 @@ private fun ConversationBody(
         detail =
             row?.let {
                 {
-                    Place(
-                        row,
-                        machine.takeIf { several },
-                        if (connected) null else offline(machine, state),
-                    )
+                    Place(row, machine.takeIf { several })
                 }
             },
         bottom = box,
@@ -385,11 +393,6 @@ private fun ConversationBody(
                     openSession(parent.id)
                 }
             }
-        subagents?.list?.goingOn()?.let { words ->
-            SlimLine(words, "Show", "show-subagents", LineIcons.bot) {
-                subagentsView = SubagentsView()
-            }
-        }
         subagentsView?.let { view ->
             if (subagents != null)
                 SubagentsSheet(
@@ -402,6 +405,15 @@ private fun ConversationBody(
                 ) {
                     subagentsView = null
                 }
+        }
+        background?.let {
+            BackgroundSheet(it) { subagent ->
+                when (subagent) {
+                    is Subagent.Child -> openSession(subagent.key)
+                    is Subagent.Task ->
+                        subagentsView = SubagentsView(chosen = subagent.key, direct = true)
+                }
+            }
         }
         if (loading) LoadingConversation(summary.kind)
         val titles =
@@ -423,6 +435,7 @@ private fun ConversationBody(
             connected,
             sessions,
             showLoading = selected && summary == null,
+            background = background?.takeIf { row?.session?.archivedAt == null },
             subagents =
                 remember(sessions?.agents?.cached, titles) {
                     SubagentLinks(
@@ -506,30 +519,15 @@ private val TimelineSnapshot.openRequests
     }
 
 @Composable
-private fun Place(row: SessionRow, machine: String?, offline: Offline?) {
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(
-        Modifier.semantics(mergeDescendants = true) { stateDescription = row.status.words },
-        Arrangement.spacedBy(6.dp),
-        Alignment.CenterVertically,
-    ) {
-        Text(
-            listOfNotNull(machine, row.project).joinToString(" · "),
-            Modifier.weight(1f, fill = false),
-            color = muted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodySmall,
-        )
-        if (offline != null && offline.away != Away.ON_ITS_WAY)
-            Text(
-                "Not up to date",
-                color = offline.color,
-                maxLines = 1,
-                style = MaterialTheme.typography.bodySmall,
-            )
-    }
-}
+private fun Place(row: SessionRow, machine: String?) =
+    Text(
+        listOfNotNull(machine, row.project).joinToString(" · "),
+        Modifier.semantics { stateDescription = row.status.words },
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        style = MaterialTheme.typography.bodySmall,
+    )
 
 @Composable
 internal fun PlaceLine(machine: String, project: String?) =
@@ -550,46 +548,53 @@ private fun ColumnScope.ConversationHistory(
     connected: Boolean,
     sessions: MachineSessions?,
     showLoading: Boolean,
+    background: BackgroundShown?,
     subagents: SubagentLinks,
 ) {
     val store = sessions?.timeline?.collectAsState()?.value?.takeIf { it.session == id }
-    Column(Modifier.weight(1f)) {
-        if (row == null) {
-            val archives = sessions?.archives
-            when {
-                archives?.missing == id ->
-                    Quiet(LineIcons.circleAlert, "This session is no longer on $machine.")
-                archives?.lookupFailure != null -> {
-                    Quiet(LineIcons.circleAlert, archives.lookupFailure.orEmpty())
-                    Action(
-                        "Try again",
-                        "retry-session",
-                        enabled = connected,
-                        icon = LineIcons.refreshCw,
-                        modifier = Modifier.align(Alignment.CenterHorizontally),
-                        onClick = archives::retryLookup,
-                    )
-                }
-                connected && showLoading -> Quiet(LineIcons.clock, "Loading session…")
-            }
-        } else if (sessions != null) {
-            if (store != null)
-                key(store) {
-                    Conversation(
-                        store,
-                        row.session,
-                        row.agentName(sessions.agents),
-                        connected,
-                        directory.cursor?.epoch,
-                        sessions.visuals?.takeIf { it.store === store },
-                        sessions,
-                        showLoading,
-                        subagents,
-                    ) {
-                        sessions.reopen(store)
+    val pill = background?.pill
+    Box(Modifier.weight(1f)) {
+        Column(Modifier.fillMaxSize()) {
+            if (row == null) {
+                val archives = sessions?.archives
+                when {
+                    archives?.missing == id ->
+                        Quiet(LineIcons.circleAlert, "This session is no longer on $machine.")
+                    archives?.lookupFailure != null -> {
+                        Quiet(LineIcons.circleAlert, archives.lookupFailure.orEmpty())
+                        Action(
+                            "Try again",
+                            "retry-session",
+                            enabled = connected,
+                            icon = LineIcons.refreshCw,
+                            modifier = Modifier.align(Alignment.CenterHorizontally),
+                            onClick = archives::retryLookup,
+                        )
                     }
+                    connected && showLoading -> Quiet(LineIcons.clock, "Loading session…")
                 }
-            else if (connected && showLoading) LoadingConversation()
+            } else if (sessions != null) {
+                if (store != null)
+                    key(store) {
+                        Conversation(
+                            store,
+                            row.session,
+                            row.agentName(sessions.agents),
+                            connected,
+                            directory.cursor?.epoch,
+                            sessions.visuals?.takeIf { it.store === store },
+                            sessions,
+                            showLoading,
+                            subagents,
+                            if (pill == null) 0.dp else backgroundPillRoom,
+                        ) {
+                            sessions.reopen(store)
+                        }
+                    }
+                else if (connected && showLoading) LoadingConversation()
+            }
         }
+        if (pill != null)
+            BackgroundPill(pill, Modifier.align(Alignment.BottomCenter)) { background.open() }
     }
 }

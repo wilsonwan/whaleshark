@@ -48,6 +48,7 @@ import io.github.wilsonwan.whaleshark.protocol.getSessions
 import io.github.wilsonwan.whaleshark.protocol.gitBranchChanges
 import io.github.wilsonwan.whaleshark.protocol.gitDiff as diffCall
 import io.github.wilsonwan.whaleshark.protocol.gitStatus as statusCall
+import io.github.wilsonwan.whaleshark.protocol.iconChoices as iconChoicesCall
 import io.github.wilsonwan.whaleshark.protocol.listAgents
 import io.github.wilsonwan.whaleshark.protocol.listBases
 import io.github.wilsonwan.whaleshark.protocol.listCommands
@@ -86,6 +87,7 @@ import io.github.wilsonwan.whaleshark.protocol.setProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.setTitleKey
 import io.github.wilsonwan.whaleshark.protocol.snoozeSession
 import io.github.wilsonwan.whaleshark.protocol.startSession
+import io.github.wilsonwan.whaleshark.protocol.stopBackground as backgroundStop
 import io.github.wilsonwan.whaleshark.protocol.stopSession
 import io.github.wilsonwan.whaleshark.protocol.stopSubagent as subagentStop
 import io.github.wilsonwan.whaleshark.protocol.switchAgent as agentSwitch
@@ -427,6 +429,11 @@ class SessionActions(
             client.call(projectIconCall(project, version), writeOn = connection)
         }
 
+    suspend fun iconChoices(connection: Connected, project: String) =
+        withContext(dispatcher) {
+            client.call(iconChoicesCall(project), writeOn = connection)
+        }
+
     suspend fun image(
         connection: Connected,
         source: ImageSource,
@@ -715,6 +722,9 @@ class SessionActions(
 
         suspend fun stopSubagent(session: String, item: String) =
             client.call(subagentStop(session, item), writeOn = connection)
+
+        suspend fun stopBackground(session: String, id: String) =
+            client.call(backgroundStop(session, id), writeOn = connection)
 
         suspend fun setModel(
             session: String,

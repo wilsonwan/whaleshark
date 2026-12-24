@@ -559,6 +559,35 @@ class NoticesTest {
     }
 
     @Test
+    fun aRequestSaysWhatIsAskedFromItsFirstPostingAndAfterARestart() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val asking = snapshot("s", row.copy(line = SessionLine(SessionLineKind.REQUEST, "Push?")))
+        fun ask(to: Notices, id: String) =
+            to.show(
+                "m",
+                null,
+                asking,
+                SessionNotice(id, "s", "needs-you", NoticeRequest("r", "approval"), 1),
+                NoticeDelivery.ALERT,
+                null,
+            )
+        ask(Notices(app, { false }), "1")
+        assertEquals("Needs you: Approval", text())
+        ask(Notices(app) { true }, "2")
+        assertEquals("Needs you: Approval", text())
+        ask(notices, "3")
+        redacted(shown())
+        assertEquals("Push?", text())
+        val restored = Notices(app)
+        restored.reconcile("m", asking)
+        assertEquals("Push?", text())
+        restored.hideTexts()
+        assertEquals("Needs you: Approval", text())
+        Notices(app).reconcile("m", asking)
+        assertEquals("Needs you: Approval", text())
+    }
+
+    @Test
     fun appLockAndTheSwitchHoldForTheHubToo() {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         fromHub("1", to = Notices(app) { true })

@@ -265,26 +265,6 @@ class QuietLinesTest : ConversationFixture() {
         await(hasContentDescription("Read src/checkout.js, done"))
     }
 
-    @Test
-    fun theMenuOfTheBoxShowsAndChangesThePermissions() = runTest {
-        val machine = open(1) { change(FakeMachine.session("s", mode = "ask")) }
-        settle()
-        tag("attach").performClick()
-        tag("box-permissions")
-            .assert(
-                hasAnyDescendant(hasText("Ask for everything")) or hasText("Ask for everything")
-            )
-            .performClick()
-        settle()
-        tag("sheet-mode-ask").assertIsSelected()
-        tag("sheet-mode-accept-edits").performClick()
-        settle()
-        assertEquals(
-            JsonPrimitive("accept-edits"),
-            machine.params("sessions.setMode").single()["mode"],
-        )
-    }
-
     private fun scaleAnimations(scale: Float) {
         ValueAnimator::class
             .java

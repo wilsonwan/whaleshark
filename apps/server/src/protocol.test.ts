@@ -153,10 +153,12 @@ describe("hello and ping", () => {
         "shared-projects",
         "side-chats",
         "terminal-read",
+        "devices",
         "file-names",
         "go-on",
         "project-places",
         "skills",
+        "project-choices",
       ],
       app: { name: "whaleshark-server", version },
     };

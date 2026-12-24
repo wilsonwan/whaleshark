@@ -358,7 +358,7 @@ describe("projects", () => {
       epoch: "e1",
       seq: 1,
       reset: true,
-      entities: [projectEntity("p1", "One", 1, { icon: "whale", trust: "trusted" })],
+      entities: [projectEntity("p1", "One", 1, { colour: "blue", trust: "trusted" })],
     });
     await flush();
     expect(source.getState()?.projects).toEqual([
@@ -1159,6 +1159,13 @@ describe("answering and the other actions", () => {
       (s: ReturnType<typeof createServerSource>) => s.setMode("s1", "accept-edits"),
       "sessions.setMode",
       { session: "s1", mode: "accept-edits" },
+    ],
+    [
+      "setProjectChoices",
+      (s: ReturnType<typeof createServerSource>) =>
+        s.setProjectChoices("p1", { startMode: null, icon: "" }),
+      "projects.setChoices",
+      { project: "p1", startMode: null, icon: "" },
     ],
     [
       "setProjectTrust",

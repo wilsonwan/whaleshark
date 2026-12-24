@@ -74,7 +74,8 @@ whether your system shows it.
 You can answer in the notification where your system shows buttons in it. **Deny** is there for every
 approval. **Allow** is there only when the notification shows all of what the agent wants to do, so a
 long command, or a change of files, has to be opened first. On Windows and macOS you can also write
-the answer to a question there.
+the answer to a question there. Several
+files that wait together have no buttons there: press the notification to see each file.
 
 Your devices also tell each other what changed on your computers: when a device was let in, another
 computer became [the hub](hub.md), an MCP server was shared through the hub, or guest links were
@@ -146,6 +147,19 @@ In **Settings**, **Projects**, press a project to see its computers, to add it t
 all with **Add everywhere**. Choose one computer at the top to add what your others have. A new name
 counts for all computers. Whether you trust the folder is decided on each computer. When you remove a
 project, choose from which computers. The folders stay.
+
+## The page of a project
+
+Each project has a page with its sessions and **New session here**. To open it, press the name of the
+project above a session, or choose **Go to project…** in the command palette.
+
+Under **New sessions here** you choose how sessions in this project start: the agent and model, the
+permissions, whether they work in a new worktree, and whether agents may use the project's own
+settings and hooks. Its name, its icon and **Remove project…** are in the menu at the top.
+
+On several computers, the name, the icon, the agent and model, and the worktree are the same
+everywhere. Permissions and the project's own settings and hooks stay with each computer. **Add**
+brings the project to a computer that does not have it yet.
 
 ## Start a session
 

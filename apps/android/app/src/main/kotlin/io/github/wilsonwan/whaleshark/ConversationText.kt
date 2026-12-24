@@ -51,9 +51,11 @@ internal fun Context.openPage(url: String) =
 @Composable
 internal fun Copyable(
     text: String,
+    prompt: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
+    val keeper = LocalPromptKeeper.current.takeIf { prompt }
     var show by remember { mutableStateOf(false) }
     Box(
         Modifier.pointerInput(Unit) { detectTapGestures(onLongPress = { show = true }) }
@@ -74,6 +76,15 @@ internal fun Copyable(
                     show = false
                 },
             )
+            if (keeper != null)
+                DropdownMenuItem(
+                    text = { Text("Save as prompt") },
+                    onClick = {
+                        show = false
+                        keeper.keep(text)
+                    },
+                    modifier = Modifier.testTag("keep-prompt"),
+                )
         }
     }
 }

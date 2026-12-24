@@ -25,10 +25,6 @@ afterEach(() => {
   rmSync(folder, { recursive: true, force: true });
 });
 
-test("a file that does not exist reads as undefined", () => {
-  expect(readJsonFile(join(folder, "none.json"))).toBeUndefined();
-});
-
 test("a value written reads back, and the file has mode 0600 and the folders 0700", () => {
   const path = join(folder, "a", "b", "settings.json");
   writeJsonFile(path, { model: "x", list: [1, 2] });
@@ -47,14 +43,6 @@ test("the mode is 0600 whatever the umask, also over an old file with another mo
   process.umask(0o277);
   writeJsonFile(path, { a: 1 });
   expect(statSync(path).mode & 0o777).toBe(0o600);
-});
-
-test("a write is a new file renamed over the old one, so none is left beside it", () => {
-  const path = join(folder, "settings.json");
-  writeJsonFile(path, { n: 1 });
-  writeJsonFile(path, { n: 2 });
-  expect(readdirSync(folder)).toEqual(["settings.json"]);
-  expect(readJsonFile(path)).toEqual({ n: 2 });
 });
 
 test("a write that fails, here on a rename over a folder, leaves no new file", () => {

@@ -231,8 +231,51 @@ internal class MessageInput(
     private var fileJob: Job? = null
     @Volatile private var nextStart = machine.clock.markNow()
 
+    /** A sign that waits for the focus, without which nothing is listed. */
+    private var begun: Char? = null
+
+    /** Writes the sign that lists the files of the project, or the skills, once in the box. */
+    fun begin(sign: Char) {
+        begun = sign
+        if (focused) writeBegun()
+    }
+
+    private fun writeBegun() {
+        val sign = begun ?: return
+        begun = null
+        if (sign == '/') replace(0, 0, "$sign", " ")
+        else replace(value.selection.min, value.selection.max, "$sign", " ")
+    }
+
+    /** Puts [text] where the caret is, on lines of its own. */
+    fun putIn(text: String) = replace(value.selection.min, value.selection.max, text, "\n")
+
+    private fun replace(start: Int, end: Int, text: String, gap: String) {
+        val before = draft.text.take(start)
+        val after = draft.text.drop(end)
+        val head = before + (if (before.lastOrNull()?.space() == false) gap else "") + text
+        val tail = (if (after.firstOrNull()?.space() == false) gap else "") + after
+        change(TextFieldValue(head + tail, TextRange(head.length)))
+    }
+
+    private val listed
+        get() =
+            machine.connection?.let { connection -> target(connection)?.let { connection to it } }
+
+    val listsFiles
+        get() = listed != null
+
+    val listsSkills
+        get() = listed?.let { (connection, target) -> hasSkills(connection, target) } == true
+
+    private fun hasSkills(connection: Connected, target: SuggestionTarget) =
+        target.files is FileTarget.Session &&
+            target.agent != null &&
+            machine.agents.agent(connection, target.agent)?.commands == true
+
     fun focus(active: Boolean) {
         focused = active
+        if (active) writeBegun()
         if (!active) {
             composition = null
             fileJob?.cancel()
@@ -250,14 +293,7 @@ internal class MessageInput(
         if (!focused || !editable() || !machine.scope.isActive || machine.connection !== connection)
             return null
         val current = target(connection) ?: return null
-        if (
-            word.command &&
-                (current.files !is FileTarget.Session ||
-                    current.agent == null ||
-                    machine.agents.agent(connection, current.agent)?.commands != true)
-        )
-            return null
-        return current
+        return current.takeIf { !word.command || hasSkills(connection, it) }
     }
 
     private fun current(read: Opening) =

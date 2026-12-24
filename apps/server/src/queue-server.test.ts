@@ -8,6 +8,7 @@ import {
   addProject,
   agentPids,
   connect,
+  databaseAtVersion,
   dataDir,
   entityData,
   folder,
@@ -17,7 +18,6 @@ import {
   start,
   startSession,
   states,
-  stop,
   timeline,
   useSessionServers,
   waitForState,
@@ -262,13 +262,10 @@ describe("a server of its own", () => {
   });
 
   test("migration 7: a database at version 6 is backed up and migrated to version 7, and every session has an empty queue", async () => {
-    const old = await start("real-six");
-    await stop(old);
     const project = "4c1d2e3f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
     const session = "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
     const dbPath = join(dataDir, "server.db");
-    const db = new DatabaseSync(dbPath);
-    expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(6);
+    const db = await databaseAtVersion(6);
     db.prepare(
       "INSERT INTO projects (id, name, path, trust) VALUES (?, 'project', ?, 'trusted')",
     ).run(project, folder);

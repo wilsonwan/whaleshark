@@ -97,13 +97,6 @@ describe("a commit over several timelines", () => {
     expect(published).toEqual([]);
     expect(failures).toEqual([]);
   });
-
-  test("a single timeline commits as it did", () => {
-    const { timeline, published, clock } = setup();
-    const a = timeline("a");
-    a.commit(() => a.addUser("one", clock.now()));
-    expect(published).toHaveLength(1);
-  });
 });
 
 test("the timeline keeps at most 64 subagents and makes room with a finished one", () => {

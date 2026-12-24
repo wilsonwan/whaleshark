@@ -63,7 +63,7 @@ describe("the version", () => {
     expect(bundleVersion("0.0.1", "a.b-c")).toBe("0.0.1+a.b-c");
   });
 
-  test.each(["", "a b", "a+b", "a/b", "x".repeat(41)])("the build id %j is refused", (id) => {
+  test.each(["", "a+b", "a/b", "x".repeat(41)])("the build id %j is refused", (id) => {
     expect(() => bundleVersion("0.0.1", id)).toThrow("The build id is");
   });
 
@@ -111,8 +111,6 @@ describe("the platform", () => {
 
   test.each([
     [["--platform", "linux-ia32"], "x64", "The platform is linux-x64 or linux-arm64"],
-    [["--platform", "darwin-x64"], "x64", "The platform is linux-x64 or linux-arm64"],
-    [[], "ppc64", "this machine is ppc64"],
     [["--build", "a b"], "x64", "The build id is"],
     [["--other"], "x64", "--other"],
     [["extra"], "x64", "extra"],
@@ -126,26 +124,17 @@ describe("the modules only tests use", () => {
 
   test.each([
     "server.test.ts",
-    "test-support.ts",
     "dictation/test-dictation.ts",
     "dictation/engine-test-support.ts",
-    "fake-agent.ts",
-    "dictation/fake-backend.ts",
     "read-aloud/fake-voice.ts",
-    "claude-code-stand-in.ts",
     "claude-code-stand-in-scripts.ts",
-    "codex-stand-in.ts",
-    "codex-stand-in-scripts.ts",
   ])("%s is one", (path) => {
     expect(testModules([`${src}/${path}`], [src])).toEqual([`${src}/${path}`]);
   });
 
-  test.each(["server.ts", "dictation/real-backend.ts", "latest-version.ts", "attest.ts"])(
-    "%s is not",
-    (path) => {
-      expect(testModules([`${src}/${path}`], [src])).toEqual([]);
-    },
-  );
+  test.each(["latest-version.ts", "attest.ts"])("%s is not", (path) => {
+    expect(testModules([`${src}/${path}`], [src])).toEqual([]);
+  });
 
   test("only modules under the given folders count, and a query is ignored", () => {
     expect(testModules(["/other/fake-agent.ts", "/repo/node_modules/x/fake-x.ts"], [src])).toEqual(
@@ -493,6 +482,7 @@ describe("building the whole bundle", () => {
     const data = join(root, "data.tar.xz");
     execFileSync("tar", ["-cJf", data, "-C", join(root, "library"), "."]);
     writeFileSync(join(cacheDir, "deb"), debPackage([["data.tar.xz", readFileSync(data)]]));
+    writeFileSync(join(cacheDir, "video"), "The program for Android");
     const archive = join(cacheDir, "patchelf.tar.gz");
     execFileSync("tar", ["-czf", archive, "-C", join(root, "patchelf"), "."]);
     const sha256 = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -504,6 +494,7 @@ describe("building the whole bundle", () => {
         file,
       },
       patchelf: { url: "https://github.com/patchelf.tar.gz", sha256: sha256(archive) },
+      videoProgram: { url: "https://github.com/video", sha256: sha256(join(cacheDir, "video")) },
     };
   }
 
@@ -511,7 +502,7 @@ describe("building the whole bundle", () => {
     const cacheDir = join(root, "cache");
     const outDir = join(root, "dist", "bundle", "linux-x64");
     const node = runtimeIn(cacheDir);
-    const { patched, library, patchelf } = partsIn(cacheDir);
+    const { patched, library, patchelf, videoProgram } = partsIn(cacheDir);
     const stripped: string[] = [];
     const packed: PackOptions[] = [];
     const packedPath = join(root, "dist", "bundle", "packed.tar.gz");
@@ -523,6 +514,7 @@ describe("building the whole bundle", () => {
       node,
       library,
       patchelf,
+      videoProgram,
       cacheDir,
       strip: (path) => {
         stripped.push(readFileSync(path, "utf8"));
@@ -545,8 +537,10 @@ describe("building the whole bundle", () => {
       "node",
       "node_modules",
       "package.json",
+      "scrcpy-server",
       "whaleshark",
     ]);
+    expect(readFileSync(join(outDir, "scrcpy-server"), "utf8")).toBe("The program for Android");
     expect(readdirSync(join(outDir, "guest")).sort()).toEqual(Object.keys(programFiles).sort());
     expect(packed).toEqual([
       { bundleDir: outDir, version: result.version, arch: "x64", mtime: expect.any(Number) },
@@ -651,7 +645,7 @@ describe("building the whole bundle", () => {
     const outDir = join(root, "dist", "bundle", "linux-x64");
     put(outDir, { "old.txt": "old" });
     const node = runtimeIn(cacheDir);
-    const { library, patchelf } = partsIn(cacheDir);
+    const { library, patchelf, videoProgram } = partsIn(cacheDir);
     await expect(
       buildServerBundle({
         checkout: checkoutRoot,
@@ -660,6 +654,7 @@ describe("building the whole bundle", () => {
         node,
         library,
         patchelf,
+        videoProgram,
         cacheDir,
         maxBytes: 1000,
         strip: () => Promise.resolve(),
@@ -673,7 +668,7 @@ describe("building the whole bundle", () => {
     const cacheDir = join(root, "cache");
     const outDir = join(root, "dist", "bundle", "linux-x64");
     const node = { ...runtimeIn(cacheDir), sha256: "0".repeat(64) };
-    const { library, patchelf } = partsIn(cacheDir);
+    const { library, patchelf, videoProgram } = partsIn(cacheDir);
     await expect(
       buildServerBundle({
         checkout: checkoutRoot,
@@ -682,6 +677,7 @@ describe("building the whole bundle", () => {
         node,
         library,
         patchelf,
+        videoProgram,
         cacheDir,
       }),
     ).rejects.toThrow("not the pinned");

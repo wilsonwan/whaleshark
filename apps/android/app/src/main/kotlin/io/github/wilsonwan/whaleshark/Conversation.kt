@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -111,6 +112,7 @@ internal fun Conversation(
     machine: MachineSessions,
     showLoading: Boolean,
     subagents: SubagentLinks,
+    roomBelow: Dp,
     reopen: () -> Unit,
 ) {
     val list = rememberLazyListState()
@@ -200,7 +202,7 @@ internal fun Conversation(
         }
             .collect { machine.reading = it }
     }
-    DisposableEffect(pulls) {
+    DisposableEffect(pulls, roomBelow) {
         if (near && !going && !page.snapshot.detached) list.requestScrollToItem(counted(page))
         onDispose {}
     }
@@ -459,6 +461,7 @@ internal fun Conversation(
                         for (message in onTheirWay) key(message.key) {
                             SendingMessage(message, connected) { controls?.sent = null }
                         }
+                        Spacer(Modifier.height(roomBelow))
                     }
                 }
             }

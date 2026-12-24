@@ -140,11 +140,13 @@ test("all session and project calls strip only the owning prefix", async () => {
     listPages: [],
     renameProject: ["project"],
     setProjectTrust: ["ask"],
+    setProjectChoices: [{ startMode: "ask" }],
+    listProjectIcons: [],
   };
   for (const name of Object.keys(methods) as (keyof typeof methods)[]) {
     const localCall = vi.spyOn(parts[0]!, name);
     const remoteCall = vi
-      .spyOn(parts[1]!, name)
+      .spyOn(parts[1]!, name as "pin")
       .mockResolvedValue({ ok: false, failure: { message: name } });
     const invoke = source[name] as (key: string, ...args: unknown[]) => Promise<unknown>;
     expect(await invoke(key, ...methods[name])).toEqual(failed(name));

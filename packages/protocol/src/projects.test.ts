@@ -75,7 +75,7 @@ describe("results", () => {
     expect(
       projectsAddResultSchema.parse({ project: { ...project, trusted: true }, at: 1 }),
     ).toEqual({ project });
-    expect(projectsRenameResultSchema.parse({ project: { ...project, icon: "x" } })).toEqual({
+    expect(projectsRenameResultSchema.parse({ project: { ...project, colour: "x" } })).toEqual({
       project,
     });
   });

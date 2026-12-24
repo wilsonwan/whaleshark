@@ -19,8 +19,8 @@ class KeptChoicesTest {
     private val store
         get() = app.getSharedPreferences("new-session", 0)
 
-    private val model = KeptModel("fake", ModelChoice("big", "high", true), "preset")
-    private val mode = KeptMode(PermissionMode.ACCEPT_EDITS, "full-access")
+    private val model = KeptModel("fake", ModelChoice("big", "high", true), "preset", "start")
+    private val mode = KeptMode(PermissionMode.ACCEPT_EDITS, "full-access", "start")
 
     private fun wait(done: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 5000

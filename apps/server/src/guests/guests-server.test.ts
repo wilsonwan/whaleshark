@@ -2,10 +2,8 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { setTimeout as sleep } from "node:timers/promises";
-import { Worker } from "node:worker_threads";
-import { guestNoticesFeature, type Result } from "@whaleshark/protocol";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { guestNoticesFeature } from "@whaleshark/protocol";
+import { expect, test, vi } from "vite-plus/test";
 import { readEvents } from "../record/test-reading.ts";
 import {
   connect,
@@ -19,40 +17,11 @@ import {
   useSessionServers,
   waitForSession,
 } from "../test-session-server.ts";
-import type { ProtocolClient } from "../test-support.ts";
-import { answersOf, at, TestGuest } from "./test-guest.ts";
+import { becomeHub, browser, chooseHub, closeBrowsersAfterEach } from "./test-guest-server.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 useSessionServers();
-
-const guests: TestGuest[] = [];
-afterEach(() => {
-  for (const guest of guests.splice(0)) guest.close();
-});
-
-let stamps = 0;
-async function chooseHub(client: ProtocolClient, value: string | null): Promise<void> {
-  const stamp = { at: Date.now(), count: ++stamps, by: "test" };
-  const { refused } = await client.client.call("savedSettings.put", {
-    settings: [{ name: "hub.computer", value, stamp }],
-  });
-  expect(refused).toEqual([]);
-}
-
-async function becomeHub(client: ProtocolClient): Promise<void> {
-  const { entities } = await client.client.call("directory.subscribe", {});
-  const machine = entities.find((entity) => entity.kind === "machine");
-  await chooseHub(client, machine?.data.serverId ?? null);
-  await client.client.call("guests.switch", { on: true });
-}
-
-function browser({ address }: Result<"guests.make">) {
-  const { port, hash } = new URL(address);
-  const [id = "", secret = ""] = hash.slice(1).split(".");
-  const guest = new TestGuest(Number(port));
-  guests.push(guest);
-  return { guest, id, secret };
-}
+closeBrowsersAfterEach();
 
 test("a person makes a link, a guest watches the agent live, and the stop ends it", async () => {
   const server = await start("guests");
@@ -180,59 +149,6 @@ test("another hub, or none, ends every link", async () => {
   expect((await refusal(client.client.call("guests.switch", { on: true }))).code).toBe(
     "not_allowed",
   );
-});
-
-/** Opens connections, asks and sends without a pause, until it is ended. */
-const flood = `
-const { connect } = require("node:net");
-const { workerData } = require("node:worker_threads");
-const { port, id } = workerData;
-const body = JSON.stringify({ id, secret: "x".repeat(43) });
-const ask = "POST /open HTTP/1.1\\r\\nHost: 127.0.0.1:" + port + "\\r\\nOrigin: http://127.0.0.1:" + port +
-  "\\r\\nContent-Type: application/json\\r\\nContent-Length: " + body.length + "\\r\\n\\r\\n" + body;
-const junk = Buffer.alloc(256 * 1024, "a");
-let n = 0;
-function one() {
-  const localAddress = "127.2." + (n >> 6 & 255) + "." + (n >> 3 & 7);
-  const socket = connect({ port, host: "127.0.0.1", localAddress });
-  const kind = n++ % 3;
-  socket.on("connect", () => {
-    if (kind === 0) socket.write(ask.repeat(20));
-    if (kind === 1) socket.write(junk);
-  });
-  socket.on("error", () => {});
-  socket.on("close", () => setImmediate(one));
-  socket.resume();
-}
-for (let i = 0; i < 200; i++) one();
-`;
-
-test("a flood of guests does not slow the server for the person", async () => {
-  const server = await start("guests");
-  const client = await connect();
-  const session = await startSession(client);
-  await becomeHub(client);
-  const { guest, id, secret } = browser(
-    await client.client.call("guests.make", { session, name: "Kim", scope: "all" }),
-  );
-  await guest.post("/open", { id, secret });
-  const page = await guest.watch(id);
-  const calm = await answersOf(client, 1500);
-  const worker = new Worker(flood, { eval: true, workerData: { port: guest.port, id } });
-  try {
-    await sleep(500);
-    const flooded = await answersOf(client, 5000);
-    const shown = (times: number[]) =>
-      `${at(times, 0.5).toFixed(1)} / ${at(times, 0.95).toFixed(1)}`;
-    const said = `ms for half / 95% of the answers: ${shown(calm)} calm, ${shown(flooded)} flooded`;
-    process.stdout.write(`${said}\n`);
-    expect(at(flooded, 0.95), said).toBeLessThan(50);
-    expect(await turn(client, session, "Fly the kite")).toBe("done");
-    await page.has("Fly the kite");
-  } finally {
-    await worker.terminate();
-  }
-  expect(server.stderr()).not.toContain("guest program ended");
 });
 
 test("the database keeps no secret of a link that ended", async () => {

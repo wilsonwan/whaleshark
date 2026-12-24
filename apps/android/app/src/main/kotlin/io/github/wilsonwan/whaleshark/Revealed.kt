@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -89,12 +91,27 @@ internal fun Revealed(text: String, maxLines: Int = Int.MAX_VALUE) {
 
 /** A fact with its name in small text above it. */
 @Composable
-internal fun Detail(name: String, text: String, trailing: @Composable () -> Unit = {}) {
+internal fun Detail(
+    name: String,
+    text: String,
+    open: (() -> Unit)? = null,
+    trailing: @Composable () -> Unit = {},
+) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp),
+        Modifier.fillMaxWidth()
+            .then(
+                if (open == null) Modifier
+                else Modifier.clickable(role = Role.Button, onClick = open)
+            )
+            .heightIn(min = 56.dp)
+            .padding(start = 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f).padding(vertical = 8.dp).semantics(mergeDescendants = true) {}) {
+        Column(
+            Modifier.weight(1f).padding(vertical = 8.dp).semantics(
+                mergeDescendants = open == null
+            ) {}
+        ) {
             Text(
                 name,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

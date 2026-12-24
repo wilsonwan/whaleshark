@@ -218,6 +218,7 @@ class MachineSshTest {
                     "github-repositories",
                     "shared-projects",
                     "project-places",
+                    "project-choices",
                     "saved-settings",
                     "hub",
                     "hub-mcp",

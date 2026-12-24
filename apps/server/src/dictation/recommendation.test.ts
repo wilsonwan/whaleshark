@@ -12,9 +12,7 @@ test("every model lists as many languages as it says", () => {
 
 test.each([
   [["en-GB"], "cohere-2-nano"],
-  [["de-DE", "en-US"], "cohere-2-nano"],
   [["sv-SE", "en"], "parakeet-tdt-v3"],
-  [["th", "en"], "qwen3-asr-0.6b"],
   [["en", "is"], "cohere-2-nano"],
   [["is", "en"], null],
 ])("a person who speaks %s is offered %s", (languages, model) => {

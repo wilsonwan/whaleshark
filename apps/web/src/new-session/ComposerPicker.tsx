@@ -148,7 +148,7 @@ function pickerAgents(list: AgentList, selected: string | undefined, writer: boo
 }
 
 function offeredModelItems(listed: readonly Model[], offered: readonly Model[]) {
-  const items = modelItems({ status: "listed", models: [...offered] }, null);
+  const items = modelItems({ status: "listed", models: [...offered] });
   const defaultHidden =
     listed.some((model) => model.isDefault) && !offered.some((model) => model.isDefault);
   return defaultHidden ? items.filter((item) => item.value !== defaultChoice) : items;
@@ -706,7 +706,7 @@ export function ComposerPicker({
                 {current && current.levels.length > 0 && (
                   <EffortSlider
                     key={current.id}
-                    items={levelItems(current, null)}
+                    items={levelItems(current)}
                     chosen={level}
                     standard={current.defaultLevel}
                     disabled={disabled}

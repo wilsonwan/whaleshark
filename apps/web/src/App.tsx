@@ -5,6 +5,7 @@ import { finishOngoing } from "./dictation";
 import { DictationProvider } from "./dictation/source";
 import {
   ready,
+  entryNamed,
   splitId,
   SourceProvider,
   type SessionSource,
@@ -21,6 +22,7 @@ import { dropMissingDrafts, followDrafts, machineOf } from "./composer/drafts";
 import { SetupProvider } from "./connection";
 import { startupDesktop, type Desktop } from "./desktop/desktop";
 import { dropMissingCommitDrafts } from "./git/drafts";
+import { DeviceProvider } from "./devices";
 import { FilesProvider, type FilesSource } from "./files";
 import { GitProvider, type GitSource } from "./git/source";
 import {
@@ -97,7 +99,13 @@ function useDropMissing(source: SessionSource, forge: ForgeNavigation) {
       forge.prune((id) => projects.has(id));
       dropMissingViews(
         (id) => ids.has(id),
-        (view) => !view.project || projects.has(view.project),
+        (view) =>
+          view.kind === "project"
+            ? !!entryNamed(
+                (state?.projects ?? []).filter(({ id }) => projects.has(id)),
+                view.id,
+              )
+            : !view.project || projects.has(view.project),
       );
       if (source.forMachine) {
         for (const row of state?.machines ?? [])
@@ -250,20 +258,22 @@ function AppContent({
                           <SourceProvider source={sessionSource}>
                             <FilesProvider source={active?.files ?? files}>
                               <TerminalProvider source={active?.terminals ?? terminals}>
-                                <Voice source={active?.dictation}>
-                                  <Shell
-                                    gitFor={(machine) =>
-                                      workspace
-                                        ? (workspace.tools.get(machine) ?? workspace.fallback).git
-                                        : git
-                                    }
-                                    forge={forge}
-                                    directory={source}
-                                    desktopWindow={desktop.window}
-                                    pages={desktop.pages}
-                                  />
-                                  <FirstTalkSheet />
-                                </Voice>
+                                <DeviceProvider source={active?.devices}>
+                                  <Voice source={active?.dictation}>
+                                    <Shell
+                                      gitFor={(machine) =>
+                                        workspace
+                                          ? (workspace.tools.get(machine) ?? workspace.fallback).git
+                                          : git
+                                      }
+                                      forge={forge}
+                                      directory={source}
+                                      desktopWindow={desktop.window}
+                                      pages={desktop.pages}
+                                    />
+                                    <FirstTalkSheet />
+                                  </Voice>
+                                </DeviceProvider>
                               </TerminalProvider>
                             </FilesProvider>
                           </SourceProvider>

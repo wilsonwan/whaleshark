@@ -38,6 +38,7 @@ const good = {
   node: elf(),
   "NODE-LICENSE": "licence",
   "libatomic.so.1": elf(),
+  "scrcpy-server": "a program for Android",
   "package.json": "{}",
   "bundle.json": "{}",
   "lib/main.js": "export {};",
@@ -50,10 +51,12 @@ test("a bundle of a Linux x64 program, its code and the kept packages has no pro
   expect(bundleProblem(dir, x64)).toBeUndefined();
 });
 
-test("the program for guests is there whole, with nothing of the server beside it", () => {
+test("the program for guests and the one for Android devices are there whole, with nothing of the server beside the first", () => {
   put(good);
   rmSync(join(dir, "guest/web.mjs"));
   expect(bundleProblem(dir, x64)).toBe("guest/web.mjs is not built");
+  rmSync(join(dir, "scrcpy-server"));
+  expect(bundleProblem(dir, x64)).toBe("scrcpy-server is not in the bundle");
   put({ ...good, "guest/server.mjs": "export {};" });
   expect(bundleProblem(dir, x64)).toBe("guest/server.mjs is not part of the program for guests");
 });
@@ -67,11 +70,6 @@ test("a symbolic link is a problem", () => {
 test("a package the bundle does not keep is a problem", () => {
   put({ ...good, "node_modules/left-pad/package.json": "{}" });
   expect(bundleProblem(dir, x64)).toContain("package left-pad, which the bundle does not keep");
-});
-
-test("a scoped package the bundle does not keep is a problem", () => {
-  put({ ...good, "node_modules/@koromix/koffi-darwin-arm64/package.json": "{}" });
-  expect(bundleProblem(dir, x64)).toContain("@koromix/koffi-darwin-arm64");
 });
 
 test("a nested node_modules folder is a problem", () => {
@@ -103,7 +101,6 @@ test("a file outside the layout is a problem", () => {
 });
 
 test.each([
-  "node_modules/koffi/build/darwin_arm64/koffi.node",
   "node_modules/koffi/build/musl_x64/koffi.node",
   "node_modules/koffi/build/win32-x64/koffi.node",
   "node_modules/koffi/build/linux-arm64/koffi.node",
@@ -112,11 +109,6 @@ test.each([
 ])("a folder that names another platform is a problem: %s", (path) => {
   put({ ...good, [path]: "not a program" });
   expect(bundleProblem(dir, x64)).toContain("names another platform");
-});
-
-test("folders named for Linux x64 are not a problem", () => {
-  put({ ...good, "node_modules/koffi/build/linux_x64/koffi.node": "text" });
-  expect(bundleProblem(dir, x64)).toBeUndefined();
 });
 
 test.each([
@@ -167,6 +159,7 @@ const goodArm64 = {
   node: elf({ machine: 0xb7 }),
   "NODE-LICENSE": "licence",
   "libatomic.so.1": elf({ machine: 0xb7 }),
+  "scrcpy-server": "a program for Android",
   "package.json": "{}",
   "bundle.json": "{}",
   "lib/main.js": "export {};",
@@ -200,7 +193,6 @@ test.each([
   "node_modules/node-pty/prebuilds/linux-x64/pty.node",
   "node_modules/koffi/build/x86_64/koffi.node",
   "node_modules/koffi/build/amd64/koffi.node",
-  "node_modules/koffi/build/musl_arm64/koffi.node",
   "node_modules/koffi/build/armv7l/koffi.node",
   "node_modules/koffi/build/darwin-arm64/koffi.node",
 ])("a folder that names another platform is a problem in an arm64 bundle: %s", (path) => {

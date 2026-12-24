@@ -202,6 +202,55 @@ class NoticeAnswersTest {
         assertTrue(fake.params("timeline.subscribe").isEmpty())
     }
 
+    private suspend fun TestScope.says(line: JsonObject) {
+        val session = fake.directory.snapshot.value.sessionData("s1")!!
+        fake.change(
+            FakeMachine.session("s1").sessionData {
+                put("state", "needs-you")
+                put("unread", true)
+                put("line", line)
+                putJsonObject("request") {
+                    val request = session.request!!
+                    put("id", request.id)
+                    put("kind", request.kind)
+                    put("at", request.at)
+                    put("seq", request.seq)
+                }
+            }
+        )
+        testScheduler.runCurrent()
+        refresh()
+        testScheduler.runCurrent()
+    }
+
+    @Test
+    fun severalFilesAreNamedTogetherAndAnsweredOnlyOnTheirCard() = runTest {
+        open()
+        ask()
+        val allow = intent()
+        says(
+            buildJsonObject {
+                put("kind", "request")
+                put("text", "Read 2 files?")
+                put("files", 2)
+            }
+        )
+        assertEquals("Read 2 files?", text())
+        assertTrue(notice().actions.isNullOrEmpty())
+        notices.answer(allow)
+        testScheduler.runCurrent()
+        assertTrue(answers.isEmpty())
+
+        says(
+            buildJsonObject {
+                put("kind", "request")
+                put("text", "Run this command? pnpm test")
+            }
+        )
+        assertEquals("Run this command? pnpm test", text())
+        assertEquals(2, notice().actions.size)
+    }
+
     @Test
     fun intentBoundsCountMachineUnitsAndIdentifierPoints() = runTest {
         open()
@@ -488,7 +537,7 @@ class NoticeAnswersTest {
         val restarted = Notices(app)
         restarted.answer(stale)
         assertTrue(notice().actions.isNullOrEmpty())
-        assertEquals("Needs you: Approval", text())
+        assertEquals("Run this command? pnpm test", text())
         val owner = app.watch
         var promoted = 0
         var stopped = 0

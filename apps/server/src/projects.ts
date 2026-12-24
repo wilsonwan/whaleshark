@@ -1,6 +1,7 @@
 import { bestEffort } from "./best-effort.ts";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import {
   agentVariablesSchema,
   type AgentVariable,
@@ -10,7 +11,12 @@ import {
   maxAgentVariables,
   maxPathLength,
   maxProjectNameLength,
+  type NewSessionAgent,
+  newSessionAgentUpdateSchema,
+  type PermissionMode,
+  permissionModeSchema,
   type Project,
+  projectIconSchema,
   projectTrustSchema,
   type ProjectTrust,
   type ParsedParams,
@@ -62,9 +68,17 @@ export interface SharedAs {
   apart?: true;
 }
 
+/** What a person chose for one project. Each is absent while it follows this server. */
+export interface ProjectChoices {
+  startAgent?: NewSessionAgent;
+  startMode?: PermissionMode;
+  icon?: string;
+}
+
 export type StoredProject = Pick<Project, "id" | "name" | "path"> & {
   trust: ProjectTrust;
   env: AgentVariable[];
+  choices?: ProjectChoices;
   shared?: SharedAs | undefined;
 };
 
@@ -90,7 +104,8 @@ export class Projects {
   load(): void {
     const rows = this.#options.db
       .prepare(
-        "SELECT id, name, path, trust, env FROM projects WHERE removed_at IS NULL ORDER BY rowid",
+        `SELECT id, name, path, trust, env, start_agent, start_mode, icon
+          FROM projects WHERE removed_at IS NULL ORDER BY rowid`,
       )
       .all();
     for (const row of rows) {
@@ -102,6 +117,7 @@ export class Projects {
         path: String(row.path),
         trust: trust.success ? trust.data : "ask",
         env: env.success ? env.data : [],
+        choices: storedChoices(row),
       };
       this.#remember(project);
       this.#put(project);
@@ -305,6 +321,29 @@ export class Projects {
     return true;
   }
 
+  /** Changes what was chosen for the project. Null lets it follow this server again. */
+  setChoices({ project: id, ...sent }: ParsedParams<"projects.setChoices">): StoredProject {
+    const current = this.#byId.get(id);
+    if (!current) {
+      throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
+    }
+    const choices = withoutNull({ ...current.choices, ...sent });
+    if (isDeepStrictEqual(choices, current.choices ?? {})) return current;
+    this.#transaction((db) => {
+      db.prepare("UPDATE projects SET start_agent = ?, start_mode = ?, icon = ? WHERE id = ?").run(
+        choices.startAgent ? JSON.stringify(choices.startAgent) : null,
+        choices.startMode ?? null,
+        choices.icon ?? null,
+        id,
+      );
+    });
+    const project = { ...current, choices };
+    this.#remember(project);
+    this.#put(project);
+    this.#options.log(`Changed the choices of the project ${id}`);
+    return project;
+  }
+
   /**
    * Forgets a project whose row the caller marked removed, and tells clients with its tombstone.
    * Returns false when no project has the id.
@@ -358,7 +397,7 @@ export class Projects {
   }
 }
 
-function projectData({ name, path, trust, env, shared }: StoredProject) {
+function projectData({ name, path, trust, env, shared, choices }: StoredProject) {
   return {
     name,
     path,
@@ -367,7 +406,31 @@ function projectData({ name, path, trust, env, shared }: StoredProject) {
     ...(shared?.key !== undefined && { sharedKey: shared.key }),
     ...(shared?.address !== undefined && { address: shared.address }),
     ...(shared?.apart && { apart: shared.apart }),
+    ...choices,
   };
+}
+
+function withoutNull({
+  startAgent,
+  startMode,
+  icon,
+}: {
+  [Name in keyof ProjectChoices]?: ProjectChoices[Name] | null | undefined;
+}): ProjectChoices {
+  return {
+    ...(startAgent && { startAgent }),
+    ...(startMode && { startMode }),
+    ...(typeof icon === "string" && { icon }),
+  };
+}
+
+/** What a row holds of `ProjectChoices`, without a value that this server cannot read. */
+function storedChoices(row: Record<string, unknown>): ProjectChoices {
+  return withoutNull({
+    startAgent: newSessionAgentUpdateSchema.safeParse(parseJson(row.start_agent)).data,
+    startMode: permissionModeSchema.safeParse(row.start_mode).data,
+    icon: projectIconSchema.safeParse(row.icon).data,
+  });
 }
 
 /** The project as clients get it. */
