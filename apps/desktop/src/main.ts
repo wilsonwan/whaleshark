@@ -8,7 +8,7 @@ import { releaseNotes } from "./update/notes";
 import { Requests } from "./update/requests";
 import { Updates } from "./update/controller";
 import { UpdateStore } from "./update/store";
-import { forgetKept, NotStarted } from "./update/images";
+import { forgetKept, forgetTry, NotStarted } from "./update/images";
 import { ownArguments, passedOnArguments, Successor, updateTokenSwitch } from "./restart";
 import { updateBridge } from "./update/bridge";
 import { Forwards } from "./browser/forwards";
@@ -41,7 +41,8 @@ import { LeftVersion } from "./setup/left-version";
 import { ServerUpdates } from "./setup/updates";
 import { carriedRelease, carriedServer, installer } from "./carried-server";
 import { desktopEntry } from "./desktop-entry";
-import { instanceFor, startInstance } from "./instance";
+import { appThatStartedThis, storageHeldMessage, waitForStorage } from "./app-before";
+import { instanceFor, startInstance, takeOverSwitch } from "./instance";
 import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
 import { windowOpenHandler } from "./links";
 import {
@@ -166,9 +167,14 @@ async function replaceWith(image: string) {
   const window = mainWindow();
   if (!window) throw new Error("The app has no window");
   await successor.start(image, windowPlace(window));
+  window.webContents.session.flushStorageData();
   setTimeout(() => app.exit(0), quitLimitMs);
   app.quit();
 }
+const appBefore =
+  platform.localServer && app.commandLine.hasSwitch(takeOverSwitch)
+    ? appThatStartedThis()
+    : undefined;
 const sandboxOff = startInstance(
   app,
   instance,
@@ -179,6 +185,9 @@ const sandboxOff = startInstance(
   platform,
   app.isPackaged,
 );
+const storageHeldBy = platform.localServer
+  ? waitForStorage(app.getPath("userData"), appBefore)
+  : undefined;
 if (smoke) watchEnd(app, process, app.getPath("userData"));
 if (app.isPackaged && platform.localServer) app.setDesktopName("whaleshark.desktop");
 const connection = platform.localServer ? localConnection() : undefined;
@@ -566,5 +575,14 @@ async function openWindow() {
     if (appImage && settled) keepNewVersion(appImage);
   }
 }
-app.whenReady().then(openWindow).catch(fail);
+function refuseToOpen(pid: number) {
+  log(`Process ${pid} has the web storage open`);
+  if (appImage) forgetTry(appImage);
+  dialog.showErrorBox("Whaleshark did not open", storageHeldMessage(pid));
+  app.exit(1);
+}
+app
+  .whenReady()
+  .then(() => (storageHeldBy === undefined ? openWindow() : refuseToOpen(storageHeldBy)))
+  .catch(fail);
 app.on("window-all-closed", () => (smoke ? app.exit(1) : app.quit()));

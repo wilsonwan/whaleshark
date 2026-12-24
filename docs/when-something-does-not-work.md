@@ -21,6 +21,7 @@ Start with the check in the app. It tries each step and says which one fails.
 | **This build of the app carries no server release**      | You built this app yourself                        | [Install the server by hand](../CONTRIBUTING.md#install-the-server-from-a-checkout)                    |
 | **Not supported**                                        | The server cannot run there                        | Read the reason. See [What you need](../README.md#what-you-need)                                       |
 | **This app and the server cannot work together**         | One of them is too old                             | Press **Update**, or update this app if it says so                                                     |
+| **Whaleshark did not open**                              | An earlier Whaleshark is stuck while it closes     | End the process that the message names, or restart the computer. Then open Whaleshark again            |
 | **The update did not work**                              | The old server still runs there                    | Read the reason under the name of the computer, then press **Try again**                               |
 | **The server stops when you log out**                    | Linux ends your programs when you leave            | Press **Keep it running**                                                                              |
 
