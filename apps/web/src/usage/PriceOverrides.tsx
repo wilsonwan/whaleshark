@@ -21,6 +21,7 @@ const labels = {
 };
 
 const saves = machineSave();
+const typed = new WeakMap<SessionSource, { over: string; rows: Draft[] }>();
 
 export function machineSettings(state: SourceState | null | undefined, machine: string) {
   if (!state) return null;
@@ -43,7 +44,13 @@ export function PriceOverrides({
   prices: PriceRow[];
 }) {
   const { list } = useAgentList(source);
-  const [rows, setRows] = useState(() => prices.map(draft));
+  const over = JSON.stringify(prices);
+  const saved = prices.map(draft);
+  const [rows, setRows] = useState(() => {
+    const kept = typed.get(source);
+    return kept?.over === over ? kept.rows : saved;
+  });
+  const changed = JSON.stringify(rows) !== JSON.stringify(saved);
   const saving = saves(source);
   const pending = useSyncExternalStore(saving.subscribe, saving.read) === "saving";
   const [message, setMessage] = useState("");
@@ -56,6 +63,7 @@ export function PriceOverrides({
   const options = Array.from(agents, ([value, label]) => ({ value, label }));
   function edit(next: Draft[]) {
     setRows(next);
+    typed.set(source, { over, rows: next });
     setMessage("");
   }
   async function save() {
@@ -65,13 +73,14 @@ export function PriceOverrides({
       pending ||
       !settings ||
       connectionId(source.getConnection()) !== connection ||
-      JSON.stringify(settings.priceOverrides ?? []) !== JSON.stringify(prices)
+      JSON.stringify(settings.priceOverrides ?? []) !== over
     )
       return;
     setMessage("");
     saving.set("saving");
     try {
       const reply = await source.updateSettings({ priceOverrides: checked.rows });
+      if (reply.ok) typed.delete(source);
       setMessage(reply.ok ? "Saved." : plainText(reply.failure.message));
     } finally {
       saving.set("idle");
@@ -134,14 +143,14 @@ export function PriceOverrides({
         <Button disabled={pending || rows.length >= 200} onClick={() => edit([...rows, blank])}>
           Add override
         </Button>
-        <Button
-          disabled={
-            pending || !checked.rows || JSON.stringify(rows) === JSON.stringify(prices.map(draft))
-          }
-          onClick={() => void save()}
-        >
+        <Button disabled={pending || !checked.rows || !changed} onClick={() => void save()}>
           {pending ? "Saving…" : "Save"}
         </Button>
+        {changed && (
+          <Button disabled={pending} onClick={() => edit(saved)}>
+            Discard draft
+          </Button>
+        )}
         {rows.length >= 200 && <span>Up to 200 overrides.</span>}
         <span role="status">{message}</span>
       </div>
