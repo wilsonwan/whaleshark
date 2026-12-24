@@ -642,7 +642,7 @@ function useFolderStatus(session: Session, branch: string | undefined) {
   const readStatus = () => store.getSnapshot().status;
   const status = useSyncExternalStore(store.subscribe, readStatus, readStatus);
   const running = agentRunning(session);
-  useEffect(() => store.attach("changes"), [store]);
+  useEffect(() => store.attach({ showsMessage: false }), [store]);
   useEffect(() => store.observeSession(running), [store, running]);
   const last =
     status.kind === "shown" ? status.status : status.kind === "failed" ? status.lastShown : null;
