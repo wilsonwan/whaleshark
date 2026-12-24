@@ -537,7 +537,7 @@ class NoticeAnswersTest {
         val restarted = Notices(app)
         restarted.answer(stale)
         assertTrue(notice().actions.isNullOrEmpty())
-        assertEquals("Needs you: Approval", text())
+        assertEquals("Run this command? pnpm test", text())
         val owner = app.watch
         var promoted = 0
         var stopped = 0
