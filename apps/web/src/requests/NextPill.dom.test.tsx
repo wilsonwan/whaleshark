@@ -1,13 +1,14 @@
 import { act, screen, waitFor } from "@testing-library/react";
 import { errorCode } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
-import { openSession, startApp } from "../test/agents";
+import { deferred, openSession, startApp } from "../test/agents";
 import { currentView, getHistory } from "../test/app";
 import { approvalRequest } from "../test/requests";
 import { needing, openItem, session, T0 } from "../test/sessions";
 
 const pill = () => screen.queryByRole("button", { name: /need.* you · Next$/ });
 const allow = () => screen.getByRole("button", { name: "Allow" });
+const allowed = () => screen.queryByRole("button", { name: "Allow" });
 const box = () => screen.getByRole("textbox", { name: "Message" });
 
 function start(...others: string[]) {
@@ -67,5 +68,33 @@ test("an answer that was not taken offers nothing", async () => {
   await openSession("a");
   await user.click(allow());
   await screen.findByText("The queue is full.");
+  expect(pill()).toBeNull();
+});
+
+test("it goes away when the person leaves the session", async () => {
+  const { user } = start("b", "c");
+  await openSession("a");
+  await user.click(allow());
+  await waitFor(() => expect(pill()).toBeTruthy());
+  await openSession("b");
+  await openSession("a");
+  expect(allowed()).toBeNull();
+  expect(pill()).toBeNull();
+});
+
+test("an answer that is taken after the person left offers nothing later", async () => {
+  const { user, source } = start("b", "c");
+  const answer = source.answer.bind(source);
+  const reply = deferred<void>();
+  vi.spyOn(source, "answer").mockImplementation(async (...args) => {
+    await reply.promise;
+    return answer(...args);
+  });
+  await openSession("a");
+  await user.click(allow());
+  await openSession("b");
+  await act(async () => reply.resolve());
+  await openSession("a");
+  await waitFor(() => expect(allowed()).toBeNull());
   expect(pill()).toBeNull();
 });

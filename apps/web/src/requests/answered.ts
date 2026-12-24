@@ -1,4 +1,5 @@
 let place: string | null = null;
+let open: string | null = null;
 const listeners = new Set<() => void>();
 
 function set(next: string | null) {
@@ -7,7 +8,7 @@ function set(next: string | null) {
   for (const listener of listeners) listener();
 }
 
-/** The place of the session where the person answered last, until they move on from it. */
+/** The place of the open session once the person answered there, until they move on from it. */
 export const answeredAt = {
   read: () => place,
   subscribe: (listener: () => void) => {
@@ -16,7 +17,18 @@ export const answeredAt = {
       listeners.delete(listener);
     };
   },
-  note: (at: string) => set(at),
+  /** Counts `at` as the open session until the returned function is called. */
+  enter(at: string) {
+    open = at;
+    return () => {
+      if (open === at) open = null;
+      answeredAt.forget(at);
+    };
+  },
+  /** Does nothing when the person has left `at` since. */
+  note(at: string) {
+    if (open === at) set(at);
+  },
   forget(at: string) {
     if (place === at) set(null);
   },
