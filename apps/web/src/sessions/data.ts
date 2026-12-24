@@ -28,6 +28,7 @@ import type {
   GitFolders,
   GitTarget,
   SessionsCommandsResult,
+  SkillsListResult,
   KeptWorktrees,
   ProjectRemoval,
   ProjectRepository,
@@ -549,6 +550,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
 
   switchAgent: (session: string, agent: string) => Promise<Outcome<void>>;
   listCommands: (session: string) => Promise<Outcome<SessionsCommandsResult>>;
+  /** The skills of the person and of the project, also before the agent has started. */
+  listSkills: (agent: string, target: GitTarget) => Promise<Outcome<SkillsListResult>>;
   findFiles: (target: GitTarget, query: string) => Promise<Outcome<FilesFindResult>>;
   upload: (
     ...args: [...T, name: string, bytes: Uint8Array, signal: AbortSignal]

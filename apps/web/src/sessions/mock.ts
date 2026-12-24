@@ -99,7 +99,7 @@ import {
   type FolderTree,
 } from "./mock-folders";
 import { moved, putBack, removedFrom, type Removed } from "./queue-order";
-import { mockUploads, sampleCommands, sampleMatches } from "./mock-inputs";
+import { mockUploads, sampleCommands, sampleMatches, sampleSkills } from "./mock-inputs";
 import type { SearchInside } from "./conversation-search";
 import type { ContextFigure, Project, Session, SessionState } from "./model";
 import {
@@ -914,6 +914,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       ?.items.findLast((item) => item.kind === "user" || item.kind === "agent-switch");
     const known = entry.state !== "idle" && last?.kind !== "agent-switch";
     return ok({ known, commands: known ? sampleCommands : [] });
+  };
+
+  const listSkills: SessionSource["listSkills"] = async (id) => {
+    const agent = agents.find((entry) => entry.id === id);
+    return ok({ skills: agent?.capabilities.commands ? sampleSkills : [] });
   };
 
   const findFiles: SessionSource["findFiles"] = async (target, query) => {
@@ -1904,6 +1909,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return () => {};
     },
     listCommands,
+    listSkills,
     findFiles,
     upload: uploads.upload,
     uploadRecording: uploads.uploadRecording,

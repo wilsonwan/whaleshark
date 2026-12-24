@@ -15,8 +15,10 @@ should be and what must stay as it is.
   back, also after you close the app. Until then you can change or remove it. Files can be attached
   only while the computer is connected. On the phone, a message goes out in the background only while
   the app stays connected there. Otherwise it goes out when you open the app again.
-- Type `@` to name a file, or `/` for a command of the agent. Both are also in the menu of
-  **+** on the desktop.
+- Type `@` to name a file of the project, or `/` for the commands of the agent. On the desktop, `/`
+  works at the start of any word. It lists the skills, your saved prompts and the commands of the
+  agent, and gets shorter with each letter. Both are also in the menu of **+** there. Skills are
+  listed before the agent has started, and the commands of some agents only after its first answer.
 - Press **+**, then **Attach files or images** to add a picture or a file.
 - On the desktop, press **+**, then **Saved prompts** to keep a text that you use often. It begins with
   what stands in the box. Press a prompt to put it into the box, where you can still change it. Under a message of
