@@ -163,6 +163,24 @@ export class ScheduleStore {
       .all(now);
   }
 
+  forgetMissed(id: string, after: number) {
+    const missed = this.#db
+      .prepare(`DELETE FROM schedule_runs
+      WHERE schedule=? AND manual=0 AND outcome='missed' AND due_at>? RETURNING due_at`)
+      .all(id, after);
+    for (const { due_at } of missed)
+      this.#db
+        .prepare("DELETE FROM schedule_claims WHERE schedule=? AND due_at=?")
+        .run(id, due_at!);
+  }
+
+  later(now: number) {
+    return this.#db
+      .prepare("SELECT * FROM schedules WHERE enabled=1 AND next_due_at>?")
+      .all(now)
+      .map(readSchedule);
+  }
+
   advance(id: string, next: number | null) {
     this.#db.prepare("UPDATE schedules SET next_due_at=? WHERE id=?").run(next, id);
   }

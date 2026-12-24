@@ -8,6 +8,7 @@ import {
   directorySubscribeResultSchema,
   encodeMessage,
   preamble,
+  weekdays,
   type ParsedParams,
   type PermissionMode,
 } from "@whaleshark/protocol";
@@ -145,7 +146,7 @@ test("one timer, no drift, no early delivery or replay across changes in the clo
   expect(rows(id)).toMatchObject([{ dueAt: now + 15 * minute, manual: false, outcome: "started" }]);
   expect(read(id).nextDueAt).toBe(now + 195 * minute);
   clock.jump(-hour);
-  clock.advance(74 * minute - 1);
+  clock.advance(16 * minute - 1);
   expect(rows(id)).toHaveLength(1);
   clock.advance(1);
   await tick();
@@ -159,6 +160,67 @@ test("one timer, no drift, no early delivery or replay across changes in the clo
   expect(read(far).nextDueAt).toBeNull();
   await sessions.close();
   expect(rows(id)).toHaveLength(2);
+});
+
+const daily: ParsedParams<"schedules.create">["trigger"] = {
+  kind: "time",
+  time: { kind: "daily", times: ["09:00"], days: [...weekdays], zone: "UTC" },
+};
+
+test.each([
+  { name: "every 15 minutes", trigger: every(), within: 16 * minute },
+  { name: "daily", trigger: daily, within: 24 * hour },
+])("$name goes on after the clock was a year ahead", async ({ trigger, within }) => {
+  const { clock, create, read, rows, directory } = setup();
+  const id = await create({ ...task, trigger });
+  clock.jump(365 * 24 * hour);
+  clock.advance(minute);
+  expect(rows(id)).toMatchObject([{ outcome: "missed" }]);
+  clock.jump(-365 * 24 * hour);
+  clock.advance(minute);
+  const next = read(id).nextDueAt!;
+  expect(next - clock.now()).toBeLessThanOrEqual(within);
+  expect(directory.get("schedule", id)?.data).toMatchObject({ nextDueAt: next });
+  clock.advance(next - clock.now());
+  await tick();
+  expect(rows(id)).toMatchObject([{ dueAt: next, outcome: "started" }]);
+});
+
+test("goes on when the clock was set right while the server was off", async () => {
+  const { clock, db, create, sessions } = setup();
+  const id = await create();
+  clock.jump(365 * 24 * hour);
+  clock.advance(minute);
+  await sessions.close();
+  clock.jump(-365 * 24 * hour);
+  const next = setup(db, clock);
+  clock.advance(16 * minute);
+  await tick();
+  expect(next.latest(id)).toMatchObject({ outcome: "started" });
+});
+
+test("a day that already ran does not run again when the clock goes back", async () => {
+  const { clock, create, read, rows } = setup();
+  const id = await create({ ...task, trigger: daily });
+  const due = read(id).nextDueAt!;
+  clock.jump(due - clock.now());
+  clock.advance(minute);
+  await tick();
+  expect(rows(id)).toHaveLength(1);
+  clock.jump(-2 * hour);
+  clock.advance(3 * hour);
+  await tick();
+  expect(rows(id)).toHaveLength(1);
+  expect(read(id).nextDueAt).toBe(due + 24 * hour);
+});
+
+test("a single time in the future stays where the person put it", async () => {
+  const { clock, create, read } = setup();
+  const at = clock.now() + 90 * 24 * hour;
+  const id = await create({ ...task, trigger: once(at) });
+  clock.jump(-hour);
+  clock.advance(5 * minute);
+  expect(read(id).nextDueAt).toBe(at);
 });
 
 test.each([12, 13])("restart after %s hours claims at most one late run", async (hours) => {
