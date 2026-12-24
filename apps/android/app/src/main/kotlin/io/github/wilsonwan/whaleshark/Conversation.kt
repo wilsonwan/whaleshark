@@ -180,9 +180,23 @@ internal fun Conversation(
         val index = shownRows.indexOf(place.item, place.seq)
         if (loaded && index >= 0) {
             following = false
-            list.scrollToItem(index)
+            list.scrollToItem(index, place.above)
         }
         machine.place = null
+    }
+    LaunchedEffect(store, list, machine) {
+        snapshotFlow {
+            val row = shownRows.getOrNull(list.firstVisibleItemIndex)
+            if (near || row == null) null
+            else {
+                val above =
+                    if (row.part == RowPart.ITEM || row.part == RowPart.STEPS)
+                        list.firstVisibleItemScrollOffset
+                    else 0
+                SessionPlace(store.session, row.item.id, row.item.seq, above)
+            }
+        }
+            .collect { machine.reading = it }
     }
     DisposableEffect(pulls) {
         if (near && !going && !page.snapshot.detached) list.requestScrollToItem(counted(page))

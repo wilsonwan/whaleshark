@@ -65,8 +65,13 @@ internal fun TerminalRoute(
     active: Boolean,
     back: () -> Unit,
 ) {
+    val chosen = rememberLeftOff { sessions.shownTerminals[id] } as String?
     val epoch = machine.directory().cursor?.epoch
-    val terminals = retain(sessions, id, epoch) { SessionTerminals(sessions, id) }
+    val terminals =
+        retain(sessions, id, epoch) {
+            if (chosen != null) sessions.shownTerminals.putIfAbsent(id, chosen)
+            SessionTerminals(sessions, id)
+        }
     RetainedEffect(terminals) { onRetire { terminals.leave() } }
     val connection = sessions.link.state.collectAsState().value as? Connected
     val lifecycle = LocalLifecycleOwner.current.lifecycle
