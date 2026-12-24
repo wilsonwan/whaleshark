@@ -27,6 +27,7 @@ import {
   type CopyItem,
   type Answer,
   type LinkOrder,
+  type Order,
   type Proof,
 } from "./program/wire.ts";
 import { closed, hashed, idOf, rawGuest, secretOf, TestGuest } from "./test-guest.ts";
@@ -985,8 +986,28 @@ test("a guest who reads nothing any more is gone soon after the link, and the pr
   deaf.socket.destroy();
 });
 
+function tellingWhatWaits(): Map<string, string> {
+  const files = readProgram();
+  const main = files.get("main.mjs") ?? "";
+  const telling = main.replace(
+    /control: \(message\) => follow\((message *)\),/,
+    `control: (message) => {
+      follow(message);
+      const bytes = waiting.reduce((sum, { frame }) => sum + frame.length, 0);
+      process.stderr.write(message.kind + " " + bytes + "\\n");
+    },`,
+  );
+  expect(telling).not.toBe(main);
+  return files.set("main.mjs", telling);
+}
+
 test("the end of a link passes the bytes for guests, and a cut connection takes its own along", async () => {
-  const program = plainLauncher().start();
+  let said = "";
+  const program = plainLauncher(tellingWhatWaits, undefined, (text) => (said += text)).start();
+  const waitingAfter = (kind: Order["kind"]) =>
+    [...said.matchAll(/^(\w+) (\d+)$/gm)].flatMap(([, of, bytes]) =>
+      of === kind ? [Number(bytes)] : [],
+    );
   try {
     const link = idOf();
     program.stdin.write(controlFrame({ kind: "begin", origins: ["http://127.0.0.1:1"] }));
@@ -1002,10 +1023,14 @@ test("the end of a link passes the bytes for guests, and a cut connection takes 
       );
       program.stdin.write(dataFrame(connection, Buffer.from(request)));
     }
-    await sleep(1000);
+    const isFull = () => {
+      program.stdin.write(controlFrame({ kind: "ping", n: 1 }));
+      return Math.max(0, ...waitingAfter("ping"));
+    };
+    await expect.poll(isFull, { timeout: 10_000 }).toBeGreaterThan(8 * 1024 * 1024);
     program.stdin.write(controlFrame({ kind: "stop", link }));
     program.stdin.write(controlFrame({ kind: "close", connection: 10 }));
-    await sleep(200);
+    await expect.poll(() => waitingAfter("close").length, { timeout: 10_000 }).toBe(1);
     const sizes = new Map<number, number>();
     let isClosed = false;
     let bytes = 0;
@@ -1027,14 +1052,14 @@ test("the end of a link passes the bytes for guests, and a cut connection takes 
     program.stdout.on("data", (chunk: Buffer) => frames.feed(chunk));
     await expect.poll(() => bytes, { timeout: 10_000 }).toBeGreaterThan(8 * 1024 * 1024);
     expect(before).toBeLessThan(1024 * 1024);
-    await expect.poll(() => isClosed).toBe(true);
-    await expect.poll(() => sizes.get(9)).toBe(connectionWindow);
+    await expect.poll(() => isClosed, { timeout: 10_000 }).toBe(true);
+    await expect.poll(() => sizes.get(9), { timeout: 10_000 }).toBe(connectionWindow);
     expect(sizes.get(10) ?? 0).toBeLessThan(connectionWindow / 2);
   } finally {
     program.kill();
     await program.ended;
   }
-});
+}, 30_000);
 
 test("the program ends the oldest stranger when each of them reads nothing of its answer", async () => {
   const program = plainLauncher().start();

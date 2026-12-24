@@ -6,17 +6,11 @@ import {
   type DiagnosticsReport,
   type ReportRange,
 } from "@whaleshark/protocol";
-import { ready, type ConnectionStatus, type Outcome } from "../sessions";
+import { hasFeature, ready, type ConnectionStatus, type Outcome } from "../sessions";
 import type { SettingsTarget } from "../settings";
 
 /** How a computer stands to the question, before it is asked. */
 export type Standing = "ask" | "off" | "away" | "too_old";
-
-export function hasFeature(connection: ConnectionStatus, feature: string): boolean {
-  if (connection.source === "sample") return true;
-  const { state } = connection;
-  return state.state === "connected" && state.features.includes(feature);
-}
 
 export function standingOf({ connection, settings }: SettingsTarget): Standing {
   if (connection.source === "server" && connection.tooOld) return "too_old";

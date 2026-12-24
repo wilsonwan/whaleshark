@@ -404,6 +404,34 @@ describe("the ports", () => {
     expect(listeners.size).toBe(0);
   });
 
+  test("the transcriber has ten pieces on the way at once, in order, and finishes after the last", async () => {
+    const { source, tick } = dictation();
+    const arrived: (() => void)[] = [];
+    const sent: number[] = [];
+    const finish = vi.spyOn(source, "finish");
+    vi.spyOn(source, "audio").mockImplementation(({ seq }) => {
+      sent.push(seq);
+      return new Promise((resolve) => arrived.push(() => resolve({ ok: true, value: undefined })));
+    });
+    const transcription = dictationTranscriber(source, "Workstation", () => ({})).begin();
+    for (let piece = 0; piece < 12; piece++) transcription.audio(new Int16Array(4));
+    await settle();
+    expect(sent).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    const text = transcription.finish();
+    arrived.shift()!();
+    await settle();
+    expect(sent.at(-1)).toBe(10);
+    for (const arrive of arrived.splice(0)) arrive();
+    await settle();
+    expect(sent).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(finish).not.toHaveBeenCalled();
+    arrived.shift()!();
+    await settle();
+    expect(finish).toHaveBeenCalledOnce();
+    await tick();
+    await text;
+  });
+
   test("the ears say why the microphone cannot open", async () => {
     const blocked: Microphone = {
       start: async () => {
@@ -503,7 +531,7 @@ describe("reading a reply aloud", () => {
     localStorage.clear();
   });
 
-  const replySession = "000000000001/s01";
+  const replySession = "000000000001/s06";
 
   function sized(region: HTMLElement, sizes: { scrollHeight: number; clientHeight: number }) {
     let top = 0;

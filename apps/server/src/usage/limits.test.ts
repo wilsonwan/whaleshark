@@ -183,6 +183,23 @@ test("failures retain the last reading and back off from five minutes to an hour
   expect(reads).toBe(10);
 });
 
+test("limits are read again after the clock was put back, also after a failure", async () => {
+  let reads = 0;
+  const { clock, cache } = setup({
+    ...fakeAdapterWith({}),
+    async readLimits() {
+      if (++reads === 2) throw new Error("Bad");
+      return limits;
+    },
+  });
+  await cache.list();
+  for (const state of ["failed", "ok"]) {
+    clock.jump(-60 * minute);
+    expect((await cache.list()).agents[0]?.state).toBe(state);
+  }
+  expect(reads).toBe(3);
+});
+
 test("Claude Code updates only known figures and coalesces the newest reset without delaying a rejection", async () => {
   const { cache, clock } = setup(fakeAdapterWith({}));
   cache.merge("fake", limits);

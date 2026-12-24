@@ -4,12 +4,13 @@ import type { ForgeRepository } from "./forge.ts";
 import { untilAborted } from "./forge-run.ts";
 import { MethodError } from "./method-error.ts";
 import { repositoryKey } from "./repository-key.ts";
-import type { SessionClock } from "./timeline.ts";
+import { isWithin, type SessionClock } from "./timeline.ts";
 
 interface Entry {
   repository: string;
   value: unknown;
-  expires: number;
+  readAt: number;
+  ttl: number;
   bytes: number;
 }
 
@@ -106,7 +107,7 @@ export class ForgeCache {
     const pending = this.#pending.get(key);
     if (pending) return this.#join<T>(key, pending, signal);
     const entry = this.#values.get(key);
-    if (!refresh && entry && entry.expires > this.#clock.now()) {
+    if (!refresh && entry && isWithin(this.#clock, entry.readAt, entry.ttl)) {
       this.#values.delete(key);
       this.#values.set(key, entry);
       return entry.value as T;
@@ -127,7 +128,7 @@ export class ForgeCache {
               ? 30_000
               : 15_000;
         const bytes = Buffer.byteLength(JSON.stringify(value)) + Buffer.byteLength(key);
-        this.#values.set(key, { repository, value, expires: this.#clock.now() + ttl, bytes });
+        this.#values.set(key, { repository, value, readAt: this.#clock.now(), ttl, bytes });
         this.#bytes += bytes;
         while (this.#values.size > 200 || this.#bytes > 32 * 1024 * 1024)
           this.#remove(this.#values.keys().next().value!);

@@ -145,6 +145,8 @@ test.each([
   "apps/desktop/src/update/signature.ts",
   "apps/desktop/src/update/signed-list.ts",
   "apps/server/src/phones/authorized-keys-cases.json",
+  "apps/web/package.json",
+  "apps/web/src/new-session/pi.svg",
   "apps/web/src/schedules/sentence-examples.json",
   "apps/web/src/schedules/template-list.ts",
   ".node-version",
@@ -388,7 +390,7 @@ test("build runs lint first, package runs bundle check, and each cache key saves
 test("Windows uses the path decision and the read-only pull request workflow", () => {
   const workflow = readFileSync(".github/workflows/check.yml", "utf8").replaceAll("\r\n", "\n");
   expect(workflow.split("concurrency:")[0]).toBe(
-    "name: check\non:\n  pull_request:\n  push:\n    branches: [main]\npermissions:\n  contents: read\n",
+    "name: check\non:\n  pull_request:\n    branches: [main]\n  push:\n    branches: [main]\npermissions:\n  contents: read\n",
   );
   expect(workflow.match(/^\s*permissions:/gm)).toHaveLength(1);
   expect(workflow).toContain("      windows: ${{ steps.paths.outputs.windows }}");
@@ -437,11 +439,12 @@ test("every job has a fixed name, so a skipped job never shows an unfilled expre
   expect(names("check")).toEqual({
     changes: "Find what changed",
     links: "Links in the guide",
-    "test-server-1": "Tests: server 1 of 3",
-    "test-server-2": "Tests: server 2 of 3",
-    "test-server-3": "Tests: server 3 of 3",
-    "test-web": "Tests: web",
-    "test-rest": "Tests: desktop, scripts and packages",
+    "test-1": "Tests: 1 of 6",
+    "test-2": "Tests: 2 of 6",
+    "test-3": "Tests: 3 of 6",
+    "test-4": "Tests: 4 of 6",
+    "test-5": "Tests: 5 of 6",
+    "test-6": "Tests: 6 of 6",
     windows: "Tests: Windows",
     "wsl-servers": "Servers for WSL",
     wsl: "Server in WSL",

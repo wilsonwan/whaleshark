@@ -283,17 +283,11 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
             input.report("The attachments stay on ${name.oneLine()}. Add them here again.")
     }
 
-    /** Opens in place of the form of another connection, on the project of that name. */
+    /** Opens in place of the form of another connection, on that [project] of its own. */
     fun takeOver(other: NewSessionState, from: String, project: String?) {
         open(null)
         exchangeText(other, from)
-        directory
-            .projectList(null)
-            .projects
-            .find { it.id != null && it.name == project }
-            ?.let {
-                chooseProject(checkNotNull(it.id))
-            }
+        if (project != null && directory.project(project) != null) chooseProject(project)
     }
 
     /** Goes on with what was chosen before, such as after the phone was folded. */

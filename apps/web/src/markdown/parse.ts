@@ -1,5 +1,6 @@
 import MarkdownIt from "markdown-it";
 import type { Token } from "markdown-it";
+import { type FileName, linkedFile } from "./file-names";
 import { picturePath } from "./picture-path";
 
 /*
@@ -15,6 +16,8 @@ export type Inline =
   | { type: "emphasis" | "strong" | "delete"; children: Inline[] }
   | { type: "code"; value: string }
   | { type: "link"; href: string; children: Inline[] }
+  /** A link to a file on the computer of the session. */
+  | { type: "file"; file: FileName; children: Inline[] }
   /** An image, which is never loaded. Its text is the alt text, or else its address. */
   | { type: "image"; href: string | null; text: string }
   /** A picture file by itself in a paragraph. Its `address` is as the source gives it. */
@@ -117,9 +120,12 @@ function inlines(tokens: readonly Token[], paragraph = false): Inline[] {
           !href.startsWith("mailto:") &&
           !/^(?:[a-z][a-z0-9+.-]*:|www\.)/i.test(text);
         const target = bare ? null : linkTarget(href);
-        open((children) =>
-          target ? push({ type: "link", href: target, children }) : children.forEach(push),
-        );
+        const file = bare || target ? null : linkedFile(attr(token, "href"));
+        open((children) => {
+          if (target) push({ type: "link", href: target, children });
+          else if (file) push({ type: "file", file, children });
+          else children.forEach(push);
+        });
         break;
       }
       case "image": {

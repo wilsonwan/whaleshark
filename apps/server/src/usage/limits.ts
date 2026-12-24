@@ -15,6 +15,7 @@ import type { AgentModelsOptions } from "../agent-models.ts";
 import { agentEnvironment, scrubbedError } from "../variables.ts";
 import { cutString } from "../item-size.ts";
 import { MethodError } from "../method-error.ts";
+import { isWithin } from "../timeline.ts";
 
 const minute = 60_000;
 const unavailable = "The agent could not report its plan limits";
@@ -85,7 +86,7 @@ interface Reading {
   updates: Map<string, number>;
   value: AgentLimits;
   pending?: Promise<void>;
-  retryAt: number;
+  failedAt: number;
   delay: number;
   spending: boolean;
 }
@@ -107,7 +108,7 @@ export class PlanLimits {
       this.#readings.set(adapter.id, {
         lastRead: 0,
         updates: new Map(),
-        retryAt: 0,
+        failedAt: 0,
         delay: 0,
         spending: false,
         value: {
@@ -158,7 +159,7 @@ export class PlanLimits {
   }
 
   #accept(reading: Reading, limits: Limits) {
-    reading.delay = reading.retryAt = 0;
+    reading.delay = 0;
     reading.value = {
       ...reading.value,
       state: "ok",
@@ -192,7 +193,8 @@ export class PlanLimits {
     const reading = this.#readings.get(adapter.id)!;
     if (this.#closed || !adapter.capabilities.limits || !adapter.readLimits) return;
     if (reading.pending) return reading.pending;
-    const now = this.#options.clock.now();
+    const { clock } = this.#options;
+    const now = clock.now();
     const { readAt, limits } = reading.value;
     const reset =
       readAt !== null &&
@@ -201,8 +203,9 @@ export class PlanLimits {
       );
     if (
       maxAge !== undefined &&
-      (now < reading.retryAt ||
-        (readAt !== null && now - readAt <= maxAge && !reading.delay && !reset))
+      (reading.delay
+        ? isWithin(clock, reading.failedAt, reading.delay)
+        : readAt !== null && readAt <= now && now - readAt <= maxAge && !reset)
     )
       return;
     reading.value = { ...reading.value, state: "waiting", message: null };
@@ -244,7 +247,7 @@ export class PlanLimits {
       this.#accept(reading, { ...limits, windows: [...windows.values()] });
     } catch (error) {
       reading.delay = Math.min(60 * minute, reading.delay * 2 || 5 * minute);
-      reading.retryAt = this.#options.clock.now() + reading.delay;
+      reading.failedAt = this.#options.clock.now();
       reading.value = { ...reading.value, state: "failed", message: diagnostic(error) };
     }
   }

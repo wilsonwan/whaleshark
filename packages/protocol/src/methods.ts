@@ -87,6 +87,8 @@ import {
   filesReadResultSchema,
   filesFindParamsSchema,
   filesFindResultSchema,
+  filesLocateParamsSchema,
+  filesLocateResultSchema,
   filesSearchParamsSchema,
   filesSearchResultSchema,
 } from "./files.ts";
@@ -142,6 +144,12 @@ import {
   sessionsCompactResultSchema,
   sessionsEditQueuedParamsSchema,
   sessionsEditQueuedResultSchema,
+  sessionsMoveQueuedParamsSchema,
+  sessionsMoveQueuedResultSchema,
+  sessionsRestoreQueuedParamsSchema,
+  sessionsRestoreQueuedResultSchema,
+  sessionsSendQueuedParamsSchema,
+  sessionsSendQueuedResultSchema,
   sessionsGetParamsSchema,
   sessionsGetResultSchema,
   sessionsMarkReadParamsSchema,
@@ -222,6 +230,8 @@ import {
   terminalsInputResultSchema,
   terminalsListParamsSchema,
   terminalsListResultSchema,
+  terminalsReadParamsSchema,
+  terminalsReadResultSchema,
   terminalsRemovedSchema,
   terminalsResizeParamsSchema,
   terminalsResizeResultSchema,
@@ -328,6 +338,18 @@ export const methods = {
     params: sessionsEditQueuedParamsSchema,
     result: sessionsEditQueuedResultSchema,
   },
+  "sessions.moveQueued": {
+    params: sessionsMoveQueuedParamsSchema,
+    result: sessionsMoveQueuedResultSchema,
+  },
+  "sessions.sendQueued": {
+    params: sessionsSendQueuedParamsSchema,
+    result: sessionsSendQueuedResultSchema,
+  },
+  "sessions.restoreQueued": {
+    params: sessionsRestoreQueuedParamsSchema,
+    result: sessionsRestoreQueuedResultSchema,
+  },
   /** Sets a session's title, as the user's own. */
   "sessions.rename": { params: sessionsRenameParamsSchema, result: sessionsRenameResultSchema },
   "sessions.pin": { params: sessionsPinParamsSchema, result: sessionsPinResultSchema },
@@ -427,6 +449,8 @@ export const methods = {
    */
   "files.search": { params: filesSearchParamsSchema, result: filesSearchResultSchema },
   "files.find": { params: filesFindParamsSchema, result: filesFindResultSchema },
+  /** Says which files the names in a text mean. For servers with `file-names`. */
+  "files.locate": { params: filesLocateParamsSchema, result: filesLocateResultSchema },
   ...wordListMethods,
   /** Gives the dictation state, and starts sending each later one as a `dictation.changed` event. */
   "dictation.subscribe": {
@@ -529,6 +553,8 @@ export const methods = {
   "terminals.attach": { params: terminalsAttachParamsSchema, result: terminalsAttachResultSchema },
   "terminals.detach": { params: terminalsDetachParamsSchema, result: terminalsDetachResultSchema },
   "terminals.input": { params: terminalsInputParamsSchema, result: terminalsInputResultSchema },
+  /** What a terminal shows, as text. */
+  "terminals.read": { params: terminalsReadParamsSchema, result: terminalsReadResultSchema },
   "terminals.resize": { params: terminalsResizeParamsSchema, result: terminalsResizeResultSchema },
   /** Hangs up a terminal's shell and removes the terminal. */
   "terminals.close": { params: terminalsCloseParamsSchema, result: terminalsCloseResultSchema },

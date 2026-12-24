@@ -83,7 +83,7 @@ function Lines({ file, store }: { file: OpenFile; store: FilesStore }) {
             <div
               key={number}
               data-line={number}
-              aria-current={file.hit?.line === number ? "location" : undefined}
+              aria-current={file.marked === number ? "location" : undefined}
               className="pr-4 aria-[current=location]:bg-accent-soft"
               style={{ height: lineHeight }}
             >

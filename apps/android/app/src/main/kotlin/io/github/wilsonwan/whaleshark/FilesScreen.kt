@@ -53,16 +53,30 @@ internal fun FilesRoute(
     val directory = machine.directory()
     val row = directory.entities[EntityKey("session", id)]?.let(directory::sessionRow)
     val title = row?.title ?: "Session"
+    val shown = remember { mutableStateOf<Pair<SessionFiles, SessionChanges>?>(null) }
+    fun left() =
+        shown.value?.let { (files, changes) ->
+            FilesLeft(
+                changes.showing,
+                changes.work.publishing,
+                changes.choosing,
+                changes.left,
+                files.left,
+            )
+        }
+    val before = (rememberLeftOff { left()?.saved() } as List<*>?)?.let(FilesLeft::of)
     val files =
         retain(sessions, id, directory.cursor?.epoch) {
             val first = sessions.fileToOpen
             sessions.fileToOpen = null
-            SessionFiles(sessions, id, first)
+            val from = before?.let { left() ?: it }
+            SessionFiles(sessions, id, first, from?.files ?: FolderPlace())
         }
     val changes =
         retain(sessions, id, directory.cursor?.epoch) {
-            sessions.changes(id).also { it.enter() }
+            sessions.changes(id).also { it.enter(before?.let { left() ?: it }) }
         }
+    SideEffect { shown.value = files to changes }
     val connection = sessions.link.state.collectAsState().value as? Connected
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(files, active, lifecycle, connection) {
@@ -122,9 +136,9 @@ internal fun FilesScreen(
     val browser = rememberLazyListState()
     val results = rememberLazyListState()
     val back = { if (!files.back()) close() }
-    BackHandler(book != null || files.searching) { back() }
+    BackHandler(book != null || files.returning != null || files.searching) { back() }
     val context = LocalContext.current
-    val opened = book?.path ?: files.first?.path
+    val opened = book?.path ?: (files.returning ?: files.first)?.path
     Page(
         opened?.let { fileLabel(it.substringAfterLast('/')).text } ?: "Files",
         back,
@@ -181,6 +195,10 @@ internal fun FilesScreen(
 @Composable
 private fun FileLines(files: SessionFiles, book: FileBook) {
     val state = rememberLazyListState()
+    DisposableEffect(files, state) {
+        files.line = { state.firstVisibleItemIndex + 1L }
+        onDispose { files.line = { null } }
+    }
     if (book.changed) {
         Text("This file changed on disk.")
         Action("Reload", "file-reload") {

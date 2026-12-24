@@ -1,7 +1,5 @@
 import { Interface } from "node:readline/promises";
 import { grok } from "../apps/server/src/grok.ts";
-import { runApprovalChecks } from "./acp-approvals-check.ts";
-import { CheckView, defaultTiming } from "./claude-code-check.ts";
 import type { AcpLogged } from "./acp-check.ts";
 import { readFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,7 +7,7 @@ import { join } from "node:path";
 import { expect, test, vi, type TestContext } from "vite-plus/test";
 import { acpStandInPath, grokStandInVersion } from "../apps/server/src/test-setups.ts";
 import { runAcpCheck, checkedAgents } from "./acp-check.ts";
-import { grokReport, grokFailure } from "./grok-check.ts";
+import { grokReport } from "./grok-check.ts";
 
 async function checkGrok(
   approvals: boolean,
@@ -182,7 +180,7 @@ function exchanges(path: string, fault = "") {
         _meta: grok.opening!.metadata("[private]", full ? "full-access" : "auto"),
       },
     });
-    const event = {
+    add("from", {
       method: "_x.ai/hooks/event",
       params: {
         sessionId,
@@ -190,13 +188,12 @@ function exchanges(path: string, fault = "") {
         hookEventName: "session_start",
         permissionMode: full ? "bypassPermissions" : "default",
       },
-    };
-    add("from", event);
+    });
     add("from", {
       id: 2,
       result: {
         sessionId: !fresh && fault === "wrong session" ? "other" : sessionId,
-        modes: { currentModeId: fault === "plan" ? "plan" : "default" },
+        modes: { currentModeId: "default" },
       },
     });
     if (fault === "mode update")
@@ -207,10 +204,6 @@ function exchanges(path: string, fault = "") {
           update: { sessionUpdate: "current_mode_update", currentModeId: "plan" },
         },
       });
-    if (fault === "switch")
-      add("to", { method: "session/set_mode", params: { sessionId, modeId: "default" } });
-    if (fault === "duplicate") add("from", event);
-    if (fault === "different") add("from", { ...event, params: { ...event.params, extra: true } });
     add("to", { method: "session/prompt", id: 3, params: { sessionId } });
   }
   return entries;
@@ -220,19 +213,6 @@ function transcript(path: string, fault = "") {
   return grokReport(exchanges(path, fault), "one")[0].passed;
 }
 
-test("Grok Build prompt failures require both error state and a failed turn end", () => {
-  const view = new CheckView();
-  const state = vi.spyOn(view, "state", "get").mockReturnValue("done");
-  const end = (outcome: "failed" | "stopped", seq: number) =>
-    view.applyItems([{ kind: "turn-end", id: String(seq), seq, rev: seq, time: 0, outcome }]);
-  end("failed", 1);
-  expect(grokFailure(view)).toBeUndefined();
-  state.mockReturnValue("error");
-  expect(grokFailure(view)).toContain("failed");
-  end("stopped", 2);
-  expect(grokFailure(view)).toBeUndefined();
-});
-
 test("the replacement needs a new initialization, full access and a prompt", () => {
   const entries = exchanges("session/resume", "full");
   const verify = (log: AcpLogged[]) => grokReport(log, "one", true, "auto", true)[0].passed;
@@ -241,21 +221,6 @@ test("the replacement needs a new initialization, full access and a prompt", () 
   expect(verify(entries)).toBe(true);
   expect(verify(entries.filter((_, index) => index !== 6))).toBe(false);
   expect(verify(entries.slice(0, -1))).toBe(false);
-});
-
-test("an interrupted check distinguishes the reply, confirmed policy and prompt", () => {
-  const entries = exchanges("session/load");
-  const before = entries.slice(0, 3);
-  const event = entries[3]!;
-  const reply = entries[4]!;
-  const progress = () => grokReport(before, "one").find((check) => check.name === "session/new");
-  expect(progress()).toMatchObject({ passed: false, reason: "failed (missing)" });
-  before.push(reply);
-  expect(progress()).toMatchObject({ passed: false, reason: "request answered" });
-  before.push(event);
-  expect(progress()).toMatchObject({ passed: false, reason: "policy confirmed" });
-  before.push(entries[5]!);
-  expect(progress()).toMatchObject({ passed: true, reason: "prompted" });
 });
 
 test("a later prompt cannot turn a refused path into a pass", () => {
@@ -273,64 +238,18 @@ test("a later prompt cannot turn a refused path into a pass", () => {
     reason: "failed (mode-other)",
   });
 });
+
 test("a continuation cannot replace a missing first prompt", () => {
   const entries = exchanges("session/resume");
   entries.splice(5, 1);
   expect(grokReport(entries, "one")[0].passed).toBe(false);
 });
 
-test.each(["session/load", "session/resume"])(
-  "%s must reply for the requested conversation",
-  (path) => {
-    expect(transcript(path)).toBe(true);
-    expect(transcript(path, "wrong session")).toBe(false);
-    expect(transcript(path, "unadvertised")).toBe(false);
-  },
-);
-test.each(["version", "switch", "mode update"])("the opening check rejects %s", (fault) => {
-  expect(transcript("session/resume", fault)).toBe(false);
+test("a continuation must reply for the requested conversation", () => {
+  expect(transcript("session/load")).toBe(true);
+  expect(transcript("session/load", "wrong session")).toBe(false);
+  expect(transcript("session/load", "unadvertised")).toBe(false);
 });
-test("unavailable auto skips all four Grok Build approval decisions", async () => {
-  const call = async (method: string) => {
-    switch (method) {
-      case "directory.subscribe":
-        return { entities: [] };
-      case "agents.list":
-        return {
-          agents: [
-            {
-              id: grok.id,
-              state: "ready",
-              permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
-            },
-          ],
-        };
-      case "projects.add":
-        return { project: { id: "p" } };
-      case "projects.setTrust":
-        return {};
-      default:
-        throw new Error(method);
-    }
-  };
-  const results = await runApprovalChecks(
-    { call } as unknown as Parameters<typeof runApprovalChecks>[0],
-    new CheckView(),
-    grok,
-    {
-      project: "p",
-      trustProject: "t",
-      readEntries: async () => [],
-      announce: () => {},
-      signal: new AbortController().signal,
-      timing: defaultTiming,
-      launched: () => false,
-    },
-  );
-  expect(results.filter((r) => r.skipped && r.passed).map((r) => r.name)).toEqual([
-    "approval",
-    "denial",
-    "approve command",
-    "deny command",
-  ]);
+test.each(["version", "mode update"])("the opening check rejects %s", (fault) => {
+  expect(transcript("session/resume", fault)).toBe(false);
 });

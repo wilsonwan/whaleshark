@@ -13,7 +13,7 @@ import {
 } from "./mock";
 import { compactionDuration, replyDelay } from "./mock-agent";
 import type { Session } from "./model";
-import { alreadySentText, queueFullText, unsupportedText } from "./project-actions";
+import { alreadySentText, leftQueueText, queueFullText, unsupportedText } from "./project-actions";
 import { sampleSet } from "./sample";
 
 beforeEach(() => {
@@ -203,11 +203,11 @@ describe("unqueue", () => {
     expect(await queued()).toEqual(entries);
   });
 
-  test("an entry that is not there reads as already sent, with the code not_found", async () => {
+  test("an entry that is not there is no longer waiting, with the code not_found", async () => {
     const { source, entries, queued } = await withEntries();
     expect(await source.unqueue("a", "gone")).toEqual({
       ok: false,
-      failure: { code: "not_found", message: alreadySentText },
+      failure: { code: "not_found", message: leftQueueText },
     });
     expect(await queued()).toEqual(entries);
   });

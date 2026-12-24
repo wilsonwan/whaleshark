@@ -54,7 +54,10 @@ internal class FolderBrowser(
 
     private var failedAdd by mutableStateOf<FailedAdd?>(null)
 
-    private var chosen by mutableStateOf(way)
+    var chosen by mutableStateOf(way)
+        private set
+
+    private var repositoriesHere by mutableStateOf(emptySet<String>())
     private var codeAtHome by mutableStateOf(false)
 
     var newName by mutableStateOf(Draft())
@@ -71,6 +74,9 @@ internal class FolderBrowser(
             else AddWay.EXISTING
         return chosen?.takeIf { it != AddWay.NEW || makes } ?: first
     }
+
+    /** Whether a list of folders showed that [path] is a Git repository. */
+    fun isRepository(path: String) = path in repositoriesHere
 
     fun choose(way: AddWay) {
         chosen = way
@@ -211,6 +217,9 @@ internal class FolderBrowser(
                 listed = row
                 if (row.path == row.home)
                     codeAtHome = row.entries.any { it.git || it.project != null }
+                repositoriesHere =
+                    repositoriesHere +
+                        row.entries.filter { it.git }.map { entryPath(row.path, it.name) }
                 parent = row.parent?.takeIf(::validClientPath)
                 home = row.home.takeIf(::validClientPath)
                 if (validClientPath(row.path)) requested = row.path

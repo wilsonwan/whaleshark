@@ -29,6 +29,12 @@ export const systemSessionClock: SessionClock = {
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
 
+/** Whether less than `ms` went by since then. False when the clock was put back to before it. */
+export function isWithin(clock: Pick<SessionClock, "now">, since: number, ms: number): boolean {
+  const age = clock.now() - since;
+  return age >= 0 && age < ms;
+}
+
 /** How long reported versions wait, at most, before they are committed together. */
 export const batchMs = 100;
 /** The size above which an item gets at most one new version a second. */

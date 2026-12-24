@@ -333,12 +333,11 @@ const sessionViewSelector = 'main[aria-label="Main"] [data-view="session"]';
 
 const modelReply = "Running the model fake-large at the thinking level high.";
 
-/** The first row of the queue list above the composer whose text starts with the label. */
-function queueRow(root: ParentNode, label: "Steering:" | "Follow-up:"): HTMLElement | null {
-  const rows = root.querySelectorAll<HTMLElement>(
-    `${sessionViewSelector} ul[aria-label="Queued messages"] li`,
+/** The first row of the waiting messages above the composer of the kind. */
+function queueRow(root: ParentNode, kind: "steer" | "follow-up"): HTMLElement | null {
+  return root.querySelector<HTMLElement>(
+    `${sessionViewSelector} ul[aria-label="Queued messages"] li[data-kind="${kind}"]`,
   );
-  return [...rows].find((row) => row.textContent?.startsWith(label)) ?? null;
 }
 
 function queueRowCount(root: ParentNode): number {
@@ -350,8 +349,9 @@ function waitingLineShown(root: ParentNode): boolean {
   return [...lines].some((line) => line.textContent?.startsWith("Queued messages wait."));
 }
 
-function rowButton(row: ParentNode, name: string): HTMLButtonElement | null {
-  return row.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
+function sendNowButton(row: ParentNode): HTMLButtonElement | null {
+  const buttons = [...row.querySelectorAll("button")];
+  return buttons.find((button) => button.textContent === "Send now") ?? null;
 }
 
 /** How many of the user's messages in the conversation are exactly this text. */
@@ -1164,8 +1164,8 @@ async function checkSteering() {
     turnTimeoutMs,
   );
   const steeringRow = seenOnAnyChange(
-    () => queueRow(document, "Steering:") !== null,
-    'a "Steering:" row',
+    () => queueRow(document, "steer") !== null,
+    'a "steer" row',
     turnTimeoutMs,
   );
   typeInto(messageField(document)!, "left");
@@ -1188,17 +1188,17 @@ async function checkQueue() {
   await until(() => replyStreaming(document), "the slow reply to start streaming", turnTimeoutMs);
   typeInto(messageField(document)!, "default");
   pressEnter(messageField(document)!, true);
-  await until(() => queueRow(document, "Follow-up:") !== null, 'a "Follow-up:" row', turnTimeoutMs);
+  await until(() => queueRow(document, "follow-up") !== null, 'a "follow-up" row', turnTimeoutMs);
   await until(() => stopButton(document) !== null, "the Stop button");
   stopButton(document)!.click();
   await until(() => stoppedShown(document), 'the conversation to show "Stopped"');
   await until(() => smokeSessionState(document) === "Stopped", "the smoke session to be stopped");
   await until(() => waitingLineShown(document), "the line that says queued messages wait");
   await until(() => {
-    const row = queueRow(document, "Follow-up:");
-    return row !== null && rowButton(row, "Send now") !== null;
+    const row = queueRow(document, "follow-up");
+    return row !== null && sendNowButton(row) !== null;
   }, 'the "Send now" button of the follow-up row');
-  rowButton(queueRow(document, "Follow-up:")!, "Send now")!.click();
+  sendNowButton(queueRow(document, "follow-up")!)!.click();
   await until(
     () => userMessageCount(document, "default") === defaults + 1 && queueRowCount(document) === 0,
     "the queued `default` to run",

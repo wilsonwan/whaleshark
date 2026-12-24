@@ -1,0 +1,251 @@
+import { queueActionsFeature, queueEditsFeature } from "@whaleshark/protocol";
+import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import {
+  agentRunning,
+  hasFeature,
+  moved,
+  putBack,
+  ready,
+  useConnection,
+  useSource,
+  type Outcome,
+  type QueueEntry,
+  type Session,
+} from "../sessions";
+import { cut } from "../ui/cut";
+import { Revealed } from "../ui/Revealed";
+import type { Draft } from "./drafts";
+import type { useQueue } from "./queue";
+import { useRemovals, type Removal } from "./removals";
+import { useReorder } from "./reorder";
+import { waitingWord } from "./waiting-word";
+import { EditedRow, RemovedRow, rowTextLimit, WaitingRow, type RowActions } from "./WaitingRow";
+
+export const waitingLine = "Queued messages wait.";
+
+/** Takes a message out of the queue and into the box or a turn, for servers without a better way. */
+export interface TakingOut {
+  pending: ReadonlySet<string>;
+  take: (entry: QueueEntry, action: "edit" | "send") => void;
+}
+
+/** The messages that wait for the agent, as rows on top of the box. */
+export function WaitingMessages({
+  session,
+  queue,
+  draft,
+  steers,
+  sendBlocked,
+  taking,
+  editNewest,
+  onSent,
+  onDone,
+}: {
+  session: Session;
+  queue: ReturnType<typeof useQueue>;
+  draft: Draft;
+  /** Whether the agent takes a message while it runs. */
+  steers: boolean;
+  sendBlocked?: string;
+  taking: TakingOut;
+  /** Filled with what opens the newest message to change it, which returns whether there was one. */
+  editNewest: RefObject<(() => boolean) | null>;
+  onSent: () => void;
+  /** Called when the person is done with a row, to go back to the box. */
+  onDone: () => void;
+}) {
+  const source = useSource();
+  const connection = useConnection();
+  const connected = ready(connection);
+  const canEdit = hasFeature(connection, queueEditsFeature);
+  const canAct = hasFeature(connection, queueActionsFeature);
+  const { entries, failure, expect, reread } = queue;
+  const running = agentRunning(session);
+  const { removals, add, drop } = useRemovals();
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  const [editing, setEditing] = useState<QueueEntry>();
+  const written = useRef("");
+  const waits = ({ kind }: QueueEntry) => kind === "follow-up";
+  const removed = new Set(removals.map(({ entry }) => entry.id));
+  const here = entries.filter(({ id }) => !removed.has(id));
+
+  const run = async (entry: QueueEntry, work: () => Promise<Outcome<void>>) => {
+    setBusy((all) => new Set(all).add(entry.id));
+    draft.update({ failure: null });
+    const outcome = await work();
+    setBusy((all) => new Set([...all].filter((id) => id !== entry.id)));
+    if (!outcome.ok) {
+      draft.update({ failure: outcome.failure.message });
+      reread();
+    }
+    return outcome;
+  };
+
+  const moveTo = (entry: QueueEntry, before: string | null) => {
+    expect((all) => moved(all, entry, before));
+    void run(entry, () => source.moveQueued(session.id, entry.id, before));
+  };
+  const { list, shown, said, dragged, drag, step } = useReorder(here, moveTo);
+
+  const keepWords = (text: string, failure: string) => {
+    const box = draft.read().text;
+    draft.update({ text: [box, text].filter(Boolean).join("\n"), failure });
+  };
+
+  const loseEdit = useEffectEvent(() => {
+    const text = written.current;
+    if (editing && text !== editing.text)
+      keepWords(text, "That message is no longer waiting. Your version is in the box.");
+    setEditing(undefined);
+  });
+  const editedIsGone = editing && !entries.some((entry) => entry.id === editing.id && waits(entry));
+  useEffect(() => {
+    if (editedIsGone) loseEdit();
+  }, [editedIsGone]);
+
+  const edit = (entry: QueueEntry) => {
+    if (!canEdit || entry.from) {
+      if (draft.occupied) draft.update({ failure: "Empty the field first to edit this message." });
+      else taking.take(entry, "edit");
+      return;
+    }
+    written.current = entry.text;
+    draft.update({ failure: null });
+    setEditing(entry);
+  };
+
+  const save = async (entry: QueueEntry, text: string, ids: string[]) => {
+    const outcome = await run(entry, () => source.editQueued(session.id, entry.id, text, ids));
+    if (!outcome.ok) return;
+    const attachments = entry.attachments?.filter(({ id }) => ids.includes(id));
+    expect((all) =>
+      all.map((other) => (other.id === entry.id ? { ...other, text, attachments } : other)),
+    );
+    setEditing(undefined);
+    onDone();
+  };
+
+  const sendNow = (entry: QueueEntry) => {
+    if (!canAct) return taking.take(entry, "send");
+    onSent();
+    void run(entry, () => source.sendQueued(session.id, entry.id)).then((outcome) => {
+      if (!outcome.ok) return;
+      expect((all) =>
+        running
+          ? all.map((other) => (other.id === entry.id ? { ...other, kind: "steer" } : other))
+          : all.filter(({ id }) => id !== entry.id),
+      );
+    });
+    onDone();
+  };
+
+  const remove = (entry: QueueEntry) => {
+    const removal = run(entry, () => source.unqueue(session.id, entry.id));
+    if (canAct) add(entries, entry, removal);
+    else
+      void removal.then(({ ok }) => {
+        if (ok) expect((all) => all.filter(({ id }) => id !== entry.id));
+      });
+    onDone();
+  };
+
+  const undo = async ({ entry, after, removed }: Removal) => {
+    drop(entry.id);
+    expect((all) => putBack(all, [{ entry, after }]));
+    if (!(await removed).ok) return;
+    const outcome = await run(entry, () => source.restoreQueued(session.id, entry.id));
+    if (!outcome.ok) keepWords(entry.text, outcome.failure.message);
+  };
+
+  useEffect(() => {
+    editNewest.current = () => {
+      const newest = here.findLast((entry) => waits(entry) && !waitingWord(entry));
+      if (!newest || editing) return false;
+      if ((!canEdit || newest.from) && draft.occupied) return false;
+      edit(newest);
+      return true;
+    };
+    return () => {
+      editNewest.current = null;
+    };
+  });
+
+  const actionsOf = (entry: QueueEntry): RowActions | null => {
+    if (!waits(entry) || !connected) return null;
+    const occupied = draft.occupied ? "Empty the field first to send this message now" : undefined;
+    const at = here.indexOf(entry);
+    return {
+      edit: () => edit(entry),
+      ...((running ? canAct && steers : true) && { send: () => sendNow(entry) }),
+      sendBlocked: sendBlocked ?? (canAct ? undefined : occupied),
+      remove: () => remove(entry),
+      ...(canAct &&
+        here.length > 1 && {
+          move: {
+            place: `${at + 1} of ${here.length}`,
+            drag: () => drag(entry),
+            step: (by: -1 | 1) => step(entry, by),
+          },
+        }),
+    };
+  };
+
+  const rows = putBack(shown, removals);
+  if (rows.length === 0 && !failure) return null;
+  const stopped = session.state === "stopped" || session.state === "error";
+  return (
+    <div className="box-row flex flex-col gap-1">
+      {failure && (
+        <p role="alert" className="text-small text-error wrap-anywhere">
+          <Revealed text={cut(failure, rowTextLimit)} />
+        </p>
+      )}
+      {stopped && here.some(waits) && <p className="text-small text-muted">{waitingLine}</p>}
+      {rows.length > 0 && (
+        <ul
+          ref={list}
+          aria-label="Queued messages"
+          className={`flex flex-col overflow-y-auto ${editing ? "max-h-72" : "max-h-28"} ${dragged ? "cursor-grabbing select-none" : ""}`}
+        >
+          {rows.map((entry) => {
+            const removal = removals.find((other) => other.entry.id === entry.id);
+            if (removal)
+              return (
+                <RemovedRow
+                  key={`removed ${entry.id}`}
+                  onUndo={() => void undo(removal)}
+                  onEnd={() => {
+                    expect((all) => all.filter(({ id }) => id !== entry.id));
+                    drop(entry.id);
+                  }}
+                />
+              );
+            return editing?.id === entry.id ? (
+              <EditedRow
+                key={entry.id}
+                entry={editing}
+                written={(text) => (written.current = text)}
+                onSave={(text, ids) => save(entry, text, ids)}
+                onCancel={() => {
+                  setEditing(undefined);
+                  onDone();
+                }}
+              />
+            ) : (
+              <WaitingRow
+                key={entry.id}
+                entry={entry}
+                busy={busy.has(entry.id) || taking.pending.has(entry.id)}
+                dragged={dragged === entry.id}
+                actions={actionsOf(entry)}
+              />
+            );
+          })}
+        </ul>
+      )}
+      <span role="status" className="sr-only">
+        {said}
+      </span>
+    </div>
+  );
+}

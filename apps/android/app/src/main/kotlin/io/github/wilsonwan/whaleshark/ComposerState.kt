@@ -23,6 +23,10 @@ internal fun Agent.offers() =
         .distinctBy { it.mode }
         .sortedBy { it.mode }
 
+/** A message of another session keeps no place, as a changed one is the person's own. */
+internal fun QueueEntry.editsInPlace(connection: Connected) =
+    QUEUE_EDITS in connection.features && from == null
+
 internal val Agent.displayName
     get() =
         name.oneLine().takeUnless { text ->
@@ -65,6 +69,13 @@ internal class ComposerState(
     override var cleanUpFailure by mutableStateOf<String?>(null)
     override val reserved
         get() = machine.drafts.reserved(key)
+
+    /** The order of the queued messages and what was removed from them. */
+    val waiting = WaitingState(this)
+
+    /** Whether a queued message can be changed in the box now. */
+    val canEdit
+        get() = !dictating && machine.drafts.canEdit(key)
 
     val canRecover
         get() = !dictating && editing == null && machine.drafts.canReserve(key)
@@ -140,6 +151,7 @@ internal class ComposerState(
     }
 
     var request by mutableStateOf<PendingRequest?>(null)
+    val files = TogetherAnswers(this)
 
     /** The message that travels from the box to its place in the conversation, or null. */
     var sent by mutableStateOf<Sent?>(null)
@@ -258,7 +270,7 @@ internal class ComposerState(
     /** Takes [entry] to the box, where [stopEditing] or a save ends it. It keeps its place. */
     private fun edit(entry: QueueEntry) {
         val draft = entry.asDraft()
-        if (!canRecover || !machine.drafts.beginEdit(key, entry.id, draft)) return
+        if (!canEdit || !machine.drafts.beginEdit(key, entry.id, draft)) return
         before = draft
         failure = null
         input.moveCaret(draft.text.length)
@@ -269,6 +281,13 @@ internal class ComposerState(
         if (!keep) draft = Draft()
         failure = null
         machine.drafts.endEdit(key)
+        input.moveCaret(draft.text.length)
+    }
+
+    /** Puts a message that found no other place into the box, without touching a running edit. */
+    fun giveBack(message: Draft, why: String) {
+        machine.drafts.giveBack(key, message)
+        failure = why
     }
 
     /** Ends a change to a message that left the queue, and keeps what the person changed. */
@@ -286,10 +305,12 @@ internal class ComposerState(
     }
 
     fun unqueue(connection: Connected, agent: String, entry: QueueEntry, action: QueueAction) {
+        if (action == QueueAction.EDIT && entry.editsInPlace(connection)) {
+            if (waiting.has(connection, entry)) edit(entry)
+            return
+        }
         val operation = QueueOperation(this, connection, agent, entry, action)
         if (busy(Operation.UNQUEUE) || !operation.eligible()) return
-        val inPlace = QUEUE_EDITS in connection.features && entry.from == null
-        if (action == QueueAction.EDIT && inPlace) return edit(entry)
         if (operation.needsDraft && !machine.drafts.reserve(key)) return
         pending += Operation.UNQUEUE
         failure = null

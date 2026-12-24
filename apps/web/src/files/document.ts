@@ -26,6 +26,8 @@ export class OpenFile {
   scroll = 0;
   left = 0;
   hit?: SearchLine;
+  /** The line that a link points at. */
+  pointed?: number;
   destination?: number;
   beyond = false;
   crlf = false;
@@ -36,6 +38,9 @@ export class OpenFile {
     this.path = path;
     this.hit = hit;
     this.destination = destination;
+  }
+  get marked() {
+    return this.hit?.line ?? this.pointed;
   }
   get lines() {
     return this.#starts.length - Number(this.#text.endsWith("\n"));
@@ -113,9 +118,11 @@ export class OpenFile {
     this.#locate();
   }
 
-  navigate(hit: SearchLine) {
-    this.hit = hit;
-    this.destination = hit.line;
+  navigate(to: SearchLine | number) {
+    const line = typeof to === "number" ? to : to.line;
+    this.hit = typeof to === "number" ? undefined : to;
+    this.pointed = line;
+    this.destination = line;
     this.beyond = false;
     this.left = 0;
     this.#locate();

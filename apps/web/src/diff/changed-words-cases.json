@@ -45,6 +45,24 @@
     }
   },
   {
+    "name": "an operator is one",
+    "old": "return items.length === 0;",
+    "next": "return items.length => 0;",
+    "changed": {
+      "old": ["==="],
+      "next": ["=>"]
+    }
+  },
+  {
+    "name": "brackets and quotes stay single",
+    "old": "if (a && (b)) call('x');",
+    "next": "if (a || (b)) call(('x'));",
+    "changed": {
+      "old": ["&&"],
+      "next": ["||", "(", ")"]
+    }
+  },
+  {
     "name": "a name that grew",
     "old": "userName",
     "next": "userNames",

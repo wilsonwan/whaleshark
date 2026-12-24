@@ -1167,6 +1167,10 @@ function serverHandlers(
     "sessions.queue": (params) => sessions.queue(params),
     "sessions.unqueue": (params) => sessions.unqueue(params),
     "sessions.editQueued": (params) => sessions.editQueued(params),
+    "sessions.moveQueued": (params) => sessions.moveQueued(params),
+    "sessions.sendQueued": (params) =>
+      sessions.inWorktree(params.session, () => sessions.sendQueued(params).pending ?? {}),
+    "sessions.restoreQueued": (params) => sessions.restoreQueued(params),
     "sessions.rename": (params) => sessions.rename(params),
     "sessions.pin": (params) => sessions.pin(params),
     "sessions.snooze": (params) => sessions.snooze(params),
@@ -1328,6 +1332,7 @@ function serverHandlers(
     },
     ...recordHandlers(parts.dataDir, receiver),
     "files.find": (params) => files.find(params),
+    "files.locate": (params) => files.locate(params),
     "worktrees.bases": (params) => worktrees.bases(params),
     "sessions.moveToWorktree": (params) => sessionWorktrees.move(params),
     "sessions.worktree": (params) => sessionWorktrees.details(params),

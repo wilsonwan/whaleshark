@@ -26,9 +26,10 @@ import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.LinkedKind
 import io.github.wilsonwan.whaleshark.protocol.RequestOutcome
 import io.github.wilsonwan.whaleshark.protocol.SessionState
+import io.github.wilsonwan.whaleshark.protocol.TimelineItem
 import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
-import io.github.wilsonwan.whaleshark.sessions.TimelineStore
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -121,6 +122,7 @@ internal fun ConversationDetails(
     several: Boolean = false,
     openSession: (String) -> Unit = {},
 ) {
+    if (sessions != null) ReturnToPlace(sessions, id)
     val holder = rememberSaveableStateHolder()
     val setups = sessions?.setups
     RetainedEffect(setups, id) {
@@ -140,22 +142,46 @@ internal fun ConversationDetails(
         return
     }
     holder.SaveableStateProvider(id) {
-        ConversationBody(
-            directory,
-            id,
-            machine,
-            connected,
-            back,
-            sessions,
-            over,
-            nextRequest,
-            listToggle,
-            several,
-            openSession,
-        )
+        val row = directory.session(id)?.let(directory::sessionRow)
+        CompositionLocalProvider(
+            LocalSessionFolder provides rememberSessionFolder(id, row, sessions, over)
+        ) {
+            WithSideChat(id, row, sessions, connected) {
+                ConversationBody(
+                    directory,
+                    id,
+                    machine,
+                    connected,
+                    back,
+                    sessions,
+                    over,
+                    nextRequest,
+                    listToggle,
+                    several,
+                    openSession,
+                )
+            }
+        }
     }
     val visuals = sessions?.visuals?.takeIf { it.store.session == id }
     visuals?.full?.let { full -> key(full) { VisualScreen(visuals, full) } }
+}
+
+/** Goes to where the conversation was being read when Android ended the app. */
+@Composable
+private fun ReturnToPlace(sessions: MachineSessions, id: String) {
+    val before = rememberLeftOff {
+        (sessions.place ?: sessions.reading)
+            ?.takeIf { it.session == id }
+            ?.run { arrayListOf<Any>(session, item, seq, above) }
+    }
+    DisposableEffect(sessions, before) {
+        (before as List<*>?)?.let { (session, item, seq, above) ->
+            sessions.place =
+                SessionPlace(session as String, item as String, seq as Long, above as Int)
+        }
+        onDispose {}
+    }
 }
 
 @Composable
@@ -195,6 +221,7 @@ private fun ConversationBody(
     val controls = sessions?.composer?.takeIf { selected && it.id == id && it.epoch == epoch }
     val agent = target?.let { it.machine.agents.agent(it.connection, it.row.session.agent) }
     val openPage = over?.takeIf { sessions != null }
+    val side = LocalSideChat.current
     val connection = linked?.takeIf { connected }
     val summary = row?.waitingRequest
     val request = controls?.request?.takeIf { it.summary == summary }
@@ -234,20 +261,26 @@ private fun ConversationBody(
                 if (summary?.kind == "secret" && request != null)
                     key(request) { SecretSheet(request, state, name, row.project, machine) }
                 val store = sessions.timeline.collectAsState().value
-                val open = openRequests(store?.takeIf { it.session == id })
+                val waiting = openRequests(store?.takeIf { it.session == id }?.snapshot)
+                val answered = controls.files.asking
+                val files =
+                    if (connection == null || summary == null && answered == null) emptyList()
+                    else controls.files.of(waiting, summary?.id.orEmpty(), connection)
+                val open = waiting.size - maxOf(files.size - 1, 0)
                 val asked =
-                    session.state == SessionState.NEEDS_YOU &&
-                        connection != null &&
-                        !loading &&
-                        request?.closed != true &&
-                        (session.request == null || request != null)
+                    answered != null && connection != null ||
+                        session.state == SessionState.NEEDS_YOU &&
+                            connection != null &&
+                            !loading &&
+                            request?.closed != true &&
+                            (session.request == null || request != null)
                 Composer(
                     controls,
                     session,
                     machine,
                     state,
                     room,
-                    if (asked) Ask(request, connection, name, open) else null,
+                    if (asked) Ask(answered ?: request, connection, name, open, files) else null,
                 ) {
                     store?.snapshot?.value?.items?.lastOrNull()?.seq ?: 0
                 }
@@ -288,6 +321,12 @@ private fun ConversationBody(
             }
             if (target != null && agent != null && controls != null)
                 contextEntry(controls, agent, target.row.session, false)?.let(::add)
+            if (side != null)
+                add(
+                    MenuEntry("Side chat", LineIcons.messagesSquare, tag = "session-side-chat") {
+                        side.sheet.show()
+                    }
+                )
             if (keepsSeveral && (row?.linked == null || only != null))
                 add(
                     MenuEntry("Linked", LineIcons.gitPullRequest, tag = "menu-links") {
@@ -416,43 +455,50 @@ private fun ConversationBody(
                         ))
                     .associate { it.id to it.title }
             }
-        val folder = folderOf(row, sessions)
-        val toPage by rememberUpdatedState(openPage)
-        val opensFiles = openPage != null
-        val place =
-            remember(folder, sessions, opensFiles) {
-                SessionFolder(
-                    folder,
-                    if (sessions == null || !opensFiles) null
-                    else
-                        { file ->
-                            sessions.fileToOpen = file
-                            sessions.filesShowChanges = false
-                            toPage?.invoke(FILES)
-                        },
-                )
-            }
-        CompositionLocalProvider(LocalSessionFolder provides place) {
-            ConversationHistory(
-                row,
-                directory,
-                id,
-                machine,
-                connected,
-                sessions,
-                showLoading = selected && summary == null,
-                subagents =
-                    remember(sessions?.agents?.cached, titles) {
-                        SubagentLinks(
-                            sessions?.agents?.cached.orEmpty().mapTo(HashSet()) { it.id },
-                            titles::get,
-                        ) {
-                            val keys = it.mapTo(HashSet()) { item -> item.id }
-                            subagentsView = SubagentsView(keys, keys.singleOrNull(), keys.size == 1)
-                        }
-                    },
-            )
-        }
+        ConversationHistory(
+            row,
+            directory,
+            id,
+            machine,
+            connected,
+            sessions,
+            showLoading = selected && summary == null,
+            subagents =
+                remember(sessions?.agents?.cached, titles) {
+                    SubagentLinks(
+                        sessions?.agents?.cached.orEmpty().mapTo(HashSet()) { it.id },
+                        titles::get,
+                    ) {
+                        val keys = it.mapTo(HashSet()) { item -> item.id }
+                        subagentsView = SubagentsView(keys, keys.singleOrNull(), keys.size == 1)
+                    }
+                },
+        )
+    }
+}
+
+@Composable
+private fun rememberSessionFolder(
+    id: String,
+    row: SessionRow?,
+    sessions: MachineSessions?,
+    openPage: ((String) -> Unit)?,
+): SessionFolder {
+    val folder = folderOf(row, sessions)
+    val toPage by rememberUpdatedState(openPage)
+    val opensFiles = openPage != null
+    return remember(folder, sessions, id, opensFiles) {
+        SessionFolder(
+            folder,
+            sessions?.namedFiles(id),
+            if (sessions == null || !opensFiles) null
+            else
+                { file ->
+                    sessions.fileToOpen = file
+                    sessions.filesShowChanges = false
+                    toPage?.invoke(FILES)
+                },
+        )
     }
 }
 
@@ -484,18 +530,18 @@ private fun subagentsShown(
 private val TimelineSnapshot.subagents
     get() = items.filter { it.content is ItemContent.Subagent }
 
-/** How many requests of the conversation wait for an answer. */
+/** The requests of the conversation that wait for an answer. */
 @Composable
-private fun openRequests(store: TimelineStore?): Int {
-    val count =
-        remember(store) {
-            store?.snapshot?.map { it.openRequests }?.distinctUntilChanged() ?: flowOf(0)
-        }
-    return count.collectAsState(store?.snapshot?.value?.openRequests ?: 0).value
+internal fun openRequests(snapshot: StateFlow<TimelineSnapshot>?): List<TimelineItem> {
+    val open = remember(snapshot) { mutableStateOf(snapshot?.value?.openRequests.orEmpty()) }
+    LaunchedEffect(snapshot) {
+        snapshot?.map { it.openRequests }?.distinctUntilChanged()?.collect { open.value = it }
+    }
+    return open.value
 }
 
 private val TimelineSnapshot.openRequests
-    get() = items.count {
+    get() = items.filter {
         (it.content as? ItemContent.Request)?.outcome == RequestOutcome.OPEN
     }
 

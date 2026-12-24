@@ -173,7 +173,7 @@ export function conversationEvidence(
   };
 }
 
-export function attachmentAnswer(items: readonly TimelineItem[], images: boolean, files: boolean) {
+function attachmentAnswer(items: readonly TimelineItem[], images: boolean, files: boolean) {
   const answer = items.flatMap((item) => (item.kind === "agent" ? [item.text] : [])).join(" ");
   return (
     /\bnautilus\b/iu.test(answer) &&

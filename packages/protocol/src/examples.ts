@@ -2736,6 +2736,24 @@ const sessionsEditQueued = {
   result: [{}],
 };
 
+const sessionsMoveQueued = {
+  params: [
+    { session: sessionId, entry: followUpEntry.id, before: steerEntry.id },
+    { session: sessionId, entry: followUpEntry.id, before: null },
+  ],
+  result: [{}],
+};
+
+const sessionsSendQueued = {
+  params: [{ session: sessionId, entry: followUpEntry.id }],
+  result: [{}],
+};
+
+const sessionsRestoreQueued = {
+  params: [{ session: sessionId, entry: followUpEntry.id }],
+  result: [{}],
+};
+
 const sessionsStop = { params: [{ session: sessionId }], result: [{}] };
 
 const sessionsAnswer = {
@@ -4725,6 +4743,17 @@ const terminalsInput = {
   ],
   result: [{}],
 };
+const terminalsRead = {
+  params: [
+    { target: { session: sessionId }, terminal: "t-4f2a9c1e" },
+    { target: { project: apiId }, terminal: "t-9a0b4f63" },
+  ],
+  result: [
+    { lines: [], cut: false },
+    { lines: ["$ pnpm dev", "", "Error: address already in use :::3000"], cut: false },
+    { lines: ["line 1001", "line 1002"], cut: true },
+  ],
+};
 const terminalsResize = {
   params: [{ terminal: "t-4f2a9c1e", cols: 100, rows: 40 }],
   result: [{ terminal: terminal({ cols: 100, rows: 40 }) }],
@@ -5926,6 +5955,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.queue", 800, sessionsQueue.params),
     ...requests("sessions.unqueue", 810, sessionsUnqueue.params),
     ...requests("sessions.editQueued", 812, sessionsEditQueued.params),
+    ...requests("sessions.moveQueued", 814, sessionsMoveQueued.params),
+    ...requests("sessions.sendQueued", 816, sessionsSendQueued.params),
+    ...requests("sessions.restoreQueued", 817, sessionsRestoreQueued.params),
     ...requests("sessions.rename", 1000, sessionsRename.params),
     ...requests("sessions.pin", 1010, sessionsPin.params),
     ...requests("sessions.snooze", 1020, sessionsSnooze.params),
@@ -5977,6 +6009,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("terminals.detach", 750, terminalsDetach.params),
     ...requests("terminals.input", 760, terminalsInput.params),
     ...requests("terminals.resize", 770, terminalsResize.params),
+    ...requests("terminals.read", 785, terminalsRead.params),
     ...requests("terminals.close", 780, terminalsClose.params),
     ...requests("attachments.upload", 790, attachmentsUpload.params),
     ...requests("attachments.read", 795, attachmentsRead.params),
@@ -6154,6 +6187,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(750, terminalsDetach.result),
     ...replies(760, terminalsInput.result),
     ...replies(770, terminalsResize.result),
+    ...replies(785, terminalsRead.result),
     ...replies(780, terminalsClose.result),
     ...replies(790, attachmentsUpload.result),
     ...replies(3930, pullWatch.result),
@@ -7114,6 +7148,14 @@ const filesFind = {
   ],
 };
 
+const filesLocate = {
+  params: [
+    { target: { session: sessionId }, names: ["src/client.ts", "client.ts", "/etc/hosts"] },
+    { target: { project: apiId }, names: ["README.md"] },
+  ],
+  result: [{ paths: ["src/client.ts", "src/client.ts", null] }, { paths: ["README.md"] }],
+};
+
 export const methodExamples: Record<
   MethodName,
   { params: readonly unknown[]; result: readonly unknown[] }
@@ -7227,6 +7269,9 @@ export const methodExamples: Record<
   "sessions.queue": sessionsQueue,
   "sessions.unqueue": sessionsUnqueue,
   "sessions.editQueued": sessionsEditQueued,
+  "sessions.moveQueued": sessionsMoveQueued,
+  "sessions.sendQueued": sessionsSendQueued,
+  "sessions.restoreQueued": sessionsRestoreQueued,
   "sessions.rename": sessionsRename,
   "sessions.pin": sessionsPin,
   "sessions.snooze": sessionsSnooze,
@@ -7268,6 +7313,7 @@ export const methodExamples: Record<
   "files.read": filesRead,
   "files.search": filesSearch,
   "files.find": filesFind,
+  "files.locate": filesLocate,
   "dictation.subscribe": dictationSubscribe,
   "dictation.configure": dictationConfigure,
   "dictation.download": dictationDownload,
@@ -7301,6 +7347,7 @@ export const methodExamples: Record<
   "terminals.list": terminalsList,
   "terminals.create": terminalsCreate,
   "terminals.attach": terminalsAttach,
+  "terminals.read": terminalsRead,
   "terminals.detach": terminalsDetach,
   "terminals.input": terminalsInput,
   "terminals.resize": terminalsResize,

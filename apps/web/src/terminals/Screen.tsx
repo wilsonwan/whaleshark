@@ -13,6 +13,7 @@ import {
 import { matchesShortcut } from "../commands/shortcuts";
 import { plainText } from "../git/paths";
 import { clamp } from "../ui/size";
+import type { Excerpt } from "../composer";
 import type { Failure } from "../sessions";
 import { useAppearance, useShowsDark } from "../theme";
 import { Button } from "../ui/Button";
@@ -20,6 +21,7 @@ import { Menu, MenuItem } from "../ui/Menu";
 import { useTerminals } from "./context";
 import { fitsPaste, inputQueue, tooMuchPaste } from "./input";
 import { sameTerminal, type TerminalList } from "./list";
+import { LinesBar, type LinesPlace } from "./LinesBar";
 import { output } from "./output";
 import type { Size, TerminalPort } from "./source";
 
@@ -59,7 +61,7 @@ function connect(
   record: TerminalRecord,
   list: TerminalList,
   progress: (message: string | null) => void,
-  selected: (value: boolean) => void,
+  selected: (place: LinesPlace | null) => void,
 ) {
   let current = record;
   let terminal: Terminal | undefined;
@@ -72,6 +74,8 @@ function connect(
   let stopped = false;
   let disposed = false;
   let ready = false;
+  let pressed = false;
+  let placing: number | undefined;
   const inputLifetime = new AbortController();
   const queue = inputQueue((text) => port.input(record.id, text, inputLifetime.signal), report);
   function latest() {
@@ -123,6 +127,32 @@ function connect(
     if (!fitsPaste(text)) return report({ message: tooMuchPaste });
     if (text) terminal?.paste(text);
   }
+  const placeOf = (screen: Terminal): LinesPlace | null => {
+    const range = screen.getSelectionPosition();
+    if (pressed || !range || !screen.getSelection().trim()) return null;
+    const row = screen.element!.clientHeight / screen.rows;
+    const first = screen.buffer.active.viewportY;
+    return { top: (range.start.y - first) * row, bottom: (range.end.y - first + 1) * row };
+  };
+  function place() {
+    placing ??= requestAnimationFrame(() => {
+      placing = undefined;
+      if (terminal) selected(placeOf(terminal));
+    });
+  }
+  function press(event: PointerEvent) {
+    pressed = event.button === 0;
+    place();
+  }
+  function release() {
+    if (!pressed) return;
+    pressed = false;
+    place();
+  }
+  function lines() {
+    const rows = (terminal?.getSelection() ?? "").split(/\r?\n/).map((row) => row.trimEnd());
+    return rows.join("\n").replace(/^\n+|\n+$/g, "");
+  }
   async function clipboard(copy: boolean) {
     const screen = terminal;
     if (!screen) return;
@@ -146,7 +176,7 @@ function connect(
     const focused = terminal && document.activeElement === terminal.textarea;
     last ??= { cols: size.cols, rows: size.rows };
     ready = false;
-    selected(false);
+    selected(null);
     progress(null);
     terminal?.dispose();
     const screen = new Terminal({
@@ -166,7 +196,10 @@ function connect(
     const input = screen.textarea!;
     input.dataset.terminalInput = "";
     input.setAttribute("aria-label", label(current));
-    screen.onSelectionChange(() => selected(screen.hasSelection()));
+    screen.onSelectionChange(place);
+    screen.onScroll(() => {
+      if (screen.hasSelection()) place();
+    });
     screen.onData((text) => {
       if (running() && screen === terminal) queue.push(text);
     });
@@ -226,6 +259,9 @@ function connect(
   const resize = new ResizeObserver(() => schedule());
   resize.observe(element);
   element.addEventListener("paste", native, true);
+  element.addEventListener("pointerdown", press, true);
+  document.addEventListener("pointerup", release);
+  document.addEventListener("pointercancel", release);
   const attachment = port.attach(record.id, (frame) => stream.receive(frame));
   void attachment.reply.then((result) => {
     if (stopped) return;
@@ -256,6 +292,8 @@ function connect(
     stop,
     clipboard,
     selectAll: () => terminal?.selectAll(),
+    lines,
+    unselect: () => terminal?.clearSelection(),
     theme() {
       if (terminal && !stopped) {
         terminal.options = appearance(element);
@@ -265,6 +303,10 @@ function connect(
     dispose() {
       disposed = true;
       stop();
+      if (placing !== undefined) cancelAnimationFrame(placing);
+      element.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("pointerup", release);
+      document.removeEventListener("pointercancel", release);
       terminal?.dispose();
       terminal = undefined;
     },
@@ -278,7 +320,9 @@ export default function Screen({
   record,
   port,
   menu,
+  ask,
 }: {
+  ask: ((excerpt: Excerpt) => void) | null;
   menu: HTMLDivElement | null;
   list: TerminalList;
   record: TerminalRecord;
@@ -287,7 +331,7 @@ export default function Screen({
   const context = useTerminals();
   const element = useRef<HTMLDivElement>(null);
   const connection = useRef<ReturnType<typeof connect> | null>(null);
-  const [selected, setSelected] = useState(false);
+  const [selected, setSelected] = useState<LinesPlace | null>(null);
   const [attempt, retry] = useState(0);
   const [message, progress] = useState<string | null>(null);
   const theme = useAppearance();
@@ -328,6 +372,24 @@ export default function Screen({
           data-terminal=""
           className="h-full w-full bg-sheet font-code text-code text-primary"
         />
+        {selected ? (
+          <LinesBar
+            place={selected}
+            copy={async () => {
+              await navigator.clipboard.writeText(connection.current?.lines() ?? "");
+              connection.current?.unselect();
+            }}
+            ask={
+              ask &&
+              (() => {
+                const text = connection.current?.lines();
+                if (!text) return;
+                ask({ kind: "terminal", source: plainText(record.name), text });
+                connection.current?.unselect();
+              })
+            }
+          />
+        ) : null}
         {menu
           ? createPortal(
               <Menu align="end" trigger={<Button>Terminal actions</Button>}>

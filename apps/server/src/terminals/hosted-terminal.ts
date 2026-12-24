@@ -170,9 +170,10 @@ export class HostedTerminal {
 
   /**
    * The last lines of the scrollback and screen, down to the cursor or the last line with text,
-   * whichever is lower. Call it from `afterRead`.
+   * whichever is lower. With `joined`, and always for a job, the rows of a wrapped line are one
+   * line. Call it from `afterRead`.
    */
-  read(lines: number): ReadResult {
+  read(lines: number, joined = this.record.job !== undefined): ReadResult {
     const buffer = this.#screen.buffer.active;
     let end = buffer.baseY + buffer.cursorY + 1;
     for (let index = buffer.length - 1; index >= end; index--) {
@@ -185,11 +186,11 @@ export class HostedTerminal {
     let start = end;
     for (let remaining = lines; start > 0 && remaining > 0;) {
       start--;
-      if (!this.record.job || !buffer.getLine(start)?.isWrapped) remaining--;
+      if (!joined || !buffer.getLine(start)?.isWrapped) remaining--;
     }
     let line = "";
     for (let index = start; index < end; index++) {
-      const continues = this.record.job && index + 1 < end && buffer.getLine(index + 1)?.isWrapped;
+      const continues = joined && index + 1 < end && buffer.getLine(index + 1)?.isWrapped;
       line += buffer.getLine(index)?.translateToString(!continues) ?? "";
       if (!continues) {
         text.push(line.replace(/ +$/, ""));

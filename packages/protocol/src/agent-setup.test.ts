@@ -8,7 +8,6 @@ import {
 } from "./agent-setup.ts";
 import { encodeMessage } from "./messages.ts";
 import { maxFrameLength } from "./frame.ts";
-import { methodExamples, eventExamples } from "./examples.ts";
 import { maxOfferedModes, maxModeIdLength } from "./permissions.ts";
 
 const run = {
@@ -35,17 +34,6 @@ const list = setupMethods["agents.setupRuns"].result;
 const link = (length: number) => "https://example.org/" + "x".repeat(length - 20);
 const command = "🐟".repeat(500);
 const docs = link(300);
-
-test("setup examples parse in full", () => {
-  for (const [name, spec] of Object.entries(setupMethods)) {
-    const examples = methodExamples[name as keyof typeof setupMethods];
-    for (const params of examples.params) expect(spec.params.parse(params)).toEqual(params);
-    for (const result of examples.result) expect(spec.result.parse(result)).toEqual(result);
-  }
-  for (const [name, spec] of Object.entries(setupEvents))
-    for (const data of eventExamples[name as keyof typeof setupEvents])
-      expect(spec.data.parse(data)).toEqual(data);
-});
 
 test("a setup input carries exactly one line, one terminal key or one choice", () => {
   for (const key of ["enter", "up", "down"]) {

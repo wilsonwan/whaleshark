@@ -166,6 +166,41 @@ describe("terminals on the server", () => {
     expect(other.text(8)).not.toContain("got after");
   });
 
+  test("a terminal is read as text by its own target only", async () => {
+    await startTerminalServer();
+    const client = await terminalClient();
+    const project = await addProject(client, folder);
+    const target = { project };
+    await client.client.call("terminals.list", { watch: true });
+    const terminal = await createTerminal(client, target, { cols: 20, rows: 5 });
+    await attach(client, terminal.id, 1);
+    const long = `long ${"w".repeat(50)} end`;
+    await input(client, terminal.id, "red\r");
+    await client.waitForText(1, "red text");
+    await input(client, terminal.id, `${long}\r`);
+    await client.waitForText(1, "end\r\nws$ ");
+
+    const read = await client.client.call("terminals.read", { target, terminal: terminal.id });
+    expect(read.cut).toBe(false);
+    expect(read.lines).toContain("red text");
+    expect(read.lines.slice(-3)).toEqual([`ws$ ${long}`, `got ${long}`, "ws$"]);
+    expect(read.lines.join("")).not.toContain("\u001b");
+
+    for (const params of [
+      { target: { project: "another" }, terminal: terminal.id },
+      { target: { session: project }, terminal: terminal.id },
+      { target, terminal: "unknown" },
+    ]) {
+      expect((await refusal(client.client.call("terminals.read", params))).code).toBe(
+        errorCode.notFound,
+      );
+    }
+    await input(client, terminal.id, "exit 3\r");
+    await client.waitForEvent("terminals.changed", ({ terminal: { exit } }) => exit?.code === 3);
+    const after = await client.client.call("terminals.read", { target, terminal: terminal.id });
+    expect(after.lines).toContain("red text");
+  });
+
   test("a terminal survives a restart of the server, with its screen and its shell", async () => {
     let server = await startTerminalServer();
     let client = await terminalClient();

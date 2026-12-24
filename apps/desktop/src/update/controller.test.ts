@@ -890,6 +890,16 @@ test("what a check found is offered again at the next start, until that version 
   expect(feed.check).not.toHaveBeenCalled();
 });
 
+test("the time of a check is the same after a restart, however long the check takes to end", async () => {
+  let now = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => ++now);
+  const first = await start();
+  const { checked } = first.updates.snapshot();
+  first.updates.stop();
+  const next = await launch();
+  expect(next.updates.snapshot().checked).toBe(checked);
+});
+
 test("a check that finds nothing forgets the offer, and one that fails keeps it", async () => {
   const { updates } = await start();
   feed.check.mockRejectedValueOnce(Error("offline"));
