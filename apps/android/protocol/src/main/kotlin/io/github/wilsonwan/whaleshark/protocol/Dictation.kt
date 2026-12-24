@@ -20,6 +20,8 @@ data class DictationState(
     val cloud: List<CloudProvider> = emptyList(),
     /** Where the custom provider is, or null until the person sets it. */
     val customAddress: String? = null,
+    /** Whether the models run on a GPU, which decides the speed that counts. */
+    val onGpu: Boolean = false,
 )
 
 /**
@@ -37,6 +39,12 @@ data class CloudProvider(
 /** The cloud providers in the order the protocol lists them. */
 val cloudProviders = listOf("openai", "xai", "groq", "openrouter", "custom")
 
+/**
+ * What the publisher of a model measured on a computer of its own: wrong words in a hundred, and
+ * the seconds of speech turned into text in one second.
+ */
+data class ModelMeasures(val wordErrors: Double, val cpuSpeed: Double, val gpuSpeed: Double)
+
 data class DictationModel(
     val id: String,
     val name: String,
@@ -44,6 +52,8 @@ data class DictationModel(
     /** In words, such as `14 languages`. */
     val languages: String,
     val download: DictationDownload,
+    /** Null from an older server, and for a model nobody measured. */
+    val measured: ModelMeasures? = null,
 )
 
 data class DictationDownload(
@@ -134,6 +144,24 @@ internal fun readDownload(f: Fields): DictationDownload =
         else -> invalid(f.at("state"), "invalid model download")
     }
 
+private fun Fields.decimal(key: String): Double {
+    val value = (required(key) as? JsonPrimitive)?.takeIf { !it.isString }?.content
+    return value?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
+        ?: invalid(at(key), "expected a number")
+}
+
+private fun Fields.speed(key: String) =
+    decimal(key).also { if (it == 0.0) invalid(at(key), "expected a speed") }
+
+private fun readMeasures(f: Fields) =
+    ModelMeasures(
+        f.decimal("wordErrors").also {
+            if (it > 100) invalid(f.at("wordErrors"), "expected at most 100")
+        },
+        f.speed("cpuSpeed"),
+        f.speed("gpuSpeed"),
+    )
+
 private fun readDictationModel(f: Fields): DictationModel {
     f.text("licence", Limits.MAX_DICTATION_MODEL_TEXT_LENGTH)
     f.boolean("wordList")
@@ -144,6 +172,7 @@ private fun readDictationModel(f: Fields): DictationModel {
         f.count("bytes"),
         f.text("languages", Limits.MAX_DICTATION_MODEL_TEXT_LENGTH),
         readDownload(f.fields("download")),
+        f.optional("measured") { _, _ -> readMeasures(f.fields("measured")) },
     )
 }
 
@@ -193,13 +222,14 @@ internal fun readEngineFailure(engine: Fields): String? =
     }
 
 internal fun readDictationState(f: Fields): DictationState {
-    if (f.string("device") !in setOf("auto", "gpu", "cpu"))
-        invalid(f.at("device"), "invalid device")
+    val device = f.string("device")
+    if (device !in setOf("auto", "gpu", "cpu")) invalid(f.at("device"), "invalid device")
     f.orNull("using") { value, path ->
         if (readString(value, path) !in setOf("gpu", "cpu")) invalid(path, "invalid device")
     }
     val gpu = f.fields("gpu")
-    when (gpu.string("state")) {
+    val gpuState = gpu.string("state")
+    when (gpuState) {
         "failed" -> gpu.allowEmpty("message", Limits.MAX_ENGINE_MESSAGE_LENGTH)
         "available",
         "none" -> Unit
@@ -216,6 +246,7 @@ internal fun readDictationState(f: Fields): DictationState {
         failure,
         cloud?.offered.orEmpty(),
         cloud?.address,
+        device != "cpu" && gpuState == "available",
     )
 }
 
@@ -378,6 +409,9 @@ fun downloadDictation(model: String) =
 
 fun cancelDictationDownload(model: String) =
     SessionCall(SessionMethods.dictationCancelDownload, modelParams(model))
+
+fun deleteDictationModel(model: String) =
+    SessionCall(SessionMethods.dictationDeleteModel, modelParams(model))
 
 /** What to change: each field left null stays as it is, except [clearsAddress]. */
 data class DictationChange(

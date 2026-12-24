@@ -55,7 +55,14 @@ internal val settingsEntries =
             "Dictation",
             "This phone",
             LineIcons.mic,
-            "voice speech microphone cloud model key clean up conversation pause read answers",
+            "voice speech microphone cloud model key clean up try download",
+        ),
+        SettingsEntry(
+            "word-list",
+            "Word list",
+            "This phone",
+            LineIcons.bookA,
+            "dictation words vocabulary terms spelling names heard as",
         ),
         SettingsEntry(
             "read-aloud",
@@ -63,6 +70,13 @@ internal val settingsEntries =
             "This phone",
             LineIcons.volume2,
             "speech voice speak listen text to speech tts kokoro speed code blocks sample",
+        ),
+        SettingsEntry(
+            "conversation",
+            "Voice conversation",
+            "This phone",
+            LineIcons.audioLines,
+            "talk pause answers read full first part speech",
         ),
         SettingsEntry(
             "notifications",
