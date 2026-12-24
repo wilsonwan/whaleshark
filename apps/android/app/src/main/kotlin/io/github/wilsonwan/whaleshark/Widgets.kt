@@ -139,9 +139,6 @@ internal class Widgets(
 
     private fun ids(kind: Class<*>) = manager.getAppWidgetIds(ComponentName(context, kind))
 
-    val sessionsShown
-        get() = ids(SessionsWidget::class.java).isNotEmpty()
-
     val limitsShown
         get() = ids(LimitsWidget::class.java).isNotEmpty()
 
@@ -335,7 +332,6 @@ internal class WidgetFeed(
                 .combine(asked) { latest, _ -> latest }
                 .debounce(1.seconds)
                 .collect { (ids, fresh) ->
-                    if (!widgets.sessionsShown) return@collect
                     change { it.copy(sessions = mergeSessions(it.sessions, fresh, ids, wall())) }
                 }
         }

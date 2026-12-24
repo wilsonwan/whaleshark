@@ -27,6 +27,9 @@ internal fun Machine.shownDirectory(): DirectorySnapshot {
 
 @Composable internal fun Machine.state() = sessions?.link?.state?.collectAsState()?.value
 
+/** Whether [state] is on its way to a connection that nothing kept from being up yet. */
+internal fun loads(state: MachineState?) = state is MachineState.Connecting
+
 @Composable
 internal fun clock(period: Long): Long {
     val time by

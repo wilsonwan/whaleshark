@@ -25,6 +25,14 @@ private const val REVIEW = "Check the rollback plan again."
 
 private val handedActions = setOf(Action.HAND_OVER, Action.CANCEL_HANDED, Action.HURRY_HANDED)
 
+private fun Outcome.Failure?.refusedSignIn() =
+    when (this?.reason) {
+        NeedsPersonReason.SignInNeeded,
+        NeedsPersonReason.AuthRejected,
+        NeedsPersonReason.KeyUnreadable -> true
+        else -> false
+    }
+
 private class Stop(val failure: Outcome.Failure, val restart: Boolean = false) : Exception()
 
 private fun refuse(message: String): Nothing = throw Stop(Outcome.Failure(message))
@@ -82,6 +90,7 @@ internal constructor(
             machine.attaches.collect { attempt ->
                 synchronized(lock) {
                     publish()
+                    if (attempt?.state is MachineState.Connected) forgetRefusedSignIn()
                     if (
                         attempt != null &&
                             attempt === machine.currentAttach &&
@@ -95,6 +104,20 @@ internal constructor(
             }
         }
         scope.launch { machine.directory.activity.collect { synchronized(lock) { publish() } } }
+    }
+
+    /** A sign-in worked since, so one that failed before says nothing any more. */
+    private fun forgetRefusedSignIn() {
+        if (active != null) return
+        running.update { last ->
+            when {
+                last.action in setOf(Action.PROBE, Action.INSTALL) &&
+                    (last.result as? Outcome.Failure).refusedSignIn() ->
+                    Progress(changedHostKeys = last.changedHostKeys)
+                last.refreshFailure.refusedSignIn() -> last.copy(refreshFailure = null)
+                else -> last
+            }
+        }
     }
 
     fun cancel() =

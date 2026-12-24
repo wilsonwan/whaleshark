@@ -372,10 +372,12 @@ internal fun Conversation(
                     item(WORKING) {
                         val steps = displayed.rows.lastOrNull { it.part != RowPart.CHANGES }
                         WorkingLine(
-                            working
-                                ?: remember(session.lastActivity) {
-                                    Working("Working", session.lastActivity)
-                                },
+                            remember(working, session.workingSince, session.lastActivity) {
+                                Working(
+                                    working?.words ?: "Working",
+                                    session.workingSince ?: working?.since ?: session.lastActivity,
+                                )
+                            },
                             open =
                                 steps
                                     ?.takeIf { it.part == RowPart.STEPS }

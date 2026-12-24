@@ -189,12 +189,15 @@ internal fun ServerPage(
                 target == null ->
                     Quiet(
                         LineIcons.server,
-                        "Connect to ${machine.name} to change these settings.",
+                        if (loads(machine.state())) CONNECTING
+                        else "Connect to ${machine.name} to change these settings.",
                     )
                 else -> {
                     if (!target.connected)
                         Caption(
-                            "Not connected to ${machine.name}. Connect to change these settings.",
+                            if (loads(machine.state())) CONNECTING
+                            else
+                                "Not connected to ${machine.name}. Connect to change these settings.",
                             Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                         )
                     ServerSettingsOf(

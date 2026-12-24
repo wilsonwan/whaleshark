@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.FakeReadAloud
 import kotlinx.coroutines.launch
@@ -92,6 +93,17 @@ class ReadAloudPageTest : ShellFixture() {
     private fun TestScope.openPage() {
         openSettings("read-aloud")
         flush()
+    }
+
+    @Test
+    fun aConnectionOnItsWayIsNotCalledMissing() = runTest {
+        connected()
+        fake.disconnect(MachineState.Connecting(person = false))
+        openPage()
+        tag("voice-unavailable").reach().assertTextEquals("Connecting…")
+        fake.disconnect(MachineState.Idle)
+        flush()
+        tag("voice-unavailable").reach().assertTextEquals("Not connected")
     }
 
     @Test

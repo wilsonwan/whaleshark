@@ -207,14 +207,14 @@ class ConversationTest {
                 1 to "You:",
                 2 to "Thinking",
                 6 to "Ran pnpm test, done, 1.0s",
-                7 to "Cancelled yes, 1m 01s",
+                7 to "Stopped yes, 1m 01s",
                 10 to "Read src/folders.ts lines 10–42",
                 13 to "Reading README.md, running",
                 14 to "Searched FolderEntry in src, done, 2 results",
                 16 to "Searched unused, done, No results",
                 18 to "Fetched https://example.com/docs",
                 20 to "lookup_issue Look up issue 36, failed",
-                22 to "noop, cancelled",
+                22 to "noop, stopped",
                 24 to "Edited 5 files",
                 26 to "Edited data/large.json",
                 28 to "Stopped",
@@ -553,7 +553,8 @@ class ConversationTest {
                 "cmd" ->
                     if (content is ItemContent.ToolRun) {
                         await(hasText("output$spoken"))
-                        compose.onAllNodesWithText("Exit 5").assertCountEquals(2)
+                        text("Exit 5").assertExists()
+                        compose.onNodeWithText("Failed · Exit 5", substring = true).assertExists()
                         compose
                             .onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
                             .performSemanticsAction(SemanticsActions.OnLongClick)

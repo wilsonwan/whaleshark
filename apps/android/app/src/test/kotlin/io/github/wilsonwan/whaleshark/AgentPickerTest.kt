@@ -413,6 +413,30 @@ class AgentPickerTest : ConversationFixture() {
     }
 
     @Test
+    fun theModelKeepsItsNameWhileOfflineAndUntilTheListIsReadAgain() = runTest {
+        val fake =
+            open(0) {
+                agents = catalogue(capable("fake", "models"))
+                models["fake"] = listing(model("a", "high", default = true))
+                change(conversation())
+            }
+        tap("message")
+        settle()
+        val named = state("Agent fake, Name a, Think high")
+        tag("model").assert(named)
+        fake.drop()
+        settle()
+        tag("model").assert(named).assertIsNotEnabled()
+        val held = fake.hold("agents.models")
+        fake.connect()
+        settle()
+        tag("model").assert(named)
+        held.complete(Unit)
+        settle()
+        tag("model").assert(named).assertIsEnabled()
+    }
+
+    @Test
     fun newChoicesResetAndRotationNeverRepeatsAWrite() = runTest {
         val fake = openNewSession()
         tag("model").assert(state("Agent fake, Name a")).performClick()

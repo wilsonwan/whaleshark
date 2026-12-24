@@ -906,6 +906,7 @@ const sessionData = (
   state,
   created: 1765450800000,
   lastActivity,
+  ...(state === "working" && { workingSince: lastActivity }),
   request,
   ...(mode === undefined ? {} : { mode }),
   ...(hold === undefined ? {} : { hold }),

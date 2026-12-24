@@ -62,6 +62,7 @@ internal fun QuietLine(
     icon: ImageVector? = null,
     hidden: Boolean = true,
     opens: Boolean = true,
+    problem: Boolean = false,
     end: @Composable RowScope.() -> Unit = {},
     open: () -> Unit,
 ) {
@@ -80,7 +81,7 @@ internal fun QuietLine(
         Text(
             remember(text, hidden) { if (hidden) revealHidden(text) else AnnotatedString(text) },
             Modifier.weight(1f, fill = false),
-            color = muted,
+            color = if (problem) MaterialTheme.colorScheme.error else muted,
             inlineContent = marks,
             maxLines = lineLimit,
             overflow = TextOverflow.Ellipsis,
@@ -104,6 +105,7 @@ internal fun StepsLine(steps: List<TimelineItem>, waiting: Set<String>, open: ()
         line.title,
         "steps",
         line.name,
+        problem = line.problem && line.end.isEmpty(),
         end = {
             if (line.end.isNotEmpty())
                 Text(line.end, color = MaterialTheme.colorScheme.error, style = quietText)

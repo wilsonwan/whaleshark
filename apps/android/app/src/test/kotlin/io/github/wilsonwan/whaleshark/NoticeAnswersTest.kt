@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.*
 import android.content.Intent
 import android.os.Bundle
+import android.service.notification.StatusBarNotification
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
 import io.github.wilsonwan.whaleshark.watch.*
@@ -19,7 +20,22 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowLog
+import org.robolectric.shadows.ShadowNotificationManager
+
+/** Android lists a notification only some time after it was posted. */
+@Implements(NotificationManager::class)
+class LateNotifications : ShadowNotificationManager() {
+    @Implementation
+    override fun getActiveNotifications(): Array<StatusBarNotification> =
+        if (late) emptyArray() else super.getActiveNotifications()
+
+    companion object {
+        var late = false
+    }
+}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = ScriptedApp::class)
@@ -630,6 +646,22 @@ class NoticeAnswersTest {
         testScheduler.runCurrent()
         assertEquals(fresh.identifier, intent(id = "s2").identifier)
         assertEquals(4, manager.activeNotifications.count { it.id == 1 })
+    }
+
+    @Test
+    @Config(shadows = [LateNotifications::class])
+    fun aFreshPostingGetsItsAnswersAlsoBeforeAndroidListsIt() = runTest {
+        open()
+        LateNotifications.late = true
+        try {
+            ask()
+        } finally {
+            LateNotifications.late = false
+        }
+        assertEquals("Run: pnpm test", text())
+        notices.answer(intent())
+        testScheduler.runCurrent()
+        assertEquals(1, answers.size)
     }
 
     private fun cancelPosting() = manager.cancel(NoticeDestination("m", "s1").tag, 1)

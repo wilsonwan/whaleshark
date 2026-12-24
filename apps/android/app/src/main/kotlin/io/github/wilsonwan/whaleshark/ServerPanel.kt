@@ -129,6 +129,7 @@ internal class MachineServerPanel(
                 Operation.INSTALL,
                 Operation.ROLLBACK,
                 Operation.LINGER -> if (progress.result != null) lastChange = progress
+                null -> lastChange = null
                 else -> Unit
             }
         }

@@ -75,8 +75,10 @@ interface SessionFields {
   snoozedUntil: number | null;
   archivedAt: number | null;
   created: number;
-  /** When the user last sent it a message, or when it was created. */
+  /** When the user last sent it a message, a turn last ended, or it was created. */
   lastActivity: number;
+  /** When its turn started, moved on by the time it waited. Absent while none works, and from older servers. */
+  workingSince?: number;
   /** Empty, at version 0, when the source does not say. */
   queue: QueueSummary;
   /** The chosen model's id, or null for the agent's default. */

@@ -68,6 +68,8 @@ sealed interface EntityData {
      * session is idle. [pullRequest] is the main one of the linked pull requests. [links] is null
      * when nothing is linked and when an older server sends none. [line] is null when an older
      * server sends none. [parent] is the session whose agent started this one, if any.
+     * [workingSince] is when the turn started, moved on by the time it waited for answers. It is
+     * null while no turn works and when an older server sends none.
      */
     data class Session(
         val project: String,
@@ -95,6 +97,7 @@ sealed interface EntityData {
         val suggestion: String? = null,
         val line: SessionLine? = null,
         val parent: String? = null,
+        val workingSince: Long? = null,
     ) : EntityData {
         override val kind: String
             get() = "session"
@@ -418,6 +421,7 @@ internal fun readSession(data: Fields): EntityData.Session {
                 readText(value, path, MAX_PROMPT_SUGGESTION_LENGTH)
             },
         line = readSessionLine(data.json["line"]),
+        workingSince = if ("workingSince" in data.json) data.count("workingSince") else null,
     )
 }
 

@@ -255,7 +255,13 @@ class ConversationRulesTest {
                     is Tool.Search -> ", 2 results"
                     else -> ""
                 }
-            val word = status.name.lowercase()
+            val word =
+                when {
+                    status == ToolStatus.CANCELLED -> "stopped"
+                    status == ToolStatus.DONE && tool is Tool.Command -> "failed"
+                    else -> status.name.lowercase()
+                }
+            assertEquals(word == "failed", line.problem)
             val ended = status == ToolStatus.DECLINED || status == ToolStatus.CANCELLED
             val words =
                 when {
@@ -400,6 +406,12 @@ class ConversationRulesTest {
         assertEquals("Ran a command, 2 steps failed", line(failed, command, failed))
         val refused = command.copy(status = ToolStatus.FAILED)
         assertEquals("Ran a command, 1 step failed", line(command, refused))
+        val broken = run(Tool.Command("a", none, 1))
+        assertEquals("Ran a command, 1 step failed", line(command, broken))
+        val stopped = command.copy(status = ToolStatus.CANCELLED)
+        val steps = stepsLine(rowsOf(command, stopped).single().steps)
+        assertEquals("Ran a command, 1 step stopped", steps.name)
+        assertFalse(steps.problem)
         assertEquals("Edited a file, ran a command", line(edit("f"), command, edit("f")))
         assertEquals("Ran a command", line(command, run(read.tool, ToolStatus.RUNNING)))
         assertEquals("Thought", line(thought))
@@ -454,7 +466,7 @@ class ConversationRulesTest {
         val declined = run(command.tool, ToolStatus.DECLINED)
         assertEquals("1 step declined", line(declined))
         assertEquals(
-            "Read a file, 2 steps declined, 1 step cancelled",
+            "Read a file, 2 steps declined, 1 step stopped",
             line(read, declined, declined, run(command.tool, ToolStatus.CANCELLED)),
         )
     }

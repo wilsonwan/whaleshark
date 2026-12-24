@@ -1644,6 +1644,15 @@ describe("the timeline in the app", () => {
       ],
     };
 
+    test("the time beside Working leaves out what the turn waited", async () => {
+      setUp({
+        items: [userDraft("u1", "Go", Date.now() - 600_000)],
+        sessions: [session("a", { state: "working", workingSince: Date.now() - 65_000 })],
+      });
+      const region = await open();
+      expect(within(region).getByText("Working").textContent).toContain("1m");
+    });
+
     test("a message from a script grows as versions arrive, with Working below it while the session works", async () => {
       setUp({
         items: [userDraft("u1")],

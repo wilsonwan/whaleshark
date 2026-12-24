@@ -131,6 +131,9 @@ internal class Notices(
         val hub: FromHub? = null,
     ) {
         var actions: NoticeAnswers? = null
+
+        /** Android lists a notification only some time after it was posted. */
+        var listed = false
     }
 
     private val children = linkedMapOf<NoticeDestination, Child>()
@@ -192,6 +195,7 @@ internal class Notices(
                     extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
                     hub = extras.getString("hub")?.let { FromHub(it, 0, null) },
                 )
+            children.getValue(key).listed = true
             if (notice.cause == "needs-you" && children.getValue(key).epoch.isNotEmpty())
                 render(key, children.getValue(key))
         }
@@ -341,12 +345,17 @@ internal class Notices(
         remove { _, child -> child.token in dismissed }
     }
 
-    private fun posted(key: NoticeDestination, child: Child) =
-        manager.activeNotifications.any {
-            it.id == 1 &&
-                it.tag == key.tag &&
-                it.notification.extras.getString("token") == child.token
-        }
+    /** Whether it is still there. One that the person dismissed is not, once it was listed. */
+    private fun posted(key: NoticeDestination, child: Child): Boolean {
+        val there =
+            manager.activeNotifications.any {
+                it.id == 1 &&
+                    it.tag == key.tag &&
+                    it.notification.extras.getString("token") == child.token
+            }
+        if (there) child.listed = true
+        return there || !child.listed
+    }
 
     private fun discard(key: NoticeDestination) {
         val child = children.remove(key) ?: return
@@ -629,8 +638,10 @@ internal class Notices(
                 .setShowWhen(true)
                 .addExtras(extras)
                 .build()
-        if (initial || posted(key, child)) post(key.tag, 1, notification)
-        else if (children.remove(key, child)) {
+        if (initial || posted(key, child)) {
+            post(key.tag, 1, notification)
+            posted(key, child)
+        } else if (children.remove(key, child)) {
             child.actions?.cancel()
             summary()
         }

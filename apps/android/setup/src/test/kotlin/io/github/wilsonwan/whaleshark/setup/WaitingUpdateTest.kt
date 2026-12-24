@@ -360,6 +360,27 @@ class WaitingUpdateTest : SetupFixture() {
     }
 
     @Test
+    fun aRefusedSignInIsForgottenOnceOneWorks() = loopback {
+        val password = UUID.randomUUID().toString()
+        val protected =
+            TestSshServer(auth = ServerAuth(password = password), setup = scripts::respond)
+        protected.use {
+            phone.pin(it)
+            it.behaviour = peer.behind()
+            val owner = MachineConnection(phone.entry(it.address), phone.parts(), phone.scope)
+            val engine = MachineSetup(owner, phone.scope, fixtureRelease)
+            phone.prompts.onQuestion = { "wrong" }
+            assertNotNull(engine.probe(true).refusal().reason)
+            phone.prompts.onQuestion = { password }
+            owner.connect()
+            owner.state.first { it is MachineState.Connected }
+            assertNull(engine.progress.first { it.result == null }.action)
+            phone.prompts.questions.clear()
+            engine.cancel()
+        }
+    }
+
+    @Test
     fun onePersonSignInServesAllThreeCommandsAndRefreshDoesNotAsk() = loopback {
         val password = UUID.randomUUID().toString()
         val protected =

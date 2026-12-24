@@ -6,6 +6,15 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 internal val ItemContent.isStep
     get() = this is ItemContent.ToolRun || this is ItemContent.Thinking
 
+/** Whether it went wrong by itself, as also a command does that ends with a code other than 0. */
+internal val ItemContent.ToolRun.failed
+    get() =
+        status == ToolStatus.FAILED ||
+            status == ToolStatus.DONE && ((tool as? Tool.Command)?.exitCode ?: 0L) != 0L
+
+internal val ToolStatus.word
+    get() = if (this == ToolStatus.CANCELLED) "stopped" else name.lowercase()
+
 internal val ItemContent.runs
     get() =
         when (this) {
@@ -64,7 +73,7 @@ internal fun stepsLine(steps: List<TimelineItem>, waiting: Set<String> = emptySe
             .filter { it.content is ItemContent.ToolRun }
             .partition { it.id in waiting }
             .let { (waits, others) -> waits.runs() to others.runs() }
-    val byStatus = others.groupBy { it.status }
+    val byStatus = others.groupBy { if (it.failed) ToolStatus.FAILED else it.status }
     val wanted = newest(waits, waits = true)
     val said = buildList {
         byStatus[ToolStatus.DONE]
@@ -74,7 +83,7 @@ internal fun stepsLine(steps: List<TimelineItem>, waiting: Set<String> = emptySe
             .values
             .mapTo(this, ::counted)
         for (status in listOf(ToolStatus.DECLINED, ToolStatus.CANCELLED)) byStatus[status]?.let {
-            add(counted(it.size, status.name.lowercase()))
+            add(counted(it.size, status.word))
         }
         if (wanted != null) add(wanted.replaceFirstChar(Char::lowercase))
     }

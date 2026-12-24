@@ -334,7 +334,7 @@ describe("reviewing worktree cleanup", () => {
     expect(readFileSync(calls, "utf8")).toContain("--force");
   });
 
-  test("a long turn settling without usage protects the worktree through restart without reordering", async () => {
+  test("a long turn settling without usage protects the worktree through restart", async () => {
     const clock = new TestClock();
     const scene = await open({ clock });
     const session = await scene.start({ branch: "long" });
@@ -348,7 +348,7 @@ describe("reviewing worktree cleanup", () => {
     await vi.waitFor(() => expect(end(scene, session)).toBe(clock.now()));
     expect(scene.db.prepare("SELECT count(*) AS n FROM usage").get()?.n).toBe(0);
     const restarted = await open({ clock, db: scene.db });
-    expect((await restarted.data(session)).lastActivity).toBe(sent);
+    expect((await restarted.data(session)).lastActivity).toBe(sent + 20 * day);
     expect((await plan(restarted)).skipped).toMatchObject([{ reason: "recent" }]);
     clock.jump(13 * day);
     expect((await plan(restarted)).proposed).toEqual([]);

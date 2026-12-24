@@ -489,8 +489,13 @@ export const entityKinds = {
         state: sessionStateSchema,
         /** When it started, in milliseconds since the epoch. */
         created: safeCount(),
-        /** When the user last sent it a message, or when it started. */
+        /** When the user last sent it a message, a turn last ended, or it started. */
         lastActivity: safeCount(),
+        /**
+         * When its turn started, in milliseconds since the epoch, moved on by the time the turn
+         * waited for answers. Absent while none works, and from older servers.
+         */
+        workingSince: safeCount().optional(),
         /** Its oldest open request while it is `needs-you`, otherwise null. Absent from older servers. */
         request: sessionRequestSchema.nullable().optional(),
         /** Its permission mode: an open string. Absent from older servers. */

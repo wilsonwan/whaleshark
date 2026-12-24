@@ -77,6 +77,8 @@ private fun PickRow(
     if (open) PickSheet(title, tag, picks, chosen, { open = false }, choose)
 }
 
+internal const val CONNECTING = "Connecting…"
+
 private val ways =
     listOf(
         ReadWith.MODEL to "A model on a computer",
@@ -142,7 +144,13 @@ internal fun ReadAloudPage(machines: List<Machine>, back: (() -> Unit)?) {
             when {
                 choice.with == ReadWith.DEVICE -> PhoneVoiceRow(settings)
                 state == null -> {
-                    Notice(served?.problem ?: "Not connected", "voice-unavailable")
+                    Notice(
+                        when {
+                            loads(source?.state()) -> CONNECTING
+                            else -> served?.problem ?: "Not connected"
+                        },
+                        "voice-unavailable",
+                    )
                     if (served?.old == true) NewerServer(source)
                 }
                 choice.with == ReadWith.MODEL -> ModelRows(served, state, settings)
@@ -214,7 +222,11 @@ private fun ComputerRow(
                 PickEntry(
                     it.computer,
                     it.name,
-                    "Not connected".takeIf { _ -> it.connected() == null },
+                    when {
+                        it.connected() != null -> null
+                        loads(it.sessions?.link?.state?.value) -> CONNECTING
+                        else -> "Not connected"
+                    },
                 )
             }
     PickRow(

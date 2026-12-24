@@ -178,6 +178,7 @@ function sessionOf(
     archivedAt: data.archivedAt ?? null,
     created: data.created,
     lastActivity: data.lastActivity,
+    ...(data.workingSince !== undefined && { workingSince: data.workingSince }),
     queue: data.queue ?? { count: 0, version: 0 },
     model: data.model ?? null,
     thinkingLevel: data.thinkingLevel ?? null,

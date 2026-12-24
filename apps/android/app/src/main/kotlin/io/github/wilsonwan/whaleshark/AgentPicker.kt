@@ -94,7 +94,12 @@ internal class Running(choices: AgentChoices) {
 
     /** The model that was chosen, which its agent may no longer offer. */
     val wanted = choice.model
-    val model = choice.running(choices.models)
+    val model =
+        choice.running(choices.models)
+            ?: choices.agentId
+                ?.takeIf { choices.read == null }
+                ?.let(choices.lists::lastKnown)
+                ?.let(choice::running)
     val levels = model?.thinkingLevels.orEmpty()
     val level = choice.level ?: model?.defaultThinkingLevel
     val listed = levels.find { it.id == level }
