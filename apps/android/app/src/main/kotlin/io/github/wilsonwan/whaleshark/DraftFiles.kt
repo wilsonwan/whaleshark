@@ -26,6 +26,8 @@ internal data class SavedDraft(
     val files: List<SavedFile> = emptyList(),
     /** Whether a key in the text was masked. */
     val hidden: Boolean = false,
+    /** The queued message that this one replaces, or null. */
+    val edits: String? = null,
 )
 
 /** The unsent messages on this phone, one file for each. */
@@ -83,6 +85,7 @@ internal class DraftFiles(folder: () -> File) {
         put("session", draft.key.session)
         put("text", draft.text)
         put("hidden", draft.hidden)
+        put("edits", draft.edits)
         draft.origin?.let { origin ->
             put("project", origin.project)
             origin.from?.let {
@@ -129,6 +132,7 @@ internal class DraftFiles(folder: () -> File) {
                     SavedFile(attachment, file.needed("since").toLong())
                 },
                 row.needed("hidden").toBooleanStrict(),
+                row["edits"]?.jsonPrimitive?.contentOrNull,
             )
         return row.needed("at").toLong() to draft
     }

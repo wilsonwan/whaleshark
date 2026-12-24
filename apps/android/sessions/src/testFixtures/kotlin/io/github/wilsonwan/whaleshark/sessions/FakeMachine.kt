@@ -1313,6 +1313,29 @@ class FakeMachine(
                 }
                 setQueue(id, rows - row)
             }
+            "sessions.editQueued" -> {
+                val rows = queues[id].orEmpty()
+                val row = rows.find { it["id"] == params["entry"] } ?: return refused("not_found")
+                if (row.string("kind") != "follow-up") return refused("already_sent")
+                val own =
+                    row["attachments"]?.jsonArray.orEmpty().associate {
+                        it.jsonObject.string("id") to it.jsonObject
+                    }
+                val files =
+                    params["attachments"]?.jsonArray.orEmpty().map {
+                        val file = it.jsonPrimitive.content
+                        own[file] ?: pendingFiles[file] ?: return refused("not_found")
+                    }
+                val changed =
+                    JsonObject(
+                        row - "attachments" +
+                            buildJsonObject {
+                                put("text", params.getValue("text"))
+                                if (files.isNotEmpty()) put("attachments", JsonArray(files))
+                            }
+                    )
+                setQueue(id, rows.map { if (it === row) changed else it })
+            }
             "sessions.send" -> {
                 val restore = isArchived(id)
                 if (restore && full()) return refused("too_many_sessions")
@@ -1472,10 +1495,14 @@ class FakeMachine(
         directory.subscribe(null)
     }
 
+    private val pins = mutableMapOf<String, JsonElement>()
+
     suspend fun archive(id: String, value: Boolean = true) {
+        if (value) data(id)["pinnedAt"]?.let { pins[id] = it }
+        val pin = pins.takeIf { !value }?.remove(id) ?: JsonNull
         update(id) {
             put("archivedAt", if (value) directorySeq + 1 else null)
-            put("pinnedAt", JsonNull)
+            put("pinnedAt", pin)
             put("snoozedUntil", JsonNull)
         }
         countArchives()

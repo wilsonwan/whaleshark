@@ -58,6 +58,7 @@ describe("the dictation methods", () => {
         "session-ports",
         "record",
         "diagnostics",
+        "queue-edits",
       ],
     });
   });

@@ -214,6 +214,7 @@ class MachineSshTest {
                     "hub-mcp",
                     "hub-reach",
                     "record",
+                    "queue-edits",
                 ),
                 AppInfo("whaleshark-android", AttachFixture.APP_VERSION),
             ),

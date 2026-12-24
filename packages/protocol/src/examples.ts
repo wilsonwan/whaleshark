@@ -2479,6 +2479,14 @@ const sessionsUnqueue = {
   result: [{}],
 };
 
+const sessionsEditQueued = {
+  params: [
+    { session: sessionId, entry: followUpEntry.id, text: "Then run only the fast tests" },
+    { session: sessionId, entry: followUpEntry.id, text: "", attachments: [screenshotId] },
+  ],
+  result: [{}],
+};
+
 const sessionsStop = { params: [{ session: sessionId }], result: [{}] };
 
 const sessionsAnswer = {
@@ -5535,6 +5543,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.setMode", 600, sessionsSetMode.params),
     ...requests("sessions.queue", 800, sessionsQueue.params),
     ...requests("sessions.unqueue", 810, sessionsUnqueue.params),
+    ...requests("sessions.editQueued", 812, sessionsEditQueued.params),
     ...requests("sessions.rename", 1000, sessionsRename.params),
     ...requests("sessions.pin", 1010, sessionsPin.params),
     ...requests("sessions.snooze", 1020, sessionsSnooze.params),
@@ -5701,6 +5710,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(600, sessionsSetMode.result),
     ...replies(800, sessionsQueue.result),
     ...replies(810, sessionsUnqueue.result),
+    ...replies(812, sessionsEditQueued.result),
     ...replies(1000, sessionsRename.result),
     ...replies(1010, sessionsPin.result),
     ...replies(1020, sessionsSnooze.result),
@@ -6770,6 +6780,7 @@ export const methodExamples: Record<
   "sessions.answer": sessionsAnswer,
   "sessions.queue": sessionsQueue,
   "sessions.unqueue": sessionsUnqueue,
+  "sessions.editQueued": sessionsEditQueued,
   "sessions.rename": sessionsRename,
   "sessions.pin": sessionsPin,
   "sessions.snooze": sessionsSnooze,

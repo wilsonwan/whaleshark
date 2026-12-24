@@ -310,7 +310,7 @@ private fun ConversationBody(
                         MenuEntry(action.label, action.icon, first) {
                             if (action == RowAction.RENAME || action == RowAction.SNOOZE)
                                 step = action
-                            else target.machine.rowActions.choose(target, action)
+                            else target.machine.rowActions.choose(target, action, inside = true)
                         }
                     )
                 }

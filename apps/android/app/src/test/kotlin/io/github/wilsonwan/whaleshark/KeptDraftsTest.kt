@@ -68,6 +68,21 @@ class KeptDraftsTest {
     }
 
     @Test
+    fun aChangeToAQueuedMessageIsStillOneAfterTheAppWasClosed() {
+        val drafts = load()
+        val changed = Draft("changed", attachments = listOf(file("a")))
+        assertTrue(drafts.beginEdit(inSession, "one", changed))
+        saveUntil(drafts) { kept().size == 1 }
+        val again = load()
+        assertEquals("one", again.edits(inSession))
+        assertEquals("changed", again[inSession].text)
+        again.endEdit(inSession)
+        saveUntil(again) { kept().none { "\"one\"" in it } }
+        assertNull(load().edits(inSession))
+        assertEquals("changed", load()[inSession].text)
+    }
+
+    @Test
     fun eachChangeIsSavedWhileTheAppRuns() {
         val drafts = load()
         drafts[inSession] = Draft("one")

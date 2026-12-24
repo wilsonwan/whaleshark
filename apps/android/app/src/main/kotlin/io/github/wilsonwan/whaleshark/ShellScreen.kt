@@ -419,6 +419,12 @@ internal fun ShellScreen(shell: Shell) {
                         shell.message.value =
                             "The project ${removed.projectName.marked()} was removed."
                     }
+                    val left = sessions?.rowActions?.archived?.takeIf { it.inside }
+                    LaunchedEffect(left) {
+                        if (left == null || session != left.row.id) return@LaunchedEffect
+                        session = null
+                        if (fromAutomation) go(Place.AUTOMATIONS)
+                    }
                     val held = opened ?: sessionPages.lastOrNull()
                     if (sessions != null && held != null) {
                         RetainedEffect(sessions, held) {
@@ -1074,6 +1080,7 @@ internal fun ShellScreen(shell: Shell) {
                             for (choice in all) choice.sessions?.watching?.let {
                                 if (!it.menu) WatchFailure(it)
                             }
+                            for (choice in all) choice.sessions?.let { ArchivedNotice(it) }
                             message?.let { text ->
                                 Row(
                                     Modifier.padding(start = 16.dp),

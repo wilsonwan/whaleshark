@@ -260,6 +260,37 @@ describe("on one server", () => {
     expect(statesOf([picture.id])).toEqual({ [picture.id]: "sent" });
   });
 
+  test("an edit of a queued message keeps, drops and adds attachments, and a refused one changes nothing", async () => {
+    const session = await open();
+    const first = await upload(client, "one.txt", text(10));
+    const second = await upload(client, "two.png", png(20));
+    const third = await upload(client, "three.txt", text(30));
+    await client.client.call("sessions.send", { session, text: "slow" });
+    await send(client, session, "both", [first.id, second.id], "queue");
+    const [entry] = await queueOf(client, session);
+    const edit = (attachments: string[]) =>
+      client.client.call("sessions.editQueued", {
+        session,
+        entry: entry?.id as string,
+        text: "changed",
+        attachments,
+      });
+    await expect(edit([second.id, "gone"])).rejects.toMatchObject({
+      failure: { code: "not_found" },
+    });
+    expect(await queueOf(client, session)).toEqual([entry]);
+    await edit([third.id, second.id]);
+    expect(await queueOf(client, session)).toEqual([
+      { ...entry, text: "changed", attachments: [third, second] },
+    ]);
+    expect(statesOf([first.id, second.id, third.id])).toEqual({
+      [first.id]: "pending",
+      [second.id]: "queued",
+      [third.id]: "queued",
+    });
+    await client.client.call("sessions.stop", { session });
+  });
+
   test("two attachments queued during slow and then unqueued are pending again and can be sent", async () => {
     const session = await open();
     const first = await upload(client, "one.txt", text(10));

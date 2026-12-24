@@ -35,6 +35,10 @@ private fun Failure.lost(draft: Draft) =
         "No attachment has the id \"${it.ready?.id}\"" in message
     }
 
+/** Whether the change to a queued message was refused because the queue no longer has it. */
+internal fun Failure.leftQueue(draft: Draft) =
+    code == ErrorCodes.ALREADY_SENT || code == ErrorCodes.NOT_FOUND && lost(draft).isEmpty()
+
 /** Marks the attachments of [draft] that the server said it does not have. */
 internal fun Failure.markLost(draft: Draft) {
     if (code == ErrorCodes.NOT_FOUND) lost(draft).forEach(UploadChip::lose)

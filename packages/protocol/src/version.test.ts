@@ -109,6 +109,7 @@ describe("compatibility", () => {
       "session-ports",
       "record",
       "diagnostics",
+      "queue-edits",
     ]);
   });
 

@@ -756,4 +756,71 @@ class StartComposerTest : ShellFixture() {
         tag("conversation-phase").assertDoesNotExist()
         tag("stop").assertIsEnabled()
     }
+
+    private suspend fun TestScope.offerModel(): FakeMachine {
+        val fake = openList()
+        fake.drop()
+        fake.features = listOf("dictation")
+        val absent =
+            fake.dictation.state.getValue("models").jsonArray.map { model ->
+                JsonObject(
+                    model.jsonObject +
+                        ("download" to
+                            buildJsonObject {
+                                put("state", "absent")
+                                put("received", 0)
+                                put("total", 1234)
+                            })
+                )
+            }
+        fake.dictation.state = JsonObject(fake.dictation.state + ("models" to JsonArray(absent)))
+        fake.connect()
+        shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        shell.machines.value!!.single().sessions!!.microphone = TestMicrophone()
+        tap("new-session")
+        flush()
+        loaded("dictate")
+        tap("dictate")
+        flush()
+        awaitTag("download")
+        return fake
+    }
+
+    @Test
+    fun theOfferOfASpeechModelCanBeClosed() = runTest {
+        offerModel()
+        val form = shell.machines.value!!.single().sessions!!.newSession
+        compose.runOnIdle { form.failure = "Download the speech model" }
+        tag("dismiss-offer").performScrollTo().performClick()
+        flush()
+        tag("download").assertDoesNotExist()
+        compose.onNodeWithText("Download the speech model").assertDoesNotExist()
+    }
+
+    @Test
+    fun theOfferOfASpeechModelGoesWhenThePersonLeavesButNotOnRotation() = runTest {
+        offerModel()
+        compose.activityRule.scenario.recreate()
+        awaitTag("start-composer")
+        tag("download").assertExists()
+        systemBack()
+        flush()
+        tap("new-session")
+        flush()
+        tag("start-composer").assertExists()
+        tag("download").assertDoesNotExist()
+    }
+
+    @Test
+    fun theOfferOfASpeechModelGoesWhenThePersonSends() = runTest {
+        val fake = offerModel()
+        val form = shell.machines.value!!.single().sessions!!.newSession
+        tag("message").performTextReplacement("Fix it")
+        val held = fake.hold("sessions.start")
+        tag("start").performClick()
+        flush()
+        assertNull(form.machine.dictation.offer(form))
+        held.complete(Unit)
+        flush()
+    }
 }

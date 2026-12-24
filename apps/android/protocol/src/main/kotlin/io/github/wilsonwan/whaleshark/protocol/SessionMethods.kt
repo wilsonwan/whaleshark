@@ -228,6 +228,7 @@ object SessionMethods {
     val send = SessionMethod("sessions.send") { Unit }
     val queue = SessionMethod("sessions.queue") { it.list("entries", read = ::readQueueEntry) }
     val unqueue = SessionMethod("sessions.unqueue") { Unit }
+    val editQueued = SessionMethod("sessions.editQueued") { Unit }
     val rename = SessionMethod("sessions.rename") { Unit }
     val pin = SessionMethod("sessions.pin") { Unit }
     val archive = SessionMethod("sessions.archive") { Unit }
@@ -386,6 +387,7 @@ object SessionMethods {
                 send,
                 queue,
                 unqueue,
+                editQueued,
                 rename,
                 pin,
                 archive,
@@ -547,6 +549,22 @@ fun unqueueMessage(session: String, entry: String) =
             require(queueId.matches(entry))
             put("session", entityId(session))
             put("entry", entry)
+        },
+    )
+
+fun editQueuedMessage(session: String, entry: String, text: String, attachments: List<String>) =
+    SessionCall(
+        SessionMethods.editQueued,
+        buildJsonObject {
+            require(queueId.matches(entry))
+            require(validMessage(text, attachments.isNotEmpty()))
+            put("session", entityId(session))
+            put("entry", entry)
+            put("text", text)
+            if (attachments.isNotEmpty()) {
+                require(validAttachmentIds(attachments))
+                put("attachments", JsonArray(attachments.map(::JsonPrimitive)))
+            }
         },
     )
 

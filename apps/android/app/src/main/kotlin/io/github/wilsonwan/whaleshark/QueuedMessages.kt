@@ -147,7 +147,9 @@ internal fun QueuedMessages(
             color = muted,
             style = MaterialTheme.typography.bodySmall,
         )
-    for (entry in if (expanded) entries else entries.take(3)) {
+    val editing = controls.editing
+    val whole = expanded || entries.drop(3).any { it.id == editing }
+    for (entry in if (whole) entries else entries.take(3)) {
         val free = !controls.busy(Operation.UNQUEUE)
         val word = remember(entry) { entry.subagentWord() }
         if (word != null) {
@@ -165,14 +167,29 @@ internal fun QueuedMessages(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 QueueTitle(entry)
-                if (entry.kind == "steer")
+                val status =
+                    when {
+                        entry.kind == "steer" -> "Waiting for the agent"
+                        entry.id == editing -> "You are changing it below"
+                        else -> null
+                    }
+                if (status != null)
                     Text(
-                        "Waiting for the agent",
+                        status,
                         color = muted,
                         style = MaterialTheme.typography.bodySmall,
                     )
             }
-            if (entry.kind == "follow-up") {
+            if (entry.id == editing)
+                IconAction(
+                    LineIcons.x,
+                    "Stop changing it",
+                    "stop-editing",
+                    enabled = !controls.sending && !controls.dictating,
+                ) {
+                    controls.stopEditing()
+                }
+            else if (entry.kind == "follow-up") {
                 IconAction(LineIcons.pencil, "Edit", "edit-${entry.id}", enabled = recover) {
                     act(QueueAction.EDIT)
                 }
@@ -192,7 +209,7 @@ internal fun QueuedMessages(
         }
         if (entry.kind == "follow-up") problem?.let { MessageLine(it) }
     }
-    if (!expanded && entries.size > 3)
+    if (!whole && entries.size > 3)
         Chip("${entries.size - 3} more", "more-queued") { expanded = true }
 }
 

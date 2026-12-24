@@ -3465,6 +3465,34 @@ describe("the follow-up queue", () => {
       expect(summary(context, id)).toEqual({ count: 2, version: 4 });
     });
 
+    test("editQueued changes a follow-up in its place, and the agent gets the new text", async () => {
+      const context = setup();
+      const { sessions, logs } = context;
+      const id = await context.running();
+      queueSend(context, id, "one");
+      queueSend(context, id, "two");
+      steerSend(context, id, "steer");
+      const [first, second, steer] = queueOf(context, id);
+      const states = sessionChanges(context, id);
+      const edit = (entry: string | undefined, text: string) =>
+        sessions.editQueued({ session: id, entry: entry as string, text });
+      expect(edit(first?.id, "changed")).toEqual({});
+      expect(states).toEqual(["working"]);
+      expect(queueOf(context, id)).toEqual([{ ...first, text: "changed" }, second, steer]);
+      expect(summary(context, id)).toEqual({ count: 3, version: 4 });
+      expect(logs).toContain(`Changed the queued message ${first?.id} in session ${id}`);
+      expect(refusalOf(() => edit(steer?.id, "late"))).toEqual({
+        code: "already_sent",
+        message: "The message was already handed to the agent, so it cannot be changed",
+      });
+      expect(refusalOf(() => edit("gone", "late"))).toMatchObject({ code: "not_found" });
+      sessions.unqueue({ session: id, entry: second?.id as string });
+      await ends(context);
+      await ends(context);
+      expect(userTexts(context, id)).toEqual(["go", "steer", "changed"]);
+      expect(refusalOf(() => edit(first?.id, "late"))).toMatchObject({ code: "not_found" });
+    });
+
     test("an entry that drained into a turn is not_found, and one removed never runs", async () => {
       const context = setup();
       const { sessions } = context;

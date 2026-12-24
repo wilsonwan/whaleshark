@@ -65,6 +65,9 @@ internal class RowTarget(
     var used = false
 }
 
+/** A session that was just archived. [inside] says that it was done from the open session. */
+internal class JustArchived(val row: SessionRow, val epoch: String, val inside: Boolean)
+
 internal class RowActions(
     private val machine: MachineSessions,
     private val now: () -> Long = System::currentTimeMillis,
@@ -80,7 +83,30 @@ internal class RowActions(
         failure = null
     }
 
-    fun choose(target: RowTarget, action: RowAction, title: String = "", until: Long? = null) {
+    var archived by mutableStateOf<JustArchived?>(null)
+        private set
+
+    fun dismissArchived() {
+        archived = null
+    }
+
+    fun undoArchive() {
+        val last = archived ?: return
+        val connection = machine.connection ?: return
+        archived = null
+        choose(
+            RowTarget(machine, connection, last.epoch, last.row, Section.ARCHIVED),
+            RowAction.UNARCHIVE,
+        )
+    }
+
+    fun choose(
+        target: RowTarget,
+        action: RowAction,
+        title: String = "",
+        until: Long? = null,
+        inside: Boolean = false,
+    ) {
         val id = target.row.id
         fun eligible(): Boolean {
             if (target.machine !== machine || machine.connection !== target.connection) return false
@@ -129,7 +155,8 @@ internal class RowActions(
                     val verb = if (action == RowAction.WAKE) "wake" else action.label.lowercase()
                     failure =
                         "Could not $verb \"${target.row.isolatedTitle}\". ${result.displayMessage()}"
-                }
+                } else if (result is SessionResult.Success && action == RowAction.ARCHIVE)
+                    archived = JustArchived(target.row, target.epoch, inside)
             } finally {
                 pending.remove(id)
             }

@@ -222,6 +222,18 @@ export const sessionsUnqueueParamsSchema = z.object({
 
 export const sessionsUnqueueResultSchema = z.object({});
 
+export const sessionsEditQueuedParamsSchema = z
+  .object({
+    session: entityIdSchema,
+    entry: queueEntryIdSchema,
+    text: attachedMessageTextSchema,
+    /** All the message carries from now on, in order: those it has already, and pending ones. */
+    attachments: z.array(attachmentIdSchema).max(maxMessageAttachments).optional(),
+  })
+  .refine(textOrAttachments, noText);
+
+export const sessionsEditQueuedResultSchema = z.object({});
+
 export const sessionsStopParamsSchema = z.object({
   session: entityIdSchema,
 });

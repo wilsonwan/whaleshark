@@ -34,6 +34,7 @@ internal enum class SendAction(val label: String, val delivery: Delivery?) {
     STEER("Send now", Delivery.STEER),
     QUEUE("Send when done", Delivery.QUEUE),
     INSTEAD("Send when done", Delivery.QUEUE),
+    SAVE("Save", null),
 }
 
 internal fun EntityData.Session.sendAction(agent: Agent?) =
@@ -66,7 +67,16 @@ internal class ComposerState(
         get() = machine.drafts.reserved(key)
 
     val canRecover
-        get() = !dictating && machine.drafts.canReserve(key)
+        get() = !dictating && editing == null && machine.drafts.canReserve(key)
+
+    /** The queued message that is being changed in the box, by its id. */
+    val editing
+        get() = machine.drafts.edits(key)
+
+    private var before: Draft? = null
+
+    /** Whether the box should take the focus as soon as it can. */
+    var wantsFocus by mutableStateOf(false)
 
     override var draft: Draft
         get() = machine.drafts[key]
@@ -177,15 +187,19 @@ internal class ComposerState(
         action: SendAction,
         away: Boolean = false,
     ): Boolean {
+        val entry = editing
         fun eligible(row: EntityData.Session): Boolean {
+            if (editing != entry || (entry != null) != (action == SendAction.SAVE)) return false
             if (dictating || reserved || row.agent != agent || draft !== sent || !sent.sendable)
                 return false
             val current = machine.agents.agent(connection, agent)
             val required = if (action == SendAction.INSTEAD) SendAction.STEER else action
-            return row.sendAction(current) == required && sent.attachmentProblem(current) == null
+            return (entry != null || row.sendAction(current) == required) &&
+                sent.attachmentProblem(current) == null
         }
         return write(connection, Operation.SEND, ::eligible, sent, agent, action, away = away) {
-            send(id, sent.text, action.delivery, sent.attachments)
+            if (entry != null) editQueued(id, entry, sent.text, sent.attachments)
+            else send(id, sent.text, action.delivery, sent.attachments)
         }
     }
 
@@ -197,7 +211,8 @@ internal class ComposerState(
     fun sendWritten(connection: Connected, chosen: SendAction, after: () -> Long): Boolean {
         val session = session() ?: return false
         val now =
-            session.sendAction(machine.agents.agent(connection, session.agent)) ?: return false
+            if (editing != null) SendAction.SAVE
+            else session.sendAction(machine.agents.agent(connection, session.agent)) ?: return false
         val action = if (chosen == SendAction.INSTEAD && now == SendAction.STEER) chosen else now
         val written = draft
         val place = if (shown) after() else null
@@ -230,9 +245,41 @@ internal class ComposerState(
         }
     }
 
+    /** Takes [entry] to the box, where [stopEditing] or a save ends it. It keeps its place. */
+    private fun edit(entry: QueueEntry) {
+        val draft = entry.asDraft()
+        if (!canRecover || !machine.drafts.beginEdit(key, entry.id, draft)) return
+        before = draft
+        failure = null
+        input.moveCaret(draft.text.length)
+        wantsFocus = true
+    }
+
+    fun stopEditing(keep: Boolean = false) {
+        if (!keep) draft = Draft()
+        failure = null
+        machine.drafts.endEdit(key)
+    }
+
+    /** Ends a change to a message that left the queue, and keeps what the person changed. */
+    fun followQueue(entries: List<QueueEntry>) {
+        val entry = editing ?: return
+        if (entries.none { it.id == entry }) lostEdit()
+    }
+
+    private fun lostEdit() {
+        val kept = draft !== before && !draft.empty
+        stopEditing(keep = kept)
+        failure =
+            "That message is no longer in the queue." +
+                if (kept) " Your version is still in the box." else ""
+    }
+
     fun unqueue(connection: Connected, agent: String, entry: QueueEntry, action: QueueAction) {
         val operation = QueueOperation(this, connection, agent, entry, action)
         if (busy(Operation.UNQUEUE) || !operation.eligible()) return
+        val inPlace = QUEUE_EDITS in connection.features && entry.from == null
+        if (action == QueueAction.EDIT && inPlace) return edit(entry)
         if (operation.needsDraft && !machine.drafts.reserve(key)) return
         pending += Operation.UNQUEUE
         failure = null
@@ -241,6 +288,10 @@ internal class ComposerState(
                 operation.run()
             } finally {
                 if (operation.needsDraft) machine.drafts.release(key, operation.recovery)
+                if (action == QueueAction.EDIT && operation.recovery != null) {
+                    input.moveCaret(draft.text.length)
+                    wantsFocus = true
+                }
                 pending -= Operation.UNQUEUE
             }
         }
@@ -371,6 +422,7 @@ internal class ComposerState(
         val dialog = contextFor
         if (operation == Operation.SEND) {
             input.invalidatePicker()
+            machine.dictation.dismissOffer(this)
             machine.drafts.beginSend(key)
         } else pending += operation
         if (operation == Operation.COMPACT) compactFailure = null
@@ -380,8 +432,8 @@ internal class ComposerState(
                 val result = dispatch(connection, ::eligible, call = call)
                 if (result is SessionResult.Success && sent != null) {
                     session()?.let { machine.used(connection, it.agent, it.choice) }
-                    if (draft === sent) draft = Draft()
-                    else if (sent.attachments.isNotEmpty())
+                    if (draft === sent) stopEditing()
+                    else if (action != SendAction.SAVE && sent.attachments.isNotEmpty())
                         draft = draft.without(sent.attachments.map { it.id }.toSet())
                 }
                 val inDialog =
@@ -392,6 +444,10 @@ internal class ComposerState(
                         val current = session()
                         if (current?.agent != agent && (sent == null || current != null))
                             return@launch
+                    }
+                    if (action == SendAction.SAVE && result.leftQueue(checkNotNull(sent))) {
+                        if (editing != null) lostEdit()
+                        return@launch
                     }
                     if (inDialog) compactFailure = result.displayMessage()
                     if (!inDialog || result.replyLost)

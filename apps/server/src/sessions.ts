@@ -1557,21 +1557,10 @@ export class Sessions implements ToolSessions {
   unqueue(params: ParsedParams<"sessions.unqueue">): Result<"sessions.unqueue"> {
     const live = this.#get(params.session);
     const source = activeSender(params);
-    const entry = live.queue.find((queued) => queued.id === params.entry);
-    if (entry === undefined) {
-      throw new MethodError(
-        errorCode.notFound,
-        `The session has no queued message with the id ${quote(params.entry, 64)}`,
-      );
-    }
+    const entry = this.#queued(live, params.entry);
     if (source && entry.origin?.session !== source.session)
       throw new ActionError(errorCode.notAllowed, "You may remove only messages you queued");
-    if (entry.kind === "steer" || entry.kind === "pending") {
-      throw new MethodError(
-        errorCode.alreadySent,
-        "The message was already handed to the agent, so it cannot be removed from the queue",
-      );
-    }
+    this.#refuseHanded(entry, "removed from the queue");
     inTransaction(this.#options.db, () => {
       this.#store.removeEntry(live.record.id, entry.id);
       if (entry.watch) this.#releaseWatch(live, entry.id);
@@ -1581,6 +1570,46 @@ export class Sessions implements ToolSessions {
     this.#put(live);
     this.#options.log(`Removed the queued message ${entry.id} from session ${live.record.id}`);
     return {};
+  }
+
+  editQueued(params: ParsedParams<"sessions.editQueued">): Result<"sessions.editQueued"> {
+    const live = this.#get(params.session);
+    const entry = this.#queued(live, params.entry);
+    if (entry.origin)
+      throw new MethodError(errorCode.notAllowed, "You may change only messages you queued");
+    this.#refuseHanded(entry, "changed");
+    const adapter = this.adapter(live.record.agent);
+    const { attachments } = this.#options;
+    const now = this.#clock.now();
+    inTransaction(this.#options.db, () => {
+      attachments.returnEntry(live.record.id, entry.id, now);
+      const kept = attachments.check(params.attachments ?? [], adapter.id, takenKinds(adapter));
+      attachments.queue(ids(kept), live.record.id, entry.id, now);
+      this.#store.editEntry(live.record.id, entry.id, params.text);
+      if (entry.watch) this.#releaseWatch(live, entry.id);
+    });
+    this.#changeQueue(live);
+    this.#put(live);
+    this.#options.log(`Changed the queued message ${entry.id} in session ${live.record.id}`);
+    return {};
+  }
+
+  #queued(live: Live, id: string): QueuedEntry {
+    const entry = live.queue.find((queued) => queued.id === id);
+    if (entry === undefined)
+      throw new MethodError(
+        errorCode.notFound,
+        `The session has no queued message with the id ${quote(id, 64)}`,
+      );
+    return entry;
+  }
+
+  #refuseHanded(entry: QueuedEntry, change: string): void {
+    if (entry.kind === "steer" || entry.kind === "pending")
+      throw new MethodError(
+        errorCode.alreadySent,
+        `The message was already handed to the agent, so it cannot be ${change}`,
+      );
   }
 
   /** Sets the title as the user's own. A title the user set is never replaced automatically. */
@@ -1595,7 +1624,8 @@ export class Sessions implements ToolSessions {
   pin(params: ParsedParams<"sessions.pin">): Result<"sessions.pin"> {
     const live = this.#get(params.session);
     if (!params.pinned) {
-      if (live.record.pinnedAt !== null) this.#change(live, { pinnedAt: null });
+      if (live.record.pinnedAt !== null && live.record.archivedAt === null)
+        this.#change(live, { pinnedAt: null });
       return {};
     }
     this.#refuseArchived(live, "pinned");
@@ -1631,8 +1661,7 @@ export class Sessions implements ToolSessions {
   }
 
   /**
-   * Archives a session that runs no turn, clearing its pin and snooze in the same transaction, and
-   * closes its agent and then its terminals; or unarchives it. The directory changes, the
+   * Archives a session that runs no turn, clearing its snooze in the same transaction, and closes its agent and then its terminals; or unarchives it. The directory changes, the
    * session's then the machine's, before the terminals close.
    */
   async archive(params: ParsedParams<"sessions.archive">): Promise<Result<"sessions.archive">> {
@@ -1666,7 +1695,7 @@ export class Sessions implements ToolSessions {
     }
     if (!archived) this.#checkCap(affected.length);
     const change = archived
-      ? { archivedAt: this.#clock.now(), archiveGroup: group, pinnedAt: null, snoozedUntil: null }
+      ? { archivedAt: this.#clock.now(), archiveGroup: group, snoozedUntil: null }
       : { archivedAt: null, archiveGroup: null };
     const publish = inTransaction(this.#options.db, () => {
       for (const live of affected) this.#store.updateSession({ ...live.record, ...change });
@@ -5412,7 +5441,7 @@ function session(
       queue: { count: queued, version: record.queueVersion },
       hold: hold === undefined ? null : { reason: hold.reason, until: hold.until },
       unread: record.unread !== null,
-      pinnedAt: record.pinnedAt,
+      pinnedAt: record.archivedAt === null ? record.pinnedAt : null,
       snoozedUntil: record.snoozedUntil,
       ...((limitWait(record) || !record.pullRequest) && { limitWait: limitWait(record) }),
       ...((record.archivedAt !== null || !record.pullRequest) && { archivedAt: record.archivedAt }),

@@ -355,6 +355,12 @@ internal class Shell(
     @Volatile private var seen = emptyMap<String, Identity>()
     private val told = mutableMapOf<String, ToldServer>()
     val addState = MutableStateFlow<AddState>(AddState.Idle)
+
+    /**
+     * What was typed for a connection that is not added yet, by the id of the listed computer it is
+     * for, or an empty id. It holds no password and no code.
+     */
+    val typed = mutableMapOf<String, Form>()
     val pendingPermission = MutableStateFlow<String?>(null)
     val machines = MutableStateFlow<List<Machine>?>(null)
     val message = MutableStateFlow<String?>(null)
@@ -664,6 +670,7 @@ internal class Shell(
                     withContext(Dispatchers.IO) { file.write(updated, next, pins) }
                     added.add(next.id)
                     publish(updated)
+                    typed.clear()
                     addState.value = AddState.Saved(next)
                     if (arrived != null) tellArrived(next.id, arrived)
                 }

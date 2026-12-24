@@ -52,7 +52,8 @@ internal fun Composer(
     val warning = draft.warning("Messages", ProtocolLimits.MAX_MESSAGE_LENGTH)
     val sending = controls.busy(Operation.SEND)
     val stopping = controls.busy(Operation.STOP)
-    val action = session.sendAction(agent)
+    val editing = controls.editing != null
+    val action = if (editing) SendAction.SAVE else session.sendAction(agent)
     val unwritten = draft.text.isBlank() && !draft.sendable
     val something = draft.text.isNotBlank() || draft.chips.isNotEmpty() || draft.attempted != null
     val permitting = rememberSaveable { mutableStateOf(false) }
@@ -137,7 +138,7 @@ internal fun Composer(
                 when {
                     offline != null -> offline
                     reserved -> "Updating the queued message."
-                    sending -> "Sending the message."
+                    sending -> if (editing) "Saving the message." else "Sending the message."
                     controls.sendsWhenWritten -> "Writing the last words, then sending."
                     warning != null -> warning
                     problem != null -> problem
@@ -193,7 +194,7 @@ internal fun Composer(
                     act = stop,
                 )
             action == null || talking && !something -> null
-            something || listening || speech == null -> sendEnd(action)
+            something || listening || editing || speech == null -> sendEnd(action)
             else ->
                 EndAction(
                     EndLook.VOICE,
@@ -216,6 +217,14 @@ internal fun Composer(
     val asking = ask != null && !collapsed
     val focus = remember { FocusRequester() }
     MakeWay(controls, asking, focus)
+    if (controls.wantsFocus && !reserved)
+        LaunchedEffect(controls, asking) {
+            if (asking) collapse(true)
+            else {
+                focus.requestFocus()
+                controls.wantsFocus = false
+            }
+        }
     Column(Modifier.fillMaxWidth()) {
         Notices(room) {
             DictationNotes(controls)

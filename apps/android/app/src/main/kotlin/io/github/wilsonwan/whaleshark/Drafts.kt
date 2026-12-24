@@ -72,6 +72,7 @@ internal class Drafts(
     val warnings = mutableStateMapOf<DraftKey, String>()
     private val empty = Draft()
     private var origins by mutableStateOf<Map<DraftKey, Origin>>(emptyMap())
+    private var edits by mutableStateOf<Map<DraftKey, String>>(emptyMap())
     private val restored = mutableSetOf<DraftKey>()
     private var written = emptyMap<DraftKey, SavedDraft>()
 
@@ -92,13 +93,32 @@ internal class Drafts(
         if (origins[key] != origin) origins += key to origin
     }
 
+    /** The queued message that the draft of [key] changes, or null when it is a new message. */
+    fun edits(key: DraftKey) = edits[key]
+
+    fun beginEdit(key: DraftKey, entry: String, draft: Draft): Boolean {
+        this[key] = draft
+        if (this[key] !== draft) return false
+        edits += key to entry
+        return true
+    }
+
+    fun endEdit(key: DraftKey) {
+        edits -= key
+    }
+
     suspend fun load() {
         val kept = withContext(Dispatchers.IO) { files?.read() }.orEmpty()
         written = kept.associateBy { it.key }
         val back = kept.filter { it.key !in entries }
         entries =
-            back.associate { it.key to Draft(it.text, chips = it.files.map(::UploadChip)) } +
-                entries
+            back.associate { saved ->
+                val chips =
+                    if (saved.edits == null) saved.files.map(::UploadChip)
+                    else saved.files.map { UploadChip(it.attachment) }
+                saved.key to Draft(saved.text, chips = chips)
+            } + entries
+        edits = back.mapNotNull { saved -> saved.edits?.let { saved.key to it } }.toMap() + edits
         origins =
             back.mapNotNull { it.origin?.let { origin -> it.key to origin } }.toMap() + origins
         restored += back.map { it.key }
@@ -117,7 +137,13 @@ internal class Drafts(
     private fun toSave() =
         entries
             .mapValues { (key, draft) ->
-                SavedDraft(key, draft.text, origins[key], draft.chips.mapNotNull { it.saved })
+                SavedDraft(
+                    key,
+                    draft.text,
+                    origins[key],
+                    draft.chips.mapNotNull { it.saved },
+                    edits = edits[key],
+                )
             }
             .filterValues { it.text.isNotEmpty() || it.files.isNotEmpty() }
 
@@ -147,7 +173,10 @@ internal class Drafts(
             val project = origins[key]?.project ?: continue
             if (key.machine != machine || protected(key) || directory.session(session) != null)
                 continue
-            if (EntityKey("project", project) !in directory.entities) this[key] = Draft()
+            if (EntityKey("project", project) !in directory.entities) {
+                this[key] = Draft()
+                endEdit(key)
+            }
         }
     }
 
@@ -220,6 +249,7 @@ internal class Drafts(
             .forEach { it.chips.forEach(UploadChip::discard) }
         entries = entries.filterKeys { it.machine != id }
         origins = origins.filterKeys { it.machine != id }
+        edits = edits.filterKeys { it.machine != id }
         restored.removeAll { it.machine == id }
         warnings.keys.removeAll { it.machine == id }
         newEdits.remove(id)
