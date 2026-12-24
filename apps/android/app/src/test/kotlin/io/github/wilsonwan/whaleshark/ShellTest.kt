@@ -389,7 +389,8 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
             tag("manage-$page").performScrollTo().performClick()
         else {
             tap("settings-open")
-            tag("settings-$page").performScrollTo().performClick()
+            tag("settings-list").performScrollToNode(hasTestTag("settings-$page"))
+            tap("settings-$page")
         }
     }
 

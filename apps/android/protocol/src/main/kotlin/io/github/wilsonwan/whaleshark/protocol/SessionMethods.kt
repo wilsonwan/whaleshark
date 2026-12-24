@@ -211,6 +211,8 @@ object SessionMethods {
     val listPorts = SessionMethod("ports.list", ::readPorts)
     val usageReport = SessionMethod("usage.report", ::readUsageReport)
     val usageLimits = SessionMethod("usage.limits", ::readUsageLimits)
+    val recordReport = SessionMethod("record.report", ::readDiagnosticsReport)
+    val recordExport = SessionMethod("record.export", ::readExportedRecord)
     val addFavorite = SessionMethod("favorites.add") { Unit }
     val removeFavorite = SessionMethod("favorites.remove") { Unit }
     val start =
@@ -409,6 +411,8 @@ object SessionMethods {
                 listPorts,
                 usageReport,
                 usageLimits,
+                recordReport,
+                recordExport,
                 addFavorite,
                 removeFavorite,
                 answer,

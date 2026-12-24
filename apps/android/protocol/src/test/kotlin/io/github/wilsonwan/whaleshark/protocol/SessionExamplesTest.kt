@@ -9,15 +9,23 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.double
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
@@ -132,6 +140,111 @@ class SessionExamplesTest {
         val install = setup["install"] as? JsonObject ?: return agent
         val unattended = install["unattended"] ?: JsonPrimitive(false)
         return agent.with("setup", setup.with("install", install.with("unattended", unattended)))
+    }
+
+    /** Every number as a double, so that a whole one equals the same one that was read. */
+    private fun numbers(raw: JsonElement): JsonElement =
+        when (raw) {
+            is JsonObject -> JsonObject(raw.mapValues { (_, value) -> numbers(value) })
+            is JsonArray -> JsonArray(raw.map(::numbers))
+            is JsonPrimitive ->
+                raw.takeIf { it.isString } ?: raw.doubleOrNull?.let(::JsonPrimitive) ?: raw
+        }
+
+    private fun written(parts: PartTimes) = buildJsonObject {
+        for ((part, ms) in parts) put(part.name.lowercase(), ms)
+    }
+
+    private fun written(bins: List<LengthCount>) =
+        JsonArray(bins.map { (bin, count) -> written(bin.toDouble() to count) })
+
+    private fun written(pair: Pair<Double, Double>) = buildJsonArray {
+        add(pair.first)
+        add(pair.second)
+    }
+
+    private fun written(finding: Finding) = buildJsonObject {
+        put("title", finding.title)
+        put("ask", finding.ask)
+        when (finding) {
+            is Finding.Failed -> {
+                put("kind", "failed")
+                put("why", finding.why.name.lowercase())
+                put("count", finding.count.toDouble())
+                put("before", finding.before.toDouble())
+                put("first", finding.first.toDouble())
+                put("last", finding.last.toDouble())
+                finding.cause?.let { put("cause", it) }
+            }
+            is Finding.Slower -> {
+                put("kind", "slower")
+                put("part", finding.part.name.lowercase())
+                put("now", finding.now)
+                put("before", finding.before)
+                finding.since?.let { put("since", it.toDouble()) }
+            }
+        }
+    }
+
+    private fun written(thing: MeasuredThing) = buildJsonObject {
+        put("key", thing.key)
+        put("name", thing.name)
+        put("count", thing.count)
+        put("usual", thing.usual)
+        put("slow", thing.slow)
+        put("bins", written(thing.bins))
+        putJsonArray("line") {
+            for (one in thing.line) if (one == null) add(JsonNull)
+            else
+                addJsonObject {
+                    put("ms", one.ms)
+                    put("count", one.count)
+                }
+        }
+        thing.before?.let {
+            putJsonObject("before") {
+                put("usual", it.usual)
+                put("bins", written(it.bins))
+            }
+        }
+        thing.slower?.let {
+            putJsonObject("slower") {
+                put("name", it.name)
+                put("times", it.times)
+            }
+        }
+    }
+
+    private fun written(turn: LongTurn) = buildJsonObject {
+        put("session", turn.session)
+        put("start", turn.start.toDouble())
+        put("ms", turn.ms)
+        put("running", turn.running)
+        put("parts", written(turn.parts))
+        putJsonArray("steps") {
+            for (step in turn.steps) addJsonObject {
+                put("part", step.part.name.lowercase())
+                put("name", step.name)
+                put("ms", step.ms)
+                put("bars", JsonArray(step.bars.map(::written)))
+            }
+        }
+    }
+
+    private fun written(report: DiagnosticsReport): JsonElement = buildJsonObject {
+        put("from", report.from.toDouble())
+        put("to", report.to.toDouble())
+        report.recordFrom?.let { put("recordFrom", it.toDouble()) }
+        put("compared", report.compared)
+        put("findings", JsonArray(report.findings.map(::written)))
+        putJsonArray("columns") {
+            for (column in report.columns) addJsonObject {
+                put("start", column.start.toDouble())
+                put("parts", written(column.parts))
+            }
+        }
+        put("things", JsonArray(report.things.map(::written)))
+        put("turns", JsonArray(report.turns.map(::written)))
     }
 
     private fun compareFields(raw: JsonElement?, value: Any?) {
@@ -623,6 +736,12 @@ class SessionExamplesTest {
             "schedules.runs" ->
                 listScheduleRuns(p.str("id"), p.str("before"), p.num("limit").toInt())
             "usage.limits" -> usageLimits(p["refresh"]?.jsonPrimitive?.boolean == true)
+            "record.report" ->
+                diagnosticsReport(
+                    ReportRange.entries.single { it.wire == p.str("range") },
+                    p.str("zone"),
+                )
+            "record.export" -> exportRecord(p.num("hours").toInt())
             "favorites.add" ->
                 addFavorite(
                     FavoriteModel(
@@ -856,6 +975,8 @@ class SessionExamplesTest {
                 "git.push",
                 "usage.report",
                 "usage.limits",
+                "record.report",
+                "record.export",
                 "favorites.add",
                 "favorites.remove",
                 "timeline.subscribe",
@@ -950,6 +1071,11 @@ class SessionExamplesTest {
                         compareFields(raw.obj("pullRequest"), result.pullRequest)
                     }
                     is TitleApiState -> compareFields(raw, result)
+                    is DiagnosticsReport -> assertEquals(numbers(raw), written(result))
+                    is ExportedRecord -> {
+                        assertEquals(raw.str("text"), result.text)
+                        assertEquals(raw["hours"]?.jsonPrimitive?.double, result.hours)
+                    }
                     is DictationBegin -> compareFields(raw, result)
                     is ReadAloudState -> assertReadAloud(raw, result)
                     is StartedReading -> compareFields(raw, result)

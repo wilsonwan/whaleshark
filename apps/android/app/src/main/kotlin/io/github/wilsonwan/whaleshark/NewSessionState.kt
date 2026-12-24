@@ -144,9 +144,12 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     private var proposal: Pair<String, Entity>? by mutableStateOf(null)
     private var proposedFrom: StartedFrom? = null
 
-    fun propose(project: String, text: String, from: StartedFrom? = null): Boolean {
+    /** Without a [project] it is the one that a new session would start in. */
+    fun propose(project: String?, text: String, from: StartedFrom? = null): Boolean {
         val snapshot = directory
-        val entity = snapshot.entities[EntityKey("project", project)] ?: return false
+        val entity = project?.let {
+            snapshot.entities[EntityKey("project", it)] ?: return false
+        }
         val epoch = snapshot.cursor?.epoch ?: return false
         if (
             pending != null ||
@@ -158,7 +161,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         machine.drafts[key] = draft
         if (machine.drafts[key] !== draft) return false
         machine.drafts.settle(key)
-        proposal = epoch to entity
+        proposal = entity?.let { epoch to it }
         proposedFrom = from
         failure = null
         open(project)

@@ -399,19 +399,6 @@ internal fun NewSessionsPage(
                     targets.save(SettingsChange(allowPortForwardStreams = on))
                 }
             }
-        if (!all)
-            settings.keepRecord?.let {
-                Group("Looking into problems")
-                SwitchRow(
-                    "Keep a record of what happened",
-                    "keep-record",
-                    it,
-                    "Times, counts and errors of the last days, kept only on ${sessions.name.marked()}. No messages, names or code. Turning it off deletes it",
-                    enabled = enabled,
-                ) { on ->
-                    targets.save(SettingsChange(keepRecord = on))
-                }
-            }
         settings.updateByItself?.let {
             Group("Updates")
             UpdateByItself(it, targets.enabled(FollowedSetting.UPDATE_BY_ITSELF)) { on ->
@@ -423,7 +410,7 @@ internal fun NewSessionsPage(
         }
         if (all)
             OfEachComputer(
-                "Every computer has its own writer of titles, permissions, project trust, port forwarding, power setting and record of what happened"
+                "Every computer has its own writer of titles, permissions, project trust, port forwarding and power setting"
             )
         if (writer.presetSheet.open)
             PresetSheet(

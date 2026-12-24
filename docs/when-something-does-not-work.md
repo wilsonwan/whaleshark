@@ -84,9 +84,9 @@ Each computer keeps [a record of what happened](what-stays-private.md#the-record
 its server did, how long that took and what failed, without your messages, names or code. It is in
 `~/.whaleshark/record` and stays on that computer.
 
-Open **Settings**, then **Diagnostics** on the desktop. It shows what failed, what got slower, where the
-time went and the longest turns, for all your computers or for one. **Ask an agent** writes what was
-found into a new session on that computer, and you decide whether to send it.
+Open **Settings**, then **Diagnostics**, on the desktop or on the phone. It shows what failed, what got
+slower, where the time went and the longest turns, for all your computers or for one. **Ask an agent**
+writes what was found into a new session on that computer, and you decide whether to send it.
 
 To see more, ask the record on that computer in a terminal, also while the server does not run:
 
