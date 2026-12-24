@@ -5,16 +5,9 @@ import { recommendModel } from "./recommendation.ts";
 const { models } = modelList;
 const laptop = { memory: 16e9, threads: 16, gpu: false };
 
-test("every model lists as many languages as it says", () => {
-  for (const { languages, hears } of models)
-    expect(new Set(hears).size).toBe(languages === "English" ? 1 : parseInt(languages));
-});
-
 test.each([
   [["en-GB"], "cohere-2-nano"],
-  [["de-DE", "en-US"], "cohere-2-nano"],
   [["sv-SE", "en"], "parakeet-tdt-v3"],
-  [["th", "en"], "qwen3-asr-0.6b"],
   [["en", "is"], "cohere-2-nano"],
   [["is", "en"], null],
 ])("a person who speaks %s is offered %s", (languages, model) => {

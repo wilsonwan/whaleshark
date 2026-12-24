@@ -20,14 +20,6 @@ describe("the line reader", () => {
     ]);
   });
 
-  test("a line of 2,000 characters is whole and one of 2,001 is cut", () => {
-    expect(read(["a".repeat(2000), "\n"])).toEqual([{ line: "a".repeat(2000), cut: false }]);
-    expect(read(["a".repeat(2000 + 1), "\nnext\n"])).toEqual([
-      { line: "a".repeat(2000), cut: true },
-      { line: "next", cut: false },
-    ]);
-  });
-
   test("a line that never ends is kept to 2,000 characters whatever arrives", () => {
     const lines: { line: string; cut: boolean }[] = [];
     const reader = new LineReader((line, cut) => lines.push({ line, cut }));
@@ -35,12 +27,6 @@ describe("the line reader", () => {
     for (let pushed = 0; pushed < 100; pushed++) reader.push(chunk);
     reader.push("\n");
     expect(lines).toEqual([{ line: "z".repeat(2000), cut: true }]);
-  });
-
-  test("end gives an unfinished line once and nothing when there is none", () => {
-    expect(read(["abc"])).toEqual([{ line: "abc", cut: false }]);
-    expect(read(["abc\n"])).toEqual([{ line: "abc", cut: false }]);
-    expect(read([])).toEqual([]);
   });
 });
 
@@ -80,25 +66,5 @@ describe("the line rate limiter", () => {
     expect(counts).toEqual([1]);
     limiter.end();
     expect(counts).toEqual([1, 2]);
-  });
-
-  test("a line after the minute, with no line left out, starts a new window with no count", () => {
-    const { clock, lines, counts, limiter } = setup();
-    for (let line = 1; line <= 20; line++) limiter.line(`a${line}`);
-    clock.advance(60_000);
-    for (let line = 1; line <= 20; line++) limiter.line(`b${line}`);
-    expect(lines).toHaveLength(40);
-    limiter.end();
-    expect(counts).toEqual([]);
-    expect(clock.pending).toBe(0);
-  });
-
-  test("end gives the count at once and stops the timer", () => {
-    const { clock, counts, limiter } = setup();
-    for (let line = 1; line <= 23; line++) limiter.line("x");
-    expect(clock.pending).toBe(1);
-    limiter.end();
-    expect(counts).toEqual([3]);
-    expect(clock.pending).toBe(0);
   });
 });

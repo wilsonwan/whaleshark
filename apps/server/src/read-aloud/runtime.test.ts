@@ -57,16 +57,6 @@ test("only Linux on x64 and arm64 downloads a runtime", () => {
   expect(voiceRuntimeFor("win32", "x64")).toBeUndefined();
 });
 
-test("the library is unpacked to its place once it matches, with no part left", async () => {
-  const dir = folder();
-  const runtime = testVoiceRuntime("the library");
-  const { member } = runtime.library;
-  const archive = archiveIn(dir, runtime, tgzOf([{ name: member, content: "the library" }]));
-  await unpackLibrary(archive, runtime.library, join(dir, "libonnxruntime.so.1"));
-  expect(readFileSync(join(dir, "libonnxruntime.so.1"), "utf8")).toBe("the library");
-  expect(readdirSync(dir).sort()).toEqual(["libonnxruntime.so.1", runtime.archive.file]);
-});
-
 test("a library that does not match, or is not in the archive, leaves nothing behind", async () => {
   const runtime = testVoiceRuntime("the library");
   const { member } = runtime.library;

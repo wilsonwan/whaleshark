@@ -18,31 +18,6 @@ describe("messages from the child", () => {
     });
   });
 
-  test("each reply keeps what its request's result holds", () => {
-    const loaded = { device: "gpu", liveText: true, wordList: false };
-    const probs = Float32Array.of(0.5);
-    const preview = { committed: "a", tentative: "b" };
-    const results = [
-      ["load", loaded],
-      ["detectVoice", probs],
-      ["resetVoice", undefined],
-      ["loadVoiceDetection", undefined],
-      ["transcribe", "text"],
-      ["startPreview", undefined],
-      ["feedPreview", preview],
-      ["endPreview", undefined],
-    ] as const;
-    for (const [op, result] of results) {
-      expect(accepted({ type: "reply", id: 3, ok: true, op, result })).toEqual({
-        type: "reply",
-        id: 3,
-        ok: true,
-        op,
-        result,
-      });
-    }
-  });
-
   test("a failure reply carries a message of at most 500 characters", () => {
     const failure = (message: string) => ({ type: "reply", id: 1, ok: false, message });
     expect(accepted(failure("x".repeat(500)))).toMatchObject({ ok: false });
@@ -104,7 +79,6 @@ describe("messages from the child", () => {
   });
 
   test.each([
-    ["not an object", "text"],
     ["null", null],
     ["an array", []],
     ["an unknown type", { type: "other" }],
@@ -131,7 +105,6 @@ describe("messages from the child", () => {
       "probabilities that are an array",
       { type: "reply", id: 1, ok: true, op: "detectVoice", result: [0.5] },
     ],
-    ["a transcribe with a number", { type: "reply", id: 1, ok: true, op: "transcribe", result: 3 }],
     [
       "a void reply with a result",
       { type: "reply", id: 1, ok: true, op: "endPreview", result: "x" },

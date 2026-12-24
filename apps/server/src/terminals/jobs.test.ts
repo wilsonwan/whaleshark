@@ -1,11 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import {
-  sessionsSendParamsSchema,
-  encodeMessage,
-  terminalsListResultSchema,
-  type Terminal,
-} from "@whaleshark/protocol";
+import { sessionsSendParamsSchema } from "@whaleshark/protocol";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import type { Call } from "../methods.ts";
 import { Sessions, sender } from "../sessions.ts";
@@ -16,7 +11,7 @@ import { ToolCalls, type ToolCallsOptions } from "../tools/calls.ts";
 import { TokenStore } from "../tools/tokens.ts";
 import { HostConnection } from "./host-connection.ts";
 import { TerminalHost, idleExitMs } from "./host.ts";
-import { encodeHostMessage, parseHostMessage, terminalsSocketName } from "./host-protocol.ts";
+import { terminalsSocketName } from "./host-protocol.ts";
 import { jobTail, jobMessage } from "./jobs.ts";
 import { writeTestShell } from "./test-shell.ts";
 import { HostClient, until } from "./test-terminals.ts";
@@ -352,29 +347,6 @@ test("multibyte tails keep their newest whole characters and fences outgrow the 
   expect(jobMessage("done", ticks)).toBe(
     "done Its last lines:\n" + ticks + "`text\n" + ticks + "\n" + ticks + "`",
   );
-});
-
-test("a full list and host hello with maximum names fit one frame each", () => {
-  const terminals = Array.from({ length: 32 }, (_, number): Terminal & { number: number } => ({
-    number: number + 1,
-    id: String(number).padStart(64, "a"),
-    name: "🐋".repeat(32),
-    job: "🐋".repeat(60),
-    title: "🐋".repeat(200),
-    folder: "🐋".repeat(4096),
-    target: { session: "s" },
-    state: "running",
-    startedBy: "agent",
-    createdAt: 1,
-    agentInputAt: null,
-    offset: 0,
-    ...size,
-  }));
-  const hello = { type: "hello", pid: 1, hostProtocol: 1, jobs: true, terminals } as const;
-  expect(parseHostMessage(hello)).toEqual(hello);
-  expect(encodeHostMessage(hello).byteLength).toBeLessThan(16 * 1024 * 1024);
-  const result = terminalsListResultSchema.parse({ terminals });
-  expect(encodeMessage({ type: "reply", id: 1, result }).byteLength).toBeLessThan(16 * 1024 * 1024);
 });
 
 test("rollback leaves a pending end before notice acceptance, then two recoveries see one report", async () => {

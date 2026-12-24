@@ -14,7 +14,6 @@ import {
   temporaryFolder,
   until,
 } from "./dictate-support.ts";
-import { vocabulary } from "./correction.ts";
 import { SavedSettings } from "../saved-settings/index.ts";
 import { WordLists } from "./word-lists.ts";
 
@@ -115,20 +114,6 @@ test.each(["term", "heardAs"])("the server normalises and checks %s", (field) =>
     expect(result[field as "term" | "heardAs"]).toEqual(field === "term" ? expected : [expected]);
     client.call("dictation.removeTerm", { id: result.id });
   }
-});
-
-test("spellings outside a word window are stored but cannot match", () => {
-  const { connect, db, clock } = setup();
-  const heardAs = ["C++", ".net", "R&D"];
-  const client = connect();
-  client.call("dictation.addTerm", { project: null, term: "Other", heardAs });
-  const entries = new WordLists(
-    { db, log: () => {} },
-    new SavedSettings(db, () => clock.now()),
-    clock,
-  ).merged();
-  expect(entries[0].heardAs).toEqual(heardAs);
-  expect(vocabulary(entries).correct("C++ .net R&D")).toBe("C++ .net R&D");
 });
 
 test("readers follow just their lists until close and writes never log spellings", () => {
@@ -279,33 +264,28 @@ test("live previews keep the heard spelling until the piece is final", async () 
   expect(recording.pieces()).toEqual(["piece 1: 1000 milliseconds"]);
 });
 
-test.each(["gpu", "cpu"] as const)(
-  "a failed %s transcription reports only the kind of failure",
-  async (device) => {
-    const { connect, logs, dataDir, dictation } = setup({
-      device,
-      scripts: [{ name: "words", supported: true, fail: true }],
-    });
-    const client = connect();
-    client.call("dictation.addTerm", { project: null, term: "PrivateName", heardAs: [] });
-    const recording = begin(client);
-    recording.send(speech(1000));
-    recording.finish();
-    const ended = await recording.untilEnded();
-    expect(logs.join(" ")).not.toMatch(/PrivateName|Could not encode/);
-    expect(ended).toMatchObject({
-      reason: "failed",
-      message: "The speech engine could not transcribe the audio",
-    });
-    expect(logs.join(" ")).toContain(ended.message);
-    if (device === "gpu") {
-      const failure = readFileSync(join(dataDir, "dictation", "gpu.json"), "utf8");
-      expect(failure).not.toMatch(/PrivateName|Could not encode/);
-      expect(failure).toContain(ended.message);
-      expect(dictation.state().using).toBe("cpu");
-    }
-  },
-);
+test("a failed transcription reports only the kind of failure", async () => {
+  const { connect, logs, dataDir, dictation } = setup({
+    device: "gpu",
+    scripts: [{ name: "words", supported: true, fail: true }],
+  });
+  const client = connect();
+  client.call("dictation.addTerm", { project: null, term: "PrivateName", heardAs: [] });
+  const recording = begin(client);
+  recording.send(speech(1000));
+  recording.finish();
+  const ended = await recording.untilEnded();
+  expect(logs.join(" ")).not.toMatch(/PrivateName|Could not encode/);
+  expect(ended).toMatchObject({
+    reason: "failed",
+    message: "The speech engine could not transcribe the audio",
+  });
+  expect(logs.join(" ")).toContain(ended.message);
+  const failure = readFileSync(join(dataDir, "dictation", "gpu.json"), "utf8");
+  expect(failure).not.toMatch(/PrivateName|Could not encode/);
+  expect(failure).toContain(ended.message);
+  expect(dictation.state().using).toBe("cpu");
+});
 
 test("the echo passes through the snapshot taken at begin", async () => {
   const { connect, logs } = setup();

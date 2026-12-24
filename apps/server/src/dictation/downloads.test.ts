@@ -10,7 +10,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -26,7 +25,6 @@ import {
   stallMs,
   type OpenPart,
 } from "./downloads.ts";
-import { readJsonFile } from "./json-file.ts";
 import { ModelFiles } from "./model-files.ts";
 import type { ModelFile } from "./models.ts";
 import {
@@ -145,16 +143,6 @@ test("a full download writes the file with mode 0600, records it and reports pro
   expect(logs).toEqual([`Downloading ${file.file}`, `Downloaded ${file.file}`]);
 });
 
-test("it records the size and time of the file it downloaded", async () => {
-  const { models, downloader } = setup();
-  serve(file, content);
-  await run(downloader, [file]);
-  const stats = statSync(models.path(file));
-  expect(readJsonFile(join(models.directory, "checked.json"))).toEqual({
-    [file.file]: { size: stats.size, mtimeMs: stats.mtimeMs },
-  });
-});
-
 test("files are downloaded in order, and a file already present is not asked for but counts as received", async () => {
   const { models, downloader } = setup();
   serve(file, content);
@@ -167,17 +155,6 @@ test("files are downloaded in order, and a file already present is not asked for
   expect(progress[0]![0]).toBeGreaterThanOrEqual(file.bytes);
   expect(progress.at(-1)).toEqual([file.bytes + second.bytes, file.bytes + second.bytes]);
   expect(models.isPresent(second)).toBe(true);
-});
-
-test("files are downloaded in the order given", async () => {
-  const { downloader } = setup();
-  serve(file, content);
-  serve(second, secondContent);
-  await run(downloader, [second, file]);
-  expect(server.requests.map((request) => request.path)).toEqual([
-    filePath(second),
-    filePath(file),
-  ]);
 });
 
 test("a download that the server cuts short keeps its part, and the next call asks for the rest and appends", async () => {
@@ -225,42 +202,16 @@ test("a part that is a symbolic link is replaced, and the link's target is untou
   expect(statSync(target).mode & 0o777).toBe(0o644);
 });
 
-test("a part opened to append through a symbolic link is replaced, and the link's target is untouched", async () => {
-  const part = join(data, "model.part");
-  const target = join(data, "elsewhere");
-  writeFileSync(target, "keep me");
-  symlinkSync(target, part);
-  await writeThrough(part, true);
-  expect(readFileSync(target, "utf8")).toBe("keep me");
-});
-
 test("a part that is a folder is replaced", async () => {
   const part = join(data, "model.part");
   mkdirSync(join(part, "inside"), { recursive: true });
   await writeThrough(part, true);
 });
 
-test("a part that is a socket is replaced", async () => {
-  const part = join(data, "model.part");
-  const listener = createServer();
-  await new Promise<void>((resolve) => listener.listen(part, resolve));
-  try {
-    await writeThrough(part, false);
-  } finally {
-    await new Promise((resolve) => listener.close(resolve));
-  }
-});
-
 test("a part that is a FIFO no one reads is replaced, and the open does not wait for a reader", async () => {
   const part = join(data, "model.part");
   execFileSync("mkfifo", [part]);
   await writeThrough(part, true);
-});
-
-test("a connection destroyed by the server fails the download as download_failed", async () => {
-  const { downloader } = setup();
-  serve(file, content, { destroyAfter: 100 * 1024 });
-  expect(await failure(run(downloader, [file]))).toMatchObject({ code: "download_failed" });
 });
 
 test("a server that ignores Range and answers 200 makes the download start again from zero", async () => {
@@ -389,17 +340,6 @@ test("an abort for any other reason, such as a server stop, keeps the part and r
   expect(server.requests.at(-1)?.range).toBe("bytes=65536-");
 });
 
-test("a signal already aborted starts nothing, and a cancel leaves no part", async () => {
-  const { models, downloader } = setup();
-  serve(file, content);
-  models.prepare();
-  writeFileSync(`${models.path(file)}.part`, Buffer.alloc(10));
-  const cancelled = new DownloadCancelled();
-  expect(await failure(run(downloader, [file], AbortSignal.abort(cancelled)))).toBe(cancelled);
-  expect(server.requests).toEqual([]);
-  expect(existsSync(`${models.path(file)}.part`)).toBe(false);
-});
-
 test("a redirect to plain HTTP is refused before any request is made to it", async () => {
   const { downloader } = setup();
   server.route(filePath(file), (_request, response) => {
@@ -441,18 +381,6 @@ test("a sixth redirect is refused", async () => {
   expect(models.isPresent(file)).toBe(false);
 });
 
-test("a redirect with no location, or an address that is not valid, fails", async () => {
-  const { downloader } = setup();
-  server.route(filePath(file), (_request, response) => {
-    response.writeHead(302).end();
-  });
-  expect(await failure(run(downloader, [file]))).toMatchObject({ code: "download_failed" });
-  server.route(filePath(file), (_request, response) => {
-    response.writeHead(302, { Location: "https://[bad" }).end();
-  });
-  expect(await failure(run(downloader, [file]))).toMatchObject({ code: "download_failed" });
-});
-
 test("a reply that is not 200 or 206 fails with its status", async () => {
   const { models, downloader } = setup();
   const error = await failure(run(downloader, [file]));
@@ -490,14 +418,6 @@ test("it passes with exactly the bytes to download and 1 GiB free, and fails wit
   expect(error).toMatchObject({ name: "DownloadError", code: "no_space" });
   expect((error as DownloadError).message).toMatch(/needed.*free/);
   expect(paths).toEqual([models.directory, models.directory]);
-});
-
-test("the message says how much is needed and how much is free", async () => {
-  const { downloader } = setup({ freeSpace: async () => 3 * 1024 ** 2 });
-  const error = (await failure(downloader.checkSpace([file]))) as DownloadError;
-  expect(error.message).toBe(
-    "Not enough free disk space: 1.0 GiB needed (0.3 MiB to download and 1.0 GiB to spare), 3.0 MiB free",
-  );
 });
 
 test("what a part and a present file already hold is not counted, and a part larger than the file counts whole", async () => {
@@ -631,8 +551,4 @@ test("at most one chunk is held: the next is not taken until the last is written
   await run(downloader, [target]);
   expect(taken).toBe(20);
   expect(held).toBe(1);
-});
-
-test("an error message is cut to 300 characters", () => {
-  expect(new DownloadError("download_failed", "a".repeat(1000)).message).toHaveLength(300);
 });

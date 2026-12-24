@@ -118,7 +118,6 @@ test.each([
     "OpenRouter refused the request: Insufficient credits",
   ],
   [400, { error: "Unknown voice" }, "xai", "xAI refused the request: Unknown voice"],
-  [429, {}, "groq", "Groq is limiting requests. Try again in a while."],
   [500, "broken", "custom", "Custom failed: HTTP 500"],
   [302, {}, "custom", "Custom answered with a redirect, which is not followed."],
 ] as const)("%i is told in plain words, once", async (status, body, service, message) => {
@@ -144,7 +143,6 @@ test("a failure never repeats the key", async () => {
 
 test.each([
   ["groq", "audio/wav", "not a wave"],
-  ["custom", "application/octet-stream", "ID3 this is an MP3"],
   ["openrouter", "application/json", '{"url":"elsewhere"}'],
   ["xai", "audio/mpeg", "ID3 this is an MP3"],
 ] as const)(

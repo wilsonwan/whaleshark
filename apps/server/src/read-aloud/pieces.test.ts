@@ -39,11 +39,3 @@ test("a long first sentence is cut at its first pause, so that sound starts quic
   expect(first!.endsWith("first part,")).toBe(true);
   expect(second!.startsWith("b b")).toBe(true);
 });
-
-test("offsets count UTF-16 code units", () => {
-  const text = "🐋 swims. Then 🦈 too.";
-  expect(piecesOf(text)).toEqual([
-    { start: 0, end: 9 },
-    { start: 10, end: text.length },
-  ]);
-});

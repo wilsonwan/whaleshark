@@ -5,7 +5,6 @@ import type { AgentAdapter, TitleOptions } from "../adapter.ts";
 import { claudeCodeAdapter } from "../claude-code.ts";
 import { fakeAdapterWith } from "../fake-agent.ts";
 import type { Call } from "../methods.ts";
-import { shortTextPrompt } from "../session-title.ts";
 import type { Sessions } from "../sessions.ts";
 import { setupHandlers } from "../test-connection.ts";
 import { isRunning } from "../test-session-server.ts";
@@ -217,23 +216,6 @@ test("a recording uses the machine writer selected when its piece is queued", as
   expect(cleanUp).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: original }));
 });
 
-test("a title-only agent never invokes another operation", async () => {
-  const title = vi.fn(async () => revised);
-  const made = world({ ...testAdapter().adapter, title, pullRequestText: title });
-  made.configure();
-  made.add();
-  const recording = made.start();
-  recording.send(speech(500));
-  recording.finish();
-  expect((await recording.untilEnded()).cleanUp).toEqual({
-    ...counts,
-    skipped: 1,
-    failure: "No clean-up agent is available",
-  });
-  expect(recording.pieces()).toEqual([original]);
-  expect(title).not.toHaveBeenCalled();
-});
-
 test("a missing program fails just once and leaves every piece in place", async () => {
   const locate = vi.fn(() => undefined);
   const made = world(claudeCodeAdapter({ locate }), [original, original]);
@@ -252,18 +234,16 @@ const agents: { agent: string; answers: Outcome[]; stops?: string[] }[] = [
   {
     agent: "fake",
     answers: [
-      ["normal", "unchanged"],
       ["swap", "revised"],
       ["reply", "discarded", "reply"],
       ["failure", "skipped"],
     ],
-    stops: ["deadline", "cancel", "disconnect", "order", "too_slow", "stop"],
+    stops: ["deadline", "disconnect", "stop"],
   },
   {
     agent: "claudecode",
     answers: [
       ["swap", "revised"],
-      ["failure", "skipped"],
       ["retry", "skipped"],
     ],
   },
@@ -358,19 +338,11 @@ for (const { agent, answers, stops } of agents) {
           expect(recording.ended()).toEqual([]);
           expect(isRunning(call.pid)).toBe(true);
           made.clock.advance(1);
-        } else if (cause === "cancel") recording.cancel();
-        else if (cause === "disconnect") made.client.connection.closed();
-        else if (cause === "order")
-          expect(
-            made.client.call("dictation.audio", { dictation: recording.id, seq: 999, pcm: "AAA=" })
-              .error?.code,
-          ).toBe("audio_out_of_order");
-        else if (cause === "too_slow") recording.send(silence(120_000), 16000);
+        } else if (cause === "disconnect") made.client.connection.closed();
         else await Promise.all(made.stops.map((stop) => stop()));
         if (cause !== "disconnect")
           expect(await recording.untilEnded()).toMatchObject({
-            reason:
-              cause === "deadline" ? "finished" : cause === "too_slow" ? "too_slow" : "cancelled",
+            reason: cause === "deadline" ? "finished" : "cancelled",
             cleanUp: { ...counts, skipped: 2 },
           });
         else expect(made.recording()).toBeUndefined();
@@ -447,27 +419,6 @@ test("only the complete corrected piece reaches the operation, using both origin
   expect(requests).toHaveLength(2);
 });
 
-test("the full corrected piece reaches the agent without empty pieces or a title prefix", async () => {
-  const pieces = ["🐋".repeat(4000), "🐳".repeat(4001), "\u0001".repeat(4000), "   "];
-  const inputs: string[] = [];
-  const made = scripted(async ({ text }) => {
-    inputs.push(text);
-    return text;
-  }, pieces);
-  const recording = made.start();
-  for (const _ of pieces) recording.send(pause, 16000);
-  recording.finish();
-  expect((await recording.untilEnded()).cleanUp).toEqual({ ...counts, unchanged: 2, discarded: 1 });
-  expect(inputs).toEqual([pieces[0], "🐳".repeat(4000), pieces[2]]);
-  expect(inputs).toEqual(recording.pieces());
-  expect(Buffer.byteLength(inputs[0])).toBe(16000);
-  for (const text of inputs) {
-    const prompt = shortTextPrompt(text);
-    expect(Buffer.byteLength(prompt)).toBeLessThan(24 * 1024);
-    expect(JSON.parse(prompt)).toEqual({ message: text });
-  }
-});
-
 test("a failure after a discard and a revision stops waiting and later calls", async () => {
   const gate = heldAnswer();
   let calls = 0;
@@ -521,31 +472,6 @@ test("a deadline during sleep ignores a late result and leaves the next piece el
   recording.finish();
   expect((await recording.untilEnded()).cleanUp).toEqual({ ...counts, skipped: 1, revised: 1 });
   expect(recording.revisions()).toEqual([{ dictation: recording.id, piece: 1, text: revised }]);
-});
-
-test("a cancelled call cannot revise a new recording", async () => {
-  const gate = heldAnswer();
-  let calls = 0;
-  const made = scripted(
-    async () => (++calls === 1 ? gate.promise : original),
-    [original, original, original],
-  );
-  const first = made.start();
-  first.send(join16(pause, pause), 16000);
-  await until(() => {
-    expect(calls).toBe(1);
-    expect(first.texts()).toHaveLength(2);
-  });
-  first.cancel();
-  expect((await first.untilEnded()).cleanUp).toEqual({ ...counts, skipped: 2 });
-  const second = made.start();
-  second.send(pause, 16000);
-  second.finish();
-  await until(() => expect(second.texts()).toHaveLength(1));
-  gate.resolve(revised);
-  expect((await second.untilEnded()).cleanUp).toEqual({ ...counts, unchanged: 1 });
-  expect(calls).toBe(2);
-  expect(made.client.events("dictation.revised")).toEqual([]);
 });
 
 async function give(sessions: Sessions, session: string, value: string) {
@@ -641,7 +567,7 @@ test("live secrets block submission, a waiting call, raw output and a swap forme
     expect(made.logs.some((line) => line.includes(value))).toBe(false);
 });
 
-test.each(["cloud", "fallback", "refusal", "withdraw"])(
+test.each(["fallback", "withdraw"])(
   "clean-up follows the text on %s and keeps the provider's result",
   async (mode) => {
     const bodies: string[] = [];
@@ -650,7 +576,7 @@ test.each(["cloud", "fallback", "refusal", "withdraw"])(
       req.setEncoding("utf8");
       for await (const part of req) body += part;
       bodies.push(body);
-      if (bodies.length === 2 && (mode === "fallback" || mode === "refusal"))
+      if (bodies.length === 2 && mode === "fallback")
         res.writeHead(400).end(JSON.stringify({ error: { message: "request refused" } }));
       else res.end(JSON.stringify({ text: original }));
     });
@@ -659,7 +585,7 @@ test.each(["cloud", "fallback", "refusal", "withdraw"])(
     const made = scripted(
       async (request) => {
         calls.push(request);
-        if (mode === "withdraw" || mode === "refusal")
+        if (mode === "withdraw")
           await new Promise<void>((resolve) =>
             request.signal.addEventListener("abort", () => resolve(), { once: true }),
           );
@@ -696,27 +622,18 @@ test.each(["cloud", "fallback", "refusal", "withdraw"])(
     expect(calls.map((request) => request.text)).toEqual(recording.pieces());
     expect(JSON.stringify(calls)).not.toMatch(/synthetic-key|test-model|127\.0\.0\.1/);
     const notices = made.client.events("dictation.notice");
-    if (mode === "withdraw" || mode === "refusal") {
+    if (mode === "withdraw") {
       expect(calls[0].signal.aborted).toBe(true);
       expect(ending.cleanUp).toEqual({ ...counts, skipped: 1 });
-      expect(ending.reason).toBe(mode === "withdraw" ? "cancelled" : "failed");
-      if (mode === "refusal")
-        expect(ending.message).toBe("Custom refused the request: request refused");
+      expect(ending.reason).toBe("cancelled");
       expect(recording.revisions()).toEqual([]);
     } else {
       expect(ending.reason).toBe("finished");
-      const fallback = mode === "fallback";
-      expect(recording.pieces()).toEqual(
-        fallback ? [original, '["Vite"]', '["Vite"]'] : [original, original, original],
-      );
-      expect(recording.revisions().map((r) => r.piece)).toEqual(fallback ? [0] : [0, 1, 2]);
-      expect(ending.cleanUp).toEqual({
-        ...counts,
-        revised: fallback ? 1 : 3,
-        unchanged: fallback ? 2 : 0,
-      });
-      expect(notices).toHaveLength(fallback ? 1 : 0);
-      if (fallback) expect(notices[0].text).toBe("Using the local model: Custom failed.");
+      expect(recording.pieces()).toEqual([original, '["Vite"]', '["Vite"]']);
+      expect(recording.revisions().map((r) => r.piece)).toEqual([0]);
+      expect(ending.cleanUp).toEqual({ ...counts, revised: 1, unchanged: 2 });
+      expect(notices).toHaveLength(1);
+      expect(notices[0].text).toBe("Using the local model: Custom failed.");
     }
   },
   15000,

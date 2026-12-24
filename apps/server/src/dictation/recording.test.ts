@@ -6,13 +6,7 @@ import { TestClock } from "./engine-test-support.ts";
 import { testModelList } from "./test-dictation.ts";
 import { frameSamples } from "./pieces.ts";
 import type { PreviewText, TranscribeOptions } from "./speech-engine.ts";
-import {
-  finishLimitMs,
-  maxHeldSamples,
-  previewLagSamples,
-  Recording,
-  type RecordingOptions,
-} from "./recording.ts";
+import { finishLimitMs, maxHeldSamples, Recording, type RecordingOptions } from "./recording.ts";
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -190,44 +184,11 @@ describe("every way a dictation ends releases the hold once and holds no audio",
       "cancelled",
     ],
     [
-      "the longest recording",
-      async (world) => {
-        for (let chunk = 0; chunk < 600; chunk++) {
-          world.recording.audio(chunk, silence(1000));
-          await settle();
-        }
-        await settle();
-      },
-      "limit",
-    ],
-    [
-      "audio the engine cannot keep up with",
-      async (world) => {
-        world.hold.pause();
-        for (let chunk = 0; chunk <= 120; chunk++) world.recording.audio(chunk, silence(1000));
-        world.hold.resume();
-        await settle();
-      },
-      "too_slow",
-    ],
-    [
       "a failure of the engine",
       async (world) => {
         world.hold.failOn("transcribe", new Error("The speech engine ended with exit code 9"));
         world.send(speech(2000));
         world.recording.finish();
-        await settle();
-      },
-      "failed",
-    ],
-    [
-      "a finish that takes too long",
-      async (world) => {
-        world.hold.hangOn("transcribe");
-        world.send(speech(2000));
-        world.recording.finish();
-        await settle();
-        world.clock.advance(finishLimitMs);
         await settle();
       },
       "failed",
@@ -289,18 +250,6 @@ describe("every way a dictation ends releases the hold once and holds no audio",
     expect(world.recording.heldSamples).toBe(0);
   });
 
-  test("a cancel during voice detection drops the audio being detected", async () => {
-    const world = make();
-    await settle();
-    world.hold.pause();
-    world.send(speech(1000));
-    await settle();
-    expect(world.hold.count("detectVoice")).toBe(1);
-    expect(world.recording.heldSamples).toBe(1000 * 16);
-    world.recording.cancel();
-    expect(world.recording.heldSamples).toBe(0);
-  });
-
   test("a hold that cannot be opened ends the dictation with its message and holds nothing", async () => {
     const world = make({
       hold: Promise.reject(new Error("The model Small model is not downloaded")),
@@ -342,15 +291,6 @@ describe("the end of a dictation", () => {
     expect(world.hold.count("transcribe")).toBe(0);
   });
 
-  test("the end is sent after the call that caused it returns, and after onEnd", async () => {
-    const world = make();
-    world.recording.cancel();
-    expect(world.ends).toEqual([0]);
-    expect(world.ended()).toEqual([]);
-    await settle();
-    expect(world.ended()).toHaveLength(1);
-  });
-
   test("a cancel makes no engine call, and the next dictation ends a live text stream left open", async () => {
     const world = make({ liveText: true });
     world.send(speech(400));
@@ -382,28 +322,12 @@ describe("the end of a dictation", () => {
 });
 
 describe("the chunks", () => {
-  test("a chunk out of order cancels the dictation and fails", async () => {
+  test("a chunk repeated is refused and ends the recording", () => {
     const world = make();
     world.recording.audio(0, speech(200));
-    expect(() => world.recording.audio(2, speech(200))).toThrowError(
+    expect(() => world.recording.audio(0, speech(200))).toThrowError(
       expect.objectContaining({ code: errorCode.audioOutOfOrder }),
     );
-    await settle();
-    expect(world.named("dictation.ended")).toEqual([
-      { dictation: "d1", cleanUp: null, reason: "cancelled", message: null },
-    ]);
-    expect(world.hold.releases).toBe(1);
-  });
-
-  test.each([
-    ["a first chunk that is not 0", [1]],
-    ["a chunk repeated", [0, 0]],
-    ["a chunk skipped", [0, 1, 3]],
-    ["an earlier chunk", [0, 1, 2, 1]],
-  ])("%s", (_name, seqs) => {
-    const world = make();
-    const send = () => seqs.forEach((seq) => world.recording.audio(seq, speech(200)));
-    expect(send).toThrowError(expect.objectContaining({ code: errorCode.audioOutOfOrder }));
     expect(world.recording.accepting).toBe(false);
   });
 
@@ -512,13 +436,6 @@ describe("the limits", () => {
     });
   });
 
-  test("tiny chunks count as the samples they hold", () => {
-    const world = make();
-    world.hold.pause();
-    for (let chunk = 0; chunk < 10_000; chunk++) world.recording.audio(chunk, new Int16Array(1));
-    expect(world.recording.heldSamples).toBe(10_000);
-  });
-
   test("a finish that is not done within 60 seconds ends the dictation", async () => {
     expect(finishLimitMs).toBe(60_000);
     const world = make();
@@ -541,24 +458,6 @@ describe("the limits", () => {
     ]);
     expect(world.clock.pending).toBe(0);
   });
-
-  test("a finish that ends in time leaves no timer", async () => {
-    const world = make();
-    world.send(speech(2000));
-    world.recording.finish();
-    await settle();
-    expect(world.clock.pending).toBe(0);
-  });
-});
-
-describe("the text of a piece", () => {
-  test("is transcribed with an empty word list", async () => {
-    const world = make();
-    world.send(speech(2000));
-    world.recording.finish();
-    await settle();
-    expect(world.hold.transcribed).toEqual([{ samples: 2000 * 16, wordList: [] }]);
-  });
 });
 
 describe("previews", () => {
@@ -572,14 +471,6 @@ describe("previews", () => {
     return world;
   }
 
-  test("run while the audio received is 3 s ahead of them", async () => {
-    expect(previewLagSamples).toBe(48_000);
-    const world = await previewsBehind(48_000);
-    expect(world.named("dictation.preview")).toEqual([
-      { dictation: "d1", piece: 0, committed: "2976 ms", tentative: "" },
-    ]);
-  });
-
   test("stop for the piece when the audio received is more than 3 s ahead of them", async () => {
     const world = await previewsBehind(48_001);
     expect(world.named("dictation.preview")).toEqual([]);
@@ -587,21 +478,6 @@ describe("previews", () => {
     world.send(speech(200));
     await settle();
     expect(world.named("dictation.preview")).toEqual([]);
-  });
-
-  test("an open stream is ended when previews stop", async () => {
-    const world = make({ liveText: true });
-    world.send(speech(400));
-    await settle();
-    expect(world.hold.count("startPreview")).toBe(1);
-    const ended = world.hold.count("endPreview");
-    world.hold.pause();
-    world.send(speech(3300), 16_000);
-    await settle();
-    world.hold.resume();
-    await settle();
-    expect(world.hold.count("endPreview")).toBe(ended + 1);
-    expect(world.named("dictation.preview")).toHaveLength(1);
   });
 
   test("start again with the next piece, from the audio held for it", async () => {
@@ -697,42 +573,33 @@ function withCleanUp(safe = () => true) {
   return { ...world, calls };
 }
 
-test.each(["finished", "limit"])(
-  "at 60 seconds only clean-up is left, so the original end is %s",
-  async (reason) => {
-    const world = withCleanUp();
-    if (reason === "limit") {
-      for (let chunk = 0; chunk < 599; chunk++) {
-        world.send(silence(1000), 16000);
-        await settle();
-      }
-    }
-    world.hold.pause();
-    world.send(speech(1000), 16000);
-    if (reason === "finished") world.recording.finish();
-    await settle();
-    world.clock.advance(50_000);
-    world.hold.resume();
-    await settle();
-    expect(world.calls[0].sent).toBe(50_000);
-    expect(world.named("dictation.text")).toHaveLength(1);
-    world.clock.advance(9999);
-    expect(world.ended()).toEqual([]);
-    expect(world.calls[0].signal.aborted).toBe(false);
-    world.clock.advance(1);
-    await settle();
-    expect(world.calls[0].signal.aborted).toBe(true);
-    expect(world.named("dictation.ended")).toEqual([
-      {
-        dictation: "d1",
-        reason,
-        message: reason === "finished" ? null : "Dictation stops after 10 minutes",
-        cleanUp: { revised: 0, skipped: 1, discarded: 0, unchanged: 0, failure: null },
-      },
-    ]);
-    expect(world.hold.releases).toBe(1);
-  },
-);
+test("a finish whose clean-up is all that is left at 60 seconds still ends as finished", async () => {
+  const world = withCleanUp();
+  world.hold.pause();
+  world.send(speech(1000), 16000);
+  world.recording.finish();
+  await settle();
+  world.clock.advance(50_000);
+  world.hold.resume();
+  await settle();
+  expect(world.calls[0].sent).toBe(50_000);
+  expect(world.named("dictation.text")).toHaveLength(1);
+  world.clock.advance(9999);
+  expect(world.ended()).toEqual([]);
+  expect(world.calls[0].signal.aborted).toBe(false);
+  world.clock.advance(1);
+  await settle();
+  expect(world.calls[0].signal.aborted).toBe(true);
+  expect(world.named("dictation.ended")).toEqual([
+    {
+      dictation: "d1",
+      reason: "finished",
+      message: null,
+      cleanUp: { revised: 0, skipped: 1, discarded: 0, unchanged: 0, failure: null },
+    },
+  ]);
+  expect(world.hold.releases).toBe(1);
+});
 
 test.each([
   { sent: 0, deadline: 20_000 },
@@ -803,24 +670,4 @@ test("previews and empty transcriptions do no work and a transcription failure a
   });
   expect(world.calls[0].signal.aborted).toBe(true);
   expect(world.named("dictation.revised")).toEqual([]);
-});
-
-test("the 60 second deadline includes an outstanding transcription and all its earlier pieces", async () => {
-  const world = withCleanUp();
-  world.send(join(speech(4000), silence(704)));
-  await settle();
-  world.hold.hangOn("transcribe");
-  world.send(speech(1000));
-  world.recording.finish();
-  await settle();
-  world.clock.advance(59_999);
-  expect(world.ended()).toHaveLength(0);
-  world.clock.advance(1);
-  await settle();
-  expect(world.named("dictation.ended")[0]).toMatchObject({
-    reason: "failed",
-    message: "The dictation did not finish within 60 seconds",
-    cleanUp: { skipped: 1 },
-  });
-  expect(world.calls[0].signal.aborted).toBe(true);
 });

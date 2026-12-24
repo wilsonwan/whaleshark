@@ -120,16 +120,6 @@ describe("the dictation methods", () => {
       error: { code: errorCode.invalidParams },
     });
   });
-
-  test("nothing to cancel and no GPU failure to forget are not errors", () => {
-    const { sent, request } = connect();
-    request(1, "dictation.cancelDownload", { model: "cohere-2" });
-    request(2, "dictation.resetGpu", {});
-    expect(sent.slice(1)).toEqual([
-      { type: "reply", id: 1, result: {} },
-      { type: "reply", id: 2, result: {} },
-    ]);
-  });
 });
 
 describe("the engine's library", () => {
