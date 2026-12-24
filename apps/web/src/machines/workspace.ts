@@ -2,6 +2,7 @@ import {
   gitFoldersFeature,
   gitHubRepositoriesFeature,
   newFolderFeature,
+  sharedProjectsFeature,
   sayInsteadFeature,
 } from "@whaleshark/protocol";
 import { sampleBrowser } from "../browser/mock";
@@ -57,7 +58,13 @@ function sampleConnection(id: string, name: string): MachineState {
     socket: "",
     connection: 1,
     server: { name, version: "" },
-    features: [sayInsteadFeature, newFolderFeature, gitFoldersFeature, gitHubRepositoriesFeature],
+    features: [
+      sayInsteadFeature,
+      newFolderFeature,
+      gitFoldersFeature,
+      gitHubRepositoriesFeature,
+      sharedProjectsFeature,
+    ],
     protocol: 1,
   };
 }

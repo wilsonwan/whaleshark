@@ -124,6 +124,21 @@ your next session.
 A private repository is cloned with the GitHub sign-in of that computer. If GitHub's tool there is
 set to SSH, your SSH key is used.
 
+## One project on several computers
+
+Connected to more than one computer, you add a project once. Under **Also on**, tick the computers
+that get it too. Each uses the folder if it is there already, and clones the repository if not. One
+that is off gets it when it is back.
+
+A project that is on several computers is one line everywhere in the app. It is the same project when
+it comes from the same Git address. Without one, the name of the folder decides: if two such folders
+only share a name, choose **These are different projects** in the menu of the project.
+
+In **Settings**, **Projects**, press a project to see its computers, to add it to another one, or to
+all with **Add everywhere**. Choose one computer at the top to add what your others have. A new name
+counts for all computers. Whether you trust the folder is decided on each computer. When you remove a
+project, choose from which computers. The folders stay.
+
 ## Start a session
 
 1. **Start** opens a new session in your project. Later, press **New session** and choose a project.

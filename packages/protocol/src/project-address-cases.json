@@ -1,0 +1,30 @@
+{
+  "same": [
+    [
+      "https://github.com/acme/tidepool.git",
+      "git@github.com:Acme/Tidepool",
+      "github.com/acme/tidepool"
+    ],
+    [
+      "ssh://git@ssh.github.com:443/acme/tidepool.git",
+      "https://github.com/acme/tidepool/",
+      "github.com/acme/tidepool"
+    ],
+    [
+      "https://git.example.org/maren/atlas",
+      "ssh://maren@git.example.org:2222/maren/atlas.git",
+      "git.example.org/maren/atlas"
+    ],
+    [
+      "https://GIT.example.org:8443/maren/atlas.git",
+      "maren@git.example.org:maren/atlas",
+      "git.example.org/maren/atlas"
+    ],
+    ["ssh://git@[::1]:2222/srv/atlas.git", "ssh://[::1]/srv/atlas", "[::1]/srv/atlas"]
+  ],
+  "different": [
+    ["https://git.example.org/maren/atlas", "https://git.example.org/Maren/atlas"],
+    ["https://github.com/acme/tidepool", "https://github.com/ines/tidepool"],
+    ["https://github.com/acme/tidepool", "https://git.example.org/acme/tidepool"]
+  ]
+}

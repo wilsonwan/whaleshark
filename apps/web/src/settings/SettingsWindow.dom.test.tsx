@@ -766,7 +766,7 @@ describe("Applies to, with two connections", () => {
     expect(updates(a)).toEqual([{ continueAfterLimit: true }]);
   });
 
-  test("Projects lists the chosen connection's projects, each named with its connection, and moves to the one that gets a new project", async () => {
+  test("Projects lists the chosen connection's projects, or all with their connections, and moves to the one that gets a new project", async () => {
     const { user, a, b, source } = await start();
     const project = (fake: Fake, name: string, id = "p1", seq = 2) =>
       act(async () =>
@@ -782,11 +782,9 @@ describe("Applies to, with two connections", () => {
         row.getAttribute("data-project-id"),
       );
     await waitFor(() => expect(listed()).toEqual([forgeId + "/p1", "local/p1"]));
-    expect(screen.getAllByText(/On (desk|harbor)$/).map((line) => line.textContent)).toEqual([
-      " · On harbor",
-      " · On desk",
-    ]);
-    expect(screen.queryByText(/, Connected/)).toBeNull();
+    const entry = (name: RegExp) => screen.getByRole("button", { name });
+    expect(entry(/^cove/).textContent).toBe("coveharbor");
+    expect(entry(/^reef/).textContent).toBe("reefdesk");
     await choose(user, "desk");
     await waitFor(() => expect(listed()).toEqual(["local/p1"]));
     act(() => {

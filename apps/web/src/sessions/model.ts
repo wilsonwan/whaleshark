@@ -24,6 +24,12 @@ export interface Project {
   trust: ProjectTrust | null;
   /** The environment variables its sessions start with. Absent when there are none. */
   env?: readonly AgentVariable[];
+  /** The same for the same project on other computers. Absent for one that is with no other. */
+  sharedKey?: string;
+  /** The address of its Git repository, without secrets. */
+  address?: string;
+  /** True when the person keeps apart those with this key. */
+  apart?: true;
 }
 
 export {

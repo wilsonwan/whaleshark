@@ -15,6 +15,8 @@ Someone who only ever used one computer sees no difference.
 - How dictation, voice conversations and **Read aloud** work, and which computer does the work.
 - Your starred models, and your personal word list for dictation.
 - The agent and model for new sessions, and which models each agent shows.
+- The names of your [projects](get-started.md#one-project-on-several-computers), and whether their
+  sessions start in a worktree.
 - How branches are named, and when worktrees are cleaned up.
 - The list of [your computers](your-computers-everywhere.md).
 - Which computer is [the hub](hub.md). Each device asks you before it uses one that you chose elsewhere.
@@ -34,6 +36,7 @@ message box says where it goes now.
 - The code font of the phone, which has fonts of its own, and whether it shows **Usage**.
 - The microphone, the dictation shortcut and the voices that belong to the device.
 - Notifications.
+- Which computers a project is still to be added to.
 - Which computers it is connected to, and which of the others it hides.
 
 Passwords, keys and tokens are never copied from one computer to another.

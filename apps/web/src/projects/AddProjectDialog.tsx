@@ -15,6 +15,9 @@ import { useDesktop } from "../connection";
 import { localMachine } from "../desktop";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
+import { useAlsoOn } from "./also-on";
+import { AlsoOn, useOtherComputers } from "./AlsoOn";
+import { bringTo } from "./bringing";
 import { useGitFolderSearch } from "./git-folder-search";
 import { gitFolderRowClass, GitFolderRows, inWindowsNote, inWindowsTitle } from "./GitFolderRows";
 import { GitHubForm } from "./GitHubForm";
@@ -361,6 +364,10 @@ export function FolderDialog({
 
   const { listing, failure, location } = shown;
   const entries = tab === "existing" && failure === null ? (listing?.entries ?? []) : [];
+  const alsoOn = useAlsoOn(useOtherComputers());
+  const isRepository =
+    !!source.forMachine &&
+    entries.some((entry) => entry.git && entryPath(listing!.path, entry.name) === field);
   const enabled = entries.filter((entry) => entry.readable);
   const up = failure !== null ? typedParent(location) : listing ? listing.parent : null;
 
@@ -469,6 +476,7 @@ export function FolderDialog({
       return;
     setAdding(false);
     if (outcome.ok) {
+      if (outcome.value.address !== undefined) bringTo(alsoOn.chosen, outcome.value);
       selectTarget(source.machineId ?? newMachine(), outcome.value.id);
       showAddedProject(outcome.value.id, source);
     } else setAddFailure(outcome.failure.message);
@@ -732,6 +740,7 @@ export function FolderDialog({
         />
       )}
       {tab === "existing" && browser}
+      {tab === "existing" && addProject && isRepository && <AlsoOn disabled={adding} />}
     </Dialog>
   );
 }

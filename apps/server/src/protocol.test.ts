@@ -147,6 +147,7 @@ describe("hello and ping", () => {
         "conversation-search",
         "dictation-recommend",
         "say-instead",
+        "shared-projects",
       ],
       app: { name: "whaleshark-server", version },
     };

@@ -309,6 +309,16 @@ const pageOf = ({ items, older }: Result<"timeline.fetch">): TimelinePage => ({
 
 const sameCursor = (a: Cursor, b: Cursor | undefined) => a.epoch === b?.epoch && a.seq === b.seq;
 
+const sharing = ({
+  sharedKey,
+  address,
+  apart,
+}: Pick<Project, "sharedKey" | "address" | "apart">): Partial<Project> => ({
+  ...(sharedKey !== undefined && { sharedKey }),
+  ...(address !== undefined && { address }),
+  ...(apart && { apart }),
+});
+
 export function createServerSource(
   server: DesktopServer,
   localServer = true,
@@ -525,6 +535,7 @@ export function createServerSource(
           path,
           trust: data.trust ?? null,
           ...(data.env ? { env: data.env } : {}),
+          ...sharing(data),
         };
         const before = projects.get(project.id);
         if (JSON.stringify(before) === JSON.stringify(project)) continue;
@@ -1319,7 +1330,14 @@ export function createServerSource(
 
   function addedProject({ project }: Result<"projects.add">): Project {
     const { id, name, path, trust } = project;
-    return { machine: state.machine ?? "local", id, name, path, trust: trust ?? null };
+    return {
+      machine: state.machine ?? "local",
+      id,
+      name,
+      path,
+      trust: trust ?? null,
+      ...sharing(project),
+    };
   }
 
   const cleanupPlan: SessionSource["cleanupPlan"] = async (signal) => {
@@ -1953,6 +1971,8 @@ export function createServerSource(
       return call("projects.add", { path }, addedProject);
     },
     createProject: (input) => call("projects.create", input, addedProject),
+    bringProject: (what) => call("projects.bring", what, (brought) => brought, 60_000),
+    setProjectApart: (project, apart) => call("projects.setApart", { project, apart }, done),
     renameProject: (id, name) => {
       const checked = checkName(name);
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });

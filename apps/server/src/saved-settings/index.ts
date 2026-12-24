@@ -70,6 +70,23 @@ export class SavedSettings {
     return this.#keeper.change(this.#named(setting, parts), this.#by);
   }
 
+  /**
+   * Offers a part that nobody knows when it was chosen, inside the caller's transaction. A dated
+   * change on any computer is newer. Of several such offers the one with the latest `lastUse`, in
+   * milliseconds since the epoch, wins. Give the result to `tell`.
+   */
+  offer(setting: string, part: string, value: unknown, lastUse: number): SavedSetting[] {
+    return this.#keeper.offer(serverSettingName(setting, part), value, {
+      at: 0,
+      count: Math.max(1, lastUse),
+      by: this.#by,
+    });
+  }
+
+  forgetOldRemovals() {
+    this.#keeper.forgetOldRemovals();
+  }
+
   /** Keeps parts from before there were stamps, where none are kept yet. */
   keepEarlier(setting: string, parts: SettingParts) {
     this.#keeper.change(this.#named(setting, parts), this.#by, { lowest: true });

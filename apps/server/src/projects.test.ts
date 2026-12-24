@@ -5,7 +5,7 @@ import {
   type Entity,
   type ProjectTrust,
 } from "@whaleshark/protocol";
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import { Directory } from "./directory.ts";
 import { MethodError } from "./method-error.ts";
 import { fallbackProjectName, maxProjects, projectName, Projects } from "./projects.ts";
@@ -374,15 +374,17 @@ describe("the handlers", () => {
     expect(directory.seq).toBe(seq);
   });
 
-  test("a refusal is no failure: it is not logged", () => {
+  test("a refusal is no failure: it is not logged", async () => {
     const client = setupConnection();
     client.hello();
     client.request(1, "projects.rename", { id: "nobody", name: "x" });
-    expect(client.sent).toContainEqual({
-      type: "reply",
-      id: 1,
-      error: { code: "not_found", message: 'No project has the id "nobody"' },
-    });
+    await vi.waitFor(() =>
+      expect(client.sent).toContainEqual({
+        type: "reply",
+        id: 1,
+        error: { code: "not_found", message: 'No project has the id "nobody"' },
+      }),
+    );
     expect(client.logs).toEqual([]);
   });
 });

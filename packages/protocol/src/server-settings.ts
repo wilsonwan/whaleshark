@@ -161,7 +161,16 @@ export const settingOfParts = <Name extends FollowedSetting>(
 ): unknown => (followedSettings[name] as Followed<SettingsValues[Name]>).value(parts, now);
 
 /** Lists of a server that follow the person and are not among its settings. */
-export const followedLists = { favorites: "favorites", words: "words" } as const;
+export const followedLists = {
+  favorites: "favorites",
+  words: "words",
+  /** The name of each project, by its `sharedKey`. */
+  projectNames: "projectNames",
+  /** Whether its new sessions start in a worktree, by the same key. */
+  projectWorktrees: "projectWorktrees",
+  /** True for each `sharedKey` whose projects are different ones. */
+  projectsApart: "projectsApart",
+} as const;
 
 /** What a server's copy calls a part of one of its settings or lists. */
 export const serverSettingName = (setting: string, part = "") =>

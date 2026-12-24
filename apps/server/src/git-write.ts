@@ -47,6 +47,7 @@ export const authenticationPhrases: readonly (readonly [string, "host-key" | "si
   ["Authentication failed", "sign-in"],
   ["could not read Username", "sign-in"],
   ["could not read Password", "sign-in"],
+  ["unable to get password from user", "sign-in"],
   ["terminal prompts disabled", "sign-in"],
   ["Permission denied (publickey", "sign-in"],
 ];

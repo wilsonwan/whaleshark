@@ -110,7 +110,10 @@ test("the palette limits the sidebar to one connection without leaving a convers
   await user.click(button("Projects"));
   const projects = [...document.querySelectorAll<HTMLElement>("[data-project-id]")];
   expect(projects.length).toBeGreaterThan(0);
-  expect(new Set(projects.map((p) => p.dataset.projectId!.split("/")[0])).size).toBe(3);
+  expect(
+    new Set(projects.flatMap((p) => p.dataset.projectId!.split(" ").map((id) => id.split("/")[0])))
+      .size,
+  ).toBe(3);
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Connections" }));
   const connections = within(await screen.findByRole("dialog", { name: "Connections" }));
   expect(connections.queryByText("Local")).toBeNull();

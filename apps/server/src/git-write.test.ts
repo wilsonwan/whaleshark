@@ -858,6 +858,7 @@ describe("authentication", () => {
     "Host key verification failed":
       "Host key verification failed.\nfatal: Could not read from remote repository.",
     "Authentication failed": "fatal: Authentication failed for 'https://example.invalid/r.git/'",
+    "unable to get password from user": "fatal: unable to get password from user",
     "could not read Username":
       "fatal: could not read Username for 'https://example.invalid': No such device or address",
     "could not read Password":

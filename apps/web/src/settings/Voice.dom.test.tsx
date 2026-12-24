@@ -916,11 +916,15 @@ describe("Word list page", () => {
     const local = vi.spyOn(workspace.tools.get("local")!.dictation, "wordList");
     act(() => openSettings("projects"));
     await screen.findByRole("dialog", { name: "Projects" });
-    const row = document.querySelector<HTMLElement>(`[data-project-id^="${machine}/"]`)!;
-    await user.click(within(row).getByRole("button", { name: /^Actions for / }));
+    const row = document.querySelector<HTMLElement>(`[data-project-id*="${machine}/"]`)!;
+    await user.click(within(row).getByRole("button", { name: /build-linux/ }));
+    await user.click(within(row).getByRole("button", { name: /^Actions for .* on build-linux$/ }));
     await user.click(await screen.findByRole("menuitem", { name: "Word list" }));
     expect(await screen.findByText(/Used first when you dictate in this project on/)).toBeTruthy();
-    const projectId = row.dataset.projectId!.slice(machine.length + 1);
+    const projectId = row.dataset
+      .projectId!.split(" ")
+      .find((id) => id.startsWith(machine))!
+      .slice(machine.length + 1);
     expect(read).toHaveBeenCalledExactlyOnceWith(projectId);
     const write = vi.spyOn(workspace.tools.get(machine)!.dictation, "addTerm");
     await user.click(button("Add a word"));
