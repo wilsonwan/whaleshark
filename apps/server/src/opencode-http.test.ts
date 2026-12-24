@@ -922,21 +922,30 @@ test("only the current enqueue admits events after the acknowledgement", async (
   ]);
 });
 
-test("a turn goes on after a reconnect before the user message is stored", async () => {
-  const { session, send, enqueue, events, reconnect, id } = transport();
-  await session.startTurn("test");
-  enqueue();
-  await reconnect();
-  send("session.inbox.delivered", { inboxID: id() });
-  send("session.text.ended", { ...livePart, text: "current" });
-  send("session.execution.succeeded");
-  await waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
-  await session.close();
-  expect(events.slice(2)).toMatchObject([
-    { type: "item-added", content: { text: "current" } },
-    { type: "turn-ended", outcome: "done" },
-  ]);
-});
+test.each(["delivered", "interrupted"])(
+  "reconnect before the user message is stored (%s)",
+  async (action) => {
+    const { session, send, enqueue, events, reconnect, id } = transport();
+    await session.startTurn("test");
+    enqueue();
+    await reconnect();
+    if (action === "delivered") {
+      send("session.inbox.delivered", { inboxID: id() });
+      send("session.text.ended", { ...livePart, text: "current" });
+      send("session.execution.succeeded");
+    } else send("session.execution.interrupted", { reason: "user" });
+    await waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
+    await session.close();
+    expect(events.slice(2)).toMatchObject(
+      action === "delivered"
+        ? [
+            { type: "item-added", content: { text: "current" } },
+            { type: "turn-ended", outcome: "done" },
+          ]
+        : [{ type: "turn-ended", outcome: "interrupted" }],
+    );
+  },
+);
 
 test("an exit during the lost-touch wait is reported without a lost-touch turn end", async () => {
   const f = transport({

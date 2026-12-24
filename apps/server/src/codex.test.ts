@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Answer } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterOpenOptions, AdapterSession } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
@@ -1073,6 +1074,21 @@ describe("open", () => {
       ).toEqual([{ outcome: "switched" }, { outcome: "switched" }]);
       await session.close();
       expect(await session.setModel(null, null)).toMatchObject({ outcome: "failed" });
+    });
+
+    test("idle steers, answers and interrupts do nothing and never throw, and close can be called twice", async () => {
+      const h = harness();
+      const { session, events } = await open(h);
+      expect(() => session.steer("k", "more", [])).not.toThrow();
+      expect(() =>
+        session.answer("k", { kind: "approval", choice: "allow" } as unknown as Answer),
+      ).not.toThrow();
+      expect(() => session.interrupt()).not.toThrow();
+      expect(h.received()).toEqual([]);
+      expect(h.noted("app-server")).toEqual([]);
+      expect(events).toEqual([]);
+      await session.close();
+      await session.close();
     });
   });
 
