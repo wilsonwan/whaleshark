@@ -262,6 +262,15 @@ export class ScheduleStore {
       .map(readRun);
   }
 
+  latestTimed(id: string) {
+    const row = this.#db
+      .prepare(
+        "SELECT * FROM schedule_runs WHERE schedule=? AND manual=0 ORDER BY sequence DESC LIMIT 1",
+      )
+      .get(id);
+    return row && readRun(row);
+  }
+
   latest(id: string) {
     const row = this.#db
       .prepare(

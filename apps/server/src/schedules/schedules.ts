@@ -39,7 +39,7 @@ import {
 } from "./delivery.ts";
 import type { ScopeStarter } from "./scope.ts";
 import { newId, ScheduleStore, scriptCheck, type HeldReport } from "./store.ts";
-import { runPlaces, ScheduleLimitError, onceRange } from "./limits.ts";
+import { latestStart, runPlaces, ScheduleLimitError, onceRange } from "./limits.ts";
 import { checkTime, nextTime } from "./time.ts";
 
 interface Options {
@@ -73,6 +73,8 @@ function checkFuture(time: Schedule["trigger"]["time"], now: number) {
   if (time.kind === "once" && time.at <= now)
     throw new ScheduleLimitError(errorCode.invalidParams, "its time has passed", onceRange);
 }
+
+const tooLate = "it did not run, its time was more than 12 hours ago";
 
 const changedMeanwhile = () =>
   new MethodError(errorCode.conflict, "The automation changed in the meantime");
@@ -115,13 +117,41 @@ export class Schedules {
     const ids = this.#store.ids();
     const interrupted = inTransaction(this.#options.db, () => {
       const runs = this.#store.interrupt(this.#clock.now());
-      for (const id of ids) this.#store.prune(id);
+      for (const id of ids) {
+        this.#recoverOnce(id);
+        this.#store.prune(id);
+      }
       return runs;
     });
     for (const job of this.#store.heldForMoves()) this.#waiting.push({ ...job, held: true });
     for (const run of interrupted) this.#log(run);
     for (const id of ids) this.#publish(id);
     this.#rearm();
+  }
+
+  #recoverOnce(id: string) {
+    const schedule = this.#store.get(id);
+    const { time } = schedule.trigger;
+    if (time.kind !== "once" || !schedule.enabled || schedule.nextDueAt !== null) return;
+    const run = this.#store.latestTimed(id);
+    if (run?.outcome !== "interrupted" && run?.outcome !== "missed") return;
+    const now = this.#clock.now();
+    const late = run.outcome === "missed" || now - time.at > latestStart;
+    if (run.session) this.#turnOff(schedule, "the server stopped while it started");
+    else if (late) this.#turnOff(schedule, tooLate);
+    else if (run.dueAt !== time.at)
+      this.#turnOff(schedule, "it did not run, the server stopped twice");
+    else this.#store.advance(id, Math.max(now, run.dueAt + 1));
+  }
+
+  #turnOff(schedule: Schedule, disabledReason: string | null) {
+    this.#store.save({
+      ...schedule,
+      enabled: false,
+      updatedAt: this.#clock.now(),
+      nextDueAt: null,
+      disabledReason,
+    });
   }
 
   async close() {
@@ -365,7 +395,7 @@ export class Schedules {
 
   #claim(schedule: Schedule, dueAt: number, now: number, source: "timed" | "manual" | "tool") {
     const manual = source !== "timed";
-    const missed = now - dueAt > 12 * 3600_000;
+    const missed = now - dueAt > latestStart;
     const run: ScheduleRun = {
       id: newId(),
       schedule: schedule.id,
@@ -383,6 +413,7 @@ export class Schedules {
         throw new MethodError(errorCode.busy, "Wait 60 seconds between manual runs");
       if (!manual) this.#store.advance(schedule.id, nextTime(schedule.trigger.time, now, dueAt));
       if (!this.#store.insert(run)) return false;
+      if (missed && schedule.trigger.time.kind === "once") this.#turnOff(schedule, tooLate);
       if (held) this.#store.holdForMove(run.id, schedule);
       return true;
     });
@@ -624,13 +655,7 @@ export class Schedules {
         if (!gone) return;
         const current = this.#store.find(schedule.id);
         if (current && isDeepStrictEqual(current.target, target))
-          this.#store.save({
-            ...current,
-            enabled: false,
-            updatedAt: this.#clock.now(),
-            nextDueAt: null,
-            disabledReason: run.reason,
-          });
+          this.#turnOff(current, run.reason);
       });
     }
     this.#log(run, detail);
