@@ -97,22 +97,29 @@ async function evaluate(page: Target, expression: string) {
   }
 }
 
-/** Holds a process from the moment it lets another app start until that one has had time to open. */
+function signal(pid: number, name: "SIGSTOP" | "SIGCONT") {
+  try {
+    return process.kill(pid, name);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    throw error;
+  }
+}
+
+/**
+ * Holds a process from the moment it lets another app start until that one has had time to open.
+ * False when it had closed the storage or ended before it could be held.
+ */
 async function holdWhileItCloses(profile: string, pid: number) {
   const lock = join(profile, "SingletonLock");
   const end = Date.now() + stepMs;
   while (instanceAt(lock) === pid)
     if (Date.now() > end) throw new Error("Gave up waiting for the old app to close");
-  try {
-    process.kill(pid, "SIGSTOP");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
-    throw error;
-  }
-  const held = storageHolder(profile) === pid;
-  if (held) await new Promise((done) => setTimeout(done, holdMs));
-  process.kill(pid, "SIGCONT");
-  return held;
+  const hasStorage = () => storageHolder(profile) === pid;
+  if (!signal(pid, "SIGSTOP")) return false;
+  if (hasStorage()) await new Promise((done) => setTimeout(done, holdMs));
+  const held = hasStorage();
+  return signal(pid, "SIGCONT") && held;
 }
 
 /** Chromium links this file to the name of the computer and the process of the one app that runs. */
@@ -141,13 +148,15 @@ interface Opened {
   page: Target;
 }
 
-/** The app that started after the one with the debugger `before`, once its window has a page. */
+/** The app that started after the one with the debugger `before`, once its page is ready. */
 async function opened(profile: string, before: string): Promise<Opened> {
   const { port, id } = await until("the new app to start", () => {
     const running = runningDebugger(profile);
     return running?.id === before ? undefined : running;
   });
-  return { id, page: await until("the new app to open", () => shownPage(port)) };
+  const page = await until("the new app to open", () => shownPage(port));
+  await ready(page);
+  return { id, page };
 }
 
 async function expectKept(page: Target, key: string) {
@@ -162,14 +171,12 @@ async function expectKept(page: Target, key: string) {
 async function checkStorage(profile: string, running: Opened) {
   let app = running;
   for (let tries = 0; tries < holdTries; tries++) {
-    await ready(app.page);
     const pid = instanceAt(join(profile, "SingletonLock"));
     if (!pid) throw new Error("The app does not hold its lock");
     await evaluate(app.page, write("check.before"));
     await evaluate(app.page, "whaleshark.window.restart()");
     const held = await holdWhileItCloses(profile, pid);
     app = await opened(profile, app.id);
-    await ready(app.page);
     await expectKept(app.page, "check.before");
     if (!held) continue;
     await evaluate(app.page, write("check.after"));
