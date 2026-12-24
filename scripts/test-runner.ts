@@ -53,7 +53,10 @@ export async function withCompileCache<T>(
   }
 }
 
-export async function runTests(args: readonly string[]): Promise<number> {
+export async function runTests(
+  args: readonly string[],
+  env: NodeJS.ProcessEnv = {},
+): Promise<number> {
   return withCompileCache(
     (cacheDir) =>
       new Promise<number>((resolve) => {
@@ -62,6 +65,7 @@ export async function runTests(args: readonly string[]): Promise<number> {
           shell: process.platform === "win32",
           env: {
             ...process.env,
+            ...env,
             WHALESHARK_COMPILE_CACHE: cacheDir,
           },
         });
@@ -82,5 +86,6 @@ export async function runTests(args: readonly string[]): Promise<number> {
           else finish(1);
         });
       }),
+    env.WHALESHARK_COMPILE_CACHE,
   );
 }
