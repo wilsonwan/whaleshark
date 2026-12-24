@@ -41,7 +41,7 @@ internal class StartPlace(
 }
 
 @Composable
-private fun Machine.settings() =
+internal fun Machine.settings() =
     directory().entities[EntityKey("settings", "machine")]?.data as? EntityData.Settings
 
 /** The permissions that new sessions of [project] start with, or null where nobody can set them. */

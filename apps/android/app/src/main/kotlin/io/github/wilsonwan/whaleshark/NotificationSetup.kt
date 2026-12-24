@@ -211,5 +211,6 @@ internal fun startNotices(activity: MainActivity): StartNotices? {
             request.launch(Manifest.permission.POST_NOTIFICATIONS)
         },
         { SettingsPage.Battery.open(activity.packageName, activity.launchSettings) },
+        { SettingsPage.Notifications.open(activity.packageName, activity.launchSettings) },
     )
 }

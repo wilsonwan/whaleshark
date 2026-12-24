@@ -278,7 +278,7 @@ private fun Offers(
     }
 }
 
-private fun JoinedProject.computers(machines: List<Machine>) =
+internal fun JoinedProject.computers(machines: List<Machine>) =
     machines.filter { on(it.entry.id) != null }.joinToString { it.name }
 
 @Composable

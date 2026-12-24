@@ -18,7 +18,8 @@ import io.github.wilsonwan.whaleshark.protocol.SetupAction.*
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
-private fun AgentSetups.busyWords(agent: Agent): String? {
+/** What an install or sign-in of [agent] is doing, or null when there is none. */
+internal fun AgentSetups.busyWords(agent: Agent): String? {
     val run = running(agent.id)
     return when {
         run?.action != SIGN_IN -> installWords(agent)
@@ -69,6 +70,14 @@ internal fun AgentSetups.offersCheck(agent: Agent) =
         installWords(agent) == null &&
         installFailure(agent) == null &&
         agent.nextAction == null
+
+/** Whether [AgentAction] shows something for [agent]. */
+internal fun AgentSetups.offersNext(agent: Agent) =
+    !unsupported &&
+        (running(agent.id) != null ||
+            installFailure(agent) != null ||
+            agent.nextAction != null && installWords(agent) == null ||
+            offersCheck(agent))
 
 /** Looks at [agent] and its models anew, while what is known of them stays shown. */
 internal fun checkAgain(sessions: MachineSessions, agent: Agent, connection: Connected) {
