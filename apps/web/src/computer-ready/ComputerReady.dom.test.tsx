@@ -183,6 +183,28 @@ test("a folder where agents worked before becomes a project with Add, and a refu
   expect(page.getByRole("button", { name: "Add quarry" })).toBeTruthy();
 });
 
+test("a folder of its own comes before a project that is known only by its name", async () => {
+  const notes: Entity = {
+    kind: "project",
+    id: "p3",
+    seq: 1,
+    data: { name: "notes", path: "/work/notes", trust: "ask", sharedKey: "folder:notes" },
+  };
+  const { page, office, answers, user } = await addOffice([atlas, notes]);
+  await page.findByRole("button", { name: "Add notes" });
+  await answers("projects.places", {
+    home: "/home/ada",
+    usual: "/home/ada/projects",
+    before: [folder("notes"), folder("atlas")],
+    inUsual: [],
+    complete: true,
+  });
+  expect(page.getAllByRole("button", { name: "Add atlas" })).toHaveLength(2);
+  await user.click(page.getByRole("button", { name: "Add notes" }));
+  await waitFor(() => expect(asked(office, "projects.add")).toEqual([{ path: "/home/ada/notes" }]));
+  expect(asked(office, "projects.bring")).toEqual([]);
+});
+
 test("Another folder opens Add project, and closing that comes back to the page", async () => {
   const { page: ready, user } = await addOffice();
   await user.click(ready.getByRole("button", { name: "Another folder…" }));

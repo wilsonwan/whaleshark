@@ -1,8 +1,19 @@
-import { followDefaults, forgetTarget, newMachine, returnToWritten } from "../new-session/memory";
+import {
+  chooseOnly,
+  followDefaults,
+  forgetTarget,
+  newMachine,
+  returnToWritten,
+} from "../new-session/memory";
 import { dropMachineUploads } from "../composer/drafts";
 import { currentView, getHistory, showView, subscribeHistory } from "../history/history";
 import { abandonStart } from "../new-session/start";
-import type { MachineSettings, SessionSource } from "../sessions";
+import type { MachineSettings, SessionSource, SourceMachine } from "../sessions";
+
+const hasNoLinux = ({ connection }: SourceMachine) =>
+  connection.source === "server" &&
+  connection.state.state === "not-installed" &&
+  connection.state.reason === "no-linux";
 
 function followSettings(source: SessionSource) {
   const seen = new Map<string, MachineSettings>();
@@ -25,7 +36,14 @@ export function keepConversations(source: SessionSource): () => void {
   if (source.forMachine) {
     const written = () =>
       returnToWritten((source.getState()?.machines ?? []).map((machine) => machine.id));
+    const choose = () =>
+      chooseOnly(
+        (source.getState()?.machines ?? [])
+          .filter((machine) => !hasNoLinux(machine))
+          .map(({ id }) => id),
+      );
     written();
+    choose();
     return source.subscribe((change) => {
       written();
       followed();
@@ -33,6 +51,7 @@ export function keepConversations(source: SessionSource): () => void {
         if (id === newMachine()) abandonStart();
         forgetTarget(id, !change.machines?.some((row) => row.id === id));
       }
+      choose();
     });
   }
   const lastOpen = new Map<string, string>();
