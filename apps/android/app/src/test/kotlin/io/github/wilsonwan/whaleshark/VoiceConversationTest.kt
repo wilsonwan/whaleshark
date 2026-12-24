@@ -412,6 +412,17 @@ class VoiceConversationTest {
     }
 
     @Test
+    fun onlyTheAnswerIsReadAndNotTheNotesBeforeIt() = runTest {
+        val t = talk()
+        t.speak("run the tests")
+        t.fake.write("s", "I will run them now.")
+        t.fake.write("s", "All green.")
+        t.fake.play("s", Turn.TOOL)
+        t.run()
+        assertEquals(listOf("All green."), t.speaker.said)
+    }
+
+    @Test
     fun leavingTheFormBeforeAnythingIsSaidStartsNothing() = runTest {
         val (t, form) = form()
         form.close()

@@ -479,11 +479,12 @@ internal class VoiceConversation(
     private fun lastAgentSeq(composer: ComposerState) =
         agentItems(composer).maxOfOrNull { it.seq } ?: -1
 
+    /** The last thing the agent wrote after [after]: its answer, not its notes on the way. */
     private fun agentText(composer: ComposerState, after: Long) =
         agentItems(composer)
             .filter { it.seq > after }
-            .joinToString("\n\n") { (it.content as ItemContent.Agent).text }
-            .takeIf { it.isNotBlank() }
+            .map { (it.content as ItemContent.Agent).text }
+            .lastOrNull { it.isNotBlank() }
 
     /** Has what is said written into the draft. False when the conversation cannot go on. */
     private suspend fun listen(): Boolean {
