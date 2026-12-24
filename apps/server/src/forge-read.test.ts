@@ -5,7 +5,7 @@ import { ForgeCache, ForgeCursors } from "./forge-cache.ts";
 import { ForgeLogs } from "./forge-log.ts";
 import { forgePullWrites } from "./forge-pull-write.ts";
 import { forgeWrites } from "./forge-write.ts";
-import { forgeReads } from "./forge-read.ts";
+import { checkoutOf, forgeReads, resolveForge } from "./forge-read.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
 import { git, initRepository, testGitEnvironment } from "./git-test-support.ts";
@@ -242,6 +242,23 @@ test("each write reaches the selected forge once on the request used to check th
       expect(request.folders).toContain(folder);
       expect(args.at(-1)).toBe(request);
     }
+  } finally {
+    db.close();
+  }
+});
+
+test("a read for a confirmed account reaches the forge only while that account is signed in", async () => {
+  const { db, forge, forges, read } = fixture();
+  const readIssue = vi.spyOn(forge, "readIssue");
+  try {
+    const checkout = await checkoutOf(await resolveForge(forges, target));
+    const repository = { forge: forge.id, owner: "bay", name: "local" };
+    const readAs = (login: string) =>
+      read["forge.issue"]({ target, number: 41, expected: { repository, login, checkout } });
+    await expect(readAs("harbour")).rejects.toMatchObject({ code: "forge_conflict" });
+    expect(readIssue).not.toHaveBeenCalled();
+    expect(await readAs("river")).toMatchObject({ repository });
+    expect(readIssue).toHaveBeenCalledOnce();
   } finally {
     db.close();
   }
