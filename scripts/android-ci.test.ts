@@ -1,5 +1,14 @@
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Writable } from "node:stream";
@@ -148,11 +157,13 @@ test("Gradle runs tasks side by side and reuses results, while a real release st
   expect(release).not.toMatch(/actions\/(?:cache|android)\b|android-ci\.ts/);
 });
 
-test("save only new distributions, artifacts and build results", ({ onTestFinished }) => {
+const mainPush = { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" };
+
+function cacheSteps(onTestFinished: (done: () => void) => void) {
   const home = mkdtempSync(join(tmpdir(), "android-cache-"));
   onTestFinished(() => rmSync(home, { recursive: true, force: true }));
   const output = join(home, "output");
-  function step(command: string) {
+  function step(command: string, env: Record<string, string> = mainPush, status = "failure") {
     writeFileSync(output, "");
     execFileSync(process.execPath, [resolve("scripts/android-ci.ts"), command], {
       cwd: home,
@@ -162,6 +173,8 @@ test("save only new distributions, artifacts and build results", ({ onTestFinish
         USERPROFILE: home,
         RUNNER_TEMP: home,
         GITHUB_OUTPUT: output,
+        JOB_STATUS: status,
+        ...env,
       },
     });
     return readFileSync(output, "utf8").trim();
@@ -172,6 +185,11 @@ test("save only new distributions, artifacts and build results", ({ onTestFinish
     writeFileSync(file, "download");
     return file;
   }
+  return { step, add };
+}
+
+test("save only new distributions, artifacts and build results", ({ onTestFinished }) => {
+  const { step, add } = cacheSteps(onTestFinished);
   step("snapshot");
   add("wrapper/dists/gradle-bin/hash/gradle-bin.zip.lck");
   add("caches/modules-2/metadata-1/index.bin");
@@ -193,6 +211,47 @@ test("save only new distributions, artifacts and build results", ({ onTestFinish
   step("snapshot");
   add("caches/build-cache-1/2ef22cd9d316ab3174adccfd82c8f157");
   expect(step("added")).toBe("downloads=false\nbuild=true");
+});
+
+test("a pull request saves no Gradle cache, whatever it built", ({ onTestFinished }) => {
+  const { step, add } = cacheSteps(onTestFinished);
+  step("snapshot");
+  add("wrapper/dists/gradle-bin/hash/gradle-bin.zip.ok");
+  add("caches/build-cache-1/0024523b4bb60e6da4b7902fc459f31b");
+  for (const env of [
+    { GITHUB_EVENT_NAME: "pull_request", GITHUB_REF: "refs/pull/1/merge" },
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/other" },
+  ])
+    expect(step("added", env)).toBe("downloads=false\nbuild=false");
+  expect(step("added")).toBe("downloads=true\nbuild=true");
+});
+
+test.runIf(process.platform === "linux")(
+  "a passed job on main keeps the build results it used and drops the others",
+  ({ onTestFinished }) => {
+    const { step, add } = cacheSteps(onTestFinished);
+    const used = add("caches/build-cache-1/0024523b4bb60e6da4b7902fc459f31b");
+    const unused = add("caches/build-cache-1/2ef22cd9d316ab3174adccfd82c8f157");
+    step("snapshot");
+    step("added", mainPush, "success");
+    expect([used, unused].filter(existsSync)).toEqual([used, unused]);
+    utimesSync(used, new Date(), statSync(used).mtime);
+    step("added", mainPush, "cancelled");
+    expect(existsSync(unused)).toBe(true);
+    const added = add("caches/build-cache-1/38a1c1b6a4c5f3d29e1f0b7a6c5d4e3f");
+    step("added", mainPush, "success");
+    expect([used, unused, added].filter(existsSync)).toEqual([used, added]);
+  },
+);
+
+test("a run on main waits for the one before it and checks everything", () => {
+  const text = readFileSync(".github/workflows/check.yml", "utf8");
+  const { concurrency } = load(text) as { concurrency: Record<string, string> };
+  expect(concurrency).toEqual({
+    group: "check-${{ github.event.pull_request.number || github.ref }}",
+    "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+  });
+  expect(text).toContain("BEFORE: ${{ github.event.pull_request.base.sha }}\n");
 });
 
 function standIn(stderr: string, status: number) {
