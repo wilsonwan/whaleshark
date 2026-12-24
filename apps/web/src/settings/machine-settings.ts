@@ -6,7 +6,12 @@ import {
   type PermissionMode,
   type ProjectTrust,
 } from "../permissions";
-import type { BranchNamingChoice, NewSessionAgent, TitleWriter } from "@whaleshark/protocol";
+import {
+  newProjectsFolder,
+  type BranchNamingChoice,
+  type NewSessionAgent,
+  type TitleWriter,
+} from "@whaleshark/protocol";
 import type { MachineSettings, SettingsChange } from "../sessions";
 import type { Setting } from "./setting";
 
@@ -128,6 +133,13 @@ export const worktreeFolder: Setting<string | null> = {
   read: (settings) => settings.worktreeFolder,
   change: (value) => ({ worktreeFolder: value }),
   show: (value) => value ?? "Default",
+};
+
+export const projectsFolder: Setting<string | null> = {
+  id: "projectsFolder",
+  read: (settings) => settings.projectsFolder,
+  change: (value) => ({ projectsFolder: value }),
+  show: (value) => value ?? newProjectsFolder,
 };
 
 export const worktreeIdleDays = count("worktreeIdleDays", worktrees);

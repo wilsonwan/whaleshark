@@ -274,14 +274,15 @@ describe("starting through the caller's token", () => {
     const {
       session: { id },
     } = await launch({ agent: "limited", project: "other", model: "large", thinkingLevel: "low" });
-    await tick();
-    expect(data(id)).toMatchObject({
-      project: "other",
-      model: "large",
-      thinkingLevel: "low",
-      state: "needs-you",
-      request: { kind: "trust" },
-    });
+    await vi.waitFor(() =>
+      expect(data(id)).toMatchObject({
+        project: "other",
+        model: "large",
+        thinkingLevel: "low",
+        state: "needs-you",
+        request: { kind: "trust" },
+      }),
+    );
     expect(limited.opened).toHaveLength(0);
     const read = await result<{ items: unknown[] }>("session_read", { session: id });
     expect(read.items.at(-1)).toEqual({

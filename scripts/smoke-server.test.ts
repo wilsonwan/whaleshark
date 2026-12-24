@@ -82,7 +82,7 @@ describe.concurrent("a smoke run", () => {
       expect(project).toBe(join(home, smokeProjectName));
       expect(session).toBe(join(home, smokeSessionName));
       expect(readdirSync(home).sort()).toEqual([smokeProjectName, smokeSessionName]);
-      expect(readdirSync(session).sort()).toEqual([".git", "notes.txt"]);
+      expect(readdirSync(session).sort()).toEqual([".git", "AGENTS.md", "notes.txt"]);
       expect(statSync(join(session, "notes.txt")).isFile()).toBe(true);
       expect(statSync(project).isDirectory()).toBe(true);
       expect(readdirSync(project)).toEqual([]);

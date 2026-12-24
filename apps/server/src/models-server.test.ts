@@ -311,6 +311,7 @@ describe("on one server", () => {
   test("compacting in a project whose trust is ask, the trust request comes first and the compaction runs after the answer", async () => {
     const path = join(root, "ask");
     mkdirSync(path);
+    writeFileSync(join(path, "AGENTS.md"), "Whistle while you work.");
     const asking = (await client.client.call("projects.add", { path })).project.id;
     const session = await startSession(client, "fake", asking);
     await client.client.call("sessions.send", { session, text: "silent" });

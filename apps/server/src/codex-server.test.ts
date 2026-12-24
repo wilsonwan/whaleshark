@@ -489,6 +489,7 @@ describe("a turn", () => {
     const { server, client } = await shared.connected();
     const path = join(root, "asked");
     mkdirSync(path);
+    writeFileSync(join(path, "AGENTS.md"), "Whistle while you work.");
     const { id: project } = (await client.client.call("projects.add", { path })).project;
     const session = await codex(client, project);
     await client.client.call("sessions.send", { session, text: "default" });

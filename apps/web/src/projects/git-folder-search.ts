@@ -72,13 +72,13 @@ function group(
   };
 }
 
-const named = (folder: GitFolder, home: string): FoundFolder => ({
+export const named = (folder: GitFolder, home: string): FoundFolder => ({
   ...folder,
   name: folder.path.slice(folder.path.lastIndexOf("/") + 1),
   shown: shownPath(folder.path, home),
 });
 
-function shownPath(path: string, home: string): string {
+export function shownPath(path: string, home: string): string {
   if (path.startsWith(`${home}/`)) return `~${path.slice(home.length)}`;
   const drive = windowsDrivePath.exec(path);
   if (!drive) return path;
