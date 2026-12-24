@@ -336,13 +336,16 @@ class PicturesTest : ShellFixture() {
                 files.diffs["unstaged:new.png"] = binary("new.png")
             }
         awaitTag("change-0")
-        tap("change-0")
-        shown(2)
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            compose
+                .onAllNodesWithTag("picture-image", useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .size >= 2
+        }
         compose.onNodeWithText("Before").assertExists()
-        compose.onNodeWithText("After").assertExists()
-        tap("back")
-        settle()
-        tap("change-1")
+        compose.onAllNodesWithText("After").onFirst().assertExists()
+        tap("change-0")
         shown(1)
         compose.onNodeWithText("Before").assertDoesNotExist()
         assertEquals(3, fake.asked().size)

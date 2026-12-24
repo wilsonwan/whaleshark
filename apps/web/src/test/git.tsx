@@ -1,4 +1,6 @@
-import { act } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
+import { vi } from "vite-plus/test";
+import type { FileChange } from "../diff";
 import { showView } from "../history/history";
 import { createMockSource, type MockSource } from "../sessions/mock";
 import type { ForgeSignInSource, Session } from "../sessions";
@@ -6,6 +8,7 @@ import { showToolsTab } from "../shell/tools-tab";
 import { updateLayout, withTools } from "../layout/layout";
 import { renderApp } from "./app";
 import { project, session } from "./sessions";
+import { toolItem, userItem } from "./timeline";
 import type { MockFile, MockRepositoryInit } from "../git/mock-repository";
 import { createMockGitSource, type MockGitOptions, type MockGitSource } from "../git/mock-source";
 
@@ -105,4 +108,59 @@ export async function startPullRequest(...args: Parameters<typeof startGit>) {
   await openSession("s1");
   await showPullRequestTab();
   return app;
+}
+
+const edited = (path: string, ...lines: string[]): FileChange => ({
+  change: "modified",
+  path,
+  binary: false,
+  hunks: [
+    {
+      oldStart: 1,
+      newStart: 1,
+      lines: lines.map((line) => ({
+        kind: line[0] === "+" ? "added" : "removed",
+        text: line.slice(1),
+      })),
+    },
+  ],
+});
+
+/** Opens a session whose agent edited two files. `show` opens the changes. */
+export async function startWithEdits(state: "idle" | "working" = "idle") {
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [session("s1", { title: "Alpha", state })],
+    timelines: {
+      s1: [
+        userItem(1),
+        toolItem(2, {
+          kind: "edit",
+          changes: [
+            edited("/code/p1/src/a.ts", "-old one", "+new one", "+new two"),
+            edited("b.ts", "+other"),
+          ],
+        }),
+      ],
+    },
+  });
+  const send = vi.spyOn(source, "send");
+  const git = createMockGitSource({ repositories: { s1: repositoryOf() } });
+  const app = renderApp({ source, git });
+  await openSession("s1");
+  const show = async () => {
+    await act(async () => {
+      showToolsTab("changes");
+      await Promise.resolve();
+    });
+    const panel = screen.getByRole("tabpanel");
+    const file = await within(panel).findByRole("region", { name: "src/a.ts" });
+    return { panel, file };
+  };
+  const leave = () =>
+    act(async () => {
+      showToolsTab("git");
+      await Promise.resolve();
+    });
+  return { ...app, send, show, leave };
 }

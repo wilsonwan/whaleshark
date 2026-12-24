@@ -1,4 +1,10 @@
-export { DiffView, type LineSelection, useSeen } from "./DiffView";
+export {
+  type ChosenLine,
+  DiffView,
+  type LineComments,
+  type LineSelection,
+  useSeen,
+} from "./DiffView";
 export { languageForPath } from "./language";
 export {
   type ChangeKind,

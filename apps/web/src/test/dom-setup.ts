@@ -1,5 +1,6 @@
 import { cleanup } from "@testing-library/react";
 import { afterEach } from "vite-plus/test";
+import { resetComments } from "../changes";
 import { resetDrafts } from "../composer/drafts";
 import { forgetConversation } from "../conversation";
 import { resetComposerFocus } from "../composer/focus";
@@ -12,6 +13,7 @@ import { setToolsWide } from "../shell/tools-wide";
 afterEach(() => {
   cleanup();
   resetDrafts();
+  resetComments();
   leaveAllComputers();
   localStorage.clear();
   resetSavedSettings();

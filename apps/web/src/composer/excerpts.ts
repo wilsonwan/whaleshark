@@ -7,6 +7,8 @@ const kinds = {
         .map((line) => "> " + line)
         .join("\n"),
   },
+  /** Comments on lines, which name their places themselves. */
+  comments: { write: ({ text }: Excerpt) => text },
 };
 
 export type ExcerptKind = keyof typeof kinds;

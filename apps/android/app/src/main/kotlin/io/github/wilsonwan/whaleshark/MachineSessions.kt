@@ -35,6 +35,7 @@ internal class MachineSessions(
     awake: TimeSource = clock,
     private val recentModels: RecentModels = RecentModels(),
     private val keptChoices: KeptChoices = KeptChoices(),
+    val comments: KeptComments = KeptComments(),
 ) {
     /** What messages call this connection. */
     var name by mutableStateOf(name)
@@ -148,7 +149,7 @@ internal class MachineSessions(
     /** The terminal that each session's page showed last. */
     val shownTerminals = mutableMapOf<String, String>()
 
-    /** Which of the two lists the page with the files opens on. */
+    /** Whether the page with the files opens on the changes instead of on all files. */
     var filesShowChanges = true
 
     /** The file that the page with the files opens on, taken by the page as it opens. */

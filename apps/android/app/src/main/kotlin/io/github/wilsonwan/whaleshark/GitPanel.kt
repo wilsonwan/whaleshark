@@ -164,7 +164,7 @@ internal fun GitPanel(
                     MessageField(work.message, "git-message", running != GitStep.COMMIT) {
                         work.message = it
                     }
-                StepButton(step, running) {
+                StepButton(step, running, work) {
                     if (step == GitStep.PUBLISH) work.compose() else work.start(step)
                 }
             }
@@ -174,9 +174,14 @@ internal fun GitPanel(
 }
 
 @Composable
-private fun StepButton(step: GitStep, running: GitStep?, act: () -> Unit) =
+private fun StepButton(step: GitStep, running: GitStep?, work: GitWork, act: () -> Unit) =
     Action(
-        if (running == step) step.doing else step.label,
+        when {
+            running == step -> step.doing
+            step == GitStep.COMMIT && !work.allChosen ->
+                "Commit ${work.chosen.size} of ${work.choosable.size} files"
+            else -> step.label
+        },
         "git-next",
         Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
         enabled = running == null,
@@ -314,7 +319,7 @@ internal fun PullForm(machine: MachineSessions, changes: SessionChanges, detail:
                         if (untrusted(machine, work)) Trust(machine, work)
                         else {
                             Caption(plan(work, repository, form), Modifier.testTag("pull-plan"))
-                            StepButton(GitStep.PUBLISH, work.running, work::publish)
+                            StepButton(GitStep.PUBLISH, work.running, work, work::publish)
                         }
                     }
                 }

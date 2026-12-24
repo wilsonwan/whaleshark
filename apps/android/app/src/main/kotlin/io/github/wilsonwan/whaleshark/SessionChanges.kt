@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -16,6 +17,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 
 internal data class LineCounts(val added: Long, val removed: Long)
 
@@ -51,14 +53,21 @@ internal val GitEntry.isNew
 /** The session's changes since its last commit, as Git sees them. */
 internal class SessionChanges(private val machine: MachineSessions, val session: String) {
     val work = GitWork(machine, this)
+    val comments = ReviewComments(machine, session)
     val pictures = machine.pictures
 
+    /** Whether the page with the files shows the changes. */
     var showing by mutableStateOf(machine.filesShowChanges)
+        private set
+
+    /** Whether the person chooses which files go into the commit. */
+    var choosing by mutableStateOf(false)
 
     /** Starts anew for a page that opens. What was typed for a commit stays. */
     fun enter() {
         showing = machine.filesShowChanges
-        close()
+        choosing = false
+        comments.save()
         source = null
         status = null
         failure = null
@@ -74,34 +83,66 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
     var loading by mutableStateOf(false)
         private set
 
-    /**
-     * By path. A null value is a file whose lines Git does not count, such as a binary one, and a
-     * missing one a file not counted yet.
-     */
-    val counts = mutableStateMapOf<String, LineCounts?>()
+    /** What was read of the files, by path. One that changed since stays until it is read again. */
+    val files = mutableStateMapOf<String, ReviewedFile>()
 
-    var opened by mutableStateOf<OpenedChange?>(null)
-        private set
+    /** Why a file could not be read, by path. */
+    val failures = mutableStateMapOf<String, String>()
 
-    var opening by mutableStateOf<GitEntry?>(null)
-        private set
+    /** The files the person folded or unfolded, by path. */
+    private val folds = mutableStateMapOf<String, Boolean>()
 
-    var openFailure by mutableStateOf<String?>(null)
-        private set
-
-    /** How many times the status was read. The counts belong to the last one. */
+    /** How many times the status was read. */
     var reads by mutableIntStateOf(0)
         private set
 
-    private val counting = Semaphore(COUNTED_AT_ONCE)
+    /** The files that were read since the last status. */
+    private val current = mutableStateMapOf<String, Unit>()
+    private val reading = Semaphore(READ_AT_ONCE)
     private var task: Job? = null
-    private var diffTask: Job? = null
+    private var filesTask: Job? = null
     private var source: Connected? = null
+
+    private val entries
+        get() = status?.repository?.entries.orEmpty()
+
+    /** Whether every file is read on its own, instead of when its heading shows. */
+    val readsAll
+        get() = entries.size <= MOST_READ_AHEAD
+
+    /** The lines of all files, or null while some are not counted. */
+    val total by derivedStateOf {
+        val repository = status?.repository
+        val shown = entries.filter { it.sides.isNotEmpty() }
+        val whole = repository != null && repository.complete && !repository.truncated
+        if (!whole || shown.isEmpty() || shown.any { it.path !in current || it.path in failures })
+            null
+        else
+            shown
+                .mapNotNull { files[it.path]?.count }
+                .fold(LineCounts(0, 0)) { sum, file ->
+                    LineCounts(sum.added + file.added, sum.removed + file.removed)
+                }
+    }
+
+    fun folded(path: String) = folds[path] ?: ((files[path]?.lines ?: 0) > MOST_OPEN_LINES)
+
+    fun fold(path: String, folded: Boolean) {
+        folds[path] = folded
+    }
+
+    fun foldAll(folded: Boolean) {
+        for (entry in entries) folds[entry.path] = folded
+    }
+
+    val allFolded
+        get() = entries.all { folded(it.path) }
 
     fun observe(active: Boolean, connection: Connected?) {
         if (connection !== source) {
             source = connection
             task?.cancel()
+            filesTask?.cancel()
             loading = false
             if (active && connection != null) load()
         } else if (active && connection != null && status == null && !loading) load()
@@ -125,10 +166,16 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
     }
 
     private fun show(read: GitStatus) {
+        filesTask?.cancel()
         status = read
-        counts.clear()
+        val paths = entries.map { it.path }.toSet()
+        files.keys.retainAll(paths)
+        failures.clear()
+        current.clear()
         reads++
         work.accept(read.repository)
+        if (showing && readsAll)
+            filesTask = machine.scope.launch { for (entry in entries) launch { read(entry) } }
     }
 
     /** Shows the status that came with a change, or reads it again when none did. */
@@ -140,73 +187,38 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         show(read)
     }
 
-    /** Counts the lines of [entry] for its row. Cancelling gives up its turn. */
-    suspend fun count(entry: GitEntry) {
+    /** Reads what changed in [entry], once for each status. Cancelling gives up its turn. */
+    suspend fun read(entry: GitEntry) {
         val connection = source ?: return
-        val sides = entry.sides
-        if (sides.isEmpty() || entry.path in counts) return
-        val reading = reads
-        val diffs = counting.withPermit { sides.map { diff(connection, entry, it) } }
-        if (reading != reads || machine.connection !== connection) return
-        if (diffs.any { it == null }) return
-        counts[entry.path] =
-            diffs.fold<ForgeDiff?, LineCounts?>(LineCounts(0, 0)) { total, read ->
-                val count = read?.count()
-                if (total == null || count == null) null
-                else LineCounts(total.added + count.added, total.removed + count.removed)
-            }
-    }
-
-    private suspend fun diff(connection: Connected, entry: GitEntry, side: GitSide): ForgeDiff? {
-        val result =
-            machine.actions.gitDiff(
-                connection,
-                session,
-                entry.path,
-                side,
-                entry.oldPath.takeIf { side == GitSide.STAGED },
-            )
-        return (result as? SessionResult.Success)?.value
-    }
-
-    fun open(entry: GitEntry) {
-        val connection = source ?: return
-        diffTask?.cancel()
-        opening = entry
-        openFailure = null
-        diffTask =
-            machine.scope.launch {
-                val sides = mutableListOf<Pair<GitSide, ForgeDiff>>()
-                for (side in entry.sides) {
-                    val result =
-                        machine.actions.gitDiff(
-                            connection,
-                            session,
-                            entry.path,
-                            side,
-                            entry.oldPath.takeIf { side == GitSide.STAGED },
-                        )
-                    if (opening !== entry) return@launch
-                    when (result) {
-                        is SessionResult.Failure -> {
-                            openFailure = result.displayMessage()
-                            return@launch
-                        }
-                        is SessionResult.Success -> sides += side to result.value
-                    }
+        val at = reads
+        if (entry.sides.isEmpty() || entry.path in current) return
+        reading.withPermit {
+            if (at != reads || entry.path in current) return
+            val sides = mutableListOf<Pair<GitSide, ForgeDiff>>()
+            var failed: String? = null
+            for (side in entry.sides) {
+                val old = entry.oldPath.takeIf { side == GitSide.STAGED }
+                val result = machine.actions.gitDiff(connection, session, entry.path, side, old)
+                when (result) {
+                    is SessionResult.Failure -> failed = result.displayMessage()
+                    is SessionResult.Success -> sides += side to result.value
                 }
-                opened = OpenedChange(entry, sides, pictures.stamp())
+                if (failed != null) break
             }
+            val change = OpenedChange(entry, sides, pictures.stamp())
+            val file =
+                if (failed == null) withContext(machine.worker) { reviewed(change) } else null
+            if (at != reads || machine.connection !== connection) return
+            if (file != null) files[entry.path] = file
+            if (failed != null) failures[entry.path] = failed
+            current[entry.path] = Unit
+        }
     }
 
-    /** False when no change was open. */
-    fun close(): Boolean {
-        if (opening == null && opened == null) return false
-        diffTask?.cancel()
-        opening = null
-        opened = null
-        openFailure = null
-        return true
+    fun readAgain(entry: GitEntry) {
+        failures.remove(entry.path)
+        current.remove(entry.path)
+        machine.scope.launch { read(entry) }
     }
 
     /** What the files of [folder], a path in the session's working folder, hold of the changes. */
@@ -235,6 +247,8 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
     }
 
     private companion object {
-        const val COUNTED_AT_ONCE = 4
+        const val READ_AT_ONCE = 4
+        const val MOST_READ_AHEAD = 50
+        const val MOST_OPEN_LINES = 1000
     }
 }

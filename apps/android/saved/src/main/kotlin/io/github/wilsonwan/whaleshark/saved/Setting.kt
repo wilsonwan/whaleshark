@@ -233,6 +233,7 @@ object SettingNames {
             "codeTextSize",
             "sidebar.width",
             "tools.width",
+            "changes.wrap",
             "bottom.height",
             "forge.width",
             "automations.width",

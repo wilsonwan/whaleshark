@@ -167,6 +167,7 @@ open class WhalesharkApp : Application() {
         )
     private val recentModels = RecentModels(scope, this)
     private val keptChoices = KeptChoices(scope, this)
+    private val comments = KeptComments(scope, this)
     internal val added = AddedConnections(scope, this)
     internal val answers
         get() = drafts.answers
@@ -191,6 +192,7 @@ open class WhalesharkApp : Application() {
                 drafts = drafts,
                 recentModels = recentModels,
                 keptChoices = keptChoices,
+                comments = comments,
                 awake = SleepingClock,
             )
             .also { sessions ->
@@ -215,6 +217,7 @@ open class WhalesharkApp : Application() {
         phone = PhoneSettings(scope, this, shared = shared)
         scope.launch { recentModels.load() }
         scope.launch { keptChoices.load() }
+        scope.launch { comments.load() }
         reading = ReadingSettings(scope, this, shared = shared)
         voice = VoiceSettings(scope, this, shared = shared)
         readAloudSettings = ReadAloudSettings(scope, this, shared = shared)
@@ -232,6 +235,7 @@ open class WhalesharkApp : Application() {
                     drafts.removeMachine(machine)
                     recentModels.forget(machine)
                     keptChoices.forget(machine)
+                    comments.forget(machine)
                 },
                 voice::rename,
                 added,

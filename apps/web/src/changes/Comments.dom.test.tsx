@@ -1,0 +1,92 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { expect, test } from "vite-plus/test";
+import { startWithEdits } from "../test/git";
+import { resetComments } from "./index";
+
+test("comments on lines wait, can be changed, removed and brought back, and go to the session in one message", async () => {
+  const { user, send, show } = await startWithEdits();
+  const { panel, file } = await show();
+  await user.click(within(file).getByRole("button", { name: "Comment on line 1" }));
+  await user.type(within(file).getByRole("textbox", { name: "Comment" }), "Name it{Enter}");
+  await user.click(within(file).getByRole("button", { name: "Comment on removed line 1" }));
+  expect(within(panel).getByRole("button", { name: "Send 1 comment" })).toBeTruthy();
+  await user.keyboard("Keep this");
+  await user.click(within(file).getByRole("button", { name: "Add" }));
+  await user.click(within(panel).getByRole("button", { name: "Comment on line 2" }));
+  await user.keyboard("Not this{Escape}");
+  expect(within(panel).queryByText("Not this")).toBeNull();
+
+  await user.click(within(file).getByRole("button", { name: "Change the comment: Name it" }));
+  await user.keyboard(" well{Enter}");
+  within(file).getByText("Name it well");
+
+  await user.click(within(panel).getByRole("button", { name: "Show the comments" }));
+  const list = await screen.findByRole("dialog", { name: "Comments" });
+  within(list).getByText("src/a.ts, removed line 1");
+  await user.click(within(list).getAllByRole("button", { name: "Remove the comment" })[0]!);
+  await user.keyboard("{Escape}");
+  expect(within(file).queryByText("Name it well")).toBeNull();
+  await user.click(await within(panel).findByRole("button", { name: "Undo" }));
+
+  await user.click(within(panel).getByRole("button", { name: "Send 2 comments" }));
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    "s1",
+    [
+      "src/a.ts, removed line 1\n> old one\n\nKeep this",
+      "src/a.ts, line 1\n> new one\n\nName it well",
+    ].join("\n\n"),
+    "start",
+  );
+  await waitFor(() => expect(within(panel).queryByRole("button", { name: /^Send/ })).toBeNull());
+  expect(within(file).queryByText("Keep this")).toBeNull();
+});
+
+test("the comments can go into the message box, to write more around them", async () => {
+  const { user, send, show } = await startWithEdits();
+  const { panel, file } = await show();
+  await user.click(within(file).getByRole("button", { name: "Comment on line 1" }));
+  await user.keyboard("Name it{Enter}");
+  await user.click(within(panel).getByRole("button", { name: "Add to message" }));
+  expect(within(panel).queryByRole("button", { name: /^Send/ })).toBeNull();
+  const field = screen.getByRole("textbox", { name: /^Message/ });
+  expect(document.activeElement).toBe(field);
+  screen.getByRole("group", { name: "Words from 1 comment" });
+  await user.keyboard("Then run the tests{Enter}");
+  await waitFor(() => expect(send).toHaveBeenCalled());
+  expect(send.mock.lastCall?.[1]).toBe(
+    "src/a.ts, line 1\n> new one\n\nName it\n\nThen run the tests",
+  );
+});
+
+test("a comment that could not be sent stays with the reason, and what is typed or waits is there again after the page was left or the app closed", async () => {
+  const { user, send, show, leave } = await startWithEdits("working");
+  const { panel, file } = await show();
+  await user.click(within(panel).getByRole("button", { name: "Side by side" }));
+  await user.click(within(file).getByRole("button", { name: "Comment on line 2" }));
+  await user.keyboard("Half a tho");
+  await leave();
+  const again = await show();
+  await user.type(within(again.file).getByRole("textbox", { name: "Comment" }), "ught{Enter}");
+  send.mockResolvedValueOnce({
+    ok: false,
+    failure: { code: "connection_lost", message: "The connection was lost." },
+  });
+  await user.click(within(again.panel).getByRole("button", { name: "Send 1 comment" }));
+  expect(send.mock.lastCall?.[2]).not.toBe("start");
+  within(again.panel).getByText("The connection was lost.");
+  within(again.file).getByText("Half a thought");
+
+  resetComments();
+  await leave();
+  within((await show()).file).getByText("Half a thought");
+});
+
+test("long lines wrap at first, and turning that off is remembered", async () => {
+  const { user, show, leave } = await startWithEdits();
+  const wrap = (panel: HTMLElement) => within(panel).getByRole("button", { name: "Wrap lines" });
+  const { panel } = await show();
+  expect(wrap(panel).getAttribute("aria-pressed")).toBe("true");
+  await user.click(wrap(panel));
+  await leave();
+  expect(wrap((await show()).panel).getAttribute("aria-pressed")).toBe("false");
+});

@@ -91,13 +91,24 @@ single subagent. Then there is no such button.
 
 On the desktop, press **Tools pane** and open **Changes**. Choose what to see: **Last turn**, **This
 session**, **Not committed** or **Against base branch**. **Files** shows the whole project. On the phone,
-choose **Changes** in the menu of a session. A changed picture shows before and after.
+choose **Changes** in the menu of a session: all changed files are on one page, and tapping the name of
+a file folds it. A changed picture shows before and after.
 
-If you do not like a change, say so in the session, or undo it with Git.
+If you do not like a change, comment on its line:
+
+1. On the desktop, click the number of the line. On the phone, tap the line.
+2. Write what you want and press **Add**. The comment waits under its line. You can change it, remove
+   it, and add more.
+3. Press **Send comments**. All of them go to the session in one message, each with its file and line.
+   To write more around them, choose **Add to message** instead, in the menu of the page on the phone.
+
+Comments that wait stay on that device, also after you close the app. Any key in them is hidden there.
+The desktop remembers whether long lines wrap.
 
 ## Commit and push from the phone
 
-1. In the menu of the session, choose **Changes**. All files are chosen. Uncheck the ones to leave out.
+1. In the menu of the session, choose **Changes**. All files are chosen. To leave some out, press
+   **Choose files** in the menu of that page.
 2. Write a message and press **Commit**.
 3. The button at the bottom then offers what comes next: **Pull**, **Push** or **Open pull request**.
 
