@@ -326,13 +326,7 @@ export class Updates {
     const newest = found && (!known || newer(found.version, known.version)) ? found : known;
     if (!newest) throw Error();
     this.offer = newest;
-    this.change({
-      kind: "available",
-      result: "available",
-      version: newest.version,
-      offerId: this.next,
-      checked: Date.now(),
-    });
+    this.change({ version: newest.version, checked: Date.now() });
     signal.throwIfAborted();
     return newest;
   }
@@ -357,15 +351,7 @@ export class Updates {
     try {
       await this.quiet(signal);
       signal.throwIfAborted();
-      this.change({
-        kind: "checking",
-        result: undefined,
-        reason: undefined,
-        dismissed: undefined,
-        version: undefined,
-        offerId: undefined,
-        checked: undefined,
-      });
+      this.change({ kind: "downloading", received: 0, reason: undefined, dismissed: undefined });
       const chosen = await this.newest(offer, signal);
       offer = chosen;
       const handoff: Handoff = {

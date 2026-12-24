@@ -262,9 +262,26 @@ test("a download takes the newest release, though the offer was for one before i
   await updates.download(version, updates.snapshot().offerId);
   expect(feed.image.mock.calls[0]?.[0]).toEqual(newest);
   expect(updates.snapshot()).toMatchObject({ kind: "ready", version: "1.2.4" });
-  expect(states[0]).toMatchObject({ kind: "checking", canDownload: true });
-  for (const field of ["result", "version", "offerId", "checked", "received"] as const)
-    expect(states[0]?.[field]).toBeUndefined();
+  expect(states[0]).toMatchObject({ kind: "downloading", received: 0, version });
+  for (const state of states)
+    expect(state).toMatchObject({ result: "available", version: expect.any(String) });
+});
+
+test("a download can be cancelled while it asks for the newest release, and the offer stays", async () => {
+  const { updates } = await start();
+  feed.check.mockImplementationOnce(
+    (signal) =>
+      new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason));
+      }),
+  );
+  const download = updates.download(version, updates.snapshot().offerId);
+  await vi.waitFor(() => expect(feed.check).toHaveBeenCalledTimes(2));
+  updates.cancel();
+  await download;
+  expect(updates.snapshot()).toMatchObject({ kind: "available", result: "available", version });
+  expect(updates.snapshot().received).toBeUndefined();
+  expect(feed.image).not.toHaveBeenCalled();
 });
 
 test("a download goes on with the offer when no newer release can be learned", async () => {
@@ -610,7 +627,7 @@ test("an upload starting during staging delays the request and download progress
   const pending = updates.download(version, 1);
   await waiting;
   expect(feed.image).not.toHaveBeenCalled();
-  expect(states.some((state) => state.kind === "downloading")).toBe(false);
+  expect(states.some((state) => state.received)).toBe(false);
   page.busy("upload", false);
   await pending;
   expect(feed.image).toHaveBeenCalledOnce();
@@ -883,7 +900,12 @@ test("an offer from an earlier start is downloaded only after the release is rea
   feed.check.mockRejectedValueOnce(Error("offline"));
   await updates.download(version, updates.snapshot().offerId);
   expect(feed.image).not.toHaveBeenCalled();
-  expect(updates.snapshot()).toMatchObject({ kind: "failed", reason: "download" });
+  expect(updates.snapshot()).toMatchObject({
+    kind: "failed",
+    reason: "download",
+    result: "available",
+    version,
+  });
   updates.stop();
   const again = await launch();
   await again.updates.download(version, again.updates.snapshot().offerId);
