@@ -185,4 +185,21 @@ class PresentationTest {
             assertEquals(text, ago(now - minutes * 60000L, now, ZoneOffset.UTC))
         }
     }
+
+    @Test
+    fun daysInWords() {
+        val now = Instant.parse("2026-03-19T08:00:00Z").toEpochMilli()
+        for ((hours, text) in
+            mapOf(
+                -1 to "today",
+                7 to "today",
+                9 to "yesterday",
+                72 to "3 days ago",
+                7 * 24 to "last week",
+                14 * 24 to "5 Mar",
+                365 * 24 to "19 Mar 2025",
+            )) {
+            assertEquals(text, daysAgo(now - hours * 3_600_000L, now, ZoneOffset.UTC))
+        }
+    }
 }

@@ -7,20 +7,7 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** The ways to add a project. */
-internal enum class AddWay {
-    NEW,
-    GITHUB,
-    EXISTING,
-}
-
-internal class FolderBrowser(
-    private val machine: MachineSessions,
-    /** The way the person chose, or null until they chose. */
-    way: AddWay? = null,
-) {
-    /** What to clone, for as long as this is open. */
-    val repositories by lazy { RepositoryForm(machine) }
+internal class FolderBrowser(private val machine: MachineSessions) {
     private var source by mutableStateOf<Connected?>(null)
     private var epoch by mutableStateOf<String?>(null)
     private var wait: Job? = null
@@ -54,54 +41,10 @@ internal class FolderBrowser(
 
     private var failedAdd by mutableStateOf<FailedAdd?>(null)
 
-    var chosen by mutableStateOf(way)
-        private set
-
     private var repositoriesHere by mutableStateOf(emptySet<String>())
-    private var codeAtHome by mutableStateOf(false)
-
-    var newName by mutableStateOf(Draft())
-        private set
-
-    var newError by mutableStateOf<String?>(null)
-        private set
-
-    /** At first a new folder when there is no project to be seen, else one that is there. */
-    fun way(connection: Connected, directory: DirectorySnapshot): AddWay {
-        val makes = NEW_FOLDER in connection.features
-        val first =
-            if (makes && directory.projects().isEmpty() && !codeAtHome) AddWay.NEW
-            else AddWay.EXISTING
-        return chosen?.takeIf { it != AddWay.NEW || makes } ?: first
-    }
 
     /** Whether a list of folders showed that [path] is a Git repository. */
     fun isRepository(path: String) = path in repositoriesHere
-
-    fun choose(way: AddWay) {
-        chosen = way
-    }
-
-    fun nameFolder(text: String) {
-        newName = newName.edit(text, MAX_RENAME_INPUT)
-        newError = null
-        chosen = AddWay.NEW
-    }
-
-    val newNameError
-        get() =
-            newName.warning("Names", MAX_RENAME_INPUT)
-                ?: newError
-                ?: if (newName.text.isNotBlank() && folderName(newName.text) == null)
-                    "Choose another name. It cannot contain a slash or start with a dash, and it cannot be very long."
-                else null
-
-    fun refusedNew(name: String, failure: SessionResult.Failure) {
-        newError =
-            if (failure.code == ErrorCodes.ALREADY_EXISTS)
-                "There is already something named ${name.marked()} in $NEW_PROJECTS_FOLDER. Choose another name."
-            else failure.projectMessage()
-    }
 
     val addError
         get() = failedAdd?.message
@@ -126,7 +69,6 @@ internal class FolderBrowser(
         get() = directory.cursor?.epoch
 
     fun observe() {
-        repositories.observe()
         val snapshot = directory
         failedAdd?.let {
             if (it.uncertain && it.cursor != snapshot.cursor && snapshot.projectAt(it.path) != null)
@@ -215,8 +157,6 @@ internal class FolderBrowser(
                 val row = result.value
                 if (duplicate != null && row.path != duplicate) return
                 listed = row
-                if (row.path == row.home)
-                    codeAtHome = row.entries.any { it.git || it.project != null }
                 repositoriesHere =
                     repositoriesHere +
                         row.entries.filter { it.git }.map { entryPath(row.path, it.name) }

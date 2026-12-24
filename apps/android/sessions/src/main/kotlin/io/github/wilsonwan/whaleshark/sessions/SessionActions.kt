@@ -456,13 +456,19 @@ class SessionActions(
     suspend fun folders(connection: Connected, path: String?, hidden: Boolean) =
         withContext(dispatcher) { client.call(listFolders(path, hidden), writeOn = connection) }
 
-    /** Asks about clones and the repositories projects are. */
+    /** Asks about clones, the repositories projects are, and where projects may come from. */
     suspend fun <T> clones(connection: Connected, call: SessionCall<T>) =
         withContext(dispatcher) {
             require(
                 call.method.name.startsWith("clones.") ||
                     call.method.name in
-                        setOf("projects.clone", "projects.repositories", "projects.bring")
+                        setOf(
+                            "projects.clone",
+                            "projects.repositories",
+                            "projects.bring",
+                            "projects.places",
+                            "projects.toTrust",
+                        )
             )
             client.call(call, writeOn = connection)
         }

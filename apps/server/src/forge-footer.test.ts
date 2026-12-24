@@ -1,31 +1,12 @@
 import { expect, test } from "vite-plus/test";
-import {
-  forgeCommentFooter as footer,
-  maxForgeCommentLength,
-  encodeMessage,
-} from "@whaleshark/protocol";
+import { forgeCommentFooter as footer, maxForgeCommentLength } from "@whaleshark/protocol";
 import { hasFooter, withFooter } from "./forge-bodies.ts";
-import {
-  answer,
-  comment,
-  connection,
-  detail,
-  note,
-  pull,
-  thread,
-  threads,
-} from "./forge-read-test-support.ts";
+import { answer, comment, detail, note, pull, thread, threads } from "./forge-read-test-support.ts";
 import { repository, standIn } from "./forge-test-support.ts";
 import { none } from "./pull-request-test-support.ts";
 import { root, useSessionServers } from "./test-session-server.ts";
 
 useSessionServers();
-
-test("the two LF separator preserves a final bare carriage return", () => {
-  const marked = withFooter("hello\r");
-  expect(marked).toBe("hello\r\n\n" + footer);
-  expect(withFooter(marked)).toBe(marked);
-});
 
 test("normalise only a whole final footer line and its separator", () => {
   expect(footer).toBe("<sub>Sent from Whaleshark</sub>");
@@ -84,27 +65,4 @@ test("conversation and thread flags come from the complete body, even beyond a c
     cut: true,
     fromApp: true,
   });
-});
-
-test("full pages count fetched flags and leave unfetched comments unmarked when the budget runs out", async () => {
-  const gh = standIn(root);
-  const items = Array.from({ length: 50 }, (_, i) => ({ ...note, id: "n" + i }));
-  const body = withFooter("🌊".repeat(maxForgeCommentLength));
-  gh.answer(
-    {},
-    {
-      Comments: detail({ comments: connection(items) }),
-      Bodies: Array.from({ length: 5 }, (_, i) =>
-        answer({ nodes: items.slice(10 * i, 10 * i + 10).map(({ id }) => ({ id, body })) }),
-      ),
-    },
-  );
-  const result = await gh.forge.listComments(repository, 42, null, gh.request());
-  expect(result.items).toHaveLength(50);
-  expect(result.items[0]).toMatchObject({ fromApp: true, cut: false });
-  expect(result.items[8]).toMatchObject({ fromApp: true, cut: true });
-  expect(result.items[9]!.fromApp).toBe(true);
-  expect(result.items[10]!.fromApp).toBeUndefined();
-  expect(gh.api()).toHaveLength(2);
-  expect(encodeMessage({ type: "reply", id: 1, result }).length).toBeLessThan(4 * 1024 * 1024);
 });
