@@ -41,7 +41,7 @@ export function useStartGate(source: SessionSource) {
     if (gettingStartedDone()) return;
     let decided = false;
     const decide = () => {
-      if (decided) return;
+      if (decided || gettingStartedDone()) return;
       const decision = startDecision(source);
       if (decision === "wait") return;
       decided = true;

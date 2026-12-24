@@ -1,3 +1,4 @@
+export { addedIsShown, noteAdded, useAddedComputer } from "./added";
 export { ConnectionIcon, iconChoices } from "./ConnectionIcon";
 export {
   chosenConnection,

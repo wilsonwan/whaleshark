@@ -1,7 +1,7 @@
-import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { AgentMark } from "../agent-line";
-import { canRun, listAgents, type AgentList } from "../new-session";
-import { useConnection, useSource, type Agent } from "../sessions";
+import { canRun, type AgentList } from "../new-session";
+import type { Agent } from "../sessions";
 import { useSetting } from "../settings";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
@@ -10,8 +10,7 @@ import { agentPreferences, isOff, withSetup } from "./preferences";
 import { states, stateWords } from "./setup";
 import { InstallNote, installWords } from "./InstallNote";
 import { InstallState, SetupActions } from "./SetupActions";
-import { setupsOf } from "./setups";
-import { SetupDialog, type Selection } from "./SetupDialog";
+import { useSetupHere } from "./setup-here";
 
 function stateText(agent: Agent, off: boolean): string {
   if (off) return "Turned off";
@@ -46,20 +45,13 @@ export function AgentCards({
   chosen: string | null;
   onChoose: (agent: string) => void;
 }) {
-  const source = useSource();
-  const connection = useConnection();
-  const setups = setupsOf(
-    source,
-    connection.source === "server" ? (connection.state.machine ?? "") : "",
-  );
-  useSyncExternalStore(setups.subscribe, setups.snapshot, setups.snapshot);
-  const [selection, select] = useState<Selection | null>(null);
-  const opener = useRef<Element | null>(null);
-  const open = (next: Selection | null) => {
-    if (!selection) opener.current = document.activeElement;
-    select(next);
-  };
   const cards = useRef<HTMLDivElement>(null);
+  const { setups, open, dialog, failure } = useSetupHere({
+    list,
+    place,
+    focusInstead: () =>
+      cards.current?.querySelector<HTMLElement>("[role=radio][aria-checked=true]"),
+  });
   const preferences = useSetting(agentPreferences, true);
   const card = (agent: Agent) => {
     const off = isOff(preferences.value?.agentPreferences, agent.id);
@@ -124,7 +116,7 @@ export function AgentCards({
   };
   const found = agents.filter((agent) => agent.state !== "missing");
   const missing = agents.filter((agent) => agent.state === "missing");
-  const failure = preferences.failure ?? (selection ? null : setups.error);
+  const problem = preferences.failure ?? failure;
   return (
     <>
       <ChoiceCards
@@ -141,27 +133,12 @@ export function AgentCards({
           </Cards>
         )}
       </ChoiceCards>
-      {failure && (
+      {problem && (
         <p role="alert" className="text-small text-error wrap-anywhere">
-          {failure}
+          {problem}
         </p>
       )}
-      {selection && (
-        <SetupDialog
-          key={selection.run?.summary.id ?? selection.action}
-          setups={setups}
-          selection={selection}
-          machine={place}
-          select={select}
-          list={list}
-          reload={() => listAgents(source)}
-          finalFocus={() =>
-            (!opener.current?.isConnected &&
-              cards.current?.querySelector<HTMLElement>("[role=radio][aria-checked=true]")) ||
-            true
-          }
-        />
-      )}
+      {dialog}
     </>
   );
 }

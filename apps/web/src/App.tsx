@@ -49,13 +49,14 @@ import { PhonesAfterUpdate } from "./phones";
 import { CommandPalette } from "./palette/CommandPalette";
 import { useNewMachine } from "./new-session/memory";
 import { abandonStart } from "./new-session/start";
+import { ComputerReady } from "./computer-ready";
 import { BringingFollower, CloneFollower, UnusedProjectSettings } from "./projects";
 import { AddProjectDialog } from "./projects/AddProjectDialog";
 import { setCommandSource } from "./sessions/current";
 import { ownScope, useScopeChoice } from "./settings/scope";
 import { SettingsWindow } from "./settings/SettingsWindow";
 import { ReadAloudProvider, deviceSpeech, createPlayer, webAudioOutput } from "./read-aloud";
-import { useLinuxSetupGate, useStartGate } from "./start";
+import { finishGettingStarted, useLinuxSetupGate, useStartGate } from "./start";
 import { CleanupOverlay } from "./worktrees/CleanupDialog";
 import { useOverlays } from "./shell/overlays";
 import { CrashBoundary } from "./shell/CrashBoundary";
@@ -287,6 +288,7 @@ function AppContent({
                             </Voice>
                           </SourceProvider>
                           <AddProjectDialog />
+                          <ComputerReady onFirst={finishGettingStarted} />
                           <OfferedPrompt />
                           <CloneFollower />
                           <BringingFollower />
