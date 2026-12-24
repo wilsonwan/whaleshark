@@ -30,7 +30,8 @@ your own computers.
 ## The record of what happened
 
 The server keeps a record of what it did and how long that took, so that you can find out why
-something was slow or failed. It is on by default because it never leaves the computer.
+something was slow or failed. It is on by default because it stays on the computer. It leaves it only
+if you [name a receiver](#send-the-record-to-a-receiver) or make a file to pass on.
 
 The apps add what you waited for there: how long opening a session, sending a message and connecting
 took, and whether it worked. An app gives that only to the computer it was about. What it could not
@@ -69,6 +70,30 @@ seven days. In a terminal, this makes a file from the last three hours of one co
 - It is plain text with one entry on each line. Read it before you pass it on.
 - Nothing sends it or attaches it to a report. You do that yourself.
 
+### Send the record to a receiver
+
+If you run a telemetry service of your own, a computer can send its record there. This is off, and
+nothing is sent, until you give an address. Each computer has its own setting, on the desktop:
+
+1. Open **Settings**, then **Diagnostics**.
+2. At **Send the record to a receiver**, press **Set up…**.
+3. Type the address, and a key if the service wants one. It must take OpenTelemetry (OTLP) over HTTP as
+   JSON, with the key as a bearer token.
+4. Press **Test**. This sends two empty messages.
+5. Press **Save**.
+
+From then on the computer sends each new entry of its record, with the same content as the record and
+nothing from before. The ids are sent too, so the receiver can tell your sessions and computers apart, but
+not what they are called. The receiver also sees the internet address the computer sends from.
+
+- **The address** must use `https://`. `http://` works only for a service on the same computer.
+- **The key** is stored on the computer that sends, in `~/.whaleshark/record-receiver`. Only your user
+  can read it, and no app gets it back.
+- **When the receiver does not answer**, the computer tries again for as long as it runs, and keeps at
+  most 4 MB waiting in its memory. What is lost there is still in the record on the computer.
+- **To stop**, press **Edit…**, then **Stop sending**. That deletes the address and the key. Turning off
+  the record stops it too.
+
 ## What goes to others
 
 - **The company behind the agent** gets what the agent sends it: your messages, and the code and
@@ -83,6 +108,8 @@ seven days. In a terminal, this makes a file from the last three hours of one co
   choose holds the key and sends the text.
 - **One key for each company** serves both dictation and read aloud on a computer, unless you add a
   separate one. You still allow each of the two on its own. A custom address never shares its key.
+- **A receiver of the record**, if you [name one](#send-the-record-to-a-receiver), gets the record of
+  what happened from the computer you set it for.
 - **GitHub** gets what you publish, and is asked about the pull requests of your projects, if you are
   signed in there.
 - **Git** can contact the place your project comes from, for example before it makes a worktree.

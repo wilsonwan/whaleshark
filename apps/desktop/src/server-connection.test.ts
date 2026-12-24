@@ -116,6 +116,7 @@ describe("hello and states", () => {
         "hub-mcp",
         "record",
         "diagnostics",
+        "record-receiver",
         "portForwardStreams",
         "phoneDoor",
         "hub-reach",

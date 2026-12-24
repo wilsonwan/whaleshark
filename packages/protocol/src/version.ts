@@ -7,6 +7,7 @@ import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
 import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
+import { recordReceiverFeature } from "./record-receiver.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
 
 /**
@@ -47,6 +48,7 @@ export const supportedFeatures: readonly string[] = [
   hubMcpFeature,
   recordFeature,
   diagnosticsFeature,
+  recordReceiverFeature,
 ];
 
 /**
@@ -95,6 +97,8 @@ export const androidAppName = "whaleshark-android";
  * `record.export`.
  * `diagnostics`: it says what was slow or failed with `record.report`.
  * `queue-edits`: it changes a queued message in its place with `sessions.editQueued`.
+ * `record-receiver`: it can send its record to a receiver of the person, with the methods
+ * `record.receiver`, `record.setReceiver`, `record.removeReceiver` and `record.testReceiver`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -131,6 +135,7 @@ export const serverFeatures: readonly string[] = [
   recordFeature,
   diagnosticsFeature,
   queueEditsFeature,
+  recordReceiverFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

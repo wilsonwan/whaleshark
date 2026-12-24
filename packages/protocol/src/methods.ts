@@ -6,6 +6,7 @@ import { imageMethods } from "./images.ts";
 import { portMethods } from "./ports.ts";
 import { diagnosticsMethods } from "./diagnostics.ts";
 import { recordMethods } from "./record.ts";
+import { recordReceiverMethods } from "./record-receiver.ts";
 import { linkMethods } from "./links.ts";
 import { pullRequestMethods } from "./pull-requests.ts";
 import { forgeMethods } from "./forge.ts";
@@ -378,6 +379,7 @@ export const methods = {
   ...imageMethods,
   ...portMethods,
   ...recordMethods,
+  ...recordReceiverMethods,
   ...diagnosticsMethods,
   ...forgeMethods,
   ...forgeSignInMethods,

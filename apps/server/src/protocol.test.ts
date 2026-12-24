@@ -138,6 +138,7 @@ describe("hello and ping", () => {
         "record",
         "diagnostics",
         "queue-edits",
+        "record-receiver",
       ],
       app: { name: "whaleshark-server", version },
     };

@@ -139,6 +139,11 @@ export const settingsItems: readonly SettingsItem[] = [
   },
   {
     page: "diagnostics",
+    name: "Send the record to a receiver",
+    terms: "opentelemetry otlp telemetry export collector address key off",
+  },
+  {
+    page: "diagnostics",
     name: "Save to a file",
     terms: "diagnostics export slow errors log telemetry performance report",
   },

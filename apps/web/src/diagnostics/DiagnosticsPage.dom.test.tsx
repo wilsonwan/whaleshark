@@ -357,3 +357,77 @@ test("Save to a file joins the records and names the computers that are left out
   );
   expect(sources[0]!.exportRecord).toHaveBeenCalledWith(168);
 });
+
+test("a receiver is set, tested and removed on one computer, and its key is not shown again", async () => {
+  const { page, user, sources } = await open([
+    { name: "desk", answer: answers(report()) },
+    { name: "shelf", answer: answers(report()) },
+  ]);
+  const shelf = sources[1]!;
+  const set = vi.spyOn(shelf, "setRecordReceiver");
+  const tested = vi
+    .spyOn(shelf, "testRecordReceiver")
+    .mockResolvedValueOnce(failed("The receiver refused the key."));
+  const row = () =>
+    within(
+      page
+        .getByText("Send the record of shelf to a receiver")
+        .closest<HTMLElement>("[data-setting-name]")!,
+    );
+  const edit = async (button: string) => {
+    await user.click(await row().findByRole("button", { name: button }));
+    return within(await screen.findByRole("dialog", { name: "Send the record of shelf" }));
+  };
+  const address = "https://telemetry.example.org";
+
+  let dialog = await edit("Set up…");
+  const save = () => dialog.getByRole<HTMLButtonElement>("button", { name: "Save" });
+  const press = (name: string) => user.click(dialog.getByRole("button", { name }));
+  expect(save().disabled).toBe(true);
+  await user.type(dialog.getByLabelText("Address"), "http://telemetry.example.org");
+  expect(dialog.getByRole("alert").textContent).toContain("Use HTTPS");
+  expect(save().disabled).toBe(true);
+  await user.clear(dialog.getByLabelText("Address"));
+  await user.type(dialog.getByLabelText("Address"), address);
+  await user.type(dialog.getByLabelText("Key"), "made-up-key");
+  await press("Test");
+  expect(await dialog.findByText("The receiver refused the key.")).toBeTruthy();
+  await press("Test");
+  expect(await dialog.findByText("The receiver answered.")).toBeTruthy();
+  expect(tested).toHaveBeenLastCalledWith({ address, key: "made-up-key" });
+  expect(set).not.toHaveBeenCalled();
+  await press("Save");
+  expect(await row().findByText(`Sent to ${address}`)).toBeTruthy();
+  expect(set).toHaveBeenCalledExactlyOnceWith({ address, key: "made-up-key" });
+  expect(page.getAllByRole("button", { name: "Set up…" })).toHaveLength(1);
+
+  dialog = await edit("Edit…");
+  expect(dialog.getByLabelText<HTMLInputElement>("Key").value).toBe("");
+  await press("Save");
+  await waitFor(() => expect(set).toHaveBeenLastCalledWith({ address }));
+  dialog = await edit("Edit…");
+  await press("Remove key");
+  await press("Save");
+  await waitFor(() => expect(set).toHaveBeenLastCalledWith({ address, key: null }));
+  dialog = await edit("Edit…");
+  await press("Stop sending");
+  expect(await row().findByRole("button", { name: "Set up…" })).toBeTruthy();
+});
+
+test("the receiver says what is wrong, and is left out where the server is too old", async () => {
+  const { page, sources, user } = await open([
+    { name: "desk", answer: answers(report()) },
+    { name: "cellar", connection: connection("cellar", {}) },
+  ]);
+  expect(await page.findByText("Send the record of desk to a receiver")).toBeTruthy();
+  expect(page.queryByText("Send the record of cellar to a receiver")).toBeNull();
+  sources[0]!.recordReceiver = async () =>
+    ok({
+      address: "http://localhost:4318",
+      keySet: false,
+      problem: "The receiver could not be reached.",
+    });
+  await user.click(await page.findByRole("button", { name: "Set up…" }));
+  await user.click(await screen.findByRole("button", { name: "Cancel" }));
+  expect(await page.findByText("The receiver could not be reached.")).toBeTruthy();
+});

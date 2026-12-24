@@ -70,6 +70,7 @@ import { RawLog } from "./raw-log.ts";
 import { genAi } from "./record/genai.ts";
 import { known, record, type Attributes } from "./record/index.ts";
 import { recordHandlers } from "./record/handlers.ts";
+import { RecordReceiver } from "./record/receiver.ts";
 import { activeSender, maxQueued, Sessions } from "./sessions.ts";
 import { heldWorktreeNames } from "./session-store.ts";
 import { SessionStore } from "./session-store.ts";
@@ -805,6 +806,8 @@ function serverHandlers(
   });
   settings.load();
   record.describe({ "whaleshark.server.id": readServerId(parts.db) });
+  const receiver = new RecordReceiver({ record, dataDir: parts.dataDir, log: parts.log });
+  receiver.start();
   record.keep(settings.values.keepRecord ?? true);
   variables.changed();
   parts.machine.setDisplay({
@@ -1168,7 +1171,7 @@ function serverHandlers(
       const agents = join(parts.dataDir, agentRecordsFolder);
       return { ports: await listSessionPorts({ folder: path, agents }) };
     },
-    ...recordHandlers(parts.dataDir),
+    ...recordHandlers(parts.dataDir, receiver),
     "files.find": (params) => files.find(params),
     "worktrees.bases": (params) => worktrees.bases(params),
     "sessions.moveToWorktree": (params) => sessionWorktrees.move(params),
