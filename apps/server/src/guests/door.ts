@@ -3,6 +3,7 @@ import type { Duplex } from "node:stream";
 import type { SessionClock } from "../timeline.ts";
 import { mayEnter, readAddress, type Address, type Audience } from "./addresses.ts";
 import { Allowance, Bound, newcomers, ofGuests, ofOne, ofStrangers, ofWide } from "./bounds.ts";
+import { Known } from "./program/known.ts";
 import { connectionWindow, maxPieceBytes, type Order } from "./program/wire.ts";
 
 /** A connection on which neither side says anything ends. A watching page is told that it lives. */
@@ -57,6 +58,8 @@ interface Connection {
   told: boolean;
   /** The program ended it, and what is left in `later` still goes out. */
   isOver: boolean;
+  /** The program said that a right key came on it. */
+  isGuest: boolean;
 }
 
 function boundsOf({ one, wide }: Pick<Connection, "one" | "wide">): Bound[] {
@@ -84,8 +87,9 @@ export class Door {
   readonly #strangers: Bound;
   readonly #newcomers: Allowance;
   readonly #guests: Bound;
-  /** The addresses from which a right key came, the last one at the end. */
-  readonly #known = new Set<string>();
+  readonly #known = new Known();
+  /** The links that work. */
+  readonly #links = new Set<string>();
   readonly #sources = new Map<string, Source>();
   /** The one that was served last is at the end. */
   readonly #connections = new Map<number, Connection>();
@@ -146,20 +150,33 @@ export class Door {
     this.#turn();
   }
 
-  /** A right key came on a connection. Throws for one that never was. */
-  guest(id: number): void {
-    const { one } = this.#get(id);
-    this.#known.delete(one.name);
-    this.#known.add(one.name);
-    if (this.#known.size > manyAddresses)
-      for (const oldest of this.#known) {
-        this.#known.delete(oldest);
-        break;
-      }
-    if (one.lane === this.#guests) return;
-    this.#strangers.held -= one.bound.held;
-    this.#guests.held += one.bound.held;
-    one.lane = this.#guests;
+  linked(link: string): void {
+    this.#links.add(link);
+  }
+
+  /** An address that only this link made known is one of a stranger again. */
+  unlinked(link: string): void {
+    this.#links.delete(link);
+    for (const name of this.#known.end(link)) this.#move(this.#sources.get(name), this.#strangers);
+  }
+
+  /** The right key of a link came on a connection. Throws when it is said twice of one. */
+  guest(id: number, link: string): void {
+    const connection = this.#get(id);
+    if (connection.isGuest) throw new Violation("the same guest twice");
+    connection.isGuest = true;
+    if (!this.#links.has(link)) return;
+    const { one } = connection;
+    const forgotten = this.#known.add(one.name, link);
+    if (forgotten !== undefined) this.#move(this.#sources.get(forgotten), this.#strangers);
+    this.#move(one, this.#guests);
+  }
+
+  #move(source: Source | undefined, lane: Bound): void {
+    if (!source?.lane || source.lane === lane) return;
+    source.lane.held -= source.bound.held;
+    lane.held += source.bound.held;
+    source.lane = lane;
   }
 
   /** Bytes of the program for a connection. Throws for one that never was or too much at once. */
@@ -249,8 +266,8 @@ export class Door {
       wide?.bound.arrivals,
       isNewcomer ? this.#newcomers : one.lane?.arrivals,
     ].filter((each) => each !== undefined);
-    if (!bounds.every(({ hasPlace }) => hasPlace) || !arrivals.every(({ open }) => open))
-      return false;
+    if (!arrivals.every(({ open }) => open)) return false;
+    if (!bounds.every((bound) => this.#makePlace(bound))) return false;
     for (const each of arrivals) each.spend(1);
     for (const bound of bounds) bound.held++;
     if (wide) this.#sources.set(wide.name, wide);
@@ -267,6 +284,7 @@ export class Door {
       isPaused: false,
       told: false,
       isOver: false,
+      isGuest: false,
     };
     this.#connections.set(id, connection);
     socket.on("error", () => socket.destroy());
@@ -288,6 +306,18 @@ export class Door {
     this.#pauseFull();
     this.#watchIdle();
     return true;
+  }
+
+  /** Where none is left, the connection goes that is over and was served the longest ago. */
+  #makePlace(bound: Bound): boolean {
+    if (bound.hasPlace) return true;
+    for (const connection of this.#connections.values()) {
+      if (!connection.isOver || !boundsOf(connection).includes(bound)) continue;
+      this.#forget(connection);
+      connection.socket.destroy();
+      return bound.hasPlace;
+    }
+    return false;
   }
 
   #wordFor(name: string): string {

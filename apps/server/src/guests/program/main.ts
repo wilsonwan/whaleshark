@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
+import { Known } from "./known.ts";
 import { Links } from "./links.ts";
 import { GuestSocket, type Arrival } from "./socket.ts";
 import { Web } from "./web.ts";
@@ -68,6 +69,7 @@ async function prove(home: string, port: number): Promise<Proof> {
 }
 
 const links = new Links();
+const known = new Known();
 const web = new Web({
   pages: new Map([
     ["/", read("index.html")],
@@ -76,13 +78,17 @@ const web = new Web({
     ["/markdown.mjs", read("markdown.mjs")],
   ]),
   links,
-  welcome(socket) {
-    for (const other of sockets.values()) if (other.address === socket.address) other.guest = true;
-    tell({ kind: "guest", connection: socket.connection });
+  welcome(link, socket) {
+    known.add(socket.address, link.id);
+    mark(socket.address, true);
+    if (!socket.link) tell({ kind: "guest", connection: socket.connection, link: link.id });
   },
   tell,
 });
 const sockets = new Map<number, GuestSocket>();
+function mark(address: string, guest: boolean): void {
+  for (const socket of sockets.values()) if (socket.address === address) socket.guest = guest;
+}
 /** Bytes of guests wait here and not in the pipe, so that every other answer passes them. */
 let waiting: { connection: number; frame: Buffer }[] = [];
 function pass(connection: number, frame: Buffer): void {
@@ -117,8 +123,7 @@ function makeRoom(most: number, { address, guest }: Arrival, isOf: (one: GuestSo
 }
 
 function open(given: Arrival): void {
-  const isKnown = [...sockets.values()].some((one) => one.guest && one.address === given.address);
-  const guest = given.guest || isKnown;
+  const guest = given.guest || known.has(given.address);
   const arrival = { ...given, guest };
   const { address, wide } = arrival;
   const places = guest ? keptConnections : maxConnections - keptConnections;
@@ -171,6 +176,7 @@ function follow(order: Order): void {
       return;
     case "stop":
       links.stop(order.link);
+      for (const address of known.end(order.link)) mark(address, false);
       tell({ kind: "stopped", link: order.link });
       return;
     case "suggested":

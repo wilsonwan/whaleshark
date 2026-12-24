@@ -235,12 +235,21 @@ export class WrongTries {
   #minute = 0;
   #all = 0;
   #each = new Map<string, number>();
+  /** Where a right key ever came from. A guest there is to read that the link ended. */
+  readonly #trusted = new Set<string>();
   refused = 0;
 
-  /** The bound for all is not for the address of a guest, who is to read that a link ended. */
+  /** The bound for all is not for this address any more, and the one for each still is. */
+  trust(address: string): void {
+    this.#trusted.delete(address);
+    this.#trusted.add(address);
+    const [oldest] = this.#trusted;
+    if (this.#trusted.size > maxAddresses && oldest !== undefined) this.#trusted.delete(oldest);
+  }
+
   blocked({ address, guest }: GuestSocket, now: number): boolean {
     this.#turn(now);
-    const isMany = !guest && this.#all >= maxWrongTries;
+    const isMany = !guest && !this.#trusted.has(address) && this.#all >= maxWrongTries;
     return isMany || (this.#each.get(address) ?? 0) >= maxWrongTriesOfOne;
   }
 

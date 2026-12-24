@@ -27,12 +27,20 @@ beforeEach(() => {
   );
   replies = {};
   asked = [];
-  vi.stubGlobal("fetch", async (path: string, init: { body: string }) => {
-    asked.push({ path, body: JSON.parse(init.body) as Record<string, unknown> });
-    const reply = replies[path]?.shift();
-    if (!reply) throw new TypeError("Failed to fetch");
-    return new Response(reply.body ?? "{}", { status: reply.status });
-  });
+  vi.stubGlobal(
+    "fetch",
+    async (path: string, init: { body: string; signal: AbortSignal | null }) => {
+      asked.push({ path, body: JSON.parse(init.body) as Record<string, unknown> });
+      const reply = replies[path]?.shift();
+      if (!reply) throw new TypeError("Failed to fetch");
+      if (reply.body instanceof ReadableStream) {
+        const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+        reply.body.pipeTo(writable, init.signal ? { signal: init.signal } : {}).catch(() => {});
+        return new Response(readable, { status: reply.status });
+      }
+      return new Response(reply.body ?? "{}", { status: reply.status });
+    },
+  );
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -235,16 +243,30 @@ test("it lets go of its own key alone", async () => {
   expect(keptNow().key).toBe("another");
 });
 
-test("a link that ended while no page was open says so without asking, and old keys go", async () => {
+test("a page asks the server although its link seems over, as the clock may have been wrong", async () => {
+  const live = stream();
+  keep(key, Date.now() - 1);
+  replies = { watch: [{ status: 200, body: live.readable }] };
+  void new Page(`#${id}`).begin();
+  await vi.advanceTimersByTimeAsync(10);
+  await live.say(start());
+  expect(shown("title").textContent).toBe("Fly the kite");
+  expect(keptNow()).toEqual({ key, until: Date.now() - 10 + hour });
+});
+
+test("without an answer a link that seems over says so and keeps its key, and old keys go", async () => {
   keep(key, Date.now() - 1);
   keep("old", Date.now() - 1, "guest-old");
   localStorage.setItem("guest-broken", "{");
   keep("other", Date.now() + hour, "guest-other");
   localStorage.setItem("else", "stays");
-  await new Page(`#${id}`).begin();
+  void new Page(`#${id}`).begin();
+  await vi.advanceTimersByTimeAsync(10);
   expect(shown("message").textContent).toBe(endedText);
-  expect(asked).toEqual([]);
-  expect(Object.keys(localStorage).sort()).toEqual(["else", "guest-other"]);
+  expect(asked).toHaveLength(1);
+  expect(Object.keys(localStorage).sort()).toEqual(["else", name, "guest-other"]);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(asked.length).toBeGreaterThan(1);
 });
 
 test("a page that is not served for a while keeps its key and asks again", async () => {

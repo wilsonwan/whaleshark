@@ -97,8 +97,8 @@ export interface WebOptions {
   /** The fixed files of the page, by their paths. */
   pages: ReadonlyMap<string, string>;
   links: Links;
-  /** A right key came on a connection. */
-  welcome: (socket: GuestSocket) => void;
+  /** The right key of a link came on a connection. */
+  welcome: (link: Link, socket: GuestSocket) => void;
   tell: (answer: Answer) => void;
 }
 
@@ -251,7 +251,8 @@ export class Web {
 
   #welcome(link: Link, socket: GuestSocket): void {
     if (socket.destroyed) return;
-    if (!socket.link) this.#options.welcome(socket);
+    this.#wrong.trust(socket.address);
+    this.#options.welcome(link, socket);
     link.welcome(socket);
   }
 

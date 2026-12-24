@@ -96,8 +96,8 @@ export type Answer =
   | { kind: "stopped"; link: string }
   | { kind: "refused"; count: number }
   | { kind: "close"; connection: number }
-  /** A right key came on the connection. Said once for each. */
-  | { kind: "guest"; connection: number }
+  /** The right key of a link came on the connection. Said once for each connection. */
+  | { kind: "guest"; connection: number; link: string }
   | { kind: "pong"; n: number };
 
 function frame(kind: number, length: number): Buffer {

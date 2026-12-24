@@ -98,7 +98,9 @@ test("strangers take nothing of what is there for the addresses of guests", () =
   const entrance = door.entrance("anyone");
   const home = () => "203.0.113.7";
   come(entrance, 2, home);
-  door.guest(arrivedAs());
+  door.linked("kite");
+  door.guest(arrivedAs(), "kite");
+  expect(() => door.guest(arrivedAs(), "kite")).toThrow(Violation);
   for (let second = 0; second < 20; second++) {
     come(entrance, 500, (n) => stranger(second * 500 + n));
     clock.advance(1000);
@@ -107,7 +109,34 @@ test("strangers take nothing of what is there for the addresses of guests", () =
   expect(door.connections).toBe(ofStrangers.most + 2);
   expect(come(entrance, 10, home)).toHaveLength(10);
   expect(orders.at(-1)).toMatchObject({ kind: "open", guest: true });
-  expect(() => door.guest(99_999)).toThrow(Violation);
+  expect(() => door.guest(99_999, "kite")).toThrow(Violation);
+});
+
+test("an address is a stranger's again once the last link that made it known ended", () => {
+  const entrance = door.entrance("anyone");
+  const last = () => orders.flatMap((order) => (order.kind === "open" ? [order] : [])).at(-1);
+  const comes = () => {
+    expect(come(entrance, 1, () => "203.0.113.7")).toHaveLength(1);
+    return last() as Extract<Order, { kind: "open" }>;
+  };
+  for (const link of ["kite", "boat"]) {
+    door.linked(link);
+    door.guest(comes().connection, link);
+  }
+  expect(comes().guest).toBe(true);
+  door.unlinked("kite");
+  expect(comes().guest).toBe(true);
+  door.unlinked("boat");
+  const { guest: isGuest, connection } = comes();
+  expect(isGuest).toBe(false);
+  door.guest(connection, "boat");
+  expect(comes().guest).toBe(false);
+  come(entrance, 5000, stranger);
+  for (let second = 0; second < 20; second++) {
+    clock.advance(1000);
+    come(entrance, 200, (n) => stranger(5000 + second * 200 + n));
+  }
+  expect(door.connections).toBe(ofStrangers.most);
 });
 
 test("who comes seldom does not wait behind those who connect and hang up without end", () => {
@@ -336,6 +365,22 @@ test("a program that sends more than a guest took is a violation", async () => {
   }).toThrow(Violation);
   expect(() => door.data(99, Buffer.alloc(1))).toThrow(Violation);
   expect(() => door.ended(99)).toThrow(Violation);
+});
+
+test("a connection that is over makes room, first the one that was served the longest ago", () => {
+  const entrance = door.entrance("anyone");
+  const visitors = Array.from({ length: ofOne.most }, () => new Visitor(entrance, "203.0.113.7"));
+  clock.advance(10_000);
+  expect(come(entrance, 1, () => "203.0.113.7")).toHaveLength(0);
+  for (let sent = 0; sent < connectionWindow; sent += maxPieceBytes)
+    for (const { connection } of visitors) door.data(connection, Buffer.alloc(maxPieceBytes));
+  const over = visitors.slice(-3);
+  for (const { connection } of over.toReversed()) door.ended(connection);
+  expect(door.connections).toBe(ofOne.most);
+  expect(come(entrance, 2, () => "203.0.113.7")).toHaveLength(2);
+  expect(over.map(({ destroyed }) => destroyed)).toEqual([true, true, false]);
+  expect(visitors.slice(0, -3).some(({ destroyed }) => destroyed)).toBe(false);
+  expect(door.connections).toBe(ofOne.most);
 });
 
 test("an allowance pays back what it lent, and a clock set back gives nothing", () => {

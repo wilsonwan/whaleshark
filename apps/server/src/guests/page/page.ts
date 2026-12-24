@@ -110,18 +110,18 @@ class KeptKey {
     if (key === undefined || this.read()?.key !== key) return;
     localStorage.removeItem(this.#name);
   }
-}
 
-/** Lets go of the keys of links that ended while no page of theirs was open. */
-function forgetOld(): void {
-  try {
-    for (const name of Object.keys(localStorage)) {
-      if (!name.startsWith(keyStart)) continue;
-      const kept = readKept(name);
-      if (!kept || kept.until <= Date.now()) localStorage.removeItem(name);
+  /** Lets go of the keys of other links that ended while no page of theirs was open. */
+  forgetOthers(): void {
+    try {
+      for (const name of Object.keys(localStorage)) {
+        if (!name.startsWith(keyStart) || name === this.#name) continue;
+        const kept = readKept(name);
+        if (!kept || kept.until <= Date.now()) localStorage.removeItem(name);
+      }
+    } catch {
+      return;
     }
-  } catch {
-    return;
   }
 }
 
@@ -187,10 +187,8 @@ export class Page {
    * that looks at links for somebody may load the page first.
    */
   async begin(): Promise<void> {
-    const kept = this.#kept.read();
-    forgetOld();
-    if (kept && kept.until <= Date.now()) return this.end(endedText);
-    if (kept) return this.#run();
+    this.#kept.forgetOthers();
+    if (this.#kept.read()) return this.#run();
     if (!this.#id || !this.#secret) return this.end(partText);
     this.#say(invitedText);
     this.#watchButton.hidden = false;
@@ -216,7 +214,9 @@ export class Page {
         if (this.#secret !== undefined) await this.#open();
         if (!this.#ended) next = (await this.#watch()) ? 1000 : longestPauseMs;
       } catch {
+        if (this.#ended) return;
         this.#forgetSoon();
+        if (!this.#shown.size) this.#say(this.#lostText);
       }
       if (this.#ended) return;
       await wait(next);
@@ -358,8 +358,14 @@ export class Page {
   #forgetSoon(): void {
     this.#forget ??= setTimeout(() => {
       this.#clear();
-      this.#say(lostText);
+      this.#say(this.#lostText);
     }, forgetMs);
+  }
+
+  /** Only the server knows that a link ended, since the clock of this browser may be wrong. */
+  get #lostText(): string {
+    const { until = Infinity } = this.#kept.read() ?? {};
+    return until <= Date.now() ? endedText : lostText;
   }
 
   /** `mine` is the same time by the clock of this browser, which may be wrong. */

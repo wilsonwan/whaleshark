@@ -706,6 +706,35 @@ describe("the real program and busy visitors", () => {
     await Promise.all(calls);
   });
 
+  test.each(delays.flatMap((ms) => [true, false].map((reads) => ({ ms, reads }))))(
+    "a new guest $ms ms away gets in while many ask for much, reading it: $reads",
+    async ({ ms, reads }) => {
+      const link = share();
+      const { key, port } = await opened(link);
+      const ask = `GET /page.mjs HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`.repeat(20);
+      const sockets: Socket[] = [];
+      const from = Array.from({ length: 12 }, () => browser().address);
+      const timer = setInterval(() => {
+        for (const localAddress of from) {
+          const socket = connect({ port, host: "127.0.0.1", localAddress });
+          socket.on("error", () => {});
+          socket.write(ask);
+          if (reads) socket.resume();
+          else socket.pause();
+          sockets.push(socket);
+        }
+      }, 110);
+      const full = performance.now() + 6000;
+      while (host.connections < 356 && performance.now() < full) await sleep(20);
+      const statuses = [];
+      for (let n = 0; n < 15; n++) statuses.push(await asks(link, key, ms));
+      clearInterval(timer);
+      for (const socket of sockets) socket.destroy();
+      expect(statuses).toEqual(Array(15).fill(200));
+    },
+    20_000,
+  );
+
   test("refuses a body where none belongs, and one that is too long, before it came", async () => {
     const { port } = browser();
     for (const [first, length] of [

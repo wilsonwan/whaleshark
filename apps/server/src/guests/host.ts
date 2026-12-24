@@ -152,11 +152,13 @@ export class Host {
 
   /** Passes an order on. One that no program is there for is lost: the next is told everything. */
   send(order: Order): void {
+    if (order.kind === "link") this.#door.linked(order.link.id);
     if (this.up) this.#run?.send(order);
   }
 
   /** Ends a link in the program, or the program with it when it does not say that it did. */
   stop(link: string): void {
+    this.#door.unlinked(link);
     if (this.up) this.#run?.stop(link);
   }
 
@@ -346,7 +348,7 @@ class Run {
       return;
     }
     if (answer.kind === "guest" && this.phase === "up") {
-      this.#options.door.guest(answer.connection);
+      this.#options.door.guest(answer.connection, answer.link);
       return;
     }
     if (!this.#answers.spend(1)) throw new Violation("too many messages");
