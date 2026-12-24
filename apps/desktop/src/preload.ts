@@ -288,6 +288,8 @@ contextBridge.exposeInMainWorld("whaleshark", {
         : undefined,
     dropUpload: (id: unknown, machine: unknown, connection: unknown) =>
       ipcRenderer.send(serverChannels.dropUpload, id, machine, connection),
+    sendData: (transfer: unknown, bytes: unknown, machine: unknown, connection: unknown) =>
+      ipcRenderer.send(serverChannels.sendData, transfer, bytes, machine, connection),
     retry: (machine: unknown, route: unknown, selection: unknown) =>
       ipcRenderer.send(serverChannels.retry, machine, route, selection),
     onStateChange: (listener: unknown) => listen(serverChannels.stateChanged, listener),

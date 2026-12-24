@@ -37,6 +37,11 @@ interface View {
   video?: SharedVideo;
 }
 
+interface Following {
+  list: Promise<DeviceList>;
+  stop: () => void;
+}
+
 /** Shows the devices of this computer to the connections that watch them, and only while they do. */
 export class Devices {
   readonly #options: DevicesOptions;
@@ -50,12 +55,13 @@ export class Devices {
     this.#options = options;
   }
 
-  /** Resolves with the list once it is known. `changed` gets each later one, until `stop`. */
-  async follow(
-    changed: (list: DeviceList) => void = () => {},
-  ): Promise<{ list: DeviceList; stop: () => void }> {
+  /**
+   * Follows the devices until `stop`. `list` resolves once they are known, and `changed` gets each
+   * later list.
+   */
+  follow(changed: (list: DeviceList) => void = () => {}): Following {
     let isKnown = false;
-    let known: (list: DeviceList) => void;
+    let known: (list: DeviceList) => void = () => {};
     const first = new Promise<DeviceList>((resolve) => (known = resolve));
     const watcher = (list: DeviceList) => (isKnown ? changed(list) : known(list));
     this.#watchers.add(watcher);
@@ -66,27 +72,32 @@ export class Devices {
       this.#endGone(next.devices);
       for (const each of this.#watchers) each(next);
     });
-    const list = this.#list ?? (await first);
-    isKnown = true;
+    if (this.#list) known(this.#list);
+    const list = first.then((value) => {
+      isKnown = true;
+      return this.#list ?? value;
+    });
     const stop = () => {
+      known({ tools: "ready", devices: [] });
       if (this.#watchers.delete(watcher) && this.#watchers.size === 0) this.#unfollow();
     };
-    return { list: this.#list ?? list, stop };
+    return { list, stop };
   }
 
   async list(): Promise<DeviceList> {
-    const { list, stop } = await this.follow();
+    const { list, stop } = this.follow();
+    const known = await list;
     stop();
-    return list;
+    return known;
   }
 
   async attach(
     params: { device: string; transfer: number; quality: DeviceQuality },
     call: Pick<Call, "transfers" | "sendEvent" | "afterReply">,
   ): Promise<void> {
-    const { list, stop } = await this.follow();
+    const { list, stop } = this.follow();
     try {
-      const device = list.devices.find(({ id }) => id === params.device);
+      const device = (await list).devices.find(({ id }) => id === params.device);
       if (!device) throw new MethodError(errorCode.notFound, "This device is not there any more.");
       if (device.state !== "ready")
         throw new MethodError(errorCode.failed, "This device does not show its screen yet.");

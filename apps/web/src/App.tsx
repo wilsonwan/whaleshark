@@ -21,6 +21,7 @@ import { dropMissingDrafts, followDrafts, machineOf } from "./composer/drafts";
 import { SetupProvider } from "./connection";
 import { startupDesktop, type Desktop } from "./desktop/desktop";
 import { dropMissingCommitDrafts } from "./git/drafts";
+import { DeviceProvider } from "./devices";
 import { FilesProvider, type FilesSource } from "./files";
 import { GitProvider, type GitSource } from "./git/source";
 import {
@@ -250,20 +251,22 @@ function AppContent({
                           <SourceProvider source={sessionSource}>
                             <FilesProvider source={active?.files ?? files}>
                               <TerminalProvider source={active?.terminals ?? terminals}>
-                                <Voice source={active?.dictation}>
-                                  <Shell
-                                    gitFor={(machine) =>
-                                      workspace
-                                        ? (workspace.tools.get(machine) ?? workspace.fallback).git
-                                        : git
-                                    }
-                                    forge={forge}
-                                    directory={source}
-                                    desktopWindow={desktop.window}
-                                    pages={desktop.pages}
-                                  />
-                                  <FirstTalkSheet />
-                                </Voice>
+                                <DeviceProvider source={active?.devices}>
+                                  <Voice source={active?.dictation}>
+                                    <Shell
+                                      gitFor={(machine) =>
+                                        workspace
+                                          ? (workspace.tools.get(machine) ?? workspace.fallback).git
+                                          : git
+                                      }
+                                      forge={forge}
+                                      directory={source}
+                                      desktopWindow={desktop.window}
+                                      pages={desktop.pages}
+                                    />
+                                    <FirstTalkSheet />
+                                  </Voice>
+                                </DeviceProvider>
                               </TerminalProvider>
                             </FilesProvider>
                           </SourceProvider>

@@ -110,6 +110,8 @@ export interface DesktopServer {
   /** Calls the listener with each change of state. Returns an unsubscribe. */
   onStateChange(listener: (state: ServerState) => void): () => void;
   onData?(listener: (data: DataMessage) => void): () => void;
+  /** Answers on a transfer that this page opened. Does nothing once the connection is another. */
+  sendData?(transfer: number, bytes: Uint8Array, connection: number): void;
   /** Calls the listener with each event. Returns an unsubscribe. */
   onEvent(listener: (event: ServerEventMessage) => void): () => void;
 }
@@ -463,6 +465,7 @@ export function readServers(
     if (typeof method !== "function") return undefined;
     raw[name] = method as (...args: unknown[]) => unknown;
   }
+  const { sendData } = source;
   const install = canInstall && source.install;
   const installer = callable(install)
     ? {
@@ -658,6 +661,13 @@ export function readServers(
       onStateChange: changes.states.add,
       onEvent: changes.events.add,
       onData: changes.data.add,
+      ...(callable(sendData) && {
+        sendData(transfer, bytes, connection) {
+          const { state } = link;
+          if (link.active && state?.state === "connected" && state.connection === connection)
+            sendData(transfer, bytes, link.id, connection);
+        },
+      }),
     };
   }
   return {

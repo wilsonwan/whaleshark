@@ -1,6 +1,7 @@
 import { Button } from "@base-ui/react/button";
 import { Browser, BrowserLabel } from "../browser/Browser";
 import { ChangesView } from "../changes";
+import { DeviceView, useShowsDevices } from "../devices";
 import { FilesView } from "../files";
 import { FilePicture } from "../pictures";
 import { Maximize2, Minimize2, Plus } from "lucide-react";
@@ -123,6 +124,10 @@ const toolsTabs: readonly ToolsTabEntry[] = [
   {
     value: "browser",
     panel: (session) => <Browser key={session?.id} session={session} />,
+  },
+  {
+    value: "device",
+    panel: (session) => <DeviceView key={session?.id} session={session} />,
   },
   {
     value: "subagents",
@@ -283,14 +288,18 @@ export function ToolsPane({
   const key = session ? `${session.machine}:${session.id}` : "";
   const capabilities = useCapabilities(useSource(), session?.agent ?? "");
   const sideChats = session !== null && canHaveSideChat(session, capabilities);
-  const offered = (entry: ToolTab) => entry !== "side-chat" || sideChats;
+  const devices = useShowsDevices();
+  const offered = (entry: ToolTab, isOpen: boolean) => {
+    if (entry === "device") return devices ?? isOpen;
+    return entry !== "side-chat" || sideChats;
+  };
   const arrangement = useArrangement(key);
-  const openTabs = arrangement.open.filter(offered);
+  const openTabs = arrangement.open.filter((entry) => offered(entry, true));
   const lastSelected = openTabs.find((entry) => entry === arrangement.selected);
   const unavailable = (entry: ToolTab) =>
     noRepository && (entry === "git" || entry === "pull-request") ? noRepositoryReason : undefined;
   const closedTabs = toolTabs
-    .filter((entry) => !openTabs.includes(entry) && offered(entry))
+    .filter((entry) => !openTabs.includes(entry) && offered(entry, false))
     .map((entry) => ({ tab: entry, unavailable: unavailable(entry) }));
   const wide = useToolsWide();
   const dragged = useRef<ToolTab | null>(null);

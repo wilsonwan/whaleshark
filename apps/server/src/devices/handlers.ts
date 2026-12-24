@@ -10,11 +10,9 @@ const stream = "devices";
 
 export function createDeviceHandlers(devices: Devices): DeviceHandlers {
   return {
-    "devices.list": async ({ watch }, call) => {
+    "devices.list": ({ watch }, call) => {
       if (!watch) return devices.list();
-      const { list, stop } = await devices.follow((next) =>
-        call.sendEvent("devices.changed", next),
-      );
+      const { list, stop } = devices.follow((next) => call.sendEvent("devices.changed", next));
       call.subscribe(stream, stop);
       return list;
     },

@@ -114,6 +114,10 @@ describe("the devices of a server", () => {
     expect(client.events("devices.changed")).toEqual([{ tools: "ready", devices: [] }]);
     await client.call("devices.unwatch");
     expect(platform.watchers).toBe(0);
+    client.request(98, "devices.list", { watch: true });
+    client.request(99, "devices.unwatch", {});
+    await settled();
+    expect(platform.watchers).toBe(0);
     await client.call("devices.list", { watch: true });
     expect(platform.watchers).toBe(1);
     client.connection.closed();
