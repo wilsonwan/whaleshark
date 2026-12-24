@@ -28,6 +28,7 @@ export const gitFoldersFeature = "git-folders";
 export const queueEditsFeature = "queue-edits";
 export const sayInsteadFeature = "say-instead";
 export const messageKeysFeature = "message-keys";
+export const changedVariablesFeature = "changed-variables";
 
 /**
  * The feature flags this version supports and announces in its hello. A feature is used on a
@@ -116,6 +117,8 @@ export const androidAppName = "whaleshark-android";
  * `queue-edits`: it changes a queued message in its place with `sessions.editQueued`.
  * `say-instead`: an answer that refuses an approval may carry what to do instead.
  * `message-keys`: `sessions.send` takes `key`, so that a message sent twice arrives once.
+ * `changed-variables`: `projects.setVariables` takes `changed`, so that two apps can change
+ * different variables at once.
  * `record-receiver`: it can send its record to a receiver of the person, with the methods
  * `record.receiver`, `record.setReceiver`, `record.removeReceiver` and `record.testReceiver`.
  * `guests`: as the hub it lets a guest watch one session in a browser, with the `guests.*` methods.
@@ -168,6 +171,7 @@ export const serverFeatures: readonly string[] = [
   diagnosticsFeature,
   queueEditsFeature,
   messageKeysFeature,
+  changedVariablesFeature,
   recordReceiverFeature,
   guestsFeature,
   guestNoticesFeature,

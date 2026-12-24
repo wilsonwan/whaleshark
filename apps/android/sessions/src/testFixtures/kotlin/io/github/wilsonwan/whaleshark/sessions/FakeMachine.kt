@@ -1132,7 +1132,15 @@ class FakeMachine(
             "git.commit",
             "git.fetch",
             "git.pull",
-            "git.push" -> return ok(files.write(call.method))
+            "git.push",
+            "git.startBranch" -> return ok(files.write(call.method))
+            "git.writeMessage" ->
+                return ok(
+                    buildJsonObject {
+                        put("message", files.commitText)
+                        put("generated", files.commitText.isNotEmpty())
+                    }
+                )
             "files.find" -> {
                 val (kind, value) = params.getValue("target").jsonObject.entries.single()
                 if (EntityKey(kind, value.jsonPrimitive.content) !in entries)

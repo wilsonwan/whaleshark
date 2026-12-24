@@ -4,6 +4,7 @@ import { useSource, type Project, type Failure } from "../sessions";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { filterFor, SharedFilters } from "./Filters";
+import { EmptyForge } from "./EmptyForge";
 import { Empty, ListFrame, readingText } from "./ListParts";
 import { MoreEnded, RowList, useListed, type OnListed } from "./ListRow";
 import {
@@ -318,14 +319,18 @@ export function AllList({
           <UpdateAfter failure={failure} machine={project.machine} updated={refresh} />
         </div>
       ))}
-      {outside.length > 0 && (
+      {projects.length === 0 ? (
+        <EmptyForge />
+      ) : settled && outside.length === projects.length ? (
+        <EmptyForge outside />
+      ) : outside.length > 0 ? (
         <p className="px-2.5 text-small text-muted">
           <Revealed
             controls
             text={"Not on GitHub, so left out: " + outside.map((p) => p.name).join(", ") + "."}
           />
         </p>
-      )}
+      ) : null}
     </ListFrame>
   );
 }

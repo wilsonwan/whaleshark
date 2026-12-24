@@ -231,9 +231,9 @@ class SessionChangesTest : ShellFixture() {
             )
         openFiles("session-files")
         awaitTag("entry-0")
-        tag("entry-0").assert(hasContentDescription("docs, Changed · Folder"))
-        tag("entry-4").assert(hasContentDescription("changes, Changed · 13 B"))
-        tag("entry-7").assert(hasContentDescription("image.PNG, New · 13 B"))
+        tag("entry-0").assert(hasContentDescription("docs, Folder"))
+        tag("entry-4").assert(hasContentDescription("changes, Changed"))
+        tag("entry-7").assert(hasContentDescription("image.PNG, New"))
         tag("entry-1").assert(hasContentDescription("many, Folder"))
         assertTrue(fake.params("git.diff").isEmpty())
     }

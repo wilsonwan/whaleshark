@@ -74,7 +74,10 @@ export function offerOf(request: Request): Offer | undefined {
   }
   if (request.kind !== "approval") return;
   const text = wholly(request);
-  const allow = text !== undefined && readable(text, wholeLength) ? allowing(request) : undefined;
+  const allow =
+    text !== undefined && readable(text, wholeLength) && request.more === undefined
+      ? allowing(request)
+      : undefined;
   const deny = denying(request);
   return allow
     ? { whole: { text: text! }, buttons: [allow, deny], reply: false }

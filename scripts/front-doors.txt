@@ -35,7 +35,6 @@ commands/native.ts <- pages/visuals.ts
 commands/registry.ts <- browser/Browser.dom.test.tsx
 commands/registry.ts <- composer/Composer.tsx
 commands/registry.ts <- forge/Forge.dom.test.tsx
-commands/registry.ts <- forge/Forge.tsx
 commands/registry.ts <- forge/Writes.dom.test.tsx
 commands/registry.ts <- git/GitActions.dom.test.tsx
 commands/registry.ts <- git/PullRequestSection.dom.test.tsx
@@ -273,7 +272,6 @@ git/GitView.tsx <- shell/ToolsPane.tsx
 git/MainPullRequest.tsx <- links/LinkDetail.tsx
 git/MainPullRequest.tsx <- links/LinkedItems.tsx
 git/PathText.tsx <- changes/ChangesView.tsx
-git/PathText.tsx <- files/Search.tsx
 git/PathText.tsx <- files/Tree.tsx
 git/PathText.tsx <- files/Viewer.tsx
 git/PathText.tsx <- forge/Files.tsx
@@ -319,7 +317,6 @@ git/paths.ts <- agents/AgentDetail.tsx
 git/paths.ts <- changes/ChangesView.tsx
 git/paths.ts <- composer/KeyDialog.tsx
 git/paths.ts <- diff/DiffView.tsx
-git/paths.ts <- files/Search.tsx
 git/paths.ts <- files/Tree.tsx
 git/paths.ts <- files/Viewer.tsx
 git/paths.ts <- files/finder.ts

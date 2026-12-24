@@ -117,7 +117,8 @@ private fun RequestDetails.Approval.preview(): NoticePreview {
                 }
         }
     val complete =
-        subject !is Tool.Edit &&
+        more == null &&
+            subject !is Tool.Edit &&
             parts.all { it.complete(PREVIEW) && hideKeys(it) == it } &&
             parts.sumOf { it.points() } + parts.size - 1 <= PREVIEW
     val choices = choices.inWords()

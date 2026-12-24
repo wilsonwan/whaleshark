@@ -1,5 +1,6 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { vi } from "vite-plus/test";
+import type { GitSource } from "../git";
 import { createMockSource } from "../sessions/mock";
 import { renderApp } from "./app";
 import { openSession } from "./git";
@@ -7,18 +8,27 @@ import { project, session } from "./sessions";
 import { createMockFilesSource, type SampleFolder } from "../files/mock-source";
 import type { FilesSource, FilesListResult, FilesReadResult } from "../files";
 
-export function setup(data: SampleFolder = {}, overrides: Partial<FilesSource> = {}) {
+export function setup(
+  data: SampleFolder = {},
+  overrides: Partial<FilesSource> = {},
+  git?: GitSource,
+) {
   const source = createMockSource({
     projects: [project("p1")],
     sessions: [session("s1", { title: "Show files here" }), session("s2")],
   });
   const mock = { ...createMockFilesSource(data), ...overrides };
-  const files = { list: vi.fn(mock.list), read: vi.fn(mock.read), search: vi.fn(mock.search) };
-  const app = renderApp({ source, files });
+  const files = {
+    list: vi.fn(mock.list),
+    read: vi.fn(mock.read),
+    find: vi.fn(mock.find),
+    search: vi.fn(mock.search),
+  };
+  const app = renderApp({ source, files, ...(git && { git }) });
   return { ...app, source, files };
 }
-export async function start(data: SampleFolder = {}, overrides: Partial<FilesSource> = {}) {
-  const app = setup(data, overrides);
+export async function start(...args: Parameters<typeof setup>) {
+  const app = setup(...args);
   await openSession("s1");
   await shortcut("e");
   return app;
@@ -30,7 +40,7 @@ export const shortcut = async (key: string, shiftKey = true) =>
 export const tree = () => screen.getByRole("tree", { name: "Files" });
 export const item = (name: RegExp | string) => screen.getByRole("treeitem", { name });
 export const field = () =>
-  screen.getByRole<HTMLInputElement>("searchbox", { name: "Search in files" });
+  screen.getByRole<HTMLInputElement>("searchbox", { name: "Name, or words in a file" });
 export const viewer = (name: string) => screen.getByRole("region", { name });
 export const click = async (element: Element) =>
   act(async () => {

@@ -421,9 +421,11 @@ export type LinkMethod =
 
 /** A picture the person sent, or one that a reply or notice names, in the message `item`. */
 export interface MessagePicture {
-  kind: "sent" | "reply";
+  /** `file` is one of the session's folder. */
+  kind: "sent" | "reply" | "file";
+  /** The message that holds it, or the version of the file that was read. */
   item: string;
-  /** The id of the attachment sent, or the address as the Markdown of the reply gives it. */
+  /** The id of the attachment sent, the address as the Markdown of the reply gives it, or a path. */
   id: string;
 }
 
@@ -650,7 +652,12 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   setProjectApart: (id: string, apart: boolean) => Promise<Outcome<void>>;
   renameProject: (id: string, name: string) => Promise<Outcome<void>>;
   setProjectTrust: (id: string, trust: ProjectTrust) => Promise<Outcome<void>>;
-  setProjectVariables: (id: string, env: AgentVariable[]) => Promise<Outcome<void>>;
+  /** `changed` names the variables to change or remove; the project's others stay as they are. */
+  setProjectVariables: (
+    id: string,
+    env: AgentVariable[],
+    changed: string[],
+  ) => Promise<Outcome<void>>;
   /** Saves the value of a secret variable of a project, or deletes it with a null value. */
   setProjectSecret: (id: string, name: string, value: string | null) => Promise<Outcome<void>>;
   /** What removing the project would stop and delete now, as its server counts it. */

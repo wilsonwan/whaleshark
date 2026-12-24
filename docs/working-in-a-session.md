@@ -107,9 +107,9 @@ single subagent. Then there is no such button.
 ## See what changed
 
 On the desktop, press **Tools pane** and open **Changes**. Choose what to see: **Last turn**, **This
-session**, **Not committed** or **Against base branch**. **Files** shows the whole project. On the phone,
-choose **Changes** in the menu of a session: all changed files are on one page, and tapping the name of
-a file folds it. A changed picture shows before and after.
+session**, **Not committed** or **Against base branch**. On the phone, choose
+**Changes** in the menu of a session: all changed files are on one page, and tapping the name of a
+file folds it. A changed picture shows before and after.
 
 If you do not like a change, comment on its line:
 
@@ -121,6 +121,14 @@ If you do not like a change, comment on its line:
 
 Comments that wait stay on that device, also after you close the app. Any key in them is hidden there.
 The desktop remembers whether long lines wrap.
+
+## Find a file, or words in one
+
+Open **Files** in the tools pane, or on the phone in the menu of the session. It shows the whole
+project, and a changed or new file says so. Type in the field at the top: files with that name come
+first, then the lines that hold those words. The choices **Match case** and **Regular expression**
+appear once you type, and count for the words only. On the phone they are behind the button in the
+field.
 
 ## Commit, push and open a pull request
 
@@ -141,10 +149,14 @@ files, and is not read for the text. The page says so. Press **Include** to take
 
 ### From the phone
 
-1. In the menu of the session, choose **Changes**. All files are chosen. To leave some out, press
-   **Choose files** in the menu of that page.
-2. Write a message and press **Commit**.
-3. The button at the bottom then offers what comes next: **Pull**, **Push** or **Open pull request**.
+1. In the menu of the session, choose **Changes**. The text of the commit is written for you. Change
+   it if you like. The wand writes it again.
+2. Press **Commit and push**. On the main branch the button says so, and **Start a branch** moves the
+   changes to a new branch first.
+3. The button then offers **Open a PR**. After that the PR stands there with its checks.
+
+The arrow beside the button has the other ways: only commit, do it all in one go, or choose files. A
+file that is left out because it likely holds a secret stands below the button, with **Include**.
 
 **Fetch**, **Pull** and **Push** are in the menu of that page too. If files are in conflict, **Ask the
 agent** puts a request into the message box.
@@ -158,9 +170,9 @@ link, because loading it would tell the website that you read the message.
 On the desktop, press a picture to see it over the whole window. There you can zoom, go to the next
 one of the same message with the arrow keys, and save it.
 
-The phone also shows picture files in **Files** and in the changes. A GIF does not move there. Press a
-picture to open it. Pinch or press twice to zoom, and swipe for the next one of the same message. You
-can share it or save it to the phone.
+**Files** shows picture files too. The phone also shows them in the changes, where a GIF does not move.
+Press a picture on the phone to open it. Pinch or press twice to zoom, and swipe for the next one of
+the same message. You can share it or save it to the phone.
 
 ## Use the terminal on the phone
 

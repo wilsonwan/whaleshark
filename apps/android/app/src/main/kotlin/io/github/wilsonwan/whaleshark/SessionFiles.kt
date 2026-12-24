@@ -9,12 +9,6 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.*
 
-internal enum class FileView {
-    BROWSE,
-    SEARCH,
-    FIND,
-}
-
 internal fun searchInput(previous: String, value: String): String =
     if ('\u0000' in value) previous
     else
@@ -27,13 +21,12 @@ internal fun FileListing.notes() = buildList {
     if (ignored == Ignored.UNKNOWN) add("Ignored files could not be marked.")
     if (truncated) {
         val count = if (complete) "$total" else "$total or more"
-        add("Showing ${entries.size} of $count entries. Use Go to file or Search to find others.")
+        add("Showing ${entries.size} of $count entries. Search to find others.")
     }
     if (unlisted > 0) add("Names skipped because they are not UTF-8: $unlisted")
 }
 
 internal fun FileSearch.summary() = buildList {
-    if (files.isEmpty() && complete && skipped == 0L) add("No results")
     if (files.isNotEmpty()) add("${files.sumOf { it.lines.size+it.more }} matching lines")
     if (!complete) add("Not every match is shown. Narrow the search.")
     if (skipped > 0)
@@ -114,9 +107,6 @@ internal class SessionFiles(
     var listing by mutableStateOf<FileListing?>(null)
         private set
 
-    var view by mutableStateOf(FileView.BROWSE)
-        private set
-
     var book by mutableStateOf<FileBook?>(null)
         private set
 
@@ -132,8 +122,12 @@ internal class SessionFiles(
     var search by mutableStateOf<FileSearch?>(null)
         private set
 
+    /** The files whose name matches. Those of the text before stay until the new ones are known. */
     var found by mutableStateOf<FoundFiles?>(null)
         private set
+
+    val searching
+        get() = query.isNotEmpty()
 
     var failure by mutableStateOf<Failure?>(null)
         private set
@@ -212,14 +206,9 @@ internal class SessionFiles(
         first?.let {
             return read(false, FileBook(it.path, it.line, it.line != null))
         }
-        when (view) {
-            FileView.BROWSE -> if (listing == null) browse(path)
-            FileView.FIND -> if (found == null) submit()
-            FileView.SEARCH ->
-                if (search == null) {
-                    if (submitted) submit() else change(query)
-                }
-        }
+        if (!searching) {
+            if (listing == null) browse(path)
+        } else if (search == null) submit(typing = !submitted)
     }
 
     fun back(): Boolean {
@@ -230,10 +219,9 @@ internal class SessionFiles(
                 readCall.cancel()
                 book = null
             }
-            view != FileView.BROWSE -> {
-                view = FileView.BROWSE
-                search = null
-                found = null
+            searching -> {
+                change("")
+                return true
             }
             else -> return false
         }
@@ -265,7 +253,7 @@ internal class SessionFiles(
                 when (result) {
                     is Success -> success(result.value)
                     is Failure ->
-                        if (result.code != "superseded" || view != FileView.SEARCH || book != null)
+                        if (result.code != "superseded" || !searching || book != null)
                             failure = result
                     null -> Unit
                 }
@@ -364,56 +352,77 @@ internal class SessionFiles(
         }
     }
 
-    fun show(mode: FileView) {
-        reset()
-        view = mode
-        regex = false
-        matchCase = false
-        change("")
-    }
-
     fun change(value: String, pattern: Boolean = regex, case: Boolean = matchCase) {
         reset()
         search = null
-        found = null
         submitted = false
-        regex = pattern
-        matchCase = case
-        query =
-            if (view == FileView.FIND) value.prefixPoints(ProtocolLimits.MAX_FIND_QUERY_LENGTH)
-            else searchInput(query, value)
-        if (view == FileView.FIND || query.codePointCount(0, query.length) >= 2) submit(true)
+        query = searchInput(query, value)
+        regex = pattern && searching
+        matchCase = case && searching
+        if (searching) submit(true)
+        else {
+            found = null
+            if (listing == null) browse(path)
+        }
     }
 
+    /** Finds the files with this name and the lines with these words, in the whole project. */
     fun submit(typing: Boolean = false) {
         val input = query
-        if (view == FileView.FIND) {
-            request({ connection, token ->
-                requests.find(machine.scope) {
-                    if (!current(token, connection)) null
-                    else
-                        actions.files(connection, FileTarget.Session(session), input) {
-                            if (!current(token, connection)) false
-                            else {
-                                requests.startedFind()
-                                true
-                            }
-                        }
+        if (input.isEmpty()) return
+        submitted = !typing
+        val points = input.codePointCount(0, input.length)
+        val asksWords = !typing || points >= 2
+        if (points > ProtocolLimits.MAX_FIND_QUERY_LENGTH) found = null
+        request({ connection, token ->
+            coroutineScope {
+                val names = async {
+                    if (points > ProtocolLimits.MAX_FIND_QUERY_LENGTH) null
+                    else {
+                        if (typing) delay(NAMES_WAIT)
+                        names(connection, token, input)
+                    }
                 }
-            }) {
-                found = it
+                if (!asksWords) names.await()
+                else {
+                    if (typing) delay(WORDS_WAIT)
+                    val words =
+                        if (current(token, connection))
+                            actions.search(connection, session, "", input, regex, matchCase)
+                        else null
+                    if (current(token, connection))
+                        when (words) {
+                            is Success -> search = words.value
+                            is Failure -> failure = words.takeIf { it.code != "superseded" }
+                            null -> Unit
+                        }
+                    names.await()
+                    words
+                }
             }
-        } else if (input.isNotEmpty()) {
-            submitted = !typing
-            request({ connection, token ->
-                if (typing) delay(400)
-                if (current(token, connection))
-                    actions.search(connection, session, path, input, regex, matchCase)
-                else null
-            }) {
-                search = it
+        }) {}
+    }
+
+    private suspend fun names(connection: Connected, token: Long, input: String) =
+        requests
+            .find(machine.scope) {
+                if (!current(token, connection)) null
+                else
+                    actions.files(connection, FileTarget.Session(session), input) {
+                        current(token, connection).also { if (it) requests.startedFind() }
+                    }
             }
-        }
+            .also {
+                if (it != null && current(token, connection)) found = (it as? Success)?.value
+            }
+
+    /** Reads again what is shown. */
+    fun refresh() {
+        if (loading || !visible) return
+        val file = book
+        if (file != null) {
+            if (!file.changed) read(file.version != null)
+        } else if (!searching && first == null) browse(path, true)
     }
 
     fun retry() {
@@ -424,8 +433,8 @@ internal class SessionFiles(
             null ->
                 when {
                     book != null -> read(checkPending)
-                    view == FileView.BROWSE -> browse(path, true)
-                    else -> submit()
+                    searching -> submit()
+                    else -> browse(path, true)
                 }
         }
     }
@@ -436,9 +445,14 @@ internal class SessionFiles(
                 "This session's folder no longer exists."
             destination == null &&
                 book == null &&
-                view == FileView.SEARCH &&
+                searching &&
                 regex &&
                 error.code == "invalid_params" -> "The regular expression is not valid."
             else -> error.message.take(300)
         }
+
+    private companion object {
+        val NAMES_WAIT = 150.milliseconds
+        val WORDS_WAIT = 400.milliseconds
+    }
 }

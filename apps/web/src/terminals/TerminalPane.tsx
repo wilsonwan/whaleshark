@@ -11,9 +11,15 @@ import {
 import type { Terminal } from "@whaleshark/protocol";
 import { machineOf } from "../composer/drafts";
 import { connectionSummary, UpdateAfter } from "../connection";
-import { connectionId } from "../files";
 import { plainText } from "../git/paths";
-import { splitId, useSource, useConnection, useSourceState, type Session } from "../sessions";
+import {
+  connectionId,
+  splitId,
+  useSource,
+  useConnection,
+  useSourceState,
+  type Session,
+} from "../sessions";
 
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";

@@ -1,6 +1,5 @@
 import { type CSSProperties, useEffect, useState } from "react";
-import { connectionId } from "../files";
-import { useConnection, useSource } from "../sessions";
+import { connectionId, useConnection, useSource } from "../sessions";
 import { type PictureRef, picturesOf } from "./store";
 
 export type PictureState =

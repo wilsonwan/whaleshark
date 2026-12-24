@@ -148,6 +148,10 @@ describe("the title", () => {
     expect(approval(describe1("Bash", {}, { title: "Claude wants to run ls" })).title).toBe(
       "Claude wants to run ls",
     );
+    expect(describe1("Bash", { command: "ls" }).more).toBeUndefined();
+    expect(describe1("Bash", { command: "ls", dangerouslyDisableSandbox: true }).more).toBe(
+      "Runs outside the sandbox",
+    );
     expect(approval(describe1("Bash", {}, { title: "" })).title).toBe("Run a command");
     expect(approval(describe1("Bash", {}, { title: "   " })).title).toBe("Run a command");
     const cut = approval(describe1("Bash", {}, { title: "x".repeat(900) })).title;

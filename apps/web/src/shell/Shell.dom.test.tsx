@@ -341,6 +341,16 @@ describe("sidebar entries", () => {
       .getAllByRole("button")
       .map((entry) => entry.textContent);
 
+  test("Bots says that it is not here yet, and leads to the automations", async () => {
+    const { user } = renderApp();
+    await user.click(button("Bots", region("Sidebar")!));
+    const bots = within(screen.getByRole("region", { name: "Bots" }));
+    expect(bots.getByText(/^Bots are not here yet\./)).toBeTruthy();
+    await user.click(bots.getByRole("button", { name: "Automations" }));
+    expect(screen.queryByRole("region", { name: "Bots" })).toBeNull();
+    expect(await screen.findByRole("region", { name: "Automations" })).toBeTruthy();
+  });
+
   test("follow the order and the switches in Settings, and are kept", async () => {
     const { user } = renderApp();
     expect(pages()).toEqual(["Forge", "Bots", "Automations"]);

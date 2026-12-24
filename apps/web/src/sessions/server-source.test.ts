@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { describe, expect, test, vi } from "vite-plus/test";
 import {
   agentsListResultSchema,
+  changedVariablesFeature,
   entityListSchema,
   itemExamples,
   timelineItemSchema,
@@ -1221,6 +1222,20 @@ describe("answering and the other actions", () => {
     expect(await result).toEqual({ ok: true, value: undefined });
   });
 
+  test.each([
+    { features: [changedVariablesFeature], sent: { changed: ["B"] } },
+    { features: [], sent: {} },
+  ])("names the changed variables to a server with $features", async ({ features, sent }) => {
+    const fake = fakeServer(connectedState(1, "0.0.0", features));
+    const source = createServerSource(fake.server);
+    await flush();
+    const env = [{ name: "A", value: "1" }];
+    void source.setProjectVariables("p1", env, ["B"]);
+    await flush();
+    const request = fake.requests.find(({ method }) => method === "projects.setVariables");
+    expect(request?.params).toEqual({ project: "p1", env, ...sent });
+  });
+
   test("starting passes the mode when there is one, and leaves it out when null", async () => {
     const withMode = await call((source) =>
       source.startSession({
@@ -1670,6 +1685,12 @@ describe("the queue, models, compaction and the session's new fields", () => {
     expect(named.fake.requests[0]!.params).toEqual({
       source: { kind: "reply", session: "s1", item: "i2", address: "out/map.png" },
       svg: true,
+    });
+    const file = await call((source) =>
+      source.readPicture("s1", { kind: "file", item: "v1", id: "public/map.png" }),
+    );
+    expect(file.fake.requests[0]!.params).toEqual({
+      source: { kind: "file", session: "s1", path: "public/map.png", version: "v1" },
     });
     const cut = await call((source) =>
       source.readPicture("s1", { kind: "sent", item: "i1", id: "p1" }),

@@ -1,4 +1,4 @@
 export { PathText } from "./PathText";
-export { plainText } from "./paths";
-export { type Account, type GitSource, useGitSource } from "./source";
-export { useSessionFolderStatus } from "./folder-status";
+export { plainText, splitPath } from "./paths";
+export { type Account, type GitSource, type GitStatus, useGitSource } from "./source";
+export { useSessionFolderStatus, useSessionGitStatus } from "./folder-status";

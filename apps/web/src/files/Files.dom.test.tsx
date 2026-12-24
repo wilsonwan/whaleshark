@@ -1,7 +1,8 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { failed, ok, type Outcome } from "../sessions";
-import { openSession, showGitTab } from "../test/git";
+import { openSession, repositoryOf, showGitTab } from "../test/git";
+import { createMockGitSource } from "../test/app";
 import {
   click,
   deferred,
@@ -118,6 +119,29 @@ describe("browsing", () => {
     expect(files.list.mock.calls.map((c) => c[1])).toEqual(["", "nested", "nested/child"]);
   });
 
+  test("changed and new files say so", async () => {
+    const git = createMockGitSource({
+      repositories: {
+        s1: repositoryOf({
+          files: [
+            { path: "src/send.ts", head: "a", index: "a", worktree: "b" },
+            { path: "src/fresh.ts", worktree: "new" },
+          ],
+        }),
+      },
+    });
+    await start(
+      { "src/send.ts": { text: "b" }, "src/fresh.ts": { text: "new" }, same: { text: "x" } },
+      {},
+      git,
+    );
+    expect(item("src, folder").textContent).toBe("src");
+    await click(item("src, folder"));
+    expect(item("send.ts, file, 1 byte, changed").textContent).toBe("send.tsChanged");
+    expect(item("fresh.ts, file, 3 bytes, new").textContent).toBe("fresh.tsNew");
+    expect(item("same, file, 1 byte").textContent).toBe("same1 byte");
+  });
+
   test("reports waiting, failure, empty, unlisted, unknown and both cut counts", async () => {
     const held = deferred<Awaited<ReturnType<FilesSource["list"]>>>();
     const { files } = await start({}, { list: () => held.promise });
@@ -137,7 +161,7 @@ describe("browsing", () => {
     );
     await click(screen.getByRole("button", { name: "Try again" }));
     expect(tree().textContent).toContain("Showing 2 of 20,000+");
-    expect(tree().textContent).toContain("Go to file");
+    expect(tree().textContent).toContain("Search to find other files");
     expect(tree().textContent).toContain("1 name is not UTF-8");
     expect(tree().textContent).toContain("Ignored files could not be marked");
     files.list.mockResolvedValueOnce(ok(listing([], { ignored: "none" })));
@@ -167,8 +191,8 @@ describe("browsing", () => {
     fireEvent.scroll(code.parentElement!, { target: { scrollTop: 1000 } });
     await shortcut("f");
     expect(document.activeElement).toBe(field());
-    await click(screen.getByRole("button", { name: "Match case" }));
     type("test");
+    await click(screen.getByRole("button", { name: "Match case" }));
     await openSession("s2");
     expect(screen.queryByRole("tree")).toBeNull();
     await shortcut("e");
@@ -365,7 +389,6 @@ describe("viewing and searching", () => {
     });
     await click(item(/^a.png/));
     expect(viewer("a.png").textContent).toContain("Binary file");
-    expect(viewer("a.png").textContent).toContain("Images are not shown in this version.");
     expect(viewer("a.png").textContent).toContain("2 KB");
     await click(item(/^b.png/));
     expect(line(1)?.textContent).toBe("text");
@@ -384,7 +407,27 @@ describe("viewing and searching", () => {
     expect(files.read).toHaveBeenCalledTimes(2);
   });
 
+  test("a picture file is shown and opens over the window", async () => {
+    const app = setup({ "public/map.png": { hidden: "binary", size: 2048 } });
+    const url = "data:image/png;base64,AA==";
+    const readPicture = vi.spyOn(app.source, "readPicture").mockResolvedValue(ok(url));
+    await openSession("s1");
+    await shortcut("e");
+    await click(item("public, folder"));
+    await click(item(/^map/));
+    expect(readPicture).toHaveBeenCalledWith("s1", {
+      kind: "file",
+      item: "binary",
+      id: "public/map.png",
+    });
+    const shown = await screen.findByRole("button", { name: "Open picture, map.png" });
+    expect(viewer("public/map.png").textContent).not.toContain("Binary file");
+    await click(shown);
+    expect(screen.getByRole("dialog").textContent).toContain("map.png");
+  });
+
   const results = () => screen.getByRole("list", { name: "Search results" });
+  const names = () => screen.getByRole("list", { name: "Files with this name" });
   const toggle = (name: string) => screen.getByRole("button", { name });
   const advance = (ms: number) =>
     act(async () => {
@@ -415,6 +458,53 @@ describe("viewing and searching", () => {
     await advance(500);
     expect(files.search.mock.calls).toHaveLength(2);
     expect(files.search.mock.calls[1]).toEqual(["s1", "ONE", { caseSensitive: true, regex: true }]);
+  });
+
+  test("one field finds names first, then words, and both can be walked with the arrow keys", async () => {
+    const { files, user } = await start({
+      "src/retry.ts": { text: "export const limit = 3;" },
+      "src/send.ts": { text: "retry();" },
+    });
+    await shortcut("f");
+    type("retry");
+    await enter();
+    expect(files.find).toHaveBeenCalledWith("s1", "retry");
+    expect(names().textContent).toBe("retry.tssrc");
+    expect(results().textContent).toContain("src/send.ts");
+    await user.keyboard("{ArrowDown}");
+    expect(names().contains(document.activeElement)).toBe(true);
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement?.textContent).toBe("1retry();");
+    await user.keyboard("{ArrowUp}{Enter}");
+    expect(viewer("src/retry.ts").textContent).toContain("limit");
+    type("limit");
+    await enter();
+    expect(screen.queryByRole("list", { name: "Files with this name" })).toBeNull();
+    type("send.ts");
+    await enter();
+    expect(names().textContent).toBe("send.tssrc");
+    expect(screen.queryByText("No results")).toBeNull();
+  });
+
+  test("only the best names show at first, and a server without that search is not blamed", async () => {
+    const data = Object.fromEntries(
+      Array.from({ length: 8 }, (_, i) => [`part-${i}.txt`, { text: "x" }]),
+    );
+    const { files } = await start(data);
+    type("part");
+    await enter();
+    expect(names().children).toHaveLength(5);
+    await click(screen.getByRole("button", { name: "Show more files" }));
+    expect(names().children).toHaveLength(8);
+    files.find.mockResolvedValueOnce(failed("Too old", "unknown_method"));
+    type("x");
+    await enter();
+    expect(screen.queryByText(/could not be searched/)).toBeNull();
+    expect(screen.getByText("8 matching lines in 8 files")).toBeTruthy();
+    files.find.mockResolvedValueOnce(failed("Busy", "files_busy"));
+    type("part-1");
+    await enter();
+    expect(screen.getByText("File names could not be searched. Busy")).toBeTruthy();
   });
 
   test("rejects malformed queries, marks invalid expressions, and permits listing and reading after errors", async () => {

@@ -1,5 +1,6 @@
 import {
   maxFilePageBytes,
+  maxFindPaths,
   maxFilesListed,
   maxFilesEntriesRead,
   maxFilesListedBytes,
@@ -182,6 +183,10 @@ export function createMockFilesSource(files: SampleFolder = sampleFolder()): Fil
         next: end < data.length ? end : null,
         content: { kind: "text" as const, text: page },
       });
+    },
+    async find(_session, query) {
+      const paths = sampleMatches(query, sampleFilePaths(files));
+      return ok({ paths: paths.slice(0, maxFindPaths), complete: true });
     },
     async search(_session, query, { caseSensitive, regex }, path = "") {
       if (!validQuery(query) || (path && !validPath(path)))

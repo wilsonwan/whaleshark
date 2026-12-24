@@ -75,7 +75,7 @@ class SessionFilesTest {
         val many = files.listing!!
         assertEquals(5000, many.entries.size)
         assertEquals(
-            "Showing 5000 of 6000 entries. Use Go to file or Search to find others.",
+            "Showing 5000 of 6000 entries. Search to find others.",
             many.notes().single(),
         )
     }
@@ -114,7 +114,6 @@ class SessionFilesTest {
         start()
         files.enter(entry("docs"))
         testScheduler.runCurrent()
-        files.show(FileView.SEARCH)
         files.change("🐋")
         delay(500)
         assertTrue(queries("search").isEmpty())
@@ -136,7 +135,7 @@ class SessionFilesTest {
         testScheduler.runCurrent()
         assertEquals(listOf("🐋", "old", "new"), queries("search"))
         val params = fake.params("files.search").last()
-        assertEquals(JsonPrimitive("docs"), params["path"])
+        assertFalse("path" in params)
         assertEquals(JsonPrimitive(true), params["caseSensitive"])
         assertEquals(JsonPrimitive(false), params["regex"])
         val results = files.search!!
@@ -160,27 +159,34 @@ class SessionFilesTest {
         files.change("[", pattern = true)
         fake.failNext("files.search", "invalid_params", "bad")
         files.submit()
+        delay(150)
         testScheduler.runCurrent()
         assertEquals("The regular expression is not valid.", files.message(files.failure!!))
         fake.failNext("files.search", "superseded", "old")
         files.retry()
+        delay(150)
         testScheduler.runCurrent()
         assertNull(files.failure)
         assertFalse(files.loading)
     }
 
     @Test
-    fun findStartsAtLeast150msApartAndKeepsOnlyNewestWaiting() = runTest {
+    fun namesStartAtLeast150msApartAndTheOldOnesStayUntilTheNewestAreKnown() = runTest {
         start()
         fake.foundFiles = fileReply("old")
         val gate = fake.hold("files.find")
-        files.show(FileView.FIND)
-        testScheduler.runCurrent()
         files.change("old")
+        delay(149)
+        testScheduler.runCurrent()
+        assertTrue(queries("find").isEmpty())
+        delay(1)
+        testScheduler.runCurrent()
+        files.change("ne")
         delay(150)
         files.change("new")
+        delay(150)
         testScheduler.runCurrent()
-        assertEquals(listOf(""), queries("find"))
+        assertEquals(listOf("old"), queries("find"))
         fake.foundFiles = fileReply("new", "best", complete = false)
         val latest = fake.hold("files.find")
         gate.complete(Unit)
@@ -188,19 +194,56 @@ class SessionFilesTest {
         assertNull(files.found)
         latest.complete(Unit)
         testScheduler.runCurrent()
-        assertEquals(FoundFiles(listOf("new", "best"), false), files.found)
+        val found = FoundFiles(listOf("new", "best"), false)
+        assertEquals(found, files.found)
         files.change("skip")
         delay(149)
         testScheduler.runCurrent()
-        assertEquals(2, queries("find").size)
+        assertEquals(found, files.found)
         files.change("🐋".repeat(201))
-        delay(1)
+        delay(150)
         testScheduler.runCurrent()
-        assertEquals(listOf("", "new", "🐋".repeat(200)), queries("find"))
+        assertNull(files.found)
+        files.change("🐋".repeat(200))
+        delay(150)
+        testScheduler.runCurrent()
+        assertEquals(listOf("old", "new", "🐋".repeat(200)), queries("find"))
         files.change("hidden")
-        files.back()
-        delay(200)
+        assertTrue(files.back())
+        delay(500)
         assertEquals(3, queries("find").size)
+        assertFalse(files.searching)
+        assertNull(files.found)
+        assertFalse(files.back())
+    }
+
+    @Test
+    fun namesAreShownWhileTheWordsAreStillSearched() = runTest {
+        start()
+        fake.foundFiles = fileReply("alias")
+        val gate = fake.hold("files.search")
+        files.change("alias")
+        delay(400)
+        testScheduler.runCurrent()
+        assertEquals(listOf("alias"), files.found?.paths)
+        assertNull(files.search)
+        assertTrue(files.loading)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertNotNull(files.search)
+        assertFalse(files.loading)
+    }
+
+    @Test
+    fun wordsAreShownWhenTheNamesFail() = runTest {
+        start()
+        fake.failNext("files.find", "files_busy", "Busy")
+        files.change("second")
+        delay(400)
+        testScheduler.runCurrent()
+        assertNotNull(files.search)
+        assertNull(files.found)
+        assertNull(files.failure)
     }
 
     @Test
@@ -251,10 +294,6 @@ class SessionFilesTest {
     @Test
     fun searchJumpAndAllCallsStayInTheSession() = runTest {
         start()
-        files.show(FileView.FIND)
-        testScheduler.runCurrent()
-        files.back()
-        files.show(FileView.SEARCH)
         files.change("second")
         files.submit()
         testScheduler.runCurrent()
@@ -447,10 +486,11 @@ class SessionFilesTest {
     fun reopeningFindKeepsTheOutstandingCallAndStartInterval() = runTest {
         start()
         val gate = fake.hold("files.find")
-        files.show(FileView.FIND)
+        files.change("a")
+        delay(150)
         testScheduler.runCurrent()
         reopen()
-        files.show(FileView.FIND)
+        files.change("a")
         testScheduler.runCurrent()
         assertEquals(1, queries("find").size)
         delay(150)
@@ -460,7 +500,7 @@ class SessionFilesTest {
         testScheduler.runCurrent()
         assertEquals(2, queries("find").size)
         reopen()
-        files.show(FileView.FIND)
+        files.change("a")
         delay(149)
         testScheduler.runCurrent()
         assertEquals(2, queries("find").size)
@@ -479,7 +519,6 @@ class SessionFilesTest {
         assertEquals("Outside", files.message(files.failure!!))
         assertEquals("", files.path)
         assertSame(root, files.listing)
-        files.show(FileView.SEARCH)
         files.change("x")
         files.submit()
         testScheduler.runCurrent()
@@ -507,7 +546,8 @@ class SessionFilesTest {
             assertEquals(code, files.failure?.code)
         }
         fake.foundFiles = fileReply("alias")
-        files.show(FileView.FIND)
+        files.change("alias")
+        delay(150)
         testScheduler.runCurrent()
         val found = files.found!!
         fake.failNext("files.read", "worktree_missing", "Missing")
@@ -515,7 +555,7 @@ class SessionFilesTest {
         testScheduler.runCurrent()
         assertNull(files.book)
         assertSame(found, files.found)
-        assertEquals(FileView.FIND, files.view)
+        assertTrue(files.searching)
         files.retry()
         testScheduler.runCurrent()
         assertEquals("alias", files.book!!.path)
@@ -539,7 +579,6 @@ class SessionFilesTest {
     @Test
     fun twoPointsStartAfterExactlyFourHundredMilliseconds() = runTest {
         start()
-        files.show(FileView.SEARCH)
         files.change("x🐋")
         delay(399)
         testScheduler.runCurrent()

@@ -14,7 +14,8 @@ enum class GitEntryKind {
 
 /**
  * One file of a status. [staged] and [unstaged] name the change on each side, [oldPath] is where a
- * staged rename or copy came from, and [conflict] says how a conflicted file conflicts.
+ * staged rename or copy came from, and [conflict] says how a conflicted file conflicts. A file that
+ * is [leftOut] likely holds a secret, and only staging its own path stages it.
  */
 data class GitEntry(
     val kind: GitEntryKind,
@@ -24,6 +25,7 @@ data class GitEntry(
     val unstaged: String? = null,
     val oldPath: String? = null,
     val conflict: String? = null,
+    val leftOut: Boolean = false,
 )
 
 /** [ahead] and [behind] are null when the upstream is [gone]. */
@@ -59,6 +61,9 @@ data class GitStatus(val folder: String, val repository: GitRepository?)
 
 /** The [status] is null when it could not be read after the change, which was made all the same. */
 data class GitWritten(val status: GitStatus?, val commit: String? = null)
+
+/** One line, empty when there is nothing to describe. It is [generated] when a model wrote it. */
+data class WrittenMessage(val message: String, val generated: Boolean)
 
 /** The [paths] that differ from the [base], committed or not. With [more] some are left out. */
 data class GitBranchChanges(val base: String?, val paths: List<String>, val more: Boolean)
@@ -108,7 +113,13 @@ private fun readEntry(f: Fields): GitEntry {
                 f.optional("oldPath") { _, _ -> f.gitPath("oldPath") },
             )
         }
-        GitEntryKind.UNTRACKED -> GitEntry(kind, path, submodule)
+        GitEntryKind.UNTRACKED ->
+            GitEntry(
+                kind,
+                path,
+                submodule,
+                leftOut = f.optional("leftOut", ::readBoolean) == true,
+            )
         GitEntryKind.CONFLICTED ->
             GitEntry(kind, path, submodule, conflict = f.word("conflict", *conflicts))
     }
@@ -200,10 +211,21 @@ object GitWrites {
     val fetch = SessionMethod("git.fetch", ::written)
     val pull = SessionMethod("git.pull", ::written)
     val push = SessionMethod("git.push", ::written)
+    val startBranch =
+        SessionMethod("git.startBranch") {
+            it.bounded("branch", Limits.MAX_PATH_LENGTH)
+            GitWritten(it.statusAfter())
+        }
+    val writeMessage =
+        SessionMethod("git.writeMessage") {
+            WrittenMessage(it.bounded("message", MAX_WRITTEN_MESSAGE), it.boolean("generated"))
+        }
 }
 
 /** The most paths that one call stages or unstages. */
 const val MAX_STAGED_PATHS = 1000
+
+private const val MAX_WRITTEN_MESSAGE = 200
 
 const val MAX_COMMIT_MESSAGE = 20_000
 
@@ -249,6 +271,31 @@ fun gitFetch(target: FileTarget) = remote(GitWrites.fetch, target)
 fun gitPull(target: FileTarget) = remote(GitWrites.pull, target)
 
 fun gitPush(target: FileTarget) = remote(GitWrites.push, target)
+
+/** Moves to a new branch with every change. The server makes its name from the [hint]. */
+fun gitStartBranch(target: FileTarget, hint: String) =
+    SessionCall(
+        GitWrites.startBranch,
+        buildJsonObject {
+            require(validCommitMessage(hint))
+            fileTarget(target)
+            put("hint", hint.trim())
+        },
+    )
+
+/** Asks for the text of a commit of these [paths], or of every change without them. */
+fun gitWriteMessage(session: String, paths: List<String>? = null) =
+    SessionCall(
+        GitWrites.writeMessage,
+        buildJsonObject {
+            put("session", entityId(session))
+            put("staged", false)
+            if (paths != null) {
+                require(paths.size in 1..MAX_STAGED_PATHS && paths.all(::validFilePath))
+                putJsonArray("paths") { for (path in paths.distinct()) add(path) }
+            }
+        },
+    )
 
 fun gitBranchChanges(session: String) =
     SessionCall(

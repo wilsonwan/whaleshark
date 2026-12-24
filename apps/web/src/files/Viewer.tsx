@@ -1,6 +1,13 @@
 import { Clock } from "lucide-react";
 import { Copy } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ComponentType,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { languageForPath } from "../diff";
 import { hiddenDiffText } from "../git/model";
 import { plainText } from "../git/paths";
@@ -102,8 +109,29 @@ function Lines({ file, store }: { file: OpenFile; store: FilesStore }) {
   );
 }
 
-export function Viewer({ file, store }: { file: OpenFile; store: FilesStore }) {
+export interface FilePictureProps {
+  session: string;
+  path: string;
+  version: string;
+  /** Stands in its place when it cannot be shown. */
+  otherwise: ReactNode;
+}
+
+const isPictureName = (path: string) => /\.(png|jpe?g|gif|webp)$/i.test(path);
+
+export function Viewer({
+  file,
+  store,
+  session,
+  Picture,
+}: {
+  file: OpenFile;
+  store: FilesStore;
+  session: string;
+  Picture: ComponentType<FilePictureProps>;
+}) {
   const [copyFailed, setCopyFailed] = useState(false);
+  const hidden = file.kind === "text" ? null : <p className="px-2">{hiddenDiffText[file.kind]}</p>;
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(file.path);
@@ -153,13 +181,17 @@ export function Viewer({ file, store }: { file: OpenFile; store: FilesStore }) {
         {file.beyond ? <p>This line is beyond what can be shown here.</p> : null}
       </div>
       {file.kind !== "text" ? (
-        <p className="px-2">
-          {hiddenDiffText[file.kind]}{" "}
-          {file.kind === "binary" &&
-          /\.(png|jpe?g|gif|webp|avif|ico|bmp|tiff?|heic|svg)$/i.test(file.path)
-            ? "Images are not shown in this version."
-            : null}
-        </p>
+        file.kind === "binary" && file.version !== undefined && isPictureName(file.path) ? (
+          <Picture
+            key={file.version}
+            session={session}
+            path={file.path}
+            version={file.version}
+            otherwise={hidden}
+          />
+        ) : (
+          hidden
+        )
       ) : file.version !== undefined ? (
         <>
           {file.large ? <p className="px-2 text-muted">Too large to highlight</p> : null}

@@ -2860,6 +2860,16 @@ const askedApproval = {
   ],
 };
 
+const widerApproval = {
+  kind: "approval",
+  title: "Run a command",
+  asks: "Run this command?",
+  more: "Runs outside the sandbox",
+  reason: null,
+  subject: { kind: "command", command: "pnpm test" },
+  choices: [allowOnce, deny],
+};
+
 const toolApproval = {
   kind: "approval",
   title: "Use lookup_issue",
@@ -3214,6 +3224,13 @@ export const itemExamples: readonly unknown[] = [
     outcome: "answered",
     choice: { label: "Deny", allows: false },
     instead: "Use the validator we already have",
+  },
+  {
+    ...envelope(373),
+    kind: "request",
+    request: "a7c1d5e9-4f6b-4c8d-9e0f-5a7b9c1d3e4f",
+    details: widerApproval,
+    outcome: "open",
   },
   {
     ...envelope(39),
@@ -7149,6 +7166,11 @@ export const methodExamples: Record<
         ],
       },
       { project: apiId, env: [] },
+      {
+        project: apiId,
+        env: [{ name: "API_BASE", value: "https://next.example.test" }],
+        changed: ["API_BASE", "API_REGION"],
+      },
     ],
     result: [{}],
   },

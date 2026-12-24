@@ -76,7 +76,7 @@ import { ResizeHandle } from "../ui/ResizeHandle";
 import { comingSoon } from "./coming-soon";
 import { GettingStarted } from "../start";
 import { HelpDialogs, HelpMenu } from "../help/HelpMenu";
-import { ComingSoon } from "./ComingSoon";
+import { Bots } from "./Bots";
 import { SessionView } from "./SessionView";
 import { JoinedNotice, MetNotice, useSavedSetting } from "../saved-settings";
 import { SortFilterButton } from "../sidebar-filter";
@@ -655,7 +655,7 @@ export function Shell({
                   <UsageWorkspace />
                 </SourceProvider>
               ) : view.kind === "coming-soon" ? (
-                <ComingSoon feature={view.feature} />
+                <Bots />
               ) : view.kind === "forge" && forge ? (
                 <Forge view={view} navigation={forge} directory={directory} />
               ) : view.kind === "schedules" ? (

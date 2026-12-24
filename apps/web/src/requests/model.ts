@@ -64,6 +64,8 @@ export interface ApprovalDetails {
   title: string;
   /** What will happen, as one question in plain words. Absent from older servers. */
   asks?: string | undefined;
+  /** What a yes allows beyond the subject, in a few words. */
+  more?: string | undefined;
   reason: string | null;
   subject: ApprovalSubject;
   choices: ApprovalChoices;

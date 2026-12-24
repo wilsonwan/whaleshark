@@ -1279,7 +1279,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                 }
                                                             )
                                                         route == "${Place.BOTS}" ->
-                                                            ComingSoon(
+                                                            BotsPage(
                                                                 routeFrame,
                                                                 side,
                                                             )
@@ -1290,6 +1290,16 @@ internal fun ShellScreen(shell: Shell) {
                                                                     all,
                                                                     subjected,
                                                                     forgeOverview,
+                                                                    { on, way ->
+                                                                        on.sessions
+                                                                            ?.projects
+                                                                            ?.browse(way)
+                                                                        show(
+                                                                            "projects",
+                                                                            connection =
+                                                                                on.entry.id,
+                                                                        )
+                                                                    },
                                                                     {
                                                                         if (
                                                                             it.entry.id !=
@@ -1470,14 +1480,6 @@ internal fun ShellScreen(shell: Shell) {
             if (asked.isEmpty()) app?.others?.let { AccessDialog(it.answering) }
         }
     }
-}
-
-@Composable
-private fun ComingSoon(frame: Frame, side: (@Composable () -> Unit)?) {
-    val page: @Composable () -> Unit = {
-        TabPage(frame) { Quiet(frame.place.icon, "Coming soon", Modifier.fillMaxHeight()) }
-    }
-    if (side == null) page() else Panes(frame.listWidth, page, side)
 }
 
 @Composable

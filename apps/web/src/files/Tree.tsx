@@ -8,6 +8,7 @@ import { Tooltip } from "../ui/Tooltip";
 import { fileSize } from "./document";
 import type { FileEntry } from "./source";
 import type { FilesStore } from "./store";
+import { type FileMarks, MarkLabel } from "./marks";
 import { UpdateAfter } from "../connection";
 
 function describe(entry: FileEntry) {
@@ -65,7 +66,7 @@ function visible(store: FilesStore) {
           <p>
             Showing {list.entries.length.toLocaleString("en-GB")} of{" "}
             {list.total.toLocaleString("en-GB")}
-            {list.complete ? "" : "+"} entries. Try Go to file to find other files.
+            {list.complete ? "" : "+"} entries. Search to find other files.
           </p>
         ) : null}
         {list?.unlisted ? (
@@ -92,7 +93,7 @@ function visible(store: FilesStore) {
   return { rows, notices };
 }
 
-export function Tree({ store }: { store: FilesStore }) {
+export function Tree({ store, marks }: { store: FilesStore; marks: FileMarks }) {
   const ref = useRef<HTMLDivElement>(null);
   const prefix = useRef({ time: 0, text: "" });
   const [wanted, setWanted] = useState<string>();
@@ -192,6 +193,7 @@ export function Tree({ store }: { store: FilesStore }) {
         const { entry, path, level, ignored } = row;
         const kind = describe(entry);
         const expanded = entry.kind === "folder" ? store.expanded.has(path) : undefined;
+        const mark = marks.get(path);
         const disabled =
           entry.kind === "other" ||
           (entry.kind === "link" &&
@@ -212,7 +214,13 @@ export function Tree({ store }: { store: FilesStore }) {
             aria-expanded={expanded}
             aria-disabled={disabled || undefined}
             aria-selected={store.file?.path === path}
-            aria-label={plainText(entry.name) + ", " + kind + (ignored ? ", ignored by Git" : "")}
+            aria-label={
+              plainText(entry.name) +
+              ", " +
+              kind +
+              (mark ? `, ${mark.toLowerCase()}` : "") +
+              (ignored ? ", ignored by Git" : "")
+            }
             tabIndex={i === active ? 0 : -1}
             onFocus={() => {
               store.active = path;
@@ -235,9 +243,17 @@ export function Tree({ store }: { store: FilesStore }) {
               <PathText text={entry.name} />
             </span>
 
-            <span className="text-muted">
-              {entry.kind === "file" ? fileSize(entry.size) : entry.kind === "folder" ? null : kind}
-            </span>
+            {mark ? (
+              <MarkLabel mark={mark} />
+            ) : (
+              <span className="text-muted">
+                {entry.kind === "file"
+                  ? fileSize(entry.size)
+                  : entry.kind === "folder"
+                    ? null
+                    : kind}
+              </span>
+            )}
           </div>
         );
         return (
