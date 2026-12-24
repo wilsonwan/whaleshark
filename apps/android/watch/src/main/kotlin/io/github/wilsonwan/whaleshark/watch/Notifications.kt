@@ -69,7 +69,8 @@ class NoticeHistory {
             val mode =
                 when {
                     standing && (first || retry || grant) ->
-                        if (n.cause == "needs-you") NoticeDelivery.SILENT else NoticeDelivery.SKIP
+                        if (n.cause == "needs-you" || n.subject.guest) NoticeDelivery.SILENT
+                        else NoticeDelivery.SKIP
                     else -> NoticeDelivery.ALERT
                 }
             if (!standing) live.add(n)

@@ -737,6 +737,34 @@ test("a failed automation run is shown, and a click opens its run history", asyn
   expect(currentView(getHistory())).toEqual({ kind: "schedules", machine: "local", id: schedule });
 });
 
+test("a guest link that was made is shown unless all notifications are off, and a click goes nowhere", async () => {
+  const { part, click, fake } = await page();
+  const guest: Notification = {
+    id: "guest",
+    guest: "AAAAAAAAAAAAAAAA",
+    cause: "guest-link",
+    title: "A guest link was made for Kim",
+    text: "For a day, for “Kite”",
+    request: null,
+    at: 1,
+  };
+  send(fake, guest);
+  const guestKey = "local/guest:AAAAAAAAAAAAAAAA";
+  expect(part.show).toHaveBeenCalledExactlyOnceWith({
+    key: guestKey,
+    title: "A guest link was made for Kim",
+    body: "For a day, for “Kite” · This computer",
+    silent: false,
+    urgency: "normal",
+  });
+  const view = currentView(getHistory());
+  act(() => click(guestKey));
+  expect(currentView(getHistory())).toEqual(view);
+  writeSavedSetting("notify.on", false);
+  send(fake, { ...guest, id: "again", guest: "BBBBBBBBBBBBBBBB" });
+  expect(part.show).toHaveBeenCalledOnce();
+});
+
 const askingItem = {
   id: "item",
   seq: 1,

@@ -22,9 +22,12 @@ class NotificationsTest {
         )
         assertEquals(events.map(::readSentNotification), received)
         assertEquals(
-            listOf("needs-you", "finished", "failed", "future-cause"),
+            listOf("needs-you", "finished", "failed", "future-cause", "guests-on"),
             received.map { it.notification.cause },
         )
+        val guest = received.last().notification
+        assertEquals(NoticeSubject("switch", NoticeAbout.GUEST), guest.subject)
+        assertEquals("Guest links were switched on", guest.title)
         assertEquals(request.str("id"), received.first().notification.request?.id)
     }
 

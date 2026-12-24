@@ -4,7 +4,8 @@ import type { MachinesStore } from "../machines/store";
 import { projectName, type SessionSource, type Session, openSession } from "../sessions";
 import { type Asked, endedWith, readAsked } from "./asked";
 import type { DesktopNotifications } from "./desktop";
-import { automationLines, display, lines } from "./display";
+import { automationLines, display, guestLines, lines } from "./display";
+import { noticeField } from "./receive";
 import { readSavedSetting, watchSavedSettings } from "../saved-settings/store";
 import { notificationChoices, notificationSupport } from "./settings";
 
@@ -17,6 +18,7 @@ function stillOpen(session: Session | undefined, request: string | undefined): s
 }
 
 const automationKey = "schedule:";
+const guestKey = "guest:";
 export const maxReadMs = 2000;
 
 interface Followed {
@@ -114,7 +116,19 @@ export function watchNotifications(
     });
   }
 
+  /** Says who can see a session now. No kind of notification switches it off alone. */
+  function receiveGuest(machine: string, item: Notification, first: boolean) {
+    if (!readSavedSetting("notify.on") || !followed.has(machine)) return;
+    void desktop.show({
+      key: machine + "/" + guestKey + item.guest,
+      ...guestLines(item, shownName(machine)),
+      silent: first,
+      urgency: "normal",
+    });
+  }
+
   function receive(machine: string, item: Notification, first: boolean) {
+    if (item.guest !== undefined) return receiveGuest(machine, item, first);
     if (item.schedule !== undefined) return receiveAutomation(machine, item.schedule, item, first);
     const key = machine + "/" + item.session;
     const choose = () => display(item, !!focused, openKey() === key, first, notificationChoices());
@@ -193,7 +207,7 @@ export function watchNotifications(
             merged.set(
               entry.source,
               entry.source.subscribeNotifications((item, first) => {
-                const field = item.session === undefined ? "schedule" : "session";
+                const field = noticeField(item);
                 const subject = item[field]!;
                 const slash = subject.indexOf("/");
                 receive(
@@ -226,6 +240,7 @@ export function watchNotifications(
         showView({ kind: "schedules", machine: key.slice(0, slash), id });
         return;
       }
+      if (key.startsWith(guestKey, slash + 1)) return;
       const { source, session } = resolve(key);
       if (!source) return;
       shown.delete(key);

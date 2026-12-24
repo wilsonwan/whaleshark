@@ -221,9 +221,9 @@ export class Member {
     const { clock, directory, log, takeOwn, automationName } = this.#options;
     const waiting = this.#outbox.next(clock.now());
     const notices = waiting.map(({ notice, ended }): HubNotice => {
-      const { id, session, schedule } = notice;
+      const { id, session, schedule, guest } = notice;
       return ended
-        ? { id, session, schedule, ended: true }
+        ? { id, session, schedule, guest, ended: true }
         : withWords(notice, directory, automationName);
     });
     if (this.#isHub) {

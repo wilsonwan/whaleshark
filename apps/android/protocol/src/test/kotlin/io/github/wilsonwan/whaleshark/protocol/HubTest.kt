@@ -150,8 +150,8 @@ class HubTest {
     @Test
     fun noticesAreReadWithTheComputerThatTheHubNames() {
         val all = Hub.follow(null).method.result(results("hub.follow").first())
-        assertEquals(3, all.seq)
-        val (asks, failed, ended) = all.notices.map { it.notice }
+        assertEquals(4, all.seq)
+        val (asks, failed, ended, guest) = all.notices.map { it.notice }
         assertEquals(setOf(lamp.computer), all.notices.map { it.computer }.toSet())
         asks as HubNotice.Standing
         assertEquals("needs-you", asks.notice.cause)
@@ -159,6 +159,8 @@ class HubTest {
         assertEquals(true, failed.subject.automation)
         assertNull((failed as HubNotice.Standing).text)
         assertEquals(HubNotice.Ended(asks.id, asks.subject), ended)
+        assertEquals(true, guest.subject.guest)
+        assertEquals("A guest link was made for Ada", (guest as HubNotice.Standing).title)
         val arrived = Hub.arrived(Event(Hub.NOTICES, events.objects(Hub.NOTICES).first()))
         assertEquals(all, arrived)
     }
@@ -186,7 +188,7 @@ class HubTest {
                 "session" to "",
             )) assertEquals(
             "$name $value",
-            listOf(2L, 3L),
+            listOf(2L, 3L, 4L),
             Hub.follow(null).method.result(changed(name, value)).notices.map { it.seq },
         )
         val foreign = JsonObject(kept.first().jsonObject + ("computer" to JsonPrimitive("../lamp")))

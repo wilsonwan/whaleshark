@@ -558,6 +558,11 @@ export const entityKinds = {
         pullRequest: pullRequestSummarySchema.nullable().optional(),
         /** Absent while nothing is linked, and from older servers. */
         links: linksSummarySchema.optional(),
+        /**
+         * How many links of guests to it work, and how many pages show it to them now. Absent while
+         * there is no link, and from older servers.
+         */
+        shared: z.object({ links: safeCount(), watching: safeCount() }).optional(),
       })
       .transform((data) =>
         data.pullRequest?.watch === undefined

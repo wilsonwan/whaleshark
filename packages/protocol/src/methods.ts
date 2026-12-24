@@ -16,6 +16,7 @@ import { mcpMethods } from "./mcp.ts";
 import { agentVariableMethods } from "./agent-variables.ts";
 import { accessEvents, accessMethods } from "./access.ts";
 import { computersEvents, computersMethods } from "./computers.ts";
+import { guestEvents, guestMethods } from "./guests.ts";
 import { hubEvents, hubMethods } from "./hub.ts";
 import { phoneEvents, phoneMethods } from "./phones.ts";
 import { cloneMethods, cloneEvents } from "./clones.ts";
@@ -254,6 +255,7 @@ export const methods = {
   ...computersMethods,
   ...accessMethods,
   ...hubMethods,
+  ...guestMethods,
   /** Lists the agents the server offers, and whether each can start a session now. */
   "agents.list": { params: agentsListParamsSchema, result: agentsListResultSchema },
   "agents.models": { params: agentsModelsParamsSchema, result: agentsModelsResultSchema },
@@ -551,6 +553,7 @@ export const events = {
   ...computersEvents,
   ...accessEvents,
   ...hubEvents,
+  ...guestEvents,
   ...savedSettingsEvents,
   /** One or more changes to the directory, sent to a connection that subscribed to it. */
   "directory.changed": { data: directoryChangedSchema },

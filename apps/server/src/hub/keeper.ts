@@ -151,14 +151,20 @@ export class Keeper {
     return this.#isHub;
   }
 
-  /** Keeps notices under the computer whose line it is, whatever they say. */
+  /**
+   * Keeps notices under the computer whose line it is, whatever they say. Only the hub has guests,
+   * so another computer has nothing to say of them.
+   */
   takeFrom({ member: line, notices }: ParsedParams<"hub.take">): Result<"hub.take"> {
     const computer = this.computerOf(line);
     if (computer === undefined) return { state: "gone" };
     this.#options.db
       .prepare("UPDATE hub_members SET last_at = ? WHERE computer = ?")
       .run(this.#options.clock.now(), computer);
-    this.take(computer, notices);
+    this.take(
+      computer,
+      notices.filter((each) => !(typeof each === "object" && each !== null && "guest" in each)),
+    );
     this.#options.changed();
     return { state: "taken" };
   }

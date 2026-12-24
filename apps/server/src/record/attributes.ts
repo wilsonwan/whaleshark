@@ -136,6 +136,7 @@ const ownErrors = [
   "conversation_gone",
   "cut_off",
   "hub_failed",
+  "guests_failed",
   "mcp_error",
   "mcp_link_ended",
   "server_exited",
@@ -242,6 +243,9 @@ export const attributes = {
     "attachments",
     "favorite_models",
     "forge_seen",
+    "guest_links",
+    "guest_suggestions",
+    "guests",
     "hub_link",
     "hub_mcp",
     "hub_mcp_known",
@@ -332,6 +336,8 @@ export const attributes = {
     "write-tree",
   ]),
 
+  "whaleshark.guests.change": one(["on", "off", "made", "opened", "ended", "refused", "failed"]),
+  "whaleshark.guests.count": count,
   "whaleshark.hub.line": one(["notices", "reach", "mcp"]),
   "whaleshark.hub.state": one([
     "off",

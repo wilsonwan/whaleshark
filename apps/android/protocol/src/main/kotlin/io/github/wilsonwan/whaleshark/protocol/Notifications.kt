@@ -5,8 +5,24 @@ import kotlinx.serialization.json.JsonObject
 
 data class NoticeRequest(val id: String, val kind: String)
 
-/** What a notice is about: a session, or with [automation] an automation. */
-data class NoticeSubject(val id: String, val automation: Boolean = false)
+/** Servers send notices about guest links only to an app that announces this. */
+const val GUEST_NOTICES = "guest-notices"
+
+enum class NoticeAbout {
+    SESSION,
+    AUTOMATION,
+    GUEST,
+}
+
+/** What a notice is about, and the id of it. */
+data class NoticeSubject(val id: String, val about: NoticeAbout = NoticeAbout.SESSION) {
+    val automation
+        get() = about == NoticeAbout.AUTOMATION
+
+    /** A link that lets a guest watch a session, or the switch of all of them. */
+    val guest
+        get() = about == NoticeAbout.GUEST
+}
 
 data class SessionNotice(
     val id: String,
@@ -14,6 +30,9 @@ data class SessionNotice(
     val cause: String,
     val request: NoticeRequest?,
     val at: Long,
+    /** The words of a notice about guests, one visible line each. Null for every other. */
+    val title: String? = null,
+    val text: String? = null,
 ) {
     constructor(
         id: String,
@@ -28,6 +47,9 @@ data class SentNotification(val epoch: String, val notification: SessionNotice)
 
 data class StandingNotifications(val epoch: String, val notifications: List<SessionNotice>)
 
+private val guestId = Regex("[A-Za-z0-9_-]{1,40}")
+private const val MAX_TITLE_LENGTH = 200
+private const val MAX_LINE_LENGTH = 160
 private val causePattern = Regex("[a-z]+(?:-[a-z]+)*")
 
 internal fun Fields.noticeId() =
@@ -36,11 +58,16 @@ internal fun Fields.noticeId() =
     }
 
 internal fun Fields.subject(): NoticeSubject {
+    if ("guest" in json) {
+        presentIf("session", false)
+        presentIf("schedule", false)
+        return NoticeSubject(matching("guest", guestId), NoticeAbout.GUEST)
+    }
     if ("schedule" !in json) return NoticeSubject(text("session", Limits.MAX_ENTITY_ID_LENGTH))
     presentIf("session", false)
     val id = string("schedule")
     if (!isScheduleId(id)) invalid(at("schedule"), "expected an automation id")
-    return NoticeSubject(id, automation = true)
+    return NoticeSubject(id, NoticeAbout.AUTOMATION)
 }
 
 internal fun readNotice(f: Fields): SessionNotice {
@@ -53,12 +80,15 @@ internal fun readNotice(f: Fields): SessionNotice {
             NoticeRequest(fields.noticeId(), fields.text("kind", Limits.MAX_REQUEST_KIND_LENGTH))
         }
     if (cause == "needs-you" && request == null) invalid(f.at("request"), "expected a request")
+    val subject = f.subject()
     return SessionNotice(
         f.noticeId(),
-        f.subject(),
+        subject,
         cause,
         request,
         f.count("at"),
+        if (subject.guest && "title" in f.json) f.plainName("title", MAX_TITLE_LENGTH) else null,
+        if (subject.guest && "text" in f.json) f.plainName("text", MAX_LINE_LENGTH) else null,
     )
 }
 

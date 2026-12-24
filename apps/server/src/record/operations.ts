@@ -91,6 +91,8 @@ export const eventNames = [
   "client.disconnected",
   /** What this computer and its hub do together began, ended or failed. */
   "hub.changed",
+  /** Links of guests were made, opened, ended or refused. */
+  "guests.changed",
   /** The clock went on while the server did not run: the computer slept, or its clock was set. */
   "clock_gap",
   "quick_work",

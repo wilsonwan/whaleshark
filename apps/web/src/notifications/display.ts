@@ -95,3 +95,9 @@ export function automationLines(
     body: machine === undefined ? words : shorten(`${words} · ${visible(machine, 200)}`, 200),
   };
 }
+
+export function guestLines({ title = "", text = "" }: Notification, machine: string | undefined) {
+  const parts = [visible(text, 200)].filter(Boolean);
+  if (machine !== undefined) parts.push(visible(machine, 200));
+  return { title: shorten(visible(title, 100), 100), body: shorten(parts.join(" · "), 200) };
+}

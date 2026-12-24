@@ -1,5 +1,6 @@
 import { closeSync, constants, openSync, readSync } from "node:fs";
 import { join } from "node:path";
+import { programFiles } from "../apps/server/src/guests/files.ts";
 import { isUnloaded, keptPackages } from "../apps/server/src/bundle/native.ts";
 import { launcherFileName, listTree, type BundleTree } from "../apps/server/src/bundle/manifest.ts";
 import type { BundlePlatform } from "./server-bundle.ts";
@@ -10,6 +11,8 @@ export const noticesFileName = "NOTICES.txt";
 
 /** The library beside Node, under the name that Node asks the system for. */
 export const libraryFileName = "libatomic.so.1";
+
+export const guestFolderName = "guest";
 
 const topLevelFiles: ReadonlySet<string> = new Set([
   "node",
@@ -61,11 +64,15 @@ function layoutProblem(tree: BundleTree, platform: BundlePlatform): string | und
       if (isUnloaded(inPackage)) return `${path} is a file the server never loads`;
     } else if (top === "lib") {
       if (parts.length !== 2) return `${path} is in a folder of lib, which holds only files`;
+    } else if (top === guestFolderName) {
+      if (parts.length !== 2 || !Object.hasOwn(programFiles, parts[1] ?? ""))
+        return `${path} is not part of the program for guests`;
     } else if (parts.length !== 1 || !topLevelFiles.has(top)) {
       return `${path} is not part of a bundle's layout`;
     }
   }
-  return undefined;
+  const missing = Object.keys(programFiles).find((name) => !tree.has(`${guestFolderName}/${name}`));
+  return missing && `${guestFolderName}/${missing} is not built`;
 }
 
 function foreignFolderProblem(tree: BundleTree, platform: BundlePlatform): string | undefined {

@@ -1,0 +1,170 @@
+/** Each frame on the pipes is its length in four bytes, a byte for what it holds, and that. */
+const headBytes = 4;
+const connectionBytes = 4;
+const controlKind = 1;
+const dataKind = 2;
+
+/** What the program may send in one message, and in one piece of a connection's bytes. */
+export const maxAnswerBytes = 32 * 1024;
+export const maxPieceBytes = 32 * 1024;
+/** What the server may send in one message. */
+export const maxOrderBytes = 1024 * 1024;
+
+/** Bytes of one connection that the program sent and the server did not report as sent yet. */
+export const connectionWindow = 256 * 1024;
+export const maxConnections = 64;
+/** The program ends its oldest connections without a guest on them from here on. */
+export const crowdedConnections = 48;
+
+export const maxStreams = 3;
+export const maxSuggestionLength = 4000;
+export const maxSuggestionsAnHour = 20;
+export const maxItemText = 64 * 1024;
+export const maxCopyItems = 2000;
+export const maxCopyBytes = 2 * 1024 * 1024;
+
+/** One line of the copy that a guest may see. `n` places it, and `rev` grows with each change. */
+export interface CopyItem {
+  n: number;
+  rev: number;
+  kind: "person" | "answer" | "step" | "waiting";
+  text: string;
+  state: "live" | "done" | "failed";
+  /** The text was longer than a guest is sent. */
+  cut?: true;
+}
+
+export interface LinkOrder {
+  id: string;
+  /** SHA-256 of the secret and, once a browser opened the link, of its cookie, in base64. */
+  secret: string;
+  cookie: string | null;
+  until: number;
+  title: string;
+  suggest: boolean;
+  /** Names the numbering of the items. Another one makes a page start over. */
+  copy: string;
+}
+
+export type SuggestionAnswer = "taken" | "waiting" | "limit";
+
+export type Order =
+  | { kind: "prove"; home: string; port: number }
+  | { kind: "begin"; origins: string[] }
+  | { kind: "link"; link: LinkOrder }
+  | { kind: "opened"; link: string; ok: boolean }
+  | { kind: "title"; link: string; title: string }
+  /** Every item before `first` is gone from the copy. */
+  | { kind: "items"; link: string; items: CopyItem[]; first: number }
+  | { kind: "stop"; link: string }
+  | { kind: "suggested"; link: string; answer: SuggestionAnswer }
+  | { kind: "open"; connection: number; address: string }
+  | { kind: "close"; connection: number }
+  | { kind: "sent"; connection: number; bytes: number }
+  | { kind: "ping"; n: number };
+
+export const tries = ["read", "list", "write", "run", "connect", "own"] as const;
+export type Try = (typeof tries)[number];
+/** What became of a try: `worked`, or the code of the error that refused it. */
+export type Proof = Record<Try, string>;
+
+export type Answer =
+  | { kind: "ready"; pid: number }
+  | { kind: "proof"; proof: Proof }
+  | { kind: "up" }
+  | { kind: "opened"; link: string; cookie: string }
+  | { kind: "watching"; link: string; count: number }
+  | { kind: "suggestion"; link: string; text: string }
+  | { kind: "stopped"; link: string }
+  | { kind: "refused"; count: number }
+  | { kind: "close"; connection: number }
+  | { kind: "pong"; n: number };
+
+function frame(kind: number, length: number): Buffer {
+  const bytes = Buffer.allocUnsafe(headBytes + 1 + length);
+  bytes.writeUInt32BE(1 + length, 0);
+  bytes[headBytes] = kind;
+  return bytes;
+}
+
+export function controlFrame(message: Order | Answer): Buffer {
+  const text = JSON.stringify(message);
+  const bytes = frame(controlKind, Buffer.byteLength(text));
+  bytes.write(text, headBytes + 1);
+  return bytes;
+}
+
+export function dataFrame(connection: number, data: Uint8Array): Buffer {
+  const bytes = frame(dataKind, connectionBytes + data.length);
+  bytes.writeUInt32BE(connection, headBytes + 1);
+  bytes.set(data, headBytes + 1 + connectionBytes);
+  return bytes;
+}
+
+export interface FrameReader {
+  control(message: unknown): void;
+  data(connection: number, bytes: Buffer): void;
+}
+
+export class BadFrame extends Error {}
+
+/** Reads frames from pieces of any length. It throws `BadFrame` and must not be fed again then. */
+export class Frames {
+  readonly #reader: FrameReader;
+  readonly #maxControl: number;
+  #chunks: Buffer[] = [];
+  #held = 0;
+  #wanted = headBytes;
+  #inBody = false;
+
+  constructor(reader: FrameReader, maxControl: number) {
+    this.#reader = reader;
+    this.#maxControl = maxControl;
+  }
+
+  feed(chunk: Buffer): void {
+    this.#chunks.push(chunk);
+    this.#held += chunk.length;
+    while (this.#held >= this.#wanted) {
+      const bytes = this.#take(this.#wanted);
+      if (this.#inBody) {
+        this.#wanted = headBytes;
+        this.#inBody = false;
+        this.#read(bytes);
+        continue;
+      }
+      const length = bytes.readUInt32BE(0);
+      if (length < 1 || length > 1 + Math.max(this.#maxControl, connectionBytes + maxPieceBytes))
+        throw new BadFrame("The length of a frame is out of bounds");
+      this.#wanted = length;
+      this.#inBody = true;
+    }
+  }
+
+  #take(length: number): Buffer {
+    const all =
+      this.#chunks.length === 1 ? (this.#chunks[0] as Buffer) : Buffer.concat(this.#chunks);
+    const rest = all.subarray(length);
+    this.#chunks = rest.length ? [rest] : [];
+    this.#held = rest.length;
+    return all.subarray(0, length);
+  }
+
+  #read(bytes: Buffer): void {
+    const body = bytes.subarray(1);
+    if (bytes[0] === controlKind) {
+      if (body.length > this.#maxControl) throw new BadFrame("A message is too large");
+      let message: unknown;
+      try {
+        message = JSON.parse(body.toString("utf8"));
+      } catch {
+        throw new BadFrame("A message is not JSON");
+      }
+      this.#reader.control(message);
+    } else if (bytes[0] === dataKind) {
+      if (body.length <= connectionBytes || body.length > connectionBytes + maxPieceBytes)
+        throw new BadFrame("A piece of a connection is out of bounds");
+      this.#reader.data(body.readUInt32BE(0), body.subarray(connectionBytes));
+    } else throw new BadFrame("A frame holds something unknown");
+  }
+}

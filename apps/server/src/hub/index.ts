@@ -76,6 +76,7 @@ export class Hub {
   readonly #member: Member;
   readonly #keeper: Keeper;
   readonly #followers = new Set<(state: HubState) => void>();
+  readonly #chosenListeners = new Set<() => void>();
   #hub: string | null = null;
   #shares: McpShares | undefined;
   #counter: McpCounter | undefined;
@@ -122,6 +123,7 @@ export class Hub {
       if (this.#chosen() === this.#hub) return;
       this.#use();
       this.#changed();
+      for (const listener of this.#chosenListeners) listener();
     });
   }
 
@@ -265,6 +267,15 @@ export class Hub {
     this.#keeper.stop();
     await this.#reach?.desk.open(false, false);
     await this.#counter?.stop();
+  }
+
+  get isHub(): boolean {
+    return this.#keeper.isHub;
+  }
+
+  /** Calls the listener each time another hub was chosen, or none. */
+  onChosen(listener: () => void): void {
+    this.#chosenListeners.add(listener);
   }
 
   made(notice: Notification): void {

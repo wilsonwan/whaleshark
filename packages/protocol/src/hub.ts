@@ -21,7 +21,13 @@ import {
   mcpServerSchema,
 } from "./mcp.ts";
 import { boundedText, safeCount } from "./messages.ts";
-import { notificationSchema } from "./notifications.ts";
+import {
+  maxNoticeTitleLength,
+  namesOne,
+  noticeAbout,
+  noticeSubjectIssue,
+  notificationSchema,
+} from "./notifications.ts";
 import { phonePublicKeySchema } from "./phones.ts";
 
 /** A server that announces it can be the hub or hand its notices to one, with the `hub.*` methods. */
@@ -45,10 +51,10 @@ export const maxHubNoticeBytes = 128 * 1024;
 export const maxHubBatch = 50;
 /** How long a computer and the hub keep a notice that was not handed on. */
 export const hubNoticeLifetimeMs = 24 * 60 * 60_000;
-export const maxHubTitleLength = 200;
+export const maxHubTitleLength = maxNoticeTitleLength;
 
-const { id, session, schedule, cause, request, at } = notificationSchema.shape;
-const about = { id, session, schedule };
+const { id, cause, request, at } = notificationSchema.shape;
+const about = { id, ...noticeAbout };
 
 /** A notification with the words to show it by, for a device that is not connected to its computer. */
 const standingNoticeSchema = z.object({
@@ -56,13 +62,13 @@ const standingNoticeSchema = z.object({
   cause,
   request,
   at,
-  /** The title of the session or the name of the automation. Absent when it has none. */
+  /** The title of the session or of the notice itself, or the name of the automation. */
   title: plainNameSchema(maxHubTitleLength).optional(),
   project: plainNameSchema(maxProjectNameLength).optional(),
   text: plainNameSchema(maxSessionLineLength).optional(),
 });
 
-/** Nothing is left to say about this session or automation. `id` is of its last notice. */
+/** Nothing is left to say about it. `id` is of its last notice. */
 const endedNoticeSchema = z.object({ ...about, ended: z.literal(true) });
 
 export const hubNoticeSchema = z
@@ -71,10 +77,7 @@ export const hubNoticeSchema = z
     path: ["request"],
     message: "expected a request for needs-you",
   })
-  .refine((notice) => (notice.session === undefined) !== (notice.schedule === undefined), {
-    path: ["session"],
-    message: "expected either a session or a schedule",
-  });
+  .refine(namesOne, noticeSubjectIssue);
 export type HubNotice = z.output<typeof hubNoticeSchema>;
 
 const keptNoticeSchema = z.object({

@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.protocol.NoticeAbout
 import io.github.wilsonwan.whaleshark.protocol.NoticeSubject
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedSchedules
@@ -345,7 +346,7 @@ class AutomationsScreenTest : ShellFixture() {
         }
         tap("place-SESSIONS")
         settle()
-        val target = NoticeDestination("m", NoticeSubject(id("long"), automation = true))
+        val target = NoticeDestination("m", NoticeSubject(id("long"), NoticeAbout.AUTOMATION))
         compose.runOnIdle { app.watch.tap(Opening(target)) }
         settle()
         tag("run-${id("bad")}").assertIsDisplayed().assertIsSelected()

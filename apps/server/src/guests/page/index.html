@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Whaleshark</title>
+    <link rel="stylesheet" href="page.css" />
+    <script type="module" src="page.mjs"></script>
+  </head>
+  <body>
+    <header>
+      <p class="app">Whaleshark</p>
+      <h1 id="title"></h1>
+    </header>
+    <main id="main" tabindex="-1">
+      <button id="older" type="button" hidden>Show earlier</button>
+      <div id="items" role="log" aria-label="Conversation"></div>
+      <p id="message" role="status">Opening…</p>
+    </main>
+    <button id="down" type="button" hidden>Newest</button>
+    <form id="suggest" hidden>
+      <label for="suggestion">Suggest something to the owner</label>
+      <div class="row">
+        <textarea id="suggestion" rows="1" maxlength="4000"></textarea>
+        <button type="submit">Suggest</button>
+      </div>
+      <p id="answer" role="status"></p>
+    </form>
+    <footer>
+      <p id="quiet" hidden>You are watching. You cannot change anything.</p>
+      <p id="until"></p>
+    </footer>
+    <noscript><p class="plain">This page needs JavaScript to show the session.</p></noscript>
+  </body>
+</html>

@@ -10,7 +10,11 @@ private const val REACH = 120_000L
 fun DirectorySnapshot.sessionData(id: String) = session(id)?.data as? EntityData.Session
 
 operator fun DirectorySnapshot.contains(subject: NoticeSubject) =
-    if (subject.automation) schedule(subject.id) != null else session(subject.id) != null
+    when (subject.about) {
+        NoticeAbout.SESSION -> session(subject.id) != null
+        NoticeAbout.AUTOMATION -> schedule(subject.id) != null
+        NoticeAbout.GUEST -> true
+    }
 
 fun watched(snapshot: DirectorySnapshot, wall: Long): Set<String> = buildSet {
     for (entity in snapshot.entities.values) {
@@ -122,8 +126,12 @@ class Watch {
 }
 
 fun SessionNotice.matches(directory: DirectorySnapshot): Boolean =
-    if (subject.automation) cause == AUTOMATION_FAILED && directory.schedule(subject.id).failed()
-    else matches(directory.sessionData(subject.id))
+    when (subject.about) {
+        NoticeAbout.SESSION -> matches(directory.sessionData(subject.id))
+        NoticeAbout.AUTOMATION ->
+            cause == AUTOMATION_FAILED && directory.schedule(subject.id).failed()
+        NoticeAbout.GUEST -> true
+    }
 
 /** Whether the last run failed. One that starts now does not take that back until it ends. */
 private fun EntityData.Schedule?.failed() =
@@ -144,16 +152,18 @@ internal fun SessionNotice.matches(row: EntityData.Session?): Boolean {
 }
 
 fun SessionNotice.words() =
-    when (cause) {
-        "finished" -> "Finished"
-        "failed" -> "Failed"
-        AUTOMATION_FAILED -> "Automation failed"
-        else ->
-            when (request?.kind) {
-                "approval" -> "Needs you: Approval"
-                "trust" -> "Needs you: Trust"
-                "question" -> "Needs you: Question"
-                "secret" -> "Needs you: Secret"
-                else -> "Needs you"
-            }
-    }
+    if (subject.guest) "Guest links"
+    else
+        when (cause) {
+            "finished" -> "Finished"
+            "failed" -> "Failed"
+            AUTOMATION_FAILED -> "Automation failed"
+            else ->
+                when (request?.kind) {
+                    "approval" -> "Needs you: Approval"
+                    "trust" -> "Needs you: Trust"
+                    "question" -> "Needs you: Question"
+                    "secret" -> "Needs you: Secret"
+                    else -> "Needs you"
+                }
+        }

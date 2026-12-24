@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.hub
 
+import io.github.wilsonwan.whaleshark.protocol.NoticeAbout
 import io.github.wilsonwan.whaleshark.protocol.NoticeSubject
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -16,11 +17,14 @@ class SeenNoticesTest {
         val seen = choice(storage).first.seen
         seen.saw(LAMP, session, "1")
         seen.saw(LAMP, session, "2")
-        seen.saw(LAMP, NoticeSubject("s", automation = true), "3")
+        seen.saw(LAMP, NoticeSubject("s", NoticeAbout.AUTOMATION), "3")
+        seen.saw(LAMP, NoticeSubject("s", NoticeAbout.GUEST), "4")
         val later = choice(storage).first.seen
+        assertTrue(later.has(LAMP, NoticeSubject("s", NoticeAbout.GUEST), "4"))
+        assertFalse(later.has(LAMP, session, "4"))
         assertTrue(later.has(LAMP, session, "1") && later.has(LAMP, session, "2"))
         assertFalse(later.has(LAMP, session, "3"))
-        assertTrue(later.has(LAMP, NoticeSubject("s", automation = true), "3"))
+        assertTrue(later.has(LAMP, NoticeSubject("s", NoticeAbout.AUTOMATION), "3"))
         assertFalse(later.has(KILN, session, "1"))
         assertTrue(later.hasNewer(LAMP, session, "1"))
         assertFalse(later.hasNewer(LAMP, session, "2"))
@@ -39,8 +43,22 @@ class SeenNoticesTest {
     }
 
     @Test
+    fun whatAnOlderAppStoredIsStillKnown() = runTest {
+        val storage =
+            MemoryStorage(
+                mutableMapOf("seen.$LAMP" to """[["s",false,"1",""],["s",true,"2",""]]""")
+            )
+        val seen = choice(storage).first.seen
+        assertTrue(seen.has(LAMP, session, "1"))
+        assertTrue(seen.has(LAMP, NoticeSubject("s", NoticeAbout.AUTOMATION), "2"))
+    }
+
+    @Test
     fun aDamagedRecordIsDropped() = runTest {
-        val storage = MemoryStorage(mutableMapOf("seen.$LAMP" to "[[1", "seen.$KILN" to "[[]]"))
+        val storage =
+            MemoryStorage(
+                mutableMapOf("seen.$LAMP" to "[[1", "seen.$KILN" to """[["s","later","1",""]]""")
+            )
         assertFalse(choice(storage).first.seen.has(LAMP, session, "1"))
         assertEquals(emptyMap<String, String>(), storage.texts)
     }

@@ -35,12 +35,14 @@ import { titleAnswers, type TitleAnswer } from "./test-title.ts";
 import { fakeAdapter, fakeAdapterWith } from "./fake-agent.ts";
 import { fakeModels, refusedModelPrefix } from "./fake-scripts.ts";
 import { clockOfTest, loopbackPhones } from "./phones/test-sshd.ts";
+import { plainLauncher } from "./guests/test-launcher.ts";
 import { firstTools } from "./tools/first-tools.ts";
 import { badTools, testTools } from "./tools/test-catalogue.ts";
 import {
   createHandlers,
   directoryHandlers,
   type Call,
+  type HandlerOptions,
   type Handlers,
   type ServerParts,
 } from "./methods.ts";
@@ -468,6 +470,12 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "hub.mcpLeaveOut": noSettings,
     "hub.mcpMove": noSettings,
     "hub.mcpKeep": noSettings,
+    "guests.subscribe": noSessions,
+    "guests.switch": noSessions,
+    "guests.make": noSessions,
+    "guests.renew": noSessions,
+    "guests.stop": noSessions,
+    "guests.closeSuggestion": noSessions,
     "phones.subscribe": noSessions,
     "phones.pair": noSessions,
     "phones.answer": noSessions,
@@ -756,6 +764,27 @@ function withFake(fake: (dataDir: string) => AgentAdapter, clock?: SessionClock)
         dictation: fakeDictation,
         tools: firstTools(),
         sessionClock: clock,
+      }),
+    hostName: systemHostName,
+  };
+}
+
+function withGuests(
+  options: Pick<HandlerOptions, "guestLauncher" | "serviceManager">,
+): ServerSetup {
+  return {
+    migrations,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs,
+        adapters: testAgents,
+        environment: serverEnvironmentReader,
+        dictation: fakeDictation,
+        tools: firstTools(),
+        ...options,
       }),
     hostName: systemHostName,
   };
@@ -1143,6 +1172,8 @@ export const testSetups: Record<string, ServerSetup> = {
   // The real migrations and handlers, letting phones in through the SSH server of a test, with the
   // keys in the folder that HOME names.
   phones: { migrations, handlers: phonesHandlers, hostName: systemHostName },
+  guests: withGuests({ guestLauncher: plainLauncher() }),
+  "guests-service": withGuests({ serviceManager: true }),
   "host-name-file": { migrations, handlers: realHandlers, hostName: hostNameFromFile },
   // The real migrations and handlers, with a host name that changes at every read.
   "rapid-host-name": { migrations, handlers: realHandlers, hostName: rapidHostName() },

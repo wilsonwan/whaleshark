@@ -1,0 +1,104 @@
+import { z } from "zod";
+import { plainNameSchema } from "./computers.ts";
+import { entityIdSchema } from "./directory.ts";
+import { boundedText, safeCount } from "./messages.ts";
+
+/** A server that announces it can let a guest watch one session in a browser, as the hub. */
+export const guestsFeature = "guests";
+/** Both sides announce it when notices about guest links can be shown. */
+export const guestNoticesFeature = "guest-notices";
+
+/** The most links that work at one time. */
+export const maxGuestLinks = 10;
+export const maxGuestNameLength = 60;
+/** The most characters in a suggestion of a guest. */
+export const maxGuestSuggestionLength = 4000;
+
+const linkId = z.string().regex(/^[A-Za-z0-9_-]{16}$/);
+const suggestionId = z.string().regex(/^[A-Za-z0-9_-]{16}$/);
+const name = plainNameSchema(maxGuestNameLength);
+/** `all`: the whole session. `new`: only what comes after the link was made. */
+const scope = z.enum(["all", "new"]);
+const lasts = z.enum(["hour", "day", "week"]);
+export type GuestLinkLasts = z.output<typeof lasts>;
+
+const guestLinkSchema = z.object({
+  id: linkId,
+  session: entityIdSchema,
+  /** Who the person made it for. The guest does not see it. */
+  name,
+  scope,
+  lasts,
+  /** Whether the guest may send suggestions. */
+  suggest: z.boolean(),
+  madeAt: safeCount(),
+  until: safeCount(),
+  /** When a browser opened it. No other browser can from then on. Null before that. */
+  openedAt: safeCount().nullable(),
+  /** When a page of it was last open, or null. */
+  lastSeenAt: safeCount().nullable(),
+  /** How many pages show it now. */
+  watching: safeCount(),
+  /** Why the guest cannot be served now, in words for the person. */
+  problem: boundedText(300).optional(),
+  /** What the guest suggests, until the person takes it over or dismisses it. */
+  suggestion: z
+    .object({ id: suggestionId, text: boundedText(maxGuestSuggestionLength), at: safeCount() })
+    .optional(),
+});
+export type GuestLink = z.output<typeof guestLinkSchema>;
+
+const guestsSchema = z.object({
+  /** Whether links can be made. A person switches it on, and only on the hub. */
+  on: z.boolean(),
+  /** Why it cannot be switched on here, in words for the person. */
+  closed: boundedText(300).optional(),
+  /** The links that work, the oldest first. One that ended is gone. */
+  links: z.array(guestLinkSchema).max(maxGuestLinks),
+});
+export type Guests = z.output<typeof guestsSchema>;
+
+const madeSchema = z.object({
+  link: guestLinkSchema,
+  /** The link itself, with its secret. The server cannot give it again. */
+  address: z.string().max(500),
+});
+
+/** A server answers these when it announces the `guests` feature. Only a person may change links. */
+export const guestMethods = {
+  /** Gives the links, and starts sending each later state as `guests.changed`. */
+  "guests.subscribe": { params: z.object({}), result: guestsSchema },
+  /** Switching it off stops every link. Fails with `not_allowed` where this is not the hub. */
+  "guests.switch": { params: z.object({ on: z.boolean() }), result: z.object({}) },
+  /**
+   * Makes a link to one session. Fails with `limit_reached` when there are too many, `conflict` when
+   * a guest of this name has one, and `failed` with the reason when guests cannot be served.
+   */
+  "guests.make": {
+    params: z.object({
+      session: entityIdSchema,
+      name,
+      scope,
+      lasts: lasts.default("day"),
+      suggest: z.boolean().default(false),
+      /** Shows changes and files too. Fails with `not_allowed`: no server can do it yet. */
+      files: z.boolean().default(false),
+    }),
+    result: madeSchema,
+  },
+  /** Stops a link and makes a new one for the same guest, with the same choices and full time. */
+  "guests.renew": { params: z.object({ link: linkId }), result: madeSchema },
+  /** Ends a link at once, with what open pages of it show. */
+  "guests.stop": { params: z.object({ link: linkId }), result: z.object({}) },
+  /** Closes a suggestion, once the person took it over or does not want it. */
+  "guests.closeSuggestion": {
+    params: z.object({ link: linkId, suggestion: suggestionId }),
+    result: z.object({}),
+  },
+};
+
+export const guestEvents = { "guests.changed": { data: guestsSchema } };
+
+/** What an app has to say where a link is made. */
+export const guestHidingText =
+  "Whaleshark hides the secrets it can recognise. That is a help and not a promise: look at what the session says before you share it.";

@@ -294,7 +294,7 @@ class NoticesTest {
         assertFalse(file.exists())
     }
 
-    private val automation = NoticeSubject("a".repeat(22), automation = true)
+    private val automation = NoticeSubject("a".repeat(22), NoticeAbout.AUTOMATION)
 
     private fun postAutomation(name: String?, screen: NoticeDestination? = null, id: String = "1") =
         notices.show(
@@ -364,6 +364,64 @@ class NoticesTest {
         )
         hiding.named("m", automation.id, "Morning briefing")
         assertEquals("An automation", title(active.single { it.id == 1 }.notification))
+    }
+
+    private val guestLink =
+        SessionNotice(
+            "1",
+            NoticeSubject("AAAAAAAAAAAAAAAA", NoticeAbout.GUEST),
+            "guest-link",
+            null,
+            1,
+            "A guest link was made for Kim",
+            "For a day, for “Kite”",
+        )
+
+    private fun showGuest(notices: Notices): Notification {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val directory = DirectorySnapshot(Cursor("epoch", 1), emptyMap())
+        notices.show("m", null, directory, guestLink, NoticeDelivery.ALERT, null)
+        return active.single { it.id == 1 }.notification
+    }
+
+    @Test
+    fun aGuestLinkThatWasMadeSaysForWhomAndOutlivesARestart() {
+        val shown = showGuest(notices)
+        assertEquals("A guest link was made for Kim", title(shown))
+        assertEquals(
+            "For a day, for “Kite”",
+            shown.extras.getCharSequence(Notification.EXTRA_TEXT).toString(),
+        )
+        assertEquals("guests", shown.channelId)
+        assertEquals(
+            NoticeDestination("m", guestLink.subject),
+            shadowOf(shown.contentIntent).savedIntent.opening()?.target,
+        )
+        val restored = Notices(app)
+        restored.reconcile("m", DirectorySnapshot(Cursor("epoch", 1), emptyMap()))
+        assertEquals(1, active.count { it.id == 1 })
+    }
+
+    @Test
+    fun appLockKeepsTheGuestAndTheSessionOutOfTheNotice() {
+        val shown = showGuest(Notices(app) { true })
+        assertEquals("A guest link was made", title(shown))
+        val all = shown.extras.toString() + shown.publicVersion.extras
+        assertFalse(all.contains("Kim") || all.contains("Kite"))
+    }
+
+    @Test
+    fun theHubBringsANoticeAboutGuestsToo() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val target = NoticeDestination("computer", guestLink.subject)
+        val standing = HubNotice.Standing(guestLink, guestLink.title, null, guestLink.text)
+        notices.showFromHub(target, "computer", "Lamp", standing, null, silent = false)
+        val shown = active.single { it.id == 1 }.notification
+        assertEquals("A guest link was made for Kim", title(shown))
+        assertEquals(
+            "For a day, for “Kite”",
+            shown.extras.getCharSequence(Notification.EXTRA_TEXT).toString(),
+        )
     }
 
     private fun finished(asks: Boolean, name: String?, hidden: Boolean = false): Notification {

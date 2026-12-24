@@ -196,6 +196,36 @@ class WatchTest {
     }
 
     @Test
+    fun aNoticeAboutGuestsNeedsNoSessionAndIsToldOnceAlsoWhenItStood() {
+        val directory = DirectorySnapshot(Cursor("e", 1), emptyMap())
+        fun guest(id: String, about: String) =
+            SessionNotice(
+                id,
+                NoticeSubject(about, NoticeAbout.GUEST),
+                "guest-link",
+                null,
+                1,
+                "Made",
+            )
+        assertTrue(guest("a", "one").matches(directory))
+        val history = NoticeHistory()
+        val told = mutableListOf<Pair<String, NoticeDelivery>>()
+        fun receive(reply: StandingNotifications?, vararg events: SessionNotice) =
+            history.receive(
+                directory,
+                reply,
+                events.map { SentNotification("e", it) },
+                false,
+            ) { n, mode ->
+                told.add(n.id to mode)
+                false
+            }
+        receive(StandingNotifications("e", listOf(guest("a", "one"))))
+        receive(null, guest("b", "two"), guest("b", "two"))
+        assertEquals(listOf("a" to NoticeDelivery.SILENT, "b" to NoticeDelivery.ALERT), told)
+    }
+
+    @Test
     fun aFailedAutomationIsToldOnceAndHoldsUntilALaterRunEnds() {
         val id = "a".repeat(22)
         fun directory(outcome: RunOutcome?) =
@@ -209,7 +239,13 @@ class WatchTest {
                     .associateBy { it.key },
             )
         val failed =
-            SessionNotice("a", NoticeSubject(id, automation = true), "automation-failed", null, 1)
+            SessionNotice(
+                "a",
+                NoticeSubject(id, NoticeAbout.AUTOMATION),
+                "automation-failed",
+                null,
+                1,
+            )
         assertEquals("Automation failed", failed.words())
         for (outcome in RunOutcome.entries) assertEquals(
             outcome == RunOutcome.FAILED || outcome == RunOutcome.STARTING,
