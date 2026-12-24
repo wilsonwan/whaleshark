@@ -1,4 +1,3 @@
-import { repositoryAddress } from "@whaleshark/protocol";
 import { Folder } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import {
@@ -33,13 +32,6 @@ function useKept<T>(entries: readonly T[], idOf: (entry: T) => string): readonly
   return [...next.values()];
 }
 
-/** The name of the folder that a project of another computer is looked for in first. */
-function folderOf(what: Bringing["what"]) {
-  if (what.folder !== undefined) return what.folder;
-  const address = repositoryAddress(what.address ?? "");
-  return address && "folder" in address ? address.folder : undefined;
-}
-
 /**
  * What can become a project on a computer that was just added: the projects of the person's other
  * computers and the folders where agents worked before.
@@ -52,14 +44,12 @@ export function FoldersToAdd({ machine, labelledBy }: { machine: string; labelle
   const bringing = useBringing();
   const [showsAll, setShowsAll] = useState(false);
 
+  const before = useKept(places.before, ({ path }) => path);
+  const names = new Set(before.map(({ name }) => name));
   const offered = useKept(
     joinProjects(all).filter((entry) => !projectOn(entry, machine) && wayToBring(entry)),
     (entry) => wayToBring(entry)!.key,
-  );
-  const brought = new Set(offered.map((entry) => folderOf(wayToBring(entry)!.what)));
-  const before = useKept(places.before, ({ path }) => path).filter(
-    ({ name }) => !brought.has(name),
-  );
+  ).filter((entry) => !names.has(wayToBring(entry)!.what.folder ?? ""));
   const has = (entry: JoinedProject) =>
     here.some((project) => wayToBring(project)?.key === wayToBring(entry)!.key);
 
