@@ -1,5 +1,5 @@
 import type { Answer } from "@whaleshark/protocol";
-import { expect, test, vi } from "vite-plus/test";
+import { beforeAll, expect, test, vi } from "vite-plus/test";
 import { claudeCodeId } from "./claude-code.ts";
 import {
   addProject,
@@ -16,14 +16,20 @@ import {
 
 vi.setConfig({ testTimeout: 60_000 });
 
-useSessionServers();
+useSessionServers("all");
+
+let project: string;
+
+beforeAll(async () => {
+  await start();
+  project = await addProject(await connect());
+});
 
 const instead = "Use the packages we have";
 
-async function asked(agent: string, script: string, setup?: string) {
-  await start(setup);
+async function asked(agent: string, script: string) {
   const client = await connect();
-  const session = await startSession(client, agent, await addProject(client), "ask");
+  const session = await startSession(client, agent, project, "ask");
   await client.client.call("sessions.send", { session, text: script });
   const [request] = await waitForOpenRequests(client, session);
   const answer = (given: Answer) => ({ session, request: request!.request, answer: given });

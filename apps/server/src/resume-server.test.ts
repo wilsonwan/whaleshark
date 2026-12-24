@@ -2,17 +2,18 @@ import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import {
+  addProject,
   agentPids,
   connect,
+  databaseAtVersion,
   dataDir,
   folder,
   known,
   kinds,
   start,
   startSession,
-  stop,
   timeline,
   turn,
   useSessionServers,
@@ -23,8 +24,6 @@ import type { ProtocolClient, ServerProcess } from "./test-support.ts";
 import { withTimeout } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
-
-useSessionServers();
 
 const fakeReference = (session: string) =>
   `fake-${createHash("sha256").update(session).digest("hex")}`;
@@ -61,10 +60,18 @@ function storedReferences(): Record<string, string | null> {
 }
 
 describe("the next send resumes the agent's conversation", () => {
+  useSessionServers("all");
+  let server: ServerProcess;
+  let project: string;
+
+  beforeAll(async () => {
+    server = await start();
+    project = await addProject(await connect());
+  });
+
   test("a first turn opens with no reference and stores the one the agent reported, and the turn after the agent exited resumes it", async () => {
-    const server = await start();
     const client = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", project);
     expect(await recalled(client, session)).toBe("Opened with the reference none");
     expect(server.stderr()).toContain(`Stored the agent's reference for session ${session}`);
     expect(server.stderr()).not.toContain(fakeReference(session));
@@ -72,14 +79,12 @@ describe("the next send resumes the agent's conversation", () => {
     await waitForExit(server, session);
     expect(await recalled(client, session)).toBe(resumed(session));
     expect(agentPids(server, session)).toHaveLength(2);
-    await stop(server);
     expect(storedReferences()).toEqual({ [session]: fakeReference(session) });
   });
 
   test("after SIGTERM during slow: the turn is interrupted, the session stopped, and nothing continues by itself", async () => {
-    const server = await start();
     const client = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", project);
     await client.client.call("sessions.send", { session, text: "slow" });
     await waitForAgentItem(client, session);
     const [pid] = agentPids(server, session);
@@ -87,7 +92,7 @@ describe("the next send resumes the agent's conversation", () => {
     await withTimeout(server.exited, 10_000, "the server to exit");
     await waitUntilGone(pid as number);
 
-    const next = await start();
+    server = await start();
     const again = await connect();
     const snapshot = await again.client.call("directory.subscribe", {});
     expect(
@@ -96,22 +101,20 @@ describe("the next send resumes the agent's conversation", () => {
     const items = known(await timeline(again, session));
     expect(kinds(items)).toEqual(["user", "agent", "turn-end"]);
     expect(items.at(-1)).toMatchObject({ outcome: "interrupted" });
-    expect(next.stderr()).not.toContain("Started the agent process");
+    expect(server.stderr()).not.toContain("Started the agent process");
 
     expect(await recalled(again, session)).toBe(resumed(session));
-    expect(agentPids(next, session)).toHaveLength(1);
+    expect(agentPids(server, session)).toHaveLength(1);
   });
 });
 
 describe("migration 5", () => {
-  test("a database at version 4 is backed up and migrated, and its sessions remain with no reference", async () => {
-    const old = await start("real-four");
-    await stop(old);
+  useSessionServers();
 
+  test("a database at version 4 is backed up and migrated, and its sessions remain with no reference", async () => {
     const project = "4c1d2e3f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
     const session = "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
-    const db = new DatabaseSync(join(dataDir, "server.db"));
-    expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(4);
+    const db = await databaseAtVersion(4);
     db.prepare("INSERT INTO projects (id, name, path) VALUES (?, 'project', ?)").run(
       project,
       folder,

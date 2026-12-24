@@ -22,6 +22,7 @@ import {
   agentPids,
   checkOrder,
   connect,
+  databaseAtVersion,
   dataDir,
   folder,
   kinds,
@@ -361,10 +362,8 @@ describe("on a server of its own", () => {
   });
 
   test("a database at version 2 is backed up and migrated, its projects remain, and a session can start", async () => {
-    const old = await start("two");
-    await stop(old);
     const project = "4c1d2e3f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
-    const oldDb = new DatabaseSync(join(dataDir, "server.db"));
+    const oldDb = await databaseAtVersion(2);
     oldDb
       .prepare("INSERT INTO projects (id, name, path) VALUES (?, 'project', ?)")
       .run(project, folder);
@@ -378,7 +377,6 @@ describe("on a server of its own", () => {
       }
     };
     const dbPath = join(dataDir, "server.db");
-    expect(version(dbPath)).toBe(2);
 
     const server = await start();
     expect(version(dbPath)).toBe(latestVersion(migrations));

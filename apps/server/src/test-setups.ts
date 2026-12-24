@@ -1220,7 +1220,6 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
-  two: withMigrations(migrations.slice(0, 2)),
   "agent-setup": withAdapters([setupAdapter]),
   sessions: {
     migrations,
@@ -1260,9 +1259,6 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
-  "real-four": withMigrations(migrations.slice(0, 4)),
-  "real-six": withMigrations(migrations.slice(0, 6)),
-  "real-nine": withMigrations(migrations.slice(0, 9)),
   "real-eleven": withMigrations(migrations.slice(0, 11)),
   // A database that can grow by only 64 pages: a disk that fills while a turn runs.
   "full-disk": {
