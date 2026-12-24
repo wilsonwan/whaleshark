@@ -9,14 +9,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.text.format.DateFormat
-import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
 import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.ColorToken
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
-import io.github.wilsonwan.whaleshark.watch.watched
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -25,17 +24,18 @@ import java.util.Date
 import java.util.Locale
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
@@ -56,12 +56,7 @@ private fun AppWidgetProvider.redraw(context: Context) {
     val widgets = Widgets(context)
     app.scope.launch {
         try {
-            val (state, hidden) =
-                withContext(Dispatchers.IO) {
-                    runCatching { widgets.read() }.getOrDefault(WidgetState()) to
-                        runCatching { widgets.hidden() }.getOrDefault(true)
-                }
-            widgets.render(state, hidden)
+            withContext(Dispatchers.IO) { widgets.render() }
         } finally {
             pending?.finish()
         }
@@ -69,20 +64,36 @@ private fun AppWidgetProvider.redraw(context: Context) {
     app.widgets.wanted()
 }
 
+private fun AppWidgetProvider.forget(context: Context, ids: IntArray) {
+    val app = context.applicationContext as? WhalesharkApp ?: return
+    val pending: BroadcastReceiver.PendingResult? = goAsync()
+    app.scope.launch {
+        try {
+            withContext(Dispatchers.IO) { Widgets(context).choices.forget(ids.toSet()) }
+        } finally {
+            pending?.finish()
+        }
+    }
+}
+
 class SessionsWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) =
         redraw(context)
+
+    override fun onDeleted(context: Context, ids: IntArray) = forget(context, ids)
 }
 
 class LimitsWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) =
         redraw(context)
+
+    override fun onDeleted(context: Context, ids: IntArray) = forget(context, ids)
 }
 
-private fun RemoteViews.color(id: Int, method: String, token: ColorToken) =
+internal fun RemoteViews.color(id: Int, method: String, token: ColorToken) =
     setColorInt(id, method, token.light.toArgb(), token.dark.toArgb())
 
-private fun RemoteViews.tint(id: Int, method: String, token: ColorToken) =
+internal fun RemoteViews.tint(id: Int, method: String, token: ColorToken) =
     setColorStateList(
         id,
         method,
@@ -127,44 +138,13 @@ internal fun resetWords(at: Long, now: Long, time: (Long) -> String): String {
     return "Resets $prefix${time(at)}"
 }
 
-/** Draws the home screen widgets from what the app last stored. */
-internal class Widgets(
-    private val context: Context,
-    private val now: () -> Long = System::currentTimeMillis,
-    private val hides: () -> Boolean = { storedLock(context).enabled },
-) {
-    private val manager = AppWidgetManager.getInstance(context)
-    private val store by lazy { WidgetStore(File(context.noBackupFilesDir, "widgets")) }
+/** What the widgets of both kinds are drawn with, at the time [now]. */
+internal class WidgetDrawing(val context: Context, val now: Long) {
     private val time = DateFormat.getTimeFormat(context)
 
-    private fun ids(kind: Class<*>) = manager.getAppWidgetIds(ComponentName(context, kind))
+    fun stamp(at: Long): String = time.format(Date(at))
 
-    val limitsShown
-        get() = ids(LimitsWidget::class.java).isNotEmpty()
-
-    fun read() = store.read()
-
-    fun write(state: WidgetState) {
-        store.write(state)
-        render(state)
-    }
-
-    fun hidden() = hides()
-
-    /** [hidden] reads a file, so callers on the main thread read it elsewhere first. */
-    fun render(state: WidgetState = store.read(), hidden: Boolean = hides()) {
-        val sessions = ids(SessionsWidget::class.java)
-        val shown =
-            if (hidden) state.sessions.copy(items = state.sessions.items.map { it.masked() })
-            else state.sessions
-        if (sessions.isNotEmpty()) manager.updateAppWidget(sessions, sessions(shown))
-        val limits = ids(LimitsWidget::class.java)
-        if (limits.isNotEmpty()) manager.updateAppWidget(limits, limits(state.limits))
-    }
-
-    private fun stamp(at: Long) = time.format(Date(at))
-
-    private fun frame(layout: Int, title: String, known: Known<*>, empty: Int) =
+    fun frame(layout: Int, title: String, known: Known<*>, empty: Int) =
         RemoteViews(context.packageName, layout).apply {
             tint(android.R.id.background, "setBackgroundTintList", ColorTokens.bgFill)
             setTextViewText(R.id.widget_title, title)
@@ -172,7 +152,7 @@ internal class Widgets(
             setTextViewText(
                 R.id.widget_when,
                 if (known.at == 0L) context.getString(R.string.widget_waiting)
-                else asOf(known.at, known.live, now(), ::stamp),
+                else asOf(known.at, known.live, now, ::stamp),
             )
             color(R.id.widget_when, "setTextColor", ColorTokens.textMuted)
             setTextViewText(R.id.widget_empty, if (known.at == 0L) "" else context.getString(empty))
@@ -180,7 +160,7 @@ internal class Widgets(
             setEmptyView(R.id.widget_list, R.id.widget_empty)
         }
 
-    private fun open(target: Intent, code: Int, mutable: Boolean = false) =
+    fun activity(target: Intent, code: Int, mutable: Boolean = false): PendingIntent =
         PendingIntent.getActivity(
             context,
             code,
@@ -188,109 +168,63 @@ internal class Widgets(
             PendingIntent.FLAG_UPDATE_CURRENT or
                 if (mutable) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE,
         )
+}
 
-    private fun sessions(known: Known<LiveSession>): RemoteViews {
-        val running = known.items.count { !it.needsYou }
-        val asking = known.items.size - running
-        val title =
-            listOfNotNull(
-                    "$running running".takeIf { running > 0 },
-                    (if (asking == 1) "1 needs you" else "$asking need you").takeIf { asking > 0 },
-                )
-                .joinToString(" · ")
-                .ifEmpty { context.getString(R.string.widget_sessions) }
-        val views = frame(R.layout.widget_sessions, title, known, R.string.widget_nothing_running)
-        views.setOnClickPendingIntent(
-            R.id.widget_header,
-            open(Intent().setClassName(context, TAP), CODE_SESSIONS),
-        )
-        views.setPendingIntentTemplate(
-            R.id.widget_list,
-            open(Intent().setClassName(context, TAP), CODE_ROW, mutable = true),
-        )
-        val items = RemoteViews.RemoteCollectionItems.Builder().setViewTypeCount(1)
-        for ((index, session) in known.items.withIndex()) {
-            val row = RemoteViews(context.packageName, R.layout.widget_session)
-            row.setTextViewText(R.id.widget_tile, tileLetter(session.project))
-            row.tint(R.id.widget_tile, "setBackgroundTintList", ColorTokens.bgFillStrong)
-            row.color(R.id.widget_tile, "setTextColor", ColorTokens.textMuted)
-            row.setTextViewText(R.id.widget_name, noticeText(session.title))
-            row.color(R.id.widget_name, "setTextColor", ColorTokens.textPrimary)
-            row.setTextViewText(
-                R.id.widget_detail,
-                noticeText("${session.status} · ${session.project}"),
-            )
-            row.color(
-                R.id.widget_detail,
-                "setTextColor",
-                if (session.needsYou) ColorTokens.statusApprBadgeFg else ColorTokens.statusWorking,
-            )
-            row.setOnClickFillInIntent(
-                R.id.widget_row,
-                Intent()
-                    .putExtra("machine", session.target.machine)
-                    .putExtra("session", session.target.id),
-            )
-            items.addItem(index.toLong(), row)
-        }
-        views.setRemoteAdapter(R.id.widget_list, items.build())
-        return views
-    }
+/** Whether titles stay out of the widgets, for the app lock or as notices do not show texts. */
+private fun hidesTitles(context: Context) =
+    storedLock(context).enabled || !WatchFiles(context.noBackupFilesDir, 0).setup().asks
 
-    private fun limits(known: Known<WidgetLimit>): RemoteViews {
-        val views =
-            frame(
-                R.layout.widget_limits,
-                context.getString(R.string.widget_limits),
-                known,
-                R.string.widget_no_limits,
-            )
-        views.setOnClickPendingIntent(
-            R.id.widget_header,
-            open(Intent(context, MainActivity::class.java), CODE_LIMITS),
-        )
-        val items = RemoteViews.RemoteCollectionItems.Builder().setViewTypeCount(1)
-        for ((index, limit) in known.items.withIndex()) {
-            val row = RemoteViews(context.packageName, R.layout.widget_limit)
-            row.setTextViewText(R.id.widget_name, noticeText(limit.name))
-            row.color(R.id.widget_name, "setTextColor", ColorTokens.textPrimary)
-            val left = limit.left
-            row.setTextViewText(
-                R.id.widget_percent,
-                left?.let { percent(it) + " left" } ?: "Not reported",
-            )
-            row.setViewVisibility(R.id.widget_bar, if (left == null) View.GONE else View.VISIBLE)
-            row.color(
-                R.id.widget_percent,
-                "setTextColor",
-                if (left != null && left < LOW_LEFT) ColorTokens.statusApprBadgeFg
-                else ColorTokens.textPrimary,
-            )
-            row.setProgressBar(R.id.widget_bar, 1000, ((left ?: 0.0) * 10).toInt(), false)
-            row.tint(
-                R.id.widget_bar,
-                "setProgressTintList",
-                agentColors[limit.agent] ?: ColorTokens.textMuted,
-            )
-            row.tint(R.id.widget_bar, "setProgressBackgroundTintList", ColorTokens.borderSubtle)
-            row.setTextViewText(
-                R.id.widget_detail,
-                limit.resetsAt?.let { resetWords(it, now(), ::stamp) } ?: "",
-            )
-            row.color(R.id.widget_detail, "setTextColor", ColorTokens.textMuted)
-            items.addItem(index.toLong(), row)
+/** Draws the home screen widgets from what the app last stored. */
+internal class Widgets(
+    private val context: Context,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val hides: () -> Boolean = { hidesTitles(context) },
+) {
+    private val manager = AppWidgetManager.getInstance(context)
+    private val store by lazy { WidgetStore(File(context.noBackupFilesDir, "widgets")) }
+    val choices by lazy { WidgetChoiceStore(File(context.noBackupFilesDir, "widget-choices")) }
+
+    private fun ids(kind: Class<*>) = manager.getAppWidgetIds(ComponentName(context, kind))
+
+    val sessionsShown
+        get() = ids(SessionsWidget::class.java).isNotEmpty()
+
+    val limitsShown
+        get() = ids(LimitsWidget::class.java).isNotEmpty()
+
+    fun read() = store.read()
+
+    fun write(state: WidgetState) =
+        synchronized(guard) {
+            store.write(state)
+            draw(state)
         }
-        views.setRemoteAdapter(R.id.widget_list, items.build())
-        return views
+
+    /** Reads files, so it does not belong on the main thread. */
+    fun render() = synchronized(guard) { draw(store.read()) }
+
+    private fun draw(state: WidgetState) {
+        val drawing = WidgetDrawing(context, now())
+        val chosen = choices.read()
+        val sessions = ids(SessionsWidget::class.java)
+        if (sessions.isNotEmpty()) {
+            val shown =
+                if (hides()) state.sessions.copy(items = state.sessions.items.map { it.masked() })
+                else state.sessions
+            for (id in sessions) manager.updateAppWidget(
+                id,
+                drawing.sessions(id, shown, chosen[id] ?: WidgetChoice()),
+            )
+        }
+        for (id in ids(LimitsWidget::class.java)) manager.updateAppWidget(
+            id,
+            drawing.limits(state.limits, chosen[id] ?: WidgetChoice()),
+        )
     }
 
     private companion object {
-        const val CODE_SESSIONS = 10
-        const val CODE_ROW = 11
-        const val CODE_LIMITS = 12
-
-        /** Below this share left, the Usage tab warns, and so does the widget. */
-        const val LOW_LEFT = 15.0
+        /** Held while drawing, so that an older state is never drawn over a newer one. */
+        val guard = Any()
     }
 }
 
@@ -304,11 +238,31 @@ internal class WidgetFeed(
     private val io = Dispatchers.IO.limitedParallelism(1)
     private val asked = MutableStateFlow(0)
 
+    private val _state = MutableStateFlow<WidgetState?>(null)
+
+    /** What the widgets were drawn from last, or null before it was read. */
+    val state = _state.asStateFlow()
+
+    suspend fun choice(id: Int) = withContext(io) { widgets.choices.read()[id] ?: WidgetChoice() }
+
+    suspend fun choose(id: Int, choice: WidgetChoice) = lock.withLock {
+        withContext(io) {
+            widgets.choices.save(id, choice)
+            widgets.render()
+        }
+    }
+
+    /** Draws the widgets again from what is known. */
+    fun draw() {
+        scope.launch(io) { widgets.render() }
+    }
+
     private suspend fun change(update: (WidgetState) -> WidgetState) = lock.withLock {
         withContext(io) {
             val before = widgets.read()
             val after = update(before)
             if (after != before) widgets.write(after)
+            _state.value = after
         }
     }
 
@@ -317,7 +271,7 @@ internal class WidgetFeed(
         asked.value++
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun follow(machines: StateFlow<List<Machine>?>) {
         scope.launch {
             change {
@@ -326,13 +280,22 @@ internal class WidgetFeed(
                     limits = it.limits.copy(live = false),
                 )
             }
+            var last: TimeMark? = null
             machines
                 .filterNotNull()
                 .flatMapLatest { all -> all.fresh().map { all.map { it.entry.id }.toSet() to it } }
                 .combine(asked) { latest, _ -> latest }
-                .debounce(1.seconds)
-                .collect { (ids, fresh) ->
-                    change { it.copy(sessions = mergeSessions(it.sessions, fresh, ids, wall())) }
+                .collectLatest { (ids, fresh) ->
+                    val apart = if (widgets.sessionsShown) APART else UNSEEN_APART
+                    delay(maxOf(SETTLE, last?.let { apart - it.elapsedNow() } ?: SETTLE))
+                    change { state ->
+                        val now = wall()
+                        val read = fresh.mapValues { (id, directory) ->
+                            directory.widgetSessions(id, now)
+                        }
+                        state.copy(sessions = mergeSessions(state.sessions, read, ids, now))
+                    }
+                    last = TimeSource.Monotonic.markNow()
                 }
         }
         scope.launch {
@@ -378,7 +341,7 @@ internal class WidgetFeed(
         change { it.copy(limits = Known(limits.take(MOST_WIDGET_ROWS), wall(), live = true)) }
     }
 
-    private fun List<Machine>.fresh(): Flow<Map<String, List<LiveSession>>> {
+    private fun List<Machine>.fresh(): Flow<Map<String, DirectorySnapshot>> {
         val linked = mapNotNull { machine ->
             val link = machine.sessions?.link ?: return@mapNotNull null
             combine(link.state, link.directory.snapshot, link.directory.activity) {
@@ -386,11 +349,7 @@ internal class WidgetFeed(
                 snapshot,
                 activity ->
                 if (state !is MachineState.Connected || !activity.current) null
-                else
-                    machine.entry.id to
-                        snapshot
-                            .live(machine.entry.id, machine.name, watched(snapshot, wall()))
-                            .leading()
+                else machine.entry.id to snapshot
             }
         }
         return if (linked.isEmpty()) flowOf(emptyMap())
@@ -409,5 +368,14 @@ internal class WidgetFeed(
     private companion object {
         /** How often limits are read again while a connection stays up. */
         val LIMITS_EVERY = 15.minutes
+
+        /** Changes that come together are drawn once. */
+        val SETTLE = 1.seconds
+
+        /** The least time between two drawings while sessions keep moving. */
+        val APART = 5.seconds
+
+        /** The same for a file that no widget shows yet. */
+        val UNSEEN_APART = 60.seconds
     }
 }

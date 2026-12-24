@@ -119,6 +119,56 @@ class ShortcutsShellTest : ShellFixture() {
         assertTrue(fake.calls.none { it.method.startsWith("sessions.") })
     }
 
+    private fun speak() {
+        compose.runOnIdle {
+            Robolectric.buildActivity(
+                    TapActivity::class.java,
+                    Intent(SPEAK_SESSION).setClass(app, TapActivity::class.java),
+                )
+                .create()
+        }
+    }
+
+    @Test
+    fun aSessionByVoiceListensAtOnceAndOnlyOnce() = runTest {
+        shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        val fake = openList()
+        fake.drop()
+        fake.features = listOf("dictation")
+        fake.connect()
+        flush()
+        val microphone = TestMicrophone()
+        val sessions = checkNotNull(shell.machines.value?.single()?.sessions)
+        sessions.microphone = microphone
+        speak()
+        loaded("dictation-status")
+        flush()
+        assertEquals(1, microphone.starts)
+        tap("cancel-dictation")
+        flush()
+        assertEquals(1, microphone.starts)
+        assertTrue(fake.calls.none { it.method.startsWith("sessions.") })
+    }
+
+    @Test
+    fun aSessionByVoiceDoesNotListenOnceThePersonTypes() = runTest {
+        shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        val fake = openList()
+        flush()
+        val microphone = TestMicrophone()
+        checkNotNull(shell.machines.value?.single()?.sessions).microphone = microphone
+        speak()
+        loaded("start-composer")
+        tag("message").performTextInput("typed")
+        fake.drop()
+        fake.features = listOf("dictation")
+        fake.connect()
+        flush()
+        loaded("dictate")
+        flush()
+        assertEquals(0, microphone.starts)
+    }
+
     @Test
     fun newSessionWithoutAConnectionShowsNoSharedLine() {
         compose.runOnIdle { app.sharing.startNew() }

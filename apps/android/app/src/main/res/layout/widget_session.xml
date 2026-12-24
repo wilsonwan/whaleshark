@@ -4,23 +4,21 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:gravity="center_vertical"
-    android:minHeight="52dp"
+    android:minHeight="48dp"
     android:orientation="horizontal"
-    android:paddingVertical="6dp">
+    android:paddingVertical="5dp">
 
-    <TextView
-        android:id="@+id/widget_tile"
-        android:layout_width="30dp"
-        android:layout_height="30dp"
-        android:background="@drawable/widget_tile"
-        android:fontFamily="sans-serif-medium"
-        android:gravity="center"
-        android:textSize="14sp" />
+    <ImageView
+        android:id="@+id/widget_dot"
+        android:layout_width="8dp"
+        android:layout_height="8dp"
+        android:background="@drawable/widget_dot"
+        android:importantForAccessibility="no" />
 
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="10dp"
+        android:layout_marginStart="12dp"
         android:layout_weight="1"
         android:orientation="vertical">
 
@@ -29,6 +27,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
             android:singleLine="true"
             android:textSize="14sp" />
 

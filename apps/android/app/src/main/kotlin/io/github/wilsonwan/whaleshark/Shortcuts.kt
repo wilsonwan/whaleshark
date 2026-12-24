@@ -32,6 +32,9 @@ import kotlinx.coroutines.launch
 
 internal const val NEW_SESSION = "io.github.wilsonwan.whaleshark.NEW_SESSION"
 
+/** As [NEW_SESSION], and the message box starts to take dictated text. */
+internal const val SPEAK_SESSION = "io.github.wilsonwan.whaleshark.SPEAK_SESSION"
+
 internal data class RecentSession(
     val machine: String,
     val id: String,

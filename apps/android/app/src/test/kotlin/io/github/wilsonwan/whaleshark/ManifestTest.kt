@@ -76,6 +76,7 @@ class ManifestTest {
         assertEquals("activity-alias", tap.tagName)
         assertTrue(tap.getAttributeNS(ANDROID, "targetActivity").endsWith(".TapActivity"))
         assertEquals("activity", component("TapActivity").tagName)
+        assertEquals("activity", component("WidgetSettingsActivity").tagName)
         assertEquals("receiver", component("NoticeDismissed").tagName)
         assertEquals("receiver", component("InstallResult").tagName)
         assertEquals("receiver", component("HubWake").tagName)

@@ -12,8 +12,11 @@ class TapActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as WhalesharkApp
-        if (intent.action == NEW_SESSION) app.sharing.startNew()
-        else intent.opening()?.let(app.watch::tap)
+        when (intent.action) {
+            NEW_SESSION -> app.sharing.startNew()
+            SPEAK_SESSION -> app.sharing.startNew(speak = true)
+            else -> intent.opening()?.let(app.watch::tap)
+        }
         startActivity(
             Intent(this, MainActivity::class.java)
                 .addFlags(

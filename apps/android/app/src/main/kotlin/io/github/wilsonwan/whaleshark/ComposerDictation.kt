@@ -8,6 +8,8 @@ import io.github.wilsonwan.whaleshark.dictation.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.*
 import kotlin.math.sqrt
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -61,6 +63,8 @@ private const val NOTHING_UNDERSTOOD = "Nothing was understood, so nothing was s
 private fun Dictated.live(connection: Connected) = place?.takeIf {
     shown && machine.connection === connection
 }
+
+private val WISH_HOLDS = 30.seconds
 
 internal class ComposerDictation(private val machine: MachineSessions) {
     private val calls = machine.actions.dictation
@@ -137,7 +141,29 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         attempt.recording.stop()
     }
 
+    /** Dictation asked for before the message box could start it. */
+    private class Wish(val owner: Dictated, val text: String) {
+        val since = TimeSource.Monotonic.markNow()
+    }
+
+    private var wished by mutableStateOf<Wish?>(null)
+
+    fun wish(owner: Dictated) {
+        wished = Wish(owner, owner.draft.text)
+    }
+
+    /** False too once the person typed instead or a long time passed. */
+    fun wishes(owner: Dictated) =
+        wished?.let {
+            it.owner === owner && it.text == owner.draft.text && it.since.elapsedNow() < WISH_HOLDS
+        } == true
+
+    fun dropWish() {
+        wished = null
+    }
+
     fun leave(owner: Dictated) {
+        if (wished?.owner === owner) wished = null
         owner.conversation?.let {
             return it.left()
         }

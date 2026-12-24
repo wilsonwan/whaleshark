@@ -1,9 +1,36 @@
 package io.github.wilsonwan.whaleshark
 
+import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.SessionState
 import java.io.File
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+
+/** One session as the sessions widget shows it. [line] says what goes on in it. */
+internal data class WidgetSession(
+    val target: NoticeDestination,
+    val title: String,
+    val project: String,
+    val state: SessionState,
+    val status: String,
+    val line: String? = null,
+    val pinnedAt: Long? = null,
+    val unread: Boolean = false,
+    /** When it asked for the person, or else last moved. */
+    val at: Long = 0,
+) {
+    val needsYou
+        get() = state == SessionState.NEEDS_YOU
+
+    val finished
+        get() = !needsYou && state != SessionState.WORKING
+
+    /** The session without what the person or the agent wrote in it. */
+    fun masked() = copy(title = "Session in $project", line = null)
+}
 
 /** One limit window as the usage widget shows it. [left] is the share not used yet, 0 to 100. */
 internal data class WidgetLimit(
@@ -24,7 +51,7 @@ internal data class Known<T>(
 )
 
 internal data class WidgetState(
-    val sessions: Known<LiveSession> = Known(),
+    val sessions: Known<WidgetSession> = Known(),
     val limits: Known<WidgetLimit> = Known(),
 )
 
@@ -33,36 +60,78 @@ internal data class WidgetState(
  * ones from those that are not, and nothing from connections that were removed.
  */
 internal fun mergeSessions(
-    known: Known<LiveSession>,
-    fresh: Map<String, List<LiveSession>>,
+    known: Known<WidgetSession>,
+    fresh: Map<String, List<WidgetSession>>,
     machines: Set<String>,
     now: Long,
-): Known<LiveSession> {
+): Known<WidgetSession> {
     if (fresh.isEmpty())
         return known.copy(
             items = known.items.filter { it.target.machine in machines },
             live = false,
         )
     val kept = known.items.filter { it.target.machine in machines && it.target.machine !in fresh }
-    val (asking, rest) = (fresh.values.flatten() + kept).partition { it.needsYou }
-    return Known((asking + rest).take(MOST_WIDGET_ROWS), now, live = true)
+    val order =
+        compareByDescending<WidgetSession> { it.needsYou }
+            .thenByDescending { it.pinnedAt != null }
+            .thenByDescending { it.state == SessionState.WORKING }
+            .thenByDescending { it.at }
+    val items = (fresh.values.flatten() + kept).sortedWith(order).take(MOST_KEPT_SESSIONS)
+    val same = known.live && known.items == items && now - known.at in 0 until SAME_FOR
+    return if (same) known else Known(items, now, live = true)
 }
 
-/** At most this many rows are kept, as more do not fit on a home screen. */
+/** The sessions a widget may show with one choice or another. */
+internal fun DirectorySnapshot.widgetSessions(machine: String, now: Long): List<WidgetSession> =
+    entities.values.mapNotNull(::sessionRow).mapNotNull { row ->
+        val session = row.session
+        if (session.archivedAt != null || (session.snoozedUntil ?: 0) > now) return@mapNotNull null
+        val asks = session.state == SessionState.NEEDS_YOU
+        val own = session.parent == null
+        val lively =
+            session.pinnedAt != null ||
+                session.state == SessionState.WORKING ||
+                row.at > now - RECENT
+        if (!asks && !(own && lively)) return@mapNotNull null
+        WidgetSession(
+            NoticeDestination(machine, row.id),
+            row.title,
+            row.project,
+            session.state,
+            row.status.words,
+            row.sentence,
+            session.pinnedAt,
+            session.unread,
+            row.at,
+        )
+    }
+
+/** How long a finished session counts as recent. */
+internal val RECENT = 24.hours.inWholeMilliseconds
+
+/** Nothing is drawn again within this time when only the time of reading differs. */
+private val SAME_FOR = 5.minutes.inWholeMilliseconds
+
+private const val MOST_KEPT_SESSIONS = 60
+
+/** At most this many rows are shown, as more do not fit on a home screen. */
 internal const val MOST_WIDGET_ROWS = 20
 
 /** The largest widget file read back; a bigger one is ignored as damaged. */
 private const val MOST_WIDGET_BYTES = 256 * 1024L
 
-private fun LiveSession.json() =
+private fun WidgetSession.json() =
     JSONObject()
         .put("machine", target.machine)
         .put("session", target.id)
         .put("title", title)
         .put("project", project)
-        .put("connection", connection)
+        .put("state", state.name)
         .put("status", status)
-        .put("needsYou", needsYou)
+        .put("line", line)
+        .put("pinnedAt", pinnedAt)
+        .put("unread", unread)
+        .put("at", at)
 
 private fun WidgetLimit.json() =
     JSONObject()
@@ -77,24 +146,27 @@ private fun <T> Known<T>.json(item: (T) -> JSONObject) =
         .put("live", live)
         .put("items", JSONArray().also { array -> items.forEach { array.put(item(it)) } })
 
-private fun <T> JSONObject?.known(read: (JSONObject) -> T): Known<T> {
+private fun <T> JSONObject?.known(most: Int, read: (JSONObject) -> T): Known<T> {
     if (this == null) return Known()
     val array = optJSONArray("items") ?: JSONArray()
     val items =
-        (0 until minOf(array.length(), MOST_WIDGET_ROWS)).mapNotNull {
+        (0 until minOf(array.length(), most)).mapNotNull {
             array.optJSONObject(it)?.let(read)
         }
     return Known(items, optLong("at"), optBoolean("live"))
 }
 
 private fun JSONObject.session() =
-    LiveSession(
+    WidgetSession(
         NoticeDestination(getString("machine"), getString("session")),
         getString("title"),
         getString("project"),
-        getString("connection"),
+        SessionState.entries.find { it.name == getString("state") } ?: SessionState.IDLE,
         getString("status"),
-        getBoolean("needsYou"),
+        if (has("line")) getString("line") else null,
+        if (has("pinnedAt")) getLong("pinnedAt") else null,
+        getBoolean("unread"),
+        getLong("at"),
     )
 
 private fun JSONObject.limit() =
@@ -112,8 +184,8 @@ internal class WidgetStore(private val file: File) {
         return try {
             val root = JSONObject(file.readText())
             WidgetState(
-                root.optJSONObject("sessions").known { it.session() },
-                root.optJSONObject("limits").known { it.limit() },
+                root.optJSONObject("sessions").known(MOST_KEPT_SESSIONS) { it.session() },
+                root.optJSONObject("limits").known(MOST_WIDGET_ROWS) { it.limit() },
             )
         } catch (_: JSONException) {
             WidgetState()
@@ -125,8 +197,13 @@ internal class WidgetStore(private val file: File) {
             JSONObject()
                 .put("sessions", state.sessions.json { it.json() })
                 .put("limits", state.limits.json { it.json() })
-        val next = File(file.parentFile, file.name + ".new")
-        next.writeText(root.toString())
-        if (!next.renameTo(file)) next.delete()
+        file.replaceWith(root.toString())
     }
+}
+
+/** Writes the whole of [text] or leaves the file as it was. */
+internal fun File.replaceWith(text: String) {
+    val next = File(parentFile, "$name.new")
+    next.writeText(text)
+    if (!next.renameTo(this)) next.delete()
 }

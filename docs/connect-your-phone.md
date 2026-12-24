@@ -217,6 +217,22 @@ If you pressed **Later**, the same button is in **Settings**, then **Connections
 - When you turn **Keep running in the background** off, or remove Whaleshark, it no longer starts when
   you sign in.
 
+## Widgets for the home screen
+
+Press and hold an empty place on the home screen, choose **Widgets**, then **Whaleshark**.
+
+- **Sessions** shows your pinned sessions and those that run. When sessions need you, their number is
+  at the top; press it to open the next one. The microphone and the plus start a session by voice or
+  by text.
+- **Usage limits** shows what is left of the limits of your agents. Make it small, and it shows only
+  the limit with the least left.
+
+When you place a widget, you choose what it shows. To change that later, press and hold the widget
+and press the pencil. The time in a widget says when it was last read: a widget changes while the
+app is connected.
+
+Titles stay out of the widgets while **App lock** is on, or while **Show what is asked** is off.
+
 ## Remove the connection
 
 On the phone, open **Settings**, then **Connections**, then the computer, then **Connection settings**, and press

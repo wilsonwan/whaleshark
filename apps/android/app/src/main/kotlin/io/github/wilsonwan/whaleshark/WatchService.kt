@@ -51,7 +51,7 @@ class WatchService : Service() {
 }
 
 internal class WatchOwner(
-    app: WhalesharkApp,
+    private val app: WhalesharkApp,
     private val scope: CoroutineScope,
     private val connections: () -> MachineConnections,
     private val elapsed: () -> Long = SystemClock::elapsedRealtime,
@@ -128,10 +128,14 @@ internal class WatchOwner(
         }
 
     fun updateSetup(change: SetupFlags.() -> SetupFlags) {
-        val next = checkNotNull(setup).change()
-        if (next == setup) return
+        val before = checkNotNull(setup)
+        val next = before.change()
+        if (next == before) return
         setup = next
-        scope.launch(io) { files.await().save(next) }
+        scope.launch(io) {
+            files.await().save(next)
+            if (next.asks != before.asks) Widgets(app).render()
+        }
         if (!next.asks) notices.hideTexts()
         refresh()
     }

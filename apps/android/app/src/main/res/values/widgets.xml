@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_sessions">Sessions</string>
-    <string name="widget_sessions_about">Running sessions and the ones waiting for you</string>
+    <string name="widget_sessions_about">What runs, what needs you, and a new session by text or by voice</string>
     <string name="widget_limits">Usage limits</string>
-    <string name="widget_limits_about">How much of each plan\'s limits is used</string>
+    <string name="widget_limits_about">What is left of the limits of your agents</string>
     <string name="widget_waiting">Open Whaleshark to load this</string>
     <string name="widget_nothing_running">Nothing running</string>
     <string name="widget_no_limits">No limits reported</string>
+    <string name="widget_no_sessions">No sessions here</string>
+    <string name="widget_new">Start a session</string>
+    <string name="widget_talk">Start a session by voice</string>
 </resources>
