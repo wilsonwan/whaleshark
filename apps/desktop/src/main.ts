@@ -333,6 +333,7 @@ const registry = new MachineRegistry({
   check: links.check,
   findWay: links.findWay,
   knownKeys: links.knownKeys,
+  keyLine: links.keyLine,
   target: links.target,
   files: ownSshFiles,
   deviceName: () => hostname().split(".", 1)[0]!,

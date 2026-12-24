@@ -538,7 +538,7 @@ test("a background sign-in banner stops the ssh immediately", async () => {
   expect(t.record.failures[0].outcome).toEqual({
     state: "needs-person",
     reason: "auth",
-    message: "Tailscale asks you to sign in. Press Connect.",
+    message: "Tailscale asks you to sign in.",
   });
   expect(t.log.join("")).not.toContain(url);
 });

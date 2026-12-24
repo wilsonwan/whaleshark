@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.computers.OtherComputers
 import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.connection.PhoneKeys
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
@@ -301,8 +302,10 @@ internal fun ConnectionPage(
     connect: () -> Unit,
     identify: () -> Unit,
     open: (page: String) -> Unit,
+    keys: PhoneKeys,
 ) {
     val state = machine.state()
+    val refusal = state.refusal()
     val directory = machine.directory()
     val panel = machine.server
     val connected = state is MachineState.Connected
@@ -316,20 +319,39 @@ internal fun ConnectionPage(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                 Arrangement.spacedBy(6.dp),
             ) {
-                if (!installs) ConnectionStatus(state, !connected && directory.cursor != null)
+                if (!installs) {
+                    if (refusal == null) ConnectionStatus(state)
+                    else RefusalText(machine.name, machine.entry.user, refusal, state, keys)
+                }
                 if (showsServer) ServerCard(machine, panel, dialogs)
                 else UpdateSection(machine, look = Look.FILLED)
                 val goesOn =
                     machine.updateStage().let {
                         it is UpdateStage.Waiting || it is UpdateStage.Updating
                     }
-                if (!connected && !installs && !goesOn && state !is MachineState.Connecting)
-                    Action(
-                        trouble(machine.name, state)?.takeIf { it.connects }?.action ?: "Connect",
-                        "connect",
-                        look = if (showsServer) Look.OUTLINED else Look.FILLED,
-                        onClick = connect,
-                    )
+                if (refusal != null && !installs && !goesOn)
+                    when (refusal) {
+                        ConnectionRefusal.HOST_KEY_CHANGED ->
+                            Action(refusal.button, "review-key", look = Look.FILLED) {
+                                open("edit")
+                            }
+                        ConnectionRefusal.PHONE_KEY_UNREADABLE ->
+                            Action(refusal.button, "open-key", look = Look.FILLED) { open("key") }
+                        ConnectionRefusal.APP_OLD ->
+                            Action(refusal.button, "update-app", look = Look.FILLED) {
+                                open("about")
+                            }
+                        else ->
+                            Action(
+                                if (refusal.connects) refusal.button else "Try again",
+                                "connect",
+                                look = if (showsServer) Look.OUTLINED else Look.FILLED,
+                                onClick = connect,
+                            )
+                    }
+                if (connected && state.warnings().isNotEmpty())
+                    Action("Review", "review-key", look = Look.FILLED) { open("edit") }
+                machine.sessions?.let { ExpiredGitHubSignIn(it, machine.name) }
                 val start = LocalStart.current
                 if (connected && start.finished == false)
                     Action(
@@ -354,9 +376,6 @@ internal fun ConnectionPage(
                 )
                 ConnectedPhones(machine)
                 if (state is MachineState.Incompatible) {
-                    Text(
-                        "The server on ${machine.name} speaks protocol ${state.protocol}, and this app speaks protocol 1."
-                    )
                     Text("Server version ${state.server.version.oneLine()}")
                 }
             }

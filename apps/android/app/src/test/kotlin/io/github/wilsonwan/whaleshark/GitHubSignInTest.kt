@@ -237,6 +237,24 @@ class GitHubSignInScreenTest : ShellFixture() {
     }
 
     @Test
+    fun aSignInThatGitHubNoLongerTakesIsToldOnThePageOfTheComputer() = runTest {
+        val fake = open()
+        openSettings("connections")
+        fake.forge.enqueue("account", signedOut())
+        press("open-m")
+        tag("github-expired").assertDoesNotExist()
+        press("back")
+        fake.forge.enqueue(
+            "account",
+            JsonObject(signedOut() + ("expired" to JsonPrimitive(true))),
+        )
+        press("open-m")
+        tag("github-expired").assertTextEquals("GitHub needs you to sign in again on office.")
+        press("github-expired-sign-in")
+        tag("github-start").assertExists()
+    }
+
+    @Test
     fun theStepSignsInWithACodeThatSurvivesTheBrowserAndARotation() = runTest {
         val fake = open()
         gitHubStep(fake)

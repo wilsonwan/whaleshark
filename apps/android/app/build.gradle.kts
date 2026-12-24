@@ -293,6 +293,12 @@ tasks.register("downloadTestAndReleaseLibraries") {
 val examples =
     project(":protocol").layout.buildDirectory.dir("generated/testResources/protocolExamples")
 
+val connectionWords =
+    tasks.register<Sync>("connectionWords") {
+        from(rootDir.resolve("../web/src/connection/words-cases.json"))
+        into(layout.buildDirectory.dir("generated/testResources/connectionWords"))
+    }
+
 val hiddenCharacterRule =
     providers
         .fileContents(rootProject.layout.projectDirectory.file("../../packages/protocol/README.md"))
@@ -498,6 +504,10 @@ androidComponents.onVariants { variant ->
     variant.hostTests.values.forEach { test ->
         test.lifecycleTasks.registerPreBuild(":protocol:exportProtocolExamples")
         test.sources.resources?.addStaticSourceDirectory(examples.get().asFile.path)
+        test.lifecycleTasks.registerPreBuild(connectionWords)
+        test.sources.resources?.addStaticSourceDirectory(
+            layout.buildDirectory.dir("generated/testResources/connectionWords").get().asFile.path
+        )
         test.sources.resources?.addGeneratedSourceDirectory(
             exportUpdateExamples,
             ExportFromRepository::outputDirectory,

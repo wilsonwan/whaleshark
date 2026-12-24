@@ -1,5 +1,6 @@
 import {
   ConnectionHelp,
+  KeyHelp,
   LinuxHere,
   LinuxLifetime,
   ServerSetup,
@@ -14,7 +15,11 @@ import {
   connectionSummary,
   installingSummary,
   machineSummary,
+  reasonOf,
+  refusalOf,
+  refusalWords,
   awakeProblemText,
+  type Refusal,
   type Summary,
 } from "../connection";
 import { type ListedComputer } from "@whaleshark/protocol";
@@ -22,11 +27,12 @@ import { Ellipsis, Smartphone } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useLinux } from "../desktop";
 import { localMachine, validMachine, type ServerState } from "../desktop/server";
+import { ExpiredSignIn } from "../github";
 import { appVersionLabel } from "../help";
 import { sshAddress } from "../machines";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
 import { useMachines, useMachinesStore } from "../machines/context";
-import { useMachineName } from "../machines/name";
+import { inSentence, useMachineName } from "../machines/name";
 import type { MachineSummary, MachineView } from "../machines/interface";
 import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { IdentityDialog } from "../machines/IdentityDialog";
@@ -50,8 +56,19 @@ const thisComputer = "This computer";
 
 const tryAgainStates: ReadonlySet<ServerState["state"]> = new Set([
   "unavailable",
+  "not-running",
   "not-installed",
   "needs-person",
+]);
+
+/** Where nothing can be asked of the server until the connection works. */
+const noWayIn: ReadonlySet<Refusal | null | undefined> = new Set<Refusal>([
+  "unreachable",
+  "sign-in",
+  "not-let-in",
+  "host-key-unknown",
+  "host-key-changed",
+  "not-listed",
 ]);
 
 const serverVersionOf = (state: ServerState) =>
@@ -133,7 +150,8 @@ function MachineRow({
   const goingOn = !!useLinux(row.local ? linux : undefined).setup;
   const version = serverVersionOf(state);
   const message = messageOf(state);
-  const failed = summary.tone === "failed";
+  const refusal = row.active ? refusalOf(state) : "off";
+  const reason = summary.tone === "trying" ? null : reasonOf(state);
   const [expanded, expand] = useState(false);
   const details = useId();
   const connected = state.state === "connected";
@@ -179,7 +197,7 @@ function MachineRow({
             variant={row.active ? "primary" : "default"}
             onClick={row.active ? onTryAgain : onConnect}
           >
-            Connect
+            {refusalWords[refusal ?? "off"].button}
           </Button>
         ) : null}
         <UpdateButton id={row.id} />
@@ -203,7 +221,7 @@ function MachineRow({
       {expanded ? (
         <div id={details} className="flex flex-col gap-2 pr-3.5 pb-3 pl-9.5 text-small">
           <dl className="flex flex-col gap-1">
-            {message && !failed ? (
+            {message && !reason ? (
               <Detail term="Message">
                 <span className="whitespace-pre-line">{message}</span>
               </Detail>
@@ -231,7 +249,7 @@ function MachineRow({
         </div>
       ) : null}
       <div className="flex flex-col gap-1 pr-3.5 pb-1.5 pl-9.5 not-has-[button,p]:hidden">
-        {message && failed ? (
+        {reason ? (
           <p
             role={notListed ? "alert" : undefined}
             className={cx(
@@ -239,9 +257,11 @@ function MachineRow({
               notListed ? "text-error" : "text-muted",
             )}
           >
-            {message}
+            {reason}
           </p>
         ) : null}
+        {refusal === "not-let-in" ? <KeyHelp state={state} name={row.name} /> : null}
+        {connected ? <ExpiredSignIn machine={row.id} name={inSentence(row.name)} /> : null}
         <div className="flex flex-col gap-1 text-small not-has-[p]:hidden">
           <UpdateState id={row.id} brief={!expanded} />
         </div>
@@ -252,7 +272,9 @@ function MachineRow({
           </p>
         )}
         {connected ? null : <LinuxHere state={state} />}
-        {notListed ? null : <ServerSetup state={state} row brief={connected && !expanded} />}
+        {noWayIn.has(refusal) && !installing ? null : (
+          <ServerSetup state={state} row brief={connected && !expanded} />
+        )}
         <SetupMessage id={row.id} />
       </div>
     </div>

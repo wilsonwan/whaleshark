@@ -17,6 +17,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.*
+import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.hub.HubWay
 import io.github.wilsonwan.whaleshark.machines.Machines
 import io.github.wilsonwan.whaleshark.protocol.EntityData
@@ -599,6 +600,46 @@ class ShellTest : ShellFixture() {
         tap("side-sheet-open")
         tag("open-m").assert(hasText("Needs you to sign in"))
         tag("fix-m").assertDoesNotExist()
+    }
+
+    @Test
+    fun aComputerThatTakesOnlyKeysShowsTheLineToRunThere() = runTest {
+        val fake = FakeMachine(backgroundScope, emptyList())
+        supply(fake)
+        openSavedMachine()
+        openSettings("connections")
+        fake.disconnect(MachineState.NeedsPerson(NeedsPersonReason.KeyNotKnown))
+        tag("fix-m").assertTextEquals("Let it in")
+        tap("open-m")
+        tag("refusal").assertTextEquals("office does not know this phone yet.")
+        awaitTag("let-in-line")
+        val keys = shell.keys
+        val key = runBlocking(Dispatchers.IO) { keys.getOrMake().publicKey }
+        tag("let-in-line").assertTextEquals(letInCommand(key))
+        tag("let-in-copy").assertIsEnabled()
+        tag("connect").assertTextEquals("Try again")
+    }
+
+    @Test
+    fun aChangedHostKeyIsReviewedAndNeverConnectedPast() = runTest {
+        val fake = FakeMachine(backgroundScope, emptyList())
+        supply(fake)
+        openSavedMachine()
+        openSettings("connections")
+        fake.disconnect(
+            MachineState.NeedsPerson(
+                NeedsPersonReason.HostKeyChanged(
+                    Address("work.example", 22),
+                    "SHA256:old",
+                    "SHA256:new",
+                )
+            )
+        )
+        tap("open-m")
+        tag("refusal").assertTextEquals("The host key of office changed.")
+        tag("connect").assertDoesNotExist()
+        tag("let-in-line").assertDoesNotExist()
+        tag("review-key").assertTextEquals("Review")
     }
 
     private fun TestScope.menuOfAnIdleMachine(): FakeMachine {

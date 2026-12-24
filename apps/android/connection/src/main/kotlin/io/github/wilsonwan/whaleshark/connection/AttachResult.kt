@@ -21,6 +21,9 @@ sealed interface NeedsPersonReason {
 
     data object AuthRejected : NeedsPersonReason
 
+    /** The computer takes no password, only keys, and does not know this phone's. */
+    data object KeyNotKnown : NeedsPersonReason
+
     data object KeyUnreadable : NeedsPersonReason
 }
 

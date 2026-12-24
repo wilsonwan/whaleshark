@@ -22,6 +22,7 @@ import {
 } from "./entry";
 import { joinedEntry, type FindWay, type Way } from "./join";
 import type { HubWays } from "./hub-ways";
+import { letInCommand, type KeyCommand, type KeyLine } from "./key-line";
 import { sameHostKey, type KnownKeys } from "./known-keys";
 import type { OpenSshGate } from "./openssh";
 import type { OwnSshFiles } from "./own-files";
@@ -95,6 +96,8 @@ export interface Machines {
   trustedWay(id: unknown): Promise<TrustedWay | undefined>;
   /** One step of the check of an SSH connection. The local server has none to check. */
   check(id: unknown, step: unknown): Promise<StepResult>;
+  /** What lets this computer in when it is run on a computer that takes keys only. */
+  keyCommand(id: unknown): Promise<KeyCommand | undefined>;
   storeProblem(): string | null;
   /** What this app calls itself and the public key it asks for access with. */
   device(): { name: string; key: string } | undefined;
@@ -128,6 +131,7 @@ export interface RegistryOptions {
   pollMs?: number;
   findWay?: FindWay;
   knownKeys?: KnownKeys;
+  keyLine?: KeyLine;
   /** Where `ssh` goes for the entry, or why that cannot be read. */
   target?: (entry: MachineEntry) => Promise<Target | string>;
   files?: OwnSshFiles;
@@ -712,6 +716,14 @@ export class MachineRegistry {
     return this.#options.check(entry, step as CheckStep);
   }
 
+  async keyCommand(id: unknown): Promise<KeyCommand | undefined> {
+    const entry = this.#link(id)?.entry;
+    if (!entry) return undefined;
+    const { files, keyLine } = this.#options;
+    const line = entry.ownKey ? files?.publicLine() : await keyLine?.(entry);
+    return { command: line === undefined ? null : letInCommand(line) };
+  }
+
   target(id: string) {
     const link = this.#links.get(id);
     if (!link || this.#closed) return;
@@ -832,6 +844,7 @@ export class MachineRegistry {
       reached: (id) => this.reached(id),
       trustedWay: (id) => this.trustedWay(id),
       check: (id, step) => this.check(id, step),
+      keyCommand: (id) => this.keyCommand(id),
       storeProblem: () => (this.#problem ? storeProblemMessage : null),
       device: () => this.device(),
       join: (listed, way) => this.join(listed, way),

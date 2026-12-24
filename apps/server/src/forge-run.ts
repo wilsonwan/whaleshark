@@ -27,6 +27,14 @@ const missing =
 const doesNotStart = "GitHub's tool, gh, does not start on the computer with the server.";
 const signedOut =
   "GitHub is not signed in on the computer with the server. Sign in to it in Whaleshark.";
+
+/** GitHub refused the sign-in that its tool still keeps. */
+export class GitHubSignInRefused extends MethodError {
+  constructor() {
+    super(errorCode.forgeSignedOut, signedOut);
+  }
+}
+
 const gitProtocolArgs = ["config", "get", "git_protocol", "--host", "github.com"];
 const timeLimitMs = 30_000;
 const maxStderr = 16 * 1024;
@@ -728,7 +736,8 @@ function apiReply(
   if (graphError) {
     if (data?.data == null && (graphRefusal || (!mutation?.field && refused))) refusedChange();
   } else if (refused) refusedChange();
-  if (code === 4 || http === "401") throw new MethodError(errorCode.forgeSignedOut, signedOut);
+  if (http === "401") throw new GitHubSignInRefused();
+  if (code === 4) throw new MethodError(errorCode.forgeSignedOut, signedOut);
   const first = record(details[0])?.message ?? details[0];
   const message =
     typeof first === "string" ? first : typeof data?.message === "string" ? data.message : "";

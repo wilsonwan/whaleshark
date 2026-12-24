@@ -294,6 +294,7 @@ test("the Git tab keeps its account states and link fields outside the browser",
   expect(accounts.map((account) => account.state)).toEqual([
     "signed-in",
     "signed-out",
+    "signed-out",
     "unavailable",
   ]);
   const linked = methods["pullRequests.publish"].result.parse(

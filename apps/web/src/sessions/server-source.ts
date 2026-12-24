@@ -1346,6 +1346,7 @@ export function createServerSource(
   async function connectionCall<
     M extends
       | "sessions.stopSubagent"
+      | "forge.account"
       | "forge.signIn"
       | "forge.signInStop"
       | "agents.setupProviders"
@@ -1377,6 +1378,8 @@ export function createServerSource(
   const done = () => undefined;
 
   const forgeSignIn: ForgeSignInSource = {
+    account: (refresh) =>
+      connectionCall("forge.account", { forge: "github", refresh }, (account) => account),
     start: (params) => connectionCall("forge.signIn", params, ({ run }) => run),
     stop: (params) => connectionCall("forge.signInStop", params, done),
     subscribe(listener) {

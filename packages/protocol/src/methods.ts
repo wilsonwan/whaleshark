@@ -396,7 +396,12 @@ export const methods = {
     params: z.object({ forge: z.literal("github"), refresh: z.boolean().optional() }),
     result: z.discriminatedUnion("state", [
       z.object({ state: z.literal("signed-in"), login: boundedText(39) }),
-      z.object({ state: z.literal("signed-out"), message: boundedText(500) }),
+      z.object({
+        state: z.literal("signed-out"),
+        message: boundedText(500),
+        /** GitHub refused a sign-in that is still kept there, as after it ran out or was taken back. */
+        expired: z.literal(true).optional(),
+      }),
       z.object({ state: z.literal("unavailable"), message: boundedText(500) }),
     ]),
   },

@@ -1603,6 +1603,7 @@ private fun SettingsPage(
                                 { connect(machine.entry) },
                                 { identify(machine.entry.id) },
                                 open,
+                                shell.keys,
                             )
                         "edit" ->
                             MachineForm(

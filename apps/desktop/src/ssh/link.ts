@@ -8,6 +8,7 @@ import type { HubWays } from "./hub-ways";
 import { endsWithApp, sshEnvironment } from "./command";
 import { checkStep, configTarget } from "./check";
 import { findWay, type FindWay } from "./join";
+import { keyLine } from "./key-line";
 import { knownKeys, type KnownKeys } from "./known-keys";
 import type { OwnSshFiles } from "./own-files";
 import { reachedMachine } from "./reached";
@@ -56,6 +57,7 @@ export interface SshLinks {
   check: RegistryOptions["check"];
   findWay: FindWay;
   knownKeys: KnownKeys;
+  keyLine: NonNullable<RegistryOptions["keyLine"]>;
   target: NonNullable<RegistryOptions["target"]>;
 }
 
@@ -132,6 +134,7 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
     describe: (entry) => describeMachine(entry, tailnet),
     reached: (entry) => reachedMachine(entry, { ...tailnet, gate }),
     knownKeys: known,
+    keyLine: (entry) => keyLine(entry, { ...tailnet, gate }, options.home),
     target,
     findWay: (listed, keys) =>
       findWay(listed, keys, {

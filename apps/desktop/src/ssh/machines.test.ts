@@ -16,6 +16,7 @@ import type { ConnectionState } from "../server-state";
 import type { MachineEntry } from "./entry";
 import { HubWays } from "./hub-ways";
 import type { FindWay, Way } from "./join";
+import type { KeyLine } from "./key-line";
 import type { KnownKeys } from "./known-keys";
 import { MachineRegistry, type RegistryOptions } from "./machines";
 import { OwnSshFiles } from "./own-files";
@@ -60,6 +61,7 @@ interface Options {
   raw?: string;
   findWay?: FindWay;
   knownKeys?: KnownKeys;
+  keyLine?: KeyLine;
   target?: RegistryOptions["target"];
   files?: OwnSshFiles;
   hubWays?: RegistryOptions["hubWays"];
@@ -114,6 +116,7 @@ function setup(options: Options = {}) {
     pollMs: onlinePollMs,
     ...(options.findWay && { findWay: options.findWay }),
     ...(options.knownKeys && { knownKeys: options.knownKeys }),
+    ...(options.keyLine && { keyLine: options.keyLine }),
     ...(options.target && { target: options.target }),
     ...(options.files && { files: options.files }),
     ...(options.hubWays && { hubWays: options.hubWays }),
@@ -1399,6 +1402,23 @@ describe("the trusted way to a computer", () => {
 
   test("is unknown for this computer itself", async () => {
     expect(await trusting(machine(1)).trustedWay("local")).toBeUndefined();
+  });
+});
+
+describe("the command that lets this computer in", () => {
+  const line = "ssh-ed25519 AAAA ada@desk";
+
+  test("holds the key that ssh offers there", async () => {
+    const entry = machine(1);
+    const { registry } = setup({ entries: [entry], keyLine: async () => line });
+    expect((await registry.keyCommand(entry.id))?.command).toContain(`'${line}'`);
+  });
+
+  test("is empty when this computer has no key, and absent for this computer itself", async () => {
+    const entry = machine(1);
+    const { registry } = setup({ entries: [entry], keyLine: async () => undefined });
+    expect(await registry.keyCommand(entry.id)).toEqual({ command: null });
+    expect(await registry.keyCommand("local")).toBeUndefined();
   });
 });
 

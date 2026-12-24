@@ -1,6 +1,7 @@
 export { ConnectionButton } from "./ConnectionButton";
 export { ConnectionHelp } from "./ConnectionHelp";
 export { ConnectionNotice } from "./ConnectionNotice";
+export { KeyHelp } from "./KeyHelp";
 export { LinuxHere, LinuxLifetime } from "./LinuxHere";
 export { NewerServerNotice } from "./NewerServerNotice";
 export {
@@ -36,3 +37,4 @@ export {
   type Summary,
   toneDot,
 } from "./status";
+export { reasonOf, type Refusal, refusalOf, refusalWords } from "./words";
