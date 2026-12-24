@@ -78,42 +78,51 @@ internal fun ProjectsScreen(
     val directory = directories.find { it.first == machine.entry.id }?.second ?: return
     val epoch = directory.cursor?.epoch
     val projects = machine.sessions?.projects
-    val browser = projects?.browser
+    val adder = projects?.adder
     val sheet = projects?.editor?.takeIf { it.epoch == epoch }
     val open = sheet?.let { joined.find { one -> one.on(machine.entry.id)?.id == it.id } }
     if (sheet != null && open != null)
         key(machine.entry.id, sheet) {
             ProjectPage(machine, sheet, open, joined, machines, leave)
         }
-    else if (browser != null) {
-        Page("Add a project", leave, Modifier.testTag("projects")) {
+    else if (adder != null) {
+        val trusting = adder.trusting?.let { id -> directory.project(id)?.let { id to it } }
+        val title = if (trusting == null) "Add a project" else "Trust this folder?"
+        val place: @Composable () -> Unit = { PlaceLine("on ${machine.name}", null) }
+        Page(
+            title,
+            leave,
+            Modifier.testTag("projects"),
+            detail = place.takeIf { machines.size == 1 },
+        ) {
             val connection = machine.state() as? Connected
+            if (connection == null || epoch == null)
+                Column(statusRoom) { ConnectionStatus(machine.state(), epoch != null) }
+            if (trusting != null) {
+                val (id, project) = trusting
+                return@Page TrustStep(projects, id, project, connection != null)
+            }
             val connected = machines.filter {
                 it === machine || key(it.entry.id) { it.state() } is Connected
             }
             ConnectionChip(connected, machine, chipRoom, enabled = !projects.adding) { id ->
                 val other = machines.find { it.entry.id == id }?.sessions?.projects
                 if (other != null && other !== projects) {
-                    projects.browseOn(other)
+                    projects.addOn(other)
                     pick(id)
                 }
             }
-            if (connection == null || epoch == null)
-                ConnectionStatus(machine.state(), epoch != null)
+            val others = machines.filter { it !== machine }
             key(machine.entry.id) {
-                FolderScreen(
-                    browser,
-                    machine.sessions,
-                    machine.name,
-                    connection,
-                    directory,
-                    machines.filter { it !== machine },
-                )
+                if (adder.looksElsewhere)
+                    FolderScreen(adder.folders, machine.sessions, connection, directory, others)
+                else FindProject(adder, machine, connection, directory, others)
             }
         }
     } else ProjectRows(machine, machines, joined, list, chosen, pick, back)
 }
 
+private val statusRoom = Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 4.dp)
 private val chipRoom = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp)
 
 @Composable
@@ -144,7 +153,7 @@ private fun ProjectRows(
                     "add-project",
                     adds != null && ready(adds),
                 ) {
-                    adds?.sessions?.projects?.browse()
+                    adds?.sessions?.projects?.add()
                     adds?.let { pick(it.entry.id) }
                 }
             ),
@@ -152,7 +161,8 @@ private fun ProjectRows(
         ConnectionChip(machines, only, chipRoom, all = { chosen.value = null }) {
             chosen.value = it
         }
-        if (only != null && !ready(only)) ConnectionStatus(states[only], only in known)
+        if (only != null && !ready(only))
+            Column(statusRoom) { ConnectionStatus(states[only], only in known) }
         val unknown = machines - known.toSet()
         if (only == null && unknown.isNotEmpty())
             Caption(
@@ -160,13 +170,6 @@ private fun ProjectRows(
                 Modifier.padding(horizontal = 20.dp, vertical = 8.dp).testTag("projects-missing"),
             )
         val rows = if (only == null) joined else joined.filter { it.on(only.entry.id) != null }
-        fun highlights(project: JoinedProject) = machines.any {
-            it.sessions?.projects?.highlight.let { id ->
-                id != null && id == project.on(it.entry.id)?.id
-            }
-        }
-        val index = rows.indexOfFirst(::highlights)
-        LaunchedEffect(index) { if (index >= 0) list.scrollToItem(index) }
         val shownKeys = joined.mapNotNullTo(mutableSetOf()) { it.way?.key }
         for (one in listOfNotNull(only).ifEmpty { machines }) key(one.entry.id) {
             one.sessions?.let { sessions ->
@@ -195,19 +198,17 @@ private fun ProjectRows(
                                 on.find(::ready) ?: on.first()
                             }
                 val data = checkNotNull(project.on(lead.entry.id))
-                val highlighted = highlights(project)
                 val open = {
                     val epoch = lead.sessions?.link?.directory?.snapshot?.value?.cursor?.epoch
                     if (epoch != null) {
-                        machines.forEach { it.sessions?.projects?.forgetHighlight() }
                         pick(lead.entry.id)
                         lead.sessions.projects.open(data.id, epoch)
                     }
                 }
-                if (only != null) ProjectRow(lead.sessions, data, highlighted, open)
+                if (only != null) ProjectRow(lead.sessions, data, open)
                 else {
                     val coming = waiting.filter { it.key == project.way?.key }
-                    JoinedRow(lead.sessions, project, data.id, machines, coming, highlighted, open)
+                    JoinedRow(lead.sessions, project, data.id, machines, coming, open)
                 }
             }
             if (only != null && offered.isNotEmpty())
@@ -295,7 +296,6 @@ private fun JoinedRow(
     id: String,
     machines: List<Machine>,
     coming: List<Bringing>,
-    highlighted: Boolean,
     open: () -> Unit,
 ) {
     fun names(some: List<Bringing>) = some.mapNotNull { entry ->
@@ -314,7 +314,6 @@ private fun JoinedRow(
         id,
         project.name,
         listOfNotNull(on, problem),
-        highlighted,
         open,
     ) {
         Text(
@@ -337,7 +336,6 @@ private fun JoinedRow(
 private fun ProjectRow(
     sessions: MachineSessions?,
     project: Project,
-    highlighted: Boolean,
     open: () -> Unit,
 ) {
     val path = project.data.path.marked()
@@ -347,7 +345,6 @@ private fun ProjectRow(
         project.id,
         project.data.name,
         listOfNotNull(path, trust),
-        highlighted,
         open,
         trust,
     ) {
@@ -368,7 +365,6 @@ private fun RowOfProject(
     id: String,
     projectName: String,
     words: List<String>,
-    highlighted: Boolean,
     open: () -> Unit,
     aside: String? = null,
     detail: @Composable () -> Unit,
@@ -378,12 +374,11 @@ private fun RowOfProject(
     Row(
         Modifier.fillMaxWidth()
             .heightIn(min = 60.dp)
-            .background(if (highlighted) colors.secondaryContainer else colors.surfaceBright)
+            .background(colors.surfaceBright)
             .testTag("project-row-$id")
             .clickable(onClick = open)
             .clearAndSetSemantics {
                 contentDescription = (listOf(name) + words).joinToString(", ")
-                selected = highlighted
             }
             .padding(horizontal = 20.dp, vertical = 9.dp),
         Arrangement.spacedBy(13.dp),

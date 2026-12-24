@@ -52,7 +52,6 @@ internal class StartActions(
     /** Moves to another connection, and to the project with that id there. */
     val move: (Machine, project: String?) -> Unit,
     val addProject: () -> Unit,
-    val addFromGitHub: () -> Unit,
     val started: () -> Unit,
     val close: () -> Unit,
     val open: () -> Unit,
@@ -385,10 +384,6 @@ private fun ProjectSheet(
                 NavRow("Add a project", "new-project-add", LineIcons.plus) {
                     close()
                     actions.addProject()
-                }
-                NavRow("From GitHub", "new-project-github", LineIcons.gitBranch) {
-                    close()
-                    actions.addFromGitHub()
                 }
             }
         }

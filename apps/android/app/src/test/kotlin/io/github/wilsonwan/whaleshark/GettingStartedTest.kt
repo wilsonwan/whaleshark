@@ -332,13 +332,13 @@ class GettingStartedShellTest : ShellFixture() {
     }
 
     @Test
-    fun addingTheFirstProjectOpensOnTheNameOfANewFolder() = runTest {
+    fun addingTheFirstProjectOpensOnTheFieldThatFindsOne() = runTest {
         connected(features = listOf(NEW_FOLDER))
         compose.runOnIdle { app.start.step = StartStep.PROJECT }
         settle()
         tap("start-project")
         settle()
-        tag("new-folder").assertExists()
+        tag("find").assertExists()
     }
 
     @Test
