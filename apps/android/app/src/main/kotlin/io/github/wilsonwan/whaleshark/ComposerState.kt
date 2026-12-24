@@ -160,13 +160,17 @@ internal class ComposerState(
         set(value) {
             tooOldToSwitch = false
             if (value == null) machine.drafts.warnings.remove(key)
-            machine.drafts.notes.remove(key)
+            note = null
             error = value
         }
 
     /** What became of the words in the box, where nothing failed. */
-    val note
+    var note: String?
         get() = machine.drafts.notes[key]
+        private set(value) {
+            if (value == null) machine.drafts.notes.remove(key)
+            else machine.drafts.notes[key] = value
+        }
 
     fun warnOfLostReply(warning: String) {
         machine.drafts.warnings[key] = warning
@@ -374,7 +378,7 @@ internal class ComposerState(
     private fun lostEdit() {
         val kept = draft !== before && !draft.empty
         stopEditing(keep = kept)
-        failure =
+        note =
             "That message is no longer in the queue." +
                 if (kept) " Your version is still in the box." else ""
     }

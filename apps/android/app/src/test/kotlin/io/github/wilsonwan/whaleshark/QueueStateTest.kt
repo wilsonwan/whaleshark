@@ -547,8 +547,9 @@ class QueueStateTest {
                 case,
                 "That message is no longer in the queue." +
                     if (case == "unchanged") "" else " Your version is still in the box.",
-                controls.failure,
+                controls.note,
             )
+            assertNull(case, controls.failure)
             machine.cancel()
         }
     }

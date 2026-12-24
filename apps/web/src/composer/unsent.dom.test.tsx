@@ -216,7 +216,7 @@ test.each(["sent", "tried"] as const)(
     );
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(field().value).toBe("One more");
-    expect(screen.getByText(changeLeftText)).toBeTruthy();
+    expect(screen.getByText(changeLeftText).className).toContain("text-muted");
     expect(waiting()).toBeNull();
     expect(source.send).not.toHaveBeenCalled();
   },
