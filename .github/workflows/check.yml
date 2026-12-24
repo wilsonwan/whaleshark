@@ -26,6 +26,7 @@ jobs:
       package_job: ${{ steps.paths.outputs.package_job }}
       bundle_only: ${{ steps.paths.outputs.bundle_only }}
       android: ${{ steps.paths.outputs.android }}
+      android_release: ${{ steps.paths.outputs.android_release }}
       release: ${{ steps.paths.outputs.release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -501,7 +502,7 @@ jobs:
   android-release:
     name: "Android: release build"
     needs: changes
-    if: needs.changes.outputs.android == 'true'
+    if: needs.changes.outputs.android_release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
