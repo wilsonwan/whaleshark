@@ -42,6 +42,7 @@ import { ServerUpdates } from "./setup/updates";
 import { carriedRelease, carriedServer, installer } from "./carried-server";
 import { desktopEntry } from "./desktop-entry";
 import { appThatStartedThis, storageHeldMessage, waitForStorage } from "./app-before";
+import { keyMenu } from "./key-menu";
 import { instanceFor, startInstance, takeOverSwitch } from "./instance";
 import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
 import { windowOpenHandler } from "./links";
@@ -411,6 +412,7 @@ function keepNewVersion(image: string) {
 }
 async function openWindow() {
   await prepared;
+  Menu.setApplicationMenu(Menu.buildFromTemplate(keyMenu(!app.isPackaged)));
   const place = readPlace(app.commandLine.getSwitchValue(placeSwitch));
   const workArea = screen.getPrimaryDisplay().workAreaSize;
   const window = new BrowserWindow(
