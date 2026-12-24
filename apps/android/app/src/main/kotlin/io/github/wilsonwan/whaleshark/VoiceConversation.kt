@@ -59,6 +59,7 @@ internal interface Speaker {
 internal const val STARTED_LINE = "Working on it. I will read the answer when it is done."
 internal const val STOPPED_LINE = "The turn stopped."
 internal const val FAILED_LINE = "The turn failed. The reason is on screen."
+internal const val NOTHING_TO_READ_LINE = "The answer is on screen."
 internal const val REST_ON_SCREEN = "The rest is on screen."
 internal const val LEFT_LINE = "The conversation ended when the session left the screen."
 internal const val SOUND_TAKEN_LINE =
@@ -433,7 +434,10 @@ internal class VoiceConversation(
             when (state) {
                 SessionState.ERROR -> FAILED_LINE
                 SessionState.STOPPED -> STOPPED_LINE
-                else -> agentText(composer, before)?.let { spokenAnswer(it, firstPart()) }
+                else ->
+                    agentText(composer, before)?.let {
+                        spokenAnswer(it, firstPart()).ifBlank { NOTHING_TO_READ_LINE }
+                    }
             }
         if (!text.isNullOrBlank() && !speaker.say(text)) {
             note = speaker.problem ?: "This phone could not read aloud."

@@ -7,6 +7,7 @@ import {
   clickNote,
   createConversation,
   longWorkMs,
+  nothingToReadLine,
   onScreenLine,
   startedLine,
   type Said,
@@ -370,12 +371,14 @@ describe("a voice conversation", () => {
     expect(conversation.state()).toMatchObject({ ended: true, note: "No microphone found." });
   });
 
-  test("an answer with nothing to read goes straight back to listening", async () => {
+  test("an answer of only code is said to be on screen, and then it listens again", async () => {
     const t = setup();
     await settle();
     await t.speak(t.saying());
     t.conversation.turnEnded({ answer: { text: "```\nok\n```", item: "a1" }, outcome: "done" });
-    expect(t.said).toEqual([]);
+    expect(t.said).toMatchObject([{ text: nothingToReadLine, item: "a1" }]);
+    t.said[0]!.finish("done");
+    await settle();
     expect(t.phase()).toBe("listening");
   });
 });

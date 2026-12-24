@@ -72,6 +72,7 @@ export const longWorkMs = 4000;
 export const startedLine = "Working on it. I will read the answer when it is done.";
 export const stoppedLine = "The turn stopped.";
 export const failedLine = "The turn failed. The reason is on screen.";
+export const nothingToReadLine = "The answer is on screen.";
 export const onScreenLine = "Answer on screen.";
 export const clickNote = "Answer on screen to go on.";
 const startMs = 160;
@@ -118,7 +119,7 @@ export function createConversation(options: ConversationOptions) {
 
   function answerSpeech(answer: { text: string; outcome: TurnOutcome }) {
     const units = answerUnits(answer.text, options.settings().read);
-    if (answer.outcome === "done") return units;
+    if (answer.outcome === "done") return units.length ? units : line(nothingToReadLine);
     return [...units, ...line(answer.outcome === "failed" ? failedLine : stoppedLine)];
   }
 

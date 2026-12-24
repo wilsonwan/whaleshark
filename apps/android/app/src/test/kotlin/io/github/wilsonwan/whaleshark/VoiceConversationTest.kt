@@ -366,6 +366,20 @@ class VoiceConversationTest {
         return Talk(t.fake, t.machine, t.composer, t.mic, t.speaker, conversation, t.run) to form
     }
 
+    @Test
+    fun anAnswerOfOnlyCodeIsSaidToBeOnScreen() = runTest {
+        val t = talk()
+        t.speak("show me the script")
+        t.fake.write("s", "```\nls\n```")
+        t.fake.play("s", Turn.TOOL)
+        t.run()
+        assertEquals(listOf(NOTHING_TO_READ_LINE), t.speaker.said)
+        kotlinx.coroutines.delay(1_000)
+        t.run()
+        assertEquals(TalkPhase.LISTENING, t.conversation.phase)
+        assertEquals(2, t.mic.starts)
+    }
+
     private suspend fun Talk.speak(words: String) {
         assertTrue(mic.samples(ShortArray(16 * 400)))
         assertTrue(mic.samples(tone(400, 4000)))
