@@ -98,21 +98,23 @@ const modules = [
   { name: "tailscale.com", version: "1.106.7", licence: "", text: "" },
 ];
 const now = Date.parse("2026-12-24T12:00:00Z");
+const before = "2026-12-01T00:00:00Z";
+const yesterday = "2026-12-23T00:00:00Z";
 const answers =
   (change: {
     go?: string[];
-    tailscale?: string;
-    time?: string;
+    tailscale?: Record<string, string>;
     notices?: { vulns?: { id: string }[] }[];
   }): Ask =>
   async (url, body) => {
     if (url.startsWith("https://go.dev/"))
       return (change.go ?? ["1.27.5", "1.26.12"]).map((version) => ({ version: `go${version}` }));
-    if (url.startsWith("https://proxy.golang.org/"))
-      return {
-        Version: `v${change.tailscale ?? "1.106.7"}`,
-        Time: change.time ?? "2026-12-01T00:00:00Z",
-      };
+    if (url.startsWith("https://proxy.golang.org/")) {
+      const times = change.tailscale ?? { "1.106.7": before };
+      const version = /v([\d.]+)\.info$/.exec(url)?.[1];
+      if (version) return { Time: times[version] };
+      return [...Object.keys(times).map((each) => `v${each}`), "v1.999.0-pre", ""].join("\n");
+    }
     expect(body).toMatchObject({ queries: [{ package: { name: "stdlib" } }, {}] });
     return { results: change.notices ?? [{}, {}] };
   };
@@ -126,21 +128,58 @@ test.each<[string, Parameters<typeof answers>[0], string[]]>([
     { go: ["1.29.0", "1.28.3"] },
     ["Go 1.27 gets no repairs any more. The supported ones are 1.29.0, 1.28.3."],
   ],
-  ["a newer Tailscale", { tailscale: "1.106.10" }, ["Tailscale 1.106.10 is newer than 1.106.7."]],
-  ["one of today", { tailscale: "1.108.0", time: "2026-12-23T00:00:00Z" }, []],
-  ["an older Tailscale", { tailscale: "1.98.9" }, []],
   [
-    "a notice",
-    { notices: [{}, { vulns: [{ id: "GO-1" }] }] },
-    ["tailscale.com 1.106.7 has the notice https://pkg.go.dev/vuln/GO-1"],
+    "a newer Tailscale",
+    { tailscale: { "1.106.9": before, "1.106.10": before } },
+    ["Tailscale 1.106.10 is newer than 1.106.7."],
   ],
-])("the nightly check finds %s", async (_, change, news) => {
+  ["one of today", { tailscale: { "1.108.0": yesterday } }, []],
+  [
+    "one that a newer one hides",
+    { tailscale: { "1.106.9": before, "1.108.0": yesterday } },
+    ["Tailscale 1.106.9 is newer than 1.106.7."],
+  ],
+  ["an older Tailscale", { tailscale: { "1.98.9": before } }, []],
+  [
+    "notices",
+    { notices: [{}, { vulns: [{ id: "GO-1" }, { id: "GO-2" }] }] },
+    ["tailscale.com 1.106.7 has notices on https://pkg.go.dev/vuln/: GO-1, GO-2"],
+  ],
+])("the look for news finds %s", async (_, change, news) => {
   expect(await wayNews(modules, answers(change), now)).toEqual(news);
 });
 
-test("the nightly check fails when an answer is missing", async () => {
+test("the look for news fails when an answer is missing", async () => {
   await expect(wayNews(modules, answers({ notices: [{}] }), now)).rejects.toThrow("Not every");
   await expect(wayNews(modules.slice(1), answers({}), now)).rejects.toThrow("Go is not in");
+});
+
+test("news, none and no answer end the command with a code each", async () => {
+  const say = vi.spyOn(console, "log").mockImplementation(() => {});
+  const fail = vi.spyOn(console, "error").mockImplementation(() => {});
+  const all: Ask = async (url, body) => {
+    if (url.startsWith("https://go.dev/")) return [{ version: "go99.0.0" }];
+    if (url.startsWith("https://proxy.golang.org/")) return "v0.0.1\n";
+    return { results: (body as { queries: object[] }).queries.map(() => ({})) };
+  };
+  const go = readGoModules().find(({ name }) => name === "Go")?.version;
+  const none: Ask = async (url, body) =>
+    url.startsWith("https://go.dev/") ? [{ version: `go${go}` }] : all(url, body);
+  try {
+    expect(await runWay(["news"], none)).toBe(0);
+    expect(await runWay(["news"], all)).toBe(3);
+    expect(say.mock.calls.flat()).toEqual([
+      "Go and every module are up to date.",
+      expect.stringMatching(/^Go .* gets no repairs any more/),
+    ]);
+    expect(
+      await runWay(["news"], () => Promise.reject(new Error("go.dev could not be asked"))),
+    ).toBe(1);
+    expect(fail.mock.calls.flat()).toEqual(["go.dev could not be asked"]);
+  } finally {
+    say.mockRestore();
+    fail.mockRestore();
+  }
 });
 
 test("an unknown command does nothing but show the usage", async () => {

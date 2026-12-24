@@ -332,7 +332,6 @@ test("a nightly run is planned, built, signed and published by scripts, one run 
 on:
   schedule:
     - cron: "23 * * * *"
-    - cron: "53 4 * * *"
   workflow_dispatch:
 permissions:
   contents: read
@@ -340,17 +339,7 @@ concurrency:
   group: nightly
   cancel-in-progress: false
 jobs:`);
-  expect(jobs(nightly)).toEqual(["plan", "build", "android", "sign", "publish", "guest-way"]);
-  expect(job(nightly, "guest-way")).toEqual([
-    `    name: Repairs for the way for guests
-    if: github.event.schedule == '53 4 * * *' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:`,
-    checkout,
-    workspace,
-    "run: pnpm way news",
-  ]);
+  expect(jobs(nightly)).toEqual(["plan", "build", "android", "sign", "publish"]);
   expect(job(nightly, "plan")).toEqual([
     `    permissions:
       contents: read

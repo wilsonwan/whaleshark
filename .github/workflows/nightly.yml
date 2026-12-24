@@ -2,7 +2,6 @@ name: Publish a nightly
 on:
   schedule:
     - cron: "23 * * * *"
-    - cron: "53 4 * * *"
   workflow_dispatch:
 permissions:
   contents: read
@@ -128,16 +127,3 @@ jobs:
         env:
           VERSION: ${{ needs.build.outputs.version }}
           GH_TOKEN: ${{ github.token }}
-  guest-way:
-    name: Repairs for the way for guests
-    if: github.event.schedule == '53 4 * * *' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/install
-        with:
-          cache: "false"
-      - run: pnpm way news

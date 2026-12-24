@@ -1,8 +1,12 @@
 import { checkWay, formatWay, packWay, testWay } from "./guest-way-build.ts";
 import { checkLicences, writeLicences } from "./guest-way-licences.ts";
-import { wayNews } from "./guest-way-news.ts";
+import { wayNews, type Ask } from "./guest-way-news.ts";
 import { ensureGo, hostPlatform, wayPlatforms } from "./guest-way-toolchain.ts";
+import { readGoModules } from "./licences/go-modules.ts";
 import { buildVersion, repositoryVersion } from "./release-version.ts";
+
+/** What `news` ends with when there is some. A failure of any other kind ends with 1 or 2. */
+export const newsCode = 3;
 
 export const wayUsage = `Usage: pnpm way <command>
   format              formats the Go files
@@ -10,9 +14,10 @@ export const wayUsage = `Usage: pnpm way <command>
   test [-test.run=x]  runs the tests alone
   build               builds the program for each processor into apps/guest-way/dist
   licences            writes the list of the licences of its modules
-  news                fails when Go or a module has a repair that the program lacks`;
+  news                asks whether Go or a module has a repair that the program lacks. It ends with
+                      0 when there is none, ${newsCode} when there is one, and 1 when it could not ask`;
 
-export async function runWay([command, ...args]: readonly string[]): Promise<number> {
+export async function runWay([command, ...args]: readonly string[], ask?: Ask): Promise<number> {
   try {
     if (args.length > 0 && command !== "test") {
       console.error(wayUsage);
@@ -44,10 +49,9 @@ export async function runWay([command, ...args]: readonly string[]): Promise<num
         writeLicences(await ensureGo());
         return 0;
       case "news": {
-        const news = await wayNews();
-        for (const line of news) console.error(line);
-        if (news.length === 0) console.log("Go and every module are up to date.");
-        return news.length === 0 ? 0 : 1;
+        const news = await wayNews(readGoModules(), ask);
+        console.log(news.join("\n") || "Go and every module are up to date.");
+        return news.length === 0 ? 0 : newsCode;
       }
       default:
         console.error(wayUsage);
