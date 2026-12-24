@@ -90,10 +90,17 @@ test("the sets hold every agent, method and table there is", () => {
 });
 
 test.each([
+  "claude-opus-5-6",
   "claude-sonnet-4-5-20250929",
   "claude-opus-5-5[1m]",
+  "gpt-5.3-codex",
   "gpt-4o-mini",
+  "o3",
+  "xai/grok-code-fast-1",
+  "gemini-2.5-pro",
+  "qwen3-coder-30b",
   "anthropic/claude-haiku-4.5",
+  "deepseek-r1",
 ])("the public model %s keeps its name", (model) => {
   expect(isPublicModel(model)).toBe(true);
 });
@@ -113,9 +120,13 @@ test("another model gets a number that stays, and its name is not in what is sav
 });
 
 test.each([
+  ["pnpm test apps/web/src", "test"],
   ["cd app && npx vitest run", "test"],
   ["./gradlew testDebugUnitTest", "test"],
   ["cargo build --release", "build"],
+  ["pnpm install", "install"],
+  ["pnpm run lint", "lint"],
+  ["git status", "git"],
   ["rg -n latest src", "search"],
   ["node server.js --name zebrafish", "other"],
 ])("the command %s is for %s", (command, kind) => {

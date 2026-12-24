@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, readdirSync, statSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { text as streamText } from "node:stream/consumers";
@@ -22,10 +22,10 @@ import {
   waitForOpenRequests,
   waitForState,
 } from "../test-session-server.ts";
-import { type ProtocolClient } from "../test-support.ts";
+import { withTimeout, type ProtocolClient } from "../test-support.ts";
 import { startProvider } from "../dictation/test-cloud.ts";
 import { recordFolderName } from "./files.ts";
-import { readSpans, recordText } from "./test-reading.ts";
+import { readEvents, readSpans, recordText } from "./test-reading.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 useSessionServers();
@@ -304,6 +304,53 @@ test.each([
   expect(tools).toHaveLength(turns[0]!.attributes["whaleshark.turn.tools"] as number);
   expect(tools.map(({ name }) => name)).toContain("execute_tool shell");
   expect(spansOf("agent_process").map(({ name }) => name)).toContain(`agent_process ${agent}`);
+});
+
+test("a server that was killed leaves a turn that the next start closes as cut off", async () => {
+  const server = await start();
+  const client = await connect();
+  const project = await projectAt(client, folder);
+  const session = await startSession(client, "fake", project);
+  await client.client.call("sessions.send", { session, text: "slow" });
+  const [begun] = await vi.waitFor(() => {
+    const events = readEvents(recordFolder()).filter(({ name }) => name === "invoke_agent.started");
+    expect(events).toHaveLength(1);
+    const { spans } = JSON.parse(readFileSync(join(recordFolder(), "open.json"), "utf8")) as {
+      spans: { operation: string }[];
+    };
+    expect(spans.map(({ operation }) => operation)).toContain("invoke_agent");
+    return events;
+  });
+  expect(spansOf("invoke_agent")).toEqual([]);
+  server.child.kill("SIGKILL");
+  await withTimeout(server.exited, 10_000, "the server to die");
+  const last = Math.max(
+    ...["traces.jsonl", "events.jsonl", "open.json"].flatMap((name) => {
+      const stats = statSync(join(recordFolder(), name), { throwIfNoEntry: false });
+      return stats ? [stats.mtimeMs] : [];
+    }),
+  );
+
+  await stop(await start());
+  const cut = spansOf("invoke_agent");
+  expect(cut).toEqual([
+    expect.objectContaining({
+      trace: begun!.trace,
+      span: begun!.span,
+      attributes: expect.objectContaining({
+        "gen_ai.conversation.id": session,
+        "whaleshark.outcome": "cut_off",
+        "error.type": "cut_off",
+      }) as unknown,
+    }),
+  ]);
+  expect(cut[0]!.end).toBeLessThanOrEqual(Math.ceil(last));
+  const runs = spansOf("server_run").map((span) => span.attributes["whaleshark.outcome"]);
+  expect(runs).toEqual(["cut_off", "stopped"]);
+  const instances = new Set(
+    spansOf("server_run").map(({ resource }) => resource["service.instance.id"]),
+  );
+  expect(instances.size).toBe(2);
 });
 
 test("switching the record off removes it, and it stays off", async () => {

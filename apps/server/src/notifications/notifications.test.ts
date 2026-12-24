@@ -158,6 +158,25 @@ test("all 101 are sent and only the oldest is dropped from the next snapshot", (
   expect(snapshot().notifications).toEqual(sent.slice(1));
 });
 
+test("every directory subscriber sees the change before the sender, even when it throws", () => {
+  const order: string[] = [];
+  const { directory, put, logs, snapshot, sent } = setup((n) => {
+    order.push(n.cause);
+    if (n.cause === "needs-you") throw new Error("private");
+  });
+  put(session("working"));
+  for (const name of ["a", "b"]) directory.subscribe(undefined, () => order.push(name));
+  expect(put(session("needs-you"))).toMatchObject({ seq: 2 });
+  const [first] = snapshot().notifications;
+  expect(first?.cause).toBe("needs-you");
+  expect(logs).toEqual([
+    `Could not send notification ${first?.id} for session "one", cause needs-you, request "secret"`,
+  ]);
+  put(session("done"));
+  expect(sent.map((n) => n.cause)).toEqual(["finished"]);
+  expect(order).toEqual(["a", "b", "needs-you", "a", "b", "finished"]);
+});
+
 test("a throwing observer loses only that change and the next sees the entity it replaced", () => {
   const { directory, put, clock, sent, logs } = setup();
   const seen: number[] = [];
@@ -176,6 +195,45 @@ test("a throwing observer loses only that change and the next sees the entity it
   put(session("needs-you"));
   put(session("error"));
   expect(sent.map((n) => n.cause)).toEqual(["failed"]);
+});
+
+test("the reply and the very next event on the wire share a boundary and contain no extra fields", () => {
+  const { directory, hello, request: call, sent, connection } = setupConnection();
+  hello();
+  directory.put(session("working"));
+  directory.put(session("done"));
+  call(1, "notifications.subscribe");
+  directory.put(session("needs-you"));
+  const common = { session: "one", id: expect.any(String), at: expect.any(Number) };
+  const epoch = directory.epoch;
+  expect(sent.slice(1)).toStrictEqual([
+    {
+      type: "reply",
+      id: 1,
+      result: { epoch, notifications: [{ ...common, cause: "finished", request: null }] },
+    },
+    {
+      type: "event",
+      name: "notifications.sent",
+      data: {
+        epoch,
+        notification: { ...common, cause: "needs-you", request: { id: "r", kind: "secret" } },
+      },
+    },
+  ]);
+  call(2, "notifications.subscribe");
+  expect(sent.at(-1)).toStrictEqual({
+    type: "reply",
+    id: 2,
+    result: {
+      epoch,
+      notifications: [{ ...common, cause: "needs-you", request: { id: "r", kind: "secret" } }],
+    },
+  });
+  connection.stop(true);
+  const count = sent.length;
+  directory.put(session("error"));
+  expect(sent).toHaveLength(count);
 });
 
 test("a failed connection cannot interrupt the next subscriber or remove the standing notification", () => {

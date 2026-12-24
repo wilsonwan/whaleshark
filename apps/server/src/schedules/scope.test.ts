@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { TestClock } from "../test-sessions.ts";
 import { memoryReason, runCheck } from "./check.ts";
-import { scopeFolder } from "./scope.ts";
+import { scopeFolder, systemdVersion } from "./scope.ts";
 
 vi.mock("node:child_process", async (importOriginal) => {
   const api = await importOriginal<typeof import("node:child_process")>();
@@ -100,6 +100,7 @@ test("a script runs through systemd-run in a scope with its limits", async () =>
 
 test.each([
   ["253.5-1", false],
+  ["254 (254.1)", true],
   ["unknown", true],
 ])("systemd %s is told not to expand: %s", async (version, told) => {
   const { check, args } = setup({ version });
@@ -124,6 +125,7 @@ test("the script sees its own environment and no pipe of the server's", async ()
 test.each([
   ["exits with 1", 'echo "Failed to connect: secret" >&2; exit 1', "Failed to connect: [hidden]"],
   ["exits with 0", "exit 0", "exit code 0"],
+  ["is killed", "kill -KILL $$", "signal SIGKILL"],
 ])("when systemd-run %s, the script runs once, the plain way", async (_, instead, problem) => {
   const { check, runs, lines, calls } = setup({ instead });
   expect(await check("echo ran >> runs; echo work >&2; exit 3")).toMatchObject({
@@ -184,9 +186,13 @@ test("a script that times out before systemd-run answers is never started", asyn
   expect(lines).toEqual([]);
 });
 
-test("exit 1 in a scope means no work, and the script runs once", async () => {
+test.each([
+  [0, "work"],
+  [1, "no-work"],
+  [2, "failed"],
+])("exit %i in a scope means %s, and the script runs once", async (code, kind) => {
   const { check, runs, lines } = setup({});
-  expect(await check(`echo ran >> runs; exit 1`)).toMatchObject({ kind: "no-work", checkExit: 1 });
+  expect(await check(`echo ran >> runs; exit ${code}`)).toMatchObject({ kind, checkExit: code });
   expect(runs()).toEqual(["ran"]);
   expect(lines).toEqual([]);
 });
@@ -194,6 +200,7 @@ test("exit 1 in a scope means no work, and the script runs once", async () => {
 const forMemory = ["ActiveState=active\nResult=success\n", "ActiveState=failed\nResult=oom-kill\n"];
 
 test.each([
+  ["kill -TERM $$", { kind: "failed", checkExit: "SIGTERM", reason: memoryReason }],
   ["exit 1", { kind: "failed", checkExit: 1, reason: memoryReason }],
   ["exit 0", { kind: "work" }],
 ])("after a kill for memory, %s gives %j, and the scope is forgotten", async (script, expected) => {
@@ -223,4 +230,9 @@ test("only the control group of the script's own scope is used", () => {
     "",
   ])
     expect(scopeFolder(line, unit)).toBeUndefined();
+});
+
+test("the version is the first number systemd-run gives", () => {
+  expect(systemdVersion("systemd 262 (262.2-1.fc45)\n+PAM")).toBe(262);
+  expect(systemdVersion("something else")).toBeUndefined();
 });

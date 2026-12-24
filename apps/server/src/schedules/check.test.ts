@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { EventEmitter } from "node:events";
+import { EventEmitter, getEventListeners } from "node:events";
 import { PassThrough } from "node:stream";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -102,6 +102,35 @@ test("diagnostics keep the cause and the scrubbed end of stderr in 500 code poin
   });
 });
 
+test("stdout stops copying at 16 KiB and drops an incomplete character before scrubbing", () => {
+  const output = new CheckOutput();
+  output.append("stdout", Buffer.from("\uFEFF" + "a".repeat(16379) + "🐋"));
+  const full = new CheckOutput();
+  full.append("stdout", Buffer.from("a".repeat(16384) + "b"));
+  expect(full.work((text) => text.replaceAll("a", "")).output).toBe("");
+  const extra = Buffer.from("later");
+  const copy = vi.spyOn(extra, "copy");
+  output.append("stdout", extra);
+  expect(copy).not.toHaveBeenCalled();
+  copy.mockRestore();
+  expect(output.work((text) => text.replaceAll("a", ""))).toEqual({
+    output: "\uFEFF",
+    outputCut: true,
+  });
+  expect(prefix("\uFEFFabc", 5)).toBe("\uFEFFab");
+});
+
+test("stderr retains exactly the bytes written up to the last 4 KiB", () => {
+  const output = new CheckOutput();
+  output.append("stderr", Buffer.from("short"));
+  expect(output.diagnostic(clean)).toBe("short");
+  const tail = "x" + "y".repeat(4095);
+  output.append("stderr", Buffer.from("extra" + tail));
+  expect(output.diagnostic(clean)).toBe(tail);
+  output.append("stderr", Buffer.from("ab"));
+  expect(output.diagnostic(clean)).toBe(tail.slice(2) + "ab");
+});
+
 test("diagnostics replace controls and trim both ends", async () => {
   const { options } = setup("printf '  left\\tright  \\n' >&2; exit 2");
   expect(await runCheck(options)).toMatchObject({ reason: "exit code 2: left right" });
@@ -120,32 +149,40 @@ test("a pre-aborted check does not prepare or invent an exit code", async () => 
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
-test("a check that is prepared only after its deadline never starts", async () => {
-  const { clock, options } = setup("exit 0");
-  const ready = deferred<Awaited<ReturnType<typeof options.prepare>>>();
-  const launch = vi
-    .mocked(spawn)
-    .mockReset()
-    .mockImplementation(() => {
-      throw new Error("late launch");
+test.each(["resolve", "reject"] as const)(
+  "the deadline closes preparation once even on a late %s",
+  async (settlement) => {
+    const { clock, options } = setup("exit 0");
+    const ready = deferred<Awaited<ReturnType<typeof options.prepare>>>();
+    const clear = vi.spyOn(clock, "clearTimeout");
+    const launch = vi
+      .mocked(spawn)
+      .mockReset()
+      .mockImplementation(() => {
+        throw new Error("late launch");
+      });
+    onTestFinished(() => {
+      launch.mockReset();
     });
-  onTestFinished(() => {
-    launch.mockReset();
-  });
-  const check = runCheck({ ...options, prepare: () => ready.promise });
-  clock.advance(60000);
-  expect(await check).toMatchObject({ kind: "failed", checkMs: 60000 });
-  ready.resolve(await options.prepare());
-  await ready.promise;
-  await new Promise((resolve) => setImmediate(resolve));
-  expect(launch).not.toHaveBeenCalled();
-});
+    const check = runCheck({ ...options, prepare: () => ready.promise });
+    clock.advance(60000);
+    expect(await check).toMatchObject({ kind: "failed", checkMs: 60000 });
+    if (settlement === "resolve") ready.resolve(await options.prepare());
+    else ready.reject(new Error("late rejection"));
+    await ready.promise.catch(() => {});
+    expect(launch).not.toHaveBeenCalled();
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(getEventListeners(options.signal, "abort")).toHaveLength(0);
+  },
+);
 
 function controlledChild() {
   const { options, clock } = setup("exit 0");
@@ -159,22 +196,38 @@ function controlledChild() {
     return child as unknown as ReturnType<typeof spawn>;
   });
   const check = runCheck(options);
-  return { child, launched: launched.promise, check, clock };
+  return { child, launched: launched.promise, check, clock, signal: options.signal };
 }
 
-test("a read error overrides exit 0 before close and releases both pipes", async () => {
-  const { child, launched, check } = controlledChild();
-  await launched;
-  child.emit("exit", 0, null);
-  child.stdout.emit("error", new Error("read"));
-  expect(await check).toMatchObject({
-    kind: "failed",
-    checkExit: 0,
-    reason: "could not read stdout",
-  });
-  expect(child.stdout.destroyed).toBe(true);
-  expect(child.stderr.destroyed).toBe(true);
-});
+test.each([
+  ["stdout", 0],
+  ["stderr", 1],
+] as const)(
+  "a %s read error overrides exit %i before close and releases both pipes",
+  async (stream, code) => {
+    const { child, launched, check, clock, signal } = controlledChild();
+    await launched;
+    const clear = vi.spyOn(clock, "clearTimeout");
+    const append = vi.spyOn(CheckOutput.prototype, "append");
+    onTestFinished(() => {
+      append.mockRestore();
+    });
+    child.emit("exit", code, null);
+    child[stream].emit("error", new Error("read"));
+    expect(await check).toMatchObject({
+      kind: "failed",
+      checkExit: code,
+      reason: "could not read " + stream,
+    });
+    expect(child.stdout.destroyed).toBe(true);
+    expect(child.stderr.destroyed).toBe(true);
+    expect(getEventListeners(signal, "abort")).toHaveLength(0);
+    child.stdout.emit("data", Buffer.from("late"));
+    child.emit("close");
+    expect(append).not.toHaveBeenCalled();
+    expect(clear).toHaveBeenCalledTimes(1);
+  },
+);
 
 test("a backwards clock cannot make a negative duration", async () => {
   const { child, launched, check, clock } = controlledChild();

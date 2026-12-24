@@ -20,7 +20,7 @@ const defaultCompare = "7d";
 export const settleMs = 5000;
 const maxFileBytes = 64 * 1024 * 1024;
 
-const help = `The record says what this computer's Whaleshark server did, how long it took and what
+export const help = `The record says what this computer's Whaleshark server did, how long it took and what
 failed, for the last days. It holds no messages, names or code. This works while the server
 runs and when it does not, and it changes nothing.
 

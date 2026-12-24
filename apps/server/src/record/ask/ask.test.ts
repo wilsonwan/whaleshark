@@ -18,7 +18,7 @@ import type { Attributes } from "../attributes.ts";
 import { genAi } from "../genai.ts";
 import type { OperationName } from "../operations.ts";
 import { Record as Recorder } from "../record.ts";
-import { answer, settleMs } from "./command.ts";
+import { answer, help, settleMs } from "./command.ts";
 import { Lengths } from "./lengths.ts";
 import { readRecording } from "./recording.ts";
 import { readShared } from "./share.ts";
@@ -423,6 +423,13 @@ test("a file whose work is part of itself is read to its end", () => {
   expect(answer(["summary", "--file", file], now).code).toBe(exitCode.unusable);
 });
 
+test("help is given on request, and a wrong question is refused", () => {
+  expect(answer([])).toEqual({ code: 0, out: help });
+  expect(answer(["help"]).out).toBe(help);
+  expect(answer(["check", "--help"]).out).toBe(help);
+  expect(Math.max(...help.split("\n").map((line) => line.length))).toBeLessThanOrEqual(100);
+});
+
 test("an answer that cannot be written is a failure, and a reader that stops early is none", () => {
   const main = join(import.meta.dirname, "../../main.ts");
   const run = (shell: string) =>
@@ -436,18 +443,22 @@ test("an answer that cannot be written is a failure, and a reader that stops ear
 test.each([
   [["why"], "Unknown question: why"],
   [["show"], "Give show an id"],
+  [["summary", "more"], "Too much"],
   [["summary", "--out", "file"], "summary does not take --out"],
+  [["export", "--json"], "export does not take --json"],
+  [["show", "1", "--since", "1h"], "show does not take --since"],
   [["check", "--compare", "long"], "--compare needs a length"],
   [["summary", "--since="], "--since needs a value"],
+  [["summary", "--nothing"], "--nothing"],
 ])("%j is refused with its reason", (args, reason) => {
   const refused = answer(args);
   expect(refused.code).toBe(exitCode.usage);
   expect(refused.err).toContain(reason);
 });
 
-test("a time that is none is refused", async () => {
+test.each(["yesterday", "2026-13-40", "99999d"])("since %s is no time", async (since) => {
   await open().close();
-  expect(ask("summary", "--since", "2026-13-40").code).toBe(exitCode.usage);
+  expect(ask("summary", "--since", since).code).toBe(exitCode.usage);
 });
 
 test("what an app led to is shown below it, and a session lists each turn once", async () => {

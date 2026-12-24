@@ -2,6 +2,7 @@ import { expect, test } from "vite-plus/test";
 import {
   addProject,
   connect,
+  entityData,
   start,
   startSession,
   stop,
@@ -106,6 +107,32 @@ test("an open trust or approval request follows its directory change, stops are 
     notifications: [sent(first).at(-1)?.notification],
   });
   await stop(server);
+}, 30000);
+
+test("after a restart no old notification survives or precedes the next finish", async () => {
+  const server = await runServer();
+  const client = await connect();
+  const { epoch } = await subscribe(client);
+  const session = await startSession(client, "fake", undefined, "ask");
+  await client.client.call("sessions.send", { session, text: "silent" });
+  await waitForCause(client, "finished", session);
+  await stop(server);
+
+  const restarted = await runServer();
+  const back = await connect();
+  const reply = await subscribe(back);
+  expect(reply.epoch).not.toBe(epoch);
+  expect(reply.notifications).toEqual([]);
+  expect(await entityData(back, "session", session)).toMatchObject({
+    state: "done",
+    unread: true,
+  });
+  await back.client.call("sessions.send", { session, text: "silent" });
+  await waitForCause(back, "finished", session);
+  expect(sent(back)).toMatchObject([
+    { epoch: reply.epoch, notification: { session, cause: "finished" } },
+  ]);
+  await stop(restarted);
 }, 30000);
 
 test("every client hears that another hub was chosen, with the app that chose it", async () => {

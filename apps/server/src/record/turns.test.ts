@@ -132,9 +132,15 @@ test("a slow step is part of its turn", async () => {
 });
 
 test.each([
+  [{ kind: "tool", tool: { kind: "command", command: "git log zebrafish" } }, "shell"],
+  [{ kind: "tool", tool: { kind: "edit", path: "/zebrafish" } }, "edit"],
+  [{ kind: "tool", tool: { kind: "read", path: "/zebrafish" } }, "read"],
   [{ kind: "tool", tool: { kind: "other", name: "mcp__zebrafish__find" } }, "mcp"],
+  [{ kind: "tool", tool: { kind: "other", name: "zebrafish" } }, "other"],
   [{ kind: "tool", tool: { kind: "zebrafish" } }, "other"],
   [{ kind: "tool" }, "other"],
+  [{ kind: "subagent" }, "subagent"],
+  [{ kind: "compaction" }, "compact"],
   [{ kind: "agent", text: "zebrafish" }, undefined],
 ])("the item %j is a tool of the kind %s", (content, kind) => {
   expect(toolOf(content)?.kind).toBe(kind);

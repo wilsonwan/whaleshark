@@ -37,7 +37,7 @@ const managerVariables = ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"];
 const expandsSince = 254;
 
 /** The major version in the output of `systemd-run --version`, such as `systemd 259 (259.9)`. */
-function systemdVersion(output: string): number | undefined {
+export function systemdVersion(output: string): number | undefined {
   const version = /^systemd (\d+)/.exec(output)?.[1];
   return version === undefined ? undefined : Number(version);
 }
