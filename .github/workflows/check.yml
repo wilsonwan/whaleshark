@@ -404,6 +404,10 @@ jobs:
             ~/.gradle/caches/build-cache-*
             !~/.gradle/caches/build-cache-*/*.lock
             !~/.gradle/caches/build-cache-*/gc.properties
+            ~/.gradle/caches/*/kotlin-dsl/accessors
+            ~/.gradle/caches/*/kotlin-dsl/scripts
+            !~/.gradle/caches/*/kotlin-dsl/**/*.lock
+            !~/.gradle/caches/*/kotlin-dsl/**/gc.properties
           key: ${{ steps.android.outputs.build-key }}${{ github.run_id }}-${{ github.run_attempt }}
   android-tests-2:
     name: "Android: app tests 2 of 2"
