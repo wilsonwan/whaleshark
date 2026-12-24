@@ -168,11 +168,15 @@ internal fun MachineForm(
     val addState by shell.addState.collectAsState()
     val full = adding && all.size >= MAX_MACHINES
     val scope = rememberCoroutineScope()
+    val typedFor = listed?.id.orEmpty()
     var form by
         rememberSaveable(stateSaver = formSaver) {
-            mutableStateOf(old?.let(::Form) ?: listed?.formByHand() ?: Form())
+            mutableStateOf(
+                old?.let(::Form) ?: shell.typed[typedFor] ?: listed?.formByHand() ?: Form()
+            )
         }
     var text by rememberSaveable { mutableStateOf("") }
+    if (adding) LaunchedEffect(form, text) { if (text.isEmpty()) shell.typed[typedFor] = form }
     var rejected by rememberSaveable { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }

@@ -274,6 +274,46 @@ class QueueControlsTest : ConversationFixture() {
     }
 
     @Test
+    fun changingAQueuedMessageOpensTheKeyboardAndSavesItInItsPlace() = runTest {
+        val fake =
+            open(0) {
+                drop()
+                features = listOf(QUEUE_EDITS)
+                connect()
+                setQueue("s", listOf(queued(), queued("two", "second")))
+                play("s", Turn.QUESTION)
+            }
+        compose.collapseRequest()
+        tag("edit-one").performClick()
+        settle()
+        message.assertIsEnabled().assertIsFocused().assertTextContains("next")
+        text("You are changing it below").assertExists()
+        tag("remove-one").assertDoesNotExist()
+        tag("edit-two").assertIsNotEnabled()
+        message.performTextReplacement("changed")
+        send.assertContentDescriptionEquals("Save").performClick()
+        settle()
+        await(hasContentDescription("Follow-up: changed"))
+        assertTrue(fake.params("sessions.send").isEmpty())
+        assertTrue(fake.params("sessions.unqueue").isEmpty())
+        tag("edit-two").performClick()
+        settle()
+        tag("stop-editing").performClick()
+        settle()
+        message.assertTextContains("")
+        tag("edit-one").assertIsEnabled()
+    }
+
+    @Test
+    fun aServerWithoutChangesInPlaceStillGivesTheKeyboardWithTheMessage() = runTest {
+        open(0) { setQueue("s", listOf(queued())) }
+        tag("edit-one").performClick()
+        settle()
+        message.assertIsEnabled().assertIsFocused().assertTextContains("next")
+        text("Queued messages").assertDoesNotExist()
+    }
+
+    @Test
     fun aSubagentsReportIsOneLineThatCanOnlyBeRemoved() = runTest {
         fun word(id: String, rest: String) =
             queued(id, "Subagent \"Collect the opening hours\" (ac8d0959) $rest").changed {

@@ -2,6 +2,9 @@ package io.github.wilsonwan.whaleshark.protocol
 
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
 
+/** Feature of servers that change a queued message in its place. */
+const val QUEUE_EDITS = "queue-edits"
+
 enum class Delivery(val wire: String) {
     START("start"),
     STEER("steer"),

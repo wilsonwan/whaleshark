@@ -762,6 +762,33 @@ class ShellTest : ShellFixture() {
     }
 
     @Test
+    fun aHalfFilledConnectionIsStillThereAfterLeavingUntilItIsAdded() {
+        tap("add")
+        tag("host0").performTextInput("work.example")
+        tag("user").performTextInput("sam")
+        systemBack()
+        tag("host0").assertDoesNotExist()
+        tap("add")
+        tag("host0").assertTextContains("work.example")
+        tag("user").assertTextContains("sam")
+        tag("save").performScrollTo().performClick()
+        awaitTag("trust")
+        assertTrue(shell.typed.isEmpty())
+    }
+
+    @Test
+    fun aPastedCodeIsNotKeptForTheNextTime() {
+        tap("add")
+        tag("host0").performTextInput("work.example")
+        tag("paste").performScrollTo().performTextInput("my secret")
+        systemBack()
+        tap("add")
+        tag("paste").performScrollTo()
+        compose.onNodeWithText("my secret").assertDoesNotExist()
+        tag("host0").assertTextContains("work.example")
+    }
+
+    @Test
     fun aPastedAddressIsTakenApartAndThePortStaysAway() {
         tap("add")
         tag("port0").assertDoesNotExist()

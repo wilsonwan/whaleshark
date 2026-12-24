@@ -47,6 +47,7 @@ class IncomingTest {
         val link = send("https://example.com/a", "A page").incoming()!!
         assertEquals("A page\nhttps://example.com/a", link.text)
         assertEquals("Read this", send("Read this", "Read").incoming()!!.text)
+        assertEquals("Read\n\nthis", send("Read\n\nthis", "Read this").incoming()!!.text)
         val one = Uri.parse("content://picks/1")
         val two = Uri.parse("content://picks/2")
         assertEquals(listOf(one), send(files = arrayOf(one)).incoming()!!.files)
@@ -140,6 +141,32 @@ class SharingShellTest : ShellFixture() {
         assertNull(app.sharing.waiting)
         testScheduler.runCurrent()
         assertTrue(fake.calls.none { it.method.startsWith("sessions.") })
+    }
+
+    @Test
+    fun theSameTextSharedAgainStandsInTheBoxOnce() = runTest {
+        openList()
+        val text = Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, "Look at this")
+        repeat(3) {
+            share(text)
+            compose.waitUntil(5000) { app.sharing.waiting == null }
+            tag("message").assertTextEquals("Look at this")
+            tap("shade")
+        }
+        share(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, "And this"))
+        compose.waitUntil(5000) { app.sharing.waiting == null }
+        tag("message").assertTextEquals("Look at this\n\nAnd this")
+    }
+
+    @Test
+    fun theSameTextSharedTwiceWhileNothingIsConnectedWaitsOnce() {
+        openSavedMachine()
+        val text = Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, "later")
+        share(text)
+        val first = app.sharing.waiting
+        share(text)
+        compose.waitUntil(5000) { app.sharing.waiting !== first }
+        assertEquals("later", app.sharing.waiting!!.text)
     }
 
     @Test

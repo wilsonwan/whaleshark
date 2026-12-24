@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.RetainedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -255,6 +256,7 @@ internal fun RecordingLevel(owner: Dictated, modifier: Modifier = Modifier) {
 internal fun DictationNotes(owner: Dictated) {
     val controller = owner.machine.dictation
     val attempt = controller.current(owner)
+    RetainedEffect(owner) { onRetire { controller.dismissOffer(owner) } }
     attempt?.notice?.let { MessageLine(it) }
     attempt?.moved?.let {
         val open = LocalOpenSettings.current
@@ -279,7 +281,10 @@ internal fun DictationNotes(owner: Dictated) {
             if (download.state == "downloading")
                 "${fileSize(download.received)} of ${fileSize(download.total)}"
             else fileSize(model.bytes)
-        Text("${model.name.dictationMessage()} · $progress")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("${model.name.dictationMessage()} · $progress", Modifier.weight(1f))
+            IconAction(LineIcons.x, "Dismiss", "dismiss-offer") { controller.dismissOffer(owner) }
+        }
         download.message?.let { MessageLine(it.dictationMessage()) }
         if (controller.ours(model))
             Action("Cancel", "cancel-download") { controller.download(owner, model, true) }

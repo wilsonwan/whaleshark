@@ -143,6 +143,12 @@ class SessionActionsTest {
         }
 
     @Test
+    fun editQueuedBindsTheConnectionAtTheLink() =
+        checkBinding("sessions.editQueued") {
+            editQueued("s", "entry", "changed", emptyList())
+        }
+
+    @Test
     fun invalidAttachmentsAndTextNeverReachTheLink() = runTest {
         val machine = fake()
         val actions = testActions(machine)

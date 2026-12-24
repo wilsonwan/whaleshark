@@ -764,6 +764,13 @@ class SessionExamplesTest {
                 )
             "sessions.queue" -> readQueue(session())
             "sessions.unqueue" -> unqueueMessage(session(), p.str("entry"))
+            "sessions.editQueued" ->
+                editQueuedMessage(
+                    session(),
+                    p.str("entry"),
+                    p.str("text"),
+                    p["attachments"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content },
+                )
             "sessions.answer" -> {
                 val request = p.str("request")
                 val open =
@@ -951,6 +958,7 @@ class SessionExamplesTest {
                 "sessions.send",
                 "sessions.queue",
                 "sessions.unqueue",
+                "sessions.editQueued",
                 "sessions.answer",
                 "sessions.rename",
                 "sessions.pin",

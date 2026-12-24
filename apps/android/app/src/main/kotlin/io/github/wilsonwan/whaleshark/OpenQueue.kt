@@ -51,8 +51,10 @@ internal class OpenQueue(private val machine: MachineSessions) {
         machine.scope.launch {
             val reply = machine.actions.queue(source.connection, id)
             reading.remove(id)
-            if (source === target && source.current()) result = reply
-            else target?.takeIf { it.owner.id == id && it.current() }?.let(::read)
+            if (source === target && source.current()) {
+                result = reply
+                (reply as? SessionResult.Success)?.let { source.owner.followQueue(it.value) }
+            } else target?.takeIf { it.owner.id == id && it.current() }?.let(::read)
         }
     }
 }

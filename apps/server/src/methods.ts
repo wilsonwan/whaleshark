@@ -1023,6 +1023,7 @@ function serverHandlers(
     "sessions.answer": (params) => sessions.answer(params),
     "sessions.queue": (params) => sessions.queue(params),
     "sessions.unqueue": (params) => sessions.unqueue(params),
+    "sessions.editQueued": (params) => sessions.editQueued(params),
     "sessions.rename": (params) => sessions.rename(params),
     "sessions.pin": (params) => sessions.pin(params),
     "sessions.snooze": (params) => sessions.snooze(params),

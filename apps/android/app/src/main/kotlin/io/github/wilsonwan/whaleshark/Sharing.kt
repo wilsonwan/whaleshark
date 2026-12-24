@@ -43,7 +43,7 @@ internal fun Intent.incoming(): Incoming? {
                     .orEmpty()
                     .filterNotNull()
         val joined =
-            listOf(subject.takeUnless { it in text }.orEmpty(), text)
+            listOf(subject.takeUnless { it.evenlySpaced() in text.evenlySpaced() }.orEmpty(), text)
                 .filter { it.isNotEmpty() }
                 .joinToString("\n")
         Incoming(joined, files.distinct()).takeIf {
@@ -53,6 +53,15 @@ internal fun Intent.incoming(): Incoming? {
         null
     }
 }
+
+private val spaces = Regex("\\s+")
+
+private fun String.evenlySpaced() = replace(spaces, " ")
+
+/** [next] below this text, unless it stands there already. */
+private fun String.withShared(next: String) =
+    if (next.isEmpty() || this == next || endsWith("\n\n$next")) this
+    else if (isEmpty()) next else "$this\n\n$next"
 
 private val reordering = ('\u202a'..'\u202e') + ('\u2066'..'\u2069')
 private val unseen = listOf('\u200b', '\ufeff') + ('\u2060'..'\u2064')
@@ -116,9 +125,7 @@ internal class Sharing(private val context: Context, private val scope: Coroutin
                 if (held == null) next
                 else
                     Shared(
-                        listOf(held.text, next.text)
-                            .filter { it.isNotEmpty() }
-                            .joinToString("\n\n"),
+                        held.text.withShared(next.text),
                         held.files + next.files,
                         held.problems + next.problems,
                     )
@@ -242,7 +249,7 @@ internal class WaitingFiles(private val input: MessageInput) {
 internal fun NewSessionState.take(shared: Shared): Boolean {
     if (pending != null || dictating) return false
     val own = input.draft.text.trimEnd()
-    val text = listOf(own, shared.text).filter { it.isNotEmpty() }.joinToString("\n\n")
+    val text = own.withShared(shared.text)
     val fits = text.codePointCount(0, text.length) <= ProtocolLimits.MAX_MESSAGE_LENGTH
     if (shared.text.isNotEmpty() && fits) edit(text)
     waiting.add(shared.files, shared.problems + listOfNotNull(SHARED_TOO_LONG.takeUnless { fits }))
@@ -260,6 +267,7 @@ internal fun TakeShared(sharing: Sharing, starting: Machine?, compose: (Machine)
     val machine = starting ?: return
     val form = machine.sessions?.newSession ?: return
     LaunchedEffect(shared, form, form.pending, form.dictating) {
+        if (sharing.waiting !== shared) return@LaunchedEffect
         if (!form.shown) form.open(machine.project.value)
         compose(machine)
         if (form.take(shared)) sharing.taken(shared)

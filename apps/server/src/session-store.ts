@@ -779,6 +779,16 @@ export class SessionStore {
     this.#bumpQueue.run(sessionId);
   }
 
+  /** Replaces the text of an entry in its place, as the person's own, and grows its queue version. */
+  editEntry(sessionId: string, id: string, text: string): void {
+    this.db
+      .prepare(
+        "UPDATE queue_entries SET text = ?, schedule_id = NULL, job_id = NULL, watch_number = NULL WHERE session_id = ? AND id = ?",
+      )
+      .run(text, sessionId, id);
+    this.#bumpQueue.run(sessionId);
+  }
+
   holdEntry(sessionId: string, id: string): void {
     this.db
       .prepare("UPDATE queue_entries SET kind = 'held' WHERE session_id = ? AND id = ?")

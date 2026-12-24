@@ -499,6 +499,91 @@ class QueueStateTest {
         }
     }
 
+    private val edits
+        get() = fake.params("sessions.editQueued")
+
+    private suspend fun TestScope.openEditable(entries: List<JsonObject>) {
+        open(entries) {
+            drop()
+            features = listOf(QUEUE_EDITS)
+            connect()
+            play("s", Turn.QUESTION)
+        }
+    }
+
+    @Test
+    fun aQueuedMessageKeepsItsPlaceWhileItIsChangedAndWaitsAgainAfter() = runTest {
+        openEditable(listOf(queued(files = true), queued("two", "second")))
+        act(QueueAction.EDIT, rows.first())
+        testScheduler.runCurrent()
+        assertTrue(removals.isEmpty())
+        assertEquals(listOf("one", "two"), rows.map { it.id })
+        assertEquals("next", controls.draft.text)
+        assertEquals("one", controls.editing)
+        assertFalse(controls.reserved)
+        controls.draft = Draft()
+        act(QueueAction.EDIT, rows.last())
+        assertEquals("one", controls.editing)
+        assertTrue(controls.draft.empty)
+        controls.input.edit("changed")
+        send(SendAction.STEER)
+        testScheduler.runCurrent()
+        assertTrue(sends.isEmpty())
+        assertTrue(controls.sendWritten(connection, SendAction.STEER) { 0 })
+        testScheduler.runCurrent()
+        assertTrue(sends.isEmpty())
+        assertEquals(
+            listOf(editQueuedMessage("s", "one", "changed", emptyList()).params),
+            edits,
+        )
+        assertEquals(listOf("changed", "second"), rows.map { it.text })
+        assertTrue(controls.draft.empty)
+        assertNull(controls.editing)
+    }
+
+    @Test
+    fun whatWasChangedStaysInTheBoxWhenTheMessageLeavesTheQueue() = runTest {
+        for (case in listOf("unchanged", "changed", "saving")) {
+            openEditable(listOf(queued()))
+            act(QueueAction.EDIT)
+            if (case != "unchanged") controls.input.edit("mine")
+            if (case == "saving") {
+                fake.failNext("sessions.editQueued", "not_found", "gone")
+                send(SendAction.SAVE)
+            } else fake.setQueue("s", emptyList())
+            testScheduler.runCurrent()
+            assertNull(case, controls.editing)
+            assertEquals(case, if (case == "unchanged") "" else "mine", controls.draft.text)
+            assertEquals(
+                case,
+                "That message is no longer in the queue." +
+                    if (case == "unchanged") "" else " Your version is still in the box.",
+                controls.failure,
+            )
+            machine.cancel()
+        }
+    }
+
+    @Test
+    fun aRefusedOrLostChangeIsKeptAndCanBeSavedAgain() = runTest {
+        openEditable(listOf(queued()))
+        act(QueueAction.EDIT)
+        controls.input.edit("mine")
+        fake.failNext("sessions.editQueued", "internal", "refused")
+        send(SendAction.SAVE)
+        testScheduler.runCurrent()
+        assertEquals("refused", controls.failure)
+        assertEquals("one", controls.editing)
+        assertEquals("mine", controls.draft.text)
+        send(SendAction.SAVE)
+        testScheduler.runCurrent()
+        assertEquals("mine", rows.single().text)
+        act(QueueAction.EDIT)
+        controls.stopEditing()
+        assertTrue(controls.draft.empty)
+        assertEquals("mine", rows.single().text)
+    }
+
     @Test
     fun editKeepsChipsAcrossTextEditsButOnlyUntilASuccessfulSend() = runTest {
         for (delivery in listOf(SendAction.SEND, SendAction.STEER, SendAction.INSTEAD)) {

@@ -18,6 +18,7 @@ export const protocolMajor = 1;
 export const phoneDoorFeature = "phoneDoor";
 export const newFolderFeature = "new-folder";
 export const gitFoldersFeature = "git-folders";
+export const queueEditsFeature = "queue-edits";
 
 /**
  * The feature flags this version supports and announces in its hello. A feature is used on a
@@ -93,6 +94,7 @@ export const androidAppName = "whaleshark-android";
  * `record`: it takes what an app measured with `record.add`, and gives its record with
  * `record.export`.
  * `diagnostics`: it says what was slow or failed with `record.report`.
+ * `queue-edits`: it changes a queued message in its place with `sessions.editQueued`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -128,6 +130,7 @@ export const serverFeatures: readonly string[] = [
   sessionPortsFeature,
   recordFeature,
   diagnosticsFeature,
+  queueEditsFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

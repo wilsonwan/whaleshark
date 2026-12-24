@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.archiveSession
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.Turn
 import kotlinx.coroutines.test.*
@@ -177,5 +178,66 @@ class SessionMenuTest : ShellFixture() {
         tap("back")
         tap("side-sheet-open")
         tag("manage-archives").assertTextEquals("Archived sessions")
+    }
+
+    @Test
+    fun archivingFromTheListOffersAnUndoThatBringsThePinBack() = runTest {
+        val fake = openList()
+        more("s1")
+        choose("Pin")
+        more("s1")
+        choose("Archive")
+        tag("session-s1").assertDoesNotExist()
+        text("Session archived").assertExists()
+        tap("undo-archive")
+        testScheduler.runCurrent()
+        compose.waitForIdle()
+        text("Session archived").assertDoesNotExist()
+        tag("session-s1").assert(hasContentDescription("pinned", substring = true))
+        assertEquals(
+            listOf(archiveSession("s1", true).params, archiveSession("s1", false).params),
+            fake.params("sessions.archive"),
+        )
+    }
+
+    @Test
+    fun theArchiveNoticeGoesByItselfAndCanBeClosed() = runTest {
+        openList()
+        more("s1")
+        choose("Archive")
+        compose.mainClock.advanceTimeBy(9000)
+        text("Session archived").assertDoesNotExist()
+        more("s2")
+        choose("Archive")
+        tap("dismiss-undo-archive")
+        text("Session archived").assertDoesNotExist()
+    }
+
+    @Test
+    fun archivingTheOpenSessionLeavesItAndUndoKeepsTheList() = runTest {
+        openList()
+        tap("session-s1")
+        awaitTag("conversation")
+        compose.onNodeWithContentDescription("Menu").performClick()
+        tap("menu-Archive")
+        flush()
+        tag("conversation").assertDoesNotExist()
+        tag("sessions").assertIsDisplayed()
+        tap("undo-archive")
+        flush()
+        tag("session-s1").assertIsDisplayed()
+        tag("conversation").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h900dp")
+    fun archivingAnotherSessionFromTheListKeepsTheOpenOne() = runTest {
+        openList()
+        tap("session-s1")
+        awaitTag("conversation")
+        more("s2")
+        choose("Archive")
+        text("Session archived").assertExists()
+        tag("conversation").assertIsDisplayed()
     }
 }

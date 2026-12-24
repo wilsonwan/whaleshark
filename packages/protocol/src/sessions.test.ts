@@ -23,6 +23,8 @@ import {
   sessionsSetModelParamsSchema,
   sessionsSetModelResultSchema,
   sessionsStartParamsSchema,
+  sessionsEditQueuedParamsSchema,
+  sessionsEditQueuedResultSchema,
   sessionsUnqueueParamsSchema,
   sessionsUnqueueResultSchema,
 } from "./sessions.ts";
@@ -63,6 +65,8 @@ describe("the queue methods", () => {
     expect(methods["sessions.queue"].result).toBe(sessionsQueueResultSchema);
     expect(methods["sessions.unqueue"].params).toBe(sessionsUnqueueParamsSchema);
     expect(methods["sessions.unqueue"].result).toBe(sessionsUnqueueResultSchema);
+    expect(methods["sessions.editQueued"].params).toBe(sessionsEditQueuedParamsSchema);
+    expect(methods["sessions.editQueued"].result).toBe(sessionsEditQueuedResultSchema);
   });
 
   test("the examples hold both kinds of entry and an empty queue", () => {

@@ -341,6 +341,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "sessions.answer": noSessions,
     "sessions.queue": noSessions,
     "sessions.unqueue": noSessions,
+    "sessions.editQueued": noSessions,
     "sessions.rename": noSessions,
     "sessions.pin": noSessions,
     "sessions.snooze": noSessions,

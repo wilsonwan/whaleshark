@@ -26,6 +26,7 @@ import io.github.wilsonwan.whaleshark.protocol.PageRead
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.PortStreams
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
+import io.github.wilsonwan.whaleshark.protocol.QUEUE_EDITS
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
@@ -113,6 +114,7 @@ internal class ProtocolSession(
             HubMcp.FEATURE,
             Hub.REACH,
             AppRecord.FEATURE,
+            QUEUE_EDITS,
             visuals?.let { VisualChecks.FEATURE },
         ),
 ) {

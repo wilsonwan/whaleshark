@@ -511,7 +511,7 @@ describe("snoozing", () => {
 });
 
 describe("archiving", () => {
-  test("archiving sets the time and clears the pin and the snooze, then the machine's count follows", async () => {
+  test("archiving sets the time, clears the snooze and hides the pin, then the machine's count follows", async () => {
     const { sessions, start, clock, data, changed, changes, logs } = setup();
     const id = start();
     sessions.pin({ session: id, pinned: true });
@@ -537,6 +537,19 @@ describe("archiving", () => {
     const again = changes.length;
     await sessions.archive({ session: id, archived: true });
     expect(changes.length).toBe(again);
+  });
+
+  test("an unarchived session is pinned as before, also after an unpin while it was archived", async () => {
+    const { sessions, start, clock, data } = setup();
+    const id = start();
+    sessions.pin({ session: id, pinned: true });
+    const pinnedAt = clock.now();
+    clock.advance(minute);
+    await sessions.archive({ session: id, archived: true });
+    expect(data(id).pinnedAt).toBeNull();
+    sessions.pin({ session: id, pinned: false });
+    await sessions.archive({ session: id, archived: false });
+    expect(data(id)).toMatchObject({ archivedAt: null, pinnedAt, snoozedUntil: null });
   });
 
   test("a session whose turn runs, or that needs the user, or that a tool holds working, cannot be archived", async () => {

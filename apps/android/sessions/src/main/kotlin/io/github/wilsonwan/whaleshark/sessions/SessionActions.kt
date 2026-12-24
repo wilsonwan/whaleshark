@@ -38,6 +38,7 @@ import io.github.wilsonwan.whaleshark.protocol.changeSettings as settingsCall
 import io.github.wilsonwan.whaleshark.protocol.checkTitleApi
 import io.github.wilsonwan.whaleshark.protocol.compactSession
 import io.github.wilsonwan.whaleshark.protocol.diagnosticsReport
+import io.github.wilsonwan.whaleshark.protocol.editQueuedMessage
 import io.github.wilsonwan.whaleshark.protocol.exportRecord as exportCall
 import io.github.wilsonwan.whaleshark.protocol.fetchTimeline
 import io.github.wilsonwan.whaleshark.protocol.findFiles
@@ -597,6 +598,20 @@ class SessionActions(
                     work = sending,
                 )
                 .also { if (it is Success) sending?.end() }
+        }
+
+        suspend fun editQueued(
+            session: String,
+            entry: String,
+            text: String,
+            attachments: List<Attachment>,
+        ): SessionResult<Unit> {
+            if (!validMessage(text, attachments.isNotEmpty())) return invalidText
+            if (!validAttachments(attachments)) return Failure("Check the message attachments.")
+            return client.call(
+                editQueuedMessage(session, entry, text, attachments.map { it.id }),
+                writeOn = connection,
+            )
         }
 
         suspend fun unqueue(session: String, entry: String) =

@@ -19,6 +19,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -43,6 +44,7 @@ import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import io.github.wilsonwan.whaleshark.theme.rowCorner
+import kotlinx.coroutines.delay
 
 internal const val STALE_ALPHA = 0.6f
 
@@ -295,4 +297,32 @@ internal fun RowFailure(actions: RowActions?) {
         )
         IconAction(LineIcons.x, "Dismiss", "dismiss-row-failure", onClick = actions::dismissFailure)
     }
+}
+
+private const val UNDO_MS = 8000L
+
+@Composable
+internal fun ArchivedNotice(machine: MachineSessions) {
+    val actions = machine.rowActions
+    val archived = actions.archived ?: return
+    val shown =
+        LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
+            UNDO_MS,
+            containsText = true,
+            containsControls = true,
+        ) ?: UNDO_MS
+    LaunchedEffect(archived, shown) {
+        delay(shown)
+        actions.dismissArchived()
+    }
+    SlimLine(
+        "Session archived",
+        "Undo",
+        "undo-archive",
+        LineIcons.archive,
+        dismiss = actions::dismissArchived,
+        announced = true,
+        enabled = machine.connection != null,
+        onClick = actions::undoArchive,
+    )
 }

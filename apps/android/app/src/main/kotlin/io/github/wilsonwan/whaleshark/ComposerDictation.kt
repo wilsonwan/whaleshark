@@ -163,7 +163,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
             if (status == "downloading") request.pending = false
             else if (!request.pending || status == null || status == "ready") downloading = null
         }
-        if (selected()?.download?.state == "ready") offered = null
+        if (selected()?.download?.state == "ready") offered?.let(::dismissOffer)
     }
 
     private fun selected() = settings?.let { s -> s.models.find { it.id == s.model } }
@@ -172,6 +172,13 @@ internal class ComposerDictation(private val machine: MachineSessions) {
     fun needsSetUp(owner: Dictated) = unready === owner
 
     fun offer(owner: Dictated) = selected()?.takeIf { offered === owner }
+
+    /** Takes the offer away with what was said about it. A download that runs goes on. */
+    fun dismissOffer(owner: Dictated) {
+        if (offered !== owner) return
+        offered = null
+        owner.failure = null
+    }
 
     fun ours(model: DictationModel) = downloading?.id == model.id
 
