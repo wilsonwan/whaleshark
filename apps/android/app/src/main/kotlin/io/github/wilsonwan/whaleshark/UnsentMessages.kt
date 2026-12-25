@@ -184,6 +184,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         if (late && row.running && row.queue == null) return false
         mark(place, message, UnsentState.TRIED)
         outbox.save()
+        if (message.replaces != null) machine.goingBack(checkNotNull(place.session)).stopWaiting()
         var sent = message.copy(delivery = delivery)
         suspend fun write(chosen: Delivery?): SessionResult<Unit>? {
             sent = message.copy(delivery = chosen)

@@ -112,45 +112,64 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
         lost: (SessionResult.Failure) -> Unit = {},
         done: () -> Unit,
     ) {
-        unanswered?.cancel()
-        call({ ask(it, answer) }, lost) { result ->
+        val send: suspend (Connected) -> SessionResult<GoneBack> = {
+            stopWaiting()
+            ask(it, answer)
+        }
+        call(send, lost) { result ->
             val files = result.lost
             if (files == null) done()
             else question = LostFilesQuestion(undoes, files) { change(undoes, it, ask, lost, done) }
         }
     }
 
+    /** Gives up on a reply that was lost, as a newer step decides what the conversation holds. */
+    fun stopWaiting() {
+        unanswered?.cancel()
+    }
+
+    /** The messages that are listed once [item] left, or null when it stays. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun left(item: String) =
+    private suspend fun listedWithout(item: String): Set<String>? =
         combine(machine.link.state, machine.link.directory.activity) { state, activity ->
                 (state as? Connected)?.takeIf { activity.current }
             }
             .distinctUntilChanged()
             .mapLatest { connection ->
                 connection?.let {
-                    withTimeoutOrNull(leavingTime) {
-                        while (!left(it, item)) delay(leavingPause)
-                        true
-                    } ?: false
+                    val listed =
+                        withTimeoutOrNull(leavingTime) {
+                            var listed = listedWithout(it, item)
+                            while (listed == null) {
+                                delay(leavingPause)
+                                listed = listedWithout(it, item)
+                            }
+                            listed
+                        }
+                    Result.success(listed)
                 }
             }
             .filterNotNull()
             .first()
+            .getOrNull()
 
-    private suspend fun left(connection: Connected, item: String): Boolean {
+    private suspend fun listedWithout(connection: Connected, item: String): Set<String>? {
         val points = machine.actions.goingBack.points(connection, session)
-        if (points !is SessionResult.Success) return false
+        if (points !is SessionResult.Success) return null
         val row = machine.link.directory.snapshot.value.session(session)?.data
         val wentBack = (row as? EntityData.Session)?.wentBack != null
-        return points.value.none { it.item == item } && (wentBack || points.value.isNotEmpty())
+        val listed = points.value.mapTo(HashSet()) { it.item }
+        return listed.takeIf { item !in it && (wentBack || it.isNotEmpty()) }
     }
 
     private fun takeLater(item: String, message: ItemContent.User, failure: SessionResult.Failure) {
         val box = machine.composer?.takeIf { it.id == session }
         unanswered =
             machine.scope.launch {
-                if (!left(item)) return@launch
+                val listed = listedWithout(item) ?: return@launch
                 snapshotFlow { machine.drafts.protected(key) }.first { !it }
+                val edited = machine.drafts.replaces(key)
+                if (edited != null && edited !in listed) machine.drafts.endEdit(key)
                 take(message)
                 if (box?.failure == failure.displayMessage()) box.failure = null
             }
