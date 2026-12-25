@@ -8,7 +8,7 @@ import {
   type GuestsOutside,
   type Params,
 } from "@whaleshark/protocol";
-import { hubFeatures, type Computer } from "../hub/test-hub";
+import { hubFeatures, type Computer } from "../test/hub";
 
 const hour = 3_600_000;
 const terms = { hour, day: 24 * hour, week: 7 * 24 * hour };

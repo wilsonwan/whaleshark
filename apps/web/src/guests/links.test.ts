@@ -1,6 +1,6 @@
 import { guestsFeature } from "@whaleshark/protocol";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
-import { memoryStorage, testComputer, type Computer } from "../hub/test-hub";
+import { memoryStorage, testComputer, type Computer } from "../test/hub";
 import { flush } from "../test/server";
 import { createGuestLinks, type Choices } from "./links";
 import { withGuests } from "./test-guests";
