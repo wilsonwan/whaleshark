@@ -4,6 +4,7 @@ export * from "./agents.ts";
 export * from "./agent-variables.ts";
 export * from "./build-files.ts";
 export * from "./builds.ts";
+export * from "./device-tools.ts";
 export * from "./client-methods.ts";
 export * from "./agent-setup.ts";
 export * from "./attachments.ts";

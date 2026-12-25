@@ -295,6 +295,38 @@ describe("the devices of a server", () => {
   });
 });
 
+test("tools are offered, installed and cancelled through the handlers", async () => {
+  const { platform, devices, connect } = setup();
+  const client = connect();
+  expect(await client.call("devices.toolsOffer")).toMatchObject({
+    error: { message: "This computer installs no tools for devices." },
+  });
+  const asked: string[] = [];
+  const offer = { offer: "offer-1", download: 10, disk: 20, terms: "Terms" };
+  platform.setup = {
+    offer: async () => offer,
+    install: async (name) => {
+      asked.push(name);
+      if (name !== offer.offer) throw new DeviceRefused("Look at it once more.");
+    },
+    cancel: async () => void asked.push("cancel"),
+    close: async () => void asked.push("close"),
+  };
+  expect(await client.call("devices.toolsOffer")).toMatchObject({ result: offer });
+  await client.call("devices.installTools", { offer: "offer-1" });
+  expect(await client.call("devices.installTools", { offer: "offer-0" })).toMatchObject({
+    error: { message: "Look at it once more." },
+  });
+  await client.call("devices.cancelTools");
+  await client.call("devices.list", { watch: true });
+  platform.changed("missing", [], undefined, { for: "emulators" });
+  expect(client.events("devices.changed")).toEqual([
+    { tools: "missing", devices: [], setup: { for: "emulators" } },
+  ]);
+  await devices.stop();
+  expect(asked).toEqual(["offer-1", "offer-0", "cancel", "close"]);
+});
+
 test("a phone is paired and connected through the handlers, and a refusal says why", async () => {
   const { platform, connect } = setup();
   const client = connect();

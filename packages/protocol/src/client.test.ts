@@ -116,6 +116,7 @@ describe("client connection", () => {
           "device-make",
           "device-phones",
           "device-pair",
+          "device-tools",
           "builds",
           "build-files",
           "file-names",

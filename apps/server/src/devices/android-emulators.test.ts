@@ -58,6 +58,7 @@ async function setup(program: string, options: Partial<EmulatorComputer> = {}) {
     log: (line) => logs.push(line),
     notes,
     ownAvds: join(home, "own"),
+    ownTools: join(home, "tools"),
     computer: {
       problem: async () => undefined,
       isSlow: false,

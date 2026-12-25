@@ -5,6 +5,8 @@ import type {
   DeviceKey,
   DevicePicture,
   DevicePlace,
+  DeviceSetup,
+  DeviceToolsOffer,
   EmulatorProblem,
   EmulatorSettings,
   PhonePairing,
@@ -138,12 +140,24 @@ export interface PlatformPairing {
   connect(address: string): Promise<void>;
 }
 
+/** Installs the tools that a computer lacks. Its failures are for people. */
+export interface PlatformSetup {
+  offer(): Promise<DeviceToolsOffer>;
+  /** Resolves once it has begun. */
+  install(offer: string): Promise<void>;
+  /** Ends an installation and removes what it left. */
+  cancel(): Promise<void>;
+  /** Ends an installation, which a later one takes up where it was. */
+  close(): Promise<void>;
+}
+
 export type DevicesChanged = (
   tools: PlatformTools,
   /** Those that run or are connected, and the emulators that are off. */
   devices: readonly Device[],
-  /** Undefined when the computer has no program that runs them. */
+  /** Undefined when the computer has no program that runs them, and could run them. */
   emulators?: FoundEmulators,
+  setup?: DeviceSetup,
 ) => void;
 
 /** One kind of system whose devices a computer can show. */
@@ -153,6 +167,7 @@ export interface DevicePlatform {
   emulators?: PlatformEmulators;
   phones?: PlatformPhones;
   pairing?: PlatformPairing;
+  setup?: PlatformSetup;
   /** Undefined when this computer cannot get video from its devices. */
   video?(device: string, quality: VideoQuality, sink: VideoSink): Video;
   /** The screen as an image file. */

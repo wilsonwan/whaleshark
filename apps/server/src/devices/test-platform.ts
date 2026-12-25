@@ -10,6 +10,7 @@ import type {
   PlatformEmulators,
   PlatformPairing,
   PlatformPhones,
+  PlatformSetup,
   DeviceScreen,
   OpenTarget,
   Photo,
@@ -192,6 +193,7 @@ export class FakePlatform implements DevicePlatform {
   emulators?: FakeEmulators;
   readonly phones = new FakePhones();
   pairing?: PlatformPairing;
+  setup?: PlatformSetup;
   readonly videos: {
     quality: VideoQuality;
     sink: VideoSink;

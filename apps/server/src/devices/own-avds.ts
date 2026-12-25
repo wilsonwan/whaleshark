@@ -13,7 +13,7 @@ import { DeviceRefused } from "./platform.ts";
 const gigabyte = 1024 ** 3;
 const settingsFile = "whaleshark.json";
 /** A new emulator takes 1 GB at once, and up to 8 GB when it is full. */
-const neededDisk = 8 * gigabyte;
+export const neededDisk = 8 * gigabyte;
 /** From this much on, a computer has memory to spare for a device of 3 GB. */
 const largeMemory = 15 * gigabyte;
 

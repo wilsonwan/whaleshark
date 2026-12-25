@@ -1,20 +1,31 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import type { Device, DevicePicture } from "@whaleshark/protocol";
+import type { Device, DevicePicture, DeviceSetup } from "@whaleshark/protocol";
+import type { DownloadSource } from "../dictation/download-source.ts";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { until } from "../terminals/test-terminals.ts";
 import { systemSessionClock } from "../timeline.ts";
 import { readExactly } from "./adb.ts";
 import { Android } from "./android.ts";
-import { adbPortOf, findAdb } from "./android-tools.ts";
-import type { PlatformTools } from "./platform.ts";
+import { adbPortOf, findAdb, findEmulator } from "./android-tools.ts";
+import type { FoundEmulators, PlatformTools } from "./platform.ts";
 import { turnCommand } from "./scrcpy.ts";
 import { askClipboard } from "./scrcpy-control.ts";
 import { FakeAdb, type FakeDevice } from "./test-adb.ts";
+import { startGoogle } from "./test-catalogue.ts";
 import { ForgottenNotes } from "./test-platform.ts";
 import { codec, packet, session } from "./test-video.ts";
 
@@ -32,7 +43,7 @@ afterEach(async () => {
   rmSync(folder, { recursive: true });
 });
 
-function android(env: Record<string, string> = {}, logs: string[] = []) {
+function android(env: Record<string, string> = {}, logs: string[] = [], source?: DownloadSource) {
   const videoProgram = join(folder, "scrcpy-server");
   writeFileSync(videoProgram, "the program");
   return new Android({
@@ -43,6 +54,8 @@ function android(env: Record<string, string> = {}, logs: string[] = []) {
     videoProgram,
     notes: new ForgottenNotes(),
     ownAvds: join(folder, "emulators"),
+    ownTools: join(folder, "tools"),
+    ...(source && { source }),
     computer: { problem: async () => undefined, isSlow: false, freeDisk: async () => Infinity },
   });
 }
@@ -55,8 +68,15 @@ const emulator = (details: string, more: Partial<FakeDevice> = {}): FakeDevice =
 });
 
 function watching(platform: Android) {
-  const told: { tools: PlatformTools; devices: readonly Device[] }[] = [];
-  const stop = platform.watch((tools, devices) => told.push({ tools, devices }));
+  const told: {
+    tools: PlatformTools;
+    devices: readonly Device[];
+    emulators?: FoundEmulators;
+    setup?: DeviceSetup;
+  }[] = [];
+  const stop = platform.watch((tools, devices, emulators, setup) =>
+    told.push({ tools, devices, ...(emulators && { emulators }), ...(setup && { setup }) }),
+  );
   return { told, stop };
 }
 
@@ -66,7 +86,8 @@ describe("the Android devices of a computer", () => {
     const { told, stop } = watching(android());
     await until(() => told.length > 0, "the first list");
     const pixel = { id: "emulator-5554", name: "Pixel 9", kind: "emulator", platform: "android" };
-    expect(told).toEqual([
+    expect(told).toHaveLength(1);
+    expect(told).toMatchObject([
       { tools: "ready", devices: [{ ...pixel, version: "17", state: "ready" }] },
     ]);
     fake.set(emulator("Pixel_9\n17\n1\n", { state: "offline" }));
@@ -74,7 +95,7 @@ describe("the Android devices of a computer", () => {
     expect(told[1]!.devices).toEqual([{ ...pixel, version: "17", state: "starting" }]);
     fake.set();
     await until(() => told.length > 2, "the third list");
-    expect(told[2]).toEqual({ tools: "ready", devices: [] });
+    expect(told[2]).toMatchObject({ tools: "ready", devices: [] });
     stop();
     await until(() => fake.openSockets === 0, "every connection to end");
   });
@@ -94,7 +115,7 @@ describe("the Android devices of a computer", () => {
     await fake.close();
     const without = watching(android());
     await until(() => without.told.length > 0, "the first list");
-    expect(without.told).toEqual([{ tools: "missing", devices: [] }]);
+    expect(without.told).toMatchObject([{ tools: "missing", devices: [] }]);
     without.stop();
 
     const tools = join(folder, "Android", "Sdk", "platform-tools");
@@ -107,12 +128,62 @@ describe("the Android devices of a computer", () => {
     for (let i = 0; i < 2; i++) {
       const failing = watching(broken);
       await until(() => failing.told.length > 0, "the first list");
-      expect(failing.told).toEqual([{ tools: "failed", devices: [] }]);
+      expect(failing.told).toMatchObject([{ tools: "failed", devices: [] }]);
       failing.stop();
     }
     expect(logs).toEqual(["Could not follow Android devices: adb's server did not start"]);
     fake = new FakeAdb();
     await fake.listen();
+  });
+
+  test.runIf(process.platform === "linux" && process.arch === "x64")(
+    "installs what emulators need, and makes the first one with it",
+    async () => {
+      const google = await startGoogle();
+      const platform = android({}, [], google.source);
+      const { told, stop } = watching(platform);
+      await until(() => told.length > 0, "the first list");
+      expect(told[0]).toMatchObject({ tools: "ready", setup: { for: "emulators" } });
+      expect(told[0]!.emulators).toBeUndefined();
+      const { offer } = await platform.setup.offer();
+      await platform.setup.install(offer);
+      await until(() => told.at(-1)!.devices.length > 0, "the first emulator");
+      await until(() => told.at(-1)!.setup === undefined, "the end of the installation");
+      expect(told.at(-1)).toMatchObject({
+        devices: [{ name: "Phone", version: "17", state: "off", settings: { size: "phone" } }],
+        emulators: { versions: ["17"] },
+      });
+      const sdk = join(folder, "tools", "sdk");
+      expect(await findEmulator({}, folder, sdk)).toBe(join(sdk, "emulator", "emulator"));
+      expect(existsSync(join(sdk, "platform-tools"))).toBe(false);
+      const own = join(folder, "emulators");
+      const avd = readdirSync(own).find((name) => name.endsWith(".avd"))!;
+      expect(readFileSync(join(own, avd, "config.ini"), "utf8")).toContain(
+        `image.sysdir.1=${sdk}/system-images/android-37.2/google_apis/x86_64/\n`,
+      );
+      expect(existsSync(join(folder, "Android"))).toBe(false);
+      stop();
+      await google.close();
+    },
+  );
+
+  test("the tools of the person come before those of this server", async () => {
+    const own = join(folder, "tools", "sdk");
+    const person = join(folder, "Android", "Sdk");
+    const elsewhere = join(folder, "bin");
+    const place = (path: string) => {
+      mkdirSync(join(path, ".."), { recursive: true });
+      writeFileSync(path, "", { mode: 0o755 });
+      return path;
+    };
+    const find = () => findAdb({ PATH: elsewhere }, folder, own);
+    expect(await find()).toBeUndefined();
+    for (const path of [
+      join(own, "platform-tools", "adb"),
+      join(elsewhere, "adb"),
+      join(person, "platform-tools", "adb"),
+    ])
+      expect([place(path), await find()]).toEqual([path, path]);
   });
 
   test("uses the port of the person's own adb", () => {

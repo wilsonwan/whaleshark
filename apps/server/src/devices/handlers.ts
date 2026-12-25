@@ -20,14 +20,17 @@ export type DeviceHandlers = Pick<
   | "devices.pair"
   | "devices.connect"
   | "devices.openBuild"
+  | "devices.toolsOffer"
+  | "devices.installTools"
+  | "devices.cancelTools"
   | "devices.detach"
 >;
 
 const stream = "devices";
 
-async function answered<T>(work: Promise<T>): Promise<T> {
+async function answered<T>(work: Promise<T> | (() => Promise<T>)): Promise<T> {
   try {
-    return await work;
+    return await (typeof work === "function" ? work() : work);
   } catch (error) {
     if (error instanceof DeviceRefused) throw new MethodError(errorCode.failed, error.message);
     throw error;
@@ -89,6 +92,15 @@ export function createDeviceHandlers(
     "devices.openBuild": async ({ build, device }) => ({
       device: await answered(devices.opens.open(builds.find(build), device)),
     }),
+    "devices.toolsOffer": () => answered(async () => devices.setup.offer()),
+    "devices.installTools": async ({ offer }) => {
+      await answered(async () => devices.setup.install(offer));
+      return {};
+    },
+    "devices.cancelTools": async () => {
+      await answered(async () => devices.setup.cancel());
+      return {};
+    },
     "devices.detach": ({ transfer }, call) => {
       devices.detach(call.transfers, transfer);
       return {};

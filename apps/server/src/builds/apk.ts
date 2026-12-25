@@ -1,13 +1,8 @@
 import type { FileHandle } from "node:fs/promises";
 import { inflateRawSync } from "node:zlib";
+import { dataStart, zipEntries } from "../zip.ts";
 
-const maxDirectoryBytes = 64 * 1024 * 1024;
 const maxManifestBytes = 8 * 1024 * 1024;
-
-const directoryEnd = { signature: 0x06054b50, size: 22, maxComment: 0xffff };
-const directoryEntry = { signature: 0x02014b50, size: 46 };
-const fileHeader = { signature: 0x04034b50, size: 30 };
-const deflated = 8;
 
 const chunk = { strings: 0x0001, startElement: 0x0102 };
 const isUtf8 = 0x100;
@@ -15,43 +10,15 @@ const none = 0xffffffff;
 
 export class NotAnApp extends Error {}
 
-async function bytesAt(file: FileHandle, from: number, length: number): Promise<Buffer> {
-  const bytes = Buffer.alloc(length);
-  const { bytesRead } = await file.read(bytes, 0, length, from);
-  if (bytesRead < length) throw new NotAnApp("The file is cut off");
-  return bytes;
-}
-
 /** One file of a ZIP archive, unpacked. */
 async function unpacked(file: FileHandle, size: number, wanted: string): Promise<Buffer> {
-  const tailSize = Math.min(size, directoryEnd.size + directoryEnd.maxComment);
-  const tail = await bytesAt(file, size - tailSize, tailSize);
-  const signature = Buffer.alloc(4);
-  signature.writeUInt32LE(directoryEnd.signature);
-  const end = tail.lastIndexOf(signature, tailSize - directoryEnd.size);
-  if (end < 0) throw new NotAnApp("The file is no archive");
-  const directorySize = tail.readUInt32LE(end + 12);
-  if (directorySize > maxDirectoryBytes) throw new NotAnApp("The archive has too many files");
-  const directory = await bytesAt(file, tail.readUInt32LE(end + 16), directorySize);
-  for (let at = 0; at + directoryEntry.size <= directorySize;) {
-    if (directory.readUInt32LE(at) !== directoryEntry.signature) break;
-    const nameEnd = at + directoryEntry.size + directory.readUInt16LE(at + 28);
-    if (directory.toString("utf8", at + directoryEntry.size, nameEnd) === wanted) {
-      const method = directory.readUInt16LE(at + 10);
-      const packed = directory.readUInt32LE(at + 20);
-      const start = directory.readUInt32LE(at + 42);
-      if (packed > maxManifestBytes) throw new NotAnApp("The manifest is too large");
-      const head = await bytesAt(file, start, fileHeader.size);
-      if (head.readUInt32LE(0) !== fileHeader.signature) break;
-      const skipped = fileHeader.size + head.readUInt16LE(26) + head.readUInt16LE(28);
-      const bytes = await bytesAt(file, start + skipped, packed);
-      return method === deflated
-        ? inflateRawSync(bytes, { maxOutputLength: maxManifestBytes })
-        : bytes;
-    }
-    at = nameEnd + directory.readUInt16LE(at + 30) + directory.readUInt16LE(at + 32);
-  }
-  throw new NotAnApp(`The archive has no ${wanted}`);
+  const entry = (await zipEntries(file, size)).find(({ name }) => name === wanted);
+  if (!entry) throw new NotAnApp(`The archive has no ${wanted}`);
+  if (entry.packed > maxManifestBytes) throw new NotAnApp("The manifest is too large");
+  const bytes = Buffer.alloc(entry.packed);
+  const { bytesRead } = await file.read(bytes, 0, entry.packed, await dataStart(file, entry));
+  if (bytesRead < entry.packed) throw new NotAnApp("The file is cut off");
+  return entry.isDeflated ? inflateRawSync(bytes, { maxOutputLength: maxManifestBytes }) : bytes;
 }
 
 /** A string of the pool, which begins with its length in one or two units. */
