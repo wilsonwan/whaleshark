@@ -203,6 +203,10 @@ export class Devices {
     }
   }
 
+  get busy() {
+    return this.#options.platform.setup?.busy ?? false;
+  }
+
   get setup(): PlatformSetup {
     const { setup } = this.#options.platform;
     if (!setup) throw new DeviceRefused("This computer installs no tools for devices.");

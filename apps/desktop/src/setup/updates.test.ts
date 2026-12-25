@@ -26,6 +26,7 @@ class Computer {
   reachable = true;
   handed: { by: string; now: boolean; version: string }[] = [];
   staged = 0;
+  holdProbe = vi.fn<() => Promise<void> | undefined>();
   asked: string[] = [];
 
   constructor(version: string) {
@@ -130,26 +131,35 @@ async function app(
     connect: (machine) => connection(machine.id),
     describe: async () => ({ error: "unused" }),
   });
+  const queued = vi.fn<() => void>();
+  const opening = vi.fn<() => void>();
+  const started = vi.fn<() => void>();
   const deps = {
     entry: () => entry,
     log: () => {},
     transport: {
       explainSetup: () => undefined,
-      open: async () => ({
-        ok: true,
-        start: () => {
-          const child = new FakeChild();
-          child.stdin.end = (script: string) => {
-            const { code, text } = computer.answer(script.slice(prefix.length, -1));
-            void Promise.resolve().then(() => {
-              child.out(`WHALESHARK-SETUP\n${text}`);
-              child.end(code);
-            });
-            return 0;
-          };
-          return child as unknown as ChildProcess;
-        },
-      }),
+      open: async () => {
+        opening();
+        return {
+          ok: true,
+          start: () => {
+            started();
+            const child = new FakeChild();
+            child.stdin.end = (script: string) => {
+              const command = script.slice(prefix.length, -1);
+              const hold = command === probeScript ? computer.holdProbe() : undefined;
+              void Promise.resolve(hold).then(() => {
+                const { code, text } = computer.answer(command);
+                child.out(`WHALESHARK-SETUP\n${text}`);
+                child.end(code);
+              });
+              return 0;
+            };
+            return child as unknown as ChildProcess;
+          },
+        };
+      },
     },
   } as unknown as CarrierDeps;
   const file = { size: 1, sha256: "a".repeat(64) };
@@ -162,7 +172,12 @@ async function app(
     home,
     env: { HOME: home },
     registry,
-    commands: { get: () => (work) => work(deps, true) },
+    commands: {
+      get: () => (work) => {
+        queued();
+        return work(deps, registry.target(id)?.connection.state.state === "connected");
+      },
+    },
     local: own ? { version: carries, folder: "/release", install } : undefined,
     localScript: (async (_local, script, run) => {
       const { code, text } = computer.answer(script);
@@ -183,6 +198,7 @@ async function app(
   registry.start();
   const work = { state: "idle", seq: 1 };
   const answered = new WeakSet<object>();
+  const activityReplies: { code: string; version: string }[] = [];
   let activity: { busy: boolean } | undefined = idle;
   let setting: boolean | undefined;
   const entities = () => [
@@ -220,13 +236,16 @@ async function app(
           answered.add(request);
           const { id: of, method } = request;
           const socket = sockets.at(-1)!;
-          if (method === "server.activity")
-            socket.send(
-              activity
-                ? { type: "reply", id: of, result: activity }
-                : { type: "reply", id: of, error: { code: "unknown_method", message: "too old" } },
-            );
-          else if (method === "directory.subscribe")
+          if (method === "server.activity") {
+            const reply = activity
+              ? { result: activity }
+              : { error: { code: "unknown_method", message: "too old" } };
+            socket.send({ type: "reply", id: of, ...reply });
+            activityReplies.push({
+              code: reply.error?.code ?? "result",
+              version: computer.current,
+            });
+          } else if (method === "directory.subscribe")
             socket.send({
               type: "reply",
               id: of,
@@ -245,6 +264,11 @@ async function app(
     install,
     left,
     pass,
+    queued,
+    opening,
+    started,
+    activityReplies,
+    connections: () => sockets.length,
     stage: () => registry.list().find((machine) => machine.id === id)?.update,
     press: (...args: unknown[]) => updates.invoke("update", id, ...args),
     does: (state: "idle" | "working") => {
@@ -341,6 +365,76 @@ test("a page is told last what is true when the server goes away to update", asy
   await one.drop();
   expect(one.stage()).toEqual({ state: "updating", keepOpen: false });
   expect(told.mock.lastCall?.[0]).toEqual(one.registry.list());
+});
+
+test.each(["update", "hurryUpdate", "cancelUpdate"] as const)(
+  "Disconnect during %s prevents the follow-up SSH check",
+  async (action) => {
+    const computer = new Computer("1.0.0");
+    const one = await opened(computer);
+    await one.answers();
+    if (action !== "update") {
+      void one.press();
+      await one.pass();
+    }
+    const answer = computer.answer.bind(computer);
+    vi.spyOn(computer, "answer").mockImplementation((script) => {
+      const result = answer(script);
+      if (script !== probeScript) {
+        one.registry.disconnect(one.id);
+        one.started.mockClear();
+      }
+      return result;
+    });
+    const reply = one.updates.invoke(action, one.id);
+    await one.pass();
+    expect(await reply).toMatchObject({ ok: true });
+    expect(one.registry.target(one.id)?.active).toBe(false);
+    expect(one.started).not.toHaveBeenCalled();
+  },
+);
+
+test.each(["queued", "opening"] as const)(
+  "Disconnect stops an update check while %s",
+  async (when) => {
+    const computer = new Computer("1.0.0");
+    const one = await opened(computer);
+    await one.answers();
+    void one.press();
+    await one.pass();
+    await one.drop();
+    one.queued.mockClear();
+    one.opening.mockClear();
+    one.started.mockClear();
+    one[when].mockImplementationOnce(() => one.registry.disconnect(one.id));
+    await one.pass(10_000);
+    expect(one[when]).toHaveBeenCalledOnce();
+    if (when === "queued") expect(one.opening).not.toHaveBeenCalled();
+    expect(one.started).not.toHaveBeenCalled();
+  },
+);
+
+test("a check that ends after Disconnect cannot reconnect the computer", async () => {
+  const computer = new Computer("1.0.0");
+  const one = await opened(computer);
+  await one.answers();
+  void one.press();
+  await one.pass();
+  await one.drop();
+  let release!: () => void;
+  const probe = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  computer.holdProbe.mockReturnValue(probe);
+  await one.pass(10_000);
+  expect(computer.holdProbe).toHaveReturnedWith(probe);
+  one.registry.disconnect(one.id);
+  const connections = one.connections();
+  computer.end("done 2.0.0");
+  release();
+  await one.pass();
+  expect(one.registry.target(one.id)?.active).toBe(false);
+  expect(one.connections()).toBe(connections);
 });
 
 test("while something runs there it waits, and can be hurried or cancelled", async () => {
@@ -502,6 +596,87 @@ test("a computer that cannot do it alone is updated from here, and says to stay"
   expect(one.stage()).toEqual({ state: "waiting", busy: true, keepOpen: true });
   one.does("idle");
   await one.pass(61_000);
+  expect(computer.current).toBe("2.0.0");
+});
+
+test.each(["idle", "now"])(
+  "a waiting update resumes after Disconnect and Connect: %s",
+  async (when) => {
+    const computer = new Computer("1.0.0");
+    computer.canTake = false;
+    const one = await opened(computer);
+    await one.answers({ tells: { busy: true } });
+    void one.press();
+    await one.pass();
+    expect(one.stage()).toMatchObject({ state: "waiting", keepOpen: true });
+    one.registry.disconnect(one.id);
+    one.registry.connect(one.id);
+    await one.answers({ tells: { busy: when === "now" } });
+    expect(one.stage()).toMatchObject({ state: "waiting", keepOpen: true });
+    if (when === "now") {
+      const hurry = one.updates.invoke("hurryUpdate", one.id);
+      await one.pass();
+      expect(await hurry).toMatchObject({ ok: true });
+    } else {
+      await one.pass(59_000);
+      expect(computer.current).toBe("1.0.0");
+      await one.pass(2_000);
+    }
+    expect(computer.current).toBe("2.0.0");
+    expect(computer.staged).toBe(1);
+  },
+);
+
+test.each(["before", "during"])(
+  "an update kept open waits for a download started %s staging and a quiet minute",
+  async (when) => {
+    const computer = new Computer("1.0.0");
+    computer.canTake = false;
+    const one = await opened(computer);
+    let finished = false;
+    await one.answers({
+      tells: {
+        get busy() {
+          return !finished && (when === "before" || computer.staged > 0);
+        },
+      },
+    });
+    void one.press();
+    await one.pass(70_000);
+    expect(computer.current).toBe("1.0.0");
+    expect(one.stage()).toMatchObject({ state: "waiting", keepOpen: true });
+    finished = true;
+    await one.pass(55_000);
+    expect(computer.current).toBe("1.0.0");
+    await one.pass(15_000);
+    expect(computer.current).toBe("2.0.0");
+  },
+);
+
+test("a kept-open update can still be hurried during a download", async () => {
+  const computer = new Computer("1.0.0");
+  computer.canTake = false;
+  const one = await opened(computer);
+  await one.answers({ tells: { busy: true } });
+  void one.press();
+  await one.pass();
+  expect(computer.current).toBe("1.0.0");
+  expect(one.stage()).toMatchObject({ state: "waiting", keepOpen: true });
+  expect(await stops(one)).toEqual({ ok: true, busy: true });
+  const hurry = one.updates.invoke("hurryUpdate", one.id);
+  await one.pass();
+  expect(await hurry).toMatchObject({ ok: true });
+  expect(computer.current).toBe("2.0.0");
+});
+
+test("a kept-open update still works without server activity support", async () => {
+  const computer = new Computer("1.0.0");
+  computer.canTake = false;
+  const one = await opened(computer);
+  await one.answers({ tells: "nothing" });
+  void one.press();
+  await one.pass();
+  expect(one.activityReplies).toContainEqual({ code: "unknown_method", version: "1.0.0" });
   expect(computer.current).toBe("2.0.0");
 });
 

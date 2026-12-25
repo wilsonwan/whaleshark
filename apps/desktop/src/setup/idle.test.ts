@@ -23,7 +23,7 @@ async function fixture() {
   const store = new MachineStore(home);
   store.write({ machines: [entry] });
   function connection(machine: string) {
-    return new ServerConnection({
+    const server = new ServerConnection({
       machine,
       app: { name: "app", version: "2.0.0" },
       socket: "fake",
@@ -40,6 +40,13 @@ async function fixture() {
         };
       },
     });
+    const request = server.request.bind(server);
+    vi.spyOn(server, "request").mockImplementation((method, ...args) =>
+      method === "server.activity"
+        ? Promise.resolve({ outcome: "result", machine, connection: 1, result: { busy: false } })
+        : request(method, ...args),
+    );
+    return server;
   }
   const local = connection("local");
   const registry = new MachineRegistry({

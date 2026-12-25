@@ -1368,6 +1368,7 @@ function serverHandlers(
       busy:
         [
           setups,
+          devices,
           gitHubSignIn,
           mcp.list.oauth,
           clones,

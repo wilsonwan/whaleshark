@@ -176,21 +176,44 @@ function idleProblem({ name, connection }: Target) {
     : `The app cannot tell whether ${name} is idle.`;
 }
 
+export async function serverIdle(connection: ServerConnection) {
+  const reply = await connection.request("server.activity", {});
+  if (reply.outcome === "error") return reply.code === "unknown_method";
+  return reply.outcome === "result" && (reply.result as { busy: boolean }).busy === false;
+}
+
+function checkUpdateProbe(job: Job) {
+  const { action } = job.request;
+  if (handedActions.has(action) || action === "update") job.target.signInSignal.throwIfAborted();
+}
+
 function wait(job: Job) {
   const { connection, signal } = job.target;
   const { directory } = connection;
   return new Promise<Waiting>((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let generation = 0;
+    let watching = false;
+    async function poll(current: number, since?: number) {
+      const idle = await serverIdle(connection);
+      if (current !== generation) return;
+      const start = idle ? (since ?? Date.now()) : undefined;
+      if (start !== undefined && Date.now() - start >= 60_000) return finish("elapsed");
+      timer = setTimeout(() => void poll(current, start), 5_000);
+    }
     function changed() {
       const isIdle = updateActivity(connection) === "idle";
-      if (isIdle && timer && updateRevision(connection) === undefined) return;
+      if (isIdle && watching && updateRevision(connection) === undefined) return;
       clearTimeout(timer);
-      timer = isIdle ? setTimeout(() => finish("elapsed"), 60000) : undefined;
+      watching = isIdle;
+      generation++;
+      if (isIdle) void poll(generation);
     }
     const off = directory.onChange(changed);
     const abort = () => finish("cancel");
     function finish(why: Waiting) {
       off();
+      generation++;
       clearTimeout(timer);
       signal.removeEventListener("abort", abort);
       job.wake = undefined;
@@ -419,13 +442,15 @@ export class Setup {
     if (!queue) throw new SetupError(gone);
     signal.throwIfAborted();
     const live = connection.state.state === "connected" && connection.attempting;
-    return queue((deps: CarrierDeps, connected) =>
-      runRemote(deps, connected, {
+    return queue((deps: CarrierDeps, connected) => {
+      if (options.action === "probe") checkUpdateProbe(job);
+      return runRemote(deps, connected, {
         ...options,
         liveOnly: options.liveOnly || live,
         signInSignal: job.target.signInSignal,
         signal,
         guard: () => {
+          if (options.action === "probe") checkUpdateProbe(job);
           if (job.cancelled) throw new SetupError("Update cancelled.");
           options.guard?.();
         },
@@ -433,8 +458,8 @@ export class Setup {
           if (options.action === "install") job.wake = undefined;
           if (!job.wake) this.#progress(job, step);
         },
-      }),
-    );
+      });
+    });
   }
   async #probe(job: Job, kind: AttemptKind, liveOnly = false) {
     const { id, name, signal } = job.target;
@@ -456,6 +481,7 @@ export class Setup {
           this.#options.release,
         );
     signal.throwIfAborted();
+    checkUpdateProbe(job);
     job.report = info;
     if (info.system) this.#seen.set(signal, info.system);
     return info;
@@ -474,6 +500,7 @@ export class Setup {
     const { signal } = job.target;
     const facts = info.system ?? parseProbe(await this.#script(job, probeScript, kind, "probe"));
     signal.throwIfAborted();
+    checkUpdateProbe(job);
     this.#seen.set(signal, facts);
     return { info, facts };
   }
@@ -826,7 +853,15 @@ export class Setup {
     };
     if (waitForIdle) return this.#scheduled(job, info, install);
     if (exception) return this.#install(job, install, checkVersion);
-    if (update || original.state === "connected" || connection.state.state === "connected")
+    if (update) {
+      const guard = await this.#idle(target, true);
+      if (!(await serverIdle(connection))) {
+        request.when = "idle";
+        return this.#scheduled(job, info, install);
+      }
+      return this.#install(job, install, guard);
+    }
+    if (original.state === "connected" || connection.state.state === "connected")
       return this.#install(job, install, await this.#idle(target, true));
     return this.#install(job, installIfStopped, () => {
       if (
@@ -858,6 +893,10 @@ export class Setup {
       });
       const attempt = async () => {
         if (state.state !== "connected") throw new IdleChanged(idleProblem(target));
+        const current = this.#options.registry.target(target.id);
+        if (!current?.active || current.signal !== signal || current.connection !== connection)
+          return cancelled;
+        job.target = current;
         const latest = await this.#probe(job, "background", true);
         if (job.cancelled) return cancelled;
         if (state !== connection.state || revision !== updateRevision(connection))
@@ -871,6 +910,8 @@ export class Setup {
         if (staged.system && latest.system && cpu(staged.system.arch) !== cpu(latest.system.arch))
           return fail("The computer changed. Check again before updating.");
         const guard = await this.#idle(target, true);
+        if (why !== "now" && !(await serverIdle(connection)))
+          throw new IdleChanged(idleProblem(target));
         if (job.cancelled) return cancelled;
         return this.#install(job, install, guard);
       };
