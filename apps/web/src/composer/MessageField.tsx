@@ -12,6 +12,7 @@ import {
 } from "react";
 import {
   hasFeature,
+  ready,
   useConnection,
   useSource,
   useSourceState,
@@ -22,6 +23,7 @@ import { KeyHint } from "../ui/KeyHint";
 import { Revealed } from "../ui/Revealed";
 import { AttachmentChips } from "./AttachmentChips";
 import { KeyDialog, type PastedKey } from "./KeyDialog";
+import { retryRecording } from "./recording";
 import { addFiles } from "./attachments";
 import { ongoingSound, useUnheard } from "../dictation";
 import { activeRecording, hearsMicrophone } from "./dictate";
@@ -86,7 +88,8 @@ export function MessageField({
   const restore = useRef<typeof insertion>(undefined);
   const chooser = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
-  const lists = hasFeature(useConnection(), skillsFeature);
+  const connection = useConnection();
+  const lists = hasFeature(connection, skillsFeature);
   const skilled = !!agent && (lists || (!!target?.session && capabilities.commands));
   const suggestions = useSuggestions(
     field,
@@ -265,6 +268,11 @@ export function MessageField({
         />
         <AttachmentChips
           chips={chips}
+          retry={
+            offline || !ready(connection)
+              ? undefined
+              : (chip) => retryRecording(source, draft, chip)
+          }
           disabled={readOnly}
           remove={(chip) => {
             draft.remove(chip);

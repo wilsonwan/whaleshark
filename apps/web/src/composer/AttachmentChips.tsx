@@ -1,4 +1,4 @@
-import { CircleAlert, File, Image, LoaderCircle, X } from "lucide-react";
+import { CircleAlert, File, Image, LoaderCircle, RotateCw, X } from "lucide-react";
 import { useId, useState } from "react";
 import { lengthText } from "../dictation/wav";
 import { IconButton } from "../ui/IconButton";
@@ -16,10 +16,12 @@ const iconLabels: Partial<Record<Chip["state"], string>> = {
 function AttachmentChip({
   chip,
   remove,
+  retry,
   disabled,
 }: {
   chip: Chip;
   remove?: (chip: Chip) => void;
+  retry?: (chip: Chip) => void;
   disabled?: boolean;
 }) {
   const { file, state } = chip;
@@ -71,6 +73,14 @@ function AttachmentChip({
           </Tooltip>
         </>
       )}
+      {state === "failed" && chip.clip && (
+        <IconButton
+          label="Try again"
+          icon={<RotateCw />}
+          disabled={disabled || !retry}
+          onClick={() => retry?.(chip)}
+        />
+      )}
       {remove && (
         <IconButton
           label={`Remove ${file.name}`}
@@ -91,16 +101,18 @@ function AttachmentChip({
 export function AttachmentChips({
   chips,
   remove,
+  retry,
   disabled,
 }: {
   chips: readonly Chip[];
   remove?: (chip: Chip) => void;
+  retry?: (chip: Chip) => void;
   disabled?: boolean;
 }) {
   return chips.length ? (
     <div className="flex max-h-36 flex-wrap gap-1 overflow-y-auto">
       {chips.map((chip, index) => (
-        <AttachmentChip key={index} chip={chip} remove={remove} disabled={disabled} />
+        <AttachmentChip key={index} chip={chip} remove={remove} retry={retry} disabled={disabled} />
       ))}
     </div>
   ) : null;

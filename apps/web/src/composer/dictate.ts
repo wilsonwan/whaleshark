@@ -338,6 +338,15 @@ export function dictate(
             cleanUp: cleanUp && dictationMessage(cleanUp),
           },
         });
+      } else if (
+        reason === "finished" &&
+        replay &&
+        !Array.from(pieces.values()).some((piece) => piece.text.trim())
+      ) {
+        error(
+          draft,
+          send ? "Nothing was understood, so nothing was sent." : "No speech was recognised.",
+        );
       } else {
         const unsent = !send
           ? undefined

@@ -52,28 +52,51 @@ async function upload(
   return true;
 }
 
-/** Adds the recording to the draft. Resolves to whether it was uploaded. */
-async function attach(
+function attach(source: SessionSource, draft: Draft, samples: readonly Int16Array[]) {
+  return uploadClip(source, draft, {
+    durationMs: durationOf(samples),
+    levels: levelsOf(samples, levelBars),
+    wav: encodeWav(samples),
+  });
+}
+
+export function retryRecording(source: SessionSource, draft: Draft, chip: Chip) {
+  if (chip.state === "failed" && chip.clip && draft.read().chips.includes(chip))
+    void uploadClip(source, draft, chip.clip, chip);
+}
+
+async function uploadClip(
   source: SessionSource,
   draft: Draft,
-  samples: readonly Int16Array[],
-): Promise<boolean> {
-  const wav = encodeWav(samples);
-  const reason = refusal(draft.read().chips, wav.length);
+  clip: Clip,
+  previous?: Extract<Chip, { state: "failed" }>,
+) {
+  const { chips, dictation } = draft.read();
+  const file = { name: recordingName, size: clip.wav.length, kind: "audio" } as const;
+  const place = (chip: Chip) =>
+    previous ? chips.map((item) => (item === previous ? chip : item)) : [...chips, chip];
+  const reason = refusal(
+    chips.filter((item) => item !== previous),
+    file.size,
+  );
   if (reason) {
-    draft.update({ dictation: { kind: "error", message: reason } });
+    draft.update({
+      chips: place({ state: "failed", file, clip, message: reason }),
+      ...(previous && micBusy(dictation)
+        ? { failure: reason }
+        : { dictation: { kind: "error", message: reason } }),
+    });
     return false;
   }
   const finished = begin("upload");
   if (!finished) return false;
-  const clip: Clip = { durationMs: durationOf(samples), levels: levelsOf(samples, levelBars), wav };
-  const chip = {
-    state: "uploading",
-    file: { name: recordingName, size: wav.length, kind: "audio" },
-    controller: new AbortController(),
-    clip,
-  } as const;
-  draft.update({ chips: [...draft.read().chips, chip], failure: null });
+  const chip = { state: "uploading", file, controller: new AbortController(), clip } as const;
+  draft.update({
+    chips: place(chip),
+    failure: null,
+    ...(dictation?.kind === "error" &&
+      dictation.message === previous?.message && { dictation: undefined }),
+  });
   return upload(source, draft, chip, clip).finally(finished);
 }
 
@@ -87,8 +110,13 @@ export function recordClip(
   sessions: SessionSource,
   session: string,
 ) {
-  const { taking, dictation } = draft.read();
+  const { taking, dictation, chips } = draft.read();
   if (taking || micBusy(dictation)) return;
+  const reason = refusal(chips, wavHeaderBytes + Int16Array.BYTES_PER_ELEMENT);
+  if (reason) {
+    draft.update({ dictation: { kind: "error", message: reason } });
+    return;
+  }
   const begun = begin("dictation");
   if (!begun) return;
   const finished: () => void = begun;
@@ -136,7 +164,7 @@ export function recordClip(
     sent = draft.read().chips.find((chip) => !before.includes(chip));
     const arrived = await uploaded;
     if (phase !== "uploading") return;
-    if (!sent) return close(ours() && "The recording was not sent.");
+    if (sent?.state !== "uploading") return close(ours() && "The recording was not sent.");
     close(arrived ? undefined : "The recording was not uploaded, so nothing was sent.");
     if (arrived) send();
   }
@@ -217,18 +245,24 @@ export function replayMicrophone(samples: Int16Array, ended: () => void): Microp
     watchInputs: () => () => {},
     async start(_device, chunk, _unplugged, signal) {
       let at = 0;
+      let drained: (() => void) | undefined;
       const next = () => {
         if (signal.aborted || at >= samples.length) return;
         chunk(samples.slice(at, at + replayChunk));
         at += replayChunk;
-        if (at >= samples.length) ended();
+        if (at >= samples.length) (drained ?? ended)();
       };
       const timer = setInterval(next, replayEveryMs);
-      signal.addEventListener("abort", () => clearInterval(timer));
-      return async () => {
+      signal.addEventListener("abort", () => {
         clearInterval(timer);
-        if (at < samples.length && !signal.aborted) chunk(samples.slice(at));
-        at = samples.length;
+        drained?.();
+      });
+      return async () => {
+        if (at < samples.length && !signal.aborted)
+          await new Promise<void>((resolve) => {
+            drained = resolve;
+          });
+        clearInterval(timer);
       };
     },
   };
@@ -275,11 +309,16 @@ export async function turnIntoText(
     draft.update({ failure: "The recording could not be read." });
     return;
   }
-  if (!draft.read().chips.includes(chip)) return;
+  const currentChip = () =>
+    draft.read().chips.find((other) => (chip.clip ? other.clip === chip.clip : other === chip));
+  if (!currentChip()) return;
   field.focus();
   field.setSelectionRange(field.value.length, field.value.length);
   dictate(draft, target, home, sessions, id, field, newSession, {
     microphone: replayMicrophone(samples, () => activeRecording(draft)?.recording.finish()),
-    transcribed: () => draft.remove(chip),
+    transcribed: () => {
+      const current = currentChip();
+      if (current) draft.remove(current);
+    },
   });
 }
