@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import {
-  families,
+  listFamilies,
   projectName,
   runState,
   states,
@@ -242,7 +242,7 @@ export function AutomationList({
   const list = useRef<HTMLUListElement>(null);
   const sessions = useSourceState()?.sessions;
   const runs = useMemo(() => {
-    const tree = families(sessions);
+    const tree = listFamilies(sessions);
     const found = new Map<string, RunState>();
     for (const session of sessions ?? []) {
       const { automation } = session;
