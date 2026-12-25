@@ -641,6 +641,7 @@ function serverHandlers(
       running: (starter) => linkedWork.awaySessions.running(starter),
       modeChanged: (id) => linkedWork.awaySessions.modeChanged(id),
     },
+    workerCeiling: (id) => missions.workerCeiling(id),
     mission: (id, parent) => missions.of(id, parent),
     brief: (id) => missions.brief(id),
     archived: (id) => {
