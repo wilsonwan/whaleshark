@@ -29,7 +29,7 @@ class OtherComputers(
     private val list: ComputerList,
     private val entrance: Entrance,
     private val scope: CoroutineScope,
-    now: () -> Long,
+    private val now: () -> Long,
 ) {
     private val links = FollowedLinks(scope)
     val answering = Answering(links, scope, { list.app }, now)
@@ -98,7 +98,7 @@ class OtherComputers(
     fun connect(computers: List<ListedComputer>) {
         stop()
         attempt.value =
-            Connecting(computers, links, entrance, scope) { connection, computer ->
+            Connecting(computers, links, entrance, scope, now) { connection, computer ->
                 anew += connection
                 list.show(computer.id)
             }

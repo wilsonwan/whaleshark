@@ -44,7 +44,13 @@ class ConnectingTest {
         runTest(UnconfinedTestDispatcher()) { body() }
 
     private fun TestScope.connect(vararg computers: ListedComputer = arrayOf(kiln)) =
-        Connecting(computers.toList(), links, entrance, backgroundScope) { id, computer ->
+        Connecting(
+            computers.toList(),
+            links,
+            entrance,
+            backgroundScope,
+            testScheduler::currentTime,
+        ) { id, computer ->
             joined += id to computer
         }
 
@@ -241,5 +247,54 @@ class ConnectingTest {
         assertNull(links.of("access.cancel").firstOrNull())
         connecting.close()
         assertEquals(1, links.of("access.cancel").size)
+    }
+
+    @Test
+    fun aRequestUsesOnlyItsOriginalConnections() = test {
+        val first = links.add(lathe)
+        links.add(press)
+        connect()
+        links.drop(first)
+        links.add(lathe)
+        assertEquals(2, links.of("access.ask").size)
+    }
+
+    @Test
+    fun anUnansweredRequestExpiresAndIsTakenBack() = test {
+        links.add(lathe)
+        val connecting = connect()
+        advanceTimeBy(Access.lifetime)
+        runCurrent()
+        assertEquals(Ending.EXPIRED, connecting.end)
+        assertEquals(1, links.of("access.cancel").size)
+    }
+
+    @Test
+    fun anAnswerAtTheDeadlineIsTooLateEvenBeforeTheTimerRuns() = test {
+        val link = links.add(lathe)
+        val connecting = connect()
+        links.offer(link)
+        advanceTimeBy(Access.lifetime)
+        links.end(link, AccessOutcome(true, listOf(kiln.id)))
+        assertEquals(Ending.EXPIRED, connecting.end)
+    }
+
+    @Test
+    fun aFullServerDoesNotKeepAnExpiredRequestAlive() = test {
+        links.add(press).answers["access.ask"] = { null }
+        val carrier = links.add(lathe)
+        val connecting = connect()
+        assertEquals(ConnectStep.Asking(), connecting.step)
+        links.end(carrier, AccessOutcome(null))
+        assertEquals(Ending.EXPIRED, connecting.end)
+    }
+
+    @Test
+    fun losingTheCarrierWhileAnotherServerIsOpenMeansAskAgain() = test {
+        val carrier = links.add(lathe)
+        val connecting = connect()
+        links.add(press)
+        links.drop(carrier)
+        assertEquals(Ending.LOST, connecting.end)
     }
 }

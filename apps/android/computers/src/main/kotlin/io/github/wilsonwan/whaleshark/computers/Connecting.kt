@@ -116,6 +116,7 @@ internal constructor(
     private val links: ComputerLinks,
     private val entrance: Entrance,
     private val outside: CoroutineScope,
+    private val now: () -> Long,
     private val joined: (connection: String, ListedComputer) -> Unit,
 ) {
     private val scope =
@@ -207,7 +208,6 @@ internal constructor(
 
         /** The id of the request at each connection, or null until its server gave one. */
         private val carriers = linkedMapOf<ComputerLink, String?>()
-        private val refusing = mutableSetOf<ComputerLink>()
         private var heardEarly = emptyList<Pair<ComputerLink, Access.Heard>>()
         private var value: String? = null
         private var over = false
@@ -215,8 +215,22 @@ internal constructor(
         private var stops = emptyList<() -> Unit>()
         private var stopComparing: () -> Unit = {}
 
+        private val deadline = now() + Access.lifetime.inWholeMilliseconds
+        private val askingTimer = scope.launch {
+            delay(Access.lifetime)
+            finish(Ending.EXPIRED)
+        }
+
+        private fun hasEnded(): Boolean {
+            if (!over && now() >= deadline) finish(Ending.EXPIRED)
+            return over
+        }
+
         fun start() {
             stops = listOf(links.onChange(::look), links.onAsked(::hear))
+            val initial = links.all()
+            for (link in initial) carriers[link] = null
+            for (link in initial) carry(link)
             look()
         }
 
@@ -228,6 +242,7 @@ internal constructor(
             stopComparing()
             if (over) return
             over = true
+            askingTimer.cancel()
             stops.forEach { it() }
             for ((link, id) in carriers.toList()) if (id != null && link !== except)
                 takeBack(link, id)
@@ -239,14 +254,13 @@ internal constructor(
         }
 
         private fun look() {
-            if (over) return
+            if (hasEnded()) return
             val open = links.all()
             carriers.keys.retainAll { it in open }
-            for (link in open) if (link !in carriers) carry(link)
-            if (over || carriers.isNotEmpty()) return
+            if (carriers.isNotEmpty()) return
             val end =
                 when {
-                    value != null -> Ending.LOST
+                    open.isNotEmpty() || value != null -> Ending.LOST
                     links.hasOld() -> Ending.OLD_SERVERS
                     else -> Ending.NOT_CONNECTED
                 }
@@ -259,15 +273,14 @@ internal constructor(
         }
 
         private fun carry(link: ComputerLink) {
-            carriers[link] = null
             outside.launch {
+                if (hasEnded() || link !in carriers) return@launch
                 val id = link.request(Access.ask(commitment, asked.map { it.id }))
                 if (id == null) {
-                    if (!over && link in links.all()) refusing += link
-                    if (!over && refusing.containsAll(carriers.keys)) finish(Ending.LOST)
-                    return@launch
+                    carriers -= link
+                    return@launch look()
                 }
-                if (over) return@launch takeBack(link, id)
+                if (hasEnded()) return@launch takeBack(link, id)
                 if (link !in carriers) return@launch
                 carriers[link] = id
                 value?.let { open(link, it) }
@@ -283,7 +296,7 @@ internal constructor(
         }
 
         private fun hear(link: ComputerLink, heard: Access.Heard) {
-            if (over || link !in carriers) return
+            if (hasEnded() || link !in carriers) return
             val id = carriers[link]
             if (id == null) {
                 heardEarly = heardEarly + (link to heard)
