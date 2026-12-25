@@ -130,30 +130,40 @@ function SessionTerminals({
       ),
     };
   });
+  const controls = (
+    <div className="flex shrink-0 items-center gap-0.5">
+      <div ref={setMenu} />
+      <IconButton
+        label="New terminal"
+        icon={starting || listing ? <Clock /> : <Plus />}
+        disabled={!live || archived || starting || listing}
+        onClick={newTerminal}
+      />
+      {hide}
+    </div>
+  );
   return (
     <>
-      <div className="flex h-8 shrink-0 items-center gap-0.5 bg-fill px-2">
-        {selected ? (
-          <Tabs
-            aria-label="Terminals"
-            value={selected.id}
-            tabs={tabs}
-            onValueChange={(value) => {
-              requestFocus();
-              list.select(value);
-            }}
-          />
-        ) : null}
-        <div className="flex-1" />
-        <div ref={setMenu} />
-        <IconButton
-          label="New terminal"
-          icon={starting || listing ? <Clock /> : <Plus />}
-          disabled={!live || archived || starting || listing}
-          onClick={newTerminal}
+      {selected ? (
+        <Tabs
+          aria-label="Terminals"
+          className="shrink-0"
+          value={selected.id}
+          tabs={tabs}
+          bar={{
+            drags: false,
+            takesFocus: true,
+            className: "h-8 bg-fill px-2",
+            end: controls,
+          }}
+          onValueChange={(value) => {
+            requestFocus();
+            list.select(value);
+          }}
         />
-        {hide}
-      </div>
+      ) : (
+        <div className="flex h-8 shrink-0 items-center justify-end bg-fill px-2">{controls}</div>
+      )}
       <div className="sr-only" aria-live="polite">
         <span key={announcement.id}>{announcement.text}</span>
       </div>

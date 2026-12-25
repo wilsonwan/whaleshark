@@ -171,6 +171,33 @@ test("restoring a pane, list and create errors, retry, attach failure and loss",
   await user.click(button("Try again"));
   await ready();
 });
+test("terminals whose names do not fit are chosen from a menu, and get the keyboard", async () => {
+  const { user } = await start();
+  await user.click(toggle());
+  await ready();
+  await user.click(button("New terminal"));
+  await ready("Terminal 2");
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(130);
+  vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(130);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.dataset.tabSlot || this.role === "tab" ? 90 : 0;
+  });
+  await user.click(button("New terminal"));
+  await ready("Terminal 3");
+  expect(within(screen.getByRole("tablist", { name: "Terminals" })).getAllByRole("tab")).toEqual([
+    tab("Terminal 3"),
+  ]);
+  await user.click(button("More tabs"));
+  await user.click(await screen.findByRole("menuitem", { name: "Terminal 1" }));
+  await ready();
+  await waitFor(() => expect(document.activeElement).toBe(input()));
+  await user.click(button("More tabs"));
+  await screen.findByRole("menu");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(button("More tabs")));
+});
 test("agent marker, title, exit and immediate close", async () => {
   const { terminals, user } = await start();
   await user.click(toggle());
