@@ -8,6 +8,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -64,6 +65,7 @@ case "$*" in
   "lib/main.js install")
     mkdir -p "$PROGRAM/$VERSION/lib"
     cp node "$PROGRAM/$VERSION/node"
+    cp lib/main.js "$PROGRAM/$VERSION/lib/main.js"
     ln -sfn "$VERSION" "$PROGRAM/current"
     echo 'Service: started'
     echo 'Lingering is off' >&2
@@ -715,6 +717,42 @@ describe("a connection that is being added", () => {
       end: () => writeFileSync(join(f.home, "end"), ""),
     };
   }
+
+  test("a stopped service with a dangling current can restore only that release", async () => {
+    const id = await add();
+    checkoutService();
+    mkdirSync(f.program, { recursive: true });
+    const link = join(f.program, "current");
+    symlinkSync("1.2.3", link);
+    const broken = await f.probe();
+    await f.setup.invoke("install", id, "replace");
+    expect(readlinkSync(link)).toBe("1.2.3");
+    expect(broken).toMatchObject({ current: "1.2.3", service: true, incomplete: true });
+  });
+
+  test.each(["node", "lib/main.js"])("repair a release missing %s", async (file) => {
+    const id = await add();
+    checkoutService();
+    const dir = join(f.program, version);
+    makeBundle(dir, { version, files: { node: fakeNode } });
+    symlinkSync(version, join(f.program, "current"));
+    expect((await f.probe()).incomplete).toBeFalsy();
+    rmSync(join(dir, file));
+    expect((await f.probe()).incomplete).toBe(true);
+    expect(await f.setup.invoke("install", id, "replace")).toMatchObject({ ok: true });
+    expect(existsSync(join(dir, file))).toBe(true);
+  });
+
+  test("a dangling current matching the app restores the bundle", async () => {
+    const id = await add();
+    checkoutService();
+    mkdirSync(f.program, { recursive: true });
+    const link = join(f.program, "current");
+    symlinkSync(version, link);
+    expect(await f.setup.invoke("install", id, "replace")).toMatchObject({ ok: true });
+    expect(existsSync(join(f.program, version, "node"))).toBe(true);
+    expect(f.fileText("service")).toContain("--user is-active whaleshark-server.service");
+  });
 
   test("gets the server, and leaves nothing to dismiss", async () => {
     const id = await add();

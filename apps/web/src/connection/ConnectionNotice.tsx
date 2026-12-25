@@ -212,7 +212,7 @@ function ConnectionDetails({
           <p className="text-muted">{text.advice}</p>
           {actions && (
             <ServerSetup state={state}>
-              <Retry id={state.machine} />
+              {!installFailed && <Retry id={state.machine} />}
             </ServerSetup>
           )}
         </>
@@ -221,7 +221,7 @@ function ConnectionDetails({
       return (
         <>
           <p className="text-muted [overflow-wrap:anywhere] whitespace-pre-line">{state.message}</p>
-          {actions && <Retry id={state.machine} />}
+          {actions && !installFailed && <Retry id={state.machine} />}
         </>
       );
     case "incompatible":

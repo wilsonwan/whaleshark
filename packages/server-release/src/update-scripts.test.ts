@@ -169,6 +169,32 @@ describe.skipIf(process.platform !== "linux")("on the computer", () => {
     ]);
   });
 
+  test("a handover that finishes copying second cannot replace the winner", () => {
+    const bundle = join(home, "made", serverReleaseFileName(version, "x64").slice(0, -7));
+    script("winner", handOverScript(release, "x64", second, { by: "person", now: false }));
+    script("cp", 'winner > "$HOME/won" || exit 1\nexec /bin/cp "$@"');
+    const loser = handOver(first, { bundle });
+    expect(readFileSync(join(home, "won"), "utf8")).toBe("HANDED\n");
+    expect(loser).toMatchObject({ status: updateCodes.changed, stdout: "CHANGED\n" });
+    expect(lines()[0]).toContain(second);
+    expect(readFileSync(unitFile(), "utf8")).toContain(job(second));
+    expect(existsSync(job(first))).toBe(false);
+    expect(existsSync(join(program(), `.stage-${first}`))).toBe(false);
+  });
+
+  test("a second publication cannot start while the first is linking its job", () => {
+    script("other", handOverScript(release, "x64", second, { by: "person", now: false }));
+    script(
+      "ln",
+      `if [ "$2" = ".update-${first}" ]; then other > "$HOME/other"; fi
+exec /bin/ln "$@"`,
+    );
+    expect(handOver(first).status).toBe(0);
+    expect(readFileSync(join(home, "other"), "utf8")).toBe("CHANGED\n");
+    expect(lines()[0]).toContain(first);
+    expect(existsSync(job(second))).toBe(false);
+  });
+
   test("an app that does not know of an update leaves it alone", () => {
     handOver(first);
     expect(handOver(second)).toMatchObject({ status: updateCodes.changed, stdout: "CHANGED\n" });
@@ -193,6 +219,19 @@ describe.skipIf(process.platform !== "linux")("on the computer", () => {
     expect(handOver(first).status).toBe(updateCodes.notTaken);
     expect(readdirSync(program())).toEqual([]);
     expect(existsSync(unitFile())).toBe(false);
+  });
+
+  test("a replacement cannot publish while cancellation stops the service", () => {
+    expect(handOver(first).status).toBe(0);
+    script(
+      "replace",
+      handOverScript(release, "x64", second, { by: "person", now: false, replaces: first }),
+    );
+    script("systemctl", 'if [ "$2" = stop ]; then replace > "$HOME/reply"; fi\nexit 0');
+    expect(run(cancelUpdateScript(first)).status).toBe(0);
+    expect(readFileSync(join(home, "reply"), "utf8")).toBe("CHANGED\n");
+    expect(lines()[0]).toBe("update=none");
+    expect(existsSync(job(second))).toBe(false);
   });
 
   test("any app can cancel an update, once, and only before its install", () => {

@@ -340,7 +340,7 @@ test("a page joining after a held event gets a new snapshot on the same connecti
   expect(f.local.directory.activity).toBe("busy");
 });
 
-async function remoteSetup(windows = false) {
+async function remoteSetup(windows = false, stopped: boolean | "unavailable" = false) {
   let listener: Server;
   const platform = platformFor(windows ? "win32" : "linux", {
     file: () => true,
@@ -354,7 +354,10 @@ async function remoteSetup(windows = false) {
     prompts.attach({ show: vi.fn(), open: vi.fn() });
   }
   const remote = f.remote[0]!;
-  remote.hello(undefined, "1.0.0");
+  if (stopped === "unavailable")
+    remote.events.failed({ message: "Gone", outcome: { state: "unavailable", message: "Gone" } });
+  else if (stopped) remote.events.failed({ message: "", outcome: { state: "not-running" } });
+  else remote.hello(undefined, "1.0.0");
   await advance();
   const { spawn, spawned } = fakeSpawn();
   const target = f.registry.target(entry.id)!;
@@ -409,7 +412,7 @@ async function remoteSetup(windows = false) {
     "os=Linux\narch=x86_64\nlibc=glibc 2.28\nsystemd=yes\nlinger=yes\nfetch=curl\npackages=apt\ntools=sha256sum tar gzip\nfree=900000\ncurrent=1.0.0\nservice=yes\nupdate=none\nresult=none\n";
   const probe = setup.invoke("probe", entry.id, "background");
   await advance();
-  await reply();
+  if (!stopped) await reply();
   await finish(facts);
   expect((await probe).ok).toBe(true);
   return { setup, spawned, remote, reply, finish, facts, deps, prompts, listener: listener! };
@@ -815,3 +818,83 @@ test("disconnect dismisses a Windows setup question and ends its process before 
   spawned[0]!.child.end(0);
   prompts.close();
 });
+
+test("retry restores the missing service for the carried release", async () => {
+  const { setup, spawned, finish, facts } = await remoteSetup(false, true);
+  const installed = facts.replace("1.0.0", "2.0.0");
+  expect(f.registry.target(entry.id)!.connection.state.state).toBe("not-running");
+  const task = setup.invoke("install", entry.id);
+  await advance();
+  await finish(installed.replace("service=yes", "service=no"));
+  expect(spawned.at(-1)!.child.written[0]!.toString().includes("STEP download")).toBe(true);
+  await finish("STAGED /temporary\n");
+  expect(spawned.at(-1)!.child.written[0]!.toString()).toContain(
+    "is-active whaleshark-server.service",
+  );
+  await finish("STEP install\n");
+  await finish(installed);
+  expect(await task).toMatchObject({ ok: true, report: { system: { service: true } } });
+});
+
+test.each(["dismiss", "absent"])("a new page can recover confirmation until %s", async (clear) => {
+  const { setup, spawned, finish, facts } = await remoteSetup(false, true);
+  const task = setup.invoke("install", entry.id, "replace");
+  await advance();
+  await finish(facts.replace("current=1.0.0", "current=none"));
+  const download = spawned.at(-1)!.child;
+  download.out("WHALESHARK-SETUP\nSTEP download\n");
+  await advance();
+  const jobs = setup.jobs();
+  download.end(1);
+  await advance();
+  await finish(facts);
+  expect((await task).ok).toBe(false);
+  expect(jobs).toMatchObject([{ step: "download", installing: true, replace: true }]);
+  expect(setup.jobs()).toMatchObject([{ replace: true }]);
+  if (clear === "dismiss") expect((await setup.invoke("dismissInstall", entry.id)).ok).toBe(true);
+  else {
+    const probe = setup.invoke("probe", entry.id, "background");
+    await advance();
+    await finish(facts.replace("service=yes", "service=no"));
+    expect((await probe).ok).toBe(true);
+  }
+  expect(setup.jobs()).toEqual([]);
+});
+
+test.each([true, "unavailable"] as const)(
+  "retry finishes a confirmed replacement after enable fails with stopped=%s",
+  async (stopped) => {
+    const { setup, spawned, finish, facts } = await remoteSetup(false, stopped);
+    const installed = facts.replace("1.0.0", "2.0.0");
+    const first = setup.invoke("install", entry.id, "replace");
+    await advance();
+    await finish(
+      stopped === true
+        ? facts.replace("current=1.0.0", "current=none")
+        : installed + "incomplete=yes\n",
+    );
+    await finish("STAGED /temporary\n");
+    await finish("STEP install\n", 5);
+    await finish(installed);
+    expect(await first).toMatchObject({
+      ok: false,
+      report: { current: "2.0.0", system: { service: true } },
+    });
+    if (stopped === true) {
+      expect(setup.jobs()).toMatchObject([{ machine: entry.id, installing: true, replace: true }]);
+      expect(await setup.invoke("resume", entry.id)).toEqual(await first);
+    }
+    const retry = setup.invoke("install", entry.id, "replace");
+    await advance();
+    await finish(installed);
+    expect(spawned.at(-1)!.child.written[0]!.toString().includes("STEP download")).toBe(true);
+    await finish("STAGED /temporary\n");
+    expect(spawned.at(-1)!.child.written[0]!.toString()).toContain(
+      "is-active whaleshark-server.service",
+    );
+    await finish("STEP install\n");
+    await finish(installed);
+    expect((await retry).ok).toBe(true);
+    expect(setup.jobs()).toEqual([]);
+  },
+);

@@ -1,7 +1,7 @@
 export {
   cannotStart,
   neededFree,
-  probeScript,
+  desktopProbeScript as probeScript,
   lingerScript,
   rollbackScript,
   scripts,
