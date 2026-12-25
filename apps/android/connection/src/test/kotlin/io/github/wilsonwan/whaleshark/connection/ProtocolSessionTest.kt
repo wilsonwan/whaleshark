@@ -62,6 +62,7 @@ class ProtocolSessionTest {
                     "side-chats",
                     "file-names",
                     "go-on",
+                    "sessions-go-on",
                     "going-back",
                     "agent-fields",
                     "github-sign-in",

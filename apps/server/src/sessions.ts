@@ -2993,6 +2993,13 @@ export class Sessions implements ToolSessions {
     );
   }
 
+  /** Whether an agent is in the middle of a step, and does not wait for the person. */
+  get midStep(): boolean {
+    return [...this.#sessions.values()].some(
+      ({ turn, timeline }) => turn?.requests.size === 0 && timeline.hasRunningTool(),
+    );
+  }
+
   /**
    * Closes every adapter session, for a server that stops. What waits in a batch is committed,
    * and a working session stays `working` in the database, for the next start to settle.

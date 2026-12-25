@@ -167,6 +167,7 @@ describe("hello and ping", () => {
         "build-files",
         "file-names",
         "go-on",
+        "sessions-go-on",
         "project-places",
         "skills",
         "project-choices",

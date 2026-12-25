@@ -1223,6 +1223,7 @@ function serverHandlers(
           schedules,
           underway,
         ].some(({ busy }) => busy) || (await terminals.busy()),
+      midStep: sessions.midStep,
     }),
     ...createTerminalHandlers(terminals),
     ...createDeviceHandlers(devices, sessions.builds),

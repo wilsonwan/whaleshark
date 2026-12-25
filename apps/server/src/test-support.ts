@@ -472,11 +472,12 @@ export async function listenFakeServer(
   answer: (
     method: string,
   ) => Record<string, unknown> | Promise<Record<string, unknown>> = () => ({}),
+  features: string[] = [],
 ): Promise<Server> {
   const server = createServer((socket) => {
     socket.on("error", () => {});
     const app = { name: "fake", version: typeof version === "string" ? version : version() };
-    const hello: Hello = { type: "hello", protocol, features: [], app };
+    const hello: Hello = { type: "hello", protocol, features, app };
     socket.write(concatBytes(preamble, encodeMessage(hello)));
     const reader = new MessageReader();
     socket.on("data", (chunk: Buffer) => {

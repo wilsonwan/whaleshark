@@ -122,6 +122,7 @@ describe("client connection", () => {
           "file-names",
           "message-keys",
           "go-on",
+          "sessions-go-on",
           "project-places",
           "skills",
           "project-choices",

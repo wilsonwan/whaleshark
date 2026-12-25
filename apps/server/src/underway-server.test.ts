@@ -10,6 +10,7 @@ import {
   start,
   startSession,
   useSessionServers,
+  waitForState,
 } from "./test-session-server.ts";
 import type { ProtocolClient } from "./test-support.ts";
 
@@ -65,4 +66,18 @@ test("the server is busy while a worktree is made", async () => {
   give("made");
   await started;
   expect(await isBusy(client)).toBe(false);
+});
+
+test("an agent in the middle of a step is told, and one that waits for the person is not", async () => {
+  const client = await connect();
+  const isMidStep = async () => (await client.client.call("server.activity", {})).midStep;
+  const asks = await startSession(client, "fake", project, "ask");
+  await client.client.call("sessions.send", { session: asks, text: "edit" });
+  await waitForState(client, asks, "needs-you");
+  expect(await isMidStep()).toBe(false);
+  const works = await startSession(client, "fake", project);
+  await client.client.call("sessions.send", { session: works, text: "steps" });
+  await expect.poll(isMidStep).toBe(true);
+  await client.client.call("sessions.stop", { session: works });
+  await expect.poll(isMidStep).toBe(false);
 });

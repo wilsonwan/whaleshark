@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.connection
 
 import io.github.wilsonwan.whaleshark.protocol.AppInfo
+import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
 
 /** Each time is in milliseconds since the epoch. */
 sealed interface MachineState {
@@ -45,3 +46,7 @@ sealed interface MachineState {
     /** [message] is at most [MAX_MESSAGE_LENGTH] characters. */
     data class Failed(val message: String, val nextAttemptAt: Long) : MachineState
 }
+
+/** Whether every session there goes on by itself after an update of the server. */
+val MachineState?.sessionsGoOn
+    get() = this is MachineState.Connected && SESSIONS_GO_ON in features

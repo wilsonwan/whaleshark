@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.sessionsGoOn
 import io.github.wilsonwan.whaleshark.protocol.BackgroundKind
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 private const val MOST_NAMES = 3
+internal const val QUIET_WORDS = "Waits for a quiet moment"
 
 /** The update of the server of one computer, the same wherever the app shows it. */
 internal interface ServerUpdates {
@@ -86,7 +88,8 @@ internal fun Machine.updateWords() =
     when (updateStage()) {
         UpdateStage.None -> null
         is UpdateStage.Older -> "The server is older"
-        is UpdateStage.Waiting -> waitingWords(directory().working())
+        is UpdateStage.Waiting ->
+            if (state().sessionsGoOn) QUIET_WORDS else waitingWords(directory().working())
         is UpdateStage.Updating -> "Updating the server…"
         is UpdateStage.Failed -> "The update did not work"
     }
@@ -180,7 +183,12 @@ private fun WaitingUpdate(machine: Machine) {
     asking?.let { AskToStop(it, { asking = null }, updates::updateNow) }
 }
 
-private fun Machine.working() = sessions?.link?.directory?.snapshot?.value?.working().orEmpty()
+/** The sessions there that an update stops. */
+private fun Machine.working(): List<EntityData.Session> {
+    val link = sessions?.link ?: return emptyList()
+    if (link.state.value.sessionsGoOn) return emptyList()
+    return link.directory.snapshot.value.working()
+}
 
 internal fun whatStops(computer: String, working: List<EntityData.Session>): String {
     if (working.isEmpty())

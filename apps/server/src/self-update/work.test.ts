@@ -1,6 +1,6 @@
 import type { Server } from "node:net";
 import { join } from "node:path";
-import { errorCode, settingsEntityId } from "@whaleshark/protocol";
+import { errorCode, sessionsGoOnFeature, settingsEntityId } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { listenFakeServer, temporaryFolder } from "../test-support.ts";
 import { WorkWatch } from "./work.ts";
@@ -46,19 +46,34 @@ const settings = (updateByItself?: boolean) => ({
 async function serve(
   answers: { entities?: object[]; reset?: boolean; activity?: Record<string, unknown> },
   protocol = 1,
+  features: string[] = [],
 ) {
   let seq = 0;
-  server = await listenFakeServer(join(root, "s"), protocol, "1.0.0", (method) => {
+  const answer = (method: string) => {
     if (method === "server.activity") return answers.activity ?? { busy: false };
     const { entities = [], reset = seq === 0 } = answers;
     answers.entities = [];
     return { epoch: "e", seq: ++seq, reset, entities };
-  });
+  };
+  server = await listenFakeServer(join(root, "s"), protocol, "1.0.0", answer, features);
   return answers;
 }
 
 test("no socket is a server that is stopped", async () => {
   expect(await watch.look()).toEqual({ kind: "stopped" });
+});
+
+test("the sessions of a server that lets them go on do not count, but the rest does", async () => {
+  const answers = await serve(
+    { entities: [session("s_1", "working"), session("s_2", "needs-you")] },
+    1,
+    [sessionsGoOnFeature],
+  );
+  expect(await watch.look()).toMatchObject({ kind: "idle" });
+  answers.activity = { busy: false, midStep: true };
+  expect(await watch.look()).toMatchObject({ kind: "idle", midStep: true });
+  answers.activity = { busy: true, midStep: true };
+  expect((await watch.look()).kind).toBe("busy");
 });
 
 test("a session that works or waits for an answer makes the server busy until it ends", async () => {

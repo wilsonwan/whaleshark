@@ -1,3 +1,4 @@
+import { sessionsGoOnFeature } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { platformFor } from "../platform";
 import { duplexPair } from "node:stream";
@@ -158,6 +159,28 @@ test.each(["needs-you", "working", "background"])(
     expect(f.install).not.toHaveBeenCalled();
   },
 );
+test("sessions that go on after an update neither refuse nor delay it, but hold a rollback", async () => {
+  f.socket().end();
+  await advance(1000);
+  f.socket().hello(undefined, "1.0.0", [sessionsGoOnFeature]);
+  await advance();
+  await f.watch();
+  f.changed(1, "working");
+  expect(f.local.directory.activity).toBe("busy");
+  const later = f.update("idle");
+  await advance(30_000);
+  f.changed(2, "needs-you");
+  await advance(30_000);
+  await f.reply(3, "working");
+  expect((await later).ok).toBe(true);
+  const now = f.update("now");
+  await advance();
+  f.changed(3, "needs-you");
+  await f.reply(4, "working");
+  expect((await now).ok).toBe(true);
+  expect(f.install).toHaveBeenCalledTimes(2);
+});
+
 test("an idle wait stays with the original machine, resets on activity and rechecks after 60 seconds", async () => {
   await f.watch();
   const update = f.update("idle");

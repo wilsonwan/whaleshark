@@ -74,7 +74,8 @@ internal constructor(
         get() = machine.name
 
     private val carried = release?.let { ServerVersion.parse(it.version) }
-    private val idle = IdleChecks(machine)
+    private val idle = IdleChecks(machine, forUpdate = true)
+    private val idleToRollBack = IdleChecks(machine, forUpdate = false)
     private val lock = Any()
     private var reading: Reading? = null
     private var plan: Plan? = null
@@ -158,6 +159,7 @@ internal constructor(
                 status = status,
                 message = facts.message(status, name, attempt?.state, carried),
                 idle = idle.status(observed.target),
+                idleToRollBack = idleToRollBack.status(observed.target),
                 confirmation = if (exception) confirmation(name) else null,
             )
     }
@@ -323,9 +325,9 @@ internal constructor(
         return answer
     }
 
-    private fun idleFailure(target: VerifiedTarget) =
+    private fun idleFailure(target: VerifiedTarget, checks: IdleChecks = idle) =
         Outcome.Failure(
-            if (idle.status(target) == Idle.BUSY)
+            if (checks.status(target) == Idle.BUSY)
                 "An agent is working on $name. Update when it finishes."
             else "The app cannot tell whether $name is idle."
         )
@@ -671,9 +673,12 @@ internal constructor(
             }
         }
 
-        private suspend fun fresh(stamp: IdleReading): Long =
-            idle.refresh(stamp)
-                ?: throw Stop(idleFailure(stamp.attempt.target), restart = stamp.foreground != null)
+        private suspend fun fresh(stamp: IdleReading, checks: IdleChecks = idle): Long =
+            checks.refresh(stamp)
+                ?: throw Stop(
+                    idleFailure(stamp.attempt.target, checks),
+                    restart = stamp.foreground != null,
+                )
 
         private suspend fun SetupRunner.installChecked(
             stage: Stage,
@@ -762,7 +767,8 @@ internal constructor(
             live()
             val stamp =
                 if (action == Action.ROLLBACK)
-                    idle.read(shown.target, false) ?: throw Stop(idleFailure(shown.target))
+                    idleToRollBack.read(shown.target, false)
+                        ?: throw Stop(idleFailure(shown.target, idleToRollBack))
                 else null
             return open(true, shown.target) {
                 val preview = rollbackPreview(::live).value()
@@ -776,12 +782,13 @@ internal constructor(
                     return@open Outcome.Reviewed(preview)
                 }
                 if (preview != shown.plan) refuse(REVIEW)
-                val subscription = fresh(stamp)
+                val subscription = fresh(stamp, idleToRollBack)
                 val result =
                     rollback(
                         guard {
                             live()
-                            if (!idle.current(stamp, subscription)) throw Stop(idleFailure(target))
+                            if (!idleToRollBack.current(stamp, subscription))
+                                throw Stop(idleFailure(target, idleToRollBack))
                             launch(attempt)
                         }
                     )

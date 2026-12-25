@@ -88,15 +88,18 @@ If you see **This build of the app has no server to install**,
 ### Updates of the server
 
 When the app on your phone or your desktop is newer than the server on a computer, it updates the
-server by itself once nothing has run there for a minute. If that did not work, the computer's row says so, and **Try again** starts
-it once more. Press the computer to see why. To decide yourself, open **Settings**, then
+server by itself at a quiet moment. Agents need not finish first: they go on by themselves after the
+update. If that did not work, the computer's row says so, and **Try again** starts it once more. Press the computer to see why. To decide yourself, open **Settings**, then
 **Connections**, then the computer, and switch off **Update by itself**.
 
 You can also press **Update** next to the computer there, or on a page that needs a
 newer server. **Update all**, above the computers, does every one at once.
 
-- If something runs there, the update waits until that is done. **Update now** does not wait, and says
-  first what it would stop. **Cancel** drops it.
+- If something of your own runs there, such as a command in a terminal, a dictation or a download, the
+  update waits until that is done, and then for a minute without one. **Update now** does not wait, and
+  says first what it would stop. **Cancel** drops it.
+- For an agent that is in the middle of a command, it waits a minute at most.
+- A server from before this was possible still waits until its agents are done.
 - You can close the app. The computer finishes the update alone. Only where it says **Keep the app
   open** must it stay open.
 - If the new server does not start, the computer goes back to the one it had.
