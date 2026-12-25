@@ -1,4 +1,5 @@
 import { expect, test } from "vite-plus/test";
+import { draftFor } from "../composer/drafts";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { fakeMachines, forgeId, anvilId, localSummary, sshSummary } from "../test/machines";
 import { computerOf, connectionTo, oncePerComputer } from "./computer";
@@ -17,6 +18,28 @@ function follow(...first: ReturnType<typeof local>[]) {
   machines.set(first);
   return machines;
 }
+
+test("an interrupted recording stays with its draft across disconnect, but not deletion or server replacement", () => {
+  const connected = { ...forge(server), route: 1 };
+  const machines = follow(connected);
+  const controller = new AbortController();
+  const clip = { wav: new Uint8Array([1, 2]), durationMs: 1000, levels: [1] };
+  const file = { name: "Recording.wav", size: clip.wav.length, kind: "audio" } as const;
+  const draft = () => draftFor("a", forgeId);
+  const reconnect = { ...connected, route: 2 };
+  draft().update({ chips: [{ state: "uploading", file, clip, controller }] });
+  machines.set([{ ...reconnect, active: false }]);
+  expect(controller.signal.aborted).toBe(true);
+  machines.set([reconnect]);
+  expect(draft().read().chips).toEqual([expect.objectContaining({ state: "failed", clip })]);
+  expect(draftFor("a", anvilId).read().chips).toEqual([]);
+  expect(draftFor("b", forgeId).read().chips).toEqual([]);
+  machines.set([{ ...reconnect, serverId: other }]);
+  expect(draft().read().chips).toEqual([]);
+  draft().update({ chips: [{ state: "failed", file, clip, message: "Interrupted" }] });
+  machines.set([]);
+  expect(draft().read().chips).toEqual([]);
+});
 
 const stored = (key: string) => localStorage.getItem("whaleshark.setting." + key);
 

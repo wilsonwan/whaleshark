@@ -339,7 +339,12 @@ export class Draft {
     for (const chip of this.#state.chips) {
       if (chip.state !== "uploading") continue;
       chip.controller.abort();
-      this.finish(chip, { state: "failed", file: chip.file, message: appFailures.connection_lost });
+      this.finish(chip, {
+        state: "failed",
+        file: chip.file,
+        clip: chip.clip,
+        message: appFailures.connection_lost,
+      });
     }
   }
 }
@@ -453,10 +458,18 @@ export function dropMachineUploads(machine: string) {
 }
 
 /** Lets go of a connection's drafts, which come back from the store when it is used again. */
-export function closeMachineDrafts(machine: string) {
+export function closeMachineDrafts(machine: string, keepRecordings = false) {
   dropMachineUploads(machine);
+  const previous = drafts.get(machine);
   drafts.delete(machine);
   forgetCorrections(machine);
+  if (!keepRecordings || !previous) return;
+  for (const [session, draft] of previous) {
+    const recordings = draft.read().chips.filter((chip) => chip.state === "failed" && chip.clip);
+    if (!recordings.length) continue;
+    const reopened = draftFor(session, machine);
+    reopened.update({ chips: [...reopened.read().chips, ...recordings] });
+  }
 }
 
 export function deleteMachineDrafts(machine: string) {

@@ -1,8 +1,12 @@
+import { dictationAudioParamsSchema, maxMessageAttachmentBytes } from "@whaleshark/protocol";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { browserMicrophone, type Microphone } from "../dictation/microphone";
 import { createMockDictationSource } from "../dictation/mock-source";
+import { encodeWav } from "../dictation/wav";
+import { createMachinesStore } from "../machines/store";
+import { fakeMachines, sshSummary } from "../test/machines";
 import { createWorkspace } from "../machines/workspace";
 import { createMockSource } from "../sessions/mock";
 import { failed, ok, type Outcome } from "../sessions";
@@ -12,7 +16,7 @@ import { fakeDesktopWindow, goBack, renderApp, showView } from "../test/app";
 import { machinesConnected } from "../test/connections";
 import { project, session } from "../test/sessions";
 import { userItem } from "../test/timeline";
-import { setDraft } from "./drafts";
+import { draftFor, setDraft, uploaded } from "./drafts";
 import { hush, voice } from "../test/sound";
 import { restoreRealTimers } from "../test/timers";
 
@@ -1180,7 +1184,7 @@ describe("away from its box", () => {
 describe("sending a recording as it is", () => {
   const chip = () => screen.getByRole("group", { name: /^Recording\.wav/ });
 
-  async function setupRecording(model: string | null) {
+  async function setupRecording(model: string | null, pieces = ["Hello", "world"]) {
     const source = createMockSource({
       projects: [project("p1")],
       sessions: [session("a", { model })],
@@ -1192,7 +1196,7 @@ describe("sending a recording as it is", () => {
       return async () => {};
     });
     const dictation = createMockDictationSource({
-      pieces: ["Hello", "world"],
+      pieces,
       ticker: (tick) => {
         ticks.add(tick);
         return () => ticks.delete(tick);
@@ -1220,6 +1224,7 @@ describe("sending a recording as it is", () => {
     };
     return {
       source,
+      dictation,
       send,
       upload,
       start,
@@ -1228,6 +1233,180 @@ describe("sending a recording as it is", () => {
       chunk: () => chunk(new Int16Array(16_000)),
     };
   }
+
+  function fillAttachments(count = 10, size = 1) {
+    const chips = uploaded(
+      Array.from({ length: count }, (_, i) => ({
+        id: String(i),
+        name: `note${i}.txt`,
+        kind: "file",
+        mediaType: null,
+        size,
+      })),
+    );
+    act(() => draftFor("a", "local").update({ chips }));
+  }
+
+  test("a full message refuses recording before opening the microphone", async () => {
+    writeSavedSetting("dictation.sendRecordings", true);
+    const { start } = await setupRecording("sample-ear");
+    fillAttachments();
+    await click("Record");
+    expect(start).not.toHaveBeenCalled();
+    expect(bar().textContent).toContain("A message takes at most 10 attachments.");
+  });
+
+  test("a message with only 45 bytes free refuses recording before opening the microphone", async () => {
+    writeSavedSetting("dictation.sendRecordings", true);
+    const { start } = await setupRecording("sample-ear");
+    fillAttachments(5, (maxMessageAttachmentBytes - 45) / 5);
+    await click("Record");
+    expect(start).not.toHaveBeenCalled();
+    expect(bar().textContent).toContain("The limit for a message is 50 MiB.");
+  });
+
+  const retry = () =>
+    act(async () => {
+      fireEvent.click(within(chip()).getByRole("button", { name: "Try again" }));
+    });
+
+  async function recoverWhileUploading() {
+    writeSavedSetting("dictation.sendRecordings", true);
+    const { source, chunk, upload, tick } = await setupRecording("sample-ear", ["Hello"]);
+    const pending = deferred<Awaited<ReturnType<typeof source.uploadRecording>>>();
+    upload.mockResolvedValueOnce(failed("Interrupted")).mockReturnValueOnce(pending.promise);
+    await click("Record");
+    await act(async () => chunk());
+    await click("Stop recording");
+    expect(chip().getAttribute("aria-label")).toMatch(/recording, failed$/);
+    await retry();
+    expect(chip().getAttribute("aria-label")).toMatch(/recording, uploading$/);
+    return { source, tick, pending };
+  }
+
+  test("a recovered recording stays playable if the connection drops during upload", async () => {
+    const { source } = await recoverWhileUploading();
+    act(() => draftFor("a", "local").dropUploads());
+    expect(chip().getAttribute("aria-label")).toMatch(/recording, failed$/);
+    expect(button("Play the recording, 0:01").hasAttribute("data-disabled")).toBe(false);
+    await retry();
+    expect(source.uploadRecording).toHaveBeenCalledTimes(3);
+    await waitFor(() => expect(chip().getAttribute("aria-label")).toMatch(/recording, ready$/));
+  });
+
+  test("a recovered recording that finishes uploading during conversion is replaced by its words", async () => {
+    const { source, tick, pending } = await recoverWhileUploading();
+    await act(async () => {
+      await source.setModel("a", null, null);
+    });
+    await click("Turn into text");
+    await act(async () =>
+      pending.resolve(
+        ok({
+          id: "recording",
+          name: "Recording.wav",
+          kind: "audio",
+          mediaType: "audio/wav",
+          size: 32_044,
+          durationMs: 1000,
+        }),
+      ),
+    );
+    expect(chip().getAttribute("aria-label")).toMatch(/recording, ready$/);
+    await waitFor(() => writing());
+    await tick();
+    expect(field().value).toBe("Hello");
+    expect(screen.queryByRole("group", { name: /^Recording\.wav/ })).toBeNull();
+  });
+
+  test("Try again checks the limit and uploads only after room is made", async () => {
+    writeSavedSetting("dictation.sendRecordings", true);
+    const { chunk, upload } = await setupRecording("sample-ear");
+    await click("Record");
+    fillAttachments();
+    await act(async () => chunk());
+    await click("Stop recording");
+    expect(upload).not.toHaveBeenCalled();
+    expect(button("Play the recording, 0:01").disabled).toBe(false);
+    await click("Dismiss");
+    await retry();
+    expect(upload).not.toHaveBeenCalled();
+    expect(bar().textContent).toContain("A message takes at most 10 attachments.");
+    expect(chip().getAttribute("aria-label")).toMatch(/recording, failed$/);
+    await click("Remove note0.txt");
+    expect(upload).not.toHaveBeenCalled();
+    await retry();
+    await waitFor(() => expect(chip().getAttribute("aria-label")).toMatch(/recording, ready$/));
+  });
+
+  test("Try again keeps the recording in place and is disabled offline", async () => {
+    const { source } = await setup();
+    const upload = vi.spyOn(source, "uploadRecording");
+    const wav = encodeWav([new Int16Array(16_000)]);
+    const clip = { wav, durationMs: 1000, levels: [1] };
+    const file = { name: "Recording.wav", size: wav.length, kind: "audio" } as const;
+    const draft = draftFor("a", "local");
+    act(() => {
+      source.disconnect();
+      draft.update({
+        chips: [
+          { state: "failed", file, clip, message: "Interrupted" },
+          {
+            state: "failed",
+            file: { name: "note.txt", size: 1, kind: "file" },
+            message: "Interrupted",
+          },
+        ],
+      });
+    });
+    expect(button("Try again").hasAttribute("data-disabled")).toBe(true);
+    act(() => source.reconnect());
+    expect(upload).not.toHaveBeenCalled();
+    await retry();
+    expect(upload.mock.calls[0]?.[1]).toBe(wav);
+    await waitFor(() => expect(chip().getAttribute("aria-label")).toMatch(/recording, ready$/));
+    expect(draft.read().chips.map((item) => item.file.name)).toEqual(["Recording.wav", "note.txt"]);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  test("Try again uploads a kept recording after disconnect and reconnect", async () => {
+    writeSavedSetting("dictation.sendRecordings", true);
+    const { chunk, upload } = await setupRecording("sample-ear");
+    const row = sshSummary("local", "Forge", undefined, { route: 1 });
+    const machines = fakeMachines([row]);
+    onTestFinished(createMachinesStore(machines.part).start());
+    machines.set([row]);
+    await click("Record");
+    fillAttachments();
+    await act(async () => chunk());
+    await click("Stop recording");
+    await show({ kind: "usage" });
+    machines.set([{ ...row, active: false, route: 2 }]);
+    machines.set([{ ...row, route: 2 }]);
+    await goTo("a");
+    await click("Remove note0.txt");
+    expect(upload).not.toHaveBeenCalled();
+    await retry();
+    await waitFor(() => expect(chip().getAttribute("aria-label")).toMatch(/recording, ready$/));
+    expect(upload).toHaveBeenCalledOnce();
+  });
+
+  test("a recording too large for the remaining space can be recovered without sending", async () => {
+    writeSavedSetting("dictation.sendRecordings", true);
+    const { chunk, upload, send } = await setupRecording("sample-ear");
+    fillAttachments(5, maxMessageAttachmentBytes / 5 - 100);
+    await click("Record");
+    await act(async () => chunk());
+    await click("Send");
+    expect(bar().textContent).toContain("The limit for a message is 50 MiB.");
+    expect(upload).not.toHaveBeenCalled();
+    await click("Remove note0.txt");
+    expect(upload).not.toHaveBeenCalled();
+    await retry();
+    await waitFor(() => expect(chip().getAttribute("aria-label")).toMatch(/recording, ready$/));
+    expect(send).not.toHaveBeenCalled();
+    idle();
+  });
 
   test("a recording goes on when another page is opened, and is attached where it was started", async () => {
     elsewhere("dictation.sendRecordings", true);
@@ -1332,6 +1511,53 @@ describe("sending a recording as it is", () => {
     await click("Dictate");
     hearing();
     expect(upload).not.toHaveBeenCalled();
+  });
+
+  test("an empty transcription keeps the recording and explains why", async () => {
+    writeSavedSetting("dictation.sendRecordings", true);
+    const { source, tick, record } = await setupRecording("sample-ear", []);
+    await record();
+    await act(async () => {
+      await source.setModel("a", null, null);
+    });
+    change("Note");
+    await click("Turn into text");
+    await waitFor(() => writing());
+    await tick();
+    expect(field().value).toBe("Note");
+    expect(chip()).toBeTruthy();
+    expect(bar().textContent).toContain("No speech was recognised.");
+  });
+
+  test("stopping conversion early sends the whole recording in valid chunks", async () => {
+    writeSavedSetting("dictation.sendRecordings", true);
+    const { source, dictation, tick, chunk } = await setupRecording("sample-ear");
+    const audio = vi.spyOn(dictation, "audio");
+    const finish = vi.spyOn(dictation, "finish");
+    await click("Record");
+    await act(async () => {
+      chunk();
+      chunk();
+      chunk();
+    });
+    await click("Stop recording");
+    await act(async () => {
+      await source.setModel("a", null, null);
+    });
+    await click("Turn into text");
+    await waitFor(() => expect(audio.mock.calls.length).toBeGreaterThanOrEqual(10));
+    await tick();
+    await click("Stop dictation");
+    await waitFor(() => expect(finish).toHaveBeenCalledOnce());
+    let bytes = 0;
+    for (const [request] of audio.mock.calls) {
+      expect(dictationAudioParamsSchema.safeParse(request).success).toBe(true);
+      bytes += atob(request.pcm).length;
+    }
+    expect(bytes).toBe(3 * 16_000 * 2);
+    await tick();
+    expect(field().value).toBe("Hello world");
+    expect(screen.queryByRole("group", { name: /^Recording\.wav/ })).toBeNull();
   });
 
   test("a model changed to one that cannot hear says so, holds Send, and turns the recording into text", async () => {

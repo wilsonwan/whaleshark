@@ -32,6 +32,8 @@ should be and what must stay as it is.
 - On the desktop you can open another page while you speak. A bar at the top shows that Whaleshark
   listens and which session it writes to. Press **Go back** to see the text, or **Stop** when you are
   done. The text waits in its box until you send it.
+- If a recording fails to upload, reconnect or make room in the message, then press **Try again**
+  beside the recording.
 - Press **Voice conversation**, at the end of an empty message box, to talk and hear the answers. In a
   new session, the first thing you say starts it. In **Settings**, then **Read aloud**, choose what
   reads: a model on a computer, a cloud service, or this device's voice.
