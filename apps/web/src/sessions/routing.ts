@@ -76,6 +76,7 @@ export function routed(
       entity(params.session, (source, session) => source.watch({ ...params, session })),
     links: (method, params) =>
       entity(params.session, (source, session) => source.links(method, { ...params, session })),
+    keep: (id, kept) => entity(id, (s, key) => s.keep(key, kept)),
     pin: (id) => entity(id, (s, key) => s.pin(key)),
     unpin: (id) => entity(id, (s, key) => s.unpin(key)),
     rename: (id, title) => entity(id, (s, key) => s.rename(key, title)),
@@ -188,6 +189,7 @@ export function routed(
     requestDetails: (id, request) => entity(id, (s, key) => s.requestDetails(key, request)),
     setMode: (id, mode) => entity(id, (s, key) => s.setMode(key, mode)),
     readPicture: (id, ...args) => entity(id, (s, key) => s.readPicture(key, ...args)),
+    readVideo: (id, ...args) => entity(id, (s, key) => s.readVideo(key, ...args)),
     listPages: (id) => entity(id, (s, key) => s.listPages(key)),
     restorePage: (id, page, version) => entity(id, (s, key) => s.restorePage(key, page, version)),
     projectIcon: (whole) => {

@@ -3,13 +3,20 @@ import {
   CallError,
   ClientConnection,
   losesWorkOnRestart,
+  sessionsGoOnFeature,
   settingsEntityId,
   type Entity,
 } from "@whaleshark/protocol";
 import { serverApp } from "../app.ts";
 
 export type Work =
-  | { kind: "idle" | "busy"; version: string; updateByItself: boolean | undefined }
+  | {
+      kind: "idle" | "busy";
+      version: string;
+      updateByItself: boolean | undefined;
+      /** An agent is in the middle of a step, which is worth a short wait. */
+      midStep?: boolean;
+    }
   /** No server runs. */
   | { kind: "stopped" }
   /** A server runs and does not answer. */
@@ -59,9 +66,11 @@ export class WorkWatch {
       this.#read(entities);
       this.#cursor = { epoch, seq };
       if (this.#unreadable) return { kind: "incompatible" };
-      const busy = this.#busy.size > 0 || (await otherwiseBusy(client, signal));
+      const waitsForSessions = !client.features.includes(sessionsGoOnFeature);
+      const other = await otherActivity(client, signal);
       return {
-        kind: busy ? "busy" : "idle",
+        kind: other.busy || (waitsForSessions && this.#busy.size > 0) ? "busy" : "idle",
+        ...(other.midStep && { midStep: true }),
         version: hello.app.version,
         updateByItself: this.#updateByItself,
       };
@@ -124,11 +133,11 @@ function aborted(signal: AbortSignal): Promise<never> {
 }
 
 /** Older servers do not know, and then only the sessions count. */
-async function otherwiseBusy(client: ClientConnection, signal: AbortSignal): Promise<boolean> {
+async function otherActivity(client: ClientConnection, signal: AbortSignal) {
   try {
-    return (await client.call("server.activity", {}, { signal })).busy;
+    return await client.call("server.activity", {}, { signal });
   } catch (error) {
-    if (error instanceof CallError && error.failure.kind === "error") return false;
+    if (error instanceof CallError && error.failure.kind === "error") return { busy: false };
     throw error;
   }
 }

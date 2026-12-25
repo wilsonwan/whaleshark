@@ -20,6 +20,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
         ...(item.from && { from: item.from }),
         ...(item.automaticId && { automaticId: item.automaticId }),
         ...(item.automatic && { automatic: item.automatic }),
+        ...(item.news && { news: item.news }),
         ...(item.attachments && { attachments: item.attachments }),
       };
     case "agent":
@@ -103,6 +104,8 @@ export function timelineItem(item: ServerItem): TimelineItem {
         text: item.text,
         ...(item.startsTurn && { startsTurn: true }),
       };
+    case "build":
+    case "proof":
     case "subagent":
     case "agent-switch":
       return item;
@@ -136,6 +139,7 @@ export function requestDetails(server: ServerRequestDetails): RequestDetails | u
         ...(server.reads !== undefined && { reads: server.reads }),
         ...(server.edits && { edits: server.edits }),
         ...(server.outside && { outside: server.outside }),
+        ...(server.installs && { installs: server.installs }),
         choices: approvalChoices(choices),
       };
     }

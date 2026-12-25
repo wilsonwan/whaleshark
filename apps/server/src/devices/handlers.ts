@@ -1,4 +1,5 @@
 import { errorCode } from "@whaleshark/protocol";
+import type { Builds } from "../builds/builds.ts";
 import { MethodError } from "../method-error.ts";
 import type { Handlers } from "../methods.ts";
 import type { Devices } from "./devices.ts";
@@ -16,21 +17,31 @@ export type DeviceHandlers = Pick<
   | "devices.create"
   | "devices.change"
   | "devices.delete"
+  | "devices.pair"
+  | "devices.connect"
+  | "devices.openBuild"
+  | "devices.moreVersions"
+  | "devices.toolsOffer"
+  | "devices.installTools"
+  | "devices.cancelTools"
   | "devices.detach"
 >;
 
 const stream = "devices";
 
-async function answered<T>(work: Promise<T>): Promise<T> {
+async function answered<T>(work: Promise<T> | (() => Promise<T>)): Promise<T> {
   try {
-    return await work;
+    return await (typeof work === "function" ? work() : work);
   } catch (error) {
     if (error instanceof DeviceRefused) throw new MethodError(errorCode.failed, error.message);
     throw error;
   }
 }
 
-export function createDeviceHandlers(devices: Devices): DeviceHandlers {
+export function createDeviceHandlers(
+  devices: Devices,
+  builds: Pick<Builds, "find">,
+): DeviceHandlers {
   return {
     "devices.list": ({ watch }, call) => {
       if (!watch) return devices.list();
@@ -70,6 +81,28 @@ export function createDeviceHandlers(devices: Devices): DeviceHandlers {
     }),
     "devices.delete": async ({ device }) => {
       await answered(devices.starts.delete(device));
+      return {};
+    },
+    "devices.pair": async ({ code, address }) => ({
+      state: await answered(devices.pairing((phones) => phones.pair(code, address))),
+    }),
+    "devices.connect": async ({ address }) => {
+      await answered(devices.pairing((phones) => phones.connect(address)));
+      return {};
+    },
+    "devices.openBuild": async ({ build, device }) => ({
+      device: await answered(devices.opens.open(builds.find(build), device)),
+    }),
+    "devices.moreVersions": async () => ({
+      versions: await answered(async () => devices.setup.moreVersions()),
+    }),
+    "devices.toolsOffer": ({ version }) => answered(async () => devices.setup.offer(version)),
+    "devices.installTools": async ({ offer, emulator }) => {
+      await answered(async () => devices.setup.install(offer, emulator));
+      return {};
+    },
+    "devices.cancelTools": async () => {
+      await answered(async () => devices.setup.cancel());
       return {};
     },
     "devices.detach": ({ transfer }, call) => {

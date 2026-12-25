@@ -11,6 +11,8 @@ import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import java.util.Base64
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -147,6 +149,46 @@ class HubComputersTest {
         home.choice.confirm()
         testScheduler.runCurrent()
         assertEquals(2, home.kiln.calls("hub.admit").size)
+    }
+
+    @Test
+    fun aHubThatTakesNobodyForAMomentIsAskedAgainWithoutThePerson() = runTest {
+        val home = home()
+        val admission = home.kiln.admission
+        home.kiln.admission = """{"state":"failed","message":"Wait.","waitMs":15000}"""
+        home.kiln.fake.connect()
+        home.lamp.fake.connect()
+        home.update()
+        testScheduler.runCurrent()
+        home.computers.choose(KILN)
+        home.hears(KILN)
+        testScheduler.runCurrent()
+        assertEquals(setOf(LAMP), home.computers.picture.value.waiting)
+        assertEquals(emptyMap<String, JoinProblem>(), home.computers.picture.value.problems)
+        testScheduler.advanceTimeBy(14_999.milliseconds)
+        assertEquals(1, home.kiln.calls("hub.admit").size)
+        home.kiln.admission = admission
+        testScheduler.advanceTimeBy(2.milliseconds)
+        assertEquals(2, home.kiln.calls("hub.admit").size)
+        assertEquals(1, home.lamp.calls("hub.join").size)
+        assertEquals(emptySet<String>(), home.computers.picture.value.waiting)
+    }
+
+    @Test
+    fun nothingWaitsForAHubThatWasTurnedOff() = runTest {
+        val home = home()
+        home.kiln.admission = """{"state":"failed","message":"Wait.","waitMs":15000}"""
+        home.kiln.fake.connect()
+        home.lamp.fake.connect()
+        home.update()
+        testScheduler.runCurrent()
+        home.computers.choose(KILN)
+        home.hears(KILN)
+        testScheduler.runCurrent()
+        home.computers.choose(null)
+        testScheduler.advanceTimeBy(1.minutes)
+        assertEquals(1, home.kiln.calls("hub.admit").size)
+        assertEquals(emptySet<String>(), home.computers.picture.value.waiting)
     }
 
     @Test

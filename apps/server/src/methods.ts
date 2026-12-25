@@ -66,6 +66,9 @@ import { wayLauncher } from "./guests/way/launch.ts";
 import { foldersOf } from "./guests/folders.ts";
 import { Hider } from "./guests/hide.ts";
 import { unitLauncher, type Launcher } from "./guests/launch.ts";
+import { AwayStore } from "./computer-links/away-store.ts";
+import { describe } from "./computer-links/describe.ts";
+import { ComputerLinks, type LinkedWork } from "./computer-links/index.ts";
 import { Hub } from "./hub/index.ts";
 import { readServerId, type Machine } from "./machine.ts";
 import { createMcpHandlers } from "./mcp/handlers.ts";
@@ -78,12 +81,14 @@ import { SideChats } from "./side-chats/side-chats.ts";
 import { SideChatStore } from "./side-chats/store.ts";
 import { sideChatTools } from "./side-chats/tools.ts";
 import { MethodError } from "./method-error.ts";
+import { Missions } from "./missions/missions.ts";
 import { notificationHandlers } from "./notifications/handlers.ts";
 import { ProjectBringer } from "./bring-project.ts";
 import { SharedProjects } from "./shared-projects.ts";
 import { projectRepositories } from "./project-repositories.ts";
 import { ProjectIcons } from "./project-icons.ts";
 import { clientProject, Projects } from "./projects.ts";
+import { Recordings } from "./recordings/recordings.ts";
 import { ProjectRemovals } from "./project-removal.ts";
 import { RawLog } from "./raw-log.ts";
 import { genAi } from "./record/genai.ts";
@@ -118,12 +123,15 @@ import { VisualChecks } from "./visual-checks.ts";
 import { worktreeFolder, Worktrees } from "./worktrees.ts";
 import { windowsHomes } from "./wsl.ts";
 import { WorktreePresence, type PresenceFiles } from "./worktree-presence.ts";
+import { createBuildHandlers } from "./builds/handlers.ts";
+import { createProofHandlers } from "./proofs/handlers.ts";
 import { createDeviceHandlers } from "./devices/handlers.ts";
 import { AgentDevices } from "./devices/agent-devices.ts";
 import { Android } from "./devices/android.ts";
 import { DeviceNotes } from "./devices/device-notes.ts";
 import { Devices, type DevicesOptions } from "./devices/devices.ts";
 import type { DevicePlatform } from "./devices/platform.ts";
+import { Screenshots } from "./devices/screenshots.ts";
 import { findVideoProgram } from "./devices/video-program.ts";
 import { createTerminalHandlers } from "./terminals/handlers.ts";
 import { hostLaunch, unitStarter } from "./terminals/launch.ts";
@@ -135,7 +143,7 @@ import { Terminals } from "./terminals/terminals.ts";
 import { ConversationSearch } from "./search/search.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 import type { ToolEntry } from "./tools/catalogue.ts";
-import type { ConversationMethods } from "./tools/session-tools.ts";
+import type { Conversation, ConversationMethods } from "./tools/session-tools.ts";
 import type { ToolsEndpoint } from "./tools/endpoint.ts";
 import { catalogueOf } from "./tools/find-tools.ts";
 
@@ -222,6 +230,8 @@ export interface HandlerOptions {
   maxSessions: number;
   /** The production limit when absent. */
   maxQueued?: number;
+  /** What stands in for the links to other computers in a test. */
+  linkedWork?: (work: LinkedWork) => Pick<ComputerLinks, "computers" | "awaySessions">;
   /** The clock of the sessions. The system's unless a test gives a fake. */
   sessionClock?: SessionClock;
   idleCloseMs: number;
@@ -511,34 +521,39 @@ function serverHandlers(
     fail: parts.fail,
     ...options.attachments,
   });
+  const toolConversation = (): Conversation => ({
+    ...sessions.conversation(),
+    computers: linkedWork.computers,
+    schedules,
+    missions,
+    projects,
+    agents: conversation()["agents.list"],
+    models: conversation()["agents.models"],
+    start: conversation()["sessions.start"],
+    send: conversation()["sessions.send"],
+    attachments,
+    rename: conversation()["sessions.rename"],
+    pin: conversation()["sessions.pin"],
+    snooze: conversation()["sessions.snooze"],
+    archive: conversation()["sessions.archive"],
+    setModel: conversation()["sessions.setModel"],
+    queue: conversation()["sessions.queue"],
+    unqueue: conversation()["sessions.unqueue"],
+    stop: conversation()["sessions.stop"],
+    answer: conversation()["sessions.answer"],
+    readSettings: (from, names) => settings.read(sessions.settingsScrub(from), names),
+    updateSettings: (from, values) => settings.update(sessions.settingsCaller(from), values),
+  });
   const sessionTools = parts.tools.serve({
     catalogue: catalogueOf(options.tools),
     browser: () => browser,
     visuals: () => visuals,
     forge: () => toolForge,
-    conversation: () => ({
-      ...sessions.conversation(),
-      schedules,
-      projects,
-      agents: conversation()["agents.list"],
-      models: conversation()["agents.models"],
-      start: conversation()["sessions.start"],
-      send: conversation()["sessions.send"],
-      attachments,
-      rename: conversation()["sessions.rename"],
-      pin: conversation()["sessions.pin"],
-      snooze: conversation()["sessions.snooze"],
-      archive: conversation()["sessions.archive"],
-      setModel: conversation()["sessions.setModel"],
-      queue: conversation()["sessions.queue"],
-      unqueue: conversation()["sessions.unqueue"],
-      stop: conversation()["sessions.stop"],
-      answer: conversation()["sessions.answer"],
-      readSettings: (from, names) => settings.read(sessions.settingsScrub(from), names),
-      updateSettings: (from, values) => settings.update(sessions.settingsCaller(from), values),
-    }),
+    conversation: () => toolConversation(),
     terminals: () => terminals,
     devices: () => agentDevices,
+    screenshots: () => screenshots,
+    recordings: () => recordings,
     sessions: () => sessions,
     clock: sessionClock,
   });
@@ -558,7 +573,10 @@ function serverHandlers(
     answerScope: () => settings.values.agentAnswerScope,
     subagentSettings: () => settings.values,
     promptSuggestions: () => settings.values.promptSuggestions ?? true,
-    turnEnded: (session) => pullRequests.after(session, "turn"),
+    turnEnded: (session) => {
+      pullRequests.after(session, "turn");
+      recordings.turnEnded(session);
+    },
     signInSeen: (agent, seen) => checks.saw(agent, seen),
     tools: sessionTools,
     prepareTools: () => hub.prepareMcp(),
@@ -587,9 +605,17 @@ function serverHandlers(
       dataDir: parts.dataDir,
       uid: parts.uid,
       readPage: (id, path, signal) => files.readPage(id, path, signal),
+      readBuild: (id, path, signal, keep) => files.readBuild(id, path, signal, keep),
+      readPicture: (id, path, signal) => files.readPicture(id, path, signal),
     },
     archivedCount: (count) => parts.machine.setArchivedSessions(count),
     shared: (id) => guests?.shared(id),
+    away: {
+      caller: (id) => linkedWork.awaySessions.caller(id),
+      running: (starter) => linkedWork.awaySessions.running(starter),
+    },
+    mission: (id, parent) => missions.of(id, parent),
+    brief: (id) => missions.brief(id),
     archived: (id) => {
       browser.withdraw(id);
       forwards.cancel(id);
@@ -791,7 +817,13 @@ function serverHandlers(
     fail: parts.fail,
   });
   sideChats = chats;
-  const images = new Images({ attachments, files, git, items: new SessionStore(parts.db) });
+  const images = new Images({
+    attachments,
+    files,
+    git,
+    items: new SessionStore(parts.db),
+    proofs: sessions.proofs,
+  });
   const moves = new SessionMoves({
     db: parts.db,
     sessions,
@@ -857,14 +889,24 @@ function serverHandlers(
         videoProgram: findVideoProgram(),
         notes,
         ownAvds: join(parts.dataDir, "emulators"),
+        ownTools: join(parts.dataDir, "android"),
       }),
   });
   const agentDevices = new AgentDevices({
     devices,
     clock: sessionClock,
     folder: async (session) => (await gitTargets.workingFolder({ session })).path,
+    computer: () => parts.machine.shown.name,
   });
   parts.onStop(() => devices.stop());
+  const recordings = new Recordings({
+    dataDir: parts.dataDir,
+    uid: parts.uid,
+    devices: () => agentDevices,
+    clock: sessionClock,
+    log: parts.log,
+    fail: parts.fail,
+  });
   const cleanup = new WorktreeCleanup({
     clock: sessionClock,
     store: new SessionStore(parts.db),
@@ -917,6 +959,7 @@ function serverHandlers(
     return sessions.start(params);
   }
   function send(params: ParsedParams<"sessions.send">) {
+    if (missions.toldInstead(params)) return {};
     const deliver = () => sessions.send(params).pending ?? {};
     const validate = scheduled(params)?.validateFolder;
     return sessions.inWorktree(
@@ -925,10 +968,34 @@ function serverHandlers(
       params,
     );
   }
+  const missions: Missions = new Missions({
+    db: parts.db,
+    directory: parts.directory,
+    sessions,
+    items: new SessionStore(parts.db),
+    clock: sessionClock,
+    log: parts.log,
+    fail: parts.fail,
+    project: (id) => projects.get(id),
+    check: checkStart,
+    start,
+    send,
+    notify: (session, notice) => notifications.about(session, notice),
+    answered: (session, request) => notifications.answered(session, request),
+  });
+  const screenshots = new Screenshots({
+    dataDir: parts.dataDir,
+    uid: parts.uid,
+    clock: sessionClock,
+    log: parts.log,
+    fail: parts.fail,
+  });
   const removals = new ProjectRemovals({
     db: parts.db,
     projects,
     sessions,
+    screenshots,
+    recordings,
     schedules: {
       visible: (project) => schedules.visible(project),
       delete: (id) => schedules.delete(id),
@@ -1006,9 +1073,14 @@ function serverHandlers(
   closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
   attachments.start();
   sessions.pages.start();
+  sessions.builds.start();
+  sessions.proofs.start();
+  screenshots.start();
+  recordings.open();
   sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
   sessions.goOnAfterRestart();
+  missions.start();
   parts.onStop(async () => {
     awake?.stop();
     browser.close();
@@ -1019,10 +1091,14 @@ function serverHandlers(
     forges.stop();
     attachments.stop();
     sessions.pages.stop();
+    sessions.builds.stop();
+    sessions.proofs.stop();
+    screenshots.stop();
+    recordings.close();
     sessions.usage.stop();
     jobs.stop();
     terminals.stop();
-    await Promise.all([readers, sessions.close(), chats.close(), logs.close()]);
+    await Promise.all([readers, sessions.close(), missions.close(), chats.close(), logs.close()]);
     rawLog.close();
   });
   const setups = new AgentSetups({
@@ -1087,12 +1163,62 @@ function serverHandlers(
   });
   parts.machine.follow(() => others.shownChanged());
   parts.onStop(async () => others.stop());
+  hub.tellAddresses(() => others.addresses());
   others.onChanged(
     hub.serveReach({
       sshServer: (signal) => others.sshServer(signal),
       network: ownNetwork,
     }),
   );
+  const work: LinkedWork = {
+    store: new AwayStore(parts.db),
+    conversation: toolConversation,
+    sessions: () => sessions,
+    toolSessions: () => sessions,
+    project: async (id) => {
+      await shared.ready();
+      return projects.get(id);
+    },
+    projects: () => projects.inOrder(),
+    projectWith: (key) => shared.withKey(key),
+    repository: async (target) => (await git.status({ target })).repository,
+    hearsGuests: (session) => guests?.hearsGuests(session) ?? false,
+    describe: async () => {
+      await shared.ready();
+      const { agents } = await toolConversation().agents();
+      const working = sessions
+        .conversation()
+        .active()
+        .filter(({ data }) => data.state === "working");
+      const isAtLimit = (agent: string) =>
+        !!limits
+          .latest(agent)
+          ?.windows.some(
+            ({ scope, percentUsed, resetsAt }) =>
+              scope === null &&
+              (percentUsed ?? 0) >= 100 &&
+              (resetsAt === null || resetsAt > sessionClock.now()),
+          );
+      return describe(projects.inOrder(), agents, working.length, isAtLimit);
+    },
+    observe: (changed) => parts.directory.observeSessions({ changed, log: parts.log }),
+  };
+  const computerLinks = new ComputerLinks({
+    id: readServerId(parts.db),
+    dataDir: parts.dataDir,
+    uid: parts.uid,
+    clock: sessionClock,
+    log: parts.log,
+    hub: hub.forLinks,
+    addresses: () => others.addresses(),
+    displayName: () => settings.values.displayName,
+    account: options.phones,
+    work,
+  });
+  const linkedWork = options.linkedWork?.(work) ?? computerLinks;
+  hub.useLinks(computerLinks);
+  parts.onStop(() => computerLinks.stop());
+  computerLinks.start();
   const keys = openCloudKeys(parts.dataDir, parts.log);
   const dictation = createDictationHandlers(
     { ...parts, saved, keys: keys.dictation },
@@ -1178,7 +1304,7 @@ function serverHandlers(
       }),
     "projects.toTrust": async ({ project }) => {
       const found = projects.get(project);
-      if (!found) throw new MethodError(errorCode.notFound, "There is no such project.");
+      if (!found) throw new MethodError(errorCode.notFound, "There is no such folder.");
       return { holds: await holdsSomethingToTrust(found.path, parts.home) };
     },
     "projects.rename": async (params) => ({ project: clientProject(await shared.rename(params)) }),
@@ -1198,6 +1324,7 @@ function serverHandlers(
     ...phones.handlers,
     ...others.handlers,
     ...hub.handlers,
+    ...computerLinks.handlers,
     ...guestLinks.handlers,
     ...(phones.connected ? { phoneConnected: phones.connected } : {}),
     ...dictation.handlers,
@@ -1218,9 +1345,12 @@ function serverHandlers(
           schedules,
           underway,
         ].some(({ busy }) => busy) || (await terminals.busy()),
+      midStep: sessions.midStep,
     }),
     ...createTerminalHandlers(terminals),
-    ...createDeviceHandlers(devices),
+    ...createDeviceHandlers(devices, sessions.builds),
+    ...createBuildHandlers(sessions.builds),
+    ...createProofHandlers(sessions.proofs),
     connected: (peer) => {
       phones.greeted(peer);
       shared.appConnected();
@@ -1257,7 +1387,10 @@ function serverHandlers(
       refuseTurnedOff(params.agent);
       return sessions.switchAgent(params, checks);
     },
-    "sessions.setMode": (params) => sessions.setMode(params),
+    "sessions.setMode": (params) => {
+      missions.checkMode(params);
+      return sessions.setMode(params);
+    },
     "sessions.setModel": (params) => sessions.setModel(params),
     "sessions.compact": (params) =>
       sessions.inWorktree(params.session, () => sessions.compact(params).pending ?? {}),
@@ -1280,9 +1413,13 @@ function serverHandlers(
     "sessions.restoreQueued": (params) => sessions.restoreQueued(params),
     "sessions.rename": (params) => sessions.rename(params),
     "sessions.pin": (params) => sessions.pin(params),
+    "sessions.keep": (params) => sessions.keep(params),
     "sessions.snooze": (params) => sessions.snooze(params),
     "sessions.goOn": (params) => sessions.goOn(params),
-    "sessions.archive": (params) => sessions.archive(params),
+    "sessions.archive": async (params) => {
+      missions.checkArchive(params);
+      return sessions.archive(params);
+    },
     "sessions.markRead": (params) => sessions.markRead(params),
     "sessions.markUnread": (params) => sessions.markUnread(params),
     "sessions.archived": (params) => sessions.archivedPage(params),
@@ -1492,6 +1629,15 @@ function serverHandlers(
       }
     },
     ...pullWrites,
+    "missions.create": (params) => missions.create(params),
+    "missions.update": (params) => missions.update(params),
+    "missions.get": (params) => missions.get(params),
+    "missions.archive": (params) => missions.archive(params),
+    "missions.answer": (params) => missions.answer(params),
+    "missions.keepDecision": (params) => missions.keepDecision(params),
+    "missions.seen": (params) => missions.seen(params),
+    "missions.readFile": (params) => missions.readFile(params),
+    "missions.writeFile": (params) => missions.changeFile(params),
     "schedules.create": (params) => schedules.create(params),
     "schedules.update": (params) => schedules.update(params),
     "schedules.get": ({ id }) => schedules.get(id),

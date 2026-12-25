@@ -1,8 +1,10 @@
 import {
   errorCode,
   isGitPath,
+  maxBuildBytes,
   maxFilePageBytes,
   maxPageHtmlBytes,
+  maxReadImageBytes,
   type FileContent,
   type FilesReadResult,
   type ParsedParams,
@@ -11,9 +13,11 @@ import { isSystemError } from "./exit.ts";
 import { outsideFolder, pathRefusal, type FileCall } from "./files-call.ts";
 import type { OpenFile, OpenFileStat } from "./files-system.ts";
 import { MethodError } from "./method-error.ts";
+import { kindOf } from "./attachments/kinds.ts";
 
 const maxCharacterBytes = 4;
 const newline = 0x0a;
+const buildPieceBytes = 4 * 1024 * 1024;
 
 const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -90,6 +94,44 @@ export async function readHtmlFile(call: FileCall, path: string): Promise<string
     } catch {
       throw new MethodError(errorCode.invalidParams, "The page must be valid UTF-8.");
     }
+  });
+}
+
+export async function readPictureFile(call: FileCall, path: string): Promise<Buffer> {
+  if (!isGitPath(path)) throw outsideFolder();
+  return withFile(call, path, async (file, stat) => {
+    if (stat.size > maxReadImageBytes)
+      throw new MethodError(errorCode.invalidParams, "A picture is at most 10 MiB.");
+    const bytes = await readBytes(call, file, 0, Number(stat.size));
+    if (kindOf(bytes).kind !== "image")
+      throw new MethodError(
+        errorCode.invalidParams,
+        "Give a picture as a PNG, JPEG, GIF or WebP file.",
+      );
+    return bytes;
+  });
+}
+
+/** Reads the file of an app for Android piece by piece, each before the next one is asked for. */
+export async function readBuildFile<T>(
+  call: FileCall,
+  path: string,
+  keep: (size: number, pieces: AsyncIterable<Buffer>) => Promise<T>,
+): Promise<T> {
+  if (!isGitPath(path)) throw outsideFolder();
+  return withFile(call, path, (file, stat) => {
+    if (stat.size > maxBuildBytes)
+      throw new MethodError(errorCode.invalidParams, "A build is at most 1 GiB.");
+    const size = Number(stat.size);
+    async function* pieces() {
+      for (let from = 0; from < size;) {
+        const piece = await readBytes(call, file, from, Math.min(buildPieceBytes, size - from));
+        if (!piece.length) return;
+        from += piece.length;
+        yield piece;
+      }
+    }
+    return keep(size, pieces());
   });
 }
 

@@ -9,7 +9,7 @@ Settings → About and the terminal explain why. Whaleshark still refuses an exp
 
 Choose **Install the server** to start a systemd user service at boot and add Whaleshark
 to the applications menu. **Settings → Connections → This computer** shows both versions
-and offers an update when the app carries a newer server. Wait for working sessions to finish.
+and offers an update when the app carries a newer server. Working sessions go on after it.
 
 To remove the app, close it and uninstall the service first.
 
@@ -45,7 +45,7 @@ without the installed Start menu shortcut. Opening the app again focuses its win
 Windows runs only the client. Add a Linux computer as a connection
 using Windows' OpenSSH Client (8.4 or later). Save to connect. Use **Settings →
 Connections** to manage them. A build that carries a server release installs the
-server on a computer you add when it has none, and can update it over SSH. CI builds connect to existing servers. Projects,
+server on a computer you add when it has none, and can update it over SSH. CI builds connect to existing servers. Folders,
 terminals and agents run on the remote machine.
 
 Close Whaleshark before reinstalling. Reinstalling the same version keeps your

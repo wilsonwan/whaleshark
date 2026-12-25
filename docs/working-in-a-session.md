@@ -1,11 +1,11 @@
 # Working in a session
 
-A session is one conversation with an agent in a project. It runs on the computer with the server.
+A session is one conversation with an agent in a folder. It runs on the computer with the server.
 You can close the app or turn off your phone, and the agent goes on.
 
 ## Ask
 
-Press **New session**, choose a project, write what you want, and press **Send**. Say what the result
+Press **New session**, choose a folder, write what you want, and press **Send**. Say what the result
 should be and what must stay as it is.
 
 - Press Shift+Enter for a new line.
@@ -15,7 +15,7 @@ should be and what must stay as it is.
   back, also after you close the app. Until then you can change or remove it. Files can be attached
   only while the computer is connected. On the phone, a message goes out in the background only while
   the app stays connected there. Otherwise it goes out when you open the app again.
-- Type `@` to name a file of the project, or `/` for the commands of the agent. On the desktop, `/`
+- Type `@` to name a file from the folder, or `/` for the commands of the agent. On the desktop, `/`
   works at the start of any word. It lists the skills, your saved prompts and the commands of the
   agent, and gets shorter with each letter. Both are also in the menu of **+** there. Skills are
   listed before the agent has started, and the commands of some agents only after its first answer.
@@ -38,7 +38,7 @@ should be and what must stay as it is.
 
 ## Read a long answer
 
-- The name of a file in an answer is a link when the file is in the project. Press it to open the file,
+- The name of a file in an answer is a link when the file is in the folder. Press it to open the file,
   at the line when the answer says one. A name that several files share stays plain, unless the answer
   also writes the path of one of them.
 - **Your message** takes you back to what you asked, when it has scrolled away.
@@ -59,9 +59,9 @@ phone, hold the message. An entry that the agent cannot do is not there.
 
 - **Edit and send again** puts the words and files back into the message box. Nothing changes until you
   send. Then the new message takes the place of the old one, and what came after it leaves the
-  conversation. The files of the project stay as they are.
-- **Go back to here** takes the message and all after it out of the conversation. It brings the files of
-  the project back as they were then, and puts your words into the message box. If files would change
+  conversation. The files in the folder stay as they are.
+- **Go back to here** takes the message and all after it out of the conversation. It brings the files in
+  the folder back as they were then, and puts your words into the message box. If files would change
   that the agent did not change itself, you see their names first.
 - **New session from here** makes a copy that knows the conversation up to the answer. It works in the
   same folder.
@@ -197,7 +197,7 @@ The desktop remembers whether long lines wrap.
 ## Find a file, or words in one
 
 Open **Files** in the tools pane, or on the phone in the menu of the session. It shows the whole
-project, and a changed or new file says so. Type in the field at the top: files with that name come
+folder, and a changed or new file says so. Type in the field at the top: files with that name come
 first, then the lines that hold those words. The choices **Match case** and **Regular expression**
 appear once you type, and count for the words only. On the phone they are behind the button in the
 field.
@@ -235,7 +235,7 @@ agent** puts a request into the message box.
 
 ## Look at pictures
 
-A session shows the pictures you sent and the pictures of your project that the agent puts in an
+A session shows the pictures you sent and the pictures from your folder that the agent puts in an
 answer. PNG, JPEG, GIF and WebP pictures of up to 10 MB are shown. A picture from the web stays a
 link, because loading it would tell the website that you read the message.
 
@@ -245,6 +245,27 @@ one of the same message with the arrow keys, and save it.
 **Files** shows picture files too. The phone also shows them in the changes, where a GIF does not move.
 Press a picture on the phone to open it. Pinch or press twice to zoom, and swipe for the next one of
 the same message. You can share it or save it to the phone.
+
+## Look at what the agent built
+
+When an agent has built something that you can see, its reply can show a card with its recommendation.
+The card holds a video, a picture, a picture before the change and one after it, or a prototype to try.
+You can also ask for one. The phone app does not show the cards yet.
+
+1. Press the card. What the agent built opens over the whole window.
+2. Press the place that should be different, and type or say what you want there. Each note has a number,
+   on the picture and in the list. Press it to change it, or remove it. A prototype works as you try it.
+   Choose **Mark it** to mark a place on it. Prototypes open only in the desktop app. A video stops where
+   you press it, and each note remembers its moment.
+3. Press **Send my notes**. The agent gets them as one message, with a picture of each marked place when
+   it can take pictures. If nothing should change, press **Take it**.
+
+A video shows the screen of an Android device while the agent uses it, for at most 3 minutes. What the
+agent says about it is below the picture. The button at the end of the line of time reads it aloud with
+your voice for **Read aloud**, and the video waits for a sentence that takes longer.
+
+Notes that you have not sent stay while the window is open. The pictures and videos stay on the computer of the
+session and are deleted with it. When all of them take more than 2 GiB, the oldest are removed first.
 
 ## Ask about lines of a terminal
 
@@ -306,14 +327,19 @@ On the desktop:
 5. Choose **Open in a window of its own** to put the device beside other programs. It stays there
    when you go to another session. **Back beside the conversation** brings it back.
 
-In the phone app, you can look at a device that runs for now, but not touch or start one. The phone that
-you hold is not in its list.
+In the phone app, the list and what you can do with it are the same. The phone that you hold is not in
+its list.
 
 1. Open the menu of the session and choose **Device**, or press the small phone next to what the agent
    does. It shows the device that the agent of the session uses. If none is in use and several run,
-   you choose one from the list.
+   you choose one from the list. If none runs, press **Start** beside one, and it shows when it is
+   ready.
 2. On an unfolded phone, the conversation stays beside it. When the device is held sideways, it fills
    the whole screen of a phone. Press the screen to see the way back.
+3. Press **Take control** to use the device with your fingers. A blue line around it shows that you
+   control it. Under it are **Back on the device**, **Home on the device**, **Turn the device** and the
+   keyboard of the phone.
+4. Press **Give back** when you are done, or go back once. An agent then goes on.
 
 The list has the emulators that Android Studio or its tools made on that computer, and those that you
 made here. Whaleshark never changes or removes one of Android Studio. Emulators start without a window on that computer. One runs at a time, as each needs
@@ -322,25 +348,89 @@ no room waits until another one stops, and the list says for which.
 
 An emulator that you started, here or in another program, runs until you stop it. One that an agent
 started stops when nobody has used or watched it for 30 minutes, or when another one needs its place.
-Those that were started here also stop with the server.
+Those that were started here also stop with the server. The list says so when an emulator stopped by
+itself, and it stays off until you or an agent start it again.
 
 Press **New emulator** for one of a size, a version of Android and an amount of memory that you
-choose. The list has the versions whose system images are in the Android SDK of that computer. The
+choose. The list has the versions whose system images are on that computer. The
 button beside such an emulator opens its settings, where you can also delete it. Another version of
 Android begins empty: the apps and data on it are deleted.
 
 Emulators need a computer with macOS, or with Linux and an Intel or AMD processor. If Linux keeps them
 locked, the list shows the command that unlocks them.
 
+### Install the Android tools
+
+A computer needs Google's tools for Android, which come with Android Studio. If it has none, Whaleshark
+installs them for you:
+
+1. Open the tools pane and choose **Device**, or in the phone app choose **Devices** in the menu of the
+   session. It says how much there is to download and how much space it takes on the disk.
+2. Press **Read Google's terms** if you want to read them first.
+3. Press **Accept and install**. The rest goes on by itself, also when you close the app. A first
+   emulator is then in the list, and you press **Start** beside it.
+
+A download that was interrupted goes on where it stopped. When the computer already has a part of the
+tools, only what is missing is offered, under **New emulator** in the list. A computer that cannot run
+emulators gets only the small program that reaches phones.
+
+For an emulator with another version of Android, press **New emulator** and open the list beside
+**Android**, which in the phone app is a page of its own. It also shows the versions that Google has and
+how much each is to download. Choose one and press **Accept and install**. The emulator is in the list
+once the download is done.
+
+When an agent needs a device and the tools are missing, it asks you in the conversation. The size and
+Google's terms stand there too. Only you can accept them, also in a session where the agent may do
+everything. The agent waits until the tools are installed, and then goes on. With **Not now** it goes on
+without a device.
+
+Everything goes into the folder `~/.whaleshark/android` on that computer. Whaleshark never changes an
+Android Studio that is there, and uses its tools first. To remove the tools again, delete the emulators
+that you made here, and then that folder.
+
+### Try a build
+
+Ask the agent for a build that you can try. When it has built the app, its reply shows a card with the
+name of the app. An agent can also offer a build by itself when something is ready for you. Nothing
+opens until you choose it.
+
+1. Press **Open here**. Whaleshark installs the app on an emulator and opens it beside the
+   conversation. It takes the emulator that runs, or starts one.
+2. The arrow beside the button lists the devices that can open it, also your own phone when it is
+   connected. Choose one of them.
+3. While the app is open, **Show** brings you back to it.
+
+In the phone app, **Install on this phone** brings the app to the phone itself. Android asks before it
+installs it, and the first time also whether Whaleshark may install apps. Google may offer to scan an
+app that it has not seen before. After **Open here** on a narrow screen, press **Show** to see the app.
+
+A build of the Whaleshark app itself can take the place of the app that you are using. Whaleshark closes
+for a moment while the phone installs it. If it does not come back by itself, open it again. The card then
+says that the build is installed.
+
+The card keeps the app as it was when the agent offered it. When the agent offers a newer build of the
+same app, use the newer card.
+
 ### Your own phone
 
-Press **Connect a phone** in the list to see how. When you plug a phone into the session's computer, it
-asks **Allow USB debugging?**. Say yes, and it is in the list. A phone that `adb` already reaches over
-Wi-Fi is there too. It opens only when you choose it.
+Press **Connect a phone** in the list. In the phone app, this is for another phone than the one that you
+hold. There are two ways:
+
+- **With a cable.** Plug the phone into the session's computer. It asks **Allow USB debugging?**. Say
+  yes, and it is in the list. On Linux the list may say that the USB rules for Android are missing. On
+  Ubuntu, `sudo apt-get install android-sdk-platform-tools-common` adds them. Other systems have them
+  in a package of their own. Plug the phone in again afterwards.
+- **Over Wi-Fi.** On the phone, open **Wireless debugging** in the developer options, choose **Pair
+  device with pairing code**, and type the code into Whaleshark. If the computer does not find the
+  phone, for example because it is in another network, the app asks for the address that the phone
+  shows. A phone in the same network connects by itself from then on, while its wireless debugging is
+  on.
+
+A phone that `adb` already reaches is there too. A phone opens only when you choose it.
 
 Whaleshark leaves your phone as it was:
 
-- Looking at it does not turn its screen on. Click the screen for that. A locked phone stays locked
+- Looking at it does not turn its screen on. Click the screen for that, or touch it. A locked phone stays locked
   until you unlock it, there or here.
 - **Turn the device** ends when nobody uses the phone from here any more. It then turns as before.
 - Letters that the keyboard of the phone does not have go through its clipboard, which gets back the
@@ -358,22 +448,22 @@ reads the screen and the log, and looks at pictures of it. In the modes **Ask fo
 An agent uses your own phone only when it names it, so say so when you want that.
 
 The line under the device says what the agent does there. You always come first: when you touch the
-device, the agent waits. On the desktop, press **Give back** to let it go on. It also goes on by itself 30 seconds
+device, the agent waits. Press **Give back** to let it go on. It also goes on by itself 30 seconds
 after your last touch. It still sees the screen meanwhile.
 
 ## Worktrees
 
-A worktree is a second copy of your project, with its own branch in Git. Use one when two agents work
-at the same time, or when your own folder must stay as it is.
+A worktree is a second copy of your folder, with its own branch in Git. Use one when two agents work
+at the same time, or when the folder itself must stay as it is.
 
 - In a new session, choose **In a new worktree** below the message box before you send.
 - In a session that already runs, choose **Move to worktree…**.
 - When you are done, choose **Remove worktree…**. Whaleshark warns you if work would be lost.
 
 A worktree does not hold files that Git ignores, such as installed packages. In **Settings**, then
-**Projects**, you can name ignored files to copy.
+**Folders**, you can name ignored files to copy.
 
 ## Keep order
 
-Press Ctrl+K to find a session, a project or a command. The menu of a session has **Pin**,
+Press Ctrl+K to find a session, a folder or a command. The menu of a session has **Pin**,
 **Snooze** and **Archive**. An archived session is not deleted.

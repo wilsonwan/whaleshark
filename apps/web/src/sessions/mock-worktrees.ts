@@ -44,10 +44,9 @@ export function mockWorktrees(
   const details = new Map<string, WorktreeDetails>();
   function bases(project: string): Outcome<Bases> {
     if (!state().projects.some((p) => p.id === project))
-      return failed("Project not found", "not_found");
+      return failed("Folder not found", "not_found");
     const list = projects.get(project);
-    if (list === null)
-      return failed("This project's folder is not in a Git repository", "not_a_repository");
+    if (list === null) return failed("This folder is not in a Git repository", "not_a_repository");
     return ok(list ?? sampleBases());
   }
   function create(

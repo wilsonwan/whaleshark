@@ -24,7 +24,7 @@ export function offered(bases: Bases, base: Base) {
 }
 
 const places = [
-  { value: "folder", label: "In the project folder", icon: <Folder /> },
+  { value: "folder", label: "In the folder", icon: <Folder /> },
   { value: "worktree", label: "In a new worktree", icon: <GitBranch /> },
 ] as const;
 
@@ -87,7 +87,7 @@ export function useWorktreeChoice(
         ...change,
       },
     });
-  const controls = (
+  const controls = project !== null && (
     <>
       <div className="@container w-56 max-w-full min-w-0">
         <Select
@@ -103,7 +103,7 @@ export function useWorktreeChoice(
         <>
           <BasesStatus failure={failure} reload={reload} />
           {checked && failure && (
-            <Button onClick={() => update({ checked: false })}>Use project folder</Button>
+            <Button onClick={() => update({ checked: false })}>Use the folder</Button>
           )}
         </>
       ) : checked && base ? (

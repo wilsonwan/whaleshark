@@ -111,7 +111,7 @@ test("the menu writes the sign that lists files or skills", async () => {
   const reply = { ok: true as const, value: { paths: ["src/plan.md"], complete: true } };
   vi.spyOn(source, "findFiles").mockResolvedValue(reply);
   await user.type(field(), "Read");
-  await choose(user, "A file of the project");
+  await choose(user, "A file from the folder");
   await user.click(await screen.findByRole("option", { name: /plan.md/ }));
   expect(field().value).toBe("Read @src/plan.md ");
   await choose(user, "Skills");

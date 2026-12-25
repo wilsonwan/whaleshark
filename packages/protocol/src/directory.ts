@@ -6,7 +6,10 @@ import { titleApiSchema } from "./title-api.ts";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
 import { maxModeIdLength, projectTrustReadSchema } from "./permissions.ts";
+import { maxMachineNameLength, serverIdSchema } from "./server-id.ts";
 import { itemIdSchema, requestIdSchema } from "./timeline.ts";
+
+export { maxMachineNameLength, serverIdSchema };
 
 export { agentIdSchema, maxAgentIdLength } from "./agent-identity.ts";
 
@@ -14,8 +17,6 @@ export { agentIdSchema, maxAgentIdLength } from "./agent-identity.ts";
 export const maxEntityIdLength = 200;
 /** The longest directory epoch, in characters. */
 export const maxEpochLength = 100;
-/** The longest machine name, in characters. */
-export const maxMachineNameLength = 255;
 export const maxDisplayNameLength = 64;
 export const maxMachineIconLength = 32;
 
@@ -63,6 +64,7 @@ export const subagentSettings = {
 };
 
 export const scheduleIdSchema = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
+export const missionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
 export const runOutcomeSchema = z.enum([
   "starting",
   "started",
@@ -472,11 +474,6 @@ export const sessionWorktreeSchema = z.object({
   state: worktreeStateSchema,
 });
 
-/** A random id a server keeps for life: a lowercase UUID. Two copies of one data folder share it. */
-export const serverIdSchema = z
-  .string()
-  .regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/, "expected a lowercase UUID");
-
 /** Kinds are lowercase ASCII words. */
 export const entityKinds = {
   /** The machine the server runs on. There is exactly one, and it is never removed. */
@@ -557,7 +554,15 @@ export const entityKinds = {
       .object({
         project: entityIdSchema,
         startedBy: entityIdSchema.nullable().optional(),
+        /** The automation whose run started it. It stays after the automation was deleted. */
         schedule: scheduleIdSchema.optional(),
+        /** The person put it among their sessions, though a run started it. Absent from older servers. */
+        kept: z.literal(true).optional(),
+        /**
+         * The mission it belongs to, and the part it works on. The coordinator has no part. A client
+         * shows it inside the mission only.
+         */
+        mission: z.object({ id: missionIdSchema, part: missionIdSchema.optional() }).optional(),
         parent: entityIdSchema.nullable().optional(),
         agent: agentIdSchema,
         /** Its title, for people. Empty in this version. */
@@ -722,6 +727,26 @@ export const entityKinds = {
         lastRun: z.object({ outcome: runOutcomeSchema, at: safeCount() }).nullable(),
       }),
     ]),
+  },
+  /** A mission in short. `missions.get` reads it whole, and a new `updatedAt` says that it changed. */
+  mission: {
+    data: z.object({
+      title: boundedText(100),
+      icon: z.string().max(64),
+      /** `working` or `reached`: an open word. */
+      state: z.string().regex(/^[a-z-]{1,32}$/),
+      /** The session of the coordinator. */
+      session: entityIdSchema.nullable(),
+      done: safeCount(),
+      total: safeCount(),
+      /** How many things wait for the person: what the coordinator asks, and requests of sessions. */
+      needsYou: safeCount(),
+      /** How many decisions that the person may see differently were not seen yet. */
+      newDecisions: safeCount(),
+      createdAt: safeCount(),
+      updatedAt: safeCount(),
+      archivedAt: safeCount().nullable(),
+    }),
   },
   /**
    * The models people starred, in the order they were starred in. There is exactly one, with the

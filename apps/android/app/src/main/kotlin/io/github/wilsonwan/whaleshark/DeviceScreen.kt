@@ -2,20 +2,12 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,16 +18,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -43,7 +33,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_INPUT
 import io.github.wilsonwan.whaleshark.protocol.Device
+import io.github.wilsonwan.whaleshark.protocol.DeviceConnection
 import io.github.wilsonwan.whaleshark.protocol.DevicePlatform
 import io.github.wilsonwan.whaleshark.protocol.DeviceState
 import io.github.wilsonwan.whaleshark.protocol.DeviceUse
@@ -77,15 +69,13 @@ private val Device.system
             )
             .joinToString(" ")
 
-/** What keeps the screen of a device from being seen, or null when nothing does. */
-private val Device.obstacle
+/** The system with how a real phone is connected. */
+internal val Device.place
     get() =
-        when (state) {
-            DeviceState.READY -> null
-            DeviceState.STARTING -> "Starting"
-            DeviceState.OFF -> "Off"
-            DeviceState.UNAUTHORIZED -> "Has to allow this computer"
-            DeviceState.OFFLINE -> "Does not answer"
+        when (connection) {
+            null -> system
+            DeviceConnection.CABLE -> "$system by cable"
+            DeviceConnection.WIFI -> "$system over Wi-Fi"
         }
 
 /** Keeps the list of devices up to date while a session is on the screen. */
@@ -131,6 +121,7 @@ internal fun DeviceRoute(
     if (device == null)
         DeviceListPage(
             book,
+            id,
             sessions.name,
             connection,
             beside,
@@ -138,7 +129,7 @@ internal fun DeviceRoute(
             back,
         ) {
             fromList = true
-            book.shown[id] = it.id
+            book.show(id, it)
         }
     else
         key(sessions, device) {
@@ -151,18 +142,22 @@ internal fun DeviceRoute(
                 connection,
                 active,
                 beside,
-                toList.takeIf { book.list?.devices.orEmpty().any { it.id != device } },
+                toList.takeIf {
+                    book.list?.emulators != null ||
+                        book.takesPhones(connection) ||
+                        book.list?.devices.orEmpty().any { it.id != device }
+                },
                 leave,
             )
         }
 }
 
 @Composable
-private fun closing(beside: Boolean, back: () -> Unit): (@Composable () -> Unit)? =
+internal fun closing(beside: Boolean, back: () -> Unit): (@Composable () -> Unit)? =
     if (!beside) null else ({ RoundAction(LineIcons.x, "Close", "close-device", onClick = back) })
 
 @Composable
-private fun Detail(text: String) =
+internal fun Detail(text: String) =
     Text(
         text,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -170,63 +165,6 @@ private fun Detail(text: String) =
         overflow = TextOverflow.Ellipsis,
         style = MaterialTheme.typography.bodySmall,
     )
-
-@Composable
-private fun DeviceListPage(
-    book: DeviceBook,
-    computer: String,
-    connection: Connected?,
-    beside: Boolean,
-    userOf: @Composable (DeviceUse) -> DeviceUser,
-    back: () -> Unit,
-    choose: (Device) -> Unit,
-) {
-    val ready = book.ready(connection)
-    val devices = book.list?.devices.orEmpty()
-    Page(
-        "Devices",
-        back.takeIf { !beside },
-        Modifier.testTag("devices"),
-        leading = closing(beside, back),
-        detail = { Detail(computer.marked()) },
-    ) {
-        if (devices.isEmpty())
-            Quiet(
-                LineIcons.smartphone,
-                "No device runs on ${computer.marked()}.",
-                Modifier.weight(1f),
-            )
-        else
-            Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp)
-            ) {
-                for (device in devices) key(device.id) {
-                    NavRow(
-                        device.name.marked(),
-                        "device-${device.id}",
-                        detail =
-                            listOfNotNull(
-                                    device.system,
-                                    device.obstacle,
-                                    device.use?.let { userOf(it).inList },
-                                )
-                                .joinToString(" · "),
-                        enabled = device in ready,
-                        leading = {
-                            Icon(
-                                LineIcons.smartphone,
-                                contentDescription = null,
-                                Modifier.size(iconSize),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        },
-                    ) {
-                        choose(device)
-                    }
-                }
-            }
-    }
-}
 
 @Composable
 private fun DevicePage(
@@ -252,15 +190,50 @@ private fun DevicePage(
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { shown.follow(connection) }
         }
     val works = connection != null && session?.state == SessionState.WORKING
-    val awake = if (active && ready && works) Modifier.keepScreenOn() else Modifier
+    val takes =
+        ready &&
+            connection != null &&
+            DEVICE_INPUT in connection.features &&
+            shown.failure == null &&
+            shown.still == null &&
+            shown.size != null
+    LaunchedEffect(takes) { if (!takes) sessions.devices.letGo(id) }
+    val use = device?.use
+    val held = takes && sessions.devices.taken == id
+    val newest by rememberUpdatedState(connection)
+    val typing = remember(shown) { DeviceTyping(shown::act) }
+    val hold =
+        if (!takes) null
+        else
+            remember(shown, held, use != null) {
+                DeviceHold(
+                    held,
+                    hasAgent = use != null,
+                    take = { sessions.devices.take(id) },
+                    giveBack = { sessions.devices.giveBack(id, newest) },
+                    typing,
+                )
+            }
+    BackHandler(active && held) { sessions.devices.giveBack(id, newest) }
+    val awake = if (active && ready && (works || held)) Modifier.keepScreenOn() else Modifier
     val size = shown.size
     val sideways = size != null && size.width > size.height
     val window = LocalWindowInfo.current.containerDpSize
     val phoneSideways = window.isPhone && window.width > window.height
+    val isAsleep = device?.isAsleep == true
     val fills = sideways && window.isPhone || size != null && phoneSideways
     if (active && ready && fills && shown.failure == null) {
         OverWindow(alone = true) {
-            DeviceOverWindow(shown, name, turned = !phoneSideways, awake, back)
+            DeviceOverWindow(
+                shown,
+                name,
+                turned = !phoneSideways,
+                isAsleep,
+                hold,
+                { WordsInControl(use, use?.let { userOf(it) }, Color.White, lines = 3) },
+                awake,
+                back,
+            )
         }
         return
     }
@@ -268,15 +241,16 @@ private fun DevicePage(
         when {
             connection == null -> if (shown.showing) null else "Not connected to $computer."
             sessions.devices.list == null -> null
-            device == null || device.state == DeviceState.OFF -> "$name does not run any more."
+            device == null -> "$name does not run any more."
+            device.state == DeviceState.OFF -> device.away(name, sessions.devices, userOf)
             device.state == DeviceState.STARTING -> "$name is starting."
-            device.state == DeviceState.UNAUTHORIZED -> "Allow $computer on the screen of $name."
+            device.state == DeviceState.UNAUTHORIZED ->
+                "Say yes on $name to “Allow USB debugging?”."
             device.state == DeviceState.OFFLINE -> "$name does not answer."
             else -> null
         }
-    val use = device?.use
     val doing = if (works && !beside) doingNow(sessions, sessionId) ?: "Working" else null
-    val bottom: (@Composable RowScope.() -> Unit)? =
+    val note: (@Composable RowScope.() -> Unit)? =
         when {
             obstacle != null -> null
             connection == null -> ({ Text("Not connected to $computer.") })
@@ -286,7 +260,6 @@ private fun DevicePage(
             else -> null
         }
     val look = LocalLookColors.current
-    val sheet = look.sheet
     CompositionLocalProvider(LocalLookColors provides look.copy(sheet = look.stage)) {
         Page(
             name,
@@ -304,41 +277,37 @@ private fun DevicePage(
                     }
                 ),
             leading = closing(beside, back),
-            detail = { Detail(device?.let { "${it.system} on $computer" } ?: computer) },
+            detail = {
+                if (held) WordsInControl(use, use?.let { userOf(it) })
+                else Detail(device?.let { "${it.system} on $computer" } ?: computer)
+            },
             bottom =
-                bottom?.let {
-                    {
+                if (obstacle != null || note == null && hold == null) null
+                else
+                    ({
                         CompositionLocalProvider(LocalLookColors provides look) {
-                            Row(
-                                Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                                    .fillMaxWidth()
-                                    .background(sheet, CircleShape)
-                                    .border(1.dp, look.boxLine, CircleShape)
-                                    .heightIn(min = 52.dp)
-                                    .padding(horizontal = 18.dp, vertical = 6.dp)
-                                    .testTag("device-note")
-                                    .semantics { liveRegion = LiveRegionMode.Polite },
-                                Arrangement.spacedBy(10.dp),
-                                Alignment.CenterVertically,
-                            ) {
-                                it()
-                            }
+                            DeviceBar(note, hold, beside)
                         }
-                    }
-                },
+                    }),
         ) {
-            if (obstacle != null) Quiet(LineIcons.smartphone, obstacle, Modifier.weight(1f))
+            if (obstacle != null)
+                Quiet(device.icon, obstacle, Modifier.weight(1f).testTag("device-away")) {
+                    if (device != null)
+                        StartOrCancel(sessions.devices, device, sessionId, connection)
+                }
             else
                 DeviceInFrame(
                     shown,
                     name,
+                    isAsleep,
+                    typing::act.takeIf { held },
                     Modifier.weight(1f)
                         .fillMaxWidth()
                         .padding(
                             start = 14.dp,
                             top = 12.dp,
                             end = 14.dp,
-                            bottom = if (bottom == null) 14.dp else 4.dp,
+                            bottom = if (note == null && hold == null) 14.dp else 4.dp,
                         ),
                 )
         }

@@ -5,7 +5,7 @@ import { AgentMark } from "../agent-line";
 import { ConnectionIcon } from "../machines";
 import { ProjectIcon } from "../projects";
 import { useSavedSetting } from "../saved-settings";
-import { useSourceState } from "../sessions";
+import { ownSessions, useSourceState } from "../sessions";
 import { cx, inlineIcon } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { Popover } from "../ui/Popover";
@@ -17,7 +17,7 @@ import { useShowOnly } from "./use-show-only";
 const groupings = [
   { value: "none", label: "Nothing" },
   { value: "state", label: "State" },
-  { value: "project", label: "Project" },
+  { value: "project", label: "Folder" },
   { value: "machine", label: "Computer" },
 ] as const;
 
@@ -173,7 +173,7 @@ function Showing() {
   const state = useSourceState();
   const { only, toggle, setWaiting } = useShowOnly();
   const id = useId();
-  const listed = state?.sessions.filter((row) => row.archivedAt === null) ?? [];
+  const listed = ownSessions(state?.sessions).filter((row) => row.archivedAt === null);
   const used = new Set(listed.map((row) => row.project));
   const byName = <Row,>(rows: readonly Row[], option: (row: Row) => Option) =>
     [...new Map(rows.map(option).map((entry) => [entry.name, entry])).values()].sort((a, b) =>
@@ -200,7 +200,7 @@ function Showing() {
     })),
   };
   const kinds = [
-    ["projects", "Projects"],
+    ["projects", "Folders"],
     ["computers", "Computers"],
     ["agents", "Agents"],
   ] as const;

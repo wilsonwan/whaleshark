@@ -9,7 +9,7 @@ export function ProjectVariables({ project, offline }: { project: Project; offli
   return (
     <div role="group" aria-label="Variables" className="px-3.5 pb-3">
       <EnvironmentVariables
-        description="Every agent in this project gets these, before its own. A change counts from the next message."
+        description="Every agent in this folder gets these, before its own. A change counts from the next message."
         rows={project.env ?? []}
         locked={offline}
         saveFailure={saveFailure}

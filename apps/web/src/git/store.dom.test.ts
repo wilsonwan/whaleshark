@@ -1,6 +1,7 @@
 import { sampleLink } from "./mock-pull-requests";
 import { errorCode } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { restoreRealTimers } from "../test/timers";
 import { appFailures } from "../sessions";
 import { getCommitDraft, resetCommitDrafts, setCommitDraft } from "./drafts";
 import { fileLists, type FileRow, type ListName } from "./model";
@@ -13,7 +14,7 @@ import { createGitStore, type GitStore } from "./store";
 afterEach(() => {
   retireGitStore();
   resetCommitDrafts();
-  vi.useRealTimers();
+  restoreRealTimers();
 });
 
 const head = "1".repeat(40);

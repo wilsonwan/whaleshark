@@ -67,6 +67,9 @@ internal class MachineSessions(
     /** Whether the app may close at any moment, so that no dictation or upload should start. */
     var closing: () -> Boolean = { false }
 
+    /** Installs builds on this phone, or null where it cannot. */
+    var installs: BuildInstalls? = null
+
     /** Whether an SVG is drawn out of sight, in the process that draws the shown ones too. */
     var drawing: () -> Boolean = { false }
 

@@ -16,7 +16,13 @@ import {
   toggleSidebar,
 } from "../test/app";
 import { deferred, done } from "../test/agents";
-import { approvalRequest, questionRequest, secretRequest, trustRequest } from "../test/requests";
+import {
+  approvalRequest,
+  questionRequest,
+  secretRequest,
+  toolsRequest,
+  trustRequest,
+} from "../test/requests";
 import { minute, needing, openItem, project, session, T0 } from "../test/sessions";
 import { approvalChoices, requestClosedText, type Request } from "./model";
 
@@ -145,6 +151,19 @@ describe("an approval", () => {
     );
     await user.click(within(region).getByRole("button", { name: "Allow the tests" }));
     expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "approval", choice: "always" });
+  });
+
+  test("for the Android tools says what they need and where the terms are, without the name of the tool", async () => {
+    const { user, source } = start([asking(toolsRequest())]);
+    const answer = vi.spyOn(source, "answer");
+    await open();
+    const region = card("Install the Android tools on office?");
+    within(region).getByText("To run apps, office needs Google’s emulator.");
+    within(region).getByText(/developer\.android\.com\/studio\/terms/);
+    expect(within(region).queryByText("device_install_tools")).toBeNull();
+    expect(buttonNames(region)).toEqual(["Not now", "Accept and install"]);
+    await user.click(within(region).getByRole("button", { name: "Accept and install" }));
+    expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "approval", choice: "accept" });
   });
 
   test("shows file changes as diffs, every line of each file", async () => {

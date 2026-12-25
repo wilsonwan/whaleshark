@@ -32,8 +32,10 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import io.github.wilsonwan.whaleshark.theme.rowCorner
 
 /** The [tab] is the name under the icon where the whole [label] is too long. */
@@ -58,6 +60,8 @@ internal class Frame(
     val attention: Boolean,
     /** The tab that is marked as the open one, or null while the page belongs to none. */
     val marked: Place? = place,
+    /** The run of an automation that waits for the person, or else one that works. */
+    val run: RunState? = null,
     val go: (Place) -> Unit,
 ) {
     val wide
@@ -68,6 +72,7 @@ internal class Frame(
 private fun PlaceItem(place: Place, frame: Frame, label: TextStyle, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val here = place == frame.marked
+    val run = frame.run?.takeIf { place == Place.AUTOMATIONS }
     val presses = remember { MutableInteractionSource() }
     val fill by
         animateColorAsState(
@@ -78,7 +83,9 @@ private fun PlaceItem(place: Place, frame: Frame, label: TextStyle, modifier: Mo
         modifier
             .selectable(here, presses, null, role = Role.Tab) { frame.go(place) }
             .testTag("place-$place")
-            .semantics { contentDescription = place.label },
+            .semantics {
+                contentDescription = listOfNotNull(place.label, run?.words).joinToString()
+            },
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -94,7 +101,11 @@ private fun PlaceItem(place: Place, frame: Frame, label: TextStyle, modifier: Mo
             Alignment.CenterHorizontally,
         ) {
             val tint = if (here) colors.onSurface else colors.onSurfaceVariant
-            Icon(place.icon, contentDescription = null, Modifier.size(iconSize), tint = tint)
+            Box {
+                Icon(place.icon, contentDescription = null, Modifier.size(iconSize), tint = tint)
+                if (run != null)
+                    RunDot(run, Modifier.align(Alignment.TopEnd).offset(x = 7.dp, y = (-5).dp))
+            }
             Text(
                 place.tab,
                 color = tint,
@@ -105,6 +116,23 @@ private fun PlaceItem(place: Place, frame: Frame, label: TextStyle, modifier: Mo
             )
         }
     }
+}
+
+@Composable
+private fun RunDot(run: RunState, modifier: Modifier) =
+    Dot(
+        LocalWhalesharkColors.current[
+                if (run == RunState.NEEDS_YOU) ColorTokens.highlightIcon
+                else ColorTokens.statusWorking],
+        modifier.testTag("place-run-$run"),
+    )
+
+/** The places the person shows, and Automations while a run waits, which nothing else says. */
+@Composable
+private fun Frame.places(): List<Place> {
+    val places = LocalReading.current.places
+    return if (run != RunState.NEEDS_YOU || Place.AUTOMATIONS in places) places
+    else places + Place.AUTOMATIONS
 }
 
 /** One size for the names of all tabs, at which the longest fits in [width]. */
@@ -135,7 +163,7 @@ private const val TAB_OUT = 100
 @Composable
 internal fun PlaceBar(frame: Frame, modifier: Modifier = Modifier) {
     val line = LocalLookColors.current.boxLine
-    val places = LocalReading.current.places
+    val places = frame.places()
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
@@ -157,7 +185,7 @@ internal fun PlaceBar(frame: Frame, modifier: Modifier = Modifier) {
 
 @Composable
 internal fun PlaceRail(frame: Frame) {
-    val places = LocalReading.current.places
+    val places = frame.places()
     val label = tabLabel(places, tabWidth)
     Column(
         Modifier.width(railWidth)
@@ -275,7 +303,12 @@ internal fun ListGround(modifier: Modifier = Modifier, content: @Composable () -
 internal val paneGap = 8.dp
 
 @Composable
-internal fun Quiet(icon: ImageVector, text: String, modifier: Modifier = Modifier) {
+internal fun Quiet(
+    icon: ImageVector,
+    text: String,
+    modifier: Modifier = Modifier,
+    under: @Composable () -> Unit = {},
+) {
     val colors = MaterialTheme.colorScheme
     Column(
         modifier.fillMaxWidth().padding(32.dp),
@@ -294,6 +327,7 @@ internal fun Quiet(icon: ImageVector, text: String, modifier: Modifier = Modifie
             )
         }
         Text(text, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+        under()
     }
 }
 

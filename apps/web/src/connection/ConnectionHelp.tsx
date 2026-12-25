@@ -150,7 +150,7 @@ export function ConnectionHelp({
                 {step.label}
               </span>
               {"detail" in step.state && (
-                <span className="text-small text-muted [overflow-wrap:anywhere]">
+                <span className="text-small whitespace-pre-line text-muted [overflow-wrap:anywhere]">
                   <Revealed text={step.state.detail} />
                 </span>
               )}
@@ -173,7 +173,8 @@ export function ConnectionHelp({
         ))}
       </ol>
       <p className="mt-3 text-small text-muted">
-        The log holds the steps, the host and the port. It holds no key, password or message text.
+        The log holds the steps, the host, its addresses and the ports. It holds no key, password or
+        message text.
       </p>
     </Dialog>
   );

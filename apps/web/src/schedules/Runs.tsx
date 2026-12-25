@@ -1,10 +1,12 @@
 import type { ScheduleRun } from "@whaleshark/protocol";
-import { ChevronRight } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import {
   agoText,
   displayTitle,
+  listFamilies,
   openSession,
+  runState,
+  type Session,
   states,
   useMinuteClock,
   useSessionReference,
@@ -43,73 +45,80 @@ function scriptText({ checkMs, checkExit }: ScheduleRun) {
     .join(", ");
 }
 
+/** How a run stands. The run of a session that still goes on tells how that session stands. */
+function standing(run: ScheduleRun, sessions: readonly Session[], session?: Session): Standing {
+  const [word, look] = outcomes[run.outcome];
+  if (run.outcome !== "started" || !session) return [word, look];
+  const state = runState(session, listFamilies(sessions)) ?? session.state;
+  return state === "idle" ? [word, look] : [sessionWords[state], state];
+}
+
+type Standing = readonly [string, keyof typeof states];
+
+const sessionWords = {
+  "needs-you": "Needs you",
+  working: "Working",
+  done: "Done",
+  stopped: "Stopped",
+  error: "Failed",
+} as const;
+
+const wordColors: Partial<Record<keyof typeof states, string>> = {
+  "needs-you": "text-appr-badge-fg",
+  working: "text-working",
+  error: "text-error",
+};
+
 function RunRow({ run }: { run: ScheduleRun }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   const source = useSource();
   const key = run.session === null ? null : whole(source, run.session);
   const { state } = useSessionReference(key);
-  const session = key ? state?.sessions.find((candidate) => candidate.id === key) : undefined;
-  const own = run.outcome === "started" && session?.state !== "idle" ? session?.state : undefined;
-  const [outcome, plain] = outcomes[run.outcome];
-  const look = own ?? plain;
-  const [Icon, ownWord, color] = states[look];
-  const word = own ? ownWord : outcome;
+  const sessions = state?.sessions ?? [];
+  const session = key ? sessions.find((candidate) => candidate.id === key) : undefined;
+  const [word, look] = standing(run, sessions, session);
+  const Icon = states[look][0];
+  const color = wordColors[look] ?? "text-muted";
   const title = session && displayTitle(session.title);
   const script = scriptText(run);
+  const origin = run.manual ? "Started by hand" : "Started on schedule";
+  const expands = { "aria-expanded": open, "aria-controls": id };
+  const toggle = () => setOpen(!open);
   return (
     <li>
       <div className="flex min-w-0 items-center gap-2 rounded-row pr-2 hover:bg-hover">
         <button
           type="button"
-          aria-expanded={open}
-          aria-controls={id}
+          {...(!session && expands)}
+          title={origin}
           className="flex min-h-9 min-w-0 flex-1 items-center gap-2.5 rounded-row px-2.5 py-1.5 text-left outline-offset-[-2px]"
-          onClick={() => setOpen(!open)}
+          onClick={session ? () => openSession(source, session) : toggle}
         >
           <Icon aria-hidden data-icon={look} className={cx("size-4 shrink-0", color)} />
           <span
             className={cx(
               "min-w-0 flex-1",
-              open ? "wrap-anywhere whitespace-pre-line" : "truncate",
-              look === "idle" && "text-muted",
+              open && !session ? "wrap-anywhere whitespace-pre-line" : "truncate",
             )}
           >
-            {run.reason ? (
+            <span className={color}>{word}</span>
+            {(run.reason || title) && (
               <>
-                <span className="sr-only">{word}:</span>{" "}
-                <Revealed text={sentence(run.reason)} controls />
-              </>
-            ) : (
-              <>
-                {word}
-                {title && (
-                  <>
-                    {" · "}
-                    <Revealed text={title} controls />
-                  </>
-                )}
+                {" · "}
+                <Revealed text={run.reason ? sentence(run.reason) : title!} controls />
               </>
             )}
           </span>
         </button>
-        {session && (
-          <Button
-            size="small"
-            variant="quiet"
-            className="shrink-0"
-            onClick={() => openSession(source, session)}
-          >
-            Open session
+        {session && (script || run.output !== undefined) && (
+          <Button size="small" variant="quiet" className="shrink-0" {...expands} onClick={toggle}>
+            Details
           </Button>
         )}
         <span className="shrink-0 text-small text-muted">
           <RunTime at={run.startedAt} />
         </span>
-        <ChevronRight
-          aria-hidden
-          className={cx("size-4 shrink-0 text-muted", open && "rotate-90")}
-        />
       </div>
       <div
         id={id}
@@ -117,7 +126,7 @@ function RunRow({ run }: { run: ScheduleRun }) {
         className={cx(open && "flex", "flex-col gap-1.5 pt-1 pr-2.5 pb-3 pl-9 text-small")}
       >
         <p className="text-muted">
-          {word} · {run.manual ? "Started by hand" : "Started on schedule"} · {when(run.startedAt)}
+          {word} · {origin} · {when(run.startedAt)}
         </p>
         {run.session && !session && <p className="text-muted">Its session is not available.</p>}
         {script && <p className="text-muted">Script {script}</p>}

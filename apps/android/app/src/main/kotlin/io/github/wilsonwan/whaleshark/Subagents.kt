@@ -70,7 +70,7 @@ internal sealed interface Subagent {
 private const val DEEPEST = 8
 
 /** The sessions above [id], the nearest first, or null when they lead back to themselves. */
-private fun parents(id: String, parentOf: (String) -> String?): List<String>? {
+internal fun parents(id: String, parentOf: (String) -> String?): List<String>? {
     val above = mutableListOf<String>()
     var next = parentOf(id)
     while (next != null) {

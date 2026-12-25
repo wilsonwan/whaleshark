@@ -37,6 +37,19 @@ describe("GitHub Copilot CLI", () => {
   const program = (capabilities: AcpStandInCapability[] = ["resume", "close"]) =>
     acpStandIn({ version: minimumOf(copilot), capabilities });
 
+  test("a conversation with a chosen model and the usual level opens again", async () => {
+    const options = { program: program(["resume", "conversation", "close"]), model: "one" };
+    const run = await openWith(copilot, options);
+    await run.session.startTurn("first", []);
+    await turnEnd(run);
+    const { reference } = run.events.find((event) => event.type === "reference") ?? {};
+    await run.session.close();
+    const again = await openWith(copilot, { ...options, folder: run.folder, reference });
+    await again.session.startTurn("second", []);
+    expect(await turnEnd(again)).toMatchObject({ outcome: "done" });
+    expect(await again.session.setModel?.("two", null)).toEqual({ outcome: "switched" });
+  });
+
   test("blocked commands never reach a prompt or a steer, even without a listing", async () => {
     const run = await openWith(
       { ...copilot, steer: conversationHooks.steer },

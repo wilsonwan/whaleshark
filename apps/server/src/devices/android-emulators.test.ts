@@ -58,6 +58,7 @@ async function setup(program: string, options: Partial<EmulatorComputer> = {}) {
     log: (line) => logs.push(line),
     notes,
     ownAvds: join(home, "own"),
+    ownTools: join(home, "tools"),
     computer: {
       problem: async () => undefined,
       isSlow: false,
@@ -119,7 +120,7 @@ describe("the emulators of a computer", () => {
   test("start without a window, sound, animation or numbers for others, and stop", async () => {
     const { android, adb, lines, first, boot, found, notes, logs } = await setup("exec sleep 30");
     expect(first()).toEqual(off);
-    expect(found()).toEqual({ versions: ["17", "16"] });
+    expect(found()).toEqual({ versions: ["17", "16"], hasMoreVersions: true });
     const id = await android.emulators.start(off.id);
     expect(id).toMatch(/^emulator-55[5-8][02468]$/);
     expect(first()).toEqual({ ...off, id, state: "starting" });

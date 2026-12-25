@@ -113,7 +113,7 @@ test("one yes reaches only as far as every request offers, with the choice of ea
 test("the question counts the files, and says outside only when all of them are", () => {
   const outside = { outside: true } as const;
   expect(togetherTitle([reads("/a", outside), reads("/b", outside)])).toBe(
-    "Read 2 files outside the project?",
+    "Read 2 files outside the folder?",
   );
   expect(togetherTitle([reads("/a", outside), reads("b")])).toBe("Read 2 files?");
   expect(togetherTitle([edits("/a", "/b"), edits("/b", "/c")])).toBe("Edit 3 files?");

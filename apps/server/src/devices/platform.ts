@@ -5,8 +5,12 @@ import type {
   DeviceKey,
   DevicePicture,
   DevicePlace,
+  DeviceSetup,
+  DeviceToolsOffer,
   EmulatorProblem,
   EmulatorSettings,
+  MoreVersion,
+  PhonePairing,
 } from "@whaleshark/protocol";
 import type { ScreenSize } from "./scrcpy-stream.ts";
 
@@ -95,6 +99,8 @@ export interface FoundEmulators {
   isSlow?: true;
   /** The versions of Android for new ones, the newest first. */
   versions?: string[];
+  /** `PlatformSetup.moreVersions` says which others there are. */
+  hasMoreVersions?: true;
 }
 
 /** Starts and stops the emulators of a platform. */
@@ -129,12 +135,35 @@ export interface PlatformPhones {
   putBack(phone: string): Promise<void>;
 }
 
+/** Adds real phones over the network. */
+export interface PlatformPairing {
+  /** With the phone that shows this code, at `address` or wherever it is found. */
+  pair(code: string, address?: string): Promise<PhonePairing>;
+  /** Connects one that is paired. */
+  connect(address: string): Promise<void>;
+}
+
+/** Installs the tools that a computer lacks. Its failures are for people. */
+export interface PlatformSetup {
+  /** The versions for new emulators that could be installed, the newest first. */
+  moreVersions(): Promise<MoreVersion[]>;
+  /** For one of those versions, or for what is missing. */
+  offer(version?: string): Promise<DeviceToolsOffer>;
+  /** Resolves once it has begun. At its end it makes `emulator`, which has the version offered. */
+  install(offer: string, emulator?: EmulatorSettings): Promise<void>;
+  /** Ends an installation and removes what it left. */
+  cancel(): Promise<void>;
+  /** Ends an installation, which a later one takes up where it was. */
+  close(): Promise<void>;
+}
+
 export type DevicesChanged = (
   tools: PlatformTools,
   /** Those that run or are connected, and the emulators that are off. */
   devices: readonly Device[],
-  /** Undefined when the computer has no program that runs them. */
+  /** Undefined when the computer has no program that runs them, and could run them. */
   emulators?: FoundEmulators,
+  setup?: DeviceSetup,
 ) => void;
 
 /** One kind of system whose devices a computer can show. */
@@ -143,6 +172,8 @@ export interface DevicePlatform {
   watch(changed: DevicesChanged): () => void;
   emulators?: PlatformEmulators;
   phones?: PlatformPhones;
+  pairing?: PlatformPairing;
+  setup?: PlatformSetup;
   /** Undefined when this computer cannot get video from its devices. */
   video?(device: string, quality: VideoQuality, sink: VideoSink): Video;
   /** The screen as an image file. */

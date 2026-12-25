@@ -27,6 +27,9 @@ const val SAY_INSTEAD = "say-instead"
 /** The server continues one session by itself after its usage limit. */
 const val GO_ON = "go-on"
 
+/** Every session goes on by itself after the server was stopped for an update. */
+const val SESSIONS_GO_ON = "sessions-go-on"
+
 /** What an approval asks about a command when the server cannot say safely what it does. */
 const val PLAIN_COMMAND_WORDS = "Run this command?"
 
@@ -46,6 +49,10 @@ data class ApprovalChoice(
     val reach: ChoiceReach? = null,
     val words: String? = null,
 )
+
+enum class Installation {
+    DEVICE_TOOLS
+}
 
 data class ChosenApproval(val label: String, val allows: Boolean)
 
@@ -77,6 +84,8 @@ sealed class RequestDetails(val kind: String) {
         val edits: Boolean? = null,
         /** Every file of [reads] or [edits] is outside the session's folder. */
         val outside: Boolean? = null,
+        /** What a yes installs, for which it accepts the terms of the maker. */
+        val installs: Installation? = null,
     ) : RequestDetails("approval")
 
     data class Questions(val questions: List<Question>) : RequestDetails("question")
@@ -163,6 +172,7 @@ private fun readDetails(f: Fields): RequestDetails =
                 },
                 f.optional("edits", ::readBoolean),
                 f.optional("outside", ::readBoolean),
+                Installation.DEVICE_TOOLS.takeIf { f.textOrNull("installs") == "device-tools" },
             )
         }
         "question" ->

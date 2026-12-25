@@ -17,6 +17,7 @@ export {
   pickedIn,
   remember,
   selectTarget,
+  useNewMachine,
   writingNewSession,
 } from "./memory";
 export { useModelFavorites } from "./favorites";

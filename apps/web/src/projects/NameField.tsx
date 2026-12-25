@@ -77,7 +77,7 @@ export function NameField({
     <div className="flex min-w-0 flex-col gap-1">
       <input
         ref={field}
-        aria-label="Project name"
+        aria-label="Folder name"
         aria-describedby={failure === null ? undefined : failureId}
         defaultValue={name}
         onChange={() => setFailure(null)}

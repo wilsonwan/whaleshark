@@ -1,4 +1,4 @@
-import { settingsEntityId } from "@whaleshark/protocol";
+import { sessionsGoOnFeature, settingsEntityId } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import type { Desktop, DesktopSetup } from "../desktop";
@@ -63,8 +63,9 @@ function start(
     { forge, anvil, here }: typeof stages,
     now = version,
     forgeState: object = connectedState(2),
+    hereState = connectedState(1, now),
   ) => [
-    localSummary(connectedState(1, now), { update: here }),
+    localSummary(hereState, { update: here }),
     sshSummary(forgeId, "Forge", sshState(forgeId, forgeState), { update: forge }),
     sshSummary(anvilId, "Anvil", sshState(anvilId, connectedState(3)), { update: anvil }),
   ];
@@ -345,4 +346,33 @@ test("a session that waits for the person is named while the update waits", asyn
   );
   const row = await rowOf("This computer");
   expect(row.getByText("Updates when its work is done. “Paint the fence” needs you")).toBeTruthy();
+});
+
+test("a server that lets its sessions go on waits for no agent, and names none", async () => {
+  const forge = connectedState(2, "1.0.0", [sessionsGoOnFeature]);
+  const { api, user, fake, set, asksForTheDirectory } = start({});
+  const here = connectedState(1, "1.0.0", [sessionsGoOnFeature]);
+  await set({ here: waiting, forge: waiting }, "1.0.0", forge, here);
+  await asksForTheDirectory();
+  await act(async () =>
+    fake.subscribed(1, {
+      epoch: "e",
+      seq: 1,
+      reset: true,
+      entities: [
+        { kind: "project", id: "p1", seq: 1, data: { name: "garden", path: "/garden" } },
+        sessionEntity("s", 1, { state: "working", title: "Paint the fence" }),
+      ],
+    }),
+  );
+  const shown = await rowOf("This computer");
+  expect(shown.getByText("Waits for a quiet moment")).toBeTruthy();
+  await user.click(shown.getByRole("button", { name: "Update now" }));
+  const question = within(await screen.findByRole("dialog", { name: "Update now?" }));
+  expect(
+    question.getByText(
+      "This stops what runs on this computer now, such as a command in a terminal.",
+    ),
+  ).toBeTruthy();
+  expect(api.hurryUpdate).not.toHaveBeenCalled();
 });

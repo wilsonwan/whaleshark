@@ -39,7 +39,7 @@ async function asked(agent: string, script: string) {
 
 test("the request asks in one sentence what its command does", async () => {
   const { request } = await asked("fake", "approval");
-  expect(request.details).toMatchObject({ asks: "Install the packages of this project?" });
+  expect(request.details).toMatchObject({ asks: "Install the packages for this folder?" });
 });
 
 test("an agent that takes no reason gets the words as the next message, after the refusal", async () => {

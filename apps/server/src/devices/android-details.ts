@@ -11,6 +11,7 @@ export interface Details {
   name: string;
   /** The number that the maker gave it. */
   serial: string;
+  isTablet: boolean;
   mark?: string;
 }
 
@@ -29,6 +30,7 @@ export const detailsCommand = [
   "ro.product.brand",
   "ro.product.model",
   ...titles,
+  "ro.build.characteristics",
 ]
   .map((name) => `getprop ${name}`)
   .concat("cat /proc/sys/kernel/random/boot_id")
@@ -50,13 +52,15 @@ export function readDetails(printed: string): Details {
   const [avd = "", release = "", started = "", serial = "", brand = "", model = ""] = lines;
   const version = clean(release, maxDeviceVersionLength);
   const boot = lines.find((line) => bootId.test(line));
-  const title = lines.slice(6, 6 + titles.length).find((line) => line && line !== boot);
+  const title = lines.slice(6, 6 + titles.length).find(Boolean);
+  const characteristics = lines[6 + titles.length] ?? "";
   return {
     avd,
     ...(version && { version }),
     hasStarted: started === "1",
     name: nameOf(brand, model, title),
     serial,
+    isTablet: characteristics.split(",").includes("tablet"),
     ...(boot && { mark: markOf(boot) }),
   };
 }

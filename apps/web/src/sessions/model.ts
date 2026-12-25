@@ -72,8 +72,17 @@ interface SessionFields {
   id: string;
   parent?: string | null;
   limitWait?: SessionEntity["data"]["limitWait"];
+  /** The automation whose run started it, also after that was deleted. */
   schedule?: string;
+  /** The same, for as long as that automation exists. */
+  automation?: string;
+  /** The person put it in the list, though a run of an automation started it. */
+  kept?: true;
+  /** The mission it belongs to, and the part it works on. Its coordinator has no part. */
+  mission?: { id: string; part?: string };
   startedBy?: string | null;
+  /** The computer of `startedBy` when that is another one. */
+  startedOn?: string;
   /** The id of its project. */
   project: string;
   /** The id of its agent. */

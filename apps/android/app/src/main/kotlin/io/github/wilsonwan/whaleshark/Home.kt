@@ -19,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -156,11 +155,12 @@ internal fun HomePane(
     val focus = LocalFocusManager.current
     val several = sources.size > 1
     val shown = sources.filter(filter::shows)
+    val searching = !view.search.isNullOrBlank()
     val rows = shown.flatMap { source ->
         key(source.id) {
-            remember(source.directory, filter.project) {
+            remember(source.directory, filter.project, searching) {
                 source.directory
-                    .sessions()
+                    .sessions(all = searching)
                     .filter {
                         filter.project == null ||
                             it.session.project == filter.project.places[source.id]
@@ -328,14 +328,6 @@ internal fun HomePane(
                 }
         }
     }
-}
-
-@Composable
-private fun typing(): Boolean {
-    val density = LocalDensity.current
-    val keyboard = WindowInsets.ime
-    val open by remember(density, keyboard) { derivedStateOf { keyboard.getBottom(density) > 0 } }
-    return open
 }
 
 /** The list holds on to its first visible row, which would hide one that comes above it. */

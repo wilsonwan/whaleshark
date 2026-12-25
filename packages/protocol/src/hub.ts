@@ -44,6 +44,7 @@ export const maxHubMcpName = 28;
 
 /** The most computers that join a hub. */
 export const maxHubMembers = 32;
+export const maxHubWaitMs = 10 * 60 * 1000;
 /** What a hub keeps of one computer: its newest notices, and no more than these bytes of them. */
 export const maxHubNotices = 100;
 export const maxHubNoticeBytes = 128 * 1024;
@@ -146,7 +147,7 @@ const outSchema = z
   })
   .refine(({ scope, id }) => (scope === "computer") === (id === undefined), {
     path: ["id"],
-    message: "expected the id of a project or an agent, and none for the computer",
+    message: "expected the id of a folder or an agent, and none for the computer",
   });
 
 const mcpHereSchema = z.object({
@@ -237,7 +238,8 @@ export const hubMethods = {
   },
   /**
    * Asks the hub to take notices from a computer, by its key. A computer that a person removed is
-   * refused as `removed` unless a person adds it `again`.
+   * refused as `removed` unless a person adds it `again`. With `waitMs` a failure passes by itself,
+   * and the app asks again after that time.
    */
   "hub.admit": {
     params: z.object({
@@ -249,7 +251,12 @@ export const hubMethods = {
     result: z.discriminatedUnion("state", [
       z.object({ state: z.literal("admitted"), user: listedUserSchema, addresses }),
       z.object({ state: z.literal("removed") }),
-      z.object({ state: z.literal("failed"), ...problem, message: boundedText(1000) }),
+      z.object({
+        state: z.literal("failed"),
+        ...problem,
+        message: boundedText(1000),
+        waitMs: z.int().min(1000).max(maxHubWaitMs).optional(),
+      }),
     ]),
   },
   /**
@@ -319,7 +326,11 @@ export const hubMethods = {
       member: z.string().regex(/^[0-9a-f]{32}$/),
       notices: z.array(z.unknown()).max(maxHubBatch),
     }),
-    result: z.object({ state: z.enum(["taken", "gone"]) }),
+    result: z.object({
+      state: z.enum(["taken", "gone"]),
+      /** Where the hub can be reached now, unless it does not know. */
+      addresses: addresses.optional(),
+    }),
   },
   /**
    * Gives the notices after a position, or all in another `epoch`, and starts sending later ones as

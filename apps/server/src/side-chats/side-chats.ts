@@ -16,13 +16,8 @@ import { noErrorGiven, unexpectedExit } from "../failure-words.ts";
 import { GivenSecrets } from "../given-secrets.ts";
 import { MethodError } from "../method-error.ts";
 import type { RawLogWriter } from "../raw-log.ts";
-import {
-  idleCloseMs,
-  settlement,
-  stopTimeoutMs,
-  type SideChatSource,
-  type TurnOutcome,
-} from "../sessions.ts";
+import { idleCloseMs, stopTimeoutMs, type SideChatSource } from "../sessions.ts";
+import { settlement, type TurnOutcome } from "../turn-outcome.ts";
 import { closed, Timeline, type SessionClock } from "../timeline.ts";
 import { TimelineFeed, type TimelineListener } from "../timeline-feed.ts";
 import type { SessionTools } from "../tools/endpoint.ts";
@@ -65,6 +60,7 @@ interface Live {
   generation: number;
   agent?: AdapterSession;
   opening?: Promise<AdapterSession | undefined>;
+  exitWhileOpening?: Extract<AdapterEvent, { type: "exited" }>;
   /** The `seq` of the session when its conversation was copied. */
   copiedAt?: number;
   reference?: string;
@@ -435,6 +431,7 @@ export class SideChats {
   /** Resolves with nothing when the agent was let go meanwhile. */
   #start(live: Live): Promise<AdapterSession | undefined> {
     const generation = ++live.generation;
+    live.exitWhileOpening = undefined;
     const opening = this.#open(live, generation).then(
       async (agent) => {
         if (generation !== live.generation) {
@@ -442,6 +439,11 @@ export class SideChats {
           return undefined;
         }
         live.opening = undefined;
+        if (live.exitWhileOpening) {
+          this.#report(live, live.exitWhileOpening);
+          await agent?.close();
+          return undefined;
+        }
         live.agent = agent;
         return agent;
       },
@@ -507,7 +509,8 @@ export class SideChats {
           if (event.type === "exited") granted.revoke();
           if (event.type === "reference") options.store.addCopy(agent, event.reference);
           if (generation === live.generation && !this.#closed) this.#report(live, event);
-          if (event.type === "exited") live.secrets.forget(generation);
+          if (event.type === "exited" && live.exitWhileOpening !== event)
+            live.secrets.forget(generation);
         },
         drop: (reason) =>
           options.log(`Dropped an event in side chat ${id}: ${live.secrets.scrub(reason)}`),
@@ -540,8 +543,11 @@ export class SideChats {
     const { turn } = live;
     switch (event.type) {
       case "exited":
+        if (live.opening) {
+          live.exitWhileOpening = event;
+          return;
+        }
         live.agent = undefined;
-        live.opening = undefined;
         live.generation++;
         return this.#settle(
           live,

@@ -64,7 +64,7 @@ export const maxSubjectCharacters = 200;
 export const maxLockReasonCharacters = 200;
 export const maxRecordsRead = 10_000;
 
-export const notARepositoryMessage = "This project's folder is not in a Git repository";
+export const notARepositoryMessage = "This folder is not in a Git repository";
 export const tooManyChangesMessage =
   "This worktree has too many changes to check here. Remove it in a terminal.";
 export const tooManyIgnoredMessage =
@@ -534,7 +534,7 @@ export class Worktrees {
       if (located.common !== plan.repository) {
         throw new MethodError(
           errorCode.notFound,
-          "This worktree is not of this project's repository.",
+          "This worktree is not of this folder's repository.",
         );
       }
       const budget = this.#cleanUpBudget();
@@ -806,7 +806,7 @@ export class Worktrees {
     throw new MethodError(
       errorCode.notFound,
       base.kind === "current"
-        ? "The project's folder has no commit yet, so a worktree cannot start from it."
+        ? "The folder has no commit yet, so a worktree cannot start from it."
         : base.kind === "local"
           ? `No local branch is named ${shown(base.branch)}.`
           : `The remote ${shown(base.remote)} has no branch ${shown(base.branch)}.`,
@@ -974,7 +974,7 @@ export class Worktrees {
       if (isInside(folder, path)) {
         throw new MethodError(
           errorCode.notAllowed,
-          "The worktree folder is inside a project's folder, so a worktree cannot go there. Choose another worktree folder in the settings.",
+          "The worktree folder is inside a folder that you added, so a worktree cannot go there. Choose another worktree folder in the settings.",
         );
       }
     }
@@ -1082,7 +1082,7 @@ export class Worktrees {
     ) {
       throw new MethodError(
         errorCode.notFound,
-        "The chosen base does not have the project's folder, so a session cannot start there.",
+        "The chosen base does not have this folder, so a session cannot start there.",
       );
     }
   }
@@ -1238,7 +1238,7 @@ export class Worktrees {
     if (located.common !== worktree.repository) {
       throw new MethodError(
         errorCode.notFound,
-        "This worktree is not of this project's repository.",
+        "This worktree is not of this folder's repository.",
       );
     }
     const budget = outer.within(

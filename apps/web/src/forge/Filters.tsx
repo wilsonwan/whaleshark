@@ -101,7 +101,7 @@ export function SharedFilters(props: {
     return (
       <IconButton
         label="Filters"
-        tooltip="Choose a project to filter its runs"
+        tooltip="Choose a folder to filter its runs"
         icon={<ListFilter />}
         disabled
         focusableWhenDisabled
@@ -110,7 +110,7 @@ export function SharedFilters(props: {
   return (
     <FilterPopover tab={props.tab} fields={props.fields} open={open} onOpenChange={setOpen}>
       <ShowField {...props} />
-      <p className="col-span-2 text-small text-muted">Choose a project for more filters.</p>
+      <p className="col-span-2 text-small text-muted">Choose a folder for more filters.</p>
     </FilterPopover>
   );
 }

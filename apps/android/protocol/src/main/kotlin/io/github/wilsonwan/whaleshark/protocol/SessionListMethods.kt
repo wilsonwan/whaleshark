@@ -4,6 +4,8 @@ import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+const val KEEP_RUNS = "keep-runs"
+
 fun fitsTitleInput(input: String) =
     input.length <= 2 * Limits.MAX_TITLE_INPUT_LENGTH &&
         input.codePointCount(0, input.length) <= Limits.MAX_TITLE_INPUT_LENGTH
@@ -32,6 +34,16 @@ fun pinSession(session: String, pinned: Boolean) =
         buildJsonObject {
             put("session", entityId(session))
             put("pinned", pinned)
+        },
+    )
+
+/** Puts a session of an automation among the person's own, or takes it out again. */
+fun keepSession(session: String, kept: Boolean) =
+    SessionCall(
+        SessionMethods.keep,
+        buildJsonObject {
+            put("session", entityId(session))
+            put("kept", kept)
         },
     )
 

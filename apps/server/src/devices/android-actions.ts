@@ -90,7 +90,7 @@ export function checkInstalled(printed: string): void {
   const [code] = /INSTALL_[A-Z_]+/.exec(printed) ?? [];
   const known = failures.find(([pattern]) => pattern.test(printed))?.[1];
   throw new DeviceRefused(
-    `${known ?? "The device did not install the app."}${code ? ` (${code})` : ""}`,
+    known ?? `The device did not install the app.${code ? ` (${code})` : ""}`,
   );
 }
 

@@ -1,8 +1,8 @@
 import { linux, type Platform } from "../platform";
 import { windowsMissingMessage, type OpenSshGate } from "./openssh";
-import { isIPv4, isIPv6 } from "node:net";
 import { sshHost } from "./entry";
 import { runLimited, type Spawn } from "./run-limited";
+import { isTailnetHost } from "../../../../packages/ways/src/ways";
 
 export const describeTimeoutMs = 5_000;
 export const describeMaxBytes = 64 * 1024;
@@ -12,29 +12,6 @@ export const tailscaleMaxBytes = 1024 * 1024;
 export const tailscaleOffMessage = "Tailscale is off on this computer. Turn it on and try again.";
 export const tailscaleAddressMessage = (host: string) =>
   `${host} is a Tailscale address. Check that Tailscale is on for both computers.`;
-
-function expandIPv6(address: string): number[] | undefined {
-  const bare = address.split("%")[0] ?? address;
-  if (!isIPv6(bare) || bare.includes(".")) return undefined;
-  const [head = "", tail] = bare.split("::");
-  const groups = (part: string) => (part === "" ? [] : part.split(":").map((g) => parseInt(g, 16)));
-  const first = groups(head);
-  if (tail === undefined) return first;
-  const last = groups(tail);
-  return [...first, ...Array.from({ length: 8 - first.length - last.length }, () => 0), ...last];
-}
-
-/** Tailscale's own ranges, 100.64.0.0/10 and fd7a:115c:a1e0::/48, and its DNS suffix. */
-export function isTailnetHost(host: string): boolean {
-  const bare = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
-  if (isIPv4(bare)) {
-    const [a, b] = bare.split(".").map(Number);
-    return a === 100 && b !== undefined && b >= 64 && b <= 127;
-  }
-  const groups = expandIPv6(bare);
-  if (groups) return groups[0] === 0xfd7a && groups[1] === 0x115c && groups[2] === 0xa1e0;
-  return bare.toLowerCase().replace(/\.$/, "").endsWith(".ts.net");
-}
 
 export function parseConfigView(output: string): {
   user?: string;

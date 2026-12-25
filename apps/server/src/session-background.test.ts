@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { KnownItem, SessionEntity } from "@whaleshark/protocol";
 import { afterEach, expect, test } from "vite-plus/test";
 import type { AdapterEvent, BackgroundWork } from "./adapter.ts";
@@ -588,24 +589,102 @@ test("a server that crashes in the middle of turns again and again begins one tu
   expect(h.agent.last().turns[0]).toContain(turnCut);
 });
 
-test("a turn that the person was stopping, or that waited for them, is only told", async () => {
-  const stopping = await inTurn();
-  void stopping.sessions.stop({ session: stopping.id });
+test("a turn that waited for the person goes on, and the agent asks again", async () => {
   const waiting = await inTurn();
   waiting.report(asks("ask"));
-  expect(waiting.data(waiting.id).state).toBe("needs-you");
-  for (const { db, id } of [stopping, waiting]) {
+  const { id } = waiting;
+  expect(waiting.data(id).state).toBe("needs-you");
+  const h = await restart(waiting.db);
+  expect(h.data(id)).toMatchObject({ state: "working", request: null });
+  expect(h.items(id).find(({ kind }) => kind === "request")).toMatchObject({
+    outcome: "cancelled",
+  });
+  expect(h.agent.last().answers).toEqual([]);
+  expect(h.agent.last().turns).toEqual([
+    expect.stringContaining("nothing was allowed or refused. Ask again"),
+  ]);
+  h.report(asks("ask"));
+  expect(h.data(id)).toMatchObject({ state: "needs-you", request: { kind: "approval" } });
+});
+
+test("a turn goes on after each stop that the server was told to make, and once after a crash", async () => {
+  const { db, id, sessions } = await inTurn();
+  await sessions.close();
+  for (let update = 0; update < 3; update++) {
     const h = await restart(db);
-    expect(h.data(id).state).toBe("stopped");
-    expect(h.agent.opened).toHaveLength(0);
-    await h.send(id, "Go on");
-    expect(h.agent.last().turns).toEqual([
-      expect.stringMatching(/^\[From Whaleshark.*repeat anything\.\n\nGo on$/),
-    ]);
-    h.done();
-    await h.send(id, "More");
-    expect(h.agent.last().turns.at(-1)).toBe("More");
+    expect(h.data(id).state).toBe("working");
+    expect(h.agent.opened).toHaveLength(1);
+    await h.sessions.close();
   }
+  for (const state of ["working", "working", "stopped"])
+    expect((await restart(db)).data(id).state).toBe(state);
+});
+
+test("an agent that had not named its conversation starts again with the same message and its attachments", async () => {
+  const { db, sessions, clock } = setup();
+  const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+  const picture = randomUUID();
+  db.prepare(
+    `INSERT INTO attachments (id, kind, name, size, media_type, file, state, since)
+     VALUES (?, 'image', 'fence.png', 5, 'image/png', 'fence.png', 'pending', ?)`,
+  ).run(picture, clock.now());
+  sessions.send({ session: id, text: "Paint it like this", attachments: [picture] });
+  await tick();
+  for (let update = 0; update < 2; update++) {
+    const h = await restart(db);
+    expect(h.agent.last().options.reference).toBeUndefined();
+    expect(h.agent.last().turns).toEqual(["Paint it like this"]);
+    expect(h.agent.last().turnAttachments).toMatchObject([[{ name: "fence.png" }]]);
+    expect(h.notices(id).at(-1)).toBe(
+      "Whaleshark restarted before the agent began, so it gets the last message again.",
+    );
+    expect(h.items(id).filter(({ kind }) => kind === "user")).toHaveLength(1);
+    await h.sessions.close();
+  }
+});
+
+test("a person who writes before it goes on does not take the message away that the agent never had", async () => {
+  const { db, sessions } = setup();
+  const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+  sessions.send({ session: id, text: "Paint the fence" });
+  await tick();
+  const h = await restart(db, 0);
+  await h.send(id, "In green");
+  expect(h.agent.last().turns).toEqual([
+    expect.stringMatching(
+      /^\[From Whaleshark.*may not have reached you:\n\nPaint the fence\n\nIn green$/s,
+    ),
+  ]);
+});
+
+test("a message whose attachment is gone is given again without it", async () => {
+  const { db, sessions, clock } = setup();
+  const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+  const picture = randomUUID();
+  db.prepare(
+    `INSERT INTO attachments (id, kind, name, size, media_type, file, state, since)
+     VALUES (?, 'image', 'fence.png', 5, 'image/png', 'fence.png', 'pending', ?)`,
+  ).run(picture, clock.now());
+  sessions.send({ session: id, text: "Paint it like this", attachments: [picture] });
+  await tick();
+  db.prepare("DELETE FROM attachments").run();
+  const h = await restart(db);
+  expect(h.agent.last().turns).toEqual(["Paint it like this"]);
+});
+
+test("a turn that the person was stopping is only told", async () => {
+  const { db, id, sessions } = await inTurn();
+  void sessions.stop({ session: id });
+  const h = await restart(db);
+  expect(h.data(id).state).toBe("stopped");
+  expect(h.agent.opened).toHaveLength(0);
+  await h.send(id, "Go on");
+  expect(h.agent.last().turns).toEqual([
+    expect.stringMatching(/^\[From Whaleshark.*repeat anything\.\n\nGo on$/),
+  ]);
+  h.done();
+  await h.send(id, "More");
+  expect(h.agent.last().turns.at(-1)).toBe("More");
 });
 
 test("a turn stopped before the crash is not told of", async () => {
@@ -639,6 +718,8 @@ test("a cut turn stays as it is when it was archived, or its conversation cannot
 
   const fresh = setup();
   const id = await fresh.running();
+  fresh.report(says("a", "Looking"));
+  fresh.clock.advance(1000);
   const h = await restart(fresh.db);
   expect(h.data(id).state).toBe("stopped");
   expect(h.agent.opened).toHaveLength(0);

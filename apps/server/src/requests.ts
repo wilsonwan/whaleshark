@@ -61,7 +61,12 @@ interface OpenRequestBase {
  * when the request was cancelled.
  */
 export type OpenRequest =
-  | (OpenRequestBase & { kind: "approval" | "question"; key: string; personOnly?: true })
+  | (OpenRequestBase & {
+      kind: "approval" | "question";
+      key: string;
+      personOnly?: true;
+      denyStops?: true;
+    })
   | SettingsRequest
   | TrustRequest
   | SecretRequest;

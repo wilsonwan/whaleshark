@@ -130,7 +130,7 @@ describe("tool lines", () => {
     expect(article().textContent).toContain("10s");
     rerender(line(T0 + 60_000, 60_000));
     expect(article().textContent).toContain("10s");
-    vi.useRealTimers();
+    restoreRealTimers();
   });
 
   test("each kind of line shows its verb and subject, and no duration when it was short", () => {

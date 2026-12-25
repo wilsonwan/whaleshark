@@ -64,6 +64,11 @@ const read = (path: string) => readFileSync(path, "utf8");
 const temporary = (id: string) => join(folder, ".whaleshark-clone-" + id);
 const records = () => join(dataDir, "clones.json");
 
+const unexpectedCalls = () => {
+  const path = join(home, "unexpected");
+  return existsSync(path) ? read(path) : "";
+};
+
 function localSource(empty = false) {
   const env = testGitEnvironment(root);
   const bare = join(root, "bare");
@@ -99,7 +104,7 @@ function localSource(empty = false) {
     `#!/bin/sh
 if [ "$1" = -o ] && [ "$2" = SendEnv=GIT_PROTOCOL ]; then shift 2; fi
 if [ "$#" != 2 ] || [ "$1" != git@example.test ] || [ "$2" != "git-upload-pack '/repos/private.git'" ]; then
-  echo unexpected > "$HOME/unexpected"
+  echo "transport $*" >> "$HOME/unexpected"
   exit 1
 fi
 exec git upload-pack "$HOME/../bare"
@@ -108,7 +113,7 @@ exec git upload-pack "$HOME/../bare"
   );
   const bin = join(home, "bin");
   mkdirSync(bin);
-  writeFileSync(join(bin, "ssh"), '#!/bin/sh\necho unexpected > "$HOME/unexpected"\nexit 1\n', {
+  writeFileSync(join(bin, "ssh"), '#!/bin/sh\necho "ssh $*" >> "$HOME/unexpected"\nexit 1\n', {
     mode: 0o700,
   });
   return {
@@ -199,7 +204,7 @@ test("a real checkout publishes the project before completion, without templates
   );
   expect(existsSync(join(dest, ".git/hooks/post-checkout"))).toBe(false);
   expect(existsSync(marker)).toBe(false);
-  expect(existsSync(join(home, "unexpected"))).toBe(false);
+  expect(unexpectedCalls()).toBe("");
   expect(readdirSync(join(dest, "nested"))).toEqual([]);
   expect(existsSync(temporary(clone))).toBe(false);
   const changes = two.events.filter((event) => event.name === "clones.changed");

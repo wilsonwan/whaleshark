@@ -782,6 +782,11 @@ const hubExamples = {
         message: "No SSH server is running on Kiln. Run this command there, then try again.",
         command: "sudo systemctl enable --now ssh",
       },
+      {
+        state: "failed",
+        message: "The SSH server on Kiln takes no new connections for a moment.",
+        waitMs: 15000,
+      },
     ],
   },
   "hub.join": {
@@ -801,7 +806,11 @@ const hubExamples = {
       { member: phoneId, notices: hubNotices },
       { member: phoneId, notices: [] },
     ],
-    result: [{ state: "taken" }, { state: "gone" }],
+    result: [
+      { state: "taken", addresses: [{ address: "192.168.1.20", port: 22 }] },
+      { state: "taken" },
+      { state: "gone" },
+    ],
   },
   "hub.mcpAdd": {
     params: [
@@ -847,6 +856,87 @@ const hubExamples = {
       { epoch: hubEpoch, seq: 5, notices: hubKept.slice(2) },
     ],
   },
+};
+const linkedTo = { computer: kilnId, name: "Kiln", key: phonePublicKey };
+const linkedFrom = { computer: lampId, name: "Lamp", key: phonePublicKey };
+const computerLinkStates = [
+  { hub: null, uses: false, takes: false, to: [], from: [], out: [] },
+  {
+    hub: kilnId,
+    uses: true,
+    takes: true,
+    most: "accept-edits",
+    shares: true,
+    turn: "prefer",
+    atOnce: { chosen: 4, bySize: 8 },
+    to: [{ ...linkedTo, state: "open" }],
+    from: [{ ...linkedFrom, lastAt: 1765450800000 }],
+    out: [],
+  },
+  {
+    hub: kilnId,
+    uses: true,
+    takes: false,
+    closed: "Computers in the Linux of a Windows computer cannot take work yet.",
+    to: [{ ...linkedTo, state: "unreachable", message: "Kiln cannot be reached now." }],
+    from: [],
+    out: [lampId],
+    problem: "The key of Lamp is still on this computer.",
+  },
+];
+const computerLinksExamples = {
+  "computerLinks.subscribe": { params: [{}], result: computerLinkStates },
+  "computerLinks.switch": {
+    params: [
+      { hub: kilnId, uses: true },
+      { hub: kilnId, takes: false },
+      { hub: kilnId, most: "accept-edits" },
+      { hub: kilnId, most: null },
+      { hub: kilnId, shares: true },
+      { hub: kilnId, turn: "less", atOnce: 4 },
+      { hub: kilnId, atOnce: null },
+    ],
+    result: [{}],
+  },
+  "computerLinks.key": {
+    params: [{ hub: kilnId, computer: lampId }],
+    result: [{ key: phonePublicKey }],
+  },
+  "computerLinks.admit": {
+    params: [{ hub: kilnId, ...linkedFrom }],
+    result: [
+      { state: "admitted", user: "sam", addresses: [{ address: "192.168.1.20", port: 22 }] },
+      { state: "admitted", user: "sam", addresses: [] },
+      {
+        state: "failed",
+        message: "No SSH server is running on Kiln. Run this command there, then try again.",
+        command: "sudo systemctl enable --now ssh",
+      },
+      {
+        state: "failed",
+        message: "The SSH server on Kiln takes no new connections for a moment.",
+        waitMs: 15000,
+      },
+    ],
+  },
+  "computerLinks.join": {
+    params: [
+      {
+        hub: kilnId,
+        computer: kilnId,
+        name: "Kiln",
+        user: "sam",
+        addresses: [{ address: "192.168.1.20", port: 22 }],
+        hostKeys: kilnKeys,
+      },
+    ],
+    result: [{}],
+  },
+  "computerLinks.end": {
+    params: [{ computer: lampId }, { computer: lampId, out: true }],
+    result: [{}],
+  },
+  "computerLinks.allow": { params: [{ computer: lampId }], result: [{}] },
 };
 const hubArrivals = [{ epoch: hubEpoch, notices: hubKept }];
 const phonePairings = [
@@ -1703,6 +1793,202 @@ const scheduleExamples = {
     ],
   },
 };
+const missionId = "Qm3vT8sKp0XyZ1aB2cD3eQ";
+const missionPartId = "b7Rk2Wn5Lq9Ht4Yp1Vs6Mw";
+const missionKey = { id: missionId };
+const missionWorker = { agent: "claudecode", model: null, thinkingLevel: null };
+const missionDefinition = {
+  title: "The new shop",
+  icon: "🛒",
+  goal: "People can order in the new shop, and the old one is off.",
+  endless: false,
+  folders: [apiId, webId],
+  coordinator: { agent: "claudecode", model: "opus", thinkingLevel: "high" },
+  worker: missionWorker,
+  maxSessions: 4,
+  rules: "- Ask before a release.",
+};
+const mission = {
+  ...missionDefinition,
+  ...missionKey,
+  state: "working",
+  reached: null,
+  session: sessionId,
+  seenAt: 1766048400000,
+  createdAt: 1766048400000,
+  updatedAt: 1766048460000,
+  archivedAt: null,
+};
+const missionDecision = {
+  id: "Zx8Cv7Bn6Ma5Sd4Fg3Hj2K",
+  what: "Orders are kept for ten years",
+  instead: "Deleting them after two years",
+  undo: "Change the number in the settings of the shop",
+  differs: true,
+  part: missionPartId,
+  at: 1766048430000,
+};
+const missionAsk = {
+  id: "Pl0Ok9Ij8Uh7Yg6Tf5Rd4E",
+  kind: "question",
+  text: "May the old shop go off on Monday?",
+  choices: ["Yes", "Wait a week"],
+  blocks: true,
+  part: null,
+  session: null,
+  item: null,
+  at: 1766048440000,
+};
+const missionLook = {
+  ...missionAsk,
+  id: "Wa1Sx2Dc3Fv4Gb5Hn6Jm7K",
+  kind: "look",
+  text: "The new basket",
+  choices: [],
+  blocks: false,
+  part: missionPartId,
+  session: otherSessionId,
+  item: "m1",
+};
+const missionExamples = {
+  "missions.create": {
+    params: [
+      { ...missionDefinition, mode: "auto" },
+      {
+        title: "Tidy up",
+        icon: "",
+        goal: "Keep the code tidy.",
+        endless: true,
+        folders: [apiId],
+        coordinator: missionWorker,
+        worker: missionWorker,
+      },
+    ],
+    result: [{ mission }],
+  },
+  "missions.update": {
+    params: [
+      { ...missionKey, rules: "- Decide by yourself." },
+      { ...missionKey, title: "Shop", icon: "", folders: [apiId], maxSessions: 2 },
+      { ...missionKey, goal: "The shop is quick.", endless: true, worker: missionWorker },
+    ],
+    result: [{ mission: { ...mission, title: "Shop", maxSessions: 2 } }],
+  },
+  "missions.get": {
+    params: [missionKey],
+    result: [
+      {
+        mission,
+        parts: [
+          {
+            id: missionPartId,
+            title: "Basket",
+            detail: "People can put things in and take them out.",
+            state: "checking",
+            note: "checks run",
+            session: otherSessionId,
+            pullRequests: [{ number: 12, state: "open" }],
+            updatedAt: 1766048450000,
+          },
+        ],
+        decisions: [missionDecision],
+        asks: [missionAsk, missionLook],
+        files: [{ name: "index.md", updatedAt: 1766048450000 }],
+      },
+      {
+        mission: {
+          ...mission,
+          state: "reached",
+          reached: {
+            at: 1766048460000,
+            how: "Ordered something in the new shop.",
+            next: ["Pictures of the products"],
+          },
+          session: null,
+          archivedAt: 1766048470000,
+        },
+        parts: [],
+        decisions: [],
+        asks: [],
+        files: [],
+      },
+    ],
+  },
+  "missions.archive": {
+    params: [
+      { ...missionKey, archived: true },
+      { ...missionKey, archived: false },
+    ],
+    result: [{ mission: { ...mission, archivedAt: 1766048470000 } }, { mission }],
+  },
+  "missions.answer": {
+    params: [
+      { ...missionKey, ask: missionAsk.id, text: "Yes" },
+      { ...missionKey, ask: missionLook.id },
+    ],
+    result: [{}],
+  },
+  "missions.keepDecision": {
+    params: [{ ...missionKey, decision: missionDecision.id }],
+    result: [{}],
+  },
+  "missions.seen": { params: [{ ...missionKey, at: 1766048430000 }], result: [{}] },
+  "missions.readFile": {
+    params: [{ ...missionKey, name: "index.md" }],
+    result: [{ name: "index.md", updatedAt: 1766048450000, text: "The shop uses the API." }],
+  },
+  "missions.writeFile": {
+    params: [
+      { ...missionKey, name: "shop.md", text: "Notes", ifUpdatedAt: null },
+      { ...missionKey, name: "shop.md", text: null, ifUpdatedAt: 1766048450000 },
+    ],
+    result: [{}],
+  },
+};
+const missionDirectory = [
+  {
+    epoch,
+    previous: 38,
+    seq: 39,
+    entities: [
+      {
+        kind: "mission",
+        id: missionId,
+        seq: 39,
+        data: {
+          title: mission.title,
+          icon: mission.icon,
+          state: "working",
+          session: sessionId,
+          done: 3,
+          total: 7,
+          needsYou: 1,
+          newDecisions: 2,
+          createdAt: mission.createdAt,
+          updatedAt: mission.updatedAt,
+          archivedAt: null,
+        },
+      },
+    ],
+  },
+  {
+    epoch,
+    previous: 39,
+    seq: 40,
+    entities: [
+      {
+        kind: "session",
+        id: otherSessionId,
+        seq: 40,
+        data: {
+          ...sessionData("working"),
+          startedBy: sessionId,
+          mission: { id: missionId, part: missionPartId },
+        },
+      },
+    ],
+  },
+];
 const scheduleDirectory = [
   {
     epoch,
@@ -1731,7 +2017,7 @@ const scheduleDirectory = [
         kind: "session",
         id: otherSessionId,
         seq: 35,
-        data: { ...sessionData("working"), startedBy: sessionId, schedule: scheduleId },
+        data: { ...sessionData("working"), startedBy: sessionId, schedule: scheduleId, kept: true },
       },
     ],
   },
@@ -1871,7 +2157,7 @@ const projectsAdd = {
   ],
 };
 
-const serverActivity = { params: [{}], result: [{ busy: false }, { busy: true }] };
+const serverActivity = { params: [{}], result: [{ busy: false }, { busy: true, midStep: true }] };
 
 const foldersRepositories = {
   params: [{}, { place: "windows" }],
@@ -2756,6 +3042,14 @@ const sessionsPin = {
   result: [{}],
 };
 
+const sessionsKeep = {
+  params: [
+    { session: sessionId, kept: true },
+    { session: sessionId, kept: false },
+  ],
+  result: [{}],
+};
+
 const sessionsSnooze = {
   params: [
     { session: sessionId, until: 1765522800000 },
@@ -3117,6 +3411,21 @@ const readApproval = {
   choices: [{ ...allowOnce, reach: "once" }, deny],
 };
 
+const toolsApproval = {
+  kind: "approval",
+  title: "Install the Android tools on office?",
+  asks: "Install the Android tools on office?",
+  more: "This accepts Google’s terms: https://developer.android.com/studio/terms",
+  reason:
+    "To run apps, office needs Google’s emulator. This happens once: 2.9 GB to download, about 14 GB on the disk.",
+  subject: { kind: "tool", name: "device_install_tools", input: null },
+  installs: "device-tools",
+  choices: [
+    { id: "accept", label: "Accept and install", allows: true },
+    { id: "later", label: "Not now", allows: false },
+  ],
+};
+
 const editsApproval = { ...editApproval, asks: "Edit 2 files?", edits: true };
 
 const toolApproval = {
@@ -3189,6 +3498,67 @@ const pageItem = {
   version: page.version,
   versions: page.versions,
 };
+
+const buildItem = {
+  ...envelope(77, 77),
+  kind: "build",
+  build: "build-1",
+  name: "Pantry",
+  about: "Quick add",
+  platform: "android",
+  app: "com.example.pantry",
+  size: 14_680_064,
+  state: "ready",
+};
+
+const proofItems = [
+  {
+    ...envelope(786),
+    kind: "proof",
+    proof: "proof-1",
+    title: "Pairing a phone",
+    advice: "Take it: the phone is found without an address.",
+    shows: {
+      kind: "video",
+      width: 576,
+      height: 1280,
+      size: 2_400_000,
+      duration: 21_000,
+      sentences: [
+        { at: 0, text: "This is the list of devices." },
+        { at: 8_200, text: "Whaleshark finds the phone by itself, so I give no address." },
+      ],
+    },
+    state: "ready",
+  },
+  {
+    ...envelope(787),
+    kind: "proof",
+    proof: "proof-2",
+    title: "The empty list",
+    advice: "Take it.",
+    shows: { kind: "comparison" },
+    state: "ready",
+  },
+  {
+    ...envelope(788),
+    kind: "proof",
+    proof: "proof-3",
+    title: "The settings page",
+    advice: "Take the second one.",
+    shows: { kind: "prototype", page: page.id },
+    state: "ready",
+  },
+  {
+    ...envelope(789),
+    kind: "proof",
+    proof: "proof-4",
+    title: "The new icon",
+    advice: "Take it.",
+    shows: { kind: "picture" },
+    state: "gone",
+  },
+];
 
 const moveToWorktree = {
   params: [{ session: sessionId, branch: "ws/fix-login", hint: "Fix login" }],
@@ -3501,6 +3871,13 @@ export const itemExamples: readonly unknown[] = [
     outcome: "open",
   },
   {
+    ...envelope(376),
+    kind: "request",
+    request: "d9e3f7a1-6b8d-4e0f-9a2b-7c9d1e3f5a6b",
+    details: toolsApproval,
+    outcome: "open",
+  },
+  {
     ...envelope(39),
     kind: "request",
     request: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
@@ -3669,6 +4046,8 @@ export const itemExamples: readonly unknown[] = [
     tokensAfter: null,
   },
   pageItem,
+  buildItem,
+  ...proofItems,
   {
     ...envelope(78),
     kind: "turn-end",
@@ -3688,7 +4067,7 @@ export const itemExamples: readonly unknown[] = [
     kind: "turn-end",
     outcome: "failed",
     error:
-      "Codex cannot run in a project that is not trusted yet. Trust the project, then send the message again.",
+      "Codex cannot run in a folder that is not trusted yet. Trust the folder, then send the message again.",
     untrusted: true,
   },
   {
@@ -3722,6 +4101,7 @@ export const itemExamples: readonly unknown[] = [
     resultCut: false,
     duration: status === "running" ? null : 935,
     ...(status === "failed" && { error: "The build log was missing" }),
+    ...(status === "running" && { on: { computer: lampId, name: "Lamp", session: sessionId } }),
   })),
   {
     ...envelope(841),
@@ -3961,6 +4341,20 @@ const timelineChanged = [
     ],
   },
   {
+    session: otherSessionId,
+    epoch,
+    previous: 2,
+    seq: 3,
+    items: [
+      {
+        ...envelope(3),
+        kind: "user",
+        text: "News from Whaleshark about the sessions of your project.",
+        news: { reported: 3, merged: 2, decided: 1 },
+      },
+    ],
+  },
+  {
     session: sessionId,
     epoch,
     previous: 78,
@@ -4120,31 +4514,31 @@ const projectRefusals = [
   refusal(
     311,
     "not_allowed",
-    "The real path of /home/ada/code/tab\there holds a control character, so it cannot be a project",
+    "The real path of /home/ada/code/tab\there holds a control character, so it cannot be added",
   ),
   refusal(312, "timed_out", "Checking /mnt/remote/api took more than 10 seconds"),
   refusal(
     305,
     "not_allowed",
-    "/home/ada/.whaleshark is the server's data folder, or inside it, so it cannot be a project",
+    "/home/ada/.whaleshark is the server's data folder, or inside it, so it cannot be added",
   ),
   refusal(306, "timed_out", "Listing /mnt/remote took more than 10 seconds"),
-  refusal(307, "already_added", "/home/ada/code/api is already the project api"),
+  refusal(307, "already_added", "/home/ada/code/api is already added, as api"),
   refusal(
     308,
     "too_many_projects",
-    "The server already holds 1000 projects, its most, so /home/ada/code/web cannot be added",
+    "The server already holds 1000 folders, its most, so /home/ada/code/web cannot be added",
   ),
   refusal(
     309,
     "invalid_params",
     "Invalid params for projects.rename at params.name: expected 1 to 100 characters, with no control character, once trimmed",
   ),
-  refusal(310, "not_found", "No project has the id 3b9e1f4a-0000-4000-8000-000000000000"),
+  refusal(310, "not_found", "No folder has the id 3b9e1f4a-0000-4000-8000-000000000000"),
 ];
 
 const sessionRefusals = [
-  refusal(400, "not_found", "No project has the id 3b9e1f4a-0000-4000-8000-000000000000"),
+  refusal(400, "not_found", "No folder has the id 3b9e1f4a-0000-4000-8000-000000000000"),
   refusal(401, "unknown_agent", 'This server has no agent with the id "claude"'),
   refusal(
     402,
@@ -4212,7 +4606,7 @@ const sessionRefusals = [
     "invalid_params",
     "Invalid params for settings.update at params: expected at least one setting",
   ),
-  refusal(418, "not_found", "No project has the id 3b9e1f4a-0000-4000-8000-000000000000"),
+  refusal(418, "not_found", "No folder has the id 3b9e1f4a-0000-4000-8000-000000000000"),
   refusal(
     820,
     "queue_full",
@@ -5293,6 +5687,7 @@ const shownDevices = [
     kind: "emulator",
     platform: "android",
     state: "starting",
+    build: { id: "build-1", state: "starting" },
   },
   {
     id: "avd:Tall_phone",
@@ -5339,6 +5734,30 @@ const shownDevices = [
     mark: "00112233445566778899aabbccddeeff",
     isAsleep: true,
   },
+  {
+    id: "phone-5e4d3c2b1a",
+    name: "Drawing board",
+    kind: "phone",
+    platform: "android",
+    version: "16",
+    state: "ready",
+    connection: "cable",
+    isTablet: true,
+    build: {
+      id: "build-1",
+      state: "failed",
+      problem: "The device has too little space left.",
+    },
+  },
+  {
+    id: "phone-0f1e2d3c4b",
+    name: "Phone",
+    kind: "phone",
+    platform: "android",
+    state: "offline",
+    connection: "cable",
+    problem: "usb-rules",
+  },
 ];
 const deviceLists = [
   { tools: "ready", devices: shownDevices },
@@ -5351,8 +5770,36 @@ const deviceLists = [
   {
     tools: "ready",
     devices: [],
+    emulators: { atOnce: 1, memory: 34359738368, versions: ["17"], hasMoreVersions: true },
+    setup: {
+      for: "emulators",
+      version: "15",
+      progress: { received: 402653184, total: 1589934592, secondsLeft: 100 },
+    },
+  },
+  {
+    tools: "ready",
+    devices: [],
     emulators: { atOnce: 3, memory: 8589934592, problem: "kvm-closed", isSlow: true },
   },
+  { tools: "missing", devices: [], setup: { for: "emulators" } },
+  {
+    tools: "missing",
+    devices: [],
+    setup: {
+      for: "emulators",
+      progress: { received: 966367641, total: 2869048886, secondsLeft: 240 },
+    },
+  },
+  {
+    tools: "ready",
+    devices: [],
+    setup: {
+      for: "phones",
+      progress: { received: 9571024, total: 9571024, isUnpacking: true },
+    },
+  },
+  { tools: "missing", devices: [], setup: { for: "phones", problem: "The disk is full." } },
 ];
 const deviceEndings = [
   { transfer: 2147483650, reason: "gone" },
@@ -5388,7 +5835,53 @@ const deviceExamples = {
   },
   "devices.delete": { params: [{ device: "avd:Whaleshark_1a2b3c4d" }], result: [{}] },
   "devices.setAtOnce": { params: [{ count: 2 }], result: [{}] },
+  "devices.pair": {
+    params: [
+      { code: "048213" },
+      { code: "048213", address: "192.168.0.7:37123" },
+      { code: "048213", address: "[fd7a:115c:a1e0::7]:37123" },
+    ],
+    result: [{ state: "connected" }, { state: "paired" }, { state: "not-found" }],
+  },
+  "devices.connect": { params: [{ address: "192.168.0.7:41235" }], result: [{}] },
+  "devices.openBuild": {
+    params: [{ build: buildItem.build }, { build: buildItem.build, device: "emulator-5554" }],
+    result: [{ device: "emulator-5554" }],
+  },
   "devices.detach": { params: [{ transfer: 2147483650 }], result: [{}] },
+  "devices.moreVersions": {
+    params: [{}],
+    result: [{ versions: [{ version: "15", download: 1589934592 }] }, { versions: [] }],
+  },
+  "devices.toolsOffer": {
+    params: [{}, { version: "15" }],
+    result: [
+      {
+        offer: "5d41402abc4b2a76",
+        download: 2869048886,
+        disk: 10041671101,
+        terms: "Terms and Conditions\n\nThis is the licence.",
+      },
+    ],
+  },
+  "devices.installTools": {
+    params: [
+      { offer: "5d41402abc4b2a76" },
+      { offer: "5d41402abc4b2a76", emulator: { size: "tablet", version: "15", memory: 4 } },
+    ],
+    result: [{}],
+  },
+  "devices.cancelTools": { params: [{}], result: [{}] },
+  "builds.read": {
+    params: [{ build: buildItem.build, offset: 1048576, length: 262144, transfer: 2147483651 }],
+    result: [{}],
+  },
+  "proofs.video": {
+    params: [
+      { session: sessionId, item: "proof-1", offset: 0, length: 1048576, transfer: 2147483652 },
+    ],
+    result: [{}],
+  },
 };
 const recordTrace = "4bf92f3577b34da6a3ce929d0e0e4736";
 const recordExamples = {
@@ -5576,6 +6069,9 @@ const imageExamples = {
       {
         source: { kind: "reply", session: sessionId, item: "i2", address: "./docs/map.svg" },
         svg: true,
+      },
+      {
+        source: { kind: "proof", session: sessionId, item: "proof-2", picture: "before" },
       },
     ],
     result: [
@@ -6337,6 +6833,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.restoreQueued", 817, sessionsRestoreQueued.params),
     ...requests("sessions.rename", 1000, sessionsRename.params),
     ...requests("sessions.pin", 1010, sessionsPin.params),
+    ...requests("sessions.keep", 1015, sessionsKeep.params),
     ...requests("sessions.snooze", 1020, sessionsSnooze.params),
     ...requests("sessions.goOn", 1025, sessionsGoOn.params),
     ...requests("sessions.archive", 1030, sessionsArchive.params),
@@ -6457,6 +6954,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(scheduleExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 3200 + index * 10, examples.params),
     ),
+    ...Object.entries(missionExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 32000 + index * 10, examples.params),
+    ),
     ...requests("settings.update", 3280, [agentAccess]),
     ...Object.entries(favoritesExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 8300 + index * 10, examples.params),
@@ -6475,6 +6975,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     ...Object.entries(hubExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 8900 + index * 10, examples.params),
+    ),
+    ...Object.entries(computerLinksExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 9700 + index * 10, examples.params),
     ),
     ...Object.entries(guestExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 9100 + index * 10, examples.params),
@@ -6535,6 +7038,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(812, sessionsEditQueued.result),
     ...replies(1000, sessionsRename.result),
     ...replies(1010, sessionsPin.result),
+    ...replies(1015, sessionsKeep.result),
     ...replies(1020, sessionsSnooze.result),
     ...replies(1025, sessionsGoOn.result),
     ...replies(1030, sessionsArchive.result),
@@ -6742,6 +7246,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       replies(3200 + index * 10, examples.result),
     ),
     refusal(3260, "busy", "A run is starting"),
+    ...Object.values(missionExamples).flatMap((examples, index) =>
+      replies(32000 + index * 10, examples.result),
+    ),
     ...replies(3280, settingsUpdate.result),
     ...Object.values(favoritesExamples).flatMap((examples, index) =>
       replies(8300 + index * 10, examples.result),
@@ -6760,6 +7267,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     ...Object.values(hubExamples).flatMap((examples, index) =>
       replies(8900 + index * 10, examples.result),
+    ),
+    ...Object.values(computerLinksExamples).flatMap((examples, index) =>
+      replies(9700 + index * 10, examples.result),
     ),
     ...Object.values(guestExamples).flatMap((examples, index) =>
       replies(9100 + index * 10, examples.result),
@@ -6784,6 +7294,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...accessWaiting.map((data) => ({ type: "event", name: "access.changed", data })),
     ...accessEnds.map((data) => ({ type: "event", name: "access.ended", data })),
     ...hubStates.map((data) => ({ type: "event", name: "hub.changed", data })),
+    ...computerLinkStates.map((data) => ({ type: "event", name: "computerLinks.changed", data })),
     ...hubArrivals.map((data) => ({ type: "event", name: "hub.notices", data })),
     { type: "event", name: "hub.gone", data: {} },
     ...guestStates.map((data) => ({ type: "event", name: "guests.changed", data })),
@@ -6805,7 +7316,11 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...terminalsResync.map((data) => ({ type: "event", name: "terminals.resync", data })),
     ...childDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
     { type: "event", name: "directory.changed", data: forwardChange },
-    ...scheduleDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
+    ...[...scheduleDirectory, ...missionDirectory].map((data) => ({
+      type: "event",
+      name: "directory.changed",
+      data,
+    })),
     { type: "event", name: "directory.changed", data: accessChange },
   ],
   bye: [
@@ -7628,6 +8143,7 @@ export const methodExamples: Record<
   ...computersExamples,
   ...accessExamples,
   ...hubExamples,
+  ...computerLinksExamples,
   ...guestExamples,
   "mcp.add": {
     params: [...mcpExamples["mcp.add"].params, registration],
@@ -7678,6 +8194,7 @@ export const methodExamples: Record<
   "sessions.restoreQueued": sessionsRestoreQueued,
   "sessions.rename": sessionsRename,
   "sessions.pin": sessionsPin,
+  "sessions.keep": sessionsKeep,
   "sessions.snooze": sessionsSnooze,
   "sessions.goOn": sessionsGoOn,
   "sessions.archive": sessionsArchive,
@@ -7774,6 +8291,7 @@ export const methodExamples: Record<
   "sessions.switchAgent": sessionsSwitchAgent,
   ...pullWriteExamples,
   ...scheduleExamples,
+  ...missionExamples,
 };
 
 export const eventExamples: Record<EventName, readonly unknown[]> = {
@@ -7783,6 +8301,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
     ...childDirectory,
     forwardChange,
     ...scheduleDirectory,
+    ...missionDirectory,
     accessChange,
   ],
   "notifications.sent": notificationsSent,
@@ -7800,6 +8319,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "access.offered": [{ request: accessId, value: accessValue }],
   "access.ended": accessEnds,
   "hub.changed": hubStates,
+  "computerLinks.changed": computerLinkStates,
   "hub.notices": hubArrivals,
   "hub.gone": [{}],
   "guests.changed": guestStates,

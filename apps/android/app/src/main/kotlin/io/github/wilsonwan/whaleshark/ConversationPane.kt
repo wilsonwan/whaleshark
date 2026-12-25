@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
@@ -73,7 +74,7 @@ internal fun OpeningSession(
                     menu =
                         if (row == null) emptyList()
                         else listOf(MenuEntry("Details", LineIcons.info, act = inert)),
-                    detail = row?.let { { Place(row, place) } },
+                    detail = row?.let { { Place(row, place, machine.sessions) } },
                 ) {
                     if (connected) LoadingConversation(row?.waitingRequest?.kind)
                 }
@@ -148,6 +149,7 @@ internal fun ConversationDetails(
         CompositionLocalProvider(
             LocalSessionFolder provides rememberSessionFolder(id, row, sessions, over),
             LocalServerNow provides now,
+            LocalBuildDesk provides rememberBuildDesk(id, sessions, over),
         ) {
             WithSideChat(id, row, sessions, connected) {
                 ConversationBody(
@@ -336,7 +338,7 @@ private fun ConversationBody(
         detail =
             row?.let {
                 {
-                    Place(row, machine.takeIf { several })
+                    Place(row, machine.takeIf { several }, sessions)
                 }
             },
         bottom = box,
@@ -464,8 +466,31 @@ private fun ConversationBody(
                         subagentsView = SubagentsView(keys, keys.singleOrNull(), keys.size == 1)
                     }
                 },
-            device?.open,
+            device?.takeIf { it.runs }?.open,
         )
+    }
+}
+
+@Composable
+private fun rememberBuildDesk(
+    id: String,
+    sessions: MachineSessions?,
+    openPage: ((String) -> Unit)?,
+): BuildDesk? {
+    val toPage by rememberUpdatedState(openPage)
+    val opensPages = openPage != null
+    return remember(id, sessions, opensPages) {
+        sessions?.let {
+            BuildDesk(
+                it,
+                id,
+                { page: String ->
+                    toPage?.invoke(page)
+                    Unit
+                }
+                    .takeIf { opensPages },
+            )
+        }
     }
 }
 
@@ -538,15 +563,41 @@ private val TimelineSnapshot.openRequests
     }
 
 @Composable
-private fun Place(row: SessionRow, machine: String?) =
-    Text(
-        listOfNotNull(machine, row.project).joinToString(" · "),
-        Modifier.semantics { stateDescription = row.status.words },
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        style = MaterialTheme.typography.bodySmall,
-    )
+private fun Place(row: SessionRow, machine: String?, sessions: MachineSessions?) {
+    val run = row.owner as? RunOf
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.semantics(mergeDescendants = true) { stateDescription = row.status.words },
+        Arrangement.spacedBy(5.dp),
+        Alignment.CenterVertically,
+    ) {
+        if (run != null)
+            Icon(
+                LineIcons.calendarClock,
+                contentDescription = Place.AUTOMATIONS.label,
+                Modifier.size(14.dp).testTag("in-automations"),
+                tint = colors.onSurfaceVariant,
+            )
+        Text(
+            listOfNotNull(run?.let { automationName(it, sessions) }, machine, row.project)
+                .joinToString(" · "),
+            color = colors.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+@Composable
+private fun automationName(run: RunOf, sessions: MachineSessions?): String {
+    val book = sessions?.automations
+    val learned by
+        produceState(book?.name(run.automation), book, run.automation) {
+            value = book?.learnName(run.automation)
+        }
+    return learned?.oneLine() ?: "An automation"
+}
 
 @Composable
 internal fun PlaceLine(machine: String, project: String?) =
@@ -613,6 +664,8 @@ private fun ColumnScope.ConversationHistory(
                         }
                     }
                 else if (connected && showLoading) LoadingConversation()
+                val empty = store == null || rememberIsEmpty(store)
+                if (!connected && empty) KeptOfConversation(row.session, machine)
             }
         }
         if (pill != null)

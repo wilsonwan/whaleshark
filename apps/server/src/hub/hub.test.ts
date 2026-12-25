@@ -110,7 +110,7 @@ function computer(
     },
     notify: (notice) => notifications.say(notice),
     inWsl: false,
-    deliver: async (_folder, _way, notices) => {
+    deliver: async (_way, notices) => {
       sent.push([...notices]);
       return answers.shift() ?? "taken";
     },
@@ -363,6 +363,21 @@ test("what waits, and an end that came while the server was off, survive a resta
   );
 });
 
+test("a computer that the hub's SSH server holds off waits, and says so", async () => {
+  const lamp = await joined();
+  lamp.answers.push("blocked");
+  lamp.session({});
+  lamp.session(failed());
+  await pass(lamp);
+  expect(lamp.state().link).toMatchObject({
+    state: "new",
+    message: expect.stringContaining("It tries again by itself"),
+  });
+  await pass(lamp, retryMs[0]! + 1000);
+  expect(lamp.state().link).toMatchObject({ state: "reached" });
+  expect(lamp.state().link).not.toHaveProperty("message");
+});
+
 test("a computer that was refused stops asking until it has something", async () => {
   const lamp = await joined();
   lamp.answers.push("gone");
@@ -558,7 +573,7 @@ test("the sender is the line, whatever a notice says", async () => {
     { computer: thirdId, notice: { cause: "failed" } },
     { computer: lampId, notice: { ended: true } },
   ]);
-  expect(phone.call("hub.take", { member: "f".repeat(32), notices: [] })).toEqual({
+  expect(await phone.call("hub.take", { member: "f".repeat(32), notices: [] })).toEqual({
     state: "gone",
   });
 });
@@ -669,7 +684,7 @@ test("a hub that starts again keeps its notices and gives them all to a phone th
   const again = kiln.restart();
   const after = client(again.hub).call("hub.follow", { after: { epoch, seq: 1 } });
   expect(after).toMatchObject({ seq: 1, notices: [{ seq: 1, notice: { id: "n1" } }] });
-  expect(client(again.hub).call("hub.take", { member: lines[0], notices: [] })).toEqual({
+  expect(await client(again.hub).call("hub.take", { member: lines[0], notices: [] })).toEqual({
     state: "taken",
   });
 });
@@ -680,7 +695,7 @@ test("a removed computer hands over nothing, loses its notices, and comes back o
   phone.call("hub.take", { member: lines[0], notices: [notice(1)] });
   phone.call("hub.remove", { computer: lampId, name: "Lamp" });
   expect(kiln.keys()).toBe("");
-  expect(phone.call("hub.take", { member: lines[0], notices: [notice(2)] })).toEqual({
+  expect(await phone.call("hub.take", { member: lines[0], notices: [notice(2)] })).toEqual({
     state: "gone",
   });
   expect(phone.call("hub.follow", {})).toMatchObject({ notices: [] });
@@ -733,7 +748,9 @@ test("a hub that is turned off keeps no line, computer or notice, and tells its 
   expect(kiln.state().members).toBeUndefined();
   for (const table of ["hub_members", "hub_notices"])
     expect(kiln.db.prepare(`SELECT count(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
-  expect(phone.call("hub.take", { member: lines[0], notices: [] })).toEqual({ state: "gone" });
+  expect(await phone.call("hub.take", { member: lines[0], notices: [] })).toEqual({
+    state: "gone",
+  });
 });
 
 test("a hub that starts again drops a line it does not know, and a computer whose line is gone", async () => {
@@ -805,6 +822,25 @@ test("a computer that cannot be the hub of others says so before and leaves no l
   }
 });
 
+test("a hub that cannot ask its SSH server for a moment says when to ask again", async () => {
+  const params = { computer: lampId, name: "Lamp", key: publicKey(1) };
+  for (const ssh of [
+    { find: async () => "blocked" as const },
+    { scan: async () => [] },
+    { accepts: async () => "blocked" as const },
+  ]) {
+    const kiln = computer(thirdId, { ssh: { ...takesAll, ...ssh } });
+    kiln.choose(thirdId);
+    expect(await client(kiln.hub).call("hub.admit", params)).toMatchObject({
+      state: "failed",
+      message: expect.stringContaining("takes no new connections for a moment"),
+      waitMs: 15_000,
+    });
+    expect(kiln.keys()).toBe("");
+    expect(kiln.state().members).toEqual([]);
+  }
+});
+
 test("a hub whose keys file cannot be changed says that the keys are still there", async () => {
   const { kiln } = await hubWith(lampId);
   const lines = kiln.keys();
@@ -840,4 +876,17 @@ test("a way keeps its latest addresses first, and only the new host keys", async
   expect(readFileSync(join(lamp.dataDir, "hub/known_hosts"), "utf8")).toBe(
     "whaleshark-hub ssh-rsa BBBB\n",
   );
+});
+
+test("the hub tells where it is only to a computer that joined", async () => {
+  const { kiln, lines } = await hubWith(lampId);
+  const take = (member: string) =>
+    client(kiln.hub).call("hub.take", { member, notices: [] }) as Promise<unknown>;
+  expect(await take(lines[0]!)).toEqual({ state: "taken" });
+  let known: Way["addresses"] = [];
+  kiln.hub.tellAddresses(async () => known);
+  expect(await take(lines[0]!)).toEqual({ state: "taken" });
+  known = [...way.addresses, { address: "100.99.98.97", port: 22 }];
+  expect(await take(lines[0]!)).toEqual({ state: "taken", addresses: known });
+  expect(await take("f".repeat(32))).toEqual({ state: "gone" });
 });

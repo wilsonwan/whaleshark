@@ -1,6 +1,10 @@
 import { agentIdSchema, agentText } from "./agent-identity.ts";
 import { z } from "zod";
 import { messageAttachmentsSchema } from "./attachments.ts";
+import { maxAwaySessionLength } from "./away-sessions.ts";
+import { buildItemSchema } from "./builds.ts";
+import { proofItemSchema } from "./proofs.ts";
+import { maxMachineNameLength, serverIdSchema } from "./server-id.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
 
@@ -232,6 +236,11 @@ export const approvalSchema = z
     edits: z.literal(true).optional(),
     /** Every file of `reads` or `edits` is outside the session's folder. */
     outside: z.literal(true).optional(),
+    /**
+     * A yes accepts the terms of what `devices.toolsOffer` offers now, and installs it. Absent from
+     * older servers, and when this version does not know what is installed.
+     */
+    installs: z.literal("device-tools").optional().catch(undefined),
     choices: z.array(approvalChoiceSchema).min(minChoices).max(maxChoices),
   })
   .superRefine((approval, context) => {
@@ -475,6 +484,14 @@ export const subagentSchema = z
     error: displayText(subagentLimits.error).optional(),
     duration: safeCount().nullable(),
     depth: z.int().min(1).max(subagentLimits.depth).nullable(),
+    /** The computer that it works on and its session there. Absent for one on this computer. */
+    on: z
+      .object({
+        computer: serverIdSchema,
+        name: boundedText(maxMachineNameLength),
+        session: boundedText(maxAwaySessionLength),
+      })
+      .optional(),
   })
   .refine(
     (item) =>
@@ -488,6 +505,15 @@ export type Subagent = z.output<typeof subagentSchema>;
 export const maxHandoverLength = 60_000;
 const switchAgent = z.object({ id: agentIdSchema, name: agentText });
 
+/** Gathers what happened since the coordinator's last wake-up into one line of the chat. */
+export const missionNewsSchema = z.object({
+  /** How many sessions ended a turn, failed, waited or wrote. */
+  reported: safeCount(),
+  merged: safeCount(),
+  decided: safeCount(),
+});
+export type MissionNews = z.output<typeof missionNewsSchema>;
+
 export const itemContentSchema = z.discriminatedUnion("kind", [
   z
     .object({
@@ -499,6 +525,8 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
         .string()
         .regex(/^[A-Za-z0-9_-]{1,64}$/)
         .optional(),
+      /** Present when the server wrote it to wake the coordinator of a mission. */
+      news: missionNewsSchema.optional(),
       text: z.string(),
       /** Present only when the message has at least one. */
       attachments: messageAttachmentsSchema.optional(),
@@ -528,6 +556,8 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
     startsTurn: z.literal(true).optional(),
   }),
   pageItemSchema,
+  buildItemSchema,
+  proofItemSchema,
   z.object({
     kind: z.literal("agent-switch"),
     from: switchAgent,

@@ -491,8 +491,8 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
             {(live || project !== null) && projects.length > 0 && (
               <div className="@container w-56 max-w-full min-w-0">
                 <Select
-                  aria-label="Project"
-                  placeholder="Choose a project"
+                  aria-label="Folder"
+                  placeholder="Choose a folder"
                   icon={
                     chosenProject && (
                       <ProjectIcon project={chosenProject.id} name={chosenProject.name} />
@@ -506,7 +506,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                     })),
                     {
                       value: addsProject,
-                      label: "Add a project…",
+                      label: "Add a folder…",
                       icon: <FolderPlus />,
                     },
                   ]}
@@ -527,10 +527,10 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 text-small text-muted">
                 <span>
                   {target
-                    ? "Add a project on " + inSentence(target.name) + " to start a session"
-                    : "Add a project to start a session"}
+                    ? "Add a folder on " + inSentence(target.name) + " to start a session"
+                    : "Add a folder to start a session"}
                 </span>
-                <Button onClick={() => openAddProject("elsewhere", target?.id)}>Add project</Button>
+                <Button onClick={() => openAddProject("elsewhere", target?.id)}>Add folder</Button>
               </div>
             ) : (
               tree.controls

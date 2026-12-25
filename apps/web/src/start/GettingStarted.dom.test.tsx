@@ -85,7 +85,7 @@ test("a fresh profile opens on the agents when the server runs, and Set up later
   await sheet();
   await answerAgents(fake);
   expect(await heading("Pick your agent")).toBeTruthy();
-  expect(steps()).toEqual(["Agents", "Permissions", "Look", "GitHub", "Notifications", "Project"]);
+  expect(steps()).toEqual(["Agents", "Permissions", "Look", "GitHub", "Notifications", "Folder"]);
   expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
   expect(screen.getByRole("link", { name: "Read the guide" }).getAttribute("href")).toBe(
     guideLink("docs/get-started.md"),
@@ -100,8 +100,8 @@ test("a fresh profile opens on the agents when the server runs, and Set up later
   await sheet();
   expect(steps()[0]).toBe("Computer");
   expect(steps()).toHaveLength(7);
-  await user.click(button("Project"));
-  expect(await heading("Add your first project")).toBeTruthy();
+  await user.click(button("Folder"));
+  expect(await heading("Add your first folder")).toBeTruthy();
 });
 
 test("Escape, a press outside and shortcuts leave it open", async () => {
@@ -386,15 +386,15 @@ test("Start waits for a project, then opens a new session with it", async () => 
   const { fake, source } = await liveSource({ agents: [readyAgent("fake", "Fake")] });
   const { user } = renderApp({ source, fresh: true });
   await answerAgents(fake);
-  await heading("Add your first project");
+  await heading("Add your first folder");
   expect(isOff("Start")).toBe(true);
   act(() => fake.changed(1, "e1", 1, 2, [projectEntity("p1", "alpha")]));
   await waitFor(() => expect(isOff("Start")).toBe(false));
-  expect(within(screen.getByRole("list", { name: "Projects" })).getByText("alpha")).toBeTruthy();
+  expect(within(screen.getByRole("list", { name: "Folders" })).getByText("alpha")).toBeTruthy();
   await user.click(button("Start"));
   expect(gettingStartedDone()).toBe(true);
   await waitFor(noSheet);
-  expect((await screen.findByRole("combobox", { name: "Project" })).textContent).toContain("alpha");
+  expect((await screen.findByRole("combobox", { name: "Folder" })).textContent).toContain("alpha");
   expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message" }));
 });
 
@@ -403,14 +403,14 @@ test("adding a project comes back to the step with the project listed", async ()
   const source = createMockSource({ projects: [], sessions: [] });
   const { user } = renderApp({ source, fresh: true });
   await act(async () => showView({ kind: "start" }));
-  await heading("Add your first project");
+  await heading("Add your first folder");
   await user.click(button("Another folder or repository"));
-  const dialog = await screen.findByRole("dialog", { name: "Add project" });
+  const dialog = await screen.findByRole("dialog", { name: "Add folder" });
   await user.type(within(dialog).getByRole("textbox"), "/home/user");
   await user.click(await within(dialog).findByRole("button", { name: "user" }));
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add project" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add folder" })).toBeNull());
   await sheet();
-  expect(screen.getByRole("list", { name: "Projects" }).textContent).toContain("user");
+  expect(screen.getByRole("list", { name: "Folders" }).textContent).toContain("user");
 });
 
 test("the first project can be a new folder, which only needs a name", async () => {
@@ -418,16 +418,16 @@ test("the first project can be a new folder, which only needs a name", async () 
   const source = createMockSource({ projects: [], sessions: [], folders: treeWith() });
   const { user } = renderApp({ source, fresh: true });
   await act(async () => showView({ kind: "start" }));
-  await heading("Add your first project");
+  await heading("Add your first folder");
   expect(screen.getByText(/^No code yet\?/)).toBeTruthy();
   await user.click(button("Make a new folder"));
-  const dialog = await screen.findByRole("dialog", { name: "Add project" });
-  const name = within(dialog).getByLabelText("Name of your project");
+  const dialog = await screen.findByRole("dialog", { name: "Add folder" });
+  const name = within(dialog).getByLabelText("Name of the new folder");
   await waitFor(() => expect(document.activeElement).toBe(name));
   await user.type(name, "My app{Enter}");
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add project" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add folder" })).toBeNull());
   await sheet();
-  expect(screen.getByRole("list", { name: "Projects" }).textContent).toContain("My app");
+  expect(screen.getByRole("list", { name: "Folders" }).textContent).toContain("My app");
   expect(screen.queryByText(/^No code yet\?/)).toBeNull();
 });
 
@@ -469,7 +469,7 @@ test("the ticked folders become projects that are not trusted yet, and a session
   await waitFor(noSheet);
   expect(projectNames(source).sort()).toEqual(["api-gateway", "docs-site"]);
   expect(source.getState()!.projects.map(({ trust }) => trust)).not.toContain("trusted");
-  expect((await screen.findByRole("combobox", { name: "Project" })).textContent).toContain(
+  expect((await screen.findByRole("combobox", { name: "Folder" })).textContent).toContain(
     "api-gateway",
   );
 });
@@ -489,7 +489,7 @@ test("a folder that cannot be added keeps the step open and says why", async () 
     "docs-site could not be added. It is gone.",
   );
   await sheet();
-  expect(screen.getByRole("list", { name: "Projects" }).textContent).toBe("api-gateway");
+  expect(screen.getByRole("list", { name: "Folders" }).textContent).toBe("api-gateway");
   expect(screen.queryByRole("checkbox", { name: /^api-gateway/ })).toBeNull();
   await user.click(screen.getByRole("checkbox", { name: /^docs-site/ }));
   await user.click(button("Start"));
@@ -560,7 +560,7 @@ test("a server that cannot look for Git folders is not asked", async () => {
   const { fake, source } = await liveSource({ agents: [readyAgent("fake", "Fake")] });
   renderApp({ source, fresh: true });
   await answerAgents(fake);
-  await heading("Add your first project");
+  await heading("Add your first folder");
   expect(fake.waiting()).not.toContain("folders.repositories");
   expect(screen.queryByText("Looking for Git folders…")).toBeNull();
   expect(button("Another folder or repository")).toBeTruthy();
@@ -571,16 +571,16 @@ test("the new session opens in the folder that was just made, also with other pr
   const source = createMockSource({ projects: [project("p1", "alpha")], sessions: [] });
   const { user } = renderApp({ source, fresh: true });
   await act(async () => showView({ kind: "start" }));
-  await heading("Add a project");
+  await heading("Add a folder");
   await user.click(button("Make a new folder"));
-  const dialog = await screen.findByRole("dialog", { name: "Add project" });
-  await user.type(within(dialog).getByLabelText("Name of your project"), "Zebra{Enter}");
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add project" })).toBeNull());
+  const dialog = await screen.findByRole("dialog", { name: "Add folder" });
+  await user.type(within(dialog).getByLabelText("Name of the new folder"), "Zebra{Enter}");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add folder" })).toBeNull());
   await sheet();
   await waitFor(() => expect(isOff("Start")).toBe(false));
   await user.click(button("Start"));
   await waitFor(noSheet);
-  expect((await screen.findByRole("combobox", { name: "Project" })).textContent).toContain("Zebra");
+  expect((await screen.findByRole("combobox", { name: "Folder" })).textContent).toContain("Zebra");
 });
 
 test("the new session screen shows the connection notice when the server is not running", async () => {

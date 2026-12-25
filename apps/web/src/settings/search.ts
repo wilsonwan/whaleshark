@@ -62,7 +62,7 @@ export const settingsItems: readonly SettingsItem[] = [
     systems: ["linux"],
   },
   { page: "notifications", name: "Send a test", terms: "try notification alert" },
-  { page: "projects", name: "Default project trust", terms: "trust" },
+  { page: "projects", name: "Default folder trust", terms: "trust project" },
   { page: "worktrees", name: "Folder", terms: "worktree folder path place" },
   {
     page: "worktrees",

@@ -89,10 +89,7 @@ export function mockClones(folders: CloneFolders, directoryFull: () => boolean) 
     if (taken(path))
       return failed("This name is already in use. Choose another folder name.", "already_exists");
     if (directoryFull())
-      return failed(
-        "The server already holds its maximum number of projects.",
-        "too_many_projects",
-      );
+      return failed("The server already holds its maximum number of folders.", "too_many_projects");
     if (running.size >= maxRunningClones)
       return failed("Two clones are already running. Wait for one to finish.", "too_many_clones");
     const job: Running = {
@@ -159,8 +156,7 @@ export function mockClones(folders: CloneFolders, directoryFull: () => boolean) 
           state: "failed",
           endedAt,
           code: "failed",
-          message:
-            "The project could not be added. The complete clone remains in the requested folder.",
+          message: "The clone could not be added. All of it remains in the requested folder.",
         });
     }
     function schedule() {

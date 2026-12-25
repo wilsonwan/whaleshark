@@ -1,19 +1,21 @@
 import {
   encodeDeviceAnswer,
   encodeDeviceInput,
-  maxTransfer,
-  maxUploadTransfer,
   type DeviceAnswer,
   type DeviceEnding,
   type DeviceInput,
   type DeviceList,
   type DeviceQuality,
+  type DeviceToolsOffer,
   type EmulatorSettings,
+  type MoreVersion,
   type MethodName,
   type Params,
+  type PhonePairing,
   type Result,
 } from "@whaleshark/protocol";
-import type { DesktopServer } from "../desktop";
+import { reserveTransfer, type DesktopServer } from "../desktop";
+import { shareWatch } from "./shared-watch";
 import { appFailures, failed, ok, type Outcome } from "../sessions";
 
 /** `null` when this page missed something, so that what it has is no longer whole. */
@@ -46,21 +48,26 @@ export interface DevicePort {
   /** Changes one that the server made. One that runs starts again. */
   change(device: string, settings: EmulatorSettings): Promise<Outcome<{ device: string }>>;
   delete(device: string): Promise<Outcome<unknown>>;
+  /** Pairs with the phone that shows the code, at `address` or wherever the server finds it. */
+  pair(code: string, address?: string): Promise<Outcome<{ state: PhonePairing }>>;
+  /** Connects a phone that is paired. */
+  connect(address: string): Promise<Outcome<unknown>>;
+  /** Installs and opens a build, on the device that fits best without `device`. */
+  openBuild(build: string, device?: string): Promise<Outcome<{ device: string }>>;
+  /** The versions of Android that the computer could get for new emulators. */
+  moreVersions(): Promise<Outcome<{ versions: MoreVersion[] }>>;
+  /** What an installation of such a version is now, or of the tools that the computer lacks. */
+  offerTools(version?: string): Promise<Outcome<DeviceToolsOffer>>;
+  /** Accepts the terms of the offer and begins. At the end the server makes `emulator`. */
+  installTools(offer: string, emulator?: EmulatorSettings): Promise<Outcome<unknown>>;
+  cancelTools(): Promise<Outcome<unknown>>;
 }
 
 /** The devices behind one connection. */
 export type DeviceSource = (connection: number) => DevicePort;
 
-/** Terminals count up from `maxUploadTransfer`, and devices count down from the largest number. */
-const numbers = new WeakMap<DesktopServer, number>();
-function reserve(server: DesktopServer): number {
-  const transfer = (numbers.get(server) ?? maxTransfer + 1) - 1;
-  if (transfer <= maxUploadTransfer) throw new Error("No more transfers in this window.");
-  numbers.set(server, transfer);
-  return transfer;
-}
-
 export function createDeviceServerSource(server: DesktopServer): DeviceSource {
+  const watches = new Map<number, DevicePort["watch"]>();
   return (connection) => {
     async function call<M extends `devices.${string}` & MethodName>(
       method: M,
@@ -73,25 +80,28 @@ export function createDeviceServerSource(server: DesktopServer): DeviceSource {
         return failed(appFailures.connection_lost, "connection_lost");
       return ok(reply.result);
     }
+    const follow = (changed: (list: Outcome<DeviceList>) => void) => {
+      let isStopped = false;
+      const list = async () => {
+        const outcome = await call("devices.list", { watch: true });
+        if (!isStopped) changed(outcome);
+      };
+      const stop = server.onEvent((event) => {
+        if (event.kind === "invalid") void list();
+        else if (event.connection === connection && event.name === "devices.changed")
+          changed(ok(event.data));
+      });
+      void list();
+      return () => {
+        isStopped = true;
+        stop();
+        void call("devices.unwatch", {});
+      };
+    };
+    const watch = watches.get(connection) ?? shareWatch(follow);
+    watches.set(connection, watch);
     return {
-      watch(changed) {
-        let isStopped = false;
-        const list = async () => {
-          const outcome = await call("devices.list", { watch: true });
-          if (!isStopped) changed(outcome);
-        };
-        const stop = server.onEvent((event) => {
-          if (event.kind === "invalid") void list();
-          else if (event.connection === connection && event.name === "devices.changed")
-            changed(ok(event.data));
-        });
-        void list();
-        return () => {
-          isStopped = true;
-          stop();
-          void call("devices.unwatch", {});
-        };
-      },
+      watch,
       giveBack(device) {
         void call("devices.giveBack", { device });
       },
@@ -100,9 +110,17 @@ export function createDeviceServerSource(server: DesktopServer): DeviceSource {
       create: (settings) => call("devices.create", { settings }),
       change: (device, settings) => call("devices.change", { device, settings }),
       delete: (device) => call("devices.delete", { device }),
+      pair: (code, address) => call("devices.pair", { code, ...(address && { address }) }),
+      openBuild: (build, device) => call("devices.openBuild", { build, ...(device && { device }) }),
+      moreVersions: () => call("devices.moreVersions", {}),
+      offerTools: (version) => call("devices.toolsOffer", { ...(version && { version }) }),
+      installTools: (offer, emulator) =>
+        call("devices.installTools", { offer, ...(emulator && { emulator }) }),
+      cancelTools: () => call("devices.cancelTools", {}),
+      connect: (address) => call("devices.connect", { address }),
       setAtOnce: (count) => call("devices.setAtOnce", { count }),
       show(device, quality, receive) {
-        const transfer = reserve(server);
+        const transfer = reserveTransfer(server);
         const stopData = server.onData?.((frame) => {
           if (frame.kind === "invalid") receive(null);
           else if (frame.connection === connection && frame.transfer === transfer)

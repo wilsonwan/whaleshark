@@ -441,7 +441,7 @@ export function Writes({
           )}
         >
           {pending && <p>Sending…</p>}
-          {full && <p>Discard a draft before opening another. This project has 32 drafts.</p>}
+          {full && <p>Discard a draft before opening another. This folder has 32 drafts.</p>}
           {entry.notice && (
             <p>
               <Revealed controls text={entry.notice} />

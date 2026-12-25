@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import {
   mkdirSync,
   mkdtempSync,
@@ -43,14 +44,17 @@ const otherPlatform = machineArch === "x64" ? "linux-arm64" : "linux-x64";
 let root: string;
 let bundle: string;
 let mark: string;
-const children: ChildProcess[] = [];
+const children: { child: ChildProcess; closed: Promise<unknown> }[] = [];
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "ws-sbc-"));
   bundle = join(root, "bundle");
   mark = join(root, "mark");
 });
-afterEach(() => {
-  for (const child of children.splice(0)) child.kill("SIGKILL");
+afterEach(async () => {
+  for (const { child, closed } of children.splice(0)) {
+    child.kill("SIGKILL");
+    await closed;
+  }
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -380,7 +384,7 @@ describe("speaking through attach", () => {
     const reply = join(root, "reply");
     writeFileSync(reply, Buffer.concat([preamble, encodeMessage(serverHello)]));
     const child = spawn("sh", ["-c", script, "sh", reply], { stdio: ["pipe", "pipe", "pipe"] });
-    children.push(child);
+    children.push({ child, closed: once(child, "close") });
     return child;
   }
 

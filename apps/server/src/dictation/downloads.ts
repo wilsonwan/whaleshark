@@ -5,8 +5,8 @@ import { isSystemError, osReason } from "../exit.ts";
 import { systemSessionClock, type SessionClock } from "../timeline.ts";
 import { httpsSource, type DownloadReply, type DownloadSource } from "./download-source.ts";
 import { messageText } from "./message-text.ts";
-import { hashFile, type ModelFiles } from "./model-files.ts";
-import { modelFileUrl, type ModelFile } from "./models.ts";
+import { hasChecksum, type ModelFiles } from "./model-files.ts";
+import { modelFileUrl, type DownloadFile } from "./models.ts";
 
 export const stallMs = 60_000;
 export const maxRedirects = 5;
@@ -115,7 +115,9 @@ export interface DownloadOptions {
   signal: AbortSignal;
   /** Called with the bytes received and the total of every file of the call. */
   onProgress: (received: number, total: number) => void;
-  onInstalled?: (file: ModelFile) => void;
+  /** How many calls of `onProgress` there are at most for all files. 100 unless given. */
+  progressSteps?: number;
+  onInstalled?: (file: DownloadFile) => void;
 }
 
 function partSize(path: string): number {
@@ -150,25 +152,28 @@ async function discard(body: AsyncIterable<Uint8Array>): Promise<void> {
 class ProgressReporter {
   readonly #clock: SessionClock;
   readonly #total: number;
+  readonly #steps: number;
   readonly #report: (received: number, total: number) => void;
   #lastAt = -Infinity;
-  #lastPercent = -1;
+  #lastStep = -1;
 
   constructor(
     clock: SessionClock,
     total: number,
+    steps: number,
     report: (received: number, total: number) => void,
   ) {
     this.#clock = clock;
+    this.#steps = steps;
     this.#total = total;
     this.#report = report;
   }
 
   update(received: number): void {
-    const percent = Math.floor((received * 100) / this.#total);
+    const step = Math.floor((received * this.#steps) / this.#total);
     const now = this.#clock.now();
-    if (percent <= this.#lastPercent || now - this.#lastAt < progressIntervalMs) return;
-    this.#lastPercent = percent;
+    if (step <= this.#lastStep || now - this.#lastAt < progressIntervalMs) return;
+    this.#lastStep = step;
     this.#lastAt = now;
     this.#report(received, this.#total);
   }
@@ -227,7 +232,7 @@ function redirectTarget(from: URL, location: string | undefined): URL {
   return target;
 }
 
-function rightRange(reply: DownloadReply, file: ModelFile, offset: number): boolean {
+function rightRange(reply: DownloadReply, file: DownloadFile, offset: number): boolean {
   const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(reply.contentRange ?? "");
   return (
     match !== null &&
@@ -259,7 +264,7 @@ export class Downloader {
    * Rejects with a `DownloadError` `no_space` when the free space is less than the bytes still to
    * download, less what the `.part` files hold, plus 1 GiB. It passes when the space cannot be read.
    */
-  async checkSpace(files: readonly ModelFile[]): Promise<void> {
+  async checkSpace(files: readonly DownloadFile[]): Promise<void> {
     let remaining = 0;
     for (const file of files) {
       if (this.#folder.isPresent(file)) continue;
@@ -276,14 +281,15 @@ export class Downloader {
   }
 
   /**
-   * Downloads each file that is not yet present, in order, checks its SHA-256, and records it in
+   * Downloads each file that is not yet present, in order, checks its checksum, and records it in
    * the folder. Rejects with a `DownloadError`, or with the signal's reason when it aborts. A
    * failure other than a cancel keeps the `.part`, except after too many bytes or a checksum
    * mismatch.
    */
-  async download(files: readonly ModelFile[], options: DownloadOptions): Promise<void> {
+  async download(files: readonly DownloadFile[], options: DownloadOptions): Promise<void> {
     const total = files.reduce((sum, file) => sum + file.bytes, 0);
-    const progress = new ProgressReporter(this.#clock, total, options.onProgress);
+    const { onProgress, progressSteps = 100 } = options;
+    const progress = new ProgressReporter(this.#clock, total, progressSteps, onProgress);
     let finished = 0;
     for (const file of files) {
       if (!this.#folder.isPresent(file)) {
@@ -298,7 +304,7 @@ export class Downloader {
   }
 
   async #downloadFile(
-    file: ModelFile,
+    file: DownloadFile,
     signal: AbortSignal,
     received: (bytes: number) => void,
   ): Promise<void> {
@@ -328,7 +334,13 @@ export class Downloader {
     }
   }
 
-  #failure(file: ModelFile, part: string, signal: AbortSignal, stalled: boolean, error: unknown) {
+  #failure(
+    file: DownloadFile,
+    part: string,
+    signal: AbortSignal,
+    stalled: boolean,
+    error: unknown,
+  ) {
     if (signal.aborted) {
       const cancelled = signal.reason instanceof DownloadCancelled;
       if (cancelled) rmSync(part, { force: true });
@@ -348,7 +360,7 @@ export class Downloader {
   }
 
   async #fetchAndCheck(
-    file: ModelFile,
+    file: DownloadFile,
     part: string,
     transfer: Transfer,
     received: (bytes: number) => void,
@@ -376,15 +388,14 @@ export class Downloader {
       await this.#receive(file, part, offset, reply, transfer, received);
     }
     transfer.stall.disarm();
-    const digest = await hashFile(part, transfer.signal);
-    if (digest !== file.sha256) {
+    if (!(await hasChecksum(part, file, transfer.signal))) {
       throw new DownloadError("checksum_mismatch", `${file.file} does not match its checksum`);
     }
     renameSync(part, this.#folder.path(file));
     this.#folder.record(file);
   }
 
-  async #request(file: ModelFile, offset: number, transfer: Transfer): Promise<DownloadReply> {
+  async #request(file: DownloadFile, offset: number, transfer: Transfer): Promise<DownloadReply> {
     let url = new URL(modelFileUrl(file));
     requireHttps(url);
     const headers: Record<string, string> = { "Accept-Encoding": "identity" };
@@ -402,7 +413,7 @@ export class Downloader {
   }
 
   async #receive(
-    file: ModelFile,
+    file: DownloadFile,
     part: string,
     offset: number,
     reply: DownloadReply,

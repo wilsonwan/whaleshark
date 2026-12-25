@@ -4,6 +4,7 @@ import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.ReplyError
+import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
@@ -174,10 +175,30 @@ class WaitingUpdateTest : SetupFixture() {
     }
 
     @Test
+    fun sessionsThatGoOnHoldNoUpdateButStillARollback() = loopback {
+        peer.greeting = protocol(features = listOf(SESSIONS_GO_ON)).greeting
+        live()
+        change(2, "working")
+        assertEquals(Idle.IDLE, setup.ready().idle)
+        assertEquals(Idle.BUSY, setup.ready().idleToRollBack)
+        assertTrue(setup.rollbackPreview() is Outcome.Reviewed)
+        assertEquals(
+            "An agent is working on Workbench. Update when it finishes.",
+            setup.rollback(setup.ready()).refusal().message,
+        )
+        val checks = IdleChecks(machine, forUpdate = true)
+        val stamp = checkNotNull(checks.read(setup.ready().target, false))
+        change(3, "needs-you")
+        assertTrue(checks.current(stamp))
+        peer.answer = { Reply.Success(it.id, directory(3, "needs-you")) }
+        assertEquals(Outcome.Installed("1.2.3"), setup.update(true))
+    }
+
+    @Test
     fun aBriefAbsenceAndBriefWorkEachCostTheWholeMinute() = loopback {
         live()
         val target = setup.ready().target
-        val checks = IdleChecks(machine)
+        val checks = IdleChecks(machine, forUpdate = true)
         runTest {
             val waiting = async { checks.await(target, MutableStateFlow(null)) }
             delay(59999.milliseconds)
@@ -203,7 +224,7 @@ class WaitingUpdateTest : SetupFixture() {
     @Test
     fun theTenSecondBudgetIncludesAnEarlierSubscription() = loopback {
         live()
-        val checks = IdleChecks(machine)
+        val checks = IdleChecks(machine, forUpdate = true)
         val stamp = checkNotNull(checks.read(setup.ready().target, false))
         val requested = CompletableDeferred<Unit>()
         peer.answer = {
@@ -430,7 +451,7 @@ class WaitingUpdateTest : SetupFixture() {
     @Test
     fun aReconnectAndAJumpEachRequireAnotherMinute() = loopback {
         live()
-        val checks = IdleChecks(machine)
+        val checks = IdleChecks(machine, forUpdate = true)
         val target = setup.ready().target
         runTest {
             val waiting = async { checks.await(target, MutableStateFlow(null)) }

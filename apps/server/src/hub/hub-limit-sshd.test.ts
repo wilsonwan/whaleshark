@@ -8,10 +8,9 @@ import {
   withoutSshd,
 } from "../phones/test-phones-sshd.ts";
 import { connect, stop } from "../test-session-server.ts";
-import { admitHolder, chooseItself, startHub } from "./test-hub-sshd.ts";
+import { admitHolder, chooseItself, startHub, takenText } from "./test-hub-sshd.ts";
 
 const lampId = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
-const line = (state: string) => `WHALESHARK-HUB 1 ${state}\n`;
 const nothing = `${JSON.stringify({ notices: [] })}\n`;
 
 describe.skipIf(withoutSshd)("the programs of a computer on the hub", { timeout: 90_000 }, () => {
@@ -33,6 +32,6 @@ describe.skipIf(withoutSshd)("the programs of a computer on the hub", { timeout:
     await startHub();
     expect(keys()).toBe(`${mine}${other}\n${now.split("\n").at(-1)}`);
     expect(statSync(keysPath).mode & 0o777).toBe(0o640);
-    expect((await lamp.run("hub-take", { input: nothing })).stdout).toBe(line("taken"));
+    expect((await lamp.run("hub-take", { input: nothing })).stdout).toBe(takenText());
   });
 });

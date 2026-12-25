@@ -1,8 +1,12 @@
 import { keyRefused, keysOff, noSsh } from "../phones/problems.ts";
 
+/** How long an app waits before it asks again when the SSH server takes no connections. */
+const waitMs = 15_000;
+
 export interface AdmitProblem {
   message: string;
   command?: string;
+  waitMs?: number;
 }
 
 type Reason =
@@ -15,16 +19,16 @@ type Reason =
   | "no-keys"
   | "refused";
 
-/** Says why the hub `name` cannot take another computer, and what helps. */
+/** Says why `name` cannot let another computer in, and what helps. */
 export const admitProblem =
-  (name: string, user: string, home: string) =>
+  (name: string, user: string, home: string, reached = "the hub") =>
   (reason: Reason): AdmitProblem => {
     switch (reason) {
       case "user":
         return { message: `Whaleshark cannot connect to the user name ${user} on ${name}.` };
       case "no-ssh": {
         const { command } = noSsh(name, undefined);
-        const message = `No SSH server is running on ${name}, and other computers reach the hub over SSH.`;
+        const message = `No SSH server is running on ${name}, and other computers reach ${reached} over SSH.`;
         return command
           ? { message: `${message} Run this command there, then try again.`, command }
           : { message: `${message} Install and start OpenSSH there, then try again.` };
@@ -32,6 +36,7 @@ export const admitProblem =
       case "blocked":
         return {
           message: `The SSH server on ${name} takes no new connections for a moment. Wait a minute, then try again.`,
+          waitMs,
         };
       case "not-openssh":
         return {

@@ -1,5 +1,12 @@
 import { z } from "zod";
+import { buildIdSchema } from "./builds.ts";
+import { deviceSetupSchema } from "./device-tools.ts";
 import { entityIdSchema } from "./directory.ts";
+import {
+  emulatorSettingsSchema,
+  maxDeviceVersionLength,
+  maxEmulatorVersions,
+} from "./emulators.ts";
 import { maxDataBytes, maxTransfer } from "./frame.ts";
 import { boundedText } from "./messages.ts";
 
@@ -13,12 +20,13 @@ export const deviceStartFeature = "device-start";
 export const deviceMakeFeature = "device-make";
 /** The server lists the real phones that are connected to its computer. */
 export const devicePhonesFeature = "device-phones";
+/** The server pairs with a phone over Wi-Fi by the code that the phone shows. */
+export const devicePairFeature = "device-pair";
 
 /** The most devices a list holds. */
 export const maxDevices = 64;
 export const maxDeviceIdLength = 128;
 export const maxDeviceNameLength = 100;
-export const maxDeviceVersionLength = 32;
 /** The most open views of devices that one connection holds. */
 export const maxConnectionDeviceViews = 4;
 
@@ -42,12 +50,11 @@ export const deviceEndings = ["gone", "failed"] as const;
  * `/dev/kvm` from the user. `unsupported`: there is no emulator for this kind of computer.
  */
 export const emulatorProblems = ["kvm-missing", "kvm-closed", "unsupported"] as const;
+/** `paired`: it is not connected yet, and `devices.connect` needs its address. */
+export const phonePairings = ["connected", "paired", "not-found"] as const;
+/** What a phone shows under "Wireless debugging": an IP address, or a name for it, and a port. */
+export const phoneAddress = /^(?:[\w.-]+|\[[\da-f:.]+\]):\d{1,5}$/i;
 export const maxEmulatorsAtOnce = 3;
-export const emulatorSizes = ["small", "phone", "foldable", "tablet"] as const;
-/** In gigabytes. */
-export const emulatorMemories = [2, 4, 6] as const;
-/** The most versions of Android to choose from. */
-export const maxEmulatorVersions = 16;
 
 /** What an agent does with a device. */
 export const deviceActs = [
@@ -67,6 +74,14 @@ export const deviceActs = [
 /** For how many seconds at the end the server counts down until the agent goes on. */
 export const maxDeviceCountdown = 10;
 
+/**
+ * `starting`: the device starts, or waits until it can. `open`: the build was opened there, and no
+ * other one since. `failed`: `problem` says why.
+ */
+export const deviceBuildStates = ["starting", "installing", "open", "failed"] as const;
+export const maxBuildProblemLength = 300;
+
+const phoneAddressSchema = z.string().max(260).regex(phoneAddress);
 const deviceIdSchema = z.string().min(1).max(maxDeviceIdLength);
 const transferSchema = z.int().min(1).max(maxTransfer);
 
@@ -84,12 +99,12 @@ export const deviceUseSchema = z.object({
     .optional(),
 });
 
-export const emulatorSettingsSchema = z.object({
-  size: z.enum(emulatorSizes),
-  /** Of Android, such as `17`. One of `emulators.versions`. */
-  version: boundedText(maxDeviceVersionLength),
-  /** The gigabytes of memory of the device. Without it, what fits the computer. */
-  memory: z.literal(emulatorMemories).optional(),
+export const deviceBuildSchema = z.object({
+  /** The build of an item of the kind `build`. */
+  id: buildIdSchema,
+  state: z.enum(deviceBuildStates),
+  /** For people. */
+  problem: boundedText(maxBuildProblemLength).optional(),
 });
 
 export const deviceSchema = z.object({
@@ -102,6 +117,12 @@ export const deviceSchema = z.object({
   version: boundedText(maxDeviceVersionLength).optional(),
   state: z.enum(deviceStates),
   connection: z.enum(deviceConnections).optional().catch(undefined),
+  isTablet: z.literal(true).optional().catch(undefined),
+  /**
+   * Only on a phone that is `offline`. `usb-rules`: the Linux of the computer keeps it from the
+   * server, as no rule for USB devices allows it.
+   */
+  problem: z.enum(["usb-rules"]).optional().catch(undefined),
   /**
    * The same on the device itself, until it starts again, so that an app that runs there finds it
    * and does not show it to itself: the first 32 hexadecimal digits of the SHA-256 of `whaleshark `
@@ -125,6 +146,8 @@ export const deviceSchema = z.object({
   isStopping: z.literal(true).optional(),
   /** Only on an emulator that this server made, and that it therefore changes and deletes. */
   settings: emulatorSettingsSchema.optional().catch(undefined),
+  /** The build that a person opened there last, with `devices.openBuild`. */
+  build: deviceBuildSchema.optional().catch(undefined),
 });
 
 export const emulatorsSchema = z.object({
@@ -141,21 +164,28 @@ export const emulatorsSchema = z.object({
    * the server makes none.
    */
   versions: z.array(boundedText(maxDeviceVersionLength)).max(maxEmulatorVersions).optional(),
+  /** `devices.moreVersions` says which others the server can install. */
+  hasMoreVersions: z.literal(true).optional().catch(undefined),
 });
 
 export const deviceListSchema = z.object({
   tools: z.enum(deviceToolsStates),
   /** In the order to show them. */
   devices: z.array(deviceSchema).max(maxDevices),
-  /** Absent when the computer has no program that runs emulators. */
+  /**
+   * Absent when the computer has no program that runs emulators, unless `problem` says why it could
+   * not run them.
+   */
   emulators: emulatorsSchema.optional(),
+  /** What is missing here and can be installed, or is being installed. */
+  setup: deviceSetupSchema.optional().catch(undefined),
 });
 
 export type DeviceAct = (typeof deviceActs)[number];
 export type DeviceUse = z.output<typeof deviceUseSchema>;
 export type Device = z.output<typeof deviceSchema>;
-export type EmulatorSize = (typeof emulatorSizes)[number];
-export type EmulatorSettings = z.output<typeof emulatorSettingsSchema>;
+export type PhonePairing = (typeof phonePairings)[number];
+export type DeviceBuild = z.output<typeof deviceBuildSchema>;
 export type EmulatorProblem = (typeof emulatorProblems)[number];
 export type DeviceList = z.output<typeof deviceListSchema>;
 export type DeviceQuality = (typeof deviceQualities)[number];
@@ -209,6 +239,29 @@ export const deviceMethods = {
   "devices.setAtOnce": {
     params: z.object({ count: z.int().min(1).max(maxEmulatorsAtOnce) }),
     result: z.object({}),
+  },
+  /**
+   * Pairs with the phone that shows this code. Without `address` the server looks for it in the
+   * network, which takes some seconds, and says `not-found` when no phone shows a code there.
+   */
+  "devices.pair": {
+    params: z.object({
+      code: z.string().regex(/^\d{6}$/),
+      /** What the phone shows beside the code. */
+      address: phoneAddressSchema.optional(),
+    }),
+    result: z.object({ state: z.enum(phonePairings) }),
+  },
+  /** Connects a phone that is paired. `address` is not the one that it showed beside the code. */
+  "devices.connect": { params: z.object({ address: phoneAddressSchema }), result: z.object({}) },
+  /**
+   * Installs a build of an item and opens its app. Without `device` the server chooses one, first
+   * among the emulators that run. It starts an emulator that is off. The answer comes before that is
+   * done, and `Device.build` says how far it is. `device` in the result is its id from now on.
+   */
+  "devices.openBuild": {
+    params: z.object({ build: buildIdSchema, device: deviceIdSchema.optional() }),
+    result: z.object({ device: deviceIdSchema }),
   },
   "devices.detach": { params: z.object({ transfer: transferSchema }), result: z.object({}) },
 };

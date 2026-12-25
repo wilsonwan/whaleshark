@@ -30,6 +30,7 @@ import kotlinx.coroutines.launch
 
 private const val MINUTE = 60_000L
 private const val ANOTHER = "Another computer"
+private const val EARLIER = "An earlier hub"
 
 /** A computer that a person can choose as the hub, or why not yet. */
 internal class HubCandidate(
@@ -115,6 +116,9 @@ internal fun hubNames(hub: String, known: List<NamedComputer>, state: HubState?)
         .map { (computer, name) -> NamedComputer(computer, name) }
         .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
 
+private const val WAITING_FOR_HUB =
+    "Waiting for the hub. It takes no new connections for a moment, then this goes on by itself."
+
 private fun place(
     computer: NamedComputer,
     hub: HubState?,
@@ -131,6 +135,8 @@ private fun place(
         id in picture.joining -> HubPlace(computer, "Joining…", member = isMember)
         problem != null ->
             HubPlace(computer, "Could not join", problem, retry = true, member = isMember)
+        id in picture.waiting || (link?.state == HubLink.NEW && link.message != null) ->
+            HubPlace(computer, WAITING_FOR_HUB, member = isMember)
         id in picture.old ->
             HubPlace(computer, "Its server is too old to join", member = isMember, old = true)
         link != null && link.state != HubLink.NEW && link.state != HubLink.REACHED ->
@@ -225,7 +231,8 @@ internal fun HubPage(
                     state.problem?.let { "${owner.nameOf(computer, listed) ?: ANOTHER}: $it" }
                 }
                 ?.let { Problem(it) }
-            if (left.isNotEmpty()) Left(left)
+            if (left.isNotEmpty())
+                Left(left.map { it.name.ifEmpty { owner.nameOf(it.computer, listed) ?: EARLIER } })
             McpBefore(owner, hub.takeIf { chosen.here }, picture.states, machines, showMcp)
             Group("What the hub can see")
             HubWords(
@@ -586,10 +593,10 @@ private fun McpBefore(
 }
 
 @Composable
-private fun Left(left: List<NamedComputer>) {
+private fun Left(names: List<String>) {
     Group("Still to clean up")
     HubWords(
-        "${left.joinToString(", ") { it.name }}: the earlier hub is not taken off there yet. That happens when this phone is next connected to it.",
+        "${names.joinToString(", ")}: the earlier hub is not taken off there yet. That happens when this phone is next connected to it.",
         "hub-left",
     )
 }

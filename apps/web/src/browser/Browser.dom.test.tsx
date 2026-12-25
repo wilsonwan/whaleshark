@@ -406,6 +406,24 @@ test("a new address stays while it loads, and gives way to the page that shows w
   expect(button("Reload").disabled).toBe(true);
 });
 
+test("spaces around a pasted address do not keep it from opening", async () => {
+  const request = vi.fn(async (args: { action: string }) =>
+    args.action === "list" ? snapshot : args.action === "load",
+  );
+  const { user } = await start({ request, onChange: () => {}, onView: () => {} });
+  const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Browser address" });
+  await user.click(field);
+  await user.paste("  http://localhost:4567/a ");
+  await user.keyboard("{Enter}");
+  expect(request).toHaveBeenCalledWith({
+    ...target,
+    action: "load",
+    connection: 1,
+    text: "http://localhost:4567/a",
+  });
+  expect(field.value).toBe("http://localhost:4567/a");
+});
+
 test("view updates are scoped and bounded and hidden views cannot dispatch commands", async () => {
   let emit!: (event: unknown) => void;
   const request = vi.fn(async () => undefined);

@@ -18,6 +18,7 @@ import io.github.wilsonwan.whaleshark.connection.HostKey
 import io.github.wilsonwan.whaleshark.connection.HubWays
 import io.github.wilsonwan.whaleshark.connection.KeySealer
 import io.github.wilsonwan.whaleshark.connection.KnownHosts
+import io.github.wilsonwan.whaleshark.connection.LearnedWays
 import io.github.wilsonwan.whaleshark.connection.MachineConnections
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.connection.OneTimeKey
@@ -30,6 +31,7 @@ import io.github.wilsonwan.whaleshark.connection.SocketProbe
 import io.github.wilsonwan.whaleshark.connection.SshClient
 import io.github.wilsonwan.whaleshark.connection.SshlibClient
 import io.github.wilsonwan.whaleshark.connection.VisualDrawing
+import io.github.wilsonwan.whaleshark.connection.Way
 import io.github.wilsonwan.whaleshark.connection.check
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +61,7 @@ class Machines(
     private val folder by lazy { application.noBackupFilesDir }
     val phoneKeys by lazy { PhoneKeys(folder, sealer, Build.MODEL) }
     val knownHosts by lazy { KnownHosts(folder) }
+    val learnedWays by lazy { LearnedWays(folder) }
     private var visible = false
     internal var onVisibility: (Boolean) -> Unit = {}
 
@@ -77,6 +80,7 @@ class Machines(
             visuals = visuals,
             phoneName = Build.MODEL,
             hubWays = hubWays,
+            learnedWays = learnedWays,
         )
     }
     private val engine = lazy {
@@ -86,13 +90,15 @@ class Machines(
     }
     val connections by engine
 
-    private val network =
-        DefaultNetworkWatcher(connectivity) {
-            if (engine.isInitialized()) connections.networkChanged()
-            onNetworkChange()
-        }
+    private val network = DefaultNetworkWatcher(connectivity, ::networkChanged)
+    private val carrying = CarryingNetworkWatcher(connectivity, vpn, ::networkChanged)
     private val visibility =
         VisibilityWatcher(application, { setVisible(true) }, { setVisible(false) })
+
+    private fun networkChanged() {
+        if (engine.isInitialized()) connections.networkChanged()
+        onNetworkChange()
+    }
 
     private fun setVisible(value: Boolean) {
         visible = value
@@ -105,11 +111,11 @@ class Machines(
     /** A connection that costs nothing while it is quiet, with only [features]. */
     fun quietLine(features: List<String>) = QuietLine(parts, features)
 
-    /** Checks each step to [address] as the person asked for it, telling [log] what it does. */
-    suspend fun check(entry: MachineEntry, address: Address, log: ConnectionLog): AddressCheck =
+    /** Checks each step to the address of [way], telling [log] what it does. */
+    suspend fun check(entry: MachineEntry, way: Way, log: ConnectionLog): AddressCheck =
         coroutineScope {
             Attacher(this, client, phoneKeys, knownHosts, prompts, log, BuildConfig.VERSION_NAME)
-                .check(entry, address, probe)
+                .check(entry, way.address, probe, way.isLearned)
         }
 
     /** Asks with the one-time key of a scanned code. See [PhonePairing.ask]. */
@@ -143,6 +149,7 @@ class Machines(
     override fun close() {
         visibility.close()
         network.close()
+        carrying.close()
         vpn.close()
         scope.cancel()
     }

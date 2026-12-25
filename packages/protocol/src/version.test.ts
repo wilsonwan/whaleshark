@@ -32,6 +32,7 @@ describe("compatibility", () => {
       "github-repositories",
       "hub",
       "hub-mcp",
+      "computer-links",
       "hub-reach",
       "image-read",
       "session-ports",
@@ -60,12 +61,20 @@ describe("compatibility", () => {
       "device-start",
       "device-make",
       "device-phones",
+      "device-pair",
+      "device-tools",
+      "builds",
+      "build-files",
+      "proofs",
       "file-names",
       "go-on",
+      "sessions-go-on",
       "project-places",
       "skills",
       "project-choices",
       "going-back",
+      "keep-runs",
+      "missions",
     ]);
   });
 

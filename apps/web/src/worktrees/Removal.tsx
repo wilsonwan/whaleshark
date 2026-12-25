@@ -38,7 +38,7 @@ function Report({ check }: { check: WorktreeCheck }) {
         {present ? (
           <>
             <p>
-              Removal takes the whole worktree. Only ignored files on the project's copy list are
+              Removal takes the whole worktree. Only ignored files on the folder's copy list are
               compared. Other ignored files, even nested ignored repositories, can be lost without
               being listed.
             </p>

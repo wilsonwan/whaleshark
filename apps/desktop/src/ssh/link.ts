@@ -1,6 +1,7 @@
 import { linux, type Platform } from "../platform";
 import { spawn as nodeSpawn } from "node:child_process";
-import { homedir, tmpdir } from "node:os";
+import { lookup } from "node:dns/promises";
+import { homedir, networkInterfaces, tmpdir } from "node:os";
 import { ServerConnection, sshBackoff, type Backoff } from "../server-connection";
 import type { AskpassServer } from "./askpass-server";
 import { noAnswerMessage, sshCarrier } from "./carrier";
@@ -9,9 +10,9 @@ import { endsWithApp, sshEnvironment } from "./command";
 import { checkStep, configTarget } from "./check";
 import { findWay, type FindWay } from "./join";
 import { keyLine } from "./key-line";
-import { knownKeys, type KnownKeys } from "./known-keys";
+import { knownKeys, sameHostKey, type KnownKeys } from "./known-keys";
 import type { OwnSshFiles } from "./own-files";
-import { reachedMachine } from "./reached";
+import { reachedMachine, shownKeys } from "./reached";
 import { describeMachine } from "./describe";
 import type { MachineEntry } from "./entry";
 import type { RegistryOptions } from "./machines";
@@ -25,6 +26,7 @@ import {
 import type { DrawVisual } from "../page-drawing";
 import type { Spawn } from "./run-limited";
 import { tailnetHint } from "./tailnet";
+import { leadsElsewhere, type AcceptsWay } from "../../../../packages/ways/src/ways";
 
 export interface SshLinkOptions {
   platform?: Platform;
@@ -44,6 +46,8 @@ export interface SshLinkOptions {
   /** Without them, no connection from the list can be made. */
   files?: OwnSshFiles;
   hubWays?: HubWays;
+  /** Whether an address that a server told may be used. */
+  acceptsWay?: AcceptsWay;
 }
 
 export interface SshLinks {
@@ -56,6 +60,8 @@ export interface SshLinks {
   reached: RegistryOptions["reached"];
   check: RegistryOptions["check"];
   findWay: FindWay;
+  acceptsWay: AcceptsWay;
+  typedWay: NonNullable<RegistryOptions["typedWay"]>;
   knownKeys: KnownKeys;
   keyLine: NonNullable<RegistryOptions["keyLine"]>;
   target: NonNullable<RegistryOptions["target"]>;
@@ -91,6 +97,7 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
   };
   const known: KnownKeys = (target) => knownKeys(target, { ...tailnet, gate });
   const target = configTarget({ ...tailnet, gate });
+  const { files, acceptsWay = (way) => leadsElsewhere(way, networkInterfaces()) } = options;
   const commands: SshLinks["commands"] = new WeakMap();
   return {
     commands,
@@ -113,7 +120,9 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
         log: options.log,
         knownKeys: known,
         hubWays: options.hubWays,
-        trust: options.files && ((target) => options.files!.trust(target)),
+        trust: files && ((entry) => files.trust(entry)),
+        trustWays: files && ((entry) => files.trustWays(entry)),
+        acceptsWay,
       });
       const connection = new ServerConnection({
         openCarrier,
@@ -137,6 +146,14 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
     knownKeys: known,
     keyLine: (entry) => keyLine(entry, { ...tailnet, gate }, options.home),
     target,
+    acceptsWay,
+    typedWay: async (entry) => {
+      const where = await target(entry);
+      if (typeof where === "string") return undefined;
+      const { hostname, port, proxy } = where;
+      const found = proxy ? undefined : await lookup(hostname).catch(() => undefined);
+      return { address: found?.address ?? hostname, port, isDirect: !proxy };
+    },
     findWay: (listed, keys) =>
       findWay(listed, keys, {
         platform,
@@ -153,6 +170,14 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
       checkStep(entry, step, {
         openssh: () => gate.current(),
         target,
+        ways: (entry.ways ?? []).filter(acceptsWay),
+        answers: async ({ address, port }) => {
+          const [shown, accepted] = await Promise.all([
+            shownKeys({ hostname: address, port }, { ...tailnet, gate }),
+            entry.hostKeys ?? known(entry),
+          ]);
+          return shown.some((key) => accepted.some((one) => sameHostKey(one, key)));
+        },
       }),
   };
 }

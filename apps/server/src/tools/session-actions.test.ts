@@ -620,7 +620,12 @@ test.each(["settle", "crash"])(
     }
     after.agent.report(done);
     await tick();
-    expect(after.agent.last().turns).toEqual(["go", "return"]);
+    expect(after.agent.last().turns).toEqual([
+      end === "crash"
+        ? expect.stringMatching(/^\[From Whaleshark.*reached you:\n\ngo\n\ngo$/s)
+        : "go",
+      "return",
+    ]);
     expect(items(after, session).at(-1)).toMatchObject({
       kind: "user",
       text: "return",

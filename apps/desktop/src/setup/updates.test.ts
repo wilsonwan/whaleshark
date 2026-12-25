@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import type { ChildProcess } from "node:child_process";
-import { settingsEntityId } from "@whaleshark/protocol";
+import { sessionsGoOnFeature, settingsEntityId } from "@whaleshark/protocol";
 import { serverReleaseFileName } from "@whaleshark/server-release";
 import { FakeSocket } from "../fake-socket";
 import { ServerConnection } from "../server-connection";
@@ -262,7 +262,9 @@ async function app(
       byItself,
       tells = idle,
       protocol,
+      features,
     }: {
+      features?: string[];
       version?: string;
       byItself?: boolean;
       tells?: { busy: boolean } | "nothing";
@@ -270,7 +272,7 @@ async function app(
     } = {}) {
       setting = byItself;
       activity = tells === "nothing" ? undefined : tells;
-      sockets.at(-1)!.hello(protocol, version);
+      sockets.at(-1)!.hello(protocol, version, features);
       await pass();
     },
     drop: () => {
@@ -360,6 +362,20 @@ test("while something runs there it waits, and can be hurried or cancelled", asy
   await one.pass();
   expect(computer.asked).toEqual(["cancel", "hurry"]);
   expect(one.stage()).toEqual({ state: "updating", keepOpen: false });
+});
+
+test("an agent at work does not count where the server lets it go on, a terminal does", async () => {
+  const computer = new Computer("1.0.0");
+  const one = await opened(computer);
+  await one.answers({ features: [sessionsGoOnFeature] });
+  one.does("working");
+  void one.press();
+  await one.pass();
+  expect(one.stage()).toEqual({ state: "waiting", busy: false, keepOpen: false });
+  expect(await stops(one)).toEqual({ ok: true, busy: false });
+  const other = await opened(new Computer("1.0.0"));
+  await other.answers({ features: [sessionsGoOnFeature], tells: { busy: true } });
+  expect(await stops(other)).toEqual({ ok: true, busy: true });
 });
 
 async function stops(one: App) {

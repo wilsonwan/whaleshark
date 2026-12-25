@@ -69,9 +69,9 @@ describe("command palette", () => {
   test("the Search button opens it with a few commands and the first highlighted, and Show all commands lists every available one in registry order", async () => {
     const { user, field } = await openFromButton();
     expect(field.placeholder).toBe("Search sessions and commands");
-    await waitFor(() => expect(highlighted()).toBe("Add project"));
+    await waitFor(() => expect(highlighted()).toBe("Add folder"));
     expect(titles()).toEqual([
-      "Add project",
+      "Add folder",
       "Go to file",
       "Terminal",
       "Hide or show the sidebar",
@@ -85,14 +85,15 @@ describe("command palette", () => {
     expect(titles()).toEqual([
       "Open settings",
       "Open keyboard shortcuts in Settings",
-      "Open projects",
+      "Open folder settings",
       "Open worktree settings",
       "Open about",
       "Show keyboard shortcuts",
       "What's new",
       "Report a problem",
-      "Add project",
-      "Add project from GitHub",
+      "Add folder",
+      "Add repository from GitHub",
+      "Open projects",
       "Open automations",
       "Open bots",
       "New session",
@@ -132,7 +133,7 @@ describe("command palette", () => {
     const again = await screen.findByRole("dialog", { name: "Command palette" });
     const search = within(again).getByRole<HTMLInputElement>("combobox");
     expect(search.value).toBe("");
-    await waitFor(() => expect(highlighted()).toBe("Add project"));
+    await waitFor(() => expect(highlighted()).toBe("Add folder"));
   });
 
   test("typing filters by every word in any order and keeps the order, and says when nothing matches", async () => {
@@ -177,13 +178,13 @@ describe("command palette", () => {
     const dialog = await openPalette(user);
     await user.paste(">");
     await waitFor(() => expect(highlighted()).toBe("Open settings"));
-    await user.hover(screen.getByRole("option", { name: /Open projects/ }));
-    expect(highlighted()).toBe("Open projects");
+    await user.hover(screen.getByRole("option", { name: /Open folder settings/ }));
+    expect(highlighted()).toBe("Open folder settings");
     await user.keyboard("{ArrowDown}");
     expect(highlighted()).toBe("Open worktree settings");
     await user.hover(screen.getByRole("option", { name: /Open about/ }));
     await user.keyboard("{ArrowUp}{ArrowUp}");
-    expect(highlighted()).toBe("Open projects");
+    expect(highlighted()).toBe("Open folder settings");
     await user.clear(within(dialog).getByRole("combobox"));
     await user.paste("op");
     await waitFor(() => expect(highlighted()).toBe(titles()[0]));
@@ -493,7 +494,7 @@ describe("second steps", () => {
     await user.keyboard("{Enter}");
     const field = within(dialog).getByRole("combobox", { name: "New session in…" });
     expect(document.activeElement).toBe(field);
-    expect(options(dialog, "Projects")).toEqual(["whaleshark", "api-gateway"]);
+    expect(options(dialog, "Folders")).toEqual(["whaleshark", "api-gateway"]);
     await user.keyboard("{Backspace}");
     expect(
       within(dialog).getByRole("combobox", { name: "Search sessions and commands" }),
@@ -502,10 +503,10 @@ describe("second steps", () => {
     await user.paste("new session in");
     await user.keyboard("{Enter}");
     await user.paste("api");
-    expect(options(dialog, "Projects")).toEqual(["api-gateway"]);
+    expect(options(dialog, "Folders")).toEqual(["api-gateway"]);
     await user.keyboard("{Enter}");
     await closed();
-    expect(screen.getByRole("combobox", { name: "Project" }).textContent).toContain("api-gateway");
+    expect(screen.getByRole("combobox", { name: "Folder" }).textContent).toContain("api-gateway");
   });
 });
 

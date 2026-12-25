@@ -8,12 +8,14 @@ import {
   serverIdSchema,
   type ForwardRequest,
   type HubState,
+  type ListedComputer,
   type MachineIcon,
   type McpServer,
   type Notification,
   type Params,
 } from "@whaleshark/protocol";
 import type { Directory } from "../directory.ts";
+import type { ComputerLinks, HubForLinks } from "../computer-links/index.ts";
 import type { HubForGuests } from "../guests/index.ts";
 import type { GuestNotice } from "../guests/own-copy.ts";
 import { MethodError } from "../method-error.ts";
@@ -26,11 +28,12 @@ import type { SessionClock } from "../timeline.ts";
 import { runsInWsl } from "../wsl.ts";
 import type { deliver } from "./courier.ts";
 import { Keeper } from "./keeper.ts";
+import { LeadDesk } from "./lead-desk.ts";
 import { McpCounter, type CounterOptions } from "./mcp-counter.ts";
 import { McpHere } from "./mcp-here.ts";
 import type { HubLineOptions } from "./mcp-line.ts";
 import { McpShares } from "./mcp-shares.ts";
-import { Member } from "./member.ts";
+import { Member, type MemberOptions } from "./member.ts";
 import { inWindows, otherHome, staysOn } from "./problems.ts";
 import { ReachDesk } from "./reach-desk.ts";
 import { ReachHere, type ReachHereOptions } from "./reach-here.ts";
@@ -74,6 +77,7 @@ export interface HubOptions {
   inWsl?: boolean;
   deliver?: typeof deliver;
   network?: () => string;
+  leadsElsewhere?: MemberOptions["leadsElsewhere"];
 }
 
 /** The part of the server that shares sessions with guests, as far as the hub has to ask it. */
@@ -84,6 +88,9 @@ export interface GuestSide {
   hubChanged: () => void;
   joined: () => void;
 }
+
+/** The part of the server that links this computer to others of the same hub. */
+type LinkSide = Pick<ComputerLinks, "hubChanged" | "hubJoined" | "computerRemoved">;
 
 /**
  * The hub collects the notices of a person's computers for their phones. This computer is the hub
@@ -101,8 +108,10 @@ export class Hub {
   #shares: McpShares | undefined;
   #counter: McpCounter | undefined;
   #here: McpHere | undefined;
+  #addresses: (() => Promise<ListedComputer["addresses"]>) | undefined;
   readonly #reachSwitch: ReachSwitch;
-  #reach: { desk: ReachDesk; here: ReachHere } | undefined;
+  #reach: { desk: ReachDesk; here: ReachHere; leads: LeadDesk } | undefined;
+  #links: LinkSide | undefined;
 
   constructor(options: HubOptions) {
     this.#options = options;
@@ -125,6 +134,8 @@ export class Hub {
         this.#counter?.remove(computer);
         this.#shares?.forget(computer);
         this.#reach?.desk.remove(computer);
+        this.#reach?.leads.remove(computer);
+        this.#links?.computerRemoved(computer);
         this.#guests?.computerRemoved(computer);
       },
       guestNotice: (computer, loan) => this.#guests?.noticeOf(computer, loan),
@@ -140,6 +151,7 @@ export class Hub {
       takeOwn: (notices) => this.#keeper.take(id, notices),
       deliver: options.deliver,
       network: options.network,
+      leadsElsewhere: options.leadsElsewhere,
     });
     this.#use();
     options.saved.onKept(setting, () => {
@@ -147,6 +159,7 @@ export class Hub {
       this.#use();
       this.#changed();
       this.#guests?.hubChanged();
+      this.#links?.hubChanged();
       this.#tellOfHub();
     });
   }
@@ -180,13 +193,18 @@ export class Hub {
       list,
       changed: () => this.#changed(),
       start: options.startSsh,
-      way: () => this.#member.way && { ...this.#member.way, folder: this.#member.folder },
+      way: () => this.#member.way,
     });
     this.#here = here;
     here.use(this.#hub, this.#keeper.isHub);
     list.follow(() => this.#changed());
     this.#offerMcp();
     return here;
+  }
+
+  /** Tells the computers that joined where this one can be reached, each time they bring notices. */
+  tellAddresses(addresses: () => Promise<ListedComputer["addresses"]>): void {
+    this.#addresses = addresses;
   }
 
   /**
@@ -213,9 +231,16 @@ export class Hub {
       clock,
       log,
       changed,
-      way: () => this.#member.way && { ...this.#member.way, folder: this.#member.folder },
+      way: () => this.#member.way,
     });
-    this.#reach = { desk, here };
+    const leads = new LeadDesk({
+      dataDir,
+      clock,
+      log,
+      computerOf: (line) => this.#keeper.computerOf(line),
+      connect: (computer, request) => this.connect(computer, request),
+    });
+    this.#reach = { desk, here, leads };
     saved.onKept(reachSetting, () => {
       if (saved.value(reachSetting) !== true) this.#setReach(false);
     });
@@ -240,7 +265,9 @@ export class Hub {
   #useReach(): void {
     const { isHub } = this.#keeper;
     const { isOn } = this.#reachSwitch;
-    void this.#reach?.desk.open(isHub && this.#closed === undefined, isOn);
+    const isOpen = isHub && this.#closed === undefined;
+    void this.#reach?.desk.open(isOpen, isOn);
+    void this.#reach?.leads.open(isOpen && isOn);
     this.#reach?.here.use(!isHub && isOn);
     this.#changed();
   }
@@ -289,6 +316,7 @@ export class Hub {
     this.#here?.stop();
     this.#reach?.here.stop();
     this.#keeper.stop();
+    await this.#reach?.leads.open(false);
     await this.#reach?.desk.open(false, false);
     await this.#counter?.stop();
   }
@@ -309,10 +337,30 @@ export class Hub {
         return keeper.isHub;
       },
       canBeJoined: this.#closed === undefined,
-      way: () => this.#member.way && { ...this.#member.way, folder: this.#member.folder },
+      way: () => this.#member.way,
       computerOf: (line) => keeper.computerOf(line),
       isMember: (computer) => keeper.isMember(computer),
     };
+  }
+
+  /** What the links to other computers need to know of the hub. */
+  get forLinks(): HubForLinks {
+    const keeper = this.#keeper;
+    const chosen = () => this.#hub;
+    return {
+      get id() {
+        return chosen();
+      },
+      get isHub() {
+        return keeper.isHub;
+      },
+      way: () => this.#member.way,
+      connect: (computer, request) => this.connect(computer, request),
+    };
+  }
+
+  useLinks(links: LinkSide): void {
+    this.#links = links;
   }
 
   useGuests(guests: GuestSide): void {
@@ -402,6 +450,7 @@ export class Hub {
       this.#here?.joined();
       this.#reach?.here.startOver();
       this.#guests?.joined();
+      this.#links?.hubJoined();
       return {};
     },
     "hub.remove": (params) => {
@@ -440,7 +489,11 @@ export class Hub {
       this.#setReach(on);
       return {};
     },
-    "hub.take": (params) => this.#keeper.takeFrom(params),
+    "hub.take": async (params) => {
+      const { state } = this.#keeper.takeFrom(params);
+      const addresses = state === "taken" ? await this.#addresses?.() : undefined;
+      return { state, ...(addresses?.length && { addresses }) };
+    },
     "hub.follow": ({ after }, call) => {
       const { epoch } = this.#keeper;
       const { result, unsubscribe } = this.#keeper.follow(after, {

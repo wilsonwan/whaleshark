@@ -1,13 +1,22 @@
 import { randomInt } from "node:crypto";
 import type { Readable } from "node:stream";
-import type { Device } from "@whaleshark/protocol";
+import type { Device, EmulatorSettings } from "@whaleshark/protocol";
 import type { SessionClock } from "../timeline.ts";
 import { Adb, AdbRefused, AdbUnreachable, type TrackedDevice } from "./adb.ts";
 import { titleOf } from "./android-avds.ts";
-import { AndroidEmulators, offId, type EmulatorComputer } from "./android-emulators.ts";
+import {
+  AndroidEmulators,
+  offId,
+  thisComputer,
+  type EmulatorComputer,
+} from "./android-emulators.ts";
 import { detailsCommand, readDetails, type Details } from "./android-details.ts";
 import { AndroidPhones, describePhones } from "./android-phones.ts";
+import { AndroidPairing } from "./android-pairing.ts";
 import { adbPortOf, findAdb, startAdb, type Environment } from "./android-tools.ts";
+import type { ToolPart } from "./android-catalogue.ts";
+import { AndroidSetup, ownSdk } from "./android-setup.ts";
+import type { DownloadSource } from "../dictation/download-source.ts";
 import type { DeviceNotes } from "./device-notes.ts";
 import { pipeline } from "node:stream/promises";
 import {
@@ -29,6 +38,7 @@ import {
   type DeviceLogWish,
   type DevicePlatform,
   type DevicesChanged,
+  type FoundEmulators,
   type DeviceScreen,
   type OpenTarget,
   type Photo,
@@ -64,6 +74,10 @@ export interface AndroidOptions {
   notes: DeviceNotes;
   /** Holds the emulators that this server makes. */
   ownAvds: string;
+  /** Holds the tools that this server installs. */
+  ownTools: string;
+  /** Where the tools come from, when that is not Google. */
+  source?: DownloadSource;
   computer?: EmulatorComputer;
 }
 
@@ -79,19 +93,38 @@ export class Android implements DevicePlatform {
   readonly video?: DevicePlatform["video"];
   readonly emulators: AndroidEmulators;
   readonly phones: AndroidPhones;
+  readonly pairing: AndroidPairing;
+  readonly setup: AndroidSetup;
+  #hasAdb = false;
   /** Where adb reaches each phone, or did the last time. */
   readonly #phones = new Map<string, string>();
 
   constructor(options: AndroidOptions) {
     this.#options = options;
     const { videoProgram } = options;
+    const computer = options.computer ?? thisComputer();
     this.emulators = new AndroidEmulators({
       ...options,
+      computer,
+      ownSdk: ownSdk(options.ownTools),
       run: (serial, command) => this.#say(serial, command),
     });
     this.phones = new AndroidPhones({
       notes: options.notes,
       run: (phone, command) => this.#say(phone, command),
+    });
+    this.pairing = new AndroidPairing({ adb: () => this.#reached(), clock: options.clock });
+    this.setup = new AndroidSetup({
+      ...options,
+      folder: options.ownTools,
+      freeDisk: (folder) => computer.freeDisk(folder),
+      missing: async () => {
+        await this.emulators.look();
+        this.#hasAdb ||= (await this.#findAdb()) !== undefined;
+        return this.#missing();
+      },
+      versions: () => this.emulators.found?.versions ?? [],
+      installed: (isForEmulators, emulator) => this.#installed(isForEmulators, emulator),
     });
     if (videoProgram)
       this.video = (device: string, quality: VideoQuality, sink: VideoSink) =>
@@ -104,6 +137,31 @@ export class Android implements DevicePlatform {
           isPhone: this.#phones.has(device),
           turn: () => this.#turn(device),
         });
+  }
+
+  async #findAdb(): Promise<string | undefined> {
+    const { home, ownTools } = this.#options;
+    return findAdb(await this.#options.environment(), home, ownSdk(ownTools));
+  }
+
+  #missing(): ToolPart[] {
+    return [...(this.#hasAdb ? [] : (["adb"] as const)), ...this.emulators.missing];
+  }
+
+  /** Makes the emulator that it was for, or the first one, so that there is one to start. */
+  async #installed(isForEmulators: boolean, wanted?: EmulatorSettings): Promise<void> {
+    const { emulators } = this;
+    await emulators.look();
+    const version = emulators.found?.versions?.[0];
+    if (wanted) await emulators.create(wanted);
+    else if (isForEmulators && !emulators.avds.length && version)
+      await emulators.create({ size: "phone", version });
+  }
+
+  #foundEmulators(): FoundEmulators | undefined {
+    const { found } = this.emulators;
+    const canMake = found?.versions?.length && !found.problem;
+    return canMake && this.setup.hasMoreVersions ? { ...found, hasMoreVersions: true } : found;
   }
 
   #serialOf(device: string): string {
@@ -223,12 +281,17 @@ export class Android implements DevicePlatform {
     let stopTracking: (() => void) | undefined;
     let stopLooking: (() => void) | undefined;
     let timer: unknown;
+    let tools: PlatformTools | undefined;
+    const tellWith = (devices: Device[]) => {
+      if (tools) changed(tools, devices, this.#foundEmulators(), this.setup.state(this.#missing()));
+    };
 
     const asking = new Set<string>();
     const answered = new Set<string>();
     let isHeldBack = true;
     let holdTimer: unknown;
     const tell = () => {
+      if (tools !== "ready") return tellWith([]);
       if (
         isHeldBack &&
         list.some(({ serial, state }) => state === "device" && !answered.has(serial))
@@ -241,18 +304,14 @@ export class Android implements DevicePlatform {
         known,
       );
       for (const { device, serial } of phones) this.#phones.set(device.id, serial);
-      changed(
-        "ready",
-        [
-          ...describeEmulators(
-            list.filter(({ serial }) => emulator.test(serial)),
-            known,
-            emulators,
-          ),
-          ...phones.map(({ device }) => device).sort(inOrder),
-        ],
-        emulators.found,
-      );
+      tellWith([
+        ...describeEmulators(
+          list.filter(({ serial }) => emulator.test(serial)),
+          known,
+          emulators,
+        ),
+        ...phones.map(({ device }) => device).sort(inOrder),
+      ]);
     };
     const release = () => {
       isHeldBack = false;
@@ -283,6 +342,8 @@ export class Android implements DevicePlatform {
       const follow = () =>
         adb.track(
           (next) => {
+            tools = "ready";
+            this.#hasAdb = true;
             list = next;
             emulators.runs(
               new Set(list.map(({ serial }) => serial).filter((serial) => emulator.test(serial))),
@@ -305,7 +366,8 @@ export class Android implements DevicePlatform {
         stopTracking = await follow();
       } catch (error) {
         if (!(error instanceof AdbUnreachable)) throw error;
-        const program = await findAdb(env, this.#options.home);
+        const program = await this.#findAdb();
+        this.#hasAdb = program !== undefined;
         if (!program) return "missing";
         if (isStopped) return "ready";
         await startAdb(program, env);
@@ -326,15 +388,18 @@ export class Android implements DevicePlatform {
           this.#logOnce(`Could not follow Android devices: ${(error as Error).message}`);
           return "failed";
         })
-        .then((tools) => {
-          if (isStopped || tools === "ready") return;
-          changed(tools, []);
+        .then((next) => {
+          if (isStopped || next === "ready") return;
+          tools = next;
+          tell();
           timer = clock.setTimeout(begin, trackAgainMs);
         });
     };
+    const stopSetup = this.setup.watch(tell);
     begin();
     return () => {
       isStopped = true;
+      stopSetup();
       clock.clearTimeout(timer);
       clock.clearTimeout(holdTimer);
       stopTracking?.();
@@ -342,6 +407,9 @@ export class Android implements DevicePlatform {
     };
   }
 }
+
+const settingsOf = (settings: Device["settings"]) =>
+  settings && { settings, ...(settings.size === "tablet" && { isTablet: true as const }) };
 
 function describeEmulators(
   list: readonly TrackedDevice[],
@@ -390,7 +458,7 @@ function describeEmulators(
         state: isStopping ? "off" : isReady ? "ready" : "starting",
         ...(isStopping && { isStopping }),
         ...(mark && { mark }),
-        ...(settings && { settings }),
+        ...settingsOf(settings),
       };
     }),
     ...avds
@@ -401,7 +469,7 @@ function describeEmulators(
         ...kind,
         ...(avd.version && { version: avd.version }),
         state: "off",
-        ...(avd.settings && { settings: avd.settings }),
+        ...settingsOf(avd.settings),
         ...(failures.has(avd.name) && { failure: failures.get(avd.name) }),
       })),
   ].sort(inOrder);

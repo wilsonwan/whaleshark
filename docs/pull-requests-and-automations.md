@@ -18,11 +18,11 @@ You can also run this in a terminal of Whaleshark:
 gh auth login
 ```
 
-The project must be a Git repository that is on GitHub.
+The folder must be a Git repository that is on GitHub.
 
 ## Make a pull request
 
-A pull request offers your changes to a project on GitHub, so that someone can look at them first.
+A pull request offers your changes to a repository on GitHub, so that someone can look at them first.
 
 1. Work in a [worktree](working-in-a-session.md#worktrees), so that the changes have their own branch.
 2. In the session, press **Tools pane** and open **Pull request**.
@@ -39,7 +39,7 @@ fails or someone comments. It stops after five times in a row that did not fix t
 
 ## Forge
 
-**Forge** shows the pull requests, issues and runs of your projects on GitHub. You can read, comment,
+**Forge** shows the pull requests, issues and runs that your folders have on GitHub. You can read, comment,
 review and merge there. **Work on this** starts a session about the one you opened.
 
 In the desktop app, **PRs**, **Issues** and **Runs** are lists. What waits for you comes first, then
@@ -78,7 +78,7 @@ To fill in the form yourself:
 3. Look at **When**. The days and the time that you wrote are chosen there. Correct them if they are
    not what you meant. What you choose there stays, whatever you write after that. You can also choose
    **Every…** or **Once**, and press **+** for another time.
-4. Choose a **Project** and the **Permissions**. Nobody is there to answer. In a mode that asks, a run can wait for
+4. Choose a **Folder** and the **Permissions**. Nobody is there to answer. In a mode that asks, a run can wait for
    you. In **Full access** it does everything without asking.
 5. Press **Save**. Without a name of your own, it takes one from what you wrote.
 
@@ -98,9 +98,14 @@ With **Run a script first**, under **More**, a small script decides if there is 
 user, without asking, from the moment the automation is on. Read a script before you use it.
 What a script starts is stopped when the script ends.
 
-**Run now** tries it at once. **Runs** shows what happened, and a press on a run shows its script and
-output. The computer with the server must be on. A run that is more than 12 hours late is skipped and
-shows **Missed**.
+**Run now** tries it at once. The sessions of the runs stand under **Runs** on the page of the
+automation, and not among your own sessions. Press a run to open its session. A mark at
+**Automations** shows when a run works or needs you. To have one among your sessions, choose **Keep
+in the list** in its menu. An automation that continues a session writes into that session, which
+stays in the list. When you delete an automation, its sessions move to the list.
+
+The computer with the server must be on. A run that is more than 12 hours late is skipped and shows
+**Missed**.
 
 A one-time automation that a restart of the server cuts off runs once more after the restart. When it
 cannot run any more, it turns itself off and says why.

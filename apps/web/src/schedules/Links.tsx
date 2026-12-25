@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { scheduleIdSchema } from "@whaleshark/protocol";
+import { CalendarClock } from "lucide-react";
 import { showView } from "../history/history";
 import {
   useSessionReference,
@@ -55,11 +56,36 @@ export function useDetail(store?: Schedules, row?: Row) {
     retry: () => retry((n) => n + 1),
   };
 }
+const empty = () => undefined;
+const noop = () => () => {};
+/** The automation that a session belongs to, as the way to it. */
+export function AutomationOf({ machine, id }: { machine: string; id: string }) {
+  const store = useSource().schedules;
+  const state = useSyncExternalStore(
+    store?.subscribe ?? noop,
+    store?.snapshot ?? empty,
+    store?.snapshot ?? empty,
+  );
+  const row = state?.connection === undefined ? undefined : state.rows.get(id);
+  const name = (useDetail(store, row).value ?? store?.known(id))?.name;
+  return (
+    <button
+      type="button"
+      title="Open the automation"
+      className="flex max-w-full items-baseline gap-1.5 rounded-row hover:text-primary"
+      onClick={() => showView({ kind: "schedules", machine, id })}
+    >
+      <CalendarClock aria-hidden className="size-3.5 shrink-0 self-center" strokeWidth={1.75} />
+      <span className="min-w-0 truncate">
+        <span className="sr-only">Automations:</span>{" "}
+        {name ? <Revealed text={name} controls /> : "Automation"}
+      </span>
+    </button>
+  );
+}
 export const ConversationSchedules = createContext<{ machine: string; store?: Schedules } | null>(
   null,
 );
-const empty = () => undefined;
-const noop = () => () => {};
 export function useScheduleLabel(id?: string, verb = "Sent") {
   const context = useContext(ConversationSchedules);
   const store = id && scheduleIdSchema.safeParse(id).success ? context?.store : undefined;

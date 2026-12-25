@@ -479,7 +479,7 @@ describe("folders", () => {
     ] as const) {
       expect(await refusal(folders.checkProjectFolder(path)), path).toEqual({
         code: errorCode.notAllowed,
-        message: `${real} is the server's data folder, or inside it, so it cannot be a project`,
+        message: `${real} is the server's data folder, or inside it, so it cannot be added`,
       });
     }
   });
@@ -501,7 +501,7 @@ describe("folders", () => {
     for (const path of ["~/tab\there", "~/tab\there/inner", "~/line\nfeed", "~/del\u007f"]) {
       expect(await refusal(folders.checkProjectFolder(path)), JSON.stringify(path)).toEqual({
         code: errorCode.notAllowed,
-        message: `The real path of ${expandHome(path, home)} holds a control character, so it cannot be a project`,
+        message: `The real path of ${expandHome(path, home)} holds a control character, so it cannot be added`,
       });
     }
     // U+0085 is a control character, but not one the rule names.

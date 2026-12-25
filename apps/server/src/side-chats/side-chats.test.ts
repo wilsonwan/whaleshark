@@ -1,6 +1,9 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import type { EventData, KnownItem, MethodName, Result, SideChat } from "@whaleshark/protocol";
-import type { AdapterEvent, AgentAdapter } from "../adapter.ts";
+import { OnlyToolsError, type AdapterEvent, type AgentAdapter } from "../adapter.ts";
 import type { Handlers } from "../methods.ts";
 import { memoryDatabase, setupHandlers } from "../test-connection.ts";
 import { TestClock, testAdapter } from "../test-sessions.ts";
@@ -23,20 +26,27 @@ afterEach(async () => {
 
 function setup({
   db = memoryDatabase(),
+  agent = testAdapter(),
   adapter = {},
   clock = new TestClock(),
+  dataDir,
+  log,
 }: {
   db?: ReturnType<typeof memoryDatabase>;
+  agent?: ReturnType<typeof testAdapter>;
   adapter?: Partial<AgentAdapter>;
   clock?: TestClock;
+  dataDir?: string;
+  log?: (line: string) => void;
 } = {}) {
   db.prepare(
     "INSERT OR IGNORE INTO projects (id, name, path, trust) VALUES (?, 'api', '/srv/api', 'trusted')",
   ).run(project);
-  const agent = testAdapter();
   const grants: { session: string; revoked: boolean }[] = [];
   const handlers = setupHandlers({
     db,
+    dataDir,
+    log,
     sessionClock: clock,
     environment: async () => ({ PATH: "/usr/bin" }),
     adapters: [
@@ -407,6 +417,74 @@ test("a session with nothing to copy, and an agent that cannot be held, have non
   expect(agents[0]!.capabilities).toMatchObject({ sideChat: false });
   await expect(other.open(await other.session())).rejects.toMatchObject({ code: "not_allowed" });
   expect((await ask("agents.list", {})).agents[0]!.capabilities).toMatchObject({ sideChat: true });
+});
+
+const killed: AdapterEvent = { type: "exited", code: null, signal: "SIGTERM" };
+
+test("an agent that did not start says why, and not that it was stopped", async () => {
+  const reason = new OnlyToolsError("Test agent", "it has other MCP servers");
+  let starts = false;
+  const agent = testAdapter();
+  const { open, send, items, session } = setup({
+    agent,
+    adapter: {
+      open: async (options) => {
+        if (starts || !options.onlyTools) return agent.adapter.open(options);
+        options.report(killed);
+        throw reason;
+      },
+    },
+  });
+  const chat = await open(await session());
+  await send(chat.id);
+  expect((await items(chat.id)).at(-1)).toMatchObject({ kind: "turn-end", error: reason.message });
+  starts = true;
+  await send(chat.id);
+  expect((await items(chat.id)).at(-1)).toMatchObject({ kind: "user" });
+});
+
+test("why an agent did not start names no secret of the person", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "whaleshark-side-chats-"));
+  stops.push(async () => rmSync(dataDir, { recursive: true }));
+  const agent = testAdapter();
+  const log: string[] = [];
+  const { ask, open, send, items, session } = setup({
+    agent,
+    dataDir,
+    log: (line) => log.push(line),
+    adapter: {
+      open: async (options) => {
+        if (!options.onlyTools) return agent.adapter.open(options);
+        options.report(killed);
+        throw new Error(`refused ${options.env.LOOKUP_KEY}`);
+      },
+    },
+  });
+  await ask("agents.setSecret", { agent: "test", name: "LOOKUP_KEY", value: "zebra-crossing-41" });
+  const chat = await open(await session());
+  await send(chat.id);
+  expect((await items(chat.id)).at(-1)).toMatchObject({ error: "refused [secret]" });
+  expect(log).toContainEqual(expect.stringMatching(/did not start: refused \[secret\]$/));
+  expect(log.join()).not.toContain("zebra");
+});
+
+test("an agent that ended just before it was open fails the question", async () => {
+  const agent = testAdapter();
+  const { open, send, items, session } = setup({
+    agent,
+    adapter: {
+      open: async (options) => {
+        if (options.onlyTools) options.report(killed);
+        return agent.adapter.open(options);
+      },
+    },
+  });
+  const chat = await open(await session());
+  await send(chat.id);
+  expect((await items(chat.id)).at(-1)).toMatchObject({
+    kind: "turn-end",
+    error: expect.stringContaining("SIGTERM"),
+  });
 });
 
 test("a copy that is gone is made anew by the next question", async () => {

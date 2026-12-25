@@ -52,7 +52,15 @@ internal class Automation(
     val failure: String?,
     val enabled: Boolean,
     val changing: Boolean,
-)
+) {
+    /** The session that the last run started, or null when the [directory] does not list it. */
+    fun lastSession(directory: DirectorySnapshot): EntityData.Session? {
+        val ran = data.lastRun?.at ?: return null
+        return directory.entities.values.firstNotNullOfOrNull { entity ->
+            (entity.data as? EntityData.Session)?.takeIf { it.schedule == id && it.created >= ran }
+        }
+    }
+}
 
 /** The runs of the automation on the page, the newest first. */
 internal class RunHistory(private val machine: MachineSessions, val id: String) {

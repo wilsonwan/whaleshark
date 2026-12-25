@@ -1,4 +1,4 @@
-import { Fragment, memo, type ComponentProps } from "react";
+import { Fragment, memo, type ComponentProps, type ReactNode } from "react";
 import type { SessionLinks } from "@whaleshark/protocol";
 import { Suggestion } from "../composer";
 import { RequestCard } from "../requests";
@@ -6,8 +6,9 @@ import type { Session } from "../sessions";
 import { EditCards } from "./EditCards";
 import { rowKey } from "./keep-rows";
 import type { RequestItem } from "./model";
+import { NewsLine, NewsText } from "./NewsLine";
 import { OpenedPulls } from "./OpenedPulls";
-import type { RowGroup } from "./row-groups";
+import { placeOf, type RowGroup } from "./row-groups";
 import { StepView, WorkView, type RowLook } from "./Rows";
 import type { StepRow, TimelineRow } from "./work";
 
@@ -53,7 +54,7 @@ export const RowGroupView = memo(function RowGroupView({
   toggled: ReadonlyMap<string, boolean>;
   onToggle: (steps: readonly StepRow[], open: boolean) => void;
 }) {
-  function show(row: TimelineRow) {
+  function show(row: TimelineRow): ReactNode {
     switch (row.kind) {
       case "request": {
         const request = cards?.session.state === "needs-you" ? cards.session.request : null;
@@ -91,6 +92,26 @@ export const RowGroupView = memo(function RowGroupView({
             toggled={toggled}
             onToggle={onToggle}
           />
+        );
+      case "news":
+        return (
+          <div
+            key={rowKey(row)}
+            data-seq={placeOf(row) ?? undefined}
+            className="flex min-w-0 flex-col gap-3"
+          >
+            <NewsLine news={row.news}>
+              {() =>
+                row.rows.map((inner) =>
+                  inner.kind === "entry" && inner.item.kind === "user" ? (
+                    <NewsText key={rowKey(inner)} text={inner.item.text} />
+                  ) : (
+                    show(inner)
+                  ),
+                )
+              }
+            </NewsLine>
+          </div>
         );
       case "pulls":
         return (

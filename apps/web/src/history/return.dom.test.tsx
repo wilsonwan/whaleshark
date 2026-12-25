@@ -2,6 +2,7 @@ import { act, cleanup, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { createMockSource, newSessionView, renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
+import { restoreRealTimers } from "../test/timers";
 import { currentView, getHistory, showView, type View } from "./history";
 import { openPlaceKey, returnLimitMs, returnToOpenPlace } from "./return";
 
@@ -14,7 +15,7 @@ const title = () =>
   screen.getByRole("main", { name: "Main" }).querySelector("[data-page-title]")?.textContent;
 
 afterEach(() => {
-  vi.useRealTimers();
+  restoreRealTimers();
 });
 
 test("the open session is there again after the page was loaded again", async () => {

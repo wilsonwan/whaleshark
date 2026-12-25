@@ -47,7 +47,7 @@ export const templates: readonly Template[] = [
     target: "new",
     worktree: false,
     prompt:
-      "Give me a short briefing on this project. Cover: commits on the default branch since the previous working day, pull requests opened, merged or waiting for my review, and CI runs that failed. Finish with the three things I should look at first today, each with a link. Do not change any files.",
+      "Give me a short briefing on this repository. Cover: commits on the default branch since the previous working day, pull requests opened, merged or waiting for my review, and CI runs that failed. Finish with the three things I should look at first today, each with a link. Do not change any files.",
   },
   {
     id: "failed-ci",
@@ -68,7 +68,7 @@ export const templates: readonly Template[] = [
     target: "new",
     worktree: false,
     prompt:
-      "Find my open pull requests in this project and every review comment on them that has no reply from me. For each one, quote the comment in a line, say what it asks for, and suggest a reply or the change it needs. Do not reply, resolve or push anything.",
+      "Find my open pull requests in this repository and every review comment on them that has no reply from me. For each one, quote the comment in a line, say what it asks for, and suggest a reply or the change it needs. Do not reply, resolve or push anything.",
   },
   {
     id: "new-issues",
@@ -78,7 +78,7 @@ export const templates: readonly Template[] = [
     target: "new",
     worktree: false,
     prompt:
-      "List the issues opened in this project since the previous working day. For each: one line on what it is about, a suggested label, whether it looks like a duplicate of an existing issue (with its number), and what information is missing. Do not comment, label or close anything.",
+      "List the issues opened in this repository since the previous working day. For each: one line on what it is about, a suggested label, whether it looks like a duplicate of an existing issue (with its number), and what information is missing. Do not comment, label or close anything.",
   },
   {
     id: "dependency-updates",
@@ -88,7 +88,7 @@ export const templates: readonly Template[] = [
     target: "new",
     worktree: true,
     prompt:
-      "Check this project's dependencies for newer versions. On a new branch in this worktree, apply the patch and minor updates, then install and run the tests. Leave major updates out and list them with what would need to change. Report which updates passed and which broke tests. Do not push.",
+      "Check this repository's dependencies for newer versions. On a new branch in this worktree, apply the patch and minor updates, then install and run the tests. Leave major updates out and list them with what would need to change. Report which updates passed and which broke tests. Do not push.",
   },
   {
     id: "flaky-tests",
@@ -98,7 +98,7 @@ export const templates: readonly Template[] = [
     target: "new",
     worktree: true,
     prompt:
-      "Run the project's test suite three times in a row. List every test that passed in one run and failed in another, with its error each time it failed. If none differ, say so in one line. Do not change any files.",
+      "Run the test suite three times in a row. List every test that passed in one run and failed in another, with its error each time it failed. If none differ, say so in one line. Do not change any files.",
   },
   {
     id: "code-notes",
@@ -108,7 +108,7 @@ export const templates: readonly Template[] = [
     target: "new",
     worktree: false,
     prompt:
-      "Find TODO, FIXME and HACK notes added to this project in the last seven days, using the Git history. For each: the file and line, who added it, and one line on whether it should become an issue, be fixed now, or be removed. Do not change any files.",
+      "Find TODO, FIXME and HACK notes added to this repository in the last seven days, using the Git history. For each: the file and line, who added it, and one line on whether it should become an issue, be fixed now, or be removed. Do not change any files.",
   },
   {
     id: "stale-docs",

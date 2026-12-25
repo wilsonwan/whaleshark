@@ -47,6 +47,13 @@ sealed interface ImageSource {
         val side: GitSide,
         val end: ChangeEnd,
     ) : ImageSource
+
+    /** A [picture] of the proof [item]. */
+    data class Proof(
+        override val session: String,
+        val item: String,
+        val picture: ProofPicture,
+    ) : ImageSource
 }
 
 /** A page of an image of [size] bytes. [next] is the offset of the page after it, if any. */
@@ -101,6 +108,11 @@ fun readImage(
                         put("path", source.path)
                         put("side", source.side.wire)
                         put("end", source.end.wire)
+                    }
+                    is ImageSource.Proof -> {
+                        put("kind", "proof")
+                        put("item", source.item)
+                        put("picture", source.picture.wire)
                     }
                 }
             }

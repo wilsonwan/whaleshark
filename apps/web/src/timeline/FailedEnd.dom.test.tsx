@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { restoreRealTimers } from "../test/timers";
 import { FailedEnd, LimitEnd } from "./FailedEnd";
 import { SendAgainProvider, type SendAgain } from "./send-again";
 
@@ -14,7 +15,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now });
 });
 afterEach(() => {
-  vi.useRealTimers();
+  restoreRealTimers();
 });
 
 function show(end: React.ReactNode, again: Partial<SendAgain> = {}) {

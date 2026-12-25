@@ -573,7 +573,7 @@ export function FolderDialog({
               disabled={!live || field === "" || adding || (!worktree && fieldIsProject)}
               onClick={() => void add()}
             >
-              {worktree ? "Choose folder" : "Add project"}
+              {worktree ? "Choose folder" : "Add folder"}
             </Button>
           )}
         </>

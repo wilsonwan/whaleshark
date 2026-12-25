@@ -458,6 +458,7 @@ private fun RequestBody(details: RequestDetails, request: PendingRequest) {
             details.reason?.let { Explained(it) }
             Explained("The agent gets the value. This app does not keep it.")
         }
+        is RequestDetails.Approval if details.installsTools -> ToolsAsked(details, request)
         is RequestDetails.Approval -> {
             details.agentWords()?.let { Explained(it) }
             Subject(details.subject)
@@ -602,7 +603,8 @@ private fun ApprovalAnswer(
     connection: Connected,
 ) {
     val enabled = !request.busy
-    val instead = request.instead.takeIf { SAY_INSTEAD in connection.features }
+    val instead =
+        request.instead.takeIf { SAY_INSTEAD in connection.features && !details.installsTools }
     val writing = instead?.writing == true
     val reaches = remember(details) { details.choices.reaches() }
     val reach = reaches?.let { all ->

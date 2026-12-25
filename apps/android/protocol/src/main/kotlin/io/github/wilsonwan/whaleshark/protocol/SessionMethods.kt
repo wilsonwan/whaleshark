@@ -254,6 +254,7 @@ object SessionMethods {
     val restoreQueued = SessionMethod("sessions.restoreQueued") { Unit }
     val rename = SessionMethod("sessions.rename") { Unit }
     val pin = SessionMethod("sessions.pin") { Unit }
+    val keep = SessionMethod("sessions.keep") { Unit }
     val archive = SessionMethod("sessions.archive") { Unit }
     val archived = SessionMethod("sessions.archived", ::readArchived)
     val get = SessionMethod("sessions.get", ::readSessions)
@@ -305,6 +306,22 @@ object SessionMethods {
                 DeviceMethods.unwatch,
                 DeviceMethods.attach,
                 DeviceMethods.detach,
+                DeviceMethods.giveBack,
+                BuildMethods.open,
+                BuildMethods.read,
+                ProofMethods.video,
+                DeviceMethods.start,
+                DeviceMethods.stop,
+                DeviceMethods.create,
+                DeviceMethods.change,
+                DeviceMethods.delete,
+                DeviceMethods.setAtOnce,
+                DeviceMethods.pair,
+                DeviceMethods.connect,
+                DeviceSetupMethods.moreVersions,
+                DeviceSetupMethods.offer,
+                DeviceSetupMethods.install,
+                DeviceSetupMethods.cancel,
                 PullWrites.lineComment,
                 PullWrites.reply,
                 PullWrites.review,
@@ -440,6 +457,7 @@ object SessionMethods {
                 restoreQueued,
                 rename,
                 pin,
+                keep,
                 archive,
                 archived,
                 get,

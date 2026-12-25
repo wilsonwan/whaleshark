@@ -259,7 +259,7 @@ test("retry resubscribes once and an old server affects only its own machine", a
   expect(source.getClones()).toMatchObject({ current: true, failure: null, clones: [done] });
 });
 
-test("sample jobs share real paths with Add project, reserve names, stop, and evict the ninth ending", async () => {
+test("sample jobs share real paths with Add folder, reserve names, stop, and evict the ninth ending", async () => {
   const source = createMockSource({
     projects: [],
     sessions: [],

@@ -31,6 +31,21 @@ export function linkProblem(
         message:
           "The hub answered with another host key than the one your app knows. If it was set up again, connect to it with your app first.",
       };
+    case "blocked":
+      return {
+        message:
+          "The SSH server of the hub takes no new connections from this computer for a moment. It tries again by itself.",
+      };
+    case "tailscale-check":
+      return {
+        message:
+          'Tailscale SSH on the hub wants a person to confirm this computer in a browser, and Whaleshark cannot do that. Change "check" to "accept" for the hub in the SSH rules of your tailnet. Or run tailscale set --ssh=false on the hub, so that its own SSH server answers.',
+      };
+    case "tailscale-refused":
+      return {
+        message:
+          "Tailscale SSH on the hub does not let this computer in. Allow it in the SSH rules of your tailnet. Or run tailscale set --ssh=false on the hub, so that its own SSH server answers.",
+      };
     case "failed":
       return {
         message: "The hub could not take the notices. Update Whaleshark on both computers.",

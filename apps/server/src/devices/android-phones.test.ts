@@ -14,7 +14,7 @@ const boot = "0b9c1f3e-5d2a-4c7b-8e6f-1a2b3c4d5e6f";
 const details = (serial: string, ...titles: string[]) =>
   ["", "17", "1", serial, "google", "Pixel 6", ...titles, "", "", ""]
     .slice(0, 9)
-    .concat(boot, "")
+    .concat("nosdcard", boot, "")
     .join("\n");
 
 /** A phone with the settings and the screen of Android. */
@@ -57,6 +57,7 @@ async function setup(...devices: FakeDevice[]) {
     log: () => {},
     notes,
     ownAvds: join(folder, "emulators"),
+    ownTools: join(folder, "tools"),
     computer: { problem: async () => undefined, isSlow: false, freeDisk: async () => Infinity },
   });
   let listed: readonly Device[] | undefined;
@@ -97,6 +98,19 @@ describe("the phones of a computer", () => {
     adb.set({ serial: network, state: "device", shell });
     await until(() => list()[0]?.connection === "wifi", "the phone without its cable");
     expect(list()).toEqual([{ ...first, connection: "wifi" }]);
+  });
+
+  test("say that they are a tablet, or that Linux keeps them from the server", async () => {
+    const tablet = details("T1").replace("nosdcard", "tablet,nosdcard");
+    const { list } = await setup(
+      { serial: "T1", state: "device", shell: () => tablet },
+      { serial: "U1", state: "no permissions (missing udev rules?); see [http://localhost]" },
+    );
+    const phone = { state: "offline", connection: "cable", problem: "usb-rules" };
+    expect(list()).toEqual([
+      expect.objectContaining({ name: "Phone", ...phone }),
+      expect.objectContaining({ name: "Pixel 6", state: "ready", isTablet: true }),
+    ]);
   });
 
   test("say what keeps them from use before the person allows it", async () => {

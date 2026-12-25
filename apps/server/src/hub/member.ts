@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -10,6 +11,7 @@ import {
   type Notification,
   type ParsedParams,
 } from "@whaleshark/protocol";
+import { keptWays, leadsElsewhere, sameWay, wayKey } from "../../../../packages/ways/src/ways.ts";
 import type { Directory } from "../directory.ts";
 import { isSystemError, osReason } from "../exit.ts";
 import { MethodError } from "../method-error.ts";
@@ -24,6 +26,7 @@ import {
   knownHostsFile,
   type Delivery,
   type Way,
+  type WayToHub,
 } from "./courier.ts";
 import { stands, subjectOf, withWords } from "./notice.ts";
 import { Outbox } from "./outbox.ts";
@@ -36,6 +39,19 @@ const gatherMs = 1000;
 const second = 1000;
 const minute = 60 * second;
 export const retryMs = [5, 15, 60, 5 * 60, 15 * 60, 30 * 60].map((seconds) => seconds * second);
+
+/** The most addresses to keep of what the hub tells. Those of joining stay beside them. */
+const maxTold = 4;
+
+type Address = Way["addresses"][number];
+
+/** The way that an app gave, and what this computer learned of it since. */
+interface KeptWay extends Way {
+  /** Where the hub said it can be reached. */
+  told?: Address[];
+  /** Where the hub was last. */
+  last?: Address;
+}
 
 export interface MemberOptions {
   db: DatabaseSync;
@@ -50,6 +66,8 @@ export interface MemberOptions {
   deliver?: typeof deliverOverSsh;
   /** Differs after the computer's own addresses changed. */
   network?: () => string;
+  /** Whether an address that the hub told can be another computer. */
+  leadsElsewhere?: (address: Address) => boolean;
 }
 
 /** The part of a computer that hands its notices to the hub. */
@@ -60,7 +78,7 @@ export class Member {
   #hub: string | null = null;
   #isHub = false;
   #key: string | undefined;
-  #way: Way | undefined;
+  #way: KeptWay | undefined;
   #making: Promise<string> | undefined;
   #last: { delivery: Delivery; at: number } | undefined;
   #timer: unknown;
@@ -90,7 +108,7 @@ export class Member {
       if (this.#hub === hub) return;
       this.#hub = hub;
       this.#key = row.key === null ? undefined : String(row.key);
-      this.#way = row.way === null ? undefined : (JSON.parse(String(row.way)) as Way);
+      this.#way = row.way === null ? undefined : (JSON.parse(String(row.way)) as KeptWay);
       this.#untested = this.#way !== undefined;
       return;
     }
@@ -117,13 +135,49 @@ export class Member {
     this.#cancel();
   }
 
-  /** How this computer reaches the hub with its key in `folder`, once it joined. */
-  get way(): Way | undefined {
-    return this.#isHub ? undefined : this.#way;
+  /** How this computer reaches the hub with its own key, once it joined. */
+  get way(): WayToHub | undefined {
+    const way = this.#isHub ? undefined : this.#way;
+    if (!way) return undefined;
+    return {
+      user: way.user,
+      addresses: this.#addressesOf(way),
+      folder: this.#folder,
+      worked: (at) => this.#worked(way, at),
+      told: (addresses) => this.#told(way, addresses),
+    };
   }
 
-  get folder(): string {
-    return this.#folder;
+  /** The address that worked last comes first. */
+  #addressesOf({ addresses, told = [], last }: KeptWay): Address[] {
+    const all = [...told.filter((one) => this.#leadsElsewhere(one)), ...addresses];
+    const isLast = (one: Address) => sameWay(one, last);
+    const sorted = [...all.filter(isLast), ...all.filter((one) => !isLast(one))];
+    return [...new Map(sorted.map((one) => [wayKey(one), one])).values()];
+  }
+
+  #leadsElsewhere(address: Address): boolean {
+    const accepts = this.#options.leadsElsewhere;
+    return accepts ? accepts(address) : leadsElsewhere(address, networkInterfaces());
+  }
+
+  /** A hub that is at another address than before is asked soon where else it can be reached. */
+  #worked(way: KeptWay, address: Address): void {
+    if (way !== this.#way || sameWay(this.#addressesOf(way)[0], address)) return;
+    way.last = address;
+    this.#save();
+    if (this.#running) return;
+    this.#untested = true;
+    this.#soon();
+  }
+
+  #told(way: KeptWay, addresses: Address[]): void {
+    if (way !== this.#way) return;
+    const accepts = (one: Address) => this.#leadsElsewhere(one);
+    const told = keptWays(addresses, way.told ?? [], accepts, maxTold);
+    if (JSON.stringify(told) === JSON.stringify(way.told ?? [])) return;
+    way.told = told;
+    this.#save();
   }
 
   get link(): HubLink | undefined {
@@ -132,11 +186,12 @@ export class Member {
     if (!this.#last) return { ...link, state: "new" };
     const { delivery, at } = this.#last;
     if (delivery === "taken") return { ...link, state: "reached", at };
+    if (delivery === "blocked") return { ...link, state: "new", ...linkProblem(delivery, []) };
     return {
       ...link,
       state: delivery === "gone" || delivery === "refused" ? "refused" : "failed",
       at,
-      ...linkProblem(delivery, this.#way?.addresses ?? []),
+      ...linkProblem(delivery, this.#way ? this.#addressesOf(this.#way) : []),
     };
   }
 
@@ -250,15 +305,14 @@ export class Member {
       this.#soon();
       return;
     }
-    const way = this.#way;
+    const { way } = this;
     if (!way || (!notices.length && !this.#untested)) return;
     const running = new AbortController();
     this.#running = running;
-    const [before] = way.addresses;
     let delivery: Delivery;
     try {
       const send = this.#options.deliver ?? deliverOverSsh;
-      delivery = await send(this.#folder, way, notices, running.signal);
+      delivery = await send(way, notices, running.signal);
     } catch (error) {
       if (running.signal.aborted) return;
       log(`Could not hand notices to the hub: ${osReason(error)}`);
@@ -271,7 +325,6 @@ export class Member {
       hubChanged("notices", delivery);
     }
     this.#last = { delivery, at: clock.now() };
-    if (way.addresses[0] !== before) this.#save();
     if (delivery === "taken") {
       this.#failures = 0;
       this.#untested = false;

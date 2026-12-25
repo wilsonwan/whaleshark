@@ -37,6 +37,8 @@ export const testPages = {
   dataDir: "/nonexistent/home/.whaleshark",
   uid: process.getuid?.() ?? 1000,
   readPage: () => Promise.reject(new Error("These tests read no page file")),
+  readBuild: () => Promise.reject(new Error("These tests read no build")),
+  readPicture: () => Promise.reject(new Error("These tests read no picture")),
 };
 
 export function testAttachments(

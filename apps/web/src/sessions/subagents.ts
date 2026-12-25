@@ -4,28 +4,38 @@ import { displayTitle } from "./title";
 
 export const sessionTitle = (row: Session) => plainText(displayTitle(row.title));
 
-function ancestry(row: Session, directory: ReadonlyMap<string, Session>) {
+type Directory = ReadonlyMap<string, Session>;
+type Above = (row: Session, directory: Directory) => string | null | undefined;
+
+const parentOf: Above = (row) => row.parent;
+const listedBelow: Above = (row, directory) => {
+  if (row.parent != null) return row.parent;
+  return row.startedOn && directory.has(row.startedBy!) ? row.startedBy : null;
+};
+
+function ancestry(row: Session, directory: Directory, above: Above) {
   const parents: Session[] = [];
   let current = row;
-  while (current.parent != null) {
-    const id = current.parent;
+  for (;;) {
+    const id = above(current, directory);
+    if (id == null) return { parents, broken: false };
     if (parents.length === 8 || id === row.id || parents.some((p) => p.id === id))
       return { parents, broken: true };
     const parent = directory.get(id);
-    if (!parent || parent.machine !== row.machine) return { parents, missing: id, broken: true };
+    if (!parent || (current.parent != null && parent.machine !== current.machine))
+      return { parents, missing: id, broken: true };
     parents.push(parent);
     current = parent;
   }
-  return { parents, broken: false };
 }
 
-function index(rows: readonly Session[]) {
+function index(rows: readonly Session[], above: Above) {
   const directory = new Map(rows.map((row) => [row.id, row]));
   const descendants = new Map<string, Session[]>();
   const paths = new Map<string, ReturnType<typeof ancestry>>();
   const unresolved = new Set<string>();
   for (const row of rows) {
-    const path = ancestry(row, directory);
+    const path = ancestry(row, directory, above);
     paths.set(row.id, path);
     if (path.broken) unresolved.add(row.machine);
     for (const parent of path.parents) {
@@ -38,13 +48,19 @@ function index(rows: readonly Session[]) {
 }
 
 export type Families = ReturnType<typeof index>;
-const cache = new WeakMap<readonly Session[], Families>();
 const empty: Session[] = [];
-export function families(rows: readonly Session[] = empty) {
-  let value = cache.get(rows);
-  if (!value) cache.set(rows, (value = index(rows)));
-  return value;
+function cached(above: Above) {
+  const cache = new WeakMap<readonly Session[], Families>();
+  return (rows: readonly Session[] = empty) => {
+    let value = cache.get(rows);
+    if (!value) cache.set(rows, (value = index(rows, above)));
+    return value;
+  };
 }
+/** The sessions with their subagents, which live and end with them. */
+export const families = cached(parentOf);
+/** The same as a list shows them, also with the sessions that they started on other computers. */
+export const listFamilies = cached(listedBelow);
 
 export function runningBelow(tree: Families, id: string) {
   return (

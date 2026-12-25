@@ -172,7 +172,7 @@ function Breakdown({
             onValueChange={group}
             items={[
               { value: "model", label: "Model" },
-              { value: "project", label: "Project" },
+              { value: "project", label: "Folder" },
               { value: "session", label: "Session" },
             ]}
           />

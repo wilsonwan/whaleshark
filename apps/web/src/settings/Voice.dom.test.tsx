@@ -954,12 +954,12 @@ describe("Word list page", () => {
     const read = vi.spyOn(workspace.tools.get(machine)!.dictation, "wordList");
     const local = vi.spyOn(workspace.tools.get("local")!.dictation, "wordList");
     act(() => openSettings("projects"));
-    await screen.findByRole("dialog", { name: "Projects" });
+    await screen.findByRole("dialog", { name: "Folders" });
     const row = document.querySelector<HTMLElement>(`[data-project-id*="${machine}/"]`)!;
     await user.click(within(row).getByRole("button", { name: /build-linux/ }));
     await user.click(within(row).getByRole("button", { name: /^Actions for .* on build-linux$/ }));
     await user.click(await screen.findByRole("menuitem", { name: "Word list" }));
-    expect(await screen.findByText(/Used first when you dictate in this project on/)).toBeTruthy();
+    expect(await screen.findByText(/Used first when you dictate in this folder on/)).toBeTruthy();
     const projectId = row.dataset
       .projectId!.split(" ")
       .find((id) => id.startsWith(machine))!

@@ -285,7 +285,7 @@ test("offers require review, identify the scope and use only capable agents", as
     params: { id: "docs", enabled: true },
   });
   const group = within(screen.getByRole("group", { name: "docs" }));
-  fireEvent.click(group.getByText(/Choose by project or agent/));
+  fireEvent.click(group.getByText(/Choose by folder or agent/));
   expect((await group.findAllByText(/Cannot use servers from here/)).length).toBeGreaterThan(0);
   const buttons = group.getAllByRole("button", { name: "Off" });
   group.getAllByRole("button", { name: "On" })[0]!.focus();
@@ -654,7 +654,7 @@ test("incapable agents cannot change offers and a full list permits only existin
   source.listAgents = agents.listAgents;
   await mount(source);
   const group = within(screen.getByRole("group", { name: "docs" }));
-  fireEvent.click(group.getByText(/Choose by project or agent/));
+  fireEvent.click(group.getByText(/Choose by folder or agent/));
   await group.findAllByText(/Cannot use servers from here/);
   const options = () => group.getAllByRole("button", { name: "Off" });
   const disabled = (element: HTMLElement) =>

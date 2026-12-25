@@ -100,6 +100,13 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
     private val player =
         ScreenPlayer(machine.screenDecoders, machine.clock) { words.trySend(Word.Note(it)) }
 
+    /** Sends what the person does, while a stream runs. */
+    @Volatile private var input: ((ByteArray) -> Unit)? = null
+
+    fun act(frame: ByteArray) {
+        input?.invoke(frame)
+    }
+
     fun show(surface: Surface, turned: Boolean) {
         player.show(surface, turned)
         words.trySend(Word.NewSurface)
@@ -133,6 +140,7 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
                         streaming?.cancelAndJoin()
                         still = null
                         showing = false
+                        machine.devices.letGo(id)
                     }
         }
     }
@@ -201,6 +209,7 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
                         End.REFUSED
                     }
                     is Success -> {
+                        input = { machine.link.sendData(connection, transfer, it) }
                         launch {
                             quality.first { it != wanted }
                             end.complete(End.QUALITY)
@@ -224,6 +233,7 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
                     }
                 }
             } finally {
+                input = null
                 coroutineContext.cancelChildren()
                 machine.scope.launch { calls.detach(connection, transfer) }
             }

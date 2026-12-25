@@ -17,6 +17,7 @@ import {
   type Base,
   splitId,
   displayTitle,
+  ownSessions,
 } from "../sessions";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
@@ -117,10 +118,6 @@ export function Editor({
   const here = (row: { machine: string }) => !source.forMachine || row.machine === source.machineId;
   const projects =
     state?.projects.filter((p) => here(p) && (!creator || p.id === owner?.project)) ?? [];
-  const sessions =
-    state?.sessions.filter(
-      (s) => here(s) && !s.parent && s.archivedAt === null && (!creator || s.id === creator),
-    ) ?? [];
   function raw(key: string) {
     if (!source.forMachine) return key;
     const target = splitId(key);
@@ -145,6 +142,11 @@ export function Editor({
   const setTime = (next: Time) => edit({ time: choose(own.time, time, next) });
   const suggested = prompt.trim() && nameFrom(prompt, written);
   const saved = initial?.kind === "self" ? whole(source, initial.session) : undefined;
+  const offerable = creator ? [creator] : [...ownSessions(state?.sessions).map((s) => s.id), saved];
+  const sessions =
+    state?.sessions.filter(
+      (s) => here(s) && !s.parent && s.archivedAt === null && offerable.includes(s.id),
+    ) ?? [];
   const place: Target = own.target ?? {
     kind: initial?.kind ?? draft?.target ?? "new",
     session: saved,
@@ -228,7 +230,7 @@ export function Editor({
       target = { kind, session: raw(session) };
     } else {
       if (!project || !projects.some((p) => p.id === project))
-        return fail("project", "Choose an available project.");
+        return fail("project", "Choose an available folder.");
       if (!entry || !canRun(entry)) return fail("agent", "Choose an available agent.");
       if (!creator && mode && !entry.modes?.some((m) => m.mode === mode))
         return fail("mode", "Choose an offered mode.");
@@ -304,11 +306,11 @@ export function Editor({
       </Part>
       <Part title="Where">
         {kind === "new" && (
-          <Line label="Project" error={errorOf("project")}>
+          <Line label="Folder" error={errorOf("project")}>
             <Select
-              aria-label="Project"
+              aria-label="Folder"
               className={inLine}
-              placeholder="Choose a project"
+              placeholder="Choose a folder"
               icon={
                 chosenProject && (
                   <ProjectIcon project={chosenProject.id} name={chosenProject.name} />
@@ -391,41 +393,39 @@ export function Editor({
               label="Run in a new worktree"
               error={errorOf("worktree")}
               below={
-                !bases ? (
-                  <BasesStatus failure={failure} reload={retry} />
-                ) : (
-                  worktree &&
-                  base && (
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                      <BasePicker
-                        bases={bases}
-                        value={base}
-                        disabled={false}
-                        onChange={(value) => aim({ base: value ?? undefined })}
-                      />
-                      {base.kind === "remote" && (
-                        <Checkbox
-                          label="Fetch first"
-                          checked={base.fetch !== false}
-                          onCheckedChange={(fetch) => aim({ base: { ...base, fetch } })}
+                !bases
+                  ? chosenProject && <BasesStatus failure={failure} reload={retry} />
+                  : worktree &&
+                    base && (
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                        <BasePicker
+                          bases={bases}
+                          value={base}
+                          disabled={false}
+                          onChange={(value) => aim({ base: value ?? undefined })}
                         />
-                      )}
-                      {hint || hinting ? (
-                        <Input
-                          aria-label="Branch hint"
-                          placeholder="Branch hint"
-                          autoFocus={hinting}
-                          value={hint}
-                          onChange={(e) => aim({ hint: e.target.value })}
-                        />
-                      ) : (
-                        <Button size="small" variant="quiet" onClick={() => startHint(true)}>
-                          Add a branch hint
-                        </Button>
-                      )}
-                    </div>
-                  )
-                )
+                        {base.kind === "remote" && (
+                          <Checkbox
+                            label="Fetch first"
+                            checked={base.fetch !== false}
+                            onCheckedChange={(fetch) => aim({ base: { ...base, fetch } })}
+                          />
+                        )}
+                        {hint || hinting ? (
+                          <Input
+                            aria-label="Branch hint"
+                            placeholder="Branch hint"
+                            autoFocus={hinting}
+                            value={hint}
+                            onChange={(e) => aim({ hint: e.target.value })}
+                          />
+                        ) : (
+                          <Button size="small" variant="quiet" onClick={() => startHint(true)}>
+                            Add a branch hint
+                          </Button>
+                        )}
+                      </div>
+                    )
               }
             >
               <Switch

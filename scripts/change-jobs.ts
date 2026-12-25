@@ -173,7 +173,7 @@ function affectsWsl(path: string) {
     ) ||
     /^apps\/desktop\/src\/browser\/(endpoint|streams)\.ts$/.test(path) ||
     /^apps\/server\/src\/(phones\/|port-forwards\.ts$)/.test(path) ||
-    path.startsWith("packages/server-release/src/") ||
+    /^packages\/(server-release|ways)\/src\//.test(path) ||
     /^scripts\/(build-wsl|test-wsl|wsl-|server-bundle|node-runtime)/.test(path) ||
     path === ".github/workflows/check.yml" ||
     path === "pnpm-lock.yaml"

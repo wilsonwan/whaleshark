@@ -72,7 +72,7 @@ export function offerOf(request: Request): Offer | undefined {
     if (more.length || question.options.length) return;
     return { buttons: [], reply: true };
   }
-  if (request.kind !== "approval") return;
+  if (request.kind !== "approval" || request.installs) return;
   const text = wholly(request);
   const allow =
     text !== undefined && readable(text, wholeLength) && request.more === undefined

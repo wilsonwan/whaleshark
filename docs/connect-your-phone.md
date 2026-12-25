@@ -88,15 +88,18 @@ If you see **This build of the app has no server to install**,
 ### Updates of the server
 
 When the app on your phone or your desktop is newer than the server on a computer, it updates the
-server by itself once nothing has run there for a minute. If that did not work, the computer's row says so, and **Try again** starts
-it once more. Press the computer to see why. To decide yourself, open **Settings**, then
+server by itself at a quiet moment. Agents need not finish first: they go on by themselves after the
+update. If that did not work, the computer's row says so, and **Try again** starts it once more. Press the computer to see why. To decide yourself, open **Settings**, then
 **Connections**, then the computer, and switch off **Update by itself**.
 
 You can also press **Update** next to the computer there, or on a page that needs a
 newer server. **Update all**, above the computers, does every one at once.
 
-- If something runs there, the update waits until that is done. **Update now** does not wait, and says
-  first what it would stop. **Cancel** drops it.
+- If something of your own runs there, such as a command in a terminal, a dictation or a download, the
+  update waits until that is done, and then for a minute without one. **Update now** does not wait, and
+  says first what it would stop. **Cancel** drops it.
+- For an agent that is in the middle of a command, it waits a minute at most.
+- A server from before this was possible still waits until its agents are done.
 - You can close the app. The computer finishes the update alone. Only where it says **Keep the app
   open** must it stay open.
 - If the new server does not start, the computer goes back to the one it had.
@@ -110,12 +113,12 @@ Press **Done** when you like, and start a session as in
 - **Agents:** each is ready, or has a button to install it or to sign in. **More agents** shows those
   that are not installed.
 - **Permissions** is there for the first computer on the phone. It says how much agents may do there
-  without asking. **Full access** means that they never ask, which is quickest, and right for a project
+  without asking. **Full access** means that they never ask, which is quickest, and right for a folder
   that you can restore with Git. Press it and choose **Ask for everything** when there is no copy of
   the files, or when you want to see each step first. You find it later in **Settings**, then
   **Sessions**.
-- **Folders:** press **Add** next to a project of your other computers, or next to a folder where agents
-  worked before. **Another folder** finds any other. See [Add a project](#add-a-project).
+- **Folders:** press **Add** next to a folder of your other computers, or next to one where agents
+  worked before. **Another folder** finds any other. See [Add a folder](#add-a-folder).
 - **Tell me when an agent needs me** switches on notifications. **Allow background use** makes them
   come on time. To hear of sessions that start while the phone sleeps, choose [a hub](hub.md).
 
@@ -126,13 +129,23 @@ To use GitHub, open **Forge**, press **Sign in**, then **Get a code**. **Copy** 
 GitHub** and enter it there. Then come back to Whaleshark. If the computer has no GitHub tool yet,
 Whaleshark downloads it there first.
 
-## Add a project
+## At home and elsewhere
 
-Press **Add a project** in **Settings**, **Projects**, or in the project choice of a new session. One
+You add a computer once. While the phone is connected, it learns every address of the computer on your
+network and in Tailscale, and it uses the one that works. At home that can be the local address,
+elsewhere the one of Tailscale. The page of the connection shows the addresses and which one is in use.
+
+The phone uses such an address only when the computer there shows a host key that you accepted before.
+It never asks for a password there. So [let this phone in](#2-sign-in-if-you-typed-the-address) on the
+computer, or use Tailscale SSH.
+
+## Add a folder
+
+Press **Add a folder** in **Settings**, **Folders**, or in the folder choice of a new session. One
 field takes a folder or a repository, and a new session in it opens when it is added.
 
-- Before you type, it shows the folders where agents worked before, then what is in your folder for
-  projects.
+- Before you type, it shows the folders where agents worked before, then what is in the place for
+  new folders.
 - Type a part of a name to find a folder or one of your repositories on GitHub. If there is no such
   folder, **Make a new folder** makes it.
 - Type a path, such as `~/work/notes`, for a folder anywhere on the computer, or press **Look
@@ -143,20 +156,20 @@ field takes a folder or a repository, and a new session in it opens when it is a
   sign-in.
 
 New folders and clones go into `projects` in the home folder of the computer. To use another one, open
-**Settings**, **Sessions** and press **Folder for projects**. Each computer has its own.
+**Settings**, **Sessions** and press **Place for new folders**. Each computer has its own.
 
 You can leave the page while the computer clones a repository. The list of sessions shows how far it
-is, with **Cancel**, and says why if it fails, with **Try again**. When it is done, the project is
+is, with **Cancel**, and says why if it fails, with **Try again**. When it is done, the folder is
 chosen for your next session.
 
 If the folder holds settings or instructions for agents, Whaleshark asks **Trust this folder?**. Press
 **Trust** only if you know where the folder comes from. A folder without them asks nothing.
 
-With more than one computer, tick under **Also on** which others get the project too, as in
-[One project on several computers](get-started.md#one-project-on-several-computers).
+With more than one computer, tick under **Also on** which others get the folder too, as in
+[One folder on several computers](get-started.md#one-folder-on-several-computers).
 
-Press a project in that list, or **Project** in the details of a session, for
-[its page](get-started.md#the-page-of-a-project): its sessions, **New session here** and how new ones
+Press a folder in that list, or **Folder** in the details of a session, for
+[its page](get-started.md#the-page-of-a-folder): its sessions, **New session here** and how new ones
 start.
 
 ## See which phones are connected

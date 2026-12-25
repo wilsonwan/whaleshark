@@ -1,6 +1,7 @@
 import { createForgeServerSource } from "../forge/server-source";
 import { createProjectIcons } from "../projects/icon-store";
 import { browserKey, createFavorites } from "../new-session/favorites";
+import { createMissions } from "./mission-store";
 import { createSchedules } from "../schedules/source";
 import {
   signIn,
@@ -15,6 +16,7 @@ import type { FollowSlots } from "./follow-slots";
 import { FollowedItems, KeptTimelines } from "./kept-timelines";
 import { createMeasuring, endingOf } from "./measuring";
 import { noMachine } from "../desktop/server";
+import { reserveTransfer } from "../desktop";
 import { serverClones } from "./server-clones";
 import type {
   Cursor,
@@ -24,6 +26,7 @@ import type {
   MachineEntity,
   MethodName,
   Params,
+  ProofPicture,
   Result,
   SessionEntity,
   TimelineChanged,
@@ -39,6 +42,7 @@ import {
   forgeSignInFeature,
   goingBackFeature,
   maxBranchHintCharacters,
+  maxDataBytes,
   maxArchivedPageSessions,
   maxArchivedQueryLength,
   maxGetSessions,
@@ -100,6 +104,7 @@ import {
   type Outcome,
 } from "./project-actions";
 import { machineSettingsError, projectSettingsError, startFailure } from "./worktree-actions";
+import { ownSessions } from "./owner";
 import { requestDetails, timelineItem } from "./server-items";
 
 export const requestMissingText = "The details of this request could not be found.";
@@ -175,6 +180,8 @@ function sessionOf(
     ...(data.parent !== undefined && { parent: data.parent }),
     ...(data.limitWait && { limitWait: data.limitWait }),
     ...(data.schedule && { schedule: data.schedule }),
+    ...(data.kept && { kept: data.kept }),
+    ...(data.mission && { mission: data.mission }),
     ...(data.startedBy !== undefined && { startedBy: data.startedBy }),
     agent: data.agent,
     agentName,
@@ -438,6 +445,7 @@ export function createServerSource(
     (params) => ask("record.add", params),
   );
   const schedules = createSchedules(ask);
+  const missions = createMissions(ask);
   const icons = createProjectIcons((params) => ask("projects.icon", params));
   const favorites = createFavorites(ask, browserKey(owner));
   const notifications = receiveNotifications(
@@ -467,6 +475,7 @@ export function createServerSource(
   function notifyConnection() {
     const next = currentStatus();
     schedules.sync(next);
+    missions.sync(next);
     icons.sync(next);
     favorites.sync(next);
     if (JSON.stringify(next) === JSON.stringify(status)) return;
@@ -494,13 +503,30 @@ export function createServerSource(
     kept.drop(id);
   }
 
+  const withAutomation = ({ automation: _, ...session }: Session): Session =>
+    session.schedule && schedules.snapshot().rows.has(session.schedule)
+      ? { ...session, automation: session.schedule }
+      : session;
+
+  function followAutomations(): Session[] {
+    const changed: Session[] = [];
+    for (const [id, before] of sessions) {
+      if (!before.schedule) continue;
+      const session = withAutomation(before);
+      if (session.automation === before.automation) continue;
+      sessions.set(id, session);
+      changed.push(session);
+    }
+    return changed;
+  }
+
   function hold(entity: SessionEntity, epoch: string): Session | undefined {
     const version = versions.get(entity.id);
     if (version?.epoch === epoch && version.seq > entity.seq) return undefined;
     versions.set(entity.id, { epoch, seq: entity.seq });
     touch(entity.id);
     awaited = awaited.filter((id) => id !== entity.id);
-    const session = sessionOf(entity, nameOf(entity.data.agent), state);
+    const session = withAutomation(sessionOf(entity, nameOf(entity.data.agent), state));
     const before = sessions.get(session.id);
     if (JSON.stringify(before) === JSON.stringify(session)) return undefined;
     sessions.set(session.id, session);
@@ -526,6 +552,7 @@ export function createServerSource(
     | "removedSessions"
   > {
     schedules.apply(entities);
+    missions.apply(entities);
     favorites.apply(entities);
     const previousMcp = mcp;
     const changedProjects: Project[] = [];
@@ -636,10 +663,13 @@ export function createServerSource(
         settings = next;
       }
     }
+    if (entities.some(({ kind }) => kind === "schedule"))
+      changedSessions.push(...followAutomations());
+    const latestSessions = new Map(changedSessions.map((session) => [session.id, session]));
     return {
       ...(previousMcp !== mcp && { mcp }),
       projects: changedProjects.filter((project) => projects.has(project.id)),
-      sessions: changedSessions.filter((session) => sessions.has(session.id)),
+      sessions: [...latestSessions.values()].filter((session) => sessions.has(session.id)),
       removedProjects,
       ...(removedProjects.length > 0 && { removedOnServer: removedProjects }),
       removedSessions,
@@ -683,11 +713,18 @@ export function createServerSource(
   const isFull = (shown: readonly Session[]) =>
     shown.length > maxHeldArchived - maxArchivedPageSessions;
 
+  /** The server counts the sessions of runs too, so the number is known only once all are here. */
+  function archivedOwn(onServer: number | null) {
+    if (!schedules.snapshot().rows.size && !missions.snapshot().rows.size) return onServer;
+    if (end !== null) return null;
+    return ownSessions([...sessions.values()]).filter((row) => row.archivedAt !== null).length;
+  }
+
   function report(change: Omit<SourceChange, "archivedCount" | "archived">, first = false) {
     if (closed) return;
     const evicted = letGoOfLongestUnused();
     const machine = machines.values().next().value;
-    const count = machine?.data.archivedSessions ?? null;
+    const count = archivedOwn(machine?.data.archivedSessions ?? null);
     const shown = drawerSessions(sessions.values(), end);
     const list = keepIdentity(archived, {
       sessions: shown,
@@ -995,6 +1032,7 @@ export function createServerSource(
 
   function reset(entities: readonly Entity[]) {
     schedules.apply([], true);
+    missions.apply([], true);
     favorites.apply(entities, true);
     const given = new Set(
       entities.flatMap((entity) => (entity.kind === "session" ? entity.id : [])),
@@ -1619,7 +1657,7 @@ export function createServerSource(
         ...created,
         failure: {
           message:
-            "The server started the session without a worktree. Your message was not sent into the project folder.",
+            "The server started the session without a worktree, in the folder itself. Your message was not sent.",
         },
       };
     }
@@ -1667,7 +1705,7 @@ export function createServerSource(
       )
         return lost();
       if (reply.outcome === "error") {
-        if (reply.code === "not_found") return failed("This project is no longer available.");
+        if (reply.code === "not_found") return failed("This folder is no longer available.");
         if (reply.code === "unknown_method")
           return failed("The server on this connection is too old for this.", "unknown_method");
         return failed("Request refused. The entries may be too large.");
@@ -1685,14 +1723,17 @@ export function createServerSource(
       return cursor;
     },
     schedules,
+    missions,
     favorites,
     close() {
       schedules.apply([], true);
+      missions.apply([], true);
       closed = true;
       connection = undefined;
       live = false;
       status = currentStatus();
       schedules.sync(status);
+      missions.sync(status);
       icons.close();
       favorites.sync(status);
       for (const lose of unanswered) lose();
@@ -1732,6 +1773,7 @@ export function createServerSource(
       if (syncFailed) subscribe();
       else server.retry();
     },
+    keep: (session, kept) => call("sessions.keep", { session, kept }, done),
     pin: (session) => call("sessions.pin", { session, pinned: true }, done),
     unpin: (session) => call("sessions.pin", { session, pinned: false }, done),
     rename: (session, title) => {
@@ -1777,13 +1819,38 @@ export function createServerSource(
       call("attachments.read", { id }, ({ data }) =>
         Uint8Array.from(atob(data), (char) => char.charCodeAt(0)),
       ),
+    readVideo: async (session, item, size, signal) => {
+      const whole = new Uint8Array(size);
+      let offset = 0;
+      const transfer = reserveTransfer(server);
+      const stop = server.onData?.((frame) => {
+        if (frame.kind !== "data" || frame.transfer !== transfer) return;
+        whole.set(frame.bytes.subarray(0, size - offset), offset);
+        offset += frame.bytes.length;
+      });
+      try {
+        while (offset < size && !signal.aborted) {
+          const length = Math.min(maxDataBytes, size - offset);
+          const from = offset;
+          const params = { session, item, offset, length, transfer };
+          const part = await call("proofs.video", params, () => undefined);
+          if (!part.ok) return part;
+          if (offset === from) return failed(appFailures.connection_lost, "connection_lost");
+        }
+        return ok(whole);
+      } finally {
+        stop?.();
+      }
+    },
     readPicture: async (session, { kind, item, id }) => {
       const source: Params<"images.read">["source"] =
         kind === "file"
           ? { kind, session, path: id, version: item }
           : kind === "sent"
             ? { kind, session, item, attachment: id }
-            : { kind, session, item, address: id };
+            : kind === "proof"
+              ? { kind, session, item, picture: id as ProofPicture }
+              : { kind, session, item, address: id };
       let bytes = "";
       let after: Params<"images.read">["after"];
       for (;;) {

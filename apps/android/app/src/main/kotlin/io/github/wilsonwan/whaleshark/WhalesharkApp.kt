@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.connection.HostKey
 import io.github.wilsonwan.whaleshark.connection.MachineConnection
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.connection.Way
 import io.github.wilsonwan.whaleshark.machines.Machines
 import io.github.wilsonwan.whaleshark.machines.costly
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
@@ -95,6 +96,10 @@ open class WhalesharkApp : Application() {
     internal open fun createUpdates(scope: CoroutineScope) =
         Updates(this, scope, buildVersion, installer = { createInstall(scope, buildVersion) })
 
+    internal val builds by lazy {
+        BuildInstalls(scope, BuildInstaller(this)) { getSharedPreferences("builds", MODE_PRIVATE) }
+    }
+
     internal val releaseNotes by lazy { createReleaseNotes() }
 
     internal open fun createReleaseNotes() = ReleaseNotes(BuildConfig.VERSION_NAME)
@@ -147,7 +152,15 @@ open class WhalesharkApp : Application() {
 
     /** The connection help of [entry], kept with its result while the app runs. */
     internal fun connectionHelp(entry: MachineEntry) =
-        helps.getOrPut(entry) { ConnectionHelp(entry, shell::network, scope, shell::check) }
+        helps.getOrPut(entry) {
+            ConnectionHelp(
+                entry,
+                shell::network,
+                scope,
+                ways = { shell.ways(entry) },
+                check = shell::check,
+            )
+        }
 
     internal open fun createWatch(scope: CoroutineScope) =
         WatchOwner(this, scope, { machines.connections })
@@ -209,8 +222,9 @@ open class WhalesharkApp : Application() {
                 sessions.setups.keepOpen = { signInHold.keep(connection) }
                 sessions.mcp.signIn.keepOpen = { signInHold.keep(connection) }
                 sessions.mcp.signIn.leaveBrowser = { comeToFront() }
-                sessions.closing = { updates.install?.closing == true }
+                sessions.closing = { updates.install?.closing == true || builds.closing }
                 sessions.drawing = { drawing.busy }
+                sessions.installs = builds
                 sessions.visualNotes = visualNotes
                 sessions.drawSvg = { svg, room -> drawing.draw(svg, room) }
                 sessions.fetchFirst = { phone.fetchBeforeWorktree }
@@ -364,8 +378,10 @@ internal class Shell(
 
     fun network() = engine.network()
 
-    suspend fun check(entry: MachineEntry, address: Address, log: ConnectionLog) =
-        engine.check(entry, address, log)
+    suspend fun check(entry: MachineEntry, way: Way, log: ConnectionLog) =
+        engine.check(entry, way, log)
+
+    fun ways(entry: MachineEntry) = waysTo(entry, connections.get(entry.id)?.ways?.value)
 
     private val known
         get() = engine.knownHosts
@@ -451,8 +467,9 @@ internal class Shell(
                     else
                         connection?.let { link ->
                             MachineSetup(link, scope, archiveGone) { target ->
-                                val allowedEntry = entry.reachable(Build.VERSION.SDK_INT, allowed())
-                                target.address in allowedEntry?.addresses.orEmpty()
+                                target.pinnedAt in entry.addresses &&
+                                    !listOf(target.pinnedAt, target.address)
+                                        .needPermission(Build.VERSION.SDK_INT, allowed())
                             }
                         }
                 val server =
@@ -753,6 +770,7 @@ internal class Shell(
                 publish(updated)
                 changeKeys {
                     if (moved) lists.drop(old.id)
+                    if (moved) engine.learnedWays.forget(old.id)
                     for (address in forget) known.forget(old.id, address)
                 }
                 null

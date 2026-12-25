@@ -30,7 +30,7 @@ export const [hubId, lampId, deskId, strangerId] = ["1", "2", "3", "4"].map(
 ) as [string, string, string, string];
 
 const hostKeys = [{ type: "ssh-ed25519", encoded: "AAAA" }];
-const way = { user: "sam", addresses: [{ address: "192.0.2.1", port: 22 }], hostKeys };
+export const way = { user: "sam", addresses: [{ address: "192.0.2.1", port: 22 }], hostKeys };
 const takesAll: Partial<Ssh> = {
   find: async () => ({ host: "127.0.0.1", port: 22, software: "OpenSSH_10.0" }),
   scan: async () => [{ type: "ssh-ed25519", encoded: "AAAA" }],
@@ -47,10 +47,16 @@ export class StandInSsh extends EventEmitter {
   #isOver = false;
 
   /** Without a path the hub is out of reach. */
-  constructor(path: string | undefined, line: string | undefined, signal?: AbortSignal) {
+  constructor(
+    path: string | undefined,
+    line: string | undefined,
+    signal?: AbortSignal,
+    says?: string,
+  ) {
     super();
     signal?.addEventListener("abort", () => this.kill(), { once: true });
     if (path === undefined) {
+      if (says !== undefined) this.stderr.write(says);
       setImmediate(() => this.#end());
       return;
     }
@@ -89,6 +95,8 @@ export class ReachWorld {
   readonly #ends: (() => unknown)[] = [];
   /** Set while no computer reaches the hub. */
   isHubAway = false;
+  /** The addresses at which another computer answers. */
+  readonly strangers = new Set<string>();
   /** How many times a computer called the hub. */
   calls = 0;
   readonly #lines = new Map<string, string>();
@@ -149,10 +157,12 @@ export class ReachWorld {
       inWsl: false,
       deliver: async () => "taken",
     });
-    const start = ((_folder, _user, _address, _word, options) => {
+    const start = ((_folder, _user, { address }, _word, options) => {
       this.calls++;
-      const path = this.isHubAway ? undefined : this.hubSocket;
-      return new StandInSsh(path, this.#lines.get(id), options?.signal) as never;
+      const isStranger = this.strangers.has(address);
+      const path = this.isHubAway || isStranger ? undefined : this.hubSocket;
+      const says = isStranger ? "Host key verification failed.\n" : undefined;
+      return new StandInSsh(path, this.#lines.get(id), options?.signal, says) as never;
     }) satisfies typeof startSsh;
     const serverChanged = hub.serveReach({
       sshServer: async () => state.server,

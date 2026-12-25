@@ -18,7 +18,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.AddressCheck
 import io.github.wilsonwan.whaleshark.connection.AttachResult
 import io.github.wilsonwan.whaleshark.connection.CheckStep
@@ -28,12 +27,17 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason
 import io.github.wilsonwan.whaleshark.connection.NotInstalledReason
 import io.github.wilsonwan.whaleshark.connection.UnreachableKind
+import io.github.wilsonwan.whaleshark.connection.Way
 import io.github.wilsonwan.whaleshark.connection.isTailnetHost
+import io.github.wilsonwan.whaleshark.connection.wayKind
 import io.github.wilsonwan.whaleshark.machines.PhoneNetwork
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 internal enum class HelpStep {
@@ -63,6 +67,8 @@ internal data class HelpResult(
     val best: AddressCheck?,
     val others: List<AddressCheck>,
     val state: MachineState?,
+    /** What each way said, when there are several. */
+    val answers: List<String> = emptyList(),
 ) {
     val failed: HelpStep?
         get() =
@@ -181,6 +187,15 @@ internal fun stepAdvice(result: HelpResult, entry: MachineEntry): String {
     }
 }
 
+private val AddressCheck.answers
+    get() = passed > CheckStep.SignIn.ordinal
+
+private fun AddressCheck.answer(): String {
+    val address = if (address.port == 22) address.host else "${address.host} port ${address.port}"
+    val way = wayKind(this.address.host)?.let { "${it.words} ($address)" } ?: address
+    return "$way ${if (answers) "answers." else "does not answer."}"
+}
+
 private fun AddressCheck.logLine(): String {
     val what =
         when (val failure = failure) {
@@ -215,12 +230,16 @@ private fun Context.copyLog(text: String) {
         .setPrimaryClip(ClipData.newPlainText("Connection log", text))
 }
 
-/** Runs a check of every address of a connection, one after the other, and keeps the log. */
+/**
+ * Checks every way to a computer and keeps the log. The addresses of the connection itself, which
+ * may ask the person, are checked one after the other.
+ */
 internal class ConnectionHelp(
     private val entry: MachineEntry,
     private val network: () -> PhoneNetwork,
     private val scope: CoroutineScope? = null,
-    private val check: suspend (MachineEntry, Address, ConnectionLog) -> AddressCheck,
+    private val ways: () -> List<Way> = { givenWays(entry) },
+    private val check: suspend (MachineEntry, Way, ConnectionLog) -> AddressCheck,
 ) {
     /** Checks in the app's scope once; the result is kept for later visits. */
     fun open(state: () -> MachineState?) {
@@ -257,15 +276,20 @@ internal class ConnectionHelp(
         val record = ConnectionLog { synchronized(heard) { heard += it } }
         try {
             val phone = network()
-            val checks = mutableListOf<AddressCheck>()
-            if (phone.online)
-                for (address in entry.addresses) {
-                    val found = check(entry, address, record)
-                    checks += found
-                    if (found.failed == null) break
-                }
-            val best = checks.maxByOrNull { it.passed }
-            val done = HelpResult(phone, best, checks - listOfNotNull(best).toSet(), state())
+            val (told, given) = ways().partition { it.isLearned }
+            val checks =
+                if (!phone.online) emptyList()
+                else
+                    coroutineScope {
+                        val beside = told.map { async { check(entry, it, record) } }
+                        given.map { check(entry, it, record) } + beside.awaitAll()
+                    }
+            val best =
+                checks.find { it.failed == null }
+                    ?: checks.take(given.size).maxByOrNull { it.passed }
+            val answers = checks.takeIf { it.size > 1 }.orEmpty().map { it.answer() }
+            val done =
+                HelpResult(phone, best, checks - listOfNotNull(best).toSet(), state(), answers)
             result = done
             lines = synchronized(heard) { heard.toList() }
             log = helpLog(done, lines)
@@ -376,6 +400,13 @@ private fun ConnectionHelpContent(
                 if (step == HelpStep.INSTALL && !help.running && result?.lacksServer == true)
                     install()
             }
+            if (!help.running && result != null && result.answers.isNotEmpty())
+                Text(
+                    result.answers.joinToString("\n"),
+                    Modifier.padding(horizontal = 20.dp, vertical = 8.dp).testTag("help-ways"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             if (help.running)
                 Text(
                     "Checking each step. This can take up to a minute.",

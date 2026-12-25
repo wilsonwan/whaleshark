@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.connection.sessionsGoOn
 import io.github.wilsonwan.whaleshark.setup.UpdateStage
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -94,7 +95,8 @@ internal fun HomeSource.line(update: UpdateStage): String? =
     when {
         installs -> "Installing…"
         update is UpdateStage.Older -> "Update available"
-        update is UpdateStage.Waiting -> "Updates when its work is done"
+        update is UpdateStage.Waiting ->
+            if (state.sessionsGoOn) QUIET_WORDS else "Updates when its work is done"
         update is UpdateStage.Updating -> "Updating…"
         update is UpdateStage.Failed -> "Update did not work"
         else -> state.brief().takeIf { it != CONNECTED }

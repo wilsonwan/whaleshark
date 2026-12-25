@@ -44,7 +44,7 @@ describe("regions", () => {
       desktop: { window: { ...fakeDesktopWindow().window, restart }, app: { version: "1.2.3" } },
     });
     await user.click(button("Help", region("Sidebar")!));
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
       "Getting started",
       "Keyboard shortcutsCtrl+/",
       "What's new",
@@ -604,7 +604,7 @@ describe("tool tabs", () => {
     await user.click(screen.getByRole("button", { name: "Tools pane" }));
     const git = await screen.findByRole("button", { name: /^Git/ });
     await act(async () => {});
-    expect(git.getAttribute("title")).toBe("No Git repository in this project");
+    expect(git.getAttribute("title")).toBe("No Git repository in this folder");
     expect(git.getAttribute("aria-disabled")).toBe("true");
     git.focus();
     await user.keyboard("p");
@@ -612,7 +612,7 @@ describe("tool tabs", () => {
     await showGitTab();
     const tab = screen.getByRole("tab", { name: "Git" });
     expect(tab.hasAttribute("data-disabled")).toBe(true);
-    expect(tab.getAttribute("title")).toBe("No Git repository in this project");
+    expect(tab.getAttribute("title")).toBe("No Git repository in this folder");
   });
 
   test("in a narrow window the pane lies over the conversation: Escape closes a menu first, then the pane, and focus returns to its button", async () => {

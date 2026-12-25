@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Schedules } from "./schedules/schedules.ts";
 import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/delivery.ts";
+import { linkOf, newsOf } from "./missions/link.ts";
 import { realpathSync } from "node:fs";
 import { osReason } from "./exit.ts";
 import { isInside } from "./folders.ts";
@@ -23,6 +24,8 @@ import {
   maxArchivedReads,
   maxHoldReasonLength,
   maxNoticeLength,
+  maxMessageAttachmentBytes,
+  maxMessageAttachments,
   maxMessageLength,
   subagentLimits,
   maxQueryWords,
@@ -43,10 +46,8 @@ import {
   type Schedule,
   type Session,
   maxSessionPoints,
-  type SessionContext,
   type SessionHold,
   type SessionLine,
-  type SessionState,
   type Subagent,
   type WorktreeState,
   type TitleWriter,
@@ -54,16 +55,14 @@ import {
   maxPlanSteps,
   promptSuggestionSchema,
   trustWhyText,
+  readAwaySession,
 } from "@whaleshark/protocol";
 import type {
-  ReportedContent,
   AdapterAttachment,
   AdapterEvent,
   AdapterSession,
   AgentAdapter,
   BackgroundWork,
-  ConversationPoint,
-  TitleOptions,
   ModelSwitch,
 } from "./adapter.ts";
 import {
@@ -89,7 +88,9 @@ import type { AgentEnvironment } from "./agent-environment.ts";
 import { scrubbedError, type AgentVariableValues } from "./variables.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
-import { goBackNote, Pages, type PageStorage, type GoBack } from "./pages/pages.ts";
+import { Builds, type BuildInput, type BuildsOptions } from "./builds/builds.ts";
+import { Proofs, type ProofInput, type ProofSources, type ProofsOptions } from "./proofs/proofs.ts";
+import { goBackNote, Pages, type PageStorage } from "./pages/pages.ts";
 import type { PageInput } from "./tools/show-page.ts";
 import { cleanIssue, cleanPull } from "./link-text.ts";
 import { TextCleaner } from "./clean-text.ts";
@@ -134,7 +135,7 @@ import {
   type SessionClock,
 } from "./timeline.ts";
 import { filesOnly } from "./files-only.ts";
-import { filesLine, requestFiles, type RequestFiles } from "./files-together.ts";
+import { filesLine, requestFiles } from "./files-together.ts";
 import { askWords, type RequestContext } from "./request-words.ts";
 import { placedBefore, RemovedEntries } from "./removed-entries.ts";
 import { LineFeed, RestingLines } from "./session-line.ts";
@@ -148,8 +149,9 @@ import {
 import { headAfter, headBefore, type Turns } from "./going-back/heads.ts";
 import type { FolderFiles, Plan } from "./going-back/folder-files.ts";
 import { PointsError } from "./going-back/file-points.ts";
-import { PointStore, type Head, type TurnPoint, type WentBack } from "./going-back/store.ts";
+import { PointStore, type TurnPoint, type WentBack } from "./going-back/store.ts";
 import {
+  type CutMessage,
   type CutOff,
   CutOffStore,
   cutOffNotice,
@@ -157,11 +159,11 @@ import {
   forgetAfterMs,
   goOnAfterMs,
   goOnWithinMs,
-  unansweredMessage,
+  lastTurn,
 } from "./cut-off.ts";
 import { copyTitle, filesNewerNote } from "./going-back/words.ts";
 import { firstTitle, prefix } from "./session-title.ts";
-import type { CleanUpResult } from "./title-queue.ts";
+import { TextWriters } from "./text-writers.ts";
 import { TitleQueue } from "./title-queue.ts";
 import type { TitleService } from "./title-api.ts";
 import { TimelineFeed, type TimelineListener } from "./timeline-feed.ts";
@@ -179,12 +181,11 @@ import {
   continueText,
   continueTime,
   dropReason,
-  limitWait,
   planContinue,
   resolveReset,
   type LimitSettings,
 } from "./usage/continuations.ts";
-import { UsageHistory, type UsageTurn } from "./usage/history.ts";
+import { UsageHistory } from "./usage/history.ts";
 import { cancelledText, needsTurnText, stoppingText, turnStoppedText } from "./tools/calls.ts";
 import { releasing } from "./tools/releasing.ts";
 import {
@@ -199,6 +200,44 @@ import {
 import { isOpen, type Checkout, type LinkKey, type LinkKind } from "./link-state.ts";
 import { type LinkMode, type NewIssueLink, type NewPullLink } from "./link-store.ts";
 import { WorktreePresence, worktreeMissing, worktreeRemoved } from "./worktree-presence.ts";
+import { session, turnRuns } from "./session-entity.ts";
+import {
+  type Live,
+  jobDelivery,
+  type JobDelivery,
+  watchDelivery,
+  type WatchDelivery,
+  cutting,
+  type Cut,
+  worksOrRuns,
+  scopesOf,
+  worked,
+  type Turn,
+  type SwitchKind,
+  type Switch,
+  type GivenInput,
+  type WrittenRequest,
+  type RestingScope,
+  openRequests,
+  type RequestScope,
+  worksOn,
+  type TurnInput,
+  causeOf,
+} from "./live-session.ts";
+import {
+  modeNotOffered,
+  changeInProgress,
+  modelTarget,
+  describe,
+  errorKind,
+  trustChangedReason,
+  busySubagents,
+  switchFailed,
+  diagnostic,
+  lateSwitch,
+} from "./session-errors.ts";
+import { type TurnOutcome, settlement, failureCode } from "./turn-outcome.ts";
+import { itemEvents, cutByStop, besideTheTurn, mayChangeFiles } from "./reported-events.ts";
 
 /** The most sessions that are not archived the production server holds. */
 export const maxSessions = 2000;
@@ -221,57 +260,6 @@ export const maxQueued = 1000;
 
 /** How long a stopped turn has to end before the server closes its agent. */
 export const stopTimeoutMs = 5000;
-
-type FailureCode =
-  | "agent_exited"
-  | "agent_failed"
-  | "agent_not_started"
-  | "conversation_gone"
-  | "signed_out"
-  | "untrusted_project"
-  | "usage_limit";
-
-export type TurnOutcome =
-  | { kind: "done" }
-  /** It failed, as the adapter reported, or the agent could not start or ended during it. */
-  | {
-      kind: "failed";
-      error: string;
-      limit?: { resetsAt: number | null };
-      signedOut?: { words: string | null };
-      untrusted?: true;
-      why?: string;
-      /** What failed, for the record. */
-      code?: FailureCode;
-    }
-  /** The user stopped it. */
-  | { kind: "stopped" }
-  /** The agent ended it after an interrupt the user did not ask for. */
-  | { kind: "interrupted" };
-
-export function settlement(outcome: TurnOutcome): { turnEnd?: ItemContent; state: SessionState } {
-  switch (outcome.kind) {
-    case "done":
-      return { state: "done" };
-    case "failed":
-      return {
-        turnEnd: {
-          kind: "turn-end",
-          outcome: "failed",
-          error: outcome.error,
-          ...(outcome.limit && { limit: outcome.limit }),
-          ...(outcome.signedOut && { signedOut: outcome.signedOut }),
-          ...(outcome.untrusted && { untrusted: outcome.untrusted }),
-          ...(outcome.why && { why: outcome.why }),
-        },
-        state: "error",
-      };
-    case "stopped":
-      return { turnEnd: { kind: "turn-end", outcome: "stopped" }, state: "stopped" };
-    case "interrupted":
-      return { turnEnd: { kind: "turn-end", outcome: "interrupted" }, state: "stopped" };
-  }
-}
 
 export const idleCloseMs = 15 * 60_000;
 
@@ -369,11 +357,18 @@ export interface SessionsOptions {
   attachments: SessionAttachments;
   /** Keeps the files around each turn. Without it, only conversations go back. */
   folderFiles?: () => FolderFiles | undefined;
-  pages: PageStorage;
+  pages: PageStorage &
+    Pick<BuildsOptions, "readBuild" | "buildBytes"> &
+    Pick<ProofsOptions, "readPicture" | "proofBytes">;
   /** Told the number of archived sessions at load and at each change of it. */
   archivedCount?: (count: number) => void;
   /** How guests may watch a session now, or undefined when none may. */
   shared?: (id: string) => { links: number; watching: number } | undefined;
+  away?: AwayWork;
+  /** The mission of a session, or of the parent it is a subagent of. */
+  mission?: (id: string, parent: string | null | undefined) => Session["data"]["mission"];
+  /** What an agent reads before the first message of its conversation. */
+  brief?: (id: string) => string | undefined;
   archived?: (id: string) => void;
   agentChanged?: (id: string) => void;
   modeChanged?: (id: string) => void;
@@ -382,6 +377,20 @@ export interface SessionsOptions {
   /** Closes the terminals of a session. It never rejects. */
   closeTerminals?: (sessionId: string, removal?: boolean) => Promise<void>;
   presence?: Pick<WorktreePresence, "present">;
+}
+
+/** A session on another computer, as this server lets it act here. */
+export interface AwayCaller {
+  mode: PermissionMode;
+  hops: number;
+  depth: number;
+}
+
+export interface AwayWork {
+  /** Undefined when nothing from that computer may act here. */
+  caller(id: string): AwayCaller | undefined;
+  /** How many subagents of a session work on other computers now. */
+  running(starter: string): number;
 }
 
 interface TurnStart {
@@ -395,246 +404,8 @@ interface ModeChange {
   depth: number;
 }
 
-/** What the server gives an agent as a turn. */
-type GivenInput =
-  | {
-      kind: "message";
-      automatic?: "limit-reset" | "schedule" | "job-ended" | "watch" | "restart";
-      watch?: WatchDelivery;
-      automaticId?: string;
-      accepted?: () => void;
-      origin?: QueuedEntry["origin"];
-      report?: string;
-      key?: string;
-      text: string;
-      attachments: readonly StoredAttachment[];
-    }
-  | { kind: "compact" };
-
-/** `own` is a turn that the agent began by itself. */
-type TurnInput = GivenInput | { kind: "own"; after?: BackgroundWork };
-
-type SwitchKind = "mode" | "model";
-
-/** Where the conversation ends, and what its agent goes on from. */
-interface Cut {
-  from: number;
-  head: Head;
-  /** Whether nothing is left in the conversation. */
-  start: boolean;
-  files?: WentBack["files"];
-}
-
-const cutting = Symbol("cutting");
-
-interface Switch {
-  kind: SwitchKind;
-  value: string;
-  target: string;
-  run(adapter: AdapterSession): Promise<ModelSwitch>;
-  store(): void;
-  refused(text: string): MethodError;
-}
-
-interface Turn {
-  browserActions?: AbortController;
-  move?: () => Promise<Result<"sessions.moveToWorktree">>;
-  handover?: number;
-  /** The last point the agent gave in this turn. */
-  point?: ConversationPoint;
-  /** The files may be newer than what the agent knows after its conversation went back. */
-  filesNewer: boolean;
-  /** What a restart cut off, for an agent that is told with the message of someone else. */
-  cutOff?: string;
-  /** The go-backs the agent was told of in this turn, by the queued message that told it or `start`. */
-  told: Map<string, GoBack[]>;
-  run?: { id: string; seq: number; time: number };
-  firstSeq: number;
-  compact: boolean;
-  firstChildTurn: boolean;
-  firstTitle?: { title: string; message?: string };
-  stop?: { done: Promise<void>; resolve: () => void; timer: unknown };
-  requests: Map<string, OpenRequest>;
-  requestKeys: Set<string>;
-  /** When it started, moved on by the time it waited for the person. */
-  workingSince: number;
-  askedAt?: number;
-  startedIn?: AdapterSession;
-  /** What an agent of an earlier turn was given and has not reacted to yet. */
-  untaken?: GivenInput;
-  /** The agent began it by itself. */
-  own: boolean;
-  suggestion?: string;
-  step: StepText;
-  record: TurnRecord;
-}
-
-function worksOn(turn: Turn, now: number) {
-  if (turn.requests.size > 0 || turn.askedAt === undefined) return;
-  turn.workingSince += now - turn.askedAt;
-  turn.askedAt = undefined;
-}
-
-/** How long the turn worked by now, without the time it waited for the person. */
-const worked = ({ workingSince, askedAt = Infinity }: Turn, now: number) =>
-  Math.max(0, Math.min(now, askedAt) - workingSince);
-
-/** A step that the person's stop cut off, whatever the agent makes of its end. */
-function cutByStop(event: AdapterEvent): AdapterEvent {
-  if (event.type !== "item-added" && event.type !== "item-changed") return event;
-  const parsed = itemContentSchema.safeParse(event.content);
-  if (!parsed.success || parsed.data.kind !== "tool") return event;
-  const { status, tool } = parsed.data;
-  const failed =
-    status === "failed" || (status === "done" && tool.kind === "command" && tool.exitCode);
-  return failed ? { ...event, content: { ...event.content, status: "cancelled" } } : event;
-}
-
-const scopesOf = (live: Live): RequestScope[] =>
-  [live.replacement ?? live.turn, live.beside].filter((scope) => scope !== undefined);
-
-const openRequests = (live: Live): OpenRequest[] =>
-  scopesOf(live).flatMap(({ requests }) => [...requests.values()]);
-
-const worksOrRuns = (live: Live) =>
-  live.turn !== undefined || live.hold !== undefined || live.background.running.length > 0;
-
-function changeInProgress() {
-  return new MethodError(errorCode.sessionBusy, "Another change to this session is in progress.");
-}
-
-function busySubagents() {
-  return new MethodError(
-    errorCode.sessionBusy,
-    "Wait for subagents to finish, or stop them, before switching.",
-  );
-}
-
-function switchFailed() {
-  return new MethodError(
-    errorCode.agentUnavailable,
-    "Whaleshark could not switch the agent. Try again.",
-  );
-}
-
-const trustChangedReason = "the trust of its project changed";
-
-/** The error of a turn cut by a mode switch that finished after the server gave up on it. */
-export const lateSwitchText =
-  "The agent switched its mode after the server gave up waiting for it, so the agent was closed. Send the message again.";
-
-/** The error of a turn cut by a model switch that finished after the server gave up on it. */
-export const lateModelSwitchText =
-  "The agent switched its model after the server gave up waiting for it, so the agent was closed. Send the message again.";
-
-const lateSwitch: Record<SwitchKind, { reason: string; text: string }> = {
-  mode: { reason: "its mode switch finished after the server gave up on it", text: lateSwitchText },
-  model: {
-    reason: "its model switch finished after the server gave up on it",
-    text: lateModelSwitchText,
-  },
-};
-
-function modelTarget(model: string | null, thinkingLevel: string | null): string {
-  if (model === null) return "the agent's default model";
-  return thinkingLevel === null
-    ? `the model ${model}`
-    : `the model ${model} at the thinking level ${thinkingLevel}`;
-}
-
 export const defaultModeNotOffered =
   "The agent does not offer your default permission level, or a stricter one. Choose a level for this session or automation, or change the default in Settings.";
-
-function modeNotOffered(agent: string, mode: PermissionMode): string {
-  return `The agent ${quote(agent, 64)} does not offer the mode ${mode}`;
-}
-
-interface WrittenRequest {
-  id: string;
-  seq: number;
-  at: number;
-  line: string;
-  files?: RequestFiles;
-  next: SessionRecord;
-}
-
-type RequestScope = Pick<Turn, "requests" | "requestKeys" | "stop"> & { record?: TurnRecord };
-
-/** Requests that need no turn, and the state the session has without them while none runs. */
-type RestingScope = RequestScope & { state: SessionRecord["state"] };
-
-type RecordedUsageTurn = UsageTurn & { record: TurnRecord };
-
-interface Live {
-  /** The message on its way that takes the place of an earlier one. */
-  replacing?: { key?: string; done: Promise<Record<string, never>> };
-  record: SessionRecord;
-  timeline: Timeline;
-  feed: TimelineFeed;
-  adapter?: AdapterSession;
-  opening?: Promise<AdapterSession | undefined>;
-  generation: number;
-  /** The process of the agent that was opened last. */
-  agentProcess?: number;
-  turn?: Turn;
-  replacement?: RestingScope;
-  /** What asks from the background. */
-  beside?: RestingScope;
-  background: SessionBackground;
-  /** Runs until what ended in the background is no longer written down. */
-  forgetTimer?: unknown;
-  /** How much of what runs in the background is written down. */
-  keptBackground?: number;
-  /** When a turn last ended that the agent did not begin by itself. */
-  restedAt?: number;
-  /** The agent began the turn that ended last by itself. */
-  restsAfterOwnTurn: boolean;
-  usageTurn?: RecordedUsageTurn;
-  pendingResult?: RecordedUsageTurn;
-  drops: number;
-  referenceReported: boolean;
-  idleTimer?: unknown;
-  hops: number;
-  stopVersion: number;
-  switching: Set<SwitchKind>;
-  stoppingSubagents: Map<string, () => void>;
-  /** Whether the last look into its folder found nothing that needs trust. */
-  needsNoTrust?: boolean;
-  /** Why the agent closes when its turn ends, if it does. */
-  closeAfterTurn: string | undefined;
-  takesOnlyItems: boolean;
-  queue: QueuedEntry[];
-  removed: RemovedEntries;
-  unwrittenContext?: { figure: SessionContext; timer: unknown };
-  hold?: SessionHold & { timer: unknown; adapterGeneration: number };
-  secrets: GivenSecrets;
-  pageCalls: Map<unknown, number>;
-  suggestion?: string;
-  line: LineFeed;
-  /** The line of the state its last turn ended in, once read. */
-  restingLine?: { state: SessionState; line: SessionLine | null };
-}
-
-const itemEvents: ReadonlySet<AdapterEvent["type"]> = new Set([
-  "item-added",
-  "item-changed",
-  "text-appended",
-]);
-
-/** What an agent may still report about itself or an earlier turn after it was given a new one. */
-function besideTheTurn(event: AdapterEvent): boolean {
-  switch (event.type) {
-    case "commands":
-    case "context":
-    case "limits":
-    case "prompt-suggestion":
-      return true;
-    case "usage":
-      return event.late === true || event.totalsOnly === true;
-    default:
-      return false;
-  }
-}
 
 /**
  * Every change to a session is one transaction, and the directory changes after it committed.
@@ -642,22 +413,10 @@ function besideTheTurn(event: AdapterEvent): boolean {
  * before the directory changes, so a client that follows both sees a turn's last items before
  * the state that ends it.
  */
-function unavailablePullRequestText() {
-  return new MethodError(
-    errorCode.unsupported,
-    "This agent cannot write a pull request title and description.",
-  );
-}
-
-const readingTools: readonly unknown[] = ["read", "search", "fetch"];
-
-const mayChangeFiles = ({ kind, tool }: ReportedContent): boolean =>
-  kind === "subagent" ||
-  (kind === "tool" &&
-    !(typeof tool === "object" && tool && "kind" in tool && readingTools.includes(tool.kind)));
-
 export class Sessions implements ToolSessions {
   readonly pages: Pages;
+  readonly builds: Builds;
+  readonly proofs: Proofs;
   readonly #points: PointStore;
   readonly #cutOff: CutOffStore;
   #goOnTimer: unknown;
@@ -674,6 +433,7 @@ export class Sessions implements ToolSessions {
   #depth(record: SessionRecord) {
     let depth = 0;
     while (record.startedBy && depth < 8) {
+      if (readAwaySession(record.startedBy)) return depth + 1 + (record.awayDepth ?? 0);
       record = this.#get(record.startedBy).record;
       depth++;
     }
@@ -686,7 +446,7 @@ export class Sessions implements ToolSessions {
 
   #place(parent: string, child?: string, own?: ChildStart) {
     const limit = this.#limit("subagentsRunning");
-    let count = 0;
+    let count = this.#options.away?.running(parent) ?? 0;
     for (const live of this.#sessions.values()) {
       if (live.record.parent === parent && live.record.id !== child && (live.turn || live.hold))
         count++;
@@ -752,9 +512,40 @@ export class Sessions implements ToolSessions {
     return live.record.mode;
   }
 
+  #awayCaller(id: string): AwayCaller | undefined {
+    if (!readAwaySession(id)) return undefined;
+    const caller = this.#options.away?.caller(id);
+    if (caller) return caller;
+    throw new ActionError(errorCode.notAllowed, "That computer may not use this one any more");
+  }
+
+  /** Whether another computer has a say in what the session does now. */
+  #isGuidedFromAway(id: string): boolean {
+    let live = this.#find(id);
+    for (let depth = 0; live && depth <= 8; depth++) {
+      const { startedBy } = live.record;
+      if (live.record.guidedFromAway || (startedBy && readAwaySession(startedBy))) return true;
+      live = startedBy ? this.#find(startedBy) : undefined;
+    }
+    return false;
+  }
+
+  #guides(origin: string | undefined): boolean {
+    if (origin === undefined) return false;
+    const away = readAwaySession(origin);
+    return away ? away.role === "from" : this.#isGuidedFromAway(origin);
+  }
+
+  /** Only a message of the person ends it. */
+  #staysGuided({ record }: Live, input: TurnInput): boolean {
+    if (input.kind !== "message") return !!record.guidedFromAway;
+    if (input.origin) return !!record.guidedFromAway || this.#guides(input.origin.session);
+    return !!input.automatic && !!record.guidedFromAway;
+  }
+
   #ceiling(caller: string, mode: PermissionMode, original?: PermissionMode) {
     this.#refuseClaim(caller);
-    const current = this.#mode(this.#get(caller));
+    const current = this.#awayCaller(caller)?.mode ?? this.#mode(this.#get(caller));
     const ceiling = original && higher(current, original) ? original : current;
     if (higher(mode, ceiling))
       throw new ActionError(
@@ -766,7 +557,7 @@ export class Sessions implements ToolSessions {
 
   #message(caller: string, mode: PermissionMode, original?: PermissionMode) {
     const ceiling = this.#ceiling(caller, mode, original);
-    const hops = this.#get(caller).hops + 1;
+    const hops = (this.#awayCaller(caller) ?? this.#get(caller)).hops + 1;
     if (hops > 8)
       throw new SessionLimitError(
         errorCode.limitReached,
@@ -776,7 +567,7 @@ export class Sessions implements ToolSessions {
   }
 
   #forwarded(caller: string, text: string, limit: number) {
-    const clean = this.#get(caller).secrets.scrub(text);
+    const clean = readAwaySession(caller) ? text : this.#get(caller).secrets.scrub(text);
     if (characters(clean) > limit)
       throw new ActionError(
         "invalid_input",
@@ -792,6 +583,10 @@ export class Sessions implements ToolSessions {
       adapter: (agent: string) => this.adapter(agent),
       starts: this.#starts,
       depth: (id: string) => this.#depth(this.#get(id).record),
+      hops: (id: string) => this.#get(id).hops,
+      isHere: (id: string) => this.#store.session(id) !== undefined,
+      isGuidedFromAway: (id: string) => this.#isGuidedFromAway(id),
+      isFromForge: (id: string) => this.#store.hasForgeItem(id),
       listWorktrees: (project: string, before?: ArchivedPlace) =>
         this.#store.listWorktrees(project, before),
       requestMove: (
@@ -855,6 +650,7 @@ export class Sessions implements ToolSessions {
   #store: SessionStore;
   #restingLines: RestingLines;
   #titles: TitleQueue;
+  readonly #writers: TextWriters;
   #clock: SessionClock;
   #adapters: Map<string, AgentAdapter>;
   #sessions = new Map<string, Live>();
@@ -937,15 +733,30 @@ export class Sessions implements ToolSessions {
       },
     });
     this.usage = new UsageHistory(options.db, this.#clock, options.fail);
-    this.pages = new Pages({
+    const kept = {
       ...options.pages,
       store: this.#store,
-      timeline: (id) => this.#get(id).timeline,
+      timeline: (id: string) => this.#get(id).timeline,
       clock: this.#clock,
       log: options.log,
       fail: options.fail,
+    };
+    this.pages = new Pages(kept);
+    this.builds = new Builds(kept);
+    this.proofs = new Proofs({
+      ...kept,
+      findPage: (session, page) => this.findPage(session, page),
     });
     this.#adapters = new Map(options.adapters.map((adapter) => [adapter.id, adapter]));
+    this.#writers = new TextWriters(options, {
+      titles: this.#titles,
+      adapter: (id) => this.#adapters.get(id),
+      live: (id) => this.#get(id),
+      firstRequest: (id) => this.#store.firstRequest(id),
+      secrets: () =>
+        [...this.#sessions.values(), ...this.#heldArchived.values()].map((live) => live.secrets),
+      now: () => this.#clock.now(),
+    });
     this.#presence =
       options.presence ?? new WorktreePresence({ clock: this.#clock, log: options.log });
   }
@@ -996,15 +807,9 @@ export class Sessions implements ToolSessions {
         });
         if (record.wentBack)
           this.#points.setWentBack(record.id, { ...record.wentBack, sent: false });
-        if (
-          record.reference !== undefined &&
-          record.pendingHandover === undefined &&
-          !compactions.includes("manual")
-        )
-          this.#cutOff.setTurn(
-            record.id,
-            record.state === "needs-you" || this.#cutOff.isStopping(record.id) ? "told" : "goes-on",
-          );
+        const canGoOn = record.reference !== undefined || !!this.#lastTurn(record.id).message;
+        if (canGoOn && !compactions.includes("manual"))
+          this.#cutOff.setTurn(record.id, this.#cutOff.isStopping(record.id) ? "told" : "goes-on");
         if (record.parent) {
           const parent = this.#store.session(record.parent)!;
           const title = oneLine(record.title, subagentLimits.name);
@@ -1098,11 +903,11 @@ export class Sessions implements ToolSessions {
     if (!project) {
       throw new MethodError(
         errorCode.notFound,
-        `No project has the id ${quote(params.project, 200)}`,
+        `No folder has the id ${quote(params.project, 200)}`,
       );
     }
     if (this.#removing.has(params.project))
-      throw new MethodError(errorCode.sessionBusy, "The project is being removed");
+      throw new MethodError(errorCode.sessionBusy, "The folder is being removed");
     const adapter = this.adapter(params.agent);
     if (params.ultracode !== undefined && adapter.id !== "claudecode")
       throw new MethodError(errorCode.invalidParams, "Ultracode requires Claude Code");
@@ -1142,6 +947,7 @@ export class Sessions implements ToolSessions {
       id: randomUUID(),
       project: params.project,
       startedBy: source?.session ?? null,
+      ...(source && { awayDepth: this.#awayCaller(source.session)?.depth }),
       schedule: schedule?.id,
       parent: source?.childStart?.parent ?? null,
       agent: params.agent,
@@ -1173,6 +979,7 @@ export class Sessions implements ToolSessions {
       if (params.from) this.#store.setForgeItem(record.id, params.from, now);
       schedule?.created(record.id);
       if (worktree !== undefined) this.#store.attachWorktree(record.id, worktree.id);
+      linkOf(params)?.created(record.id);
     });
     if (source?.childStart) source.childStart.child = record.id;
     source?.started?.(record.id);
@@ -1586,7 +1393,11 @@ export class Sessions implements ToolSessions {
     job?.check();
     this.#refuseClaim(params.session);
     const schedule = scheduled(params);
-    if ((schedule || job || watch) && this.scheduleTarget(params.session).archivedAt !== null)
+    const told = newsOf(params);
+    if (
+      (schedule || job || watch || told) &&
+      this.scheduleTarget(params.session).archivedAt !== null
+    )
       throw new MethodError(errorCode.sessionArchived, "the session is archived");
     const live = this.#get(params.session);
     if (params.key !== undefined && this.#hasMessage(live, params.key)) return {};
@@ -1653,7 +1464,7 @@ export class Sessions implements ToolSessions {
       lastActivity: now,
       continueAt: null,
       continueCount: 0,
-      ...(!origin && !schedule && !job && !watch && { unread: null }),
+      ...(!origin && !schedule && !job && !watch && !told && { unread: null }),
       ...((!origin || schedule) && { snoozedUntil: null }),
       archiveGroup: null,
       archivedAt: null,
@@ -1674,6 +1485,7 @@ export class Sessions implements ToolSessions {
           ...scheduledInput(schedule),
           ...(watch && { watch, automatic: "watch", automaticId: watch.number }),
           ...(job && { automatic: "job-ended", automaticId: job.id, accepted: job.accepted }),
+          ...(told && { automatic: "mission", ...told }),
         },
         {
           ...written,
@@ -1684,7 +1496,7 @@ export class Sessions implements ToolSessions {
       );
       if (source) source.delivery = { delivery: "started" };
       if (automatic) {
-        const writer = this.#writer(adapter.id, live.record.project, "title");
+        const writer = this.#writers.writer(adapter.id, live.record.project, "title");
         if (writer && writer.safe(text)) this.#titles.add(params.session, text, now, writer);
         else {
           const choice = this.#options.titleWriter?.();
@@ -1955,6 +1767,18 @@ export class Sessions implements ToolSessions {
     }
     this.#refuseArchived(live, "pinned");
     if (live.record.pinnedAt === null) this.#change(live, { pinnedAt: this.#clock.now() });
+    return {};
+  }
+
+  /** Puts a session that a run of an automation started among the person's sessions, or takes it out. */
+  keep({ session, kept }: ParsedParams<"sessions.keep">): Result<"sessions.keep"> {
+    const live = this.#get(session);
+    if (!live.record.schedule)
+      throw new MethodError(
+        errorCode.invalidParams,
+        "No run of an automation started this session",
+      );
+    if ((live.record.kept ?? false) !== kept) this.#change(live, { kept });
     return {};
   }
 
@@ -2435,6 +2259,7 @@ export class Sessions implements ToolSessions {
       ...(instead !== undefined && !follows && { instead }),
     });
     const key = "key" in request ? request.key : undefined;
+    const stopped = "denyStops" in request && request.denyStops ? live.turn : undefined;
     queueMicrotask(() => {
       if (key === undefined) return;
       try {
@@ -2449,7 +2274,9 @@ export class Sessions implements ToolSessions {
           `Cannot hand the answer to request ${request.id} of session ${live.record.id} to its agent: ${errorKind(error)}`,
         );
       }
-      if (follows) this.#sendInstead(live, instead);
+      if (!follows) return;
+      if (stopped && live.turn === stopped) stopped.instead = instead;
+      else this.#sendInstead(live, instead);
     });
     return {};
   }
@@ -2535,7 +2362,8 @@ export class Sessions implements ToolSessions {
 
   #turns(live: Live): Turns {
     const { id, reference, copyOf } = live.record;
-    const turns = this.#points.turns(id);
+    const switchedAt = this.#points.switchedAt(id);
+    const turns = this.#points.turns(id, switchedAt);
     const now = live.turn
       ? undefined
       : copyOf
@@ -2545,8 +2373,8 @@ export class Sessions implements ToolSessions {
           : { copyOf: { reference } };
     return {
       turns,
-      whole: turns.length > 0 && this.#points.startsWith(id, turns[0]!.turn),
-      switchedAt: this.#points.switchedAt(id),
+      whole: turns.length > 0 && this.#points.startsWith(id, turns[0]!.turn, switchedAt),
+      switchedAt,
       ...(now && { now }),
     };
   }
@@ -2561,7 +2389,7 @@ export class Sessions implements ToolSessions {
     const at = new Map(all.turns.map(({ turn }, index) => [turn, index]));
     const archived = live.record.archivedAt !== null;
     const running = live.turn?.firstSeq;
-    const messages = this.#points.messages(session, maxSessionPoints);
+    const messages = this.#points.messages(session, maxSessionPoints, all.switchedAt);
     const points = await Promise.all(
       messages.map(async ({ turn, item }) => {
         const index = at.get(turn)!;
@@ -2905,6 +2733,7 @@ export class Sessions implements ToolSessions {
         archivedAt: null,
         archiveGroup: null,
         schedule: undefined,
+        kept: undefined,
         startedBy: null,
         parent: null,
       };
@@ -2987,6 +2816,13 @@ export class Sessions implements ToolSessions {
     );
   }
 
+  /** Whether an agent is in the middle of a step, and does not wait for the person. */
+  get midStep(): boolean {
+    return [...this.#sessions.values()].some(
+      ({ turn, timeline }) => turn?.requests.size === 0 && timeline.hasRunningTool(),
+    );
+  }
+
   /**
    * Closes every adapter session, for a server that stops. What waits in a batch is committed,
    * and a working session stays `working` in the database, for the next start to settle.
@@ -2994,6 +2830,10 @@ export class Sessions implements ToolSessions {
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
+    this.#guard(() => {
+      const cut = [...this.#sessions].filter(([id, { turn }]) => turn || this.#cutOff.has(id));
+      this.#cutOff.stops(cut.map(([id]) => id));
+    });
     for (const claim of this.#claims.values()) claim.cancel();
     this.#continues.close();
     const scheduledWork = this.#schedules?.close();
@@ -3210,14 +3050,16 @@ export class Sessions implements ToolSessions {
         const retry = await this.inWorktree(id, () => {
           if (this.#closed) return false;
           if (this.#claims.has(id)) return true;
-          const left = this.#cutOff.left(id);
+          const left = this.#leftOff(id);
           if (!left || !this.#goesOn(id)) return false;
           const live = this.#get(id);
-          const text = cutOffPrompt(left, this.#unanswered(id, left));
+          const { message, again } = left;
+          const text = again && message ? message.text : cutOffPrompt(left, message?.text);
+          const attachments = this.#stillStored(live, message?.attachments ?? []);
           this.#startTurn(
             live,
             this.adapter(live.record.agent),
-            { kind: "message", text, automatic: "restart", attachments: [] },
+            { kind: "message", text, automatic: "restart", attachments },
             { lastActivity: this.#clock.now() },
           );
           this.#options.log(
@@ -3233,11 +3075,40 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  /** The message that began the turn, when the restart may have come before the agent had it. */
-  #unanswered(id: string, { turn }: CutOff): string | undefined {
-    if (!turn) return;
+  /** What a restart cut off in the session, with what its last turn was in the middle of. */
+  #leftOff(id: string): (CutOff & { message?: CutMessage }) | undefined {
+    const left = this.#cutOff.left(id);
+    if (!left?.turn) return left;
+    const last = this.#lastTurn(id);
+    const isNew = this.#get(id).record.reference === undefined;
+    return { ...left, ...last, again: isNew && last.message !== undefined };
+  }
+
+  #lastTurn(id: string) {
     const { bodies } = this.#store.page(id);
-    return unansweredMessage(bodies.map((body) => JSON.parse(body) as { kind?: string }));
+    return lastTurn(bodies.map((body) => JSON.parse(body) as { kind?: string }));
+  }
+
+  /** Those of `wanted` that the agent can still get in one message with `beside`. */
+  #stillStored(
+    live: Live,
+    wanted: readonly string[],
+    beside: readonly StoredAttachment[] = [],
+  ): StoredAttachment[] {
+    const { id, agent } = live.record;
+    let bytes = beside.reduce((sum, { size }) => sum + size, 0);
+    return wanted.slice(0, maxMessageAttachments - beside.length).flatMap((attachment) => {
+      try {
+        const takes = takenKinds(this.adapter(agent));
+        const found = this.#options.attachments.check([attachment], agent, takes, true);
+        bytes += found.reduce((sum, { size }) => sum + size, 0);
+        return bytes > maxMessageAttachmentBytes ? [] : found;
+      } catch (error) {
+        if (!(error instanceof MethodError)) throw error;
+        this.#options.log(`Session ${id} goes on without an attachment: ${error.code}`);
+        return [];
+      }
+    });
   }
 
   cancelContinues() {
@@ -3570,7 +3441,7 @@ export class Sessions implements ToolSessions {
   #refuseClaim(id: string) {
     if (!this.#claims.size) return;
     let at: string | null | undefined = id;
-    for (let depth = 0; at && depth <= 8; depth++) {
+    for (let depth = 0; at && depth <= 8 && !readAwaySession(at); depth++) {
       if (this.#claims.has(at)) throw changeInProgress();
       at = this.#get(at).record.parent;
     }
@@ -4008,6 +3879,7 @@ export class Sessions implements ToolSessions {
     if (live.adapter === undefined && !(await this.#decided(live, turn))) return;
     let outcome: TurnOutcome | undefined;
     let opened = live.adapter;
+    const isNew = !opened && live.record.reference === undefined && !live.record.copyOf;
     turn.untaken = opened && input;
     try {
       if (opened === undefined) {
@@ -4035,7 +3907,8 @@ export class Sessions implements ToolSessions {
           this.#refuseWorktree(live);
         }
         const project = this.#projectOf(live);
-        if (project === undefined) throw new Error("The session's project no longer exists");
+        if (project === undefined)
+          throw new Error("The session's folder is no longer in Whaleshark");
         const agentVariables = this.#options.variables?.(live.record.agent);
         const projectVariables = this.#options.projectVariables?.(live.record.project);
         const env = { ...inherited, ...agentVariables?.env, ...projectVariables?.env };
@@ -4153,10 +4026,13 @@ export class Sessions implements ToolSessions {
         }
         if (turn.filesNewer && !input.text.startsWith("/"))
           prompt = filesNewerNote + "\n\n" + prompt;
-        if (turn.cutOff !== undefined) prompt = turn.cutOff + "\n\n" + prompt;
+        if (turn.cutOff) prompt = turn.cutOff.text + "\n\n" + prompt;
+        const brief = isNew ? this.#options.brief?.(id) : undefined;
+        if (brief !== undefined) prompt = brief + "\n\n" + prompt;
+        const attachments = [...(turn.cutOff?.attachments ?? []), ...input.attachments];
         const taker = opened;
         await turn.record.step("send_message", async () =>
-          taker.startTurn(prompt, this.#handed(input.attachments)),
+          taker.startTurn(prompt, this.#handed(attachments)),
         );
         if (live.turn !== turn || live.adapter !== opened) return;
         turn.startedIn = opened;
@@ -4409,6 +4285,7 @@ export class Sessions implements ToolSessions {
       background,
       folder,
       more,
+      denyStops,
     }: Extract<AdapterEvent, { type: "request" }>,
   ): void {
     if (!live.turn && live.switching.has("mode") && live.adapter?.replacesProcessOnModeChange)
@@ -4461,6 +4338,7 @@ export class Sessions implements ToolSessions {
         key,
         form: answerForm(details),
         ...(details.kind === "question" && personOnly && { personOnly }),
+        ...(denyStops && { denyStops }),
       },
       next,
     );
@@ -4564,7 +4442,7 @@ export class Sessions implements ToolSessions {
       const parent = this.#get(next.parent);
       const title = this.#childTitle(live, parent);
       const line = `Subagent "${title}" (${next.id}) is waiting for an answer to question ${open.id}. Use subagent_read to see it and session_answer to answer it.`;
-      this.#push(live, parent, { text: line, notice: line });
+      this.#push(live.record.id, parent, { text: line, notice: line });
     }
     this.#options.log(`Opened the ${request.kind} ${request.id} in session ${live.record.id}`);
   }
@@ -4716,7 +4594,37 @@ export class Sessions implements ToolSessions {
     this.#options.log(`Stored the agent's reference for session ${live.record.id}`);
   }
 
-  #changeReference(live: Live, reference: string | undefined): void {
+  /**
+   * Drops what the agent knows, so that its next turn begins a new conversation behind the same
+   * timeline. Changes nothing and answers false while the session works, waits for an answer or
+   * runs something in the background.
+   */
+  async startAfresh(id: string): Promise<boolean> {
+    const live = this.#get(id);
+    if (worksOrRuns(live) || openRequests(live).length) return false;
+    try {
+      this.#checkSwitch(id);
+    } catch (error) {
+      if (error instanceof MethodError) return false;
+      throw error;
+    }
+    const why = "a fresh conversation follows its full one";
+    const closing = this.#closeAgent(live, why);
+    this.#changeReference(live, undefined, why);
+    if (live.unwrittenContext) this.#clock.clearTimeout(live.unwrittenContext.timer);
+    live.unwrittenContext = undefined;
+    inTransaction(this.#options.db, () => this.#store.setContext(id, null));
+    live.record = { ...live.record, context: null };
+    this.#put(live);
+    await closing;
+    return true;
+  }
+
+  #changeReference(
+    live: Live,
+    reference: string | undefined,
+    why = "the agent could not find its conversation",
+  ): void {
     const { id, reference: old, copyOf, wentBack } = live.record;
     const taken = reference !== undefined && (copyOf ?? wentBack) !== undefined;
     inTransaction(this.#options.db, () => {
@@ -4735,9 +4643,7 @@ export class Sessions implements ToolSessions {
       ...(taken && { wentBack: undefined }),
     };
     if (reference === undefined) {
-      this.#options.log(
-        `Cleared the agent's reference for session ${live.record.id}: the agent could not find its conversation`,
-      );
+      this.#options.log(`Cleared the agent's reference for session ${live.record.id}: ${why}`);
     }
   }
 
@@ -5081,7 +4987,7 @@ export class Sessions implements ToolSessions {
       else if (live.hold === undefined) this.#startIdle(live);
     }
     turn.stop?.resolve();
-    if (parent && delivery) this.#push(live, parent, delivery);
+    if (parent && delivery) this.#push(live.record.id, parent, delivery);
     if (turn.move && !this.#closed) {
       if (outcome.kind === "done" && !this.#stopping.has(next.id))
         this.#moveAfterTurn(live, turn.move).catch(this.#escalate);
@@ -5090,7 +4996,9 @@ export class Sessions implements ToolSessions {
           next.id,
           live.secrets.scrub("Work was not moved because the turn did not finish normally."),
         );
-    } else if (outcome.kind === "done" && !this.#stopping.has(next.id)) this.#drain(live);
+    } else if (outcome.kind !== "stopped" && turn.instead !== undefined && !this.#closed)
+      this.#sendInstead(live, turn.instead);
+    else if (outcome.kind === "done" && !this.#stopping.has(next.id)) this.#drain(live);
   }
 
   #cleanPair(live: Live, parent: Live, text: string) {
@@ -5133,13 +5041,34 @@ export class Sessions implements ToolSessions {
     };
   }
 
+  /** Wakes the session that started work on another computer. */
+  reportFromAway(child: string, starter: string, report: { text: string; notice: string }): void {
+    this.#push(child, this.#get(starter), report);
+  }
+
+  /** Shows a run of work on another computer in the session that started it, or its next state. */
+  showAwayRun(starter: string, content: Subagent, run?: AwayRun) {
+    const live = this.#get(starter);
+    const now = this.#clock.now();
+    const next = { ...live.record };
+    let shown = run;
+    live.timeline.commit(() => {
+      if (run) live.timeline.finishChild(run, content, now);
+      else shown = live.timeline.startChild(undefined, content, now);
+      next.seq = live.timeline.seq;
+      this.#store.updateSession(next);
+    });
+    live.record = next;
+    this.#put(live);
+    return shown;
+  }
+
   #push(
-    live: Live,
+    child: string,
     parent: Live,
     { text, notice, id }: { text: string; notice: string; id?: string },
   ) {
     const session = parent.record.id;
-    const child = live.record.id;
     const version = parent.stopVersion;
     const followUp = !!parent.turn;
     if (this.#closed || this.#stopping.has(session)) return;
@@ -5220,12 +5149,13 @@ export class Sessions implements ToolSessions {
       ...from,
       state: openRequests(live).length ? "needs-you" : "working",
       limit: undefined,
+      guidedFromAway: this.#staysGuided(live, input),
     };
     this.#cancelIdle(live);
     const parent = next.parent ? this.#get(next.parent) : undefined;
     live.timeline.beginTurn();
     let run: Turn["run"];
-    let cutOff: string | undefined;
+    let cutOff: Turn["cutOff"];
     Timeline.commitAll(parent ? [live.timeline, parent.timeline] : [live.timeline], () => {
       if (cut) {
         Object.assign(next, this.#cut(live, cut, true), { state: next.state });
@@ -5237,15 +5167,23 @@ export class Sessions implements ToolSessions {
       if (parent)
         run = parent.timeline.startChild(next.id, this.#childItem(live, parent, next.title), now);
       if (entry !== undefined) this.#store.removeEntry(live.record.id, entry);
-      const left = this.#cutOff.left(next.id);
+      const left = this.#leftOff(next.id);
       const goesOn = input.kind === "message" && input.automatic === "restart";
       const told = left && input.kind === "message" && (goesOn || !input.text.startsWith("/"));
       if (told) {
-        const notice = { kind: "notice", text: cutOffNotice(left) } as const;
+        const cut = goesOn ? left : { ...left, again: false };
+        const notice = { kind: "notice", text: cutOffNotice(cut) } as const;
         const starts = goesOn && ({ startsTurn: true } as const);
         const { seq } = live.timeline.addNow(randomUUID(), { ...notice, ...starts }, now);
         if (goesOn) firstSeq = seq;
-        else cutOff = cutOffPrompt(left);
+        else {
+          const lost = left.turn === "goes-on" ? left.message : undefined;
+          const ids = lost?.attachments ?? [];
+          cutOff = {
+            text: cutOffPrompt(cut, lost?.text, input.text.length),
+            attachments: this.#stillStored(live, ids, input.attachments),
+          };
+        }
       }
       this.#cutOff.turnBegins(next.id, { goesOn, told: !!told });
       if (input.kind === "own") {
@@ -5295,6 +5233,13 @@ export class Sessions implements ToolSessions {
             if (entry) this.#releaseWatch(live, entry, firstSeq);
             else input.watch?.accepted(undefined, firstSeq);
           }
+        } else if (input.automatic === "mission") {
+          const { text, news } = input;
+          firstSeq = live.timeline.addNow(
+            randomUUID(),
+            { kind: "user", turn, text, news },
+            now,
+          ).seq;
         } else if (input.automatic !== "restart") {
           if (!entry && !input.origin) this.#resetWatch(live);
           live.timeline.withSender(input.origin?.session ?? null, () =>
@@ -5351,7 +5296,10 @@ export class Sessions implements ToolSessions {
       ),
     };
     if (input.kind === "message") {
-      this.#options.attachments.hold(turn, ids(input.attachments));
+      this.#options.attachments.hold(
+        turn,
+        ids([...(cutOff?.attachments ?? []), ...input.attachments]),
+      );
       if (adapter.id === "opencode" && next.reference === undefined && !next.copyOf) {
         if (this.#options.titleWriter?.())
           turn.firstTitle = { title: from.title ?? firstTitle(input.text) };
@@ -5359,11 +5307,12 @@ export class Sessions implements ToolSessions {
           turn.firstTitle = { title: from.title, message: prefix(input.text, 2000) };
       }
     }
-    if (input.kind === "message" && (!input.automatic || input.origin))
+    if (input.kind === "message" && (!input.automatic || input.origin)) {
       live.hops =
         input.automatic === "schedule" && input.origin?.session === live.record.id
           ? Math.max(live.hops, input.origin.hops)
           : (input.origin?.hops ?? 0);
+    }
     live.turn = turn;
     live.suggestion = undefined;
     live.usageTurn = { seq: firstSeq, at: null, record: turn.record };
@@ -5521,6 +5470,10 @@ export class Sessions implements ToolSessions {
     const entry = live.queue.find((queued) => queued.id === id);
     if (entry?.kind !== "steer" || !this.#canDeliver(live, entry)) return;
     live.hops = Math.max(live.hops, entry.origin?.hops ?? 0);
+    if (!live.record.guidedFromAway && this.#guides(entry.origin?.session)) {
+      live.record = { ...live.record, guidedFromAway: true };
+      this.#store.updateSession(live.record);
+    }
     this.#options.attachments.hold(turn, ids(attachments));
     try {
       const prompt = entry.origin ? text : this.#withNote(live, turn, id, text);
@@ -5730,159 +5683,21 @@ export class Sessions implements ToolSessions {
     this.#options.log(`A ${trigger} compaction of session ${sessionId} ended as ${status}`);
   }
 
-  #safeText(text: string, agent?: string, project?: string) {
-    if (agent || project) {
-      const stored = new GivenSecrets();
-      try {
-        const agentValues = agent ? this.#options.variables?.(agent) : undefined;
-        const projectValues = project ? this.#options.projectVariables?.(project) : undefined;
-        stored.addVariables(0, [
-          ...(agentValues?.secrets ?? []),
-          ...(projectValues?.secrets ?? []),
-        ]);
-      } catch {
-        return false;
-      }
-      if (stored.scrub(text) !== text) return false;
-    }
-    for (const sessions of [this.#sessions, this.#heldArchived]) {
-      for (const { secrets } of sessions.values()) if (secrets.scrub(text) !== text) return false;
-    }
-    return true;
-  }
-
-  #writer(
-    agent: string | undefined,
-    project: string | undefined,
-    operation: "title" | "branchName" | "pullRequestText" | "commitText" | "cleanUp",
-    instructions = "",
-  ) {
-    const choice = this.#options.titleWriter?.();
-    if (choice === "api") {
-      const write = this.#options.titleApi?.writer(operation, instructions);
-      const safe = (text: string) => this.#safeText(text, agent, project);
-      const title = async ({ text, signal }: TitleOptions) => {
-        signal.throwIfAborted();
-        if (!write || !safe(text) || (instructions && !safe(instructions))) throw new Error();
-        try {
-          return await write(text, signal);
-        } catch (error) {
-          if (error instanceof MethodError && !signal.aborted) this.#options.log(error.message);
-          throw error;
-        }
-      };
-      return { id: undefined, title, safe, different: true };
-    }
-    const id = choice?.agent ?? agent;
-    if (!id) return;
-    const adapter = this.#adapters.get(id);
-    if (!adapter) return;
-    const branch = adapter.branchName?.bind(adapter);
-    const write =
-      operation === "branchName"
-        ? branch && ((options: TitleOptions) => branch({ ...options, instructions }))
-        : adapter[operation]?.bind(adapter);
-    if (!write) return;
-    const different = id !== agent;
-    const safe = (text: string) =>
-      different
-        ? this.#safeText(text, agent, project)
-        : operation !== "cleanUp" || this.#safeText(text);
-    const title = async (options: TitleOptions) => {
-      if (choice) {
-        const { env, clean, signal } = options;
-        signal.throwIfAborted();
-        const check = await Promise.race([
-          new Promise<never>((_, reject) => {
-            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-          }),
-          this.#options.writerChecks?.get(adapter) ?? adapter.check({ env, clean, signal }),
-        ]);
-        signal.throwIfAborted();
-        if (check.state !== "ready" || !safe(options.text) || (instructions && !safe(instructions)))
-          throw new Error();
-      }
-      const request = {
-        ...options,
-        ...(choice?.model && { model: choice.model }),
-        ...(choice?.thinkingLevel && { thinkingLevel: choice.thinkingLevel }),
-      };
-      return write(request);
-    };
-    return { id, title, safe, different };
-  }
-
   dictationWriter(agent?: string, project?: string) {
-    const writer = this.#writer(agent, project, "cleanUp");
-    if (!writer) return;
-    const { safe } = writer;
-    return {
-      safe,
-      submit: (
-        text: string,
-        sent: number,
-        signal: AbortSignal,
-        complete: (result: CleanUpResult) => void,
-        finishDeadline = Infinity,
-      ) =>
-        this.#titles.cleanUp(
-          text,
-          sent,
-          writer.title,
-          { signal, safe, complete, finishDeadline },
-          writer.id,
-        ),
-    };
+    return this.#writers.dictation(agent, project);
   }
 
   pullRequestWriter(session: string) {
-    const writer = this.#gitWriter(session, "pullRequestText");
-    if (!writer.offered()) throw unavailablePullRequestText();
-    return writer;
+    return this.#writers.pullRequest(session);
   }
 
   commitWriter(session: string) {
-    return this.#gitWriter(session, "commitText");
-  }
-
-  #gitWriter(session: string, operation: "pullRequestText" | "commitText") {
-    const { record, secrets } = this.#get(session);
-    const { agent, title, worktree, project } = record;
-    let redacted = false;
-    return {
-      title,
-      worktree: worktree?.folder,
-      request: this.#store.firstRequest(session),
-      offered: () => !!this.#writer(agent, project, operation),
-      scrub: (text: string) => {
-        const clean = secrets.scrub(text);
-        redacted ||= clean !== text;
-        return clean;
-      },
-      write: (text: string, startedAt: number) => {
-        const writer = this.#writer(agent, project, operation);
-        if (!writer) {
-          if (operation === "pullRequestText") throw unavailablePullRequestText();
-          return Promise.resolve(undefined);
-        }
-        if ((writer.different && redacted) || !writer.safe(text)) return Promise.resolve(undefined);
-        const kind = operation === "commitText" ? "commit" : "pull_request";
-        return this.#titles.gitText(kind, text, startedAt, writer.title, writer.id);
-      },
-    };
+    return this.#writers.commit(session);
   }
 
   /** Undefined without an answer, also when the agent cannot name a branch. It never rejects. */
-  async branchName(
-    agent: string,
-    project: string,
-    hint: string,
-    instructions: string,
-    signal: AbortSignal,
-  ) {
-    const writer = this.#writer(agent, project, "branchName", instructions);
-    if (!writer || !writer.safe(hint) || !writer.safe(instructions)) return undefined;
-    return this.#titles.branchName(hint, this.#clock.now(), writer.title, signal, writer.id);
+  branchName(...params: Parameters<TextWriters["branchName"]>) {
+    return this.#writers.branchName(...params);
   }
 
   givenBase(session: string) {
@@ -6014,6 +5829,8 @@ export class Sessions implements ToolSessions {
     if (live.turn && live.turn.askedAt === undefined) data.workingSince = live.turn.workingSince;
     const shared = this.#options.shared?.(live.record.id);
     if (shared) data.shared = shared;
+    const mission = this.#options.mission?.(live.record.id, live.record.parent);
+    if (mission) data.mission = mission;
     const { entries } = live.background;
     if (entries.length && live.record.archivedAt === null) data.background = entries;
     const { wentBack } = live.record;
@@ -6286,6 +6103,19 @@ export class Sessions implements ToolSessions {
     return this.pages.show(session, input, secrets, signal);
   }
 
+  offerBuild(session: string, input: BuildInput, signal: AbortSignal): Promise<ToolOutcome> {
+    return this.builds.offer(session, input, this.#get(session).secrets, signal);
+  }
+
+  showProof(
+    session: string,
+    input: ProofInput,
+    signal: AbortSignal,
+    sources?: ProofSources,
+  ): Promise<ToolOutcome> {
+    return this.proofs.show(session, input, this.#get(session).secrets, signal, sources);
+  }
+
   /** Ordered after every version still waiting in a running turn. */
   addNotice(sessionId: string, text: string, source: "tool" | "cleanup" = "tool"): void {
     const live = this.#get(sessionId);
@@ -6538,48 +6368,19 @@ export class Sessions implements ToolSessions {
   }
 }
 
-const watchDelivery = Symbol("watch");
-export interface WatchDelivery {
-  number: string;
-  check: () => void;
-  accepted: (entry?: string, turn?: number) => void;
-}
-const jobDelivery = Symbol("job-ended");
-interface JobDelivery {
-  message: () => string;
-  id: string;
-  accepted: () => void;
-  check: () => void;
-}
-
 export const sender = Symbol("sending session");
-
-function failureCode(outcome: Extract<TurnOutcome, { kind: "failed" }>): FailureCode {
-  if (outcome.limit) return "usage_limit";
-  if (outcome.signedOut) return "signed_out";
-  return outcome.code ?? "agent_failed";
-}
-
-const automaticCauses = {
-  "limit-reset": "limit_reset",
-  schedule: "schedule",
-  "job-ended": "job",
-  watch: "watch",
-  restart: "restart",
-} as const;
-
-function causeOf(input: TurnInput) {
-  if (input.kind === "compact") return "compact";
-  if (input.kind === "own") return "background";
-  if (input.automatic) return automaticCauses[input.automatic];
-  return input.origin || input.report !== undefined ? "session" : "message";
-}
 
 export class ActionError extends MethodError {}
 
 export class SessionLimitError extends ActionError {}
 
 type SentMessage = { delivery: "started" } | { delivery: "queued" | "steered"; entry: string };
+
+export interface AwayRun {
+  id: string;
+  seq: number;
+  time: number;
+}
 
 interface ChildStart {
   parent: string;
@@ -6642,70 +6443,12 @@ function queueKind(delivery: Delivery): QueueKind | undefined {
   }
 }
 
-function session(
-  record: SessionRecord,
-  oldest: OpenRequest | undefined,
-  queued: number,
-  hold?: SessionHold,
-  suggestion?: string,
-  line: SessionLine | null = null,
-): Session {
-  return {
-    id: record.id,
-    data: {
-      project: record.project,
-      agent: record.agent,
-      ...(record.earlierAgents && { earlierAgents: [...record.earlierAgents] }),
-      title: record.title,
-      startedBy: record.startedBy ?? null,
-      ...(record.schedule && { schedule: record.schedule }),
-      ...((record.parent || !record.pullRequest) && { parent: record.parent ?? null }),
-      state: hold !== undefined && !turnRuns(record.state) ? "working" : record.state,
-      created: record.created,
-      lastActivity: record.lastActivity,
-      mode: record.mode,
-      model: record.model,
-      thinkingLevel: record.thinkingLevel,
-      ...(record.agent === "claudecode" && record.fast && { fast: true }),
-      ...(record.ultracode && { ultracode: true }),
-      context: record.context,
-      ...(record.plan && { plan: [...record.plan] }),
-      ...(suggestion !== undefined &&
-        oldest === undefined &&
-        hold === undefined &&
-        !turnRuns(record.state) && { suggestion }),
-      request:
-        oldest === undefined
-          ? null
-          : { id: oldest.id, kind: oldest.kind, at: oldest.at, seq: oldest.seq },
-      line,
-      queue: { count: queued, version: record.queueVersion },
-      hold: hold === undefined ? null : { reason: hold.reason, until: hold.until },
-      unread: record.unread !== null,
-      pinnedAt: record.archivedAt === null ? record.pinnedAt : null,
-      snoozedUntil: record.snoozedUntil,
-      ...((limitWait(record) || !record.pullRequest) && { limitWait: limitWait(record) }),
-      ...((record.archivedAt !== null || !record.pullRequest) && { archivedAt: record.archivedAt }),
-      pullRequest: record.pullRequest,
-      ...(record.links && { links: record.links }),
-      worktree:
-        record.worktree === null
-          ? null
-          : { branch: record.worktree.branch, state: record.worktree.state },
-    },
-  };
-}
-
 function higher(mode: PermissionMode, ceiling: PermissionMode) {
   return permissionModes.indexOf(mode) > permissionModes.indexOf(ceiling);
 }
 
 function oneLine(text: string, max: number) {
   return cutString(text.replace(/[\p{Cc}\u2028\u2029]/gu, " "), max);
-}
-
-function turnRuns(state: SessionState): boolean {
-  return state === "working" || state === "needs-you";
 }
 
 function afterActivity(unread: Unread, seq: number): Unread {
@@ -6757,26 +6500,4 @@ function closeStored(
   return data.kind === "compaction"
     ? { item: closedItem, compaction: data.trigger }
     : { item: closedItem };
-}
-
-function errorKind(error: unknown): string {
-  for (const kind of [
-    TypeError,
-    RangeError,
-    ReferenceError,
-    SyntaxError,
-    URIError,
-    EvalError,
-    Error,
-  ])
-    if (error instanceof kind) return kind.name;
-  return typeof error;
-}
-
-function diagnostic(text: string): string {
-  return text.includes(handoverOpening) ? "The agent could not complete the request." : text;
-}
-
-function describe(error: unknown): string {
-  return diagnostic(error instanceof Error ? error.message : String(error));
 }

@@ -85,6 +85,8 @@ class AttachFixture(temporary: TemporaryFolder) : Closeable {
         limits: AttachLimits = AttachLimits(),
         client: SshClient = SshlibClient(),
         hubWays: HubWays = HubWays(),
+        learnedWays: LearnedWays? = null,
+        acceptsWay: (Address) -> Boolean = ::leadsElsewhere,
     ) =
         ConnectionParts(
             client,
@@ -97,6 +99,8 @@ class AttachFixture(temporary: TemporaryFolder) : Closeable {
             limits,
             random = shortestWaits,
             hubWays = hubWays,
+            learnedWays = learnedWays,
+            acceptsWay = acceptsWay,
         )
 
     fun pin(server: TestSshServer) {

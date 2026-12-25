@@ -50,6 +50,7 @@ import io.github.wilsonwan.whaleshark.protocol.gitDiff as diffCall
 import io.github.wilsonwan.whaleshark.protocol.gitStatus as statusCall
 import io.github.wilsonwan.whaleshark.protocol.goOnAfterLimit
 import io.github.wilsonwan.whaleshark.protocol.iconChoices as iconChoicesCall
+import io.github.wilsonwan.whaleshark.protocol.keepSession
 import io.github.wilsonwan.whaleshark.protocol.listAgents
 import io.github.wilsonwan.whaleshark.protocol.listBases
 import io.github.wilsonwan.whaleshark.protocol.listCommands
@@ -202,6 +203,7 @@ class SessionActions(
     val readAloud = ReadAloudCalls(client, dispatcher)
     val terminals = TerminalCalls(client, dispatcher)
     val devices = DeviceCalls(client, dispatcher, terminals::transfer)
+    val builds = BuildCalls(client, dispatcher, terminals::transfer)
     val sideChats = SideChatCalls(client, dispatcher)
     val goingBack = GoingBackCalls(client, dispatcher)
     private val timelines = Timelines(client, owner, dispatcher, random, log)
@@ -713,6 +715,9 @@ class SessionActions(
 
         suspend fun pin(session: String, pinned: Boolean) =
             client.call(pinSession(session, pinned), writeOn = connection)
+
+        suspend fun keep(session: String, kept: Boolean) =
+            client.call(keepSession(session, kept), writeOn = connection)
 
         suspend fun archive(session: String, archived: Boolean) =
             client.call(archiveSession(session, archived), writeOn = connection)

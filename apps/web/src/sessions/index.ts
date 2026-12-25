@@ -69,7 +69,7 @@ export {
 export { showDetails, useAskedDetails } from "./details";
 export { Dot, sentenceOf, states, stateText, TitleText } from "./look";
 export { useMinuteClock } from "./minute-clock";
-export { openSession } from "./open";
+export { openSession, placeOf as placeOfSession, showSession } from "./open";
 export { whenListed } from "./when-listed";
 export {
   appFailures,
@@ -87,10 +87,20 @@ export {
 export { linkedPullColor, pullRequestIcons, pullRequestLook } from "./pull-request-look";
 export { hasFeature, ready } from "./ready";
 export { newKey } from "./message-key";
-export { matchingSessions, type SessionMatch } from "./search";
+export { sessionOn } from "./across";
+export { ownerOf, ownSessions } from "./owner";
+export { openRuns, runOf, runState, type RunState } from "./runs";
+export { matchingSessions, ownerBadge, type SessionMatch } from "./search";
 export { timelineItem } from "./server-items";
-export { families, type Families, runningBelow, sessionTitle } from "./subagents";
+export { families, type Families, listFamilies, runningBelow, sessionTitle } from "./subagents";
 export { aheadText, agoText, dayText, sinceText, untilText } from "./time";
 export { displayTitle, newSessionTitle } from "./title";
 export { WatchActions } from "./watch-actions";
 export { missingMachine, splitId, translated } from "./whole-id";
+export {
+  type MissionDetail,
+  MissionError,
+  type MissionMethod,
+  type MissionRow,
+  type Missions,
+} from "./mission-store";

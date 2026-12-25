@@ -9,7 +9,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.retain.retain
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +27,11 @@ internal class EditedPrompt(val id: String?, name: String, text: String) {
     var text by mutableStateOf(text)
     var problem by mutableStateOf<String?>(null)
 
+    private val beginning = name to text
+
+    val changed
+        get() = name to text != beginning
+
     val complete
         get() = name.isNotBlank() && text.isNotBlank()
 
@@ -41,18 +45,26 @@ internal class EditedPrompt(val id: String?, name: String, text: String) {
     }
 }
 
-/** The saved prompts. A new one begins with the [text] of the box. */
+/**
+ * The saved prompts. A new one begins with the [text] of the box. A changed form that is open when
+ * the sheet closes is there again the next time.
+ */
 @Composable
 internal fun PromptSheet(text: String, close: () -> Unit, pick: (String) -> Unit) {
     val prompts = LocalSharers.current.settings.prompts
-    var edited by retain { mutableStateOf<EditedPrompt?>(null) }
+    val keeper = checkNotNull(LocalPromptKeeper.current)
+    var edited by keeper::edited
+    val leave = {
+        if (edited?.changed == false) edited = null
+        close()
+    }
     val title =
         when {
             edited == null -> "Saved prompts"
             edited?.id == null -> "New prompt"
             else -> "Change prompt"
         }
-    Sheet(title, close, heading = false, middle = true) {
+    Sheet(title, leave, heading = false, middle = true) {
         BackHandler(edited != null) { edited = null }
         val shown = edited
         if (shown == null) {
@@ -205,6 +217,8 @@ private fun ColumnScope.PromptFields(
 
 /** Makes a prompt of a message that stands in the conversation. */
 internal class PromptKeeper {
+    /** The form among the saved prompts. */
+    var edited by mutableStateOf<EditedPrompt?>(null)
     private var offered by mutableStateOf<EditedPrompt?>(null)
 
     fun keep(text: String) {

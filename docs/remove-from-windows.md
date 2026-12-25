@@ -11,7 +11,7 @@ Whaleshark then no longer starts when you sign in, and phones can no longer conn
 Whaleshark never deletes your work without you. These stay, and are there again if you install it
 later:
 
-- **Linux**, with your projects, your sessions, the server and the agents with their sign-ins.
+- **Linux**, with your folders, your sessions, the server and the agents with their sign-ins.
 - **The app's own settings**, a few megabytes in `%APPDATA%\whaleshark`.
 - **The rules in the firewall of Windows**, if you added a phone. They let nothing in without
   Whaleshark. You can
@@ -19,7 +19,7 @@ later:
 
 ## Delete Linux too
 
-**This deletes every project, session and file in that Linux, and cannot be undone.** Push your work
+**This deletes every folder, session and file in that Linux, and cannot be undone.** Push your work
 to GitHub or copy it to a Windows folder first. In File Explorer, the files are under **Linux**.
 
 Do this only if Whaleshark set Linux up for you. If you had Linux before, your own things are in it.

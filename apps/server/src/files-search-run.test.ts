@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { existsSync, readdirSync, readFileSync, watch } from "node:fs";
+import { existsSync, readFileSync, watch } from "node:fs";
 import { dirname, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { errorCode } from "@whaleshark/protocol";
@@ -14,6 +14,7 @@ import {
 import { maxRunningGit } from "./git-run.ts";
 import { initRepository, pathWith, writeGitWrapper } from "./git-test-support.ts";
 import { MethodError } from "./method-error.ts";
+import { endProcessesWith } from "./test-processes.ts";
 import { searchTimedOutMessage } from "./files-search.ts";
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -24,22 +25,8 @@ const superseded = () => new MethodError(errorCode.superseded, "A newer search r
 
 const bins: string[] = [];
 
-afterEach(() => {
-  for (const bin of bins.splice(0)) {
-    if (!existsSync(bin)) continue;
-    for (const name of readdirSync(bin)) {
-      if (!name.endsWith(".pid")) continue;
-      const pid = Number(readFileSync(join(bin, name), "utf8"));
-      if (!Number.isInteger(pid) || pid <= 1) continue;
-      for (const target of [-pid, pid]) {
-        try {
-          process.kill(target, "SIGKILL");
-        } catch {
-          continue;
-        }
-      }
-    }
-  }
+afterEach(async () => {
+  for (const bin of bins.splice(0)) await endProcessesWith(bin);
 });
 
 function holding(...holds: ("grep" | "rev-parse")[]): HarnessOptions {

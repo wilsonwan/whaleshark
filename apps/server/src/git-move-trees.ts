@@ -60,8 +60,7 @@ export class MoveGit {
     const read = (args: string[]) =>
       this.run({ cwd: this.cwd, args, maxStdout: maxSmallOutputBytes, overflow: "fail" });
     const rev = await read(["rev-parse", "-q", "--verify", "HEAD^{commit}"]);
-    if (rev.code === 1)
-      throw new MethodError(errorCode.notFound, "The project's folder has no commit yet.");
+    if (rev.code === 1) throw new MethodError(errorCode.notFound, "The folder has no commit yet.");
     const [commit] = outputLines(rev.stdout, 1);
     if (rev.code !== 0 || !commit || !oidPattern.test(commit)) throw unsafe();
     const sym = await read(["symbolic-ref", "-q", "HEAD"]);

@@ -724,7 +724,7 @@ function ItemColumnsSample({ className }: { className: string }) {
         main={<p>Look for new versions of our packages, and run the tests with them.</p>}
         aside={
           <>
-            <DetailSection title="Project" edit={{ label: "Edit project", run: noop }}>
+            <DetailSection title="Folder" edit={{ label: "Edit folder", run: noop }}>
               <span className="text-small">shop-api</span>
             </DetailSection>
             <DetailSection title="Labels" empty />

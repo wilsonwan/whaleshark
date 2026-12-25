@@ -66,6 +66,8 @@ function startOf(row: TimelineRow): number {
       return row.calls[0]!.seq;
     case "changes":
       return row.edits.at(-1)!.seq;
+    case "news":
+      return startOf(row.rows[0]!);
     case "work":
       return startOf(row.steps[0]!);
     case "request":

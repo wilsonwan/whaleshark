@@ -13,6 +13,7 @@ import { createWorkspace, openSettings, renderApp } from "../test/app";
 import { useFastClock } from "../test/fast-clock";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, machine } from "../test/server";
+import { restoreRealTimers } from "../test/timers";
 import { AccessCards } from "./AccessCards";
 import type { AccessCard } from "./answering";
 import { OtherComputersProvider } from "./context";
@@ -300,7 +301,7 @@ test("a card names the device and the computers, and takes no press in its first
     act(() => shown.getByRole<HTMLButtonElement>("button", { name: "Don’t let in" }).click());
     expect(answer).toHaveBeenLastCalledWith("c1", false);
   } finally {
-    vi.useRealTimers();
+    restoreRealTimers();
   }
 });
 

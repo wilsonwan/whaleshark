@@ -1,9 +1,9 @@
-import type { EventName, MethodName } from "@whaleshark/protocol";
+import { proofsFeature, type EventName, type MethodName } from "@whaleshark/protocol";
 
 /** The feature flag of recordings: attachments of the kind `audio`, and `attachments.read`. */
 export const audioFeature = "audio-attachments";
 
-/** The replies and events that can hold a message's attachments. */
+/** The replies and events that can hold a message's attachments or the items of a timeline. */
 const carriers: ReadonlySet<string> = new Set<MethodName | EventName>([
   "timeline.fetch",
   "timeline.subscribe",
@@ -13,41 +13,68 @@ const carriers: ReadonlySet<string> = new Set<MethodName | EventName>([
   "attachments.upload",
 ]);
 
-/** Whether a reply to the method, or an event of the name, can hold a recording. */
-export function carriesAttachments(name: string): boolean {
+/** Whether a reply to the method, or an event of the name, can hold what an older client does not know. */
+export function carriesNewerKinds(name: string): boolean {
   return carriers.has(name);
 }
 
-function isRecording(value: object): value is { kind: "audio" } {
-  const fields = value as Record<string, unknown>;
-  return fields.kind === "audio" && typeof fields.id === "string" && "mediaType" in fields;
-}
+type Fields = Record<string, unknown>;
 
 /**
- * The value with each recording in it shown as a `file`, for a client that does not know the kind
- * `audio`. Parts that hold none are the same objects as before.
+ * The value with `replace` done to each object in it, from the outside in, where it gives another
+ * one. Parts without such an object are the same objects as before.
  */
-export function withoutRecordings<T>(value: T): T {
+function replaced<T>(value: T, replace: (fields: Fields) => Fields | undefined): T {
   if (typeof value !== "object" || value === null) return value;
   if (Array.isArray(value)) {
     let changed = false;
     const next = value.map((item: unknown) => {
-      const shown = withoutRecordings(item);
+      const shown = replaced(item, replace);
       if (shown !== item) changed = true;
       return shown;
     });
     return (changed ? next : value) as T;
   }
-  if (isRecording(value)) {
-    const { durationMs: _length, ...rest } = value as Record<string, unknown>;
-    return { ...rest, kind: "file", mediaType: null } as T;
-  }
+  const other = replace(value as Fields);
+  if (other) return other as T;
   let changed = false;
-  const next: Record<string, unknown> = {};
-  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    const shown = withoutRecordings(item);
+  const next: Fields = {};
+  for (const [key, item] of Object.entries(value as Fields)) {
+    const shown = replaced(item, replace);
     if (shown !== item) changed = true;
     next[key] = shown;
   }
   return (changed ? next : value) as T;
+}
+
+function recordingAsFile(fields: Fields): Fields | undefined {
+  if (fields.kind !== "audio" || typeof fields.id !== "string" || !("mediaType" in fields)) return;
+  const { durationMs: _length, ...rest } = fields;
+  return { ...rest, kind: "file", mediaType: null };
+}
+
+function proofAsNotice(fields: Fields): Fields | undefined {
+  if (fields.kind !== "proof" || typeof fields.proof !== "string") return;
+  const { id, seq, rev, time, title, advice } = fields;
+  const text = `${String(title)}: ${String(advice)}\n\nUpdate this app to look at it.`;
+  return { id, seq, rev, time, kind: "notice", text };
+}
+
+/**
+ * The value as a client with these features understands it: each recording is a `file` for one that
+ * does not know the kind `audio`, and each proof a notice for one that does not know proofs.
+ */
+export function forFeatures<T>(value: T, features: readonly string[]): T {
+  const ways = [
+    ...(features.includes(audioFeature) ? [] : [recordingAsFile]),
+    ...(features.includes(proofsFeature) ? [] : [proofAsNotice]),
+  ];
+  if (!ways.length) return value;
+  return replaced(value, (fields) => {
+    for (const way of ways) {
+      const shown = way(fields);
+      if (shown) return shown;
+    }
+    return undefined;
+  });
 }

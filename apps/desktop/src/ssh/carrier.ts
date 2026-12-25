@@ -1,7 +1,7 @@
 import { linux, type Platform } from "../platform";
 import type { ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
-import type { AttemptKind, Carrier, CarrierEvents, OpenCarrier } from "../server-connection";
+import type { AttemptKind, CarrierEvents, OpenCarrier } from "../server-connection";
 import type { FailureOutcome } from "../server-state";
 import type { AskpassServer, Lead, SignIn } from "./askpass-server";
 import { sshArguments, sshSpawnOptions, type Trust } from "./command";
@@ -13,7 +13,15 @@ import { KeptSignIn } from "./kept-sign-in";
 import { sameHostKey, type KnownKeys } from "./known-keys";
 import { opensshMissingMessage, windowsMissingMessage, type OpenSshCheck } from "./openssh";
 import type { Spawn } from "./run-limited";
+import { Race, type AttemptRun, type RunOptions } from "./race";
 import type { Printed, Transport } from "./transport";
+import {
+  sameWay,
+  wayKey,
+  wayName,
+  type AcceptsWay,
+  type PlacedWay,
+} from "../../../../packages/ways/src/ways";
 
 const statusPrefix = "WHALESHARK-ATTACH ";
 /** A machine's login script can print before the status line. */
@@ -23,6 +31,8 @@ export const statusDeadlineMs = 30_000;
 export const maxStderrBytes = 16 * 1024;
 /** A computer that the hub leads to may take this long to answer at its address before that. */
 export const directSeconds = 4;
+/** An address that the server told, and that the computer may have left since. */
+const learnedSeconds = 8;
 const killAfterMs = 2_000;
 const drainAfterExitMs = 2_000;
 
@@ -144,6 +154,9 @@ export interface SshCarrierDeps extends Omit<CarrierDeps, "transport"> {
   /** For an entry with its own host keys. */
   trust?: (entry: MachineEntry) => Trust;
   knownKeys?: KnownKeys;
+  /** For an address that the server told. Without it, only the way of the connection is used. */
+  trustWays?: (entry: Pick<MachineEntry, "id" | "hostKeys" | "ownKey">) => Trust;
+  acceptsWay?: AcceptsWay;
   hubWays?: Pick<HubWays, "leadsTo" | "open" | "ledTo">;
 }
 
@@ -156,7 +169,14 @@ export async function launcherFor(deps: SshCarrierDeps) {
   return deps.platform?.sshMultiplexing === false ? [] : (deps.launcher?.() ?? []);
 }
 
-export function sshTransport(deps: SshCarrierDeps): Transport {
+const slotId = (id: string, way: PlacedWay | undefined) => (way ? `${id}-${way.slot}` : id);
+
+export interface SshTransport extends Transport {
+  /** Names the control socket of the `ssh` that connected last. */
+  controlId(id: string): string;
+}
+
+export function sshTransport(deps: SshCarrierDeps): SshTransport {
   const windows = deps.platform?.sshMultiplexing === false;
   const { prompts } = deps;
   const pinned = ({ hostKeys, name }: MachineEntry) => (hostKeys ? name : undefined);
@@ -176,6 +196,17 @@ export function sshTransport(deps: SshCarrierDeps): Transport {
   let isHubInDoubt = false;
   /** The address had little time to answer, although the hub was not connected yet. */
   let hasHurried = false;
+  /** The learned way at which the computer answered last. A setup command takes the same one. */
+  let usedWay: PlacedWay | undefined;
+  const refused = new Set<string>();
+  let waysTrust: Promise<Trust | undefined> | undefined;
+  /** Only the host keys that this computer accepts already at the address of the connection. */
+  const trustWays = async (): Promise<Trust | undefined> => {
+    const entry = deps.entry();
+    const { id, ownKey } = entry;
+    const hostKeys = entry.hostKeys ?? (await deps.knownKeys?.(entry)) ?? [];
+    return hostKeys.length ? deps.trustWays?.({ id, hostKeys, ownKey }) : undefined;
+  };
   const mayHurry = (serverId: string | undefined) => {
     if (hasHub()) return !isHubInDoubt;
     if (hasHurried || !serverId || !deps.hubWays?.ledTo.includes(serverId)) return false;
@@ -183,21 +214,43 @@ export function sshTransport(deps: SshCarrierDeps): Transport {
   };
   return {
     label: "SSH",
-    async open(purpose, { person, shared, throughHub = false }) {
-      if (purpose === "attach") isThroughHub = throughHub;
+    controlId: (id) => slotId(id, usedWay),
+    ways() {
+      const { serverId, ways = [], lastWay } = deps.entry();
+      if (!serverId || !deps.trustWays) return undefined;
+      const usable = ways.flatMap((way, slot): PlacedWay[] =>
+        deps.acceptsWay?.(way) && !refused.has(wayKey(way)) ? [{ ...way, slot }] : [],
+      );
+      if (!usable.length) return undefined;
+      waysTrust = trustWays().catch(() => undefined);
+      const last = usable.find((way) => sameWay(way, lastWay));
+      const rest = usable.filter((way) => way !== last);
+      return { order: last ? [last, undefined, ...rest] : [undefined, ...rest], server: serverId };
+    },
+    refuse: (way) => void refused.add(wayKey(way)),
+    async open(purpose, { person: isAskable, shared, throughHub = false, way: given }) {
+      if (purpose === "attach" && !given) {
+        isThroughHub = throughHub;
+        usedWay = undefined;
+      }
+      const way = given ?? usedWay;
+      const person = isAskable && !way;
       const check = await deps.openssh();
       if (!check.ok) return refuse("openssh", check.message);
       if (windows && !check.program) return refuse("openssh", windowsMissingMessage);
       const entry = deps.entry();
-      const control = controlFor(deps, entry.id);
+      const control = controlFor(deps, slotId(entry.id, way));
       if (!control.ok) return refuse("control-path", control.message);
       const client = shared && !windows;
       let trust: Trust | undefined;
       try {
-        if (entry.hostKeys) trust = deps.trust?.(entry);
+        if (way && !client) trust = await waysTrust;
+        else if (entry.hostKeys) trust = deps.trust?.(entry);
       } catch {
         trust = undefined;
       }
+      if (way && !client && !trust)
+        return refuse("no-host-key", "No host key of this computer is known.");
       if (entry.hostKeys && !trust)
         return refuse("host-keys", "Whaleshark could not write its files for this connection.");
       const { expected } = entry;
@@ -221,10 +274,13 @@ export function sshTransport(deps: SshCarrierDeps): Transport {
       }
       const command = sshArguments(entry, control.path, {
         lead: lead?.askpass,
+        way: client ? undefined : way,
         ...(purpose === "attach" &&
           !throughHub &&
           !client &&
-          mayHurry(entry.serverId) && { connectSeconds: directSeconds }),
+          (way
+            ? { connectSeconds: hasHub() ? directSeconds : learnedSeconds }
+            : mayHurry(entry.serverId) && { connectSeconds: directSeconds })),
         trust,
         platform: deps.platform,
         person,
@@ -269,7 +325,10 @@ export function sshTransport(deps: SshCarrierDeps): Transport {
         outcome.state === "needs-person" || (code !== null && code !== sshFailedExit);
       return hasAnswered ? { classification, outcome } : undefined;
     },
-    answered: () => {
+    answered: (way) => {
+      usedWay = way;
+      if (way) return;
+      refused.clear();
       hasHurried = false;
       if (isThroughHub) isHubInDoubt = false;
     },
@@ -341,13 +400,16 @@ export const noAnswerMessage = (name: string) => `${name} did not answer within 
 
 type Phase = "waiting" | "status" | "ending" | "pipe" | "done";
 
-class Run implements Carrier {
+class Run implements AttemptRun {
   #deps: CarrierDeps;
   #events: CarrierEvents;
   #phase: Phase = "waiting";
   #closed = false;
   #draining = false;
   readonly #kind: AttemptKind;
+  readonly #way: PlacedWay | undefined;
+  readonly #others: RunOptions["others"];
+  hasAnswered = false;
   #child: ChildProcess | undefined;
   #entry: ReturnType<CarrierDeps["entry"]> | undefined;
   #reader = new StatusReader();
@@ -383,14 +445,15 @@ class Run implements Carrier {
     kept: KeptSignIn,
     deps: CarrierDeps,
     events: CarrierEvents,
-    previous: Promise<void>,
-    kind: AttemptKind,
+    { previous, kind, way, others }: RunOptions,
   ) {
     this.#kept = kept;
     this.#deps = deps;
     this.#events = events;
     this.exited = new Promise((resolve) => (this.#resolveExited = resolve));
     this.#kind = kind;
+    this.#way = way;
+    this.#others = others;
     this.#beginSignIn();
     void this.#start(previous);
   }
@@ -411,13 +474,14 @@ class Run implements Carrier {
   async #start(previous?: Promise<void>): Promise<void> {
     const { transport } = this.#deps;
     const kind = this.#kind;
-    const shared = !this.#direct && this.#kept.live;
+    const shared = !this.#direct && !this.#way && this.#kept.live;
     const person = !shared && kind === "person" && !!transport.signIn;
     const opened = await transport.open("attach", {
       kind,
       person,
       shared,
       ...(this.#direct && { throughHub: true }),
+      ...(this.#way && { way: this.#way }),
     });
     if (this.#closed) return this.#resolveExited();
     this.#entry = this.#deps.entry();
@@ -552,7 +616,8 @@ class Run implements Carrier {
         break;
     }
     const status = parseStatus(scan.text);
-    if (!this.#draining) this.#deps.transport.answered?.();
+    this.hasAnswered = true;
+    if (!this.#draining) this.#deps.transport.answered?.(this.#way);
     switch (status.kind) {
       case "ok":
         if (this.#draining) return;
@@ -598,15 +663,27 @@ class Run implements Carrier {
     const { transport } = this.#deps;
     const printed = { stdout: this.#stdout, stderr: this.#stderr };
     this.#phase = "ending";
+    if (code === usageExit) {
+      this.#endSignIn();
+      this.hasAnswered = true;
+      return this.#fail("old-server", { state: "not-installed", reason: "old" }, exit);
+    }
+    if (this.#way) {
+      const refusal = transport.explainThroughHub?.(printed, code);
+      const outcome = refusal?.outcome ?? { state: "unavailable" as const, message: "" };
+      return this.#fail(refusal?.classification ?? "unreachable", outcome, exit);
+    }
+    if (this.#others) {
+      this.#endSignIn();
+      await this.#others();
+      if (this.#closed) return;
+    }
     if (!this.#direct && transport.hasHubWay?.(printed, code)) {
       this.#endSignIn();
       this.#direct = { printed, code };
       return this.#startAgain();
     }
     this.#endSignIn();
-    if (code === usageExit) {
-      return this.#fail("old-server", { state: "not-installed", reason: "old" }, exit);
-    }
     if (this.#direct) {
       const refusal = transport.explainThroughHub?.(printed, code);
       if (!refusal) return this.#failDirect("through-hub");
@@ -650,7 +727,7 @@ class Run implements Carrier {
     this.#endSignIn();
     if (keeps) this.#kept.keep(this.#child!);
     this.#deps.log(
-      `${this.#deps.transport.label} ${this.#entry?.id ?? "unknown"}: ${classification} (exit ${exit})`,
+      `${this.#deps.transport.label} ${this.#entry?.id ?? "unknown"}${this.#way ? ` by ${wayName(this.#way)}` : ""}: ${classification} (exit ${exit})`,
     );
     this.#events.failed({ message: "message" in outcome ? outcome.message : "", outcome });
     if (keeps) return this.#resolveExited();
@@ -723,8 +800,11 @@ class Run implements Carrier {
   }
 }
 
-export const sshCarrier = (deps: SshCarrierDeps) =>
-  carrierFor({ ...deps, transport: sshTransport(deps) });
+export function sshCarrier(deps: SshCarrierDeps) {
+  const transport = sshTransport(deps);
+  const control = (id: string) => deps.control(transport.controlId(id));
+  return carrierFor({ ...deps, control, transport });
+}
 
 /** Runs a setup command after the ones before it, beside the link when that is up. */
 export type CommandQueue<Deps extends CarrierDeps = CarrierDeps> = <T>(
@@ -735,7 +815,7 @@ export type CommandQueue<Deps extends CarrierDeps = CarrierDeps> = <T>(
 export function carrierFor<Deps extends CarrierDeps>(deps: Deps) {
   const kept = new KeptSignIn();
   let last: Promise<void> = Promise.resolve();
-  let master: Run | undefined;
+  let master: AttemptRun | undefined;
   let command: Promise<void> = Promise.resolve();
   const forwards = new Map<ChildProcess, Promise<void>>();
   function trackForward(child: ChildProcess) {
@@ -753,7 +833,19 @@ export function carrierFor<Deps extends CarrierDeps>(deps: Deps) {
     const closing = [...forwards.values()];
     for (const child of forwards.keys()) stopChild(child);
     const previous = closing.length ? Promise.all([last, ...closing]).then(() => {}) : last;
-    const run = new Run(kept, deps, events, previous, kind);
+    const { transport } = deps;
+    const single = (to: CarrierEvents, options: RunOptions) => new Run(kept, deps, to, options);
+    const ways = kept.live ? undefined : transport.ways?.();
+    const run = ways
+      ? new Race({
+          ways,
+          kind,
+          previous,
+          events,
+          run: single,
+          refuse: (way) => transport.refuse?.(way),
+        })
+      : single(events, { kind, previous });
     master = run;
     const exited = run.exited.then(() => (run.usedKept ? kept.end() : undefined));
     last = Promise.all([last, exited]).then(() => {});

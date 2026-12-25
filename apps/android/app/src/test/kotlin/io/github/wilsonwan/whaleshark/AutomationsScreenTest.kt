@@ -4,8 +4,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.protocol.KEEP_RUNS
 import io.github.wilsonwan.whaleshark.protocol.NoticeAbout
 import io.github.wilsonwan.whaleshark.protocol.NoticeSubject
+import io.github.wilsonwan.whaleshark.protocol.keepSession
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedSchedules
 import io.github.wilsonwan.whaleshark.theme.automationTemplates
@@ -95,6 +97,144 @@ class AutomationsScreenTest : ShellFixture() {
         tag("automation-switch-${id("good")}").assertIsOff()
         tag("automation-failure").assertTextEquals("The server is stopping.")
         assertControls()
+    }
+
+    private fun started(name: String, automation: String, created: Long, state: String) =
+        JsonObject(
+            FakeMachine.session(name).let { session ->
+                session +
+                    ("data" to
+                        JsonObject(
+                            session.getValue("data").jsonObject +
+                                mapOf(
+                                    "schedule" to JsonPrimitive(id(automation)),
+                                    "created" to JsonPrimitive(created),
+                                    "state" to JsonPrimitive(state),
+                                )
+                        ))
+            }
+        )
+
+    @Test
+    fun theListSaysHowTheSessionOfTheLastRunGoes() = runTest {
+        val runs = listOf(ScriptedSchedules.run("r", "started", now - hour))
+        val fake = open {
+            automations(
+                schedules.add("broken", runs = runs),
+                schedules.add("busy", runs = runs),
+                schedules.add("gone", runs = runs),
+            )
+        }
+        fake.change(started("a", "broken", now - 9 * hour, "done"))
+        fake.change(started("b", "broken", now - hour + 5, "error"))
+        fake.change(started("c", "busy", now - hour, "working"))
+        fake.change(started("d", "gone", now - 9 * hour, "error"))
+        settle()
+        fun assertSays(name: String, words: String) =
+            tag("automation-${id(name)}").assert(hasText(words, substring = true))
+        assertSays("broken", "Failed 1h ago")
+        assertSays("busy", "Working")
+        assertSays("gone", "Done 1h ago")
+
+        fake.change(started("b", "broken", now - hour + 5, "done"))
+        settle()
+        assertSays("broken", "Done 1h ago")
+    }
+
+    private fun JsonObject.waiting() =
+        JsonObject(
+            this +
+                ("data" to
+                    JsonObject(
+                        getValue("data").jsonObject +
+                            ("request" to
+                                buildJsonObject {
+                                    put("id", "q")
+                                    put("kind", "approval")
+                                    put("at", now)
+                                    put("seq", 1)
+                                })
+                    ))
+        )
+
+    private fun chosen() = compose.runOnIdle {
+        shell.machines.value!!.single().sessions!!.selected.value
+    }
+
+    @Test
+    fun aRunThatWaitsShowsOnItsTabAndItsAutomationAndNotInTheList() = runTest {
+        val runs = listOf(ScriptedSchedules.run("r", "started", now - hour, session = "a"))
+        val fake = open {
+            features = features + KEEP_RUNS
+            automations(schedules.add("asks", "Nightly report", runs = runs))
+        }
+        fake.change(started("a", "asks", now - hour, "working"))
+        settle()
+        compose.onNodeWithTag("place-run-WORKING", useUnmergedTree = true).assertExists()
+        fake.change(started("a", "asks", now - hour, "needs-you").waiting())
+        settle()
+        compose.onNodeWithTag("place-run-NEEDS_YOU", useUnmergedTree = true).assertExists()
+        text("Needs attention").assertExists()
+        tag("automation-${id("asks")}").assert(hasText("Needs you", substring = true))
+
+        tap("place-SESSIONS")
+        settle()
+        tag("session-s").assertExists()
+        tag("session-a").assertDoesNotExist()
+
+        tap("place-AUTOMATIONS")
+        tap("automation-${id("asks")}")
+        settle()
+        tag("automation-page").performScrollToNode(hasTestTag("run-${id("r")}"))
+        tag("run-${id("r")}").assert(hasText("Needs you"))
+        tap("run-${id("r")}")
+        settle()
+        assertEquals("a", chosen())
+        compose.onNodeWithTag("in-automations", useUnmergedTree = true).assertExists()
+        text("Nightly report").assertExists()
+        systemBack()
+        settle()
+        tag("automation-page").assertExists()
+    }
+
+    @Test
+    fun aRunOpenedFromANoticeGoesBackToItsAutomation() = runTest {
+        val fake = open { automations(schedules.add("asks", "Nightly report")) }
+        fake.change(started("a", "asks", now - hour, "done"))
+        settle()
+        tap("place-SESSIONS")
+        settle()
+        val machine = shell.machines.value!!.single().entry.id
+        compose.runOnIdle { app.watch.tap(Opening(NoticeDestination(machine, "a"))) }
+        settle()
+        assertEquals("a", chosen())
+        systemBack()
+        settle()
+        tag("automation-page").assertExists()
+    }
+
+    @Test
+    fun theSearchFindsARunAndSaysWhatItIsAndTheMenuKeepsIt() = runTest {
+        val fake = open {
+            features = features + KEEP_RUNS
+            automations(schedules.add("asks", "Nightly report"))
+        }
+        fake.change(started("a", "asks", now - hour, "done"))
+        settle()
+        tap("place-SESSIONS")
+        tap("search")
+        tag("session-search").performTextInput("New session")
+        settle()
+        val label =
+            tag("session-a").fetchSemanticsNode().config[SemanticsProperties.ContentDescription]
+        assertTrue(label.single(), "Automation" in label.single())
+        tag("session-a").performTouchInput { longClick() }
+        tap("menu-Keep in the list")
+        settle()
+        assertEquals(keepSession("a", true).params, fake.params("sessions.keep").single())
+        tap("session-search-close")
+        settle()
+        tag("session-a").assertExists()
     }
 
     @Test

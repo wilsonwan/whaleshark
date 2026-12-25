@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.setup
 
 import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.protocol.Reply
+import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -38,6 +39,8 @@ class ServerUpdateTest : SetupFixture() {
         state: String = "idle",
         allowed: Boolean? = null,
         major: Long = 1,
+        features: List<String> = emptyList(),
+        busy: Boolean = false,
     ) {
         val setting = allowed?.let { ""","updateByItself":$it""" }.orEmpty()
         val entities =
@@ -46,11 +49,14 @@ class ServerUpdateTest : SetupFixture() {
             "title":"s","state":"$state","created":1,"lastActivity":1}},
             {"kind":"settings","id":"settings","seq":1,"data":{"defaultPermissionMode":"auto",
             "defaultProjectTrust":"trusted"$setting}}]}"""
-        val peer = protocol(version, major)
+        val peer = protocol(version, major, features)
         peer.answer = {
             Reply.Success(
                 it.id,
-                Json.parseToJsonElement(entities).jsonObject,
+                Json.parseToJsonElement(
+                        if (it.method == "server.activity") """{"busy":$busy}""" else entities
+                    )
+                    .jsonObject,
             )
         }
         scripts.probe = scripts.probe.replace(Regex("current=.*"), "current=$version")
@@ -103,6 +109,24 @@ class ServerUpdateTest : SetupFixture() {
         update.updateNow()
         assertEquals("hurry", scripts.calls.last { it != "probe" })
         stage<UpdateStage.Updating>()
+    }
+
+    @Test
+    fun anAgentAtWorkDoesNotCountWhereTheServerLetsItGoOn() = loopback {
+        computer(state = "working", features = listOf(SESSIONS_GO_ON))
+        open()
+        looked()
+        update.update()
+        assertEquals(UpdateStage.Waiting(false, keepOpen = false), stage<UpdateStage.Waiting>())
+        assertEquals(false, update.busy())
+    }
+
+    @Test
+    fun aCommandInATerminalStillCountsWhereSessionsGoOn() = loopback {
+        computer(state = "working", features = listOf(SESSIONS_GO_ON), busy = true)
+        open()
+        looked()
+        assertEquals(true, update.busy())
     }
 
     @Test

@@ -27,11 +27,7 @@ import {
   type ReplyError,
   type Request,
 } from "@whaleshark/protocol";
-import {
-  audioFeature,
-  carriesAttachments,
-  withoutRecordings,
-} from "./attachments/older-clients.ts";
+import { carriesNewerKinds, forFeatures } from "./attachments/older-clients.ts";
 import { restartForgeList } from "./forge-cache.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
@@ -447,8 +443,7 @@ export class ServerConnection {
       return failed(error);
     }
     const reply = (value: unknown) => {
-      if (!this.#features.includes(audioFeature) && carriesAttachments(method))
-        value = withoutRecordings(value);
+      if (carriesNewerKinds(method)) value = forFeatures(value, this.#features);
       if (method === "browser.announce") {
         const parsed = methods[method].result.safeParse(value);
         if (!parsed.success) return failed();
@@ -522,12 +517,7 @@ export class ServerConnection {
     if (this.#state !== "open") return;
     let bytes: Uint8Array;
     try {
-      bytes = encodeEvent(
-        name,
-        !this.#features.includes(audioFeature) && carriesAttachments(name)
-          ? withoutRecordings(data)
-          : data,
-      );
+      bytes = encodeEvent(name, carriesNewerKinds(name) ? forFeatures(data, this.#features) : data);
     } catch {
       this.#fail("a message to the client could not be encoded");
       return;

@@ -83,7 +83,7 @@ export function checkTitle(title: string): { title: string } | { failure: Failur
 }
 
 export const pathRule = "Type a full path: one that starts with / or ~";
-export const nameRule = "A project's name is 1 to 100 characters, with no control characters";
+export const nameRule = "A folder's name is 1 to 100 characters, with no control characters";
 
 /** A failure for a path the server would refuse to read, or undefined for a path it takes. */
 export function checkPath(path: string): Failure | undefined {

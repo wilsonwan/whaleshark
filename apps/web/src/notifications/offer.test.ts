@@ -1,6 +1,7 @@
 import { hiddenKeyExamples } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import { type ApprovalSubject, approvalChoices, type Request } from "../requests";
+import { toolsRequest } from "../test/requests";
 import { answerGiven, offerOf } from "./offer";
 
 const usual = approvalChoices([
@@ -83,6 +84,10 @@ test("a choice whose words say the opposite, or are hidden, gives no button that
     ]);
     expect(offerOf(command("ls", choices))).toEqual(denyOnly);
   }
+});
+
+test("tools whose terms the person has to accept are not answered from a notice", () => {
+  expect(offerOf(toolsRequest())).toBeUndefined();
 });
 
 test("only a single question without options takes a written answer", () => {

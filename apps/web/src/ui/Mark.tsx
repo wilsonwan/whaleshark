@@ -1,9 +1,13 @@
 import type { ReactNode } from "react";
 import { cx } from "./classes";
 
-export type MarkTone = "accent" | "error";
+export type MarkTone = "accent" | "error" | "asks";
 
-const tones: Record<MarkTone, string> = { accent: "bg-accent", error: "bg-error" };
+const tones: Record<MarkTone, string> = {
+  accent: "bg-accent",
+  error: "bg-error",
+  asks: "bg-highlight-icon",
+};
 
 /** For the eye only: say in words, beside it or in a label, what waits. */
 export function Mark({ tone, className }: { tone: MarkTone; className?: string }) {

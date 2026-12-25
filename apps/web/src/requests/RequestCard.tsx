@@ -8,6 +8,7 @@ import {
 import {
   BellDot,
   Clock,
+  Download,
   Eye,
   EyeOff,
   FilePen,
@@ -38,6 +39,7 @@ import {
   machineOf,
   type Draft,
 } from "../composer";
+import { AgentToolsTerms } from "../devices";
 import { DiffView, lineCounts, type FileChange } from "../diff";
 import { RunsOnHub } from "../hub";
 import {
@@ -154,6 +156,7 @@ const subjectIcons = { command: <SquareTerminal />, edit: <FilePen />, tool: <Wr
 const filesIcons = { reads: <FileText />, edits: <FilePen /> };
 
 function iconOf(details: RequestDetails | null, kind: RequestSummary["kind"]) {
+  if (details?.kind === "approval" && details.installs) return <Download />;
   return details?.kind === "approval" ? subjectIcons[details.subject.kind] : kindIcons[kind];
 }
 
@@ -396,6 +399,44 @@ function ApprovalAsk({
         answering={answering}
         onEnter={refuse}
       />
+    </>,
+  );
+}
+
+/** Asks for tools whose terms the person accepts with the answer. */
+function ToolsAsk({ details, reply, parts }: AskedProps<ApprovalDetails>) {
+  const { careful, usual } = carefulFirst(details.choices);
+  const send = (choice: ApprovalChoice) => () =>
+    reply.send(`choice:${choice.id}`, { kind: "approval", choice: choice.id });
+  return parts(
+    <>
+      {details.reason && (
+        <p className="text-muted wrap-anywhere">
+          <Revealed text={details.reason} />
+        </p>
+      )}
+      <AgentToolsTerms where={details.more} canAccept={!reply.busy} accept={send(usual)} />
+    </>,
+    <>
+      {careful.map((choice) => (
+        <AnswerButton
+          key={choice.id}
+          reply={reply}
+          name={`choice:${choice.id}`}
+          variant="quiet"
+          onClick={send(choice)}
+        >
+          {choiceLabel(choice, details.choices)}
+        </AnswerButton>
+      ))}
+      <AnswerButton
+        reply={reply}
+        name={`choice:${usual.id}`}
+        variant="primary"
+        onClick={send(usual)}
+      >
+        {choiceLabel(usual, details.choices)}
+      </AnswerButton>
     </>,
   );
 }
@@ -1081,6 +1122,7 @@ export function RequestCard({
   request: summary,
   known,
   waiting = alone,
+  row,
 }: {
   session: Session;
   request: RequestSummary;
@@ -1088,6 +1130,8 @@ export function RequestCard({
   known?: RequestDetails;
   /** The requests asked as one with this, itself among them. None when it is asked alone. */
   waiting?: readonly PlacedApproval[];
+  /** Draws it as a row of a page instead of a card. */
+  row?: { detail: ReactNode };
 }) {
   const { id, seq, kind } = summary;
   const source = useSource();
@@ -1183,6 +1227,7 @@ export function RequestCard({
   return (
     <NeedsYouCard
       {...focus}
+      row={row}
       tabIndex={-1}
       data-request-card=""
       icon={several.length ? filesIcons[filesKind(files[0]!)!] : iconOf(details, kind)}
@@ -1210,6 +1255,8 @@ export function RequestCard({
         />
       ) : details === null ? (
         parts(<LoadingLine failure={failure} onRetry={retry} />)
+      ) : details.kind === "approval" && details.installs ? (
+        <ToolsAsk details={details} reply={reply} parts={parts} />
       ) : details.kind === "approval" ? (
         <ApprovalAsk
           details={details}

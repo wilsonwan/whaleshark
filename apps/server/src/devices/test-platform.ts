@@ -1,6 +1,6 @@
 import { tmpdir } from "node:os";
 import type { Readable } from "node:stream";
-import type { Device, DeviceInput, EmulatorSettings } from "@whaleshark/protocol";
+import type { Device, DeviceInput, DeviceSetup, EmulatorSettings } from "@whaleshark/protocol";
 import { DeviceNotes } from "./device-notes.ts";
 import type {
   DeviceAction,
@@ -8,7 +8,10 @@ import type {
   DevicePlatform,
   FoundEmulators,
   PlatformEmulators,
+  PlatformPairing,
   PlatformPhones,
+  PlatformSetup,
+  PlatformTools,
   DeviceScreen,
   OpenTarget,
   Photo,
@@ -67,6 +70,12 @@ export const roomy = () => ({
   notes: new ForgottenNotes(),
   memory: () => ({ total: 64 * 1024 ** 3, free: 60 * 1024 ** 3 }),
 });
+
+export const noBuilds = {
+  find: () => {
+    throw new Error("These tests open no build");
+  },
+};
 
 /** Starts and stops the devices of a `FakePlatform`. */
 export class FakeEmulators implements PlatformEmulators {
@@ -184,6 +193,11 @@ export class FakePlatform implements DevicePlatform {
   changed: Parameters<DevicePlatform["watch"]>[0] = () => {};
   emulators?: FakeEmulators;
   readonly phones = new FakePhones();
+  pairing?: PlatformPairing;
+  tools: PlatformTools = "ready";
+  setup?: PlatformSetup;
+  /** What the computer lacks, or is being installed. */
+  lacking?: DeviceSetup | undefined;
   readonly videos: {
     quality: VideoQuality;
     sink: VideoSink;
@@ -194,7 +208,7 @@ export class FakePlatform implements DevicePlatform {
   image: Uint8Array | undefined;
 
   tell(): void {
-    this.changed("ready", this.devices, this.emulators?.found);
+    this.changed(this.tools, this.devices, this.emulators?.found, this.lacking);
   }
 
   /** The computer runs emulators, and one is off beside those that run. */
@@ -206,7 +220,7 @@ export class FakePlatform implements DevicePlatform {
   watch(changed: Parameters<DevicePlatform["watch"]>[0]) {
     this.watchers++;
     this.changed = changed;
-    queueMicrotask(() => changed("ready", this.devices, this.emulators?.found));
+    queueMicrotask(() => changed(this.tools, this.devices, this.emulators?.found, this.lacking));
     return () => {
       this.watchers--;
     };

@@ -18,6 +18,7 @@ import {
   nextTimeExamples,
   protocolMajor,
   savedSettings,
+  serverFeatures,
   sessionStates,
   settingOfPartsExamples,
 } from "../packages/protocol/src/index.ts";
@@ -225,6 +226,7 @@ test("the export holds the major, the limits, the states and every example of ev
     values: ["system", "light", "dark"],
     initial: "system",
   });
+  expect(exported.serverFeatures).toEqual(serverFeatures);
   expect(exported.sessionStates).toEqual([...sessionStates]);
   expect(Object.keys(exported.messages).sort()).toEqual(Object.keys(messageExamples).sort());
   expect(Object.keys(exported.methods).sort()).toEqual(Object.keys(methodExamples).sort());

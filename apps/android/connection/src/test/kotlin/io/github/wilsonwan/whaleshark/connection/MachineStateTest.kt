@@ -274,7 +274,7 @@ class MachineStateTest {
     }
 
     @Test
-    fun aNetworkChangeEndsAWaitAndAnyAttemptItMeets() = phoneTest { phone ->
+    fun aNetworkChangeEndsAWaitAndTheAttemptItMeetsAndShortensTheNextWaits() = phoneTest { phone ->
         val machine = phone.machine()
         machine.start()
         repeat(6) {
@@ -283,15 +283,40 @@ class MachineStateTest {
             phone.noAttempt()
             machine.networkChanged()
         }
-        val attempt = phone.attemptNow()
+        phone.attemptNow()
         machine.networkChanged()
         phone.settle()
-        phone.noAttempt()
-        attempt.end(notFound)
+        assertEquals(1, phone.running)
         phone.attemptNow().end(notFound)
         phone.settle()
-        assertEquals(NOW + 30_000, (machine.state.value as MachineState.Failed).nextAttemptAt)
-        phone.attemptAfter(30.seconds)
+        assertEquals(NOW + 1_000, (machine.state.value as MachineState.Failed).nextAttemptAt)
+        phone.attemptAfter(1.seconds)
+    }
+
+    @Test
+    fun aNetworkChangeLeavesTheAttemptOfThePersonAloneAndFollowsItAtOnce() = phoneTest { phone ->
+        val machine = phone.machine()
+        machine.connect()
+        val attempt = phone.next()
+        machine.networkChanged()
+        delay(5.seconds)
+        phone.noAttempt()
+        attempt.end(notFound)
+        assertEquals(false, phone.attemptNow().person)
+    }
+
+    @Test
+    fun comingToTheForegroundReplacesOnlyAnAttemptThatTakesLong() = phoneTest { phone ->
+        val machine = phone.machine()
+        machine.start()
+        phone.next()
+        machine.foreground()
+        delay(1.seconds)
+        phone.noAttempt()
+        delay(2.seconds)
+        machine.foreground()
+        phone.attemptNow()
+        assertEquals(1, phone.running)
     }
 
     @Test
@@ -307,13 +332,17 @@ class MachineStateTest {
         phone.settle()
         repeat(5) { machine.foreground() }
         attempt = phone.attemptAfter(2.seconds)
+        for (wait in waits.take(4)) {
+            attempt.end(notFound)
+            attempt = phone.attemptAfter(wait.seconds)
+        }
         attempt.end(notFound)
         delay(10.seconds)
         phone.noAttempt()
         machine.foreground()
         phone.attemptNow().end(notFound)
         phone.settle()
-        phone.attemptAfter(30.seconds)
+        phone.attemptAfter(1.seconds)
     }
 
     @Test
@@ -339,58 +368,102 @@ class MachineStateTest {
         phone.noAttempt()
     }
 
+    private suspend fun FakePhone.next(count: Int) = List(count) { next() }
+
     @Test
-    fun anUnreachableAddressIsFollowedByTheNextAndTheLastThatWorkedComesFirst() =
+    fun anUnreachableAddressIsFollowedByTheOthersAndTheLastThatWorkedComesFirst() =
         phoneTest { phone ->
             val third = Address("bench.lan", 2222)
             val machine = phone.machine(HOME, TAILNET, third)
             machine.start()
-            for ((address, kind) in
-                listOf(HOME to UnreachableKind.Dns, TAILNET to UnreachableKind.Refused)) {
-                val attempt = phone.next()
-                assertEquals(address, attempt.address)
-                attempt.end(AttachResult.Unreachable(address, kind))
-            }
-            val works = phone.next()
-            assertEquals(third, works.address)
-            phone.attach(works)
+            val first = phone.attemptNow()
+            assertEquals(HOME, first.address)
+            phone.noAttempt()
+            first.end(AttachResult.Unreachable(HOME, UnreachableKind.Dns))
+            val others = phone.next(2)
+            assertEquals(listOf(TAILNET, third), others.map { it.address })
+            others[0].end(AttachResult.Unreachable(TAILNET, UnreachableKind.Refused))
+            phone.attach(others[1])
             machine.reaches<MachineState.Connected>()
             phone.link.send(Bye("stopping", "The server is stopping"))
 
-            val kinds = listOf(UnreachableKind.TimeOut, UnreachableKind.Unreachable)
-            for ((address, kind) in listOf(third, HOME).zip(kinds)) {
-                val attempt = phone.next()
-                assertEquals(address, attempt.address)
-                attempt.end(AttachResult.Unreachable(address, kind))
-            }
-            val last = phone.next()
-            assertEquals(TAILNET, last.address)
-            last.end(AttachResult.Unreachable(TAILNET, UnreachableKind.Refused))
+            val again = phone.next()
+            assertEquals(third, again.address)
+            phone.settle()
+            phone.noAttempt()
+            again.end(AttachResult.Unreachable(third, UnreachableKind.TimeOut))
+            val last = phone.next(2)
+            assertEquals(listOf(HOME, TAILNET), last.map { it.address })
+            last[1].end(AttachResult.Unreachable(TAILNET, UnreachableKind.Refused))
+            last[0].end(AttachResult.Unreachable(HOME, UnreachableKind.Unreachable))
             val failed = machine.reaches<MachineState.Failed>()
             assertEquals("100.101.102.103:22 refused the connection.", failed.message)
         }
 
     @Test
-    fun anyOtherFailureLeavesTheOtherAddressesAlone() = phoneTest { phone ->
+    fun aComputerThatAnswersEndsTheAttempt() = phoneTest { phone ->
+        val answers =
+            listOf(
+                AttachResult.NotInstalled(NotInstalledReason.Old),
+                AttachResult.NotRunning,
+            )
+        for (answer in answers) {
+            val machine = phone.machine(HOME, TAILNET)
+            machine.start()
+            phone.next().end(answer)
+            phone.settle()
+            phone.noAttempt()
+            assertTrue("$answer", machine.state.value !is MachineState.Connecting)
+            machine.close()
+        }
+    }
+
+    @Test
+    fun aFailureAtOneAddressIsShownOnlyWhenNoOtherLeadsThere() = phoneTest { phone ->
         val failures =
             listOf(
                 AttachResult.NeedsPerson(AuthRejected),
                 AttachResult.NeedsPerson(SignInNeeded),
                 AttachResult.NeedsPerson(KeyUnreadable),
                 AttachResult.NeedsPerson(HostKeyUnknown(HOME)),
-                AttachResult.NotInstalled(NotInstalledReason.Old),
-                AttachResult.NotRunning,
                 AttachResult.Failed("No luck."),
             )
         for (failure in failures) {
             val machine = phone.machine(HOME, TAILNET)
             machine.start()
             phone.next().end(failure)
-            phone.settle()
-            phone.noAttempt()
-            assertTrue("$failure", machine.state.value !is MachineState.Connecting)
+            phone.attach(phone.next())
+            machine.reaches<MachineState.Connected>()
             machine.close()
+            machine.reaches<MachineState.Idle>()
+
+            val refused = phone.machine(HOME, TAILNET)
+            refused.start()
+            phone.next().end(failure)
+            phone.next().end(AttachResult.Unreachable(TAILNET, UnreachableKind.TimeOut))
+            phone.settle()
+            when (failure) {
+                is AttachResult.NeedsPerson ->
+                    assertEquals(MachineState.NeedsPerson(failure.reason), refused.state.value)
+                else -> assertEquals("No luck.", refused.reaches<MachineState.Failed>().message)
+            }
+            refused.close()
         }
+    }
+
+    @Test
+    fun thePersonIsAskedOnceNoAddressLeadsThereWithoutThem() = phoneTest { phone ->
+        val machine = phone.machine(HOME, TAILNET)
+        machine.connect()
+        val home = phone.next()
+        home.end(AttachResult.NeedsPerson(SignInNeeded))
+        val slow = phone.next()
+        assertEquals(listOf(false, false), listOf(home.person, slow.person))
+        val asked = phone.attemptAfter(BEFORE_QUESTION)
+        assertEquals(HOME to true, asked.address to asked.person)
+        assertEquals(1, phone.running)
+        phone.attach(asked)
+        machine.reaches<MachineState.Connected>()
     }
 
     @Test
@@ -400,7 +473,7 @@ class MachineStateTest {
             if (person) machine.connect() else machine.start()
             phone.next().end(AttachResult.NeedsPerson(changedHome))
             val second = phone.next()
-            assertEquals(TAILNET to person, second.address to second.person)
+            assertEquals(TAILNET, second.address)
             phone.attach(second)
             assertEquals(
                 listOf(changedHome),

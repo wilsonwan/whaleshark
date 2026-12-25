@@ -3,7 +3,11 @@ import { z } from "zod";
 import { ExitError, exitCode } from "../exit.ts";
 import { cutString } from "../item-size.ts";
 import type { BrowserShares } from "../browser-shares.ts";
+import type { BuildInput } from "../builds/builds.ts";
+import type { ProofInput, ProofSources } from "../proofs/proofs.ts";
 import type { AgentDevices } from "../devices/agent-devices.ts";
+import type { Screenshots } from "../devices/screenshots.ts";
+import type { Recordings } from "../recordings/recordings.ts";
 import type { Terminals } from "../terminals/terminals.ts";
 import type { VisualChecks } from "../visual-checks.ts";
 import type { ForgeTools } from "./forge-tools.ts";
@@ -29,6 +33,15 @@ export interface ToolSessions {
   /** Throws a `MethodError` when the session has no such page or version, or it was removed. */
   readPage(session: string, page: string, version?: number): Result<"pages.read">;
   showPage(session: string, input: PageInput, signal: AbortSignal): Promise<ToolOutcome>;
+  /** Shows an app that the agent built, for the person to try. */
+  offerBuild(session: string, input: BuildInput, signal: AbortSignal): Promise<ToolOutcome>;
+  /** Shows finished work, for the person to look at and to mark. */
+  showProof(
+    session: string,
+    input: ProofInput,
+    signal: AbortSignal,
+    sources?: ProofSources,
+  ): Promise<ToolOutcome>;
   /** Adds a `notice` item to the session's timeline, committed before it returns. */
   addNotice(session: string, text: string): void;
   /** Sets the session's hold, or ends it with undefined. */
@@ -62,6 +75,8 @@ export interface ToolCall<Input> {
   visuals?: VisualChecks;
   terminals?: Terminals;
   devices?: AgentDevices;
+  screenshots?: Screenshots;
+  recordings?: Recordings;
   conversation?: Conversation;
   forge?: ForgeTools;
   scrubGrant?: (text: string) => string;

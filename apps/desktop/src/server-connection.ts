@@ -18,6 +18,7 @@ import {
   recordFeature,
   type AppError,
   type AppWork,
+  type ListedComputer,
   type ConnectionEnd,
   type Hello,
   type KnownEvent,
@@ -29,6 +30,7 @@ import {
   type VisualCheckResult,
 } from "@whaleshark/protocol";
 import type { DrawVisual } from "./page-drawing";
+import type { LearnedWay } from "../../../packages/ways/src/ways";
 import {
   connectFailureState,
   describeState,
@@ -84,6 +86,8 @@ export const startRetryMs = 1_000;
 export const checkTimeoutMs = 5_000;
 /** The least time between two attempts, or two checks, that checks ask for. */
 export const checkGapMs = 5_000;
+/** The same for a way that ends with the network this device was in, once that is another one. */
+export const leftNetworkMs = 1_500;
 const notConnectedMessage = "Not connected.";
 /** The page may hold at most this many events, or this many bytes of them, unacknowledged. */
 export const maxUnackedEvents = 1000;
@@ -93,6 +97,14 @@ export interface Carrier {
   readonly live?: boolean;
   /** Whether the hub leads to the server, once connected. */
   readonly isThroughHub?: boolean;
+  /** The address that the server told and that led there, once connected. */
+  readonly way?: LearnedWay;
+  /** The id of the server that has to answer there. Any other one is not connected to. */
+  readonly server?: string;
+  /** Whether it tried several ways, so that another one may lead there later. */
+  readonly hasOthers?: boolean;
+  /** Another server answered at `way`. */
+  refuse?(): void;
   write(bytes: Uint8Array): void;
   unsentBytes(): number;
   /** Closes the carrier at once. */
@@ -107,6 +119,12 @@ export interface CarrierEvents {
   closed(): void;
   drained?(): void;
   exited?(): void;
+}
+
+/** Said of a connection whose computer can be reached in more than one way. */
+export interface SeveralWays {
+  /** The way in use ends with the network that this device was in. */
+  isLeft: boolean;
 }
 
 export type AttemptKind = "person" | "background";
@@ -178,6 +196,7 @@ export interface ServerConnectionOptions {
 type Timer = ReturnType<typeof setTimeout>;
 
 interface Attempt {
+  kind: AttemptKind;
   browser: BrowserShares;
   connecting: AppWork;
   step: AppWork;
@@ -197,6 +216,8 @@ interface Attempt {
   received: number;
   checking: boolean;
   checkedAt: number;
+  /** It owed a check its answer. */
+  isDead?: boolean;
 }
 
 function connectError(state: StateBody, timedOut: boolean): AppError {
@@ -279,6 +300,7 @@ export class ServerConnection {
   #state: ConnectionState;
   #listeners = new Set<(state: ConnectionState) => void>();
   #phoneListeners = new Set<(count: number) => void>();
+  #computerListeners = new Set<(computer: ListedComputer | null) => void>();
   #page: PageSink | undefined;
   #pageGeneration = 0;
   #attempt: Attempt | undefined;
@@ -371,6 +393,11 @@ export class ServerConnection {
     return client?.features.includes(phoneDoorFeature)
       ? (endpoint) => client.openPhones(endpoint)
       : undefined;
+  }
+
+  /** The address that the server told and that leads there now. */
+  get way(): LearnedWay | undefined {
+    return this.liveConnection === undefined ? undefined : this.#attempt?.carrier?.way;
   }
 
   /** How many attempts ended without a connection. The listeners hear of each. */
@@ -473,6 +500,14 @@ export class ServerConnection {
     };
   }
 
+  /** Calls the listener with each change that the server tells of its computer. */
+  onComputer(listener: (computer: ListedComputer | null) => void): () => void {
+    this.#computerListeners.add(listener);
+    return () => {
+      this.#computerListeners.delete(listener);
+    };
+  }
+
   /** A new page starts with nothing unacknowledged. */
   attachPage(page: PageSink | undefined): void {
     this.#page = page;
@@ -522,12 +557,20 @@ export class ServerConnection {
     Asks an open connection for a sign of life and replaces it when none comes. A connection that
     waits for its next attempt makes it now, or as soon as `checkGapMs` allows. One that waits for
     something else than the network keeps waiting. `fresh` says that the network may be another one
-    since the last failures, so the waits begin again at the shortest.
+    since the last failures, so the waits begin again at the shortest. With `ways`, a fresh check
+    also begins again where another way may lead there now.
   */
-  check(fresh: boolean): void {
+  check(fresh: boolean, ways?: SeveralWays): void {
     if (!this.#started || this.#closed) return;
     if (fresh) this.#failures = 0;
-    if (this.#attempt) return this.#checkOpen(this.#attempt, fresh);
+    const attempt = this.#attempt;
+    if (fresh && ways) {
+      if (attempt && attempt.connection === undefined && attempt.kind === "background")
+        return this.#beginAgain(attempt);
+      if (!attempt && this.#state.state === "needs-person") return this.retry();
+    }
+    if (attempt)
+      return this.#checkOpen(attempt, fresh, ways?.isLeft ? leftNetworkMs : checkTimeoutMs);
     if (this.#wait === undefined || waitsForChange.has(this.#state.state)) return;
     const pause = this.#triedAt + checkGapMs - Date.now();
     if (pause > 0) return this.#shortenWait(pause);
@@ -536,11 +579,21 @@ export class ServerConnection {
     this.#connect();
   }
 
+  /** Drops an attempt that did not connect yet for a new one. */
+  #beginAgain(attempt: Attempt): void {
+    this.#attempt = undefined;
+    const error = "connection_failed";
+    attempt.step.end({ error });
+    attempt.connecting.end({ error });
+    attempt.client.close();
+    this.#connect(attempt.kind);
+  }
+
   #shortenWait(ms: number): void {
     if (Date.now() + ms < this.#waitEndsAt) this.#schedule(ms);
   }
 
-  #checkOpen(attempt: Attempt, fresh: boolean): void {
+  #checkOpen(attempt: Attempt, fresh: boolean, answerMs: number): void {
     if (attempt.connection === undefined || attempt.checking) return;
     const now = Date.now();
     if (!fresh && now - attempt.checkedAt < checkGapMs) return;
@@ -556,8 +609,9 @@ export class ServerConnection {
       if (this.#attempt !== attempt) return;
       this.#log("the connection does not answer, so the app connects again");
       this.#failures = 0;
+      attempt.isDead = true;
       attempt.client.close();
-    }, checkTimeoutMs);
+    }, answerMs);
     const answered = () => {
       clearInterval(timer);
       attempt.checking = false;
@@ -806,6 +860,7 @@ export class ServerConnection {
     this.#closed = true;
     this.#end();
     this.#listeners.clear();
+    this.#computerListeners.clear();
     this.#page = undefined;
   }
 
@@ -837,6 +892,7 @@ export class ServerConnection {
     const connecting = this.#record.start("app_connect");
     const draw = this.#options.drawVisual;
     const attempt: Attempt = {
+      kind,
       browser,
       connecting,
       step: this.#record.start("app_step", { of: connecting, step: "attach" }),
@@ -881,7 +937,11 @@ export class ServerConnection {
     };
     this.#attempt = attempt;
     attempt.client.ready.then(
-      (hello) => this.#onReady(attempt, hello),
+      (hello) => {
+        const server = attempt.carrier?.server;
+        if (server === undefined) this.#onReady(attempt, hello);
+        else void this.#meet(attempt, hello, server);
+      },
       () => {},
     );
     attempt.carrier = this.#options.openCarrier(
@@ -914,6 +974,22 @@ export class ServerConnection {
       },
       kind,
     );
+  }
+
+  /** Connects only when the server is the one that has to be at a learned address. */
+  async #meet(attempt: Attempt, hello: Hello, server: string): Promise<void> {
+    if (this.#attempt !== attempt) return;
+    const entities = await attempt.client.call("directory.subscribe", {}).then(
+      (told) => told.entities,
+      () => [],
+    );
+    if (this.#attempt !== attempt || attempt.client.end) return;
+    if (entities.some((one) => one.kind === "machine" && one.data.serverId === server))
+      return this.#onReady(attempt, hello);
+    this.#log("another server answered there, so the app tries the other ways");
+    clearTimeout(attempt.helloTimer);
+    attempt.carrier?.refuse?.();
+    this.#beginAgain(attempt);
   }
 
   #onReady(attempt: Attempt, hello: Hello): void {
@@ -970,6 +1046,7 @@ export class ServerConnection {
       if (this.#starting) return this.#awaitStart();
       this.#setState({ state: "not-running", connectedBefore: true });
     } else this.#publish(this.pageState);
+    if (attempt.isDead) return this.#schedule(0);
     this.#scheduleBackoff();
   }
 
@@ -993,6 +1070,8 @@ export class ServerConnection {
         this.#schedule(this.#backoff.longestWaitMs);
         break;
       case "needs-person":
+        if (next.reason === "host-key-changed" && attempt.carrier?.hasOthers)
+          this.#schedule(this.#backoff.longestWaitMs);
         break;
       case "not-installed":
         this.#schedule(notInstalledRecheckMs);
@@ -1046,6 +1125,8 @@ export class ServerConnection {
     const page = this.#page;
     if (this.#attempt !== attempt || connection === undefined) return;
     if (event.name === "directory.changed") this.directory.change(event.data);
+    if (event.name === "computers.changed")
+      for (const listener of this.#computerListeners) listener(event.data.computer);
     if (event.name === "phones.changed")
       for (const listener of this.#phoneListeners) listener(event.data.phones.length);
     if (!page) return;

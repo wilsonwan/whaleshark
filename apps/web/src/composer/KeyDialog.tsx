@@ -32,7 +32,7 @@ export function KeyDialog({
         if (!open) cancel();
       }}
       title="That looks like a key"
-      description="It's kept in a private file on the server as a secret variable of this project instead of going into the chat. The message gets a reference to it, and agents in this project can use it from their next run."
+      description="It's kept in a private file on the server as a secret variable of this folder instead of going into the chat. The message gets a reference to it, and agents in this folder can use it from their next run."
     >
       {pasted && (
         <KeyForm key={pasted.match.key} pasted={pasted} pasteAsIs={pasteAsIs} stored={stored} />

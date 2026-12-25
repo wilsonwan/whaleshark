@@ -17,8 +17,11 @@ export const mine = "# mine\nssh-rsa AAAA me";
 
 const holders: KeyHolder[] = [];
 
-/** Registers the hooks of a file whose tests each get an SSH server and a scratch home folder. */
-export function registerPhoneHooks(): void {
+/**
+ * Registers the hooks of a file whose tests each get an SSH server and a scratch home folder.
+ * `penalties` is what the SSH server does to who often does not sign in, as `sshd_config` has it.
+ */
+export function registerPhoneHooks(penalties?: string): void {
   useSessionServers();
 
   beforeEach(async () => {
@@ -26,7 +29,7 @@ export function registerPhoneHooks(): void {
     keysPath = join(home, ".ssh/authorized_keys");
     mkdirSync(join(home, ".ssh"), { mode: 0o700 });
     writeFileSync(keysPath, mine, { mode: 0o600 });
-    sshd = await TestSshd.start(root, home);
+    sshd = await TestSshd.start(root, home, [], undefined, penalties);
   });
 
   afterEach(() => {

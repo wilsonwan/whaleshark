@@ -1,14 +1,22 @@
 package io.github.wilsonwan.whaleshark
 
 import android.graphics.Bitmap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
 import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DeviceAct
@@ -37,6 +45,7 @@ import org.robolectric.annotation.Config
 
 private const val PIXEL = "emulator-5554"
 private const val SMALL = "emulator-5556"
+private const val PHONE = "phone-1"
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DeviceScreenTest : ShellFixture() {
@@ -68,14 +77,18 @@ class DeviceScreenTest : ShellFixture() {
         }
     }
 
-    private suspend fun TestScope.enter(state: String = "idle", vararg names: String) {
+    private suspend fun TestScope.enter(
+        state: String = "idle",
+        vararg names: String,
+        control: Boolean = true,
+    ) {
         fake =
             FakeMachine(
                 backgroundScope,
                 listOf(FakeMachine.project(), session(state)),
                 mapOf("s1" to listOf(runningTests)),
             )
-        devices.offer()
+        devices.offer(control)
         for ((id, name) in listOf(PIXEL, SMALL).zip(names)) devices.add(id, name)
         openList(fake)
         tap("session-s1")
@@ -193,7 +206,7 @@ class DeviceScreenTest : ShellFixture() {
         tag("device-$SMALL").assertTextContains("Small phone")
         devices.becomes(SMALL, "starting")
         settle()
-        tag("device-$SMALL").assertIsNotEnabled()
+        tag("device-$SMALL").assertHasNoClickAction()
         tag("device-$SMALL").assertTextContains("Android 17 · Starting")
         devices.becomes(SMALL, "ready")
         settle()
@@ -458,5 +471,259 @@ class DeviceScreenTest : ShellFixture() {
         enter("idle", "Pixel 9")
         watch()
         for (name in listOf("sessions", "conversation", "device")) tag(name).assertIsDisplayed()
+    }
+
+    /** The frames that say what the person did, without those that confirm the picture. */
+    private fun done(transfer: Long) =
+        sent(transfer).map { it.toList().map(Byte::toInt) }.filter { it[0] in 3..7 }
+
+    private suspend fun TestScope.control(width: Int = 1080, height: Int = 2400) {
+        devices.size(transfer, width, height)
+        settle()
+        tap("take-control")
+        settle()
+    }
+
+    private val arrived = listOf(4) + List(8) { 0 }
+
+    @Test
+    fun thePersonTakesControlAndGivesTheDeviceBack() = runTest {
+        enter("working", "Pixel 9")
+        watch()
+        tag("take-control").assertDoesNotExist()
+        devices.used(PIXEL, use("s1", "tap"))
+        control()
+        assertEquals(listOf(arrived), done(transfer))
+        tag("places").assertDoesNotExist()
+        tag("take-control").assertDoesNotExist()
+        tag("device-control").assertTextEquals("The agent uses the device")
+        devices.used(PIXEL, use("s1", person = JsonObject(emptyMap())))
+        settle()
+        tag("device-control").assertTextEquals("The agent waits")
+        devices.used(PIXEL, use("s1", person = buildJsonObject { put("goesOnIn", 9) }))
+        settle()
+        tag("device-control").assertTextEquals("The agent goes on soon")
+        assertControls()
+        tap("device-back")
+        tap("device-home")
+        tap("device-turn")
+        settle()
+        assertEquals(
+            listOf(arrived, listOf(5, 0), listOf(5, 1), listOf(7)),
+            done(transfer),
+        )
+        tag("give-back").assertTextContains("Give back")
+        tap("give-back")
+        settle()
+        assertEquals(PIXEL, fake.params("devices.giveBack").single().text("device"))
+        tag("take-control").assertIsDisplayed()
+        tag("places").assertIsDisplayed()
+        assertEquals(1, fake.params("devices.attach").size)
+    }
+
+    @Test
+    fun fingersOnThePictureReachTheDeviceOnlyInControl() = runTest {
+        enter("idle", "Pixel 9")
+        watch()
+        devices.size(transfer, 1080, 2400)
+        settle()
+        tag("device-screen").performTouchInput { click(center) }
+        settle()
+        assertEquals(emptyList<List<Int>>(), done(transfer))
+        control()
+        tag("device-control").assertTextEquals("You use it")
+        tag("give-back").assertTextContains("Done")
+        tag("device-screen").performTouchInput {
+            down(0, center)
+            down(1, topLeft)
+            moveTo(0, centerRight)
+            up(1)
+            cancel()
+        }
+        settle()
+        val touches = done(transfer).filter { it[0] == 3 }
+        assertEquals(
+            listOf(0 to 0, 0 to 1, 2 to 0, 1 to 1, 3 to 0),
+            touches.map { it[1] to it[2] },
+        )
+    }
+
+    @Test
+    fun theKeyboardOfThePhoneWritesOnTheDevice() = runTest {
+        enter("idle", "Pixel 9")
+        watch()
+        control()
+        tap("device-keyboard")
+        settle()
+        compose.onNode(isFocused()).performKeyInput {
+            pressKey(Key.H)
+            pressKey(Key.Backspace)
+        }
+        settle()
+        assertEquals(listOf(listOf(6, 'h'.code), listOf(5, 4)), done(transfer).drop(1))
+        tap("give-back")
+        settle()
+        compose.onNode(isFocused()).assertDoesNotExist()
+    }
+
+    @Test
+    fun backOfThePhoneGivesTheDeviceBackBeforeItLeaves() = runTest {
+        enter("idle", "Pixel 9")
+        watch()
+        control()
+        systemBack()
+        settle()
+        tag("device").assertIsDisplayed()
+        tag("take-control").assertIsDisplayed()
+        assertEquals(1, fake.params("devices.giveBack").size)
+        systemBack()
+        settle()
+        tag("conversation").assertIsDisplayed()
+    }
+
+    @Test
+    fun leavingThePageEndsTheControl() = runTest {
+        enter("idle", "Pixel 9")
+        watch()
+        control()
+        tap("back")
+        settle(1000)
+        assertTrue(fake.params("devices.giveBack").isEmpty())
+        watch()
+        devices.size(transfer, 1080, 2400)
+        settle()
+        tag("take-control").assertIsDisplayed()
+    }
+
+    @Test
+    fun theListOfDevicesHasTheTabsAgainAtOnce() = runTest {
+        enter("idle", "Pixel 9", "Small phone")
+        watch()
+        tap("device-$PIXEL")
+        settle()
+        control()
+        tag("places").assertDoesNotExist()
+        tap("menu-Pixel 9")
+        tap("all-devices")
+        settle(50)
+        tag("devices").assertIsDisplayed()
+        tag("places").assertIsDisplayed()
+    }
+
+    @Test
+    fun aDeviceThatStopsIsNotControlledAnyMore() = runTest {
+        enter("idle", "Pixel 9")
+        watch()
+        control()
+        devices.becomes(PIXEL, "offline")
+        settle()
+        tag("give-back").assertDoesNotExist()
+        tag("places").assertIsDisplayed()
+        devices.becomes(PIXEL, "ready")
+        settle()
+        tag("take-control").assertIsDisplayed()
+    }
+
+    @Test
+    fun aServerThatTakesNoInputOnlyShowsItsDevices() = runTest {
+        enter("idle", "Pixel 9", control = false)
+        watch()
+        devices.size(transfer, 1080, 2400)
+        settle()
+        tag("device-screen").assertIsDisplayed()
+        tag("take-control").assertDoesNotExist()
+    }
+
+    @Test
+    fun aTurnedDeviceIsControlledOverTheWholeWindow() = runTest {
+        enter("idle", "Pixel 9")
+        watch()
+        control(2400, 1080)
+        tag("device-over-window").assertIsDisplayed()
+        tag("leave-device").assertDoesNotExist()
+        tag("device-keyboard").assertDoesNotExist()
+        tag("device-screen").performTouchInput { click(topRight + Offset(-1f, 1f)) }
+        settle()
+        val touch = done(transfer).first { it[0] == 3 }
+        assertTrue("$touch is not at the start of both sides", touch[3] in 0..5 && touch[5] in 0..5)
+        tag("device-control").assertTextEquals("You use it")
+        tap("give-back")
+        settle()
+        tag("take-control").assertIsDisplayed()
+        tag("leave-device").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h900dp")
+    fun besideTheConversationTheDeviceIsControlledToo() = runTest {
+        enter("working", "Pixel 9")
+        watch()
+        control()
+        tag("conversation").assertIsDisplayed()
+        tag("give-back").assertIsDisplayed()
+        assertControls()
+        systemBack()
+        settle()
+        tag("take-control").assertIsDisplayed()
+        tag("device").assertIsDisplayed()
+    }
+
+    @Test
+    fun aRealPhoneSaysHowItIsConnectedAndOpensOnlyWhenChosen() = runTest {
+        enter("idle")
+        devices.addPhone(PHONE, "Pocket phone")
+        devices.addPhone("phone-2", "New phone", "unauthorized", "cable")
+        devices.becomes(PHONE, "ready")
+        settle()
+        tap("menu-New session")
+        tag("session-device").assertTextContains("Devices")
+        tap("session-device")
+        settle()
+        tag("device-$PHONE").assertTextContains("Android 17 over Wi-Fi")
+        tag("device-phone-2").assertHasNoClickAction()
+        tag("device-phone-2").assertTextContains("Say yes on the phone to “Allow USB debugging?”")
+        tap("device-$PHONE")
+        settle()
+        tag("device").assertIsDisplayed()
+        tap("back")
+        settle()
+        tap("back")
+        settle()
+        watch()
+        assertEquals(PHONE, fake.params("devices.attach").last().text("device"))
+    }
+
+    @Test
+    fun aRealPhoneOpensByItselfWhenTheAgentOfTheSessionUsesIt() = runTest {
+        enter("idle", "Pixel 9")
+        devices.addPhone(PHONE, "Pocket phone")
+        devices.used(PHONE, use("unknown"))
+        settle()
+        watch()
+        assertEquals(PIXEL, fake.params("devices.attach").last().text("device"))
+        tap("back")
+        settle()
+        devices.used(PHONE, use("s1"))
+        settle()
+        watch()
+        assertEquals(PHONE, fake.params("devices.attach").last().text("device"))
+    }
+
+    @Test
+    fun aPhoneWhoseScreenIsOffSaysSoAndOnlyATouchTurnsItOn() = runTest {
+        enter("idle")
+        devices.addPhone(PHONE, "Pocket phone", asleep = true)
+        devices.becomes(PHONE, "ready")
+        settle()
+        watch()
+        tap("device-$PHONE")
+        settle()
+        compose.onNodeWithText("The screen is off.").assertIsDisplayed()
+        control()
+        assertEquals(emptyList<List<Int>>(), done(transfer))
+        compose.onNodeWithText("The screen is off. Touch it to turn it on.").assertIsDisplayed()
+        tag("device-screen").performTouchInput { click(center) }
+        settle()
+        assertEquals(listOf(0, 1), done(transfer).map { it[1] })
     }
 }

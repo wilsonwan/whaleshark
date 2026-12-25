@@ -20,23 +20,23 @@ describe("Projects page", () => {
     await user.keyboard("{Control>}k{/Control}");
     const palette = await screen.findByRole("dialog", { name: "Command palette" });
     await waitFor(() => expect(document.activeElement).toBe(within(palette).getByRole("combobox")));
-    await user.paste("open projects");
+    await user.paste("folder settings");
     await user.keyboard("{Enter}");
-    return screen.findByRole("dialog", { name: "Projects" });
+    return screen.findByRole("dialog", { name: "Folders" });
   }
 
   async function showProjects() {
     act(() => openSettings("projects"));
-    return screen.findByRole("dialog", { name: "Projects" });
+    return screen.findByRole("dialog", { name: "Folders" });
   }
 
   const rowOf = (dialog: HTMLElement, name: string) =>
     within(dialog).getByText(name).closest<HTMLElement>("[data-project-id]")!;
   const defaultTrust = (group: HTMLElement) =>
-    within(group).getByRole("combobox", { name: "Default project trust" });
+    within(group).getByRole("combobox", { name: "Default folder trust" });
 
   describe("Projects page", () => {
-    test("Open projects opens it first in Workspace, listing projects by name with folders, sessions and the default trust", async () => {
+    test("Open folder settings opens it first in Workspace, listing projects by name with folders, sessions and the default trust", async () => {
       const source = createMockSource({
         projects: [
           project("z", "zebra", "/code/zebra"),
@@ -56,12 +56,12 @@ describe("Projects page", () => {
       const { user } = renderApp({ source });
       const dialog = await openProjects(user);
       const pages = screen.getByRole("navigation", { name: "Settings pages" });
-      const projects = within(pages).getByRole("button", { name: "Projects" });
+      const projects = within(pages).getByRole("button", { name: "Folders" });
       expect(projects.getAttribute("aria-current")).toBe("page");
       const workspace = within(pages).getByRole("heading", { name: "Workspace" });
       expect(workspace.parentElement?.querySelector("button")).toBe(projects);
 
-      const group = within(dialog).getByRole("region", { name: "Projects" });
+      const group = within(dialog).getByRole("region", { name: "Folders" });
       const names = ["Alpha", "beta", "zebra"];
       const rows = [...group.querySelectorAll<HTMLElement>("[data-project-id]")];
       expect(rows.map((row) => names.find((name) => within(row).queryByText(name)))).toEqual(names);
@@ -76,17 +76,17 @@ describe("Projects page", () => {
         undefined,
       ]);
       expect(rows[0]!.textContent).not.toMatch(/\bOn /);
-      expect(within(group).getByRole("button", { name: "Add project…" })).toBeTruthy();
+      expect(within(group).getByRole("button", { name: "Add folder…" })).toBeTruthy();
       expect(
         within(group).getByText(
-          "Agents run what a trusted project brings along: its own settings, hooks and MCP servers.",
+          "Agents run what a trusted folder brings along: its own settings, hooks and MCP servers.",
         ),
       ).toBeTruthy();
       act(() => source.put({ projects: [project("c", "Gamma", "/code/gamma")] }));
       expect(await within(dialog).findByText("Gamma")).toBeTruthy();
       expect(within(dialog).getByText("/code/gamma")).toBeTruthy();
 
-      const fresh = within(dialog).getByRole("region", { name: "New projects" });
+      const fresh = within(dialog).getByRole("region", { name: "New folders" });
       expect(defaultTrust(fresh).textContent).toBe("Trusted");
       await user.click(defaultTrust(fresh));
       await screen.findByRole("listbox");
@@ -252,7 +252,7 @@ describe("Projects page", () => {
       await user.click(within(row).getByRole("button", { name: /^Actions for / }));
       await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
       await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-      return within(row).getByRole<HTMLInputElement>("textbox", { name: "Project name" });
+      return within(row).getByRole<HTMLInputElement>("textbox", { name: "Folder name" });
     }
 
     async function startRename(source: MockSource, name: string) {
@@ -273,9 +273,9 @@ describe("Projects page", () => {
 
       await user.type(field, "zzz");
       await user.keyboard("{Escape}");
-      expect(within(dialog).queryByRole("textbox", { name: "Project name" })).toBeNull();
+      expect(within(dialog).queryByRole("textbox", { name: "Folder name" })).toBeNull();
       expect(within(dialog).getByText("Alpha")).toBeTruthy();
-      expect(screen.getByRole("dialog", { name: "Projects" })).toBe(dialog);
+      expect(screen.getByRole("dialog", { name: "Folders" })).toBe(dialog);
       await waitFor(() => expect(document.activeElement).toBe(menu()));
 
       await user.clear(await chooseRename(user, row));
@@ -283,7 +283,7 @@ describe("Projects page", () => {
       expect(within(dialog).getByText("Alpha")).toBeTruthy();
       await user.clear(await chooseRename(user, row));
       await user.keyboard(" Alpha {Enter}");
-      expect(within(dialog).queryByRole("textbox", { name: "Project name" })).toBeNull();
+      expect(within(dialog).queryByRole("textbox", { name: "Folder name" })).toBeNull();
       await waitFor(() => expect(document.activeElement).toBe(menu()));
       expect(rename).not.toHaveBeenCalled();
 
@@ -291,7 +291,7 @@ describe("Projects page", () => {
       await user.keyboard("  Gamma  {Enter}");
       expect(rename).toHaveBeenCalledExactlyOnceWith("a", "Gamma");
       expect(await within(dialog).findByText("Gamma")).toBeTruthy();
-      expect(within(dialog).queryByRole("textbox", { name: "Project name" })).toBeNull();
+      expect(within(dialog).queryByRole("textbox", { name: "Folder name" })).toBeNull();
       expect(source.getState()!.projects.find((entry) => entry.id === "a")?.name).toBe("Gamma");
       await waitFor(() => expect(document.activeElement).toBe(menu()));
 
@@ -367,7 +367,7 @@ describe("Worktrees", () => {
   const input = (name: string) => screen.getByRole<HTMLInputElement>("textbox", { name });
   const open = async (page: "projects" | "worktrees") => {
     act(() => openSettings(page));
-    await screen.findByRole("dialog", { name: page === "projects" ? "Projects" : "Worktrees" });
+    await screen.findByRole("dialog", { name: page === "projects" ? "Folders" : "Worktrees" });
   };
 
   describe("a project's worktree settings", () => {

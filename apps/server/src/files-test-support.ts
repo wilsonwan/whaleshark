@@ -114,7 +114,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
       await options.folderGate;
       const found = folders.get(target.project ?? target.session ?? "");
       if (found === undefined) {
-        throw new MethodError(errorCode.notFound, "No project has this id.");
+        throw new MethodError(errorCode.notFound, "No folder has this id.");
       }
       return { path: found, worktree: false };
     },

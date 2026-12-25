@@ -159,7 +159,7 @@ function RepositoryRow({
   disabled: boolean;
   onPress: () => void;
 }) {
-  const state = project !== undefined ? "Already a project" : isCloning ? "Cloning…" : undefined;
+  const state = project !== undefined ? "Already added" : isCloning ? "Cloning…" : undefined;
   const access = isPrivate === undefined ? undefined : isPrivate ? "Private" : "Public";
   const end = [state, access].filter(Boolean).join(" · ");
   return (
@@ -429,7 +429,7 @@ export function FindProject({
                     icon={<Folder />}
                     title={<Revealed text={project.name} />}
                     detail={<Revealed text={project.shown} />}
-                    end="Already a project"
+                    end="Already added"
                     disabled={disabled}
                     onClick={() => onProject(project.id)}
                   />
@@ -447,7 +447,7 @@ export function FindProject({
                   detail={<Revealed text={folder.path} />}
                   end={
                     folder.project !== undefined
-                      ? "Already a project"
+                      ? "Already added"
                       : folder.readable
                         ? undefined
                         : "No access"

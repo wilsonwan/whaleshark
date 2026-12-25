@@ -258,7 +258,7 @@ function AddDialog({
 
   return (
     <Dialog
-      title={view.kind === "trust" ? "Trust this folder?" : "Add project"}
+      title={view.kind === "trust" ? "Trust this folder?" : "Add folder"}
       size="large"
       open={open}
       onOpenChange={(next) => {

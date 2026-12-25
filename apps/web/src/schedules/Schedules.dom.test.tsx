@@ -179,7 +179,7 @@ test("Create with agent opens a page that asks what should run, and sends the wi
   ).toBeTruthy();
   const field = await screen.findByPlaceholderText("Say what to do, and when");
   await waitFor(() => expect(document.activeElement).toBe(field));
-  await user.click(await screen.findByRole("combobox", { name: "Project" }));
+  await user.click(await screen.findByRole("combobox", { name: "Folder" }));
   await user.click(await screen.findByRole("option", { name: "Harbour" }));
   await user.type(field, "run the tests at 9");
   act(() => showView({ kind: "new" }));
@@ -369,11 +369,14 @@ test("a manual reply appears before history, then pages merge and refresh with t
   }));
   await act(async () => fake.replyTo("schedules.runs", result({ runs, more: true })));
   for (const [word] of Object.values(outcomes))
-    expect(history().getAllByText(`${word}:`)).toHaveLength(1);
-  const failed = history().getByRole("button", { name: /^Failed: Check complete/ });
-  expect(failed.getAttribute("aria-expanded")).toBe("false");
-  await user.click(failed);
+    expect(
+      history().getByRole("button", { name: new RegExp(`^${word} · Check complete`) }),
+    ).toBeTruthy();
+  const failed = history().getByRole("button", { name: /^Failed · Check complete/ });
   const opened = within(failed.closest("li")!);
+  const details = opened.getByRole("button", { name: "Details" });
+  expect(details.getAttribute("aria-expanded")).toBe("false");
+  await user.click(details);
   expect(opened.getByText(/^Failed · Started by hand · /)).toBeTruthy();
   expect(opened.getByText("Script took 10 ms, exit code 0")).toBeTruthy();
   expect(opened.getByText("Output (shortened)")).toBeTruthy();
@@ -435,6 +438,17 @@ test("a server without schedule checks offers update advice and no writes", asyn
   expect(screen.getByText(updateAdvice)).toBeTruthy();
   expect(requests()).toEqual([]);
   expect(screen.queryByText("New automation")).toBeNull();
+});
+test("without a project nothing loads under the worktree choice, and with one it does", async () => {
+  const source = createMockSource({ projects: [], sessions: [] });
+  vi.spyOn(source, "listBases").mockReturnValue(new Promise(() => {}));
+  const { user } = renderApp({ source });
+  open();
+  await blank(user);
+  expect(screen.getByLabelText("Run in a new worktree")).toBeTruthy();
+  expect(screen.queryByText("Loading worktree bases…")).toBeNull();
+  act(() => source.put({ projects: [project("p1")] }));
+  expect(await screen.findByText("Loading worktree bases…")).toBeTruthy();
 });
 test("creating a new session uses the offered agent, remote fetch default, hint and local daily zone", async () => {
   const bases = sampleBases();
@@ -650,7 +664,7 @@ test("an agent schedule stays in its creator's project and the server chooses pe
   await user.click(await dialog.findByText("New session"));
   expect(dialog.queryByLabelText("Permission mode")).toBeNull();
   expect(dialog.getByText(/lower of the saved cap/)).toBeTruthy();
-  await user.click(dialog.getByLabelText("Project"));
+  await user.click(dialog.getByLabelText("Folder"));
   await screen.findByRole("option", { name: "p1" });
   expect(screen.queryByRole("option", { name: "p2" })).toBeNull();
   const search = screen.getByRole("combobox", { name: "Search options" });
@@ -748,15 +762,22 @@ test("a run that started a session shows how that session is doing or ended, onc
   await act(async () => fake.replyTo("schedules.runs", result({ runs: [started], more: false })));
   expect(history().getByRole("button", { name: /^Started · / })).toBeTruthy();
   const states = [
-    ["working", "Running"],
+    ["working", "Working"],
+    ["needs-you", "Needs you"],
     ["done", "Done"],
-    ["error", "Error"],
+    ["error", "Failed"],
     ["stopped", "Stopped"],
   ] as const;
   for (const [index, [state, label]] of states.entries()) {
     const seq = index + 2;
     act(() =>
-      fake.changed(1, "e", seq - 1, seq, [sessionEntity("s", seq, { schedule: id, state })]),
+      fake.changed(1, "e", seq - 1, seq, [
+        sessionEntity("s", seq, {
+          schedule: id,
+          state,
+          ...(state === "needs-you" && { request: { kind: "command", id: "q" } }),
+        }),
+      ]),
     );
     await waitFor(() =>
       expect(history().getByRole("button", { name: new RegExp(`^${label} · `) })).toBeTruthy(),

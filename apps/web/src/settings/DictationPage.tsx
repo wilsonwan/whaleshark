@@ -127,7 +127,7 @@ function OptionsGroup({ children }: { children?: ReactNode }) {
       <ShortcutRow />
       <SettingsRow
         name="Word list"
-        description="Words to spell right, yours and each project's"
+        description="Words to spell right, yours and each folder's"
         control={() => <Button onClick={() => openSettings("word-list")}>Edit…</Button>}
       />
       {children}

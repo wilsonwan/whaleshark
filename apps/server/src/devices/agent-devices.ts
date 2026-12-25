@@ -3,9 +3,10 @@ import { open } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import type { Device, DeviceAct, DeviceKey, DeviceList, DevicePlace } from "@whaleshark/protocol";
 import type { SessionClock } from "../timeline.ts";
+import { installTools, lackingIn, missingTools, type SetupCall } from "./agent-setup.ts";
 import { startDevice } from "./agent-starts.ts";
 import { DeviceBusy } from "./device-use.ts";
-import type { Devices } from "./devices.ts";
+import type { Devices, FilmSink } from "./devices.ts";
 import { encodeJpeg, shrink } from "./jpeg.ts";
 import {
   DeviceRefused,
@@ -22,6 +23,8 @@ const maxReadings = 32;
 const crashMs = 2_000;
 const pictureLength = 1024;
 const pictureQuality = 70;
+const posterLength = 1280;
+const posterQuality = 80;
 const maxAppBytes = 4 * 1024 ** 3;
 /** How much of the screen or of a list a swipe crosses. */
 const swipeShare = 0.6;
@@ -71,6 +74,8 @@ export interface AgentDevicesOptions {
   clock: SessionClock;
   /** Where the agent of a session works. */
   folder(session: string): Promise<string>;
+  /** The name of this computer for the person. */
+  computer(): string;
 }
 
 const acts: Record<AgentAction["type"], DeviceAct> = {
@@ -143,6 +148,14 @@ export class AgentDevices {
     return this.#options.devices.list();
   }
 
+  get computer(): string {
+    return this.#options.computer();
+  }
+
+  installTools(call: SetupCall): Promise<boolean> {
+    return installTools(this.#options.devices, call);
+  }
+
   read(call: AgentCall): Promise<{ device: Device; screen: DeviceScreen }> {
     return this.#look(call, "look", async (device) => {
       const { devices } = this.#options;
@@ -165,6 +178,20 @@ export class AgentDevices {
       const jpeg = encodeJpeg(shrink(photo, pictureLength), pictureQuality);
       return { device, size: { width: photo.width, height: photo.height }, jpeg };
     });
+  }
+
+  /** Begins to film the screen, until `stop`. */
+  film(call: AgentCall, sink: FilmSink): Promise<{ device: Device; stop: () => void }> {
+    return this.#look(call, "look", async (device) => ({
+      device,
+      stop: this.#options.devices.film(device.id, sink),
+    }));
+  }
+
+  /** A JPEG of what a filmed device shows now. */
+  async poster(device: string): Promise<Buffer> {
+    const photo = await this.#options.devices.platform.photo(device);
+    return encodeJpeg(shrink(photo, posterLength), posterQuality);
   }
 
   log(call: AgentCall, wish: DeviceLogWish): Promise<string> {
@@ -203,7 +230,9 @@ export class AgentDevices {
       return await this.#use(call, "install", async (device) => {
         call.check();
         const bytes = handle.createReadStream({ start: 0, end: info.size - 1, autoClose: false });
-        await this.#options.devices.platform.install(device.id, bytes, info.size, call.signal);
+        const { platform, opens } = this.#options.devices;
+        await platform.install(device.id, bytes, info.size, call.signal);
+        opens.forget(device.id);
         return { device, file: basename(file) };
       });
     } finally {
@@ -344,9 +373,12 @@ export class AgentDevices {
 
 const keyOf = (session: string, device: string) => `${session} ${device}`;
 
-function choose({ tools, devices }: DeviceList, session: string, wanted?: string): Device {
+function choose(list: DeviceList, session: string, wanted?: string): Device {
+  const { tools, devices } = list;
   if (tools === "missing")
-    throw new DeviceRefused("This computer has no Android tools, so it has no devices.");
+    throw new DeviceRefused(
+      lackingIn(list) ? missingTools : "This computer has no Android tools, so it has no devices.",
+    );
   const named = devices.find(({ id }) => id === wanted);
   if (wanted !== undefined && !named)
     throw new DeviceRefused("No device has that id. See device_list.");
@@ -368,6 +400,10 @@ function choose({ tools, devices }: DeviceList, session: string, wanted?: string
   if (device.state === "unauthorized")
     throw new DeviceRefused(
       "The phone does not allow this computer yet. Ask the person to say yes on the phone to “Allow USB debugging?”.",
+    );
+  if (device.problem === "usb-rules")
+    throw new DeviceRefused(
+      "The Linux of this computer keeps the phone from Whaleshark. Ask the person to install the USB rules for Android.",
     );
   if (device.state !== "ready")
     throw new DeviceRefused(`${device.name} is not ready yet. Try again in a moment.`);

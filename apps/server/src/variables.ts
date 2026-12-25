@@ -56,7 +56,7 @@ function withSecrets(env: AgentEnvironment, secrets: readonly string[]): AgentRu
 }
 
 export class MissingSecretError extends Error {
-  /** `owner` names whose variable it is, such as "this agent" or "the project api". */
+  /** `owner` names whose variable it is, such as "this agent" or "the folder api". */
   constructor(name: string, owner = "this agent") {
     super(
       `The secret environment variable ${name} of ${owner} is missing or cannot be read. Save its value again in Settings.`,
@@ -125,16 +125,16 @@ export function projectVariableOwners(
 ): VariableOwners {
   return {
     root: ["projects", "secrets"],
-    refusal: "Cannot use the private file of a project's secret variable.",
+    refusal: "Cannot use the private file of a folder's secret variable.",
     isOwner: (folder) => uuid.test(folder),
     check: (project) => {
       if (!projects.get(project) || !uuid.test(project))
-        throw new MethodError(errorCode.notFound, `No project has the id ${quote(project, 200)}`);
+        throw new MethodError(errorCode.notFound, `No folder has the id ${quote(project, 200)}`);
     },
     rows: (project) => projects.get(project)?.env ?? [],
     save: (project, rows) => void projects.setVariables(project, rows),
     all: () => projects.list().map((project) => [project.id, project.env] as const),
-    describe: (project) => `the project ${projects.get(project)?.name ?? project}`,
+    describe: (project) => `the folder ${projects.get(project)?.name ?? project}`,
   };
 }
 

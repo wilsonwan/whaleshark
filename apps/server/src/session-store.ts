@@ -14,6 +14,7 @@ import {
   maxPageItems,
   permissionModeSchema,
   planStepSchema,
+  readAwaySession,
   maxPlanSteps,
   worktreeStateSchema,
   type PermissionMode,
@@ -33,7 +34,14 @@ export type EarlierAgent = NonNullable<SessionEntity["data"]["earlierAgents"]>[n
 
 export interface SessionRecord {
   schedule?: string;
+  /** The person put it among their sessions, though a run of `schedule` started it. */
+  kept?: boolean;
+  /** A session of this server, or the `awaySessionId` of one on another computer. */
   startedBy?: string | null;
+  /** How deep the session on the other computer is that started this one. */
+  awayDepth?: number;
+  /** Another computer has a say in what it does now. Until a person writes to it again. */
+  guidedFromAway?: boolean;
   parent?: string | null;
   archiveGroup?: string | null;
   id: string;
@@ -241,10 +249,14 @@ const sessionAndWorktreeColumns = `${sessionColumns
   .concat(
     "earlier_agents",
     "started_by",
+    "started_away",
+    "started_away_depth",
+    "guided_away",
     "parent_id",
     "archive_group",
     "pending_handover",
     "schedule_id",
+    "kept",
     "copy_of",
     "went_back",
   )
@@ -292,7 +304,15 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     parent: typeof row.parent_id === "string" ? row.parent_id : null,
     archiveGroup: typeof row.archive_group === "string" ? row.archive_group : null,
     ...(typeof row.schedule_id === "string" && { schedule: row.schedule_id }),
-    startedBy: typeof row.started_by === "string" ? row.started_by : null,
+    ...(row.kept === 1 && { kept: true }),
+    startedBy:
+      typeof row.started_by === "string"
+        ? row.started_by
+        : typeof row.started_away === "string"
+          ? row.started_away
+          : null,
+    ...(row.guided_away === 1 && { guidedFromAway: true }),
+    ...(row.started_away_depth !== null && { awayDepth: Number(row.started_away_depth) }),
     title: String(row.title),
     state: String(row.state) as SessionState,
     created: Number(row.created),
@@ -440,10 +460,10 @@ export class SessionStore {
     this.db = db;
     this.links = new LinkStore(db);
     this.#insertSession = db.prepare(
-      "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level, started_by, parent_id, schedule_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level, started_by, started_away, started_away_depth, parent_id, schedule_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     this.#updateSession = db.prepare(
-      "UPDATE sessions SET state = ?, last_activity = ?, seq = ?, title = ?, title_by_user = ?, unread_by = ?, unread_seq = ?, pinned_at = ?, snoozed_until = ?, archived_at = ?, archive_group = ?, continue_at = ?, continue_count = ? WHERE id = ?",
+      "UPDATE sessions SET state = ?, last_activity = ?, seq = ?, title = ?, title_by_user = ?, unread_by = ?, unread_seq = ?, pinned_at = ?, snoozed_until = ?, archived_at = ?, archive_group = ?, continue_at = ?, continue_count = ?, kept = ?, guided_away = ? WHERE id = ?",
     );
     this.#session = db.prepare(
       `SELECT ${sessionAndWorktreeColumns} FROM ${sessionsAndWorktrees} WHERE s.id = ?`,
@@ -489,14 +509,14 @@ export class SessionStore {
       "SELECT seq, id, rev, open, body FROM timeline_items WHERE session_id = ? AND id = ?",
     );
     this.#queue = db.prepare(
-      "SELECT id, kind, at, sender, ceiling, hops, schedule_id, job_id, watch_number FROM queue_entries WHERE session_id = ? ORDER BY position",
+      "SELECT id, kind, at, coalesce(sender, sender_away) AS sender, ceiling, hops, schedule_id, job_id, watch_number FROM queue_entries WHERE session_id = ? ORDER BY position",
     );
     this.#queueTexts = db.prepare(
-      "SELECT id, kind, text, at, sender, ceiling, hops, schedule_id, job_id, watch_number FROM queue_entries WHERE session_id = ? ORDER BY position",
+      "SELECT id, kind, text, at, coalesce(sender, sender_away) AS sender, ceiling, hops, schedule_id, job_id, watch_number FROM queue_entries WHERE session_id = ? ORDER BY position",
     );
     this.#entryText = db.prepare("SELECT text FROM queue_entries WHERE session_id = ? AND id = ?");
     this.#insertEntry = db.prepare(
-      "INSERT INTO queue_entries (session_id, id, position, kind, text, at, sender, ceiling, hops, schedule_id, job_id, watch_number) VALUES (?, ?, (SELECT coalesce(max(position), 0) + 1 FROM queue_entries WHERE session_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO queue_entries (session_id, id, position, kind, text, at, sender, sender_away, ceiling, hops, schedule_id, job_id, watch_number) VALUES (?, ?, (SELECT coalesce(max(position), 0) + 1 FROM queue_entries WHERE session_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     this.#placeEntry = db.prepare(
       "UPDATE queue_entries SET position = ?, kind = ? WHERE session_id = ? AND id = ?",
@@ -638,6 +658,7 @@ export class SessionStore {
   }
 
   insertSession(session: SessionRecord): void {
+    const isAway = !!session.startedBy && !!readAwaySession(session.startedBy);
     this.#insertSession.run(
       session.id,
       session.project,
@@ -650,10 +671,18 @@ export class SessionStore {
       session.mode,
       session.model,
       session.thinkingLevel,
-      session.startedBy ?? null,
+      isAway ? null : (session.startedBy ?? null),
+      isAway ? session.startedBy! : null,
+      session.awayDepth ?? null,
       session.parent ?? null,
       session.schedule ?? null,
     );
+  }
+
+  hasForgeItem(session: string): boolean {
+    return !!this.db
+      .prepare("SELECT 1 FROM session_forge_items WHERE session_id = ? LIMIT 1")
+      .get(session);
   }
 
   setForgeItem(
@@ -684,6 +713,8 @@ export class SessionStore {
       session.archiveGroup ?? null,
       session.continueAt,
       session.continueCount,
+      Number(session.kept ?? false),
+      Number(session.guidedFromAway ?? false),
       session.id,
     );
   }
@@ -791,8 +822,8 @@ export class SessionStore {
     this.#setPlan.run(JSON.stringify(plan), sessionId);
   }
 
-  setContext(sessionId: string, context: SessionContext): void {
-    this.#setContext.run(context.used, context.limit, sessionId);
+  setContext(sessionId: string, context: SessionContext | null): void {
+    this.#setContext.run(context?.used ?? null, context?.limit ?? null, sessionId);
   }
 
   insertItem(sessionId: string, item: StoredItem): void {
@@ -828,6 +859,8 @@ export class SessionStore {
   }
 
   #addEntry(sessionId: string, entry: QueuedEntry & { text: string }): void {
+    const sender = entry.origin?.session ?? null;
+    const isAway = sender !== null && readAwaySession(sender) !== undefined;
     this.#insertEntry.run(
       sessionId,
       entry.id,
@@ -835,7 +868,8 @@ export class SessionStore {
       entry.kind,
       entry.text,
       entry.at,
-      entry.origin?.session ?? null,
+      sender !== null && !isAway ? sender : null,
+      isAway ? sender : null,
       entry.origin?.ceiling ?? null,
       entry.origin?.hops ?? null,
       entry.schedule ?? null,
@@ -883,7 +917,7 @@ export class SessionStore {
   steerEntry(sessionId: string, id: string): void {
     this.db
       .prepare(
-        "UPDATE queue_entries SET kind = 'steer', sender = NULL, ceiling = NULL, hops = NULL WHERE session_id = ? AND id = ?",
+        "UPDATE queue_entries SET kind = 'steer', sender = NULL, sender_away = NULL, ceiling = NULL, hops = NULL WHERE session_id = ? AND id = ?",
       )
       .run(sessionId, id);
     this.#bumpQueue.run(sessionId);

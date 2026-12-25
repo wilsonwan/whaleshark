@@ -14,18 +14,13 @@ import {
 import type { DesktopServer, ServerState } from "../desktop";
 import type { HubWay, MachineSummary, TrustedWay } from "../machines";
 import { ownKept } from "../saved-settings";
+import { askOver, type JoinProblem } from "./ask";
 import type { HubChoice, NamedComputer } from "./choice";
 
 /** The hub tries its own SSH server with the new key before it answers. */
-const admitTimeoutMs = 60_000;
+export const admitTimeoutMs = 60_000;
 
 const isSharing = (method: McpChange) => method === "hub.mcpAdd" || method === "hub.mcpShare";
-
-/** Why a computer could not join, and a command that helps. */
-export interface JoinProblem {
-  message: string;
-  command?: string;
-}
 
 /** What the open connections tell of the hub, by the ids of the servers. */
 export interface HubPicture {
@@ -37,6 +32,8 @@ export interface HubPicture {
   /** The connected computers that a hub can lead to, and that lead to others as the hub. */
   withReach: ReadonlySet<string>;
   joining: ReadonlySet<string>;
+  /** The computers that join by themselves once the hub can take them. */
+  waiting: ReadonlySet<string>;
   problems: ReadonlyMap<string, JoinProblem>;
 }
 
@@ -58,8 +55,6 @@ interface Talking extends Followed {
 
 type McpChange = Extract<MethodName, `hub.mcp${string}`>;
 export type McpAnswer<M extends McpChange> = { result: Result<M> } | { message: string };
-
-type Reply<M extends MethodName> = { result: Result<M> } | { problem?: JoinProblem };
 
 export interface HubComputersOptions {
   choice: HubChoice;
@@ -85,15 +80,11 @@ const noKey: JoinProblem = {
   message:
     "This app has no host key for the hub. Connect to the hub with ssh in a terminal once, then try again.",
 };
-const unreadable: JoinProblem = {
-  message: "The answer could not be read. Update Whaleshark there.",
-};
-const late: JoinProblem = { message: "There was no answer in time." };
 
 const nameSchema = hubMethods["hub.remove"].params.shape.name;
-const plain = (name: string) => nameSchema.safeParse(name).data ?? "Computer";
+export const plain = (name: string) => nameSchema.safeParse(name).data ?? "Computer";
 
-function distinct<T>(items: readonly T[], max: number): T[] {
+export function distinct<T>(items: readonly T[], max: number): T[] {
   const seen = new Map(items.map((item) => [JSON.stringify(item), item]));
   return [...seen.values()].slice(0, max);
 }
@@ -112,6 +103,7 @@ export function createHubComputers({
   const listeners = new Set<() => void>();
   const joining = new Set<string>();
   const problems = new Map<string, JoinProblem>();
+  const waiting = new Map<string, ReturnType<typeof setTimeout>>();
   /** The two connections that each computer was last joined over. */
   const tried = new Map<string, string>();
   /** The connection over which each computer was last asked to be reached through the hub. */
@@ -159,8 +151,20 @@ export function createHubComputers({
         [...followed.values()].flatMap((one) => (one.hasReach && rowOf(one)?.serverId) || []),
       ),
       joining: new Set(joining),
+      waiting: new Set(waiting.keys()),
       problems: new Map(problems),
     };
+  }
+
+  function stopWaiting(computer: string) {
+    clearTimeout(waiting.get(computer));
+    waiting.delete(computer);
+  }
+
+  function forgetTries() {
+    for (const computer of waiting.keys()) stopWaiting(computer);
+    problems.clear();
+    tried.clear();
   }
 
   function publish() {
@@ -175,10 +179,8 @@ export function createHubComputers({
       choice.cleaned([...open].flatMap(([id, { state }]) => (state.hub === earlier ? [] : [id])));
     const { used } = choice.state();
     const hub = used === null ? undefined : open.get(used);
-    if (used === null) {
-      problems.clear();
-      tried.clear();
-    } else if (hub) joinAll(used, hub, open);
+    if (used === null) forgetTries();
+    else if (hub) joinAll(used, hub, open);
     reachAll(open);
     publish();
   }
@@ -238,6 +240,7 @@ export function createHubComputers({
       if (isMember && link?.state === "reached") {
         tried.delete(computer);
         problems.delete(computer);
+        stopWaiting(computer);
         continue;
       }
       const pair = [hub.machine, hub.connection, one.machine, one.connection].join(" ");
@@ -252,15 +255,27 @@ export function createHubComputers({
     if (joining.has(computer)) return;
     joining.add(computer);
     problems.delete(computer);
+    stopWaiting(computer);
     publish();
     const { used } = choice.state();
     const problem = await tryToJoin(computer, again);
     joining.delete(computer);
-    if (problem && choice.state().used === used) problems.set(computer, problem);
+    if (problem && choice.state().used === used) {
+      if ("waitMs" in problem) joinLater(computer, problem.waitMs);
+      else problems.set(computer, problem);
+    }
     look();
   }
 
-  async function tryToJoin(computer: string, again: boolean): Promise<JoinProblem | undefined> {
+  function joinLater(computer: string, ms: number) {
+    const timer = setTimeout(() => void join(computer), ms);
+    waiting.set(computer, timer);
+  }
+
+  async function tryToJoin(
+    computer: string,
+    again: boolean,
+  ): Promise<JoinProblem | { waitMs: number } | undefined> {
     const { used } = choice.state();
     const open = talking();
     const hub = used === null ? undefined : open.get(used);
@@ -278,7 +293,8 @@ export function createHubComputers({
     const admitted = admission.result;
     if (admitted.state === "removed") return undefined;
     if (admitted.state === "failed") {
-      const { message, command } = admitted;
+      const { message, command, waitMs } = admitted;
+      if (waitMs !== undefined) return { waitMs };
       return { message, ...(command !== undefined && { command }) };
     }
     const way = await wayTo(hub);
@@ -293,31 +309,18 @@ export function createHubComputers({
   }
 
   /**
-   * How to reach the hub, with host keys that this app has verified. The server of this computer
+   * How to reach a computer, with host keys that this app has verified. The server of this computer
    * itself answers over a socket that no other computer reaches, so its own word is enough.
    */
-  async function wayTo(hub: Talking): Promise<TrustedWay | undefined> {
-    if (hub.row.kind === "ssh") return trustedWay(hub.machine);
-    const said = await ask(hub, "computers.subscribe", {});
+  async function wayTo(one: Talking): Promise<TrustedWay | undefined> {
+    if (one.row.kind === "ssh") return trustedWay(one.machine);
+    const said = await ask(one, "computers.subscribe", {});
     const own: ListedComputer | null = "result" in said ? said.result.computer : null;
     return own ? { addresses: own.addresses, hostKeys: own.hostKeys } : undefined;
   }
 
-  async function ask<M extends MethodName>(
-    { server, connection }: Talking,
-    method: M,
-    params: Params<M>,
-  ): Promise<Reply<M>> {
-    const outcome = await server.request(method, params, {
-      connection,
-      ...(method === "hub.admit" && { timeoutMs: admitTimeoutMs }),
-    });
-    if (outcome.outcome === "result")
-      return outcome.connection === connection ? { result: outcome.result } : {};
-    if (outcome.outcome === "error") return { problem: { message: outcome.message } };
-    if (outcome.reason === "timeout") return { problem: late };
-    return outcome.reason === "invalid" ? { problem: unreadable } : {};
-  }
+  const ask = <M extends MethodName>(one: Talking, method: M, params: Params<M>) =>
+    askOver(one, method, params, method === "hub.admit" ? admitTimeoutMs : undefined);
 
   async function changeMcp<M extends McpChange>(
     computer: string,
@@ -405,6 +408,12 @@ export function createHubComputers({
     },
     join,
 
+    /** How another computer reaches the one behind a connection, with host keys verified here. */
+    async wayTo(machine: string): Promise<TrustedWay | undefined> {
+      const one = [...talking().values()].find((other) => other.machine === machine);
+      return one && wayTo(one);
+    },
+
     /** Makes the hub take nothing more from a computer. False when it did not hear of it. */
     async remove(computer: NamedComputer): Promise<boolean> {
       const { used } = choice.state();
@@ -449,8 +458,7 @@ export function createHubComputers({
             : []),
         ]);
       }
-      problems.clear();
-      tried.clear();
+      forgetTries();
       askedToReach.clear();
       choice.choose(computer);
       look();
@@ -458,6 +466,7 @@ export function createHubComputers({
 
     close() {
       for (const stop of stops) stop();
+      forgetTries();
       choice.close();
     },
   };

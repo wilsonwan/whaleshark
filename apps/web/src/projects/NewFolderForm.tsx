@@ -90,7 +90,7 @@ export function NewFolderForm({
     <div className="flex flex-col gap-3 wrap-anywhere">
       <div className="flex flex-col gap-1.5">
         <label htmlFor={id} className="text-small font-medium">
-          Name of your project
+          Name of the new folder
         </label>
         <Input
           ref={field}

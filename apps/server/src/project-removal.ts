@@ -10,8 +10,10 @@ import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import { deleteProjectRecords, isRemovedProject, projectSessionIds } from "./project-records.ts";
 import type { Projects } from "./projects.ts";
+import type { Recordings } from "./recordings/recordings.ts";
 import type { Schedules } from "./schedules/schedules.ts";
 import { inTransaction } from "./session-store.ts";
+import type { Screenshots } from "./devices/screenshots.ts";
 import type { SessionWorktrees } from "./session-worktrees.ts";
 import type { Sessions } from "./sessions.ts";
 import type { Terminals } from "./terminals/terminals.ts";
@@ -23,8 +25,17 @@ export interface ProjectRemovalsOptions {
   projects: Pick<Projects, "get" | "forget">;
   sessions: Pick<
     Sessions,
-    "runningIn" | "stopProject" | "releaseProject" | "forgetProject" | "worktreeOf" | "pages"
+    | "runningIn"
+    | "stopProject"
+    | "releaseProject"
+    | "forgetProject"
+    | "worktreeOf"
+    | "pages"
+    | "builds"
+    | "proofs"
   >;
+  screenshots: Pick<Screenshots, "removeSessions">;
+  recordings: Pick<Recordings, "removeSessions">;
   schedules: Pick<Schedules, "visible" | "delete">;
   terminals: Pick<Terminals, "list">;
   closeTerminals: (target: { session: string } | { project: string }) => Promise<void>;
@@ -131,6 +142,10 @@ export class ProjectRemovals {
       this.#options.projects.forget(id);
       this.#options.attachments.removeFiles(deleted.attachments);
       sessions.pages.removeFiles(deleted.pages);
+      sessions.builds.removeSessions(deleted.sessions);
+      sessions.proofs.removeSessions(deleted.sessions);
+      this.#options.screenshots.removeSessions(deleted.sessions);
+      this.#options.recordings.removeSessions(deleted.sessions);
       try {
         this.#options.variables.remove(id);
       } catch {
@@ -201,7 +216,7 @@ export class ProjectRemovals {
   #project(id: string) {
     const project = this.#options.projects.get(id);
     if (!project)
-      throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
+      throw new MethodError(errorCode.notFound, `No folder has the id ${quote(id, 200)}`);
     return project;
   }
 }

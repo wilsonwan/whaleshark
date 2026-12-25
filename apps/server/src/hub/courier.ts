@@ -1,25 +1,34 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { delimiter, isAbsolute } from "node:path";
+import { readFileSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
 import type { HubNotice, ParsedParams } from "@whaleshark/protocol";
 import { isSystemError } from "../exit.ts";
-import { hubTakeLine, hubTakeStates, readHubTakeLine, type HubTakeState } from "./program.ts";
+import { lineCommand } from "./line-command.ts";
+import { hubTakeLine, readHubAddresses, readHubTakeLine, type HubTakeState } from "./program.ts";
+import { SshErrors, type SshFailure } from "./ssh-errors.ts";
 
 /** How a computer reaches its hub, and the host keys it accepts there. */
 export type Way = Omit<ParsedParams<"hub.join">, "hub">;
 
-export type Delivery =
-  | Exclude<HubTakeState, "invalid">
-  | "refused"
-  | "other-key"
-  | "unreachable"
-  | "no-program"
-  | "failed";
+export type Delivery = Exclude<HubTakeState, "invalid"> | SshFailure | "no-program" | "failed";
 
 type Address = Way["addresses"][number];
+
+/** The way with the folder that holds this computer's key for the hub. */
+export interface WayToHub extends Pick<Way, "user" | "addresses"> {
+  folder: string;
+  /** Hears at which address the hub was. */
+  worked?: ((address: Address) => void) | undefined;
+  /** Hears where the hub says it can be reached now. */
+  told?: ((addresses: Address[]) => void) | undefined;
+}
 
 const runMs = 60_000;
 const maxOutputBytes = 64 * 1024;
 const hostAlias = "whaleshark-hub";
+/** How long each of several addresses gets, before all of them get the longer time. */
+const quickSeconds = 3;
+const patientSeconds = 10;
 
 export const keyFile = "key";
 export const knownHostsFile = "known_hosts";
@@ -31,19 +40,21 @@ export const knownHosts = ({ hostKeys }: Pick<Way, "hostKeys">): string =>
 function sshArguments(
   user: string,
   { address, port }: Address,
-  word: string,
+  command: string,
   aliveSeconds: number,
+  connectSeconds: number,
 ): string[] {
   const settings = [
     "BatchMode=yes",
     "CheckHostIP=no",
     "ClearAllForwardings=yes",
-    "ConnectTimeout=10",
+    `ConnectTimeout=${connectSeconds}`,
     "ControlPath=none",
     "GlobalKnownHostsFile=/dev/null",
     `HostKeyAlias=${hostAlias}`,
     "IdentitiesOnly=yes",
     "IdentityAgent=none",
+    "LogLevel=DEBUG1",
     "PreferredAuthentications=publickey",
     `ServerAliveInterval=${aliveSeconds}`,
     "StrictHostKeyChecking=yes",
@@ -53,7 +64,7 @@ function sshArguments(
   return [
     ["-T", "-F", "/dev/null", "-i", keyFile, "-p", String(port), "-l", user],
     settings.flatMap((setting) => ["-o", setting]),
-    ["--", address, word],
+    ["--", address, command],
   ].flat();
 }
 
@@ -62,19 +73,20 @@ interface StartOptions {
   timeout?: number;
   /** How often `ssh` asks a quiet hub whether it is there. The third silence in a row ends it. */
   aliveSeconds?: number;
+  connectSeconds?: number;
 }
 
-/** Starts the program of this computer's key on the hub, and asks it for `word`. */
+/** Runs `command` on the hub. The SSH server there gives it to the program of this computer's key. */
 export function startSsh(
   folder: string,
   user: string,
   address: Address,
-  word: string,
-  { signal, timeout, aliveSeconds = 10 }: StartOptions = {},
+  command: string,
+  { signal, timeout, aliveSeconds = 10, connectSeconds = patientSeconds }: StartOptions = {},
 ): ChildProcessWithoutNullStreams {
   const { env } = process;
   const path = (env.PATH ?? "").split(delimiter).filter(isAbsolute).join(delimiter);
-  return spawn("ssh", sshArguments(user, address, word, aliveSeconds), {
+  return spawn("ssh", sshArguments(user, address, command, aliveSeconds, connectSeconds), {
     cwd: folder,
     env: { ...env, PATH: path, LC_ALL: "C" },
     stdio: ["pipe", "pipe", "pipe"],
@@ -84,34 +96,77 @@ export function startSsh(
   });
 }
 
-/** Why `ssh` ended without a word of the hub, by what it printed. */
-export function readFailure(errors: string): "other-key" | "refused" | "unreachable" {
-  if (/Host key verification failed|HOST IDENTIFICATION|host key type found/.test(errors))
-    return "other-key";
-  return /Permission denied/.test(errors) ? "refused" : "unreachable";
+interface Question {
+  way: WayToHub;
+  address: Address;
+  /** What the program of this computer's key is asked for. */
+  word: string;
 }
 
-function run(folder: string, user: string, address: Address, input: string, signal: AbortSignal) {
-  return new Promise<Delivery>((resolve) => {
-    const child = startSsh(folder, user, address, "hub-take", { signal, timeout: runMs });
+interface Talk {
+  /** Gets the `ssh` to speak with, and another one when Tailscale SSH answers there. */
+  started: (child: ChildProcessWithoutNullStreams) => void;
+  ended: (failure: SshFailure | "no-program" | "failed", code: number | null) => void;
+}
+
+type AskOptions = StartOptions & { start?: typeof startSsh };
+
+/**
+ * Tailscale SSH would run the word as a command. So this ends such a connection at the greeting,
+ * and begins it again with a command that runs the same program.
+ */
+function ask(question: Question, talk: Talk, options: AskOptions, command?: string): void {
+  const { way, address, word } = question;
+  const { start = startSsh, ...more } = options;
+  const child = start(way.folder, way.user, address, command ?? word, more);
+  const errors = new SshErrors();
+  let isMissing = false;
+  let startsAgain = false;
+  child.stderr.setEncoding("utf8").on("data", (text: string) => {
+    if (startsAgain) return;
+    errors.push(text);
+    startsAgain = errors.isTailscale && command === undefined;
+    if (startsAgain || errors.isHeld) child.kill("SIGKILL");
+  });
+  child.stdin.on("error", () => {});
+  child.once("error", (error) => {
+    isMissing = isSystemError(error) && error.code === "ENOENT";
+  });
+  child.once("close", (code) => {
+    if (!startsAgain || options.signal?.aborted)
+      return talk.ended(isMissing ? "no-program" : errors.failure, code);
+    try {
+      const [, key = ""] = readFileSync(join(way.folder, `${keyFile}.pub`), "utf8").split(" ");
+      ask(question, talk, options, lineCommand(key, word));
+    } catch {
+      talk.ended("failed", code);
+    }
+  });
+  talk.started(child);
+}
+
+function run(
+  way: WayToHub,
+  address: Address,
+  input: string,
+  options: StartOptions,
+): Promise<Delivery> {
+  return new Promise((resolve) => {
     let output = "";
-    let errors = "";
-    child.stdout.setEncoding("utf8").on("data", (text: string) => {
-      output = (output + text).slice(-maxOutputBytes);
-    });
-    child.stderr.setEncoding("utf8").on("data", (text: string) => {
-      errors = (errors + text).slice(-maxOutputBytes);
-    });
-    child.stdin.on("error", () => {});
-    child.stdin.end(input);
-    child.once("error", (error) => {
-      if (isSystemError(error) && error.code === "ENOENT") resolve("no-program");
-    });
-    child.once("close", (code) => {
+    const started = (child: ChildProcessWithoutNullStreams) => {
+      child.stdout.setEncoding("utf8").on("data", (text: string) => {
+        output = (output + text).slice(-maxOutputBytes);
+      });
+      child.stdin.end(input);
+    };
+    const ended: Talk["ended"] = (failure, code) => {
       const state = readHubTakeLine(output);
+      const addresses = state === "taken" ? readHubAddresses(output) : undefined;
+      if (addresses) way.told?.(addresses);
       if (state) resolve(state === "invalid" ? "failed" : state);
-      else resolve(code === 255 || code === null ? readFailure(errors) : "failed");
-    });
+      else resolve(code === 255 || code === null ? failure : "failed");
+    };
+    ask({ way, address, word: "hub-take" }, { started, ended }, { ...options, timeout: runMs });
   });
 }
 
@@ -120,73 +175,107 @@ export type NoLine = Exclude<Delivery, "taken"> | "old";
 
 const openLine = Buffer.from(hubTakeLine("open"));
 
+interface LineEvents {
+  opened: (child: ChildProcessWithoutNullStreams, rest: Buffer) => void;
+  ended: (why: NoLine | undefined) => void;
+}
+
 /**
  * Asks the hub for a word that keeps the connection, and sends `first`, because a hub of an earlier
  * version answers only once it has read a line. `opened` gets what came after the word `open`, and
- * `ended` why there was none.
+ * `ended` why there was none. The signal in `options` ends it.
  */
 export function openLineToHub(
-  { folder, user, address, word }: { folder: string; user: string; address: Address; word: string },
+  question: Question,
   first: string,
-  events: { opened: (rest: Buffer) => void; ended: (why: NoLine | undefined) => void },
-  { start = startSsh, ...options }: StartOptions & { start?: typeof startSsh },
-): ChildProcessWithoutNullStreams {
-  const child = start(folder, user, address, word, options);
-  let noise: Buffer | undefined = Buffer.alloc(0);
-  let errors = "";
-  let why: NoLine | undefined;
-  const read = (chunk: Buffer) => {
-    if (!noise) return;
-    noise = Buffer.concat([noise, chunk]);
-    const at = noise.indexOf(openLine);
-    if (at === 0 || noise[at - 1] === 0x0a) {
-      const rest = noise.subarray(at + openLine.length);
-      noise = undefined;
-      child.stdout.off("data", read);
-      events.opened(rest);
-    } else if (noise.length > maxOutputBytes) child.kill("SIGKILL");
+  { opened, ended }: LineEvents,
+  options: AskOptions & { signal: AbortSignal },
+): void {
+  let noise: Buffer | undefined;
+  const started = (child: ChildProcessWithoutNullStreams) => {
+    noise = Buffer.alloc(0);
+    const read = (chunk: Buffer) => {
+      if (!noise) return;
+      noise = Buffer.concat([noise, chunk]);
+      const at = noise.indexOf(openLine);
+      if (at === 0 || noise[at - 1] === 0x0a) {
+        const rest = noise.subarray(at + openLine.length);
+        noise = undefined;
+        child.stdout.off("data", read);
+        question.way.worked?.(question.address);
+        opened(child, rest);
+      } else if (noise.length > maxOutputBytes) child.kill("SIGKILL");
+    };
+    child.stdout.on("data", read);
+    child.stdin.write(first);
   };
-  child.stdout.on("data", read);
-  child.stderr.setEncoding("utf8").on("data", (text: string) => {
-    errors = (errors + text).slice(-maxOutputBytes);
-  });
-  child.stdin.on("error", () => {});
-  child.stdin.write(first);
-  child.once("error", (error) => {
-    if (isSystemError(error) && error.code === "ENOENT") why = "no-program";
-  });
-  child.once("close", () => {
-    if (!noise) return events.ended(undefined);
+  const end: Talk["ended"] = (failure) => {
+    if (!noise) return ended(undefined);
     const state = readHubTakeLine(noise.toString("latin1"));
     const said = state === "invalid" ? "old" : state === "taken" ? "failed" : state;
-    events.ended(why ?? said ?? readFailure(errors));
-  });
-  return child;
+    ended(failure === "no-program" ? failure : (said ?? failure));
+  };
+  ask(question, { started, ended: end }, options);
 }
 
-/** The more telling of two failures at two addresses comes first. */
-export const telling: readonly string[] = ["no-program", "failed", "other-key", "unreachable"];
+/** Failures that another address may not have. The more telling of two comes first. */
+const telling: readonly string[] = [
+  "no-program",
+  "failed",
+  "other-key",
+  "tailscale-check",
+  "tailscale-refused",
+  "blocked",
+  "unreachable",
+] satisfies NoLine[];
+
+/** How the tries at the addresses of the hub ended. */
+export interface Tried<S extends string> {
+  state: S | "unreachable";
+  /** Nothing answered at another address, where the hub may be when it is back. */
+  mayPass: boolean;
+}
 
 /**
- * Hands notices to the hub at the first address that answers with one of its keys, and moves that
- * address to the front of `way`.
+ * Tries the addresses of the hub in turn until one gives an answer, or a line that was open ends.
+ * None of them holds up the others for long.
  */
+export async function atEachAddress<S extends string>(
+  { addresses }: Pick<Way, "addresses">,
+  attempt: (address: Address, connectSeconds: number) => Promise<{ state: S; wasOpen?: boolean }>,
+  signal: AbortSignal,
+): Promise<Tried<S>> {
+  let failure: S | "unreachable" = "unreachable";
+  let left = addresses;
+  for (const seconds of addresses.length > 1 ? [quickSeconds, patientSeconds] : [patientSeconds]) {
+    const silent: Address[] = [];
+    for (const address of left) {
+      const { state, wasOpen } = await attempt(address, seconds);
+      if (signal.aborted || wasOpen || !telling.includes(state)) return { state, mayPass: false };
+      if (state === "unreachable") silent.push(address);
+      if (telling.indexOf(state) < telling.indexOf(failure)) failure = state;
+    }
+    left = silent;
+  }
+  return { state: failure, mayPass: left.length > 0 };
+}
+
+/** Hands notices to the hub at the first address that answers with one of its keys. */
 export async function deliver(
-  folder: string,
-  way: Way,
+  way: WayToHub,
   notices: readonly HubNotice[],
   signal: AbortSignal,
 ): Promise<Delivery> {
   const input = `${JSON.stringify({ notices })}\n`;
-  let failure: Delivery = "unreachable";
-  for (const address of way.addresses) {
-    const delivery = await run(folder, way.user, address, input, signal);
-    signal.throwIfAborted();
-    if (delivery === "refused" || hubTakeStates.some((state) => state === delivery)) {
-      way.addresses = [address, ...way.addresses.filter((other) => other !== address)];
-      return delivery;
-    }
-    if (telling.indexOf(delivery) < telling.indexOf(failure)) failure = delivery;
-  }
-  return failure;
+  const { state: delivery } = await atEachAddress(
+    way,
+    async (address, connectSeconds) => {
+      const state = await run(way, address, input, { signal, connectSeconds });
+      if (!telling.includes(state) && !signal.aborted) way.worked?.(address);
+      return { state };
+    },
+    signal,
+  );
+  signal.throwIfAborted();
+  return delivery;
 }

@@ -60,9 +60,15 @@ internal class AutomationRow(val source: HomeSource, val automation: Automation)
     val stale
         get() = source.trouble != null && source.connected == null
 
-    /** Whether the last run failed, or the server turned it off for a reason. */
+    /** The run that waits or works, which need not be the last one. */
+    val run = source.directory.runsState(automation.id)
+
+    /** Whether a run waits, the last one failed, or the server turned it off for a reason. */
     val attention
-        get() = failed || !automation.enabled && automation.detail?.disabledReason != null
+        get() =
+            run == RunState.NEEDS_YOU ||
+                failed ||
+                !automation.enabled && automation.detail?.disabledReason != null
 
     private val failed
         get() = automation.data.lastRun?.outcome == RunOutcome.FAILED
@@ -352,8 +358,12 @@ private fun AutomationRow.facts(words: TimeWords, now: Long): AnnotatedString {
     val data = automation.data
     val detail = automation.detail
     val last = data.lastRun
-    val outcome = last?.outcome?.words()
+    val directory = source.directory
+    val session = remember(directory, automation.id, last) { automation.lastSession(directory) }
+    val outcome = last?.outcome?.words(session, null)
     val tint = outcome?.tint() ?: Color.Unspecified
+    val going = run?.run
+    val goingTint = going?.tint() ?: Color.Unspecified
     val alarm = LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg]
     return buildAnnotatedString {
         fun part(add: () -> Unit) {
@@ -361,13 +371,14 @@ private fun AutomationRow.facts(words: TimeWords, now: Long): AnnotatedString {
             add()
         }
         if (stale) part { append("Not up to date") }
+        if (going != null) part { withStyle(SpanStyle(goingTint)) { append(going.text) } }
         if (!automation.enabled)
             detail?.disabledReason?.let { reason ->
                 part { withStyle(SpanStyle(alarm)) { append(revealHidden("Turned off: $reason")) } }
             }
         if (automation.enabled)
             data.nextDueAt?.let { part { append("Next ${words.day(it, now)}") } }
-        if (last != null && outcome != null)
+        if (last != null && outcome != null && going == null)
             part {
                 withStyle(SpanStyle(tint)) { append(outcome.text) }
                 append(" ${since(last.at, now)}")

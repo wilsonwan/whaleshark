@@ -1,15 +1,19 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import io.github.wilsonwan.whaleshark.protocol.DeviceAct
 import io.github.wilsonwan.whaleshark.protocol.DeviceUse
@@ -25,6 +29,14 @@ internal data class DeviceUser(val isOwn: Boolean, val title: String?) {
                 else -> "The agent of “${title.marked()}”"
             }
 
+    val tester
+        get() =
+            when {
+                isOwn -> "The agent"
+                title == null -> "Another agent"
+                else -> "“${title.marked()}”"
+            }
+
     val inList
         get() =
             when {
@@ -38,7 +50,7 @@ internal data class DeviceUser(val isOwn: Boolean, val title: String?) {
 internal fun Machine.userOf(use: DeviceUse, session: String) =
     DeviceUser(
         use.session == session,
-        (directory().session(use.session)?.data as? EntityData.Session)?.title,
+        (directory().session(use.session)?.data as? EntityData.Session)?.title?.ifBlank { null },
     )
 
 private val DeviceAct.words
@@ -78,12 +90,12 @@ internal val DeviceUse.calmWords
 
 /** The line under a device that says what the agent does there, or that it waits for the person. */
 @Composable
-internal fun RowScope.UseOfDevice(use: DeviceUse, user: DeviceUser) {
+internal fun UseOfDevice(use: DeviceUse, user: DeviceUser) {
     if (use.person == null) WorkingDot()
     val agent = user.agent
     val style = MaterialTheme.typography.bodyMedium
     Row(
-        Modifier.weight(1f).clearAndSetSemantics {
+        Modifier.clearAndSetSemantics {
             text = AnnotatedString("$agent ${use.calmWords}")
         }
     ) {
@@ -97,4 +109,35 @@ internal fun RowScope.UseOfDevice(use: DeviceUse, user: DeviceUser) {
         )
         Text(" ${use.words}", style = style)
     }
+}
+
+/** What a person who controls the device reads: whether the agent waits, and how long. */
+@Composable
+internal fun WordsInControl(
+    use: DeviceUse?,
+    user: DeviceUser?,
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    lines: Int = 1,
+) {
+    val agent = user?.agent
+    val seconds = use?.person?.goesOnIn
+    val (words, calm) =
+        when {
+            use == null || agent == null -> "You use it".let { it to it }
+            use.person == null -> "$agent ${use.words}" to "$agent ${use.calmWords}"
+            seconds == null -> "$agent waits".let { it to it }
+            else -> "$agent goes on in $seconds s" to "$agent goes on soon"
+        }
+    Text(
+        words,
+        Modifier.testTag("device-control").clearAndSetSemantics {
+            liveRegion = LiveRegionMode.Polite
+            text = AnnotatedString(calm)
+        },
+        color = color,
+        textAlign = if (lines > 1) TextAlign.Center else null,
+        maxLines = lines,
+        overflow = TextOverflow.Ellipsis,
+        style = MaterialTheme.typography.bodySmall,
+    )
 }

@@ -74,7 +74,7 @@ describe("settings window", () => {
       "Word list",
       "Read aloud",
       "Voice conversation",
-      "Projects",
+      "Folders",
       "Worktrees",
       "Connections",
       "Hub",
@@ -106,7 +106,8 @@ describe("settings window", () => {
     const search = within(pages).getByRole("searchbox", { name: "Search settings" });
     for (const [query, title] of [
       ["check for updates", "About"],
-      ["project trust", "Projects"],
+      ["project trust", "Folders"],
+      ["folder trust", "Folders"],
       ["pair phone", "Connections"],
       ["transcription", "Dictation"],
     ]) {
@@ -740,7 +741,7 @@ describe("Applies to, with two connections", () => {
       );
     await project(a, "reef");
     await project(b, "cove");
-    await page("projects", "Projects");
+    await page("projects", "Folders");
     const listed = () =>
       Array.from(document.querySelectorAll("[data-project-id]"), (row) =>
         row.getAttribute("data-project-id"),

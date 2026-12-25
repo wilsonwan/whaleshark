@@ -15,14 +15,20 @@ import type { Transfers } from "../connection.ts";
 import { MethodError } from "../method-error.ts";
 import type { Call } from "../methods.ts";
 import type { SessionClock } from "../timeline.ts";
+import { BuildOpens } from "./build-opens.ts";
 import type { DeviceNotes } from "./device-notes.ts";
 import { DeviceUses } from "./device-use.ts";
 import { EmulatorStarts, type ComputerMemory } from "./emulator-starts.ts";
 import { Fingers } from "./fingers.ts";
 import { PictureLine } from "./picture-line.ts";
 import { PhoneCare } from "./phone-care.ts";
-import type { DevicePlatform } from "./platform.ts";
-import { SharedVideo } from "./shared-video.ts";
+import {
+  DeviceRefused,
+  type DevicePlatform,
+  type PlatformPairing,
+  type PlatformSetup,
+} from "./platform.ts";
+import { SharedVideo, type VideoWatcher } from "./shared-video.ts";
 import { stillVideo } from "./stills.ts";
 
 const maxServerViews = 16;
@@ -41,14 +47,23 @@ export interface DevicesOptions {
 
 interface View {
   device: string;
-  transfers: Transfers;
-  transfer: number;
-  sendEvent: Call["sendEvent"];
-  line: PictureLine;
+  /** Where it goes. Undefined for a film. */
+  client?: { transfers: Transfers; transfer: number };
+  line: VideoWatcher;
   fingers: Fingers;
   quality: DeviceQuality;
+  /** What is shown when that quality fails. */
+  below(quality: DeviceQuality): DeviceQuality | undefined;
   unfollow(): void;
+  /** Called after it was removed. */
+  ended(reason: DeviceEnding): void;
   video?: SharedVideo;
+}
+
+/** Gets the video of a device in the server itself, and never single images. */
+export interface FilmSink extends Pick<VideoWatcher, "size" | "picture"> {
+  /** The last call, and not after the film was stopped. */
+  ended(reason: DeviceEnding): void;
 }
 
 interface Following {
@@ -65,6 +80,7 @@ export class Devices {
   readonly #slowUntil = new Map<string, number>();
   readonly uses: DeviceUses;
   readonly starts: EmulatorStarts;
+  readonly opens: BuildOpens;
   /** Undefined for a platform without real phones. */
   readonly #care: PhoneCare | undefined;
   #found: DeviceList | undefined;
@@ -87,6 +103,13 @@ export class Devices {
       emulators: options.platform.emulators,
       follow: (changed) => this.follow(changed),
       isUsed: (device) => isUsedByAgent(device) || isViewed(device),
+      changed: () => this.#tell(),
+    });
+    this.opens = new BuildOpens({
+      ...options,
+      uses: this.uses,
+      starts: this.starts,
+      follow: (changed) => this.follow(changed),
       changed: () => this.#tell(),
     });
     const { phones } = options.platform;
@@ -115,11 +138,12 @@ export class Devices {
     const first = new Promise<DeviceList>((resolve) => (known = resolve));
     const watcher = (list: DeviceList) => (isKnown ? changed(list) : known(list));
     this.#watchers.add(watcher);
-    this.#stopFollowing ??= this.#options.platform.watch((tools, devices, emulators) => {
+    this.#stopFollowing ??= this.#options.platform.watch((tools, devices, emulators, setup) => {
       this.#found = {
         tools,
         devices: devices.slice(0, maxDevices),
         ...(emulators && { emulators: { ...emulators, atOnce: 1, memory: 0 } }),
+        ...(setup && { setup }),
       };
       this.#tell();
     });
@@ -138,12 +162,19 @@ export class Devices {
   #tell(): void {
     if (!this.#found) return;
     this.#care?.check(this.#found.devices);
+    this.opens.keep(new Set(this.#found.devices.map(({ id }) => id)));
     const next = this.starts.shown({
       ...this.#found,
       devices: this.#found.devices.map((device) => {
         const use = this.uses.of(device.id);
         const isAsleep = this.#care?.isAsleep(device.id);
-        return { ...device, ...(use && { use }), ...(isAsleep && { isAsleep }) };
+        const build = this.opens.of(device.id);
+        return {
+          ...device,
+          ...(use && { use }),
+          ...(isAsleep && { isAsleep }),
+          ...(build && { build }),
+        };
       }),
     });
     if (isDeepStrictEqual(next, this.#list)) return;
@@ -159,6 +190,25 @@ export class Devices {
     return known;
   }
 
+  /** Does it while the devices are followed, as only then their tools answer. */
+  async pairing<T>(work: (phones: PlatformPairing) => Promise<T>): Promise<T> {
+    const { pairing } = this.#options.platform;
+    const { list, stop } = this.follow();
+    try {
+      if (!pairing || (await list).tools !== "ready")
+        throw new DeviceRefused("The Android tools of this computer do not answer.");
+      return await work(pairing);
+    } finally {
+      stop();
+    }
+  }
+
+  get setup(): PlatformSetup {
+    const { setup } = this.#options.platform;
+    if (!setup) throw new DeviceRefused("This computer installs no tools for devices.");
+    return setup;
+  }
+
   async attach(
     params: { device: string; transfer: number; quality: DeviceQuality },
     call: Pick<Call, "transfers" | "sendEvent" | "afterReply">,
@@ -169,19 +219,50 @@ export class Devices {
       if (!device) throw new MethodError(errorCode.notFound, "This device is not there any more.");
       if (device.state !== "ready")
         throw new MethodError(errorCode.failed, "This device does not show its screen yet.");
-      const own = [...this.#views].filter(({ transfers }) => transfers === call.transfers);
+      const own = [...this.#views].filter(({ client }) => client?.transfers === call.transfers);
       if (own.length >= maxConnectionDeviceViews || this.#views.size >= maxServerViews)
         throw new MethodError(errorCode.limitReached, "Too many devices are shown already.");
       const view = this.#open(params, call, stop);
       this.#tell();
-      const isSlow = (this.#slowUntil.get(view.device) ?? 0) > this.#options.clock.now();
-      call.afterReply(() =>
-        this.#show(view, isSlow && view.quality === "high" ? "low" : view.quality),
-      );
+      call.afterReply(() => this.#begin(view));
     } catch (error) {
       stop();
       throw error;
     }
+  }
+
+  /**
+   * Films a device that is followed and ready, until the returned function is called. The device
+   * counts as looked at meanwhile.
+   */
+  film(device: string, sink: FilmSink): () => void {
+    if (!this.#options.platform.video)
+      throw new DeviceRefused("This computer gets no video from its devices.");
+    if (this.#views.size >= maxServerViews)
+      throw new DeviceRefused("Too many devices are shown already. Try again later.");
+    const { stop: unfollow } = this.follow();
+    const view: View = {
+      device,
+      quality: "high",
+      below: (quality) => (quality === "high" ? "low" : undefined),
+      line: {
+        size: (size) => sink.size(size),
+        picture: (picture) => sink.picture(picture),
+        restart: () => view.video?.renew(),
+      },
+      fingers: new Fingers(),
+      unfollow,
+      ended: (reason) => sink.ended(reason),
+    };
+    this.#views.add(view);
+    this.#tell();
+    this.#begin(view);
+    return () => this.#remove(view);
+  }
+
+  #begin(view: View): void {
+    const isSlow = (this.#slowUntil.get(view.device) ?? 0) > this.#options.clock.now();
+    this.#show(view, isSlow && view.quality === "high" ? "low" : view.quality);
   }
 
   #open(
@@ -196,13 +277,16 @@ export class Devices {
     });
     const view: View = {
       device,
-      transfers,
-      transfer,
-      sendEvent,
+      client: { transfers, transfer },
       quality: this.#options.platform.video ? quality : "still",
+      below: (failed) => (failed === "still" ? undefined : "still"),
       line,
       fingers: new Fingers(),
       unfollow,
+      ended: (reason) => {
+        transfers.close(transfer);
+        sendEvent("devices.ended", { transfer, reason });
+      },
     };
     const received = (data: Uint8Array) => {
       const answer = decodeDeviceAnswer(data);
@@ -222,7 +306,7 @@ export class Devices {
 
   detach(transfers: Transfers, transfer: number): void {
     for (const view of this.#views) {
-      if (view.transfers !== transfers || view.transfer !== transfer) continue;
+      if (view.client?.transfers !== transfers || view.client.transfer !== transfer) continue;
       this.#remove(view);
       transfers.close(transfer);
     }
@@ -232,7 +316,13 @@ export class Devices {
   async stop(): Promise<void> {
     for (const view of this.#views) this.#remove(view);
     this.uses.stop();
-    const closed = [this.starts.close(), this.#care?.stop() ?? Promise.resolve()];
+    this.opens.stop();
+    const { setup } = this.#options.platform;
+    const closed = [
+      this.starts.close(),
+      this.#care?.stop() ?? Promise.resolve(),
+      setup?.close() ?? Promise.resolve(),
+    ];
     this.#watchers.clear();
     this.#unfollow();
     await Promise.all(closed);
@@ -283,8 +373,9 @@ export class Devices {
       failed: (problem) => {
         this.#options.log(`The ${quality} picture of a device failed: ${problem}`);
         for (const view of this.#viewsOf(video)) {
-          if (quality === "still") this.#end(view, "failed");
-          else this.#show(view, "still");
+          const next = view.below(quality);
+          if (next) this.#show(view, next);
+          else this.#end(view, "failed");
         }
       },
       lagging: () => {
@@ -317,8 +408,7 @@ export class Devices {
 
   #end(view: View, reason: DeviceEnding): void {
     this.#remove(view);
-    view.transfers.close(view.transfer);
-    view.sendEvent("devices.ended", { transfer: view.transfer, reason });
+    view.ended(reason);
   }
 
   #remove(view: View): void {

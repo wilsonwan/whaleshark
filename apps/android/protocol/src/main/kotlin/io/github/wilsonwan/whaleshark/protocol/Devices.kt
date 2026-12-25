@@ -80,9 +80,20 @@ data class DeviceUse(val session: String, val act: DeviceAct?, val person: Perso
  */
 data class PersonOnDevice(val goesOnIn: Int?)
 
+/** How a real phone is connected. */
+enum class DeviceConnection {
+    CABLE,
+    WIFI,
+}
+
 /**
  * [version] is that of its system, where it is known. An app that runs on the device itself finds
- * it by its [mark].
+ * it by its [mark]. Only a real phone has a [connection], and [isAsleep] while its screen is off,
+ * which the next input turns on. It [needsUsbRules] when the Linux of the computer keeps it away.
+ *
+ * The rest is only on emulators. One that is off can wait to start until the device [waitsFor]
+ * stops, or still shut down while it [isStopping]. The server changes and deletes only one that has
+ * [settings]. An emulator has another id while it runs than while it is off.
  */
 data class Device(
     val id: String,
@@ -93,10 +104,28 @@ data class Device(
     val state: DeviceState,
     val use: DeviceUse?,
     val mark: String? = null,
+    val connection: DeviceConnection? = null,
+    val isAsleep: Boolean = false,
+    val opened: OpenedBuild? = null,
+    val isTablet: Boolean = false,
+    val waitsFor: String? = null,
+    val failure: EmulatorFailure? = null,
+    val isStopping: Boolean = false,
+    val settings: EmulatorSettings? = null,
+    val needsUsbRules: Boolean = false,
 )
 
-/** The [devices] are in the order to show them. */
-data class DeviceList(val tools: DeviceTools, val devices: List<Device>)
+/**
+ * The [devices] are in the order to show them. The [emulators] are null where the computer has no
+ * program that runs them, or the server does not start them. The [setup] says what the server can
+ * install or installs now.
+ */
+data class DeviceList(
+    val tools: DeviceTools,
+    val devices: List<Device>,
+    val emulators: Emulators? = null,
+    val setup: DeviceSetup? = null,
+)
 
 /** What an event says of the devices. */
 sealed interface DeviceChange {
@@ -125,8 +154,12 @@ private fun readPerson(f: Fields) =
         }
     )
 
+/** The text at [key], or null where there is something else. */
+internal fun Fields.textOrNull(key: String) =
+    (json[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
 private fun readUse(f: Fields): DeviceUse {
-    val act = (f.json["act"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+    val act = f.textOrNull("act")
     return DeviceUse(
         f.string("session"),
         DeviceAct.entries.find { it.name.lowercase() == act },
@@ -134,8 +167,9 @@ private fun readUse(f: Fields): DeviceUse {
     )
 }
 
-private fun readDevice(f: Fields) =
-    Device(
+private fun readDevice(f: Fields): Device {
+    val connection = f.textOrNull("connection")
+    return Device(
         f.text("id", MAX_DEVICE_ID_LENGTH),
         f.text("name", MAX_DEVICE_NAME_LENGTH),
         f.wire("kind"),
@@ -143,17 +177,54 @@ private fun readDevice(f: Fields) =
         f.optional("version") { value, path -> readText(value, path, MAX_DEVICE_VERSION_LENGTH) },
         f.wire("state"),
         f.optional("use") { value, path -> readUse(Fields(readObject(value, path), path)) },
-        (f.json["mark"] as? JsonPrimitive)?.takeIf { it.isString }?.content,
+        f.textOrNull("mark"),
+        DeviceConnection.entries.find { it.name.lowercase() == connection },
+        f.isTrue("isAsleep"),
+        f.optional("build") { value, path ->
+            readOpenedBuild(Fields(readObject(value, path), path))
+        },
+        f.isTrue("isTablet"),
+        f.optional("waitsFor") { value, path -> readText(value, path, MAX_DEVICE_ID_LENGTH) },
+        readEmulatorFailure(f),
+        f.isTrue("isStopping"),
+        readEmulatorSettings(f),
+        f.textOrNull("problem") == "usb-rules",
     )
+}
+
+internal fun Fields.isTrue(key: String) = json[key] == JsonPrimitive(true)
 
 private fun readDevices(f: Fields) =
-    DeviceList(f.wire("tools"), f.list("devices", max = MAX_DEVICES, read = ::readDevice))
+    DeviceList(
+        f.wire("tools"),
+        f.list("devices", max = MAX_DEVICES, read = ::readDevice),
+        f.optional("emulators") { value, path ->
+            readEmulators(Fields(readObject(value, path), path))
+        },
+        f.optional("setup") { value, path ->
+            readDeviceSetup(Fields(readObject(value, path), path))
+        },
+    )
+
+private fun readId(f: Fields) = f.text("device", MAX_DEVICE_ID_LENGTH)
 
 object DeviceMethods {
     val list = SessionMethod("devices.list", ::readDevices)
     val unwatch = SessionMethod("devices.unwatch") { Unit }
     val attach = SessionMethod("devices.attach") { Unit }
     val detach = SessionMethod("devices.detach") { Unit }
+    val giveBack = SessionMethod("devices.giveBack") { Unit }
+    val start = SessionMethod("devices.start", ::readId)
+    val stop = SessionMethod("devices.stop") { Unit }
+    val create = SessionMethod("devices.create", ::readId)
+    val change = SessionMethod("devices.change", ::readId)
+    val delete = SessionMethod("devices.delete") { Unit }
+    val setAtOnce = SessionMethod("devices.setAtOnce") { Unit }
+    val pair =
+        SessionMethod("devices.pair") {
+            it.known<PhonePairing>("state") ?: invalid(it.at("state"), "expected how far it is")
+        }
+    val connect = SessionMethod("devices.connect") { Unit }
 }
 
 internal val deviceReaders =

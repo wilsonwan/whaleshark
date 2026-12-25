@@ -89,8 +89,8 @@ export function ToHub({
             <p key={need}>{need}</p>
           ))}
           <p>
-            Every session on the computers below gets it. What you chose here for projects and
-            agents does not move.
+            Every session on the computers below gets it. What you chose here for folders and agents
+            does not move.
           </p>
           <label htmlFor={id} className="flex flex-col gap-1">
             Name on the hub

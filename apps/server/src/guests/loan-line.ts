@@ -1,6 +1,12 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { osReason } from "../exit.ts";
-import { openLineToHub, telling, type NoLine, type startSsh, type Way } from "../hub/courier.ts";
+import {
+  atEachAddress,
+  openLineToHub,
+  type NoLine,
+  type startSsh,
+  type WayToHub,
+} from "../hub/courier.ts";
 import { LineReader } from "../hub/mcp-requests.ts";
 import { linkProblem } from "../hub/problems.ts";
 import { hubGuestsWord } from "../hub/program.ts";
@@ -29,13 +35,21 @@ const openMs = 30 * second;
 const goodbyeMs = 5 * second;
 
 export type LoanLineState = "off" | "new" | "open" | NoLine;
-const lasting: readonly LoanLineState[] = ["gone", "refused", "other-key", "no-program", "old"];
+const lasting: readonly LoanLineState[] = [
+  "gone",
+  "refused",
+  "other-key",
+  "tailscale-check",
+  "tailscale-refused",
+  "no-program",
+  "old",
+];
 
 export interface LoanLineOptions {
   clock: SessionClock;
   log: (line: string) => void;
-  /** The folder of the key, and how to reach the hub, once this computer joined. */
-  way: () => (Pick<Way, "user" | "addresses"> & { folder: string }) | undefined;
+  /** How to reach the hub, once this computer joined. */
+  way: () => WayToHub | undefined;
   /** The hub said which loans it wants on the line that is open. */
   wanted: (want: LoanWant) => void;
   /** The line can take more, or it ended. */
@@ -192,13 +206,12 @@ export class LoanLine {
     }, ms);
   }
 
-  #over(state: LoanLineState): void {
+  #over(state: LoanLineState, mayPass = false): void {
     if (!this.#isOn) return;
     this.#failures++;
     this.#say(state);
-    const pause = lasting.includes(state)
-      ? restMs
-      : pausesMs[Math.min(this.#failures, pausesMs.length) - 1]!;
+    const rests = lasting.includes(state) && !mayPass;
+    const pause = rests ? restMs : pausesMs[Math.min(this.#failures, pausesMs.length) - 1]!;
     const { random = Math.random } = this.#options;
     this.#wait(pause * (0.75 + random() / 2));
   }
@@ -220,25 +233,24 @@ export class LoanLine {
   async #try(signal: AbortSignal): Promise<void> {
     const way = this.#options.way();
     if (!way) return;
-    let failure: LoanLineState = "unreachable";
-    for (const address of way.addresses) {
-      const { state, wasOpen } = await this.#open(way, address, signal);
-      if (this.#running?.signal !== signal) return;
-      if (wasOpen || !telling.includes(state)) {
-        failure = state;
-        break;
-      }
-      if (telling.indexOf(state) < telling.indexOf(failure)) failure = state;
-    }
+    const { state, mayPass } = await atEachAddress(
+      way,
+      async (address, connectSeconds) => {
+        const question = { way, address, word: hubGuestsWord };
+        const { state, wasOpen } = await this.#open(question, { signal, connectSeconds });
+        return { state, wasOpen: wasOpen || this.#running?.signal !== signal };
+      },
+      signal,
+    );
+    if (this.#running?.signal !== signal) return;
     this.#cut();
-    this.#over(failure);
+    this.#over(state, mayPass);
   }
 
   /** Resolves with why the line did not open, or after it was open with how it ended. */
   #open(
-    { folder, user }: { folder: string; user: string },
-    address: Way["addresses"][number],
-    signal: AbortSignal,
+    question: Parameters<typeof openLineToHub>[0],
+    { signal, connectSeconds }: { signal: AbortSignal; connectSeconds: number },
   ): Promise<{ state: NoLine; wasOpen: boolean }> {
     const { clock, log, start, wanted, ready } = this.#options;
     return new Promise((resolve) => {
@@ -254,7 +266,7 @@ export class LoanLine {
       };
       const reader = new LineReader(maxLoanLineBytes);
       const share = new Share(clock, { atOnce: 256 * 1024, perSecond: 32 * 1024 });
-      const receive = (chunk: Buffer) => {
+      const receive = (child: ChildProcessWithoutNullStreams, chunk: Buffer) => {
         if (this.#child !== child) return;
         const lines = reader.push(chunk);
         if (!lines) return refuse();
@@ -273,7 +285,7 @@ export class LoanLine {
         log("Ended the line of the loans: the hub sent something else than what it wants");
         done("failed");
       };
-      const opened = (rest: Buffer) => {
+      const opened = (child: ChildProcessWithoutNullStreams, rest: Buffer) => {
         clock.clearTimeout(late);
         openedAt = clock.now();
         this.#child = child;
@@ -284,14 +296,14 @@ export class LoanLine {
           ready();
         });
         this.#say("open");
-        child.stdout.on("data", receive);
-        receive(rest);
+        child.stdout.on("data", (chunk: Buffer) => receive(child, chunk));
+        receive(child, rest);
       };
-      const child = openLineToHub(
-        { folder, user, address, word: hubGuestsWord },
+      openLineToHub(
+        question,
         loansGreeting,
         { opened, ended: (why) => done(why ?? "unreachable") },
-        { signal: both, start, aliveSeconds: 10 },
+        { signal: both, start, connectSeconds },
       );
     });
   }

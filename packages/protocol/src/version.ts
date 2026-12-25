@@ -8,7 +8,9 @@ import {
   guestsOutsideFeature,
 } from "./guests.ts";
 import { changeNoticesFeature } from "./notifications.ts";
+import { computerLinksFeature } from "./computer-links.ts";
 import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
+import { missionsFeature } from "./missions.ts";
 import { imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
@@ -16,9 +18,14 @@ import { skillsFeature } from "./commands.ts";
 import { fileNamesFeature } from "./files.ts";
 import { goingBackFeature } from "./going-back.ts";
 import { conversationSearchFeature } from "./session-search.ts";
+import { buildFilesFeature } from "./build-files.ts";
+import { buildsFeature } from "./builds.ts";
+import { proofsFeature } from "./proofs.ts";
 import { deviceInputFeature } from "./device-input.ts";
+import { deviceToolsFeature } from "./device-tools.ts";
 import {
   deviceMakeFeature,
+  devicePairFeature,
   devicePhonesFeature,
   devicesFeature,
   deviceStartFeature,
@@ -30,6 +37,7 @@ import { recordReceiverFeature } from "./record-receiver.ts";
 import { projectChoicesFeature } from "./project-choices.ts";
 import { projectPlacesFeature } from "./project-places.ts";
 import { sharedProjectsFeature } from "./shared-projects.ts";
+import { keepRunsFeature } from "./sessions.ts";
 import { sideChatsFeature } from "./side-chats.ts";
 import { terminalReadFeature } from "./terminals.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
@@ -47,6 +55,7 @@ export const gitFoldersFeature = "git-folders";
 export const queueEditsFeature = "queue-edits";
 export const sayInsteadFeature = "say-instead";
 export const goOnFeature = "go-on";
+export const sessionsGoOnFeature = "sessions-go-on";
 export const messageKeysFeature = "message-keys";
 export const changedVariablesFeature = "changed-variables";
 export const changedSettingsFeature = "changed-settings";
@@ -77,6 +86,7 @@ export const supportedFeatures: readonly string[] = [
   gitHubRepositoriesFeature,
   hubFeature,
   hubMcpFeature,
+  computerLinksFeature,
   recordFeature,
   diagnosticsFeature,
   recordReceiverFeature,
@@ -97,13 +107,21 @@ export const supportedFeatures: readonly string[] = [
   deviceStartFeature,
   deviceMakeFeature,
   devicePhonesFeature,
+  devicePairFeature,
+  deviceToolsFeature,
+  buildsFeature,
+  buildFilesFeature,
+  proofsFeature,
   fileNamesFeature,
   messageKeysFeature,
   goOnFeature,
+  sessionsGoOnFeature,
   projectPlacesFeature,
   skillsFeature,
   projectChoicesFeature,
   goingBackFeature,
+  keepRunsFeature,
+  missionsFeature,
 ];
 
 /**
@@ -154,6 +172,8 @@ export const androidAppName = "whaleshark-android";
  * `queue-edits`: it changes a queued message in its place with `sessions.editQueued`.
  * `say-instead`: an answer that refuses an approval may carry what to do instead.
  * `go-on`: `sessions.goOn` continues one session after its usage limit resets.
+ * `sessions-go-on`: it writes down what a stop cuts off, so that every session goes on after a
+ * restart, and an update need not wait for the sessions.
  * `message-keys`: `sessions.send` takes `key`, so that a message sent twice arrives once.
  * `changed-variables`: `projects.setVariables` takes `changed`, so that two apps can change
  * different variables at once. `changed-settings`: `settings.update` takes `changed` for its lists.
@@ -182,6 +202,13 @@ export const androidAppName = "whaleshark-android";
  * `device-use`: it says which agent acts on a device, and takes `devices.giveBack`.
  * `device-start`: it starts and stops emulators, and says so in `DeviceList.emulators`.
  * `device-make`: it makes, changes and deletes emulators of its own.
+ * `device-phones`: it lists real phones too.
+ * `device-pair`: it pairs with a phone by the code that the phone shows, with `devices.pair`.
+ * `device-tools`: it installs the tools for devices with `devices.installTools`.
+ * `builds`: its agents offer builds, and it opens them on devices with `devices.openBuild`.
+ * `build-files`: it sends the file of a build with `builds.read`.
+ * `proofs`: its agents show their work as items of the kind `proof`. To a client without it, such an
+ * item is a notice with its title and advice.
  * `file-names`: it says which files the names in a text mean with `files.locate`.
  * `project-places`: it says where projects may come from with `projects.places`, looks up one
  * repository with `forge.repository`, has the setting `projectsFolder`, and asks about trust only
@@ -191,6 +218,9 @@ export const androidAppName = "whaleshark-android";
  * icon, with `projects.setChoices` and `projects.icons`.
  * `going-back`: it answers `sessions.points`, `sessions.goBack`, `sessions.undoGoBack` and
  * `sessions.copy`, and `sessions.send` takes `replaces`.
+ * `keep-runs`: `sessions.keep` puts a session that a run started among the sessions of the person.
+ * `missions`: it keeps streams of work with a coordinator, with the `missions.*` methods and the
+ * directory entity `mission`. A client that announces it shows their sessions inside them.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -221,6 +251,7 @@ export const serverFeatures: readonly string[] = [
   gitHubRepositoriesFeature,
   hubFeature,
   hubMcpFeature,
+  computerLinksFeature,
   hubReachFeature,
   imageReadFeature,
   sessionPortsFeature,
@@ -249,12 +280,20 @@ export const serverFeatures: readonly string[] = [
   deviceStartFeature,
   deviceMakeFeature,
   devicePhonesFeature,
+  devicePairFeature,
+  deviceToolsFeature,
+  buildsFeature,
+  buildFilesFeature,
+  proofsFeature,
   fileNamesFeature,
   goOnFeature,
+  sessionsGoOnFeature,
   projectPlacesFeature,
   skillsFeature,
   projectChoicesFeature,
   goingBackFeature,
+  keepRunsFeature,
+  missionsFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

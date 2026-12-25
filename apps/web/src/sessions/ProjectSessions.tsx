@@ -5,6 +5,7 @@ import { useSource, useSourceState } from "./data";
 import type { JoinedProject } from "./joined";
 import { arrange, type Section, type Session } from "./model";
 import { openSession } from "./open";
+import { ownSessions } from "./owner";
 import { SessionRow } from "./SessionRow";
 import { useMinuteClock } from "./minute-clock";
 
@@ -12,7 +13,7 @@ import { useMinuteClock } from "./minute-clock";
 const shownAtFirst = 10;
 const sections = ["needs-you", "sessions", "snoozed"] as const satisfies readonly Section[];
 
-/** The sessions of a project on all its computers that a person started and did not archive. */
+/** The sessions of a project on all its computers that the person did not archive. */
 export function ProjectSessions({ entry }: { entry: JoinedProject }) {
   const source = useSource();
   const state = useSourceState();
@@ -21,7 +22,7 @@ export function ProjectSessions({ entry }: { entry: JoinedProject }) {
   const own = new Set(entry.projects.map(({ id }) => id));
   const isListed = ({ project, parent, archivedAt }: Session) =>
     own.has(project) && !parent && archivedAt === null;
-  const arranged = arrange((state?.sessions ?? []).filter(isListed), now);
+  const arranged = arrange(ownSessions(state?.sessions).filter(isListed), now);
   const rows = sections.flatMap((section) =>
     arranged[section].map((session) => ({ session, section })),
   );

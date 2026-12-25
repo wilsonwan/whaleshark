@@ -1,0 +1,63 @@
+# Projects
+
+A project is a stream of work that you give to one agent, the **coordinator**. It splits the work into
+parts, starts a session for each part, follows them, and comes to you only when it needs you.
+
+Take a project for work with several parts. For one task, a [session](working-in-a-session.md) is
+enough.
+
+## Start a project
+
+1. Open **Projects** in the sidebar and press **New project**.
+2. Give it a title, and an emoji as its icon if you like.
+3. Write the goal: what is true when the work is done, such as "Three friends use it every day without
+   help from me". The coordinator stops when it is reached.
+4. Choose one or more folders with your code.
+5. Press **Start**. The coordinator begins at once.
+
+**Models, limits and rules** holds the rest, which you can leave as it is:
+
+- **Model of the coordinator** and **Model of its sessions**.
+- **Sessions at once**: how many sessions of parts may work at the same time, 4 at first. More of them
+  finish sooner and use up the limits of your account faster.
+- **Has no end**: for work that goes on until you archive the project.
+- **Permissions**: what the coordinator may do without asking. No session of the project may do more.
+- **Rules**: what the coordinator keeps to, in your words. At first they say that it decides by itself
+  and writes the decision down, asks before a release and before anything about money or your accounts,
+  merges when the checks pass, and shows you what can be seen.
+
+Every session of a project uses your account with the agent, like a session you start yourself.
+
+## Follow it
+
+A project opens as a chat with its coordinator. You can write to it at any time. Reports of its
+sessions are one grey line, such as "3 sessions reported · 2 parts merged". Press it to read them.
+
+Beside the chat you see the goal and how many parts are done. In a small window, press **Overview**.
+
+- **Now**: what needs you, what is being worked on, and what comes next. You can answer the
+  permissions and questions of all its sessions here. Press a part to open its session. You can write
+  there too, and **Go back** leads to the project.
+- **Decisions**: what the coordinator decided without you. Those that you may see differently come
+  first, with how to undo them. **Change** starts a message about it to the coordinator.
+- **Done**: the finished parts and their pull requests.
+- **Rules**: your rules, and what the coordinator remembers. You can change both.
+
+The sessions of a project stand only inside it, not among your own sessions. Search finds them.
+
+## When it needs you
+
+A project that needs you has an amber mark in the sidebar. You get a notice only when work stands
+still because of you, or when the goal is reached. While something waits for you, the coordinator goes
+on with the other parts.
+
+The coordinator cannot answer a permission for you, change your rules, or start more sessions at once
+than you allowed.
+
+## When it is done
+
+When the goal is reached, the coordinator says how it checked that, and may suggest what could come
+next. Press a suggestion to go on with it.
+
+To put a project away, choose **Archive the project** in its menu. Its sessions go with it. Nothing is
+deleted: under **Projects** you find it again, and **Bring back** opens it.

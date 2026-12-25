@@ -35,57 +35,7 @@ class ProtocolSessionTest {
             link.server.greet()
             scope.launch { session.read(MutableSharedFlow()) }
             val open = checkNotNull(session.start(DirectoryStore(scope)))
-            assertEquals(
-                listOf(
-                    "dictation",
-                    "dictation-engines",
-                    "read-aloud",
-                    "favorites",
-                    "grown-items",
-                    "phones",
-                    "phone-names",
-                    "other-computers",
-                    "project-icons",
-                    "session-links",
-                    "image-read",
-                    "session-ports",
-                    "portForwardStreams",
-                    "schedule-checks",
-                    "automation-notifications",
-                    "guests",
-                    "guest-notices",
-                    "guest-loans",
-                    "change-notices",
-                    "conversation-search",
-                    "dictation-recommend",
-                    "say-instead",
-                    "side-chats",
-                    "file-names",
-                    "go-on",
-                    "going-back",
-                    "agent-fields",
-                    "github-sign-in",
-                    "github-tool",
-                    "new-folder",
-                    "github-repositories",
-                    "shared-projects",
-                    "project-places",
-                    "project-choices",
-                    "saved-settings",
-                    "hub",
-                    "hub-mcp",
-                    "hub-reach",
-                    "record",
-                    "queue-edits",
-                    "terminal-read",
-                    "queue-actions",
-                    "devices",
-                    "device-use",
-                    "message-keys",
-                    "skills",
-                ),
-                (server.received.first() as Hello).features,
-            )
+            assertEquals(announcedFeatures, (server.received.first() as Hello).features)
             assertEquals(offered - "other", open.features)
         }
     }
