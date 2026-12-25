@@ -1,5 +1,4 @@
 import { render } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { onTestFinished, vi } from "vite-plus/test";
 import { chooseTerminalSource, type TerminalSource } from "../terminals";
 import { createMockTerminalSource } from "../terminals/mock-source";
@@ -23,6 +22,7 @@ import { createMockSource } from "../sessions/mock";
 import { chooseScope } from "../settings/scope";
 import { resetOverlays } from "../shell/overlays";
 import { initAppearance } from "../theme";
+import { setupUser } from "./fast-clock";
 
 export { createMockDictationSource, sampleDictation, createMockGitSource, createMockSource };
 export { file, folder, repo, type FolderTree, type TreeFolder } from "../sessions/mock";
@@ -122,7 +122,7 @@ export function renderApp({
   if (!fresh) finishGettingStarted();
   initAppearance();
   initLayout();
-  const user = userEvent.setup();
+  const user = setupUser();
   const result = render(
     <DictationProvider source={dictation}>
       <App
