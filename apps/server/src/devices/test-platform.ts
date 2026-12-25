@@ -69,6 +69,12 @@ export const roomy = () => ({
   memory: () => ({ total: 64 * 1024 ** 3, free: 60 * 1024 ** 3 }),
 });
 
+export const noBuilds = {
+  find: () => {
+    throw new Error("These tests open no build");
+  },
+};
+
 /** Starts and stops the devices of a `FakePlatform`. */
 export class FakeEmulators implements PlatformEmulators {
   found: FoundEmulators = {};

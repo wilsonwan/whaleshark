@@ -23,7 +23,13 @@ export interface ProjectRemovalsOptions {
   projects: Pick<Projects, "get" | "forget">;
   sessions: Pick<
     Sessions,
-    "runningIn" | "stopProject" | "releaseProject" | "forgetProject" | "worktreeOf" | "pages"
+    | "runningIn"
+    | "stopProject"
+    | "releaseProject"
+    | "forgetProject"
+    | "worktreeOf"
+    | "pages"
+    | "builds"
   >;
   schedules: Pick<Schedules, "visible" | "delete">;
   terminals: Pick<Terminals, "list">;
@@ -131,6 +137,7 @@ export class ProjectRemovals {
       this.#options.projects.forget(id);
       this.#options.attachments.removeFiles(deleted.attachments);
       sessions.pages.removeFiles(deleted.pages);
+      sessions.builds.removeSessions(deleted.sessions);
       try {
         this.#options.variables.remove(id);
       } catch {

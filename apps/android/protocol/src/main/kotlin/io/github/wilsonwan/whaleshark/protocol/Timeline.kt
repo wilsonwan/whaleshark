@@ -44,6 +44,19 @@ sealed interface ItemContent {
         val versions: Int? = null,
     ) : ItemContent
 
+    /** A build of the [app] that the agent offers, with what there is to try in it. */
+    data class Build(
+        val build: String,
+        val name: String,
+        val about: String,
+        val platform: DevicePlatform,
+        /** Its name in its system, such as `com.example.app`. */
+        val app: String,
+        /** In bytes. */
+        val size: Long,
+        val state: BuildState,
+    ) : ItemContent
+
     data class Agent(
         val author: String,
         val model: String?,
@@ -404,6 +417,7 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                 f.optional("startsTurn") { _, _ -> f.boolean("startsTurn") } ?: false,
             )
         "page" -> readPageItem(f, "page")
+        "build" -> readBuildItem(f)
         "agent" ->
             ItemContent.Agent(
                 f.string("author"),

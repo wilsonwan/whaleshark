@@ -332,6 +332,21 @@ Android begins empty: the apps and data on it are deleted.
 Emulators need a computer with macOS, or with Linux and an Intel or AMD processor. If Linux keeps them
 locked, the list shows the command that unlocks them.
 
+### Try a build
+
+Ask the agent for a build that you can try. When it has built the app, its reply shows a card with the
+name of the app. An agent can also offer a build by itself when something is ready for you. Nothing
+opens until you choose it.
+
+1. Press **Open here**. Whaleshark installs the app on an emulator and opens it beside the
+   conversation. It takes the emulator that runs, or starts one.
+2. The arrow beside the button lists the devices that can open it, also your own phone when it is
+   connected. Choose one of them.
+3. While the app is open, **Show** brings you back to it.
+
+The card keeps the app as it was when the agent offered it. When the agent offers a newer build of the
+same app, use the newer card.
+
 ### Your own phone
 
 Press **Connect a phone** in the list. There are two ways:

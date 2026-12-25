@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { buildIdSchema } from "./builds.ts";
 import { entityIdSchema } from "./directory.ts";
 import { maxDataBytes, maxTransfer } from "./frame.ts";
 import { boundedText } from "./messages.ts";
@@ -73,6 +74,13 @@ export const deviceActs = [
 /** For how many seconds at the end the server counts down until the agent goes on. */
 export const maxDeviceCountdown = 10;
 
+/**
+ * `starting`: the device starts, or waits until it can. `open`: the build was opened there, and no
+ * other one since. `failed`: `problem` says why.
+ */
+export const deviceBuildStates = ["starting", "installing", "open", "failed"] as const;
+export const maxBuildProblemLength = 300;
+
 const phoneAddressSchema = z.string().max(260).regex(phoneAddress);
 const deviceIdSchema = z.string().min(1).max(maxDeviceIdLength);
 const transferSchema = z.int().min(1).max(maxTransfer);
@@ -89,6 +97,14 @@ export const deviceUseSchema = z.object({
       goesOnIn: z.int().min(1).max(maxDeviceCountdown).optional(),
     })
     .optional(),
+});
+
+export const deviceBuildSchema = z.object({
+  /** The build of an item of the kind `build`. */
+  id: buildIdSchema,
+  state: z.enum(deviceBuildStates),
+  /** For people. */
+  problem: boundedText(maxBuildProblemLength).optional(),
 });
 
 export const emulatorSettingsSchema = z.object({
@@ -138,6 +154,8 @@ export const deviceSchema = z.object({
   isStopping: z.literal(true).optional(),
   /** Only on an emulator that this server made, and that it therefore changes and deletes. */
   settings: emulatorSettingsSchema.optional().catch(undefined),
+  /** The build that a person opened there last, with `devices.openBuild`. */
+  build: deviceBuildSchema.optional().catch(undefined),
 });
 
 export const emulatorsSchema = z.object({
@@ -168,6 +186,7 @@ export type DeviceAct = (typeof deviceActs)[number];
 export type DeviceUse = z.output<typeof deviceUseSchema>;
 export type Device = z.output<typeof deviceSchema>;
 export type PhonePairing = (typeof phonePairings)[number];
+export type DeviceBuild = z.output<typeof deviceBuildSchema>;
 export type EmulatorSize = (typeof emulatorSizes)[number];
 export type EmulatorSettings = z.output<typeof emulatorSettingsSchema>;
 export type EmulatorProblem = (typeof emulatorProblems)[number];
@@ -238,6 +257,15 @@ export const deviceMethods = {
   },
   /** Connects a phone that is paired. `address` is not the one that it showed beside the code. */
   "devices.connect": { params: z.object({ address: phoneAddressSchema }), result: z.object({}) },
+  /**
+   * Installs a build of an item and opens its app. Without `device` the server chooses one, first
+   * among the emulators that run. It starts an emulator that is off. The answer comes before that is
+   * done, and `Device.build` says how far it is. `device` in the result is its id from now on.
+   */
+  "devices.openBuild": {
+    params: z.object({ build: buildIdSchema, device: deviceIdSchema.optional() }),
+    result: z.object({ device: deviceIdSchema }),
+  },
   "devices.detach": { params: z.object({ transfer: transferSchema }), result: z.object({}) },
 };
 

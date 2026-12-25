@@ -2,6 +2,7 @@ import { useScheduleLabel } from "../schedules/Links";
 import { OriginLine, useOrigin } from "../sessions";
 import type { SessionHold } from "@whaleshark/protocol";
 import { useDesktop } from "../connection";
+import { BuildCard } from "../devices";
 import { Revealed } from "../ui/Revealed";
 import { VisualItem } from "../pages/VisualItem";
 import { ReplyText, SentFiles } from "../pictures";
@@ -324,6 +325,9 @@ export const TimelineEntry = memo(function TimelineEntry({
       break;
     case "page":
       content = <VisualPlace item={item} />;
+      break;
+    case "build":
+      content = <BuildCard item={item} time={messageTime(item.time, now)} />;
       break;
     case "unknown":
       content = <UnknownLine />;

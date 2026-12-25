@@ -33,6 +33,13 @@ export interface EmulatorStartsOptions {
   log(line: string): void;
 }
 
+/** Somebody ended the wait for a start. */
+export class StartCancelled extends DeviceRefused {
+  constructor() {
+    super("The start was cancelled.");
+  }
+}
+
 interface Waiting {
   device: string;
   /** The session whose agent asked. Undefined for the person. */
@@ -196,7 +203,7 @@ export class EmulatorStarts {
     const waiting = this.#waiting.find((each) => each.device === device);
     if (!waiting || (session !== undefined && waiting.session !== session)) return;
     this.#remove(waiting);
-    waiting.refuse(new DeviceRefused("The start was cancelled."));
+    waiting.refuse(new StartCancelled());
     void this.#step();
   }
 

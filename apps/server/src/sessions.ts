@@ -89,6 +89,7 @@ import type { AgentEnvironment } from "./agent-environment.ts";
 import { scrubbedError, type AgentVariableValues } from "./variables.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
+import { Builds, type BuildInput, type BuildsOptions } from "./builds/builds.ts";
 import { goBackNote, Pages, type PageStorage, type GoBack } from "./pages/pages.ts";
 import type { PageInput } from "./tools/show-page.ts";
 import { cleanIssue, cleanPull } from "./link-text.ts";
@@ -369,7 +370,7 @@ export interface SessionsOptions {
   attachments: SessionAttachments;
   /** Keeps the files around each turn. Without it, only conversations go back. */
   folderFiles?: () => FolderFiles | undefined;
-  pages: PageStorage;
+  pages: PageStorage & Pick<BuildsOptions, "readBuild" | "buildBytes">;
   /** Told the number of archived sessions at load and at each change of it. */
   archivedCount?: (count: number) => void;
   /** How guests may watch a session now, or undefined when none may. */
@@ -658,6 +659,7 @@ const mayChangeFiles = ({ kind, tool }: ReportedContent): boolean =>
 
 export class Sessions implements ToolSessions {
   readonly pages: Pages;
+  readonly builds: Builds;
   readonly #points: PointStore;
   readonly #cutOff: CutOffStore;
   #goOnTimer: unknown;
@@ -937,14 +939,16 @@ export class Sessions implements ToolSessions {
       },
     });
     this.usage = new UsageHistory(options.db, this.#clock, options.fail);
-    this.pages = new Pages({
+    const kept = {
       ...options.pages,
       store: this.#store,
-      timeline: (id) => this.#get(id).timeline,
+      timeline: (id: string) => this.#get(id).timeline,
       clock: this.#clock,
       log: options.log,
       fail: options.fail,
-    });
+    };
+    this.pages = new Pages(kept);
+    this.builds = new Builds(kept);
     this.#adapters = new Map(options.adapters.map((adapter) => [adapter.id, adapter]));
     this.#presence =
       options.presence ?? new WorktreePresence({ clock: this.#clock, log: options.log });
@@ -6284,6 +6288,10 @@ export class Sessions implements ToolSessions {
     const timer = this.#clock.setTimeout(() => pageCalls.delete(timer), pageCallWindowMs);
     pageCalls.set(timer, now + pageCallWindowMs);
     return this.pages.show(session, input, secrets, signal);
+  }
+
+  offerBuild(session: string, input: BuildInput, signal: AbortSignal): Promise<ToolOutcome> {
+    return this.builds.offer(session, input, this.#get(session).secrets, signal);
   }
 
   /** Ordered after every version still waiting in a running turn. */

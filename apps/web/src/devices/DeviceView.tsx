@@ -7,6 +7,7 @@ import { useMachines } from "../machines";
 import { connectionId, hasFeature, useConnection, type Outcome, type Session } from "../sessions";
 import { Revealed } from "../ui/Revealed";
 import { Bar } from "./Bar";
+import { chooseDevice, useChosenDevice, wholeList } from "./chosen";
 import { useDeviceSource } from "./context";
 import { DeviceRows } from "./DeviceList";
 import { DevicePane } from "./DevicePane";
@@ -14,13 +15,6 @@ import { useShowsDevices } from "./offered";
 import type { DevicePort } from "./source";
 import { useDeviceUser } from "./use";
 import { systemOf } from "./words";
-
-/** The person asked for the list, also where only one device can be shown. */
-const wholeList = Symbol("list");
-type Choice = string | typeof wholeList;
-
-/** What the person chose in each session. */
-const chosen = new Map<string, Choice>();
 
 interface Place {
   /** Whether it fills a window of its own. */
@@ -82,18 +76,14 @@ function Devices({
   place: Place;
   computer: string;
 }) {
-  const key = `${session.machine}:${session.id}`;
   const connection = useConnection();
   const hasPhones = hasFeature(connection, devicePhonesFeature);
   const canPair = hasFeature(connection, devicePairFeature);
   const userOf = useDeviceUser(session);
   const [outcome, setOutcome] = useState<Outcome<DeviceList>>();
-  const [choice, setChoice] = useState(chosen.get(key));
+  const choice = useChosenDevice(session);
   useEffect(() => port.watch(setOutcome), [port]);
-  const choose = (next: Choice) => {
-    chosen.set(key, next);
-    setChoice(next);
-  };
+  const choose = (next: Parameters<typeof chooseDevice>[1]) => chooseDevice(session, next);
   if (!outcome) return <Words {...place}>{null}</Words>;
   if (!outcome.ok)
     return (

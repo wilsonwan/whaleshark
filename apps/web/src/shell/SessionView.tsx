@@ -1,9 +1,10 @@
 import { BackgroundPill } from "../background";
 import { ConversationSchedules } from "../schedules";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { WorktreeNotice } from "../worktrees/SessionWorktree";
 import { CopyNotice } from "../worktrees/CopyNotice";
 import { Composer, composerColumn } from "../composer";
+import { DevicesSession } from "../devices";
 import { useReadAloud, PlayerBar } from "../read-aloud";
 import { useConversationSession } from "../conversation";
 import { useListAgentsWhenShown } from "../new-session/agents";
@@ -52,11 +53,17 @@ function useMarkSeen(source: SessionSource, session: Session) {
 
 export function SessionView({ session }: { session: Session }) {
   const source = useSource();
+  const { machine, id } = session;
+  const devicesSession = useMemo(() => ({ machine, id }), [machine, id]);
   return (
     <ConversationProject.Provider value={session.project}>
-      <ConversationSchedules.Provider value={{ machine: session.machine, store: source.schedules }}>
-        <Conversation session={session} />
-      </ConversationSchedules.Provider>
+      <DevicesSession.Provider value={devicesSession}>
+        <ConversationSchedules.Provider
+          value={{ machine: session.machine, store: source.schedules }}
+        >
+          <Conversation session={session} />
+        </ConversationSchedules.Provider>
+      </DevicesSession.Provider>
     </ConversationProject.Provider>
   );
 }

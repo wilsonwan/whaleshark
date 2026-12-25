@@ -16,6 +16,7 @@ import { skillsFeature } from "./commands.ts";
 import { fileNamesFeature } from "./files.ts";
 import { goingBackFeature } from "./going-back.ts";
 import { conversationSearchFeature } from "./session-search.ts";
+import { buildsFeature } from "./builds.ts";
 import { deviceInputFeature } from "./device-input.ts";
 import {
   deviceMakeFeature,
@@ -99,6 +100,7 @@ export const supportedFeatures: readonly string[] = [
   deviceMakeFeature,
   devicePhonesFeature,
   devicePairFeature,
+  buildsFeature,
   fileNamesFeature,
   messageKeysFeature,
   goOnFeature,
@@ -186,6 +188,7 @@ export const androidAppName = "whaleshark-android";
  * `device-make`: it makes, changes and deletes emulators of its own.
  * `device-phones`: it lists real phones too.
  * `device-pair`: it pairs with a phone by the code that the phone shows, with `devices.pair`.
+ * `builds`: its agents offer builds, and it opens them on devices with `devices.openBuild`.
  * `file-names`: it says which files the names in a text mean with `files.locate`.
  * `project-places`: it says where projects may come from with `projects.places`, looks up one
  * repository with `forge.repository`, has the setting `projectsFolder`, and asks about trust only
@@ -254,6 +257,7 @@ export const serverFeatures: readonly string[] = [
   deviceMakeFeature,
   devicePhonesFeature,
   devicePairFeature,
+  buildsFeature,
   fileNamesFeature,
   goOnFeature,
   projectPlacesFeature,

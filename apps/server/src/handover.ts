@@ -55,6 +55,7 @@ function entry(item: TimelineItem, secrets: GivenSecrets) {
     return points.length <= 300 ? text : points.slice(0, 299).join("") + "…";
   }
   switch (item.kind) {
+    case "build":
     case "compaction":
     case "page":
     case "thinking":
