@@ -1,13 +1,9 @@
 package io.github.wilsonwan.whaleshark
 
-import android.Manifest
 import android.app.Application
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.MachineState
-import io.github.wilsonwan.whaleshark.protocol.Agent
-import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
-import io.github.wilsonwan.whaleshark.protocol.SetupAction
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.MachineLink
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,9 +11,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,28 +18,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-
-class ReadyFirstTest {
-    private fun agent(id: String, state: AgentState) =
-        Agent(id, id, state, null, null, emptyList(), false)
-
-    @Test
-    fun readyAgentsComeFirstInTheServersOrder() {
-        val agents =
-            listOf(
-                agent("a", AgentState.MISSING),
-                agent("b", AgentState.READY),
-                agent("c", AgentState.SIGNED_OUT),
-                agent("d", AgentState.READY),
-            )
-        assertEquals(listOf("b", "d", "a", "c"), readyFirst(agents).map { it.id })
-        val installed = agent("e", AgentState.READY).copy(signInUnknown = true)
-        assertEquals(
-            listOf("b", "d", "e", "a", "c"),
-            readyFirst(listOf(installed) + agents).map { it.id },
-        )
-    }
-}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -109,14 +80,6 @@ class StartSettingTest {
 }
 
 class GettingStartedShellTest : ShellFixture() {
-    private val off = NotificationState(false, false, false, false, false, "other")
-
-    private fun notifications(state: NotificationState) {
-        compose.activity.readNotifications = { state }
-        compose.runOnUiThread { compose.activity.refreshNotifications() }
-        compose.waitForIdle()
-    }
-
     private suspend fun TestScope.connected(
         vararg entities: JsonObject,
         features: List<String> = emptyList(),
@@ -141,8 +104,7 @@ class GettingStartedShellTest : ShellFixture() {
     fun aFreshPhoneOpensOnGettingStartedUntilItIsSetAside() {
         compose.runOnIdle { app.start.reopen() }
         awaitTag("getting-started")
-        tag("start-step-1").assertTextEquals("Connect your computer")
-        compose.onNodeWithContentDescription("Step 1 of 6").assertExists()
+        tag("start-title").assertTextEquals("Connect your computer")
         tag("start-add").assertExists()
         tag("start-scan").assertExists()
         tag("start-next").assertDoesNotExist()
@@ -159,86 +121,61 @@ class GettingStartedShellTest : ShellFixture() {
     }
 
     @Test
-    fun eachStepIsShownByItselfAndBackGoesToTheOneBefore() = runTest {
+    fun theComputerThatWasAddedTakesThePlaceOfAllOtherSteps() = runTest {
         connected(FakeMachine.project())
         compose.onNodeWithText("office is added.").assertExists()
         tap("start-next")
         settle()
-        tag("start-step-1").assertDoesNotExist()
-        tag("start-step-2").assertExists()
-        tag("start-agent-fake").assertExists()
-        compose.onNodeWithText("Ready").assertExists()
-        tag("start-next").assertIsEnabled()
+        tag("ready-title").assertTextEquals("office is ready")
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        compose.waitForIdle()
-        tag("start-step-1").assertExists()
+        settle()
+        tag("start-title").assertTextEquals("Connect your computer")
         assertEquals(false, app.start.finished)
-    }
-
-    @Test
-    fun anAgentIsInstalledAndSignedInWithoutLeavingTheStep() = runTest {
-        val fake = connected(FakeMachine.project())
-        fake.agents = setupAgents("missing", unattended = true)
-        fake.setupStart = setupRun(action = SetupAction.INSTALL)
-        checkNotNull(shell.machines.value).single().sessions!!.let {
-            it.agents.refresh(checkNotNull(it.connection))
-        }
         tap("start-next")
         settle()
-        tag("start-next").assertIsNotEnabled()
-        tag("setup-install-future7").performScrollTo().performClick()
+        tap("ready-done")
         settle()
-        tag("agent-busy-future7").assertTextEquals("Installing…")
-        fake.agents = setupAgents("signed-out", unattended = true)
-        fake.setupChange(setupRun(action = SetupAction.INSTALL, state = "succeeded"))
-        settle()
-        tag("setup-signIn-future7").performScrollTo().performClick()
-        awaitTag("agent-setup")
-        tap("setup-cancel")
-        tag("start-step-2").assertExists()
-        fake.agents = setupAgents("ready", unattended = true)
-        fake.setupChange(setupRun(2, state = "succeeded"))
-        settle()
-        tag("start-next").assertIsEnabled()
+        awaitTag("home")
+        assertEquals(true, app.start.finished)
     }
 
     @Test
-    fun anInstalledAgentStillNeedsASignInInTheStep() = runTest {
-        val fake = connected(FakeMachine.settings("defaultPermissionMode" to JsonPrimitive("ask")))
-        fake.agents = setupAgents("ready", signInUnknown = true)
-        checkNotNull(shell.machines.value).single().sessions!!.let {
-            it.agents.refresh(checkNotNull(it.connection))
-        }
+    fun aProjectIsAddedFromGettingStartedAndLeadsBackToIt() = runTest {
+        val fake = connected(features = listOf(NEW_FOLDER))
         tap("start-next")
         settle()
-        compose.onNodeWithText("Installed").assertExists()
-        compose.onNodeWithText("Set up one of these on office to start.").assertExists()
-        tag("start-next").assertIsNotEnabled()
-        tag("setup-signIn-future7").performScrollTo().assertTextEquals("Sign in")
-        compose.runOnIdle { app.start.step = StartStep.PERMISSIONS }
+        tag("ready-another-folder").performScrollTo().performClick()
         settle()
-        compose.onNodeWithText("Get an agent ready first.").assertExists()
-        compose.runOnIdle { app.start.step = StartStep.AGENTS }
-        fake.agents = setupAgents("ready")
-        fake.setupChange(setupRun(state = "succeeded"))
+        tag("find").assertExists()
+        fake.change(FakeMachine.project())
+        compose.runOnIdle {
+            checkNotNull(shell.machines.value).single().sessions!!.projects.goTo("p")
+        }
         settle()
-        tag("setup-signIn-future7").assertDoesNotExist()
-        tag("start-next").assertIsEnabled()
+        tag("find").assertDoesNotExist()
+        tag("ready-title").assertExists()
     }
 
     @Test
-    fun aConnectionThatIsOffIsOpenedFromTheStepOfTheAgents() {
+    fun aConnectionThatIsOffIsOpenedFromItsPageAndLeadsBack() = runTest {
+        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
+        supply(fake)
         openSavedMachine()
         compose.runOnIdle { app.start.reopen() }
         awaitTag("getting-started")
         tap("start-next")
-        tag("start-next").assertDoesNotExist()
+        tag("start-title").assertTextEquals("office is not connected")
         tap("start-connection")
         awaitTag("connection")
+        tag("continue-start").assertDoesNotExist()
+        fake.connect()
+        settle()
+        tag("continue-start").performScrollTo().performClick()
+        awaitTag("ready-title")
     }
 
     @Test
-    fun theStepOfTheAgentsSaysWhyTheComputerCannotBeReached() = runTest {
+    fun thePageSaysWhyTheComputerCannotBeReached() = runTest {
         val link =
             object : MachineLink by FakeMachine(backgroundScope) {
                 override val state =
@@ -253,135 +190,7 @@ class GettingStartedShellTest : ShellFixture() {
         compose.runOnIdle { app.start.reopen() }
         awaitTag("getting-started")
         tap("start-next")
-        compose
-            .onNodeWithText(
-                "office:22 refused the connection. Connect to office to see its agents."
-            )
-            .assertExists()
-    }
-
-    @Test
-    fun theConnectionLeadsBackToTheStepThatWasLeft() = runTest {
-        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
-        supply(fake)
-        openSavedMachine()
-        compose.runOnIdle { app.start.reopen() }
-        awaitTag("getting-started")
-        tap("start-next")
-        tap("start-connection")
-        awaitTag("connection")
-        tag("continue-start").assertDoesNotExist()
-        fake.connect()
-        settle()
-        tag("continue-start").performScrollTo().performClick()
-        awaitTag("start-step-2")
-        settle()
-        tag("start-agent-fake").assertExists()
-    }
-
-    @Test
-    fun theStepAfterTheAgentsSavesHowMuchTheyMayDo() = runTest {
-        val fake = connected(FakeMachine.settings("defaultPermissionMode" to JsonPrimitive("auto")))
-        tap("start-next")
-        settle()
-        tap("start-next")
-        settle()
-        tag("start-step-3").assertTextEquals("How much may agents do without asking?")
-        tag("start-mode-auto").performScrollTo().assertIsSelected()
-        assertTrue(fake.params("settings.update").isEmpty())
-        tag("start-mode-ask").performScrollTo().performClick()
-        settle()
-        assertEquals(
-            buildJsonObject { put("defaultPermissionMode", "ask") },
-            fake.params("settings.update").single(),
-        )
-        tag("start-mode-ask").assertIsSelected()
-        tap("start-next")
-        tag("start-step-4").assertExists()
-    }
-
-    private fun theChosenPermissionIsWhollyInView() = runTest {
-        connected(FakeMachine.settings("defaultPermissionMode" to JsonPrimitive("full-access")))
-        compose.runOnIdle { app.start.step = StartStep.PERMISSIONS }
-        settle()
-        val chosen = tag("start-mode-full-access").assertIsSelected().getUnclippedBoundsInRoot()
-        assertTrue(chosen.top.value >= 0)
-        assertTrue(chosen.bottom <= tag("start-next").getUnclippedBoundsInRoot().top)
-    }
-
-    @Test
-    @Config(qualifiers = "w320dp-h568dp")
-    fun aSmallPhoneShowsTheChosenPermission() = theChosenPermissionIsWhollyInView()
-
-    @Test
-    @Config(qualifiers = "w1100dp-h760dp")
-    fun aWideScreenShowsTheChosenPermission() = theChosenPermissionIsWhollyInView()
-
-    @Test
-    fun aPermissionThatCouldNotBeSavedSaysWhy() = runTest {
-        val fake =
-            connected(FakeMachine.settings("defaultPermissionMode" to JsonPrimitive("full-access")))
-        compose.runOnIdle { app.start.step = StartStep.PERMISSIONS }
-        settle()
-        fake.failNext("settings.update", "internal", "The disk is full.")
-        tag("start-mode-ask").performScrollTo().performClick()
-        settle()
-        compose.onNodeWithText("The disk is full.", substring = true).assertExists()
-        tag("start-mode-full-access").assertIsSelected()
-        tag("start-next").assertIsEnabled()
-    }
-
-    @Test
-    fun addingTheFirstProjectOpensOnTheFieldThatFindsOne() = runTest {
-        connected(features = listOf(NEW_FOLDER))
-        compose.runOnIdle { app.start.step = StartStep.PROJECT }
-        settle()
-        tap("start-project")
-        settle()
-        tag("find").assertExists()
-    }
-
-    @Test
-    fun theFirstProjectLeadsToTheChoiceAboutNotifications() = runTest {
-        notifications(off)
-        val fake = connected()
-        compose.runOnIdle { app.start.step = StartStep.PROJECT }
-        settle()
-        tap("start-project")
-        awaitTag("projects")
-        fake.change(FakeMachine.project())
-        settle()
-        tag("projects").assertDoesNotExist()
-        tag("start-step-6").assertExists()
-        tap("start-notify")
-        compose.waitForIdle()
-        assertEquals(
-            listOf(Manifest.permission.POST_NOTIFICATIONS),
-            shadowOf(compose.activity).lastRequestedPermission.requestedPermissions.toList(),
-        )
-        tag("skip-notifications").assertDoesNotExist()
-        notifications(off.copy(allowed = true, granted = true))
-        tag("start-notify").assertDoesNotExist()
-        tag("start-background").assertExists()
-        notifications(off.copy(allowed = true, granted = true, exempt = true))
-        tag("start-background").assertDoesNotExist()
-        compose.onNodeWithText("sleep", substring = true).assertDoesNotExist()
-        notifications(NotificationState(true, true, false, true, false, "samsung"))
-        compose.onNodeWithText("sleep", substring = true).assertExists()
-        tag("start-done").assertTextEquals("Start").performClick()
-        awaitTag("home")
-        assertEquals(true, app.start.finished)
-    }
-
-    @Test
-    fun notificationsCanWaitWithoutBeingAskedForAgain() = runTest {
-        notifications(off)
-        connected(FakeMachine.project())
-        compose.runOnIdle { app.start.step = StartStep.NOTIFICATIONS }
-        settle()
-        tag("start-done").assertTextEquals("Not now").performClick()
-        settle()
-        awaitTag("home")
+        compose.onNodeWithText("office:22 refused the connection.").assertExists()
     }
 
     @Test

@@ -435,21 +435,8 @@ internal fun NewSessionsPage(
         val close = { sheet = null }
         when (sheet) {
             "mode" ->
-                Sheet("Permissions", close) {
-                    Caption(
-                        "What a new session may do without asking",
-                        Modifier.padding(horizontal = 24.dp),
-                    )
-                    Column(Modifier.padding(vertical = 8.dp)) {
-                        for (mode in PermissionMode.entries) Option(
-                            mode.wire.modeName(),
-                            "mode-${mode.wire}",
-                            settings.defaultPermissionMode == mode.wire,
-                        ) {
-                            targets.save(SettingsChange(defaultPermissionMode = mode))
-                            close()
-                        }
-                    }
+                DefaultModeSheet(settings.defaultPermissionMode, close) {
+                    targets.save(SettingsChange(defaultPermissionMode = it))
                 }
             "folder" -> ProjectsFolderSheet(targets, close)
             "trust" ->
@@ -795,3 +782,27 @@ private fun IdleDaysSheet(days: Int, close: () -> Unit, save: (Int) -> Unit) {
         }
     }
 }
+
+/** What new sessions on a computer may do without asking. */
+@Composable
+internal fun DefaultModeSheet(
+    current: String,
+    close: () -> Unit,
+    choose: (PermissionMode) -> Unit,
+) =
+    Sheet("Permissions", close) {
+        Caption(
+            "What a new session may do without asking",
+            Modifier.padding(horizontal = 24.dp),
+        )
+        Column(Modifier.padding(vertical = 8.dp)) {
+            for (mode in PermissionMode.entries) Option(
+                mode.wire.modeName(),
+                "mode-${mode.wire}",
+                current == mode.wire,
+            ) {
+                choose(mode)
+                close()
+            }
+        }
+    }

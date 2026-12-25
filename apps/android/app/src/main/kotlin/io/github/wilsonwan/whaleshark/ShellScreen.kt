@@ -92,10 +92,12 @@ internal fun placeOfRoute(route: String, fallback: Place): Place =
 
 /**
  * Whether the page at [route] sits above the tab bar on a narrow window. Settings and every page in
- * it cover the bar, and so does a session when [fullScreenSessions].
+ * it cover the bar, and so do the page of a computer that was added and a session when
+ * [fullScreenSessions].
  */
 internal fun showsPlaces(route: String, fullScreenSessions: Boolean): Boolean =
     when {
+        route.startsWith("page/$READY") -> false
         route == SETTINGS || route.startsWith(IN_SETTINGS) -> false
         route == STARTING || route.startsWith("session/") -> !fullScreenSessions
         else -> true
@@ -107,6 +109,9 @@ private const val SETTINGS = "page/settings"
 private const val IN_SETTINGS = "settings/"
 private const val IN_AUTOMATIONS = "automation/"
 private const val IN_FORM = "automation-form/"
+
+/** The page of a connection that was added, before its id. */
+private const val READY = "ready/"
 
 private fun String.automationMachine() = substringBeforeLast('/')
 
@@ -255,6 +260,7 @@ internal fun ShellScreen(shell: Shell) {
     LaunchedEffect(machines, subject, pages) {
         val saved = machines?.map { it.entry.id } ?: return@LaunchedEffect
         if (subject !in saved) pages = pages.takeWhile { it !in connectionPages }
+        pages = pages.takeWhile { !it.startsWith(READY) || it.removePrefix(READY) in saved }
         if (selected != null && selected !in saved) {
             selected = null
             session = null
@@ -329,12 +335,13 @@ internal fun ShellScreen(shell: Shell) {
     }
     val refreshing = rememberCoroutineScope()
     val homeRefresh = remember { HomeRefresh(refreshing) }
+    val start = (activity?.application as? WhalesharkApp)?.start
     val addState by shell.addState.collectAsState()
     LaunchedEffect(addState) {
         val saved = addState as? AddState.Saved ?: return@LaunchedEffect
         if (shell.addState.compareAndSet(saved, AddState.Idle)) {
             pending = null
-            pages = emptyList()
+            pages = if (start?.finished == false) emptyList() else listOf(READY + saved.entry.id)
             place = Place.SESSIONS
             over = null
             composing = false
@@ -371,7 +378,6 @@ internal fun ShellScreen(shell: Shell) {
             else -> archived?.sessions?.archives?.close()
         }
     }
-    val start = (activity?.application as? WhalesharkApp)?.start
     val backToSessions = start?.backToSessions == true
     LaunchedEffect(backToSessions) {
         if (backToSessions) {
@@ -616,19 +622,13 @@ internal fun ShellScreen(shell: Shell) {
                         }
                     val latestStarter = rememberUpdatedState(starter)
                     val gettingStarted by rememberUpdatedState(showsGettingStarted(all))
-                    val added = about?.let { key(it.entry.id) { it.projectNames() } }.orEmpty()
-                    val adds = about?.sessions?.projects?.addsNow == true
-                    LaunchedEffect(gettingStarted, start?.step, pages, added.isEmpty(), adds) {
-                        if (
-                            gettingStarted &&
-                                start?.step == StartStep.PROJECT &&
-                                pages.lastOrNull() == "projects" &&
-                                added.isNotEmpty() &&
-                                !adds
-                        ) {
-                            about?.sessions?.projects?.closeAdder()
-                            pages = emptyList()
-                        }
+                    val beforePage = pages.getOrNull(pages.size - 2)
+                    val addsForPage =
+                        page == "projects" &&
+                            if (beforePage == null) gettingStarted else beforePage.startsWith(READY)
+                    val addsProject = about?.sessions?.projects?.run { adder ?: editor } != null
+                    LaunchedEffect(addsForPage, addsProject) {
+                        if (addsForPage && !addsProject) pages = pages.dropLast(1)
                     }
                     val refreshAll =
                         Refresh(homeRefresh.going) {
@@ -1072,6 +1072,22 @@ internal fun ShellScreen(shell: Shell) {
                                         ::compose,
                                         ::openSession,
                                     )
+                                },
+                                { id ->
+                                    all.find { it.entry.id == id }
+                                        ?.let { added ->
+                                            ComputerReady(
+                                                added,
+                                                all,
+                                                activity?.let { startNotices(it) },
+                                                {
+                                                    subject = id
+                                                    pages = pages + it
+                                                },
+                                            ) {
+                                                pages = pages.dropLast(1)
+                                            }
+                                        }
                                 },
                             )
                     }
@@ -1576,6 +1592,7 @@ private fun SettingsPage(
     hub: HubOwner?,
     notifications: @Composable () -> Unit,
     diagnostics: @Composable () -> Unit,
+    ready: @Composable (String) -> Unit,
 ) {
     when (page) {
         "notifications" -> notifications()
@@ -1615,7 +1632,8 @@ private fun SettingsPage(
                 onEdited = edited,
             )
         else ->
-            if (page.startsWith(LICENCE)) LicencePage(page.removePrefix(LICENCE), leave)
+            if (page.startsWith(READY)) ready(page.removePrefix(READY))
+            else if (page.startsWith(LICENCE)) LicencePage(page.removePrefix(LICENCE), leave)
             else if (page.startsWith(ADD_LISTED))
                 ListedForm(page.removePrefix(ADD_LISTED), shell, machines, back) { show(it.id) }
             else if (machine != null)

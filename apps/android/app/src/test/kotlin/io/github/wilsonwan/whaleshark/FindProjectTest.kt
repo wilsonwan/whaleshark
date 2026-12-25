@@ -20,12 +20,12 @@ private fun repository(name: String, private: Boolean = false, description: Stri
         put("description", description)
     }
 
-private fun folder(path: String, used: Long? = null) = buildJsonObject {
+internal fun folder(path: String, used: Long? = null) = buildJsonObject {
     put("path", path)
     put("used", used)
 }
 
-private fun places(
+internal fun places(
     before: List<JsonObject> = emptyList(),
     usual: String = "~/projects",
     inUsual: List<JsonObject> = emptyList(),

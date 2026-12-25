@@ -418,7 +418,8 @@ private fun RepositoryRow(
 private const val CLONING = "Cloning…"
 
 @Composable
-private fun RowIcon(icon: ImageVector) = Icon(icon, contentDescription = null, Modifier.size(20.dp))
+internal fun RowIcon(icon: ImageVector) =
+    Icon(icon, contentDescription = null, Modifier.size(20.dp))
 
 @Composable
 private fun Aside(text: String) =

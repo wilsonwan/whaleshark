@@ -226,14 +226,12 @@ class GitHubSignInScreenTest : ShellFixture() {
         flush()
     }
 
-    private suspend fun TestScope.gitHubStep(fake: FakeMachine) {
+    private suspend fun TestScope.openSignIn(fake: FakeMachine) {
         fake.forge.enqueue("account", signedOut())
-        compose.runOnIdle {
-            app.start.reopen()
-            app.start.step = StartStep.GITHUB
-        }
-        awaitTag("getting-started")
-        flush()
+        fake.failNext("forge.pullRequests", "forge_signed_out", "Run gh auth login.")
+        tap("place-FORGE")
+        loaded("sign-in-m")
+        press("sign-in-m")
     }
 
     @Test
@@ -255,10 +253,9 @@ class GitHubSignInScreenTest : ShellFixture() {
     }
 
     @Test
-    fun theStepSignsInWithACodeThatSurvivesTheBrowserAndARotation() = runTest {
+    fun aSignInWithACodeThatSurvivesTheBrowserAndARotation() = runTest {
         val fake = open()
-        gitHubStep(fake)
-        press("start-github")
+        openSignIn(fake)
         compose
             .onNodeWithText("This also lets Git use your GitHub account on office.")
             .assertExists()
@@ -292,16 +289,14 @@ class GitHubSignInScreenTest : ShellFixture() {
         compose.onAllNodesWithText("Signed in as octocat").onFirst().assertExists()
         press("github-done")
         tag("github-sign-in").assertDoesNotExist()
-        tag("start-github").assertDoesNotExist()
-        press("start-next")
-        tag("start-step-5").assertExists()
+        loaded("forge-row-42")
+        tag("sign-in-m").assertDoesNotExist()
     }
 
     @Test
     fun theDownloadOfTheToolIsShownUntilTheCodeComes() = runTest {
         val fake = open()
-        gitHubStep(fake)
-        press("start-github")
+        openSignIn(fake)
         press("github-start")
         fake.gettingTool(40)
         flush()
@@ -313,44 +308,6 @@ class GitHubSignInScreenTest : ShellFixture() {
         flush()
         tag("github-tool-progress").assertDoesNotExist()
         tag("github-code").assertTextEquals(CODE)
-    }
-
-    @Test
-    fun anOlderServerKeepsTheCommandAndTheStepCanBeSkipped() = runTest {
-        val fake = open(flags = emptyArray())
-        gitHubStep(fake)
-        compose.onNodeWithText("gh auth login").assertExists()
-        tag("start-github").assertDoesNotExist()
-        fake.forge.enqueue("account", signedOut())
-        press("start-check")
-        assertEquals(2, fake.params("forge.account").size)
-        compose.onNodeWithText("gh auth login").assertExists()
-        tag("start-later").assertDoesNotExist()
-        press("start-skip")
-        tag("start-step-5").assertExists()
-    }
-
-    @Test
-    fun aComputerWithoutTheToolSaysWhatToInstall() = runTest {
-        val fake = open()
-        gitHubStep(fake)
-        fake.forge.enqueue(
-            "account",
-            buildJsonObject {
-                put("state", "unavailable")
-                put("message", "Install gh.")
-            },
-        )
-        compose.runOnIdle { shell.machines.value!!.single().sessions!!.gitHub.readAccount() }
-        flush()
-        compose.onNodeWithText("Install gh.").assertExists()
-        compose.onNodeWithText("gh auth login").assertDoesNotExist()
-        tag("start-github").assertDoesNotExist()
-        press("start-gh")
-        assertEquals(
-            "https://github.com/cli/cli/blob/trunk/docs/install_linux.md",
-            shadowOf(app).nextStartedActivity.dataString,
-        )
     }
 
     @Test

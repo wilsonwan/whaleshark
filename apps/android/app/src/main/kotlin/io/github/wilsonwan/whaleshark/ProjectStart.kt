@@ -26,6 +26,8 @@ import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 internal const val OWN_SETTINGS = "Its own settings and hooks"
+internal const val OWN_SETTINGS_WORDS =
+    "When this is allowed, an agent that starts here runs the commands, hooks and MCP servers that the project brings along."
 
 /** A computer that is connected and has the project. */
 internal class StartPlace(
@@ -39,7 +41,7 @@ internal class StartPlace(
 }
 
 @Composable
-private fun Machine.settings() =
+internal fun Machine.settings() =
     directory().entities[EntityKey("settings", "machine")]?.data as? EntityData.Settings
 
 /** The permissions that new sessions of [project] start with, or null where nobody can set them. */
@@ -49,7 +51,7 @@ internal fun Machine.startMode(project: EntityData.Project): String? {
     return (project.startMode ?: settings()?.defaultPermissionMode)?.modeName()
 }
 
-private val ProjectTrust.choice
+internal val ProjectTrust.words
     get() =
         when (this) {
             ProjectTrust.ASK -> "Ask first"
@@ -83,7 +85,7 @@ internal fun ProjectStart(
     PlaceStart(sheet, places, enabled, failed)
     val trust = data.trust
     if (!several && trust != null)
-        StartRow(OWN_SETTINGS, "project-trust", trust.choice, LineIcons.settings, enabled) {
+        StartRow(OWN_SETTINGS, "project-trust", trust.words, LineIcons.settings, enabled) {
             sheet.choosing = StartPart.TRUST
         }
     if (sheet.choosing == StartPart.PERMISSIONS)
@@ -268,9 +270,10 @@ internal fun TrustOptions(
     enabled: Boolean,
     choose: (ProjectTrust) -> Unit,
 ) {
+    Caption(OWN_SETTINGS_WORDS, Modifier.padding(horizontal = 20.dp))
     Column(Modifier.selectableGroup().padding(vertical = 8.dp)) {
         for (trust in ProjectTrust.entries) Option(
-            trust.choice,
+            trust.words,
             "trust-${trust.wire}",
             trust == current,
             enabled,
