@@ -1,7 +1,7 @@
 import { CircleCheck, CircleDashed, CircleMinus, CircleX, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useMachines, useMachinesStore } from "../machines/context";
-import { inSentence } from "../machines/name";
+import { inSentence } from "../machines";
 import { checkSteps, type CheckStep } from "../machines/interface";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";

@@ -1,4 +1,4 @@
-import type { ServerState } from "../desktop/server";
+import type { ServerState } from "../desktop";
 import { ServerSetup, SetupMessage } from "./ServerSetup";
 
 /** The install of a server that a check did not find, its step, or why it cannot start. */
