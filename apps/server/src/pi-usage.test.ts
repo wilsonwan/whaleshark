@@ -436,6 +436,39 @@ test("a copied conversation is charged without what its source had used", () => 
   expect(usage[0]).toMatchObject({ totalsOnly: true, totals: { cost: "0.5" } });
 });
 
+test("a copy up to a message is cut there before its first prompt, and says where each turn is", () => {
+  const f = fixture(undefined, false, undefined, undefined, {
+    reference: "source",
+    upTo: { before: "entry3" },
+  });
+  f.pi.start("aside");
+  expect(f.commands).toMatchObject([{ type: "fork", entryId: "entry3" }, { type: "get_state" }]);
+  f.reply(0, { text: "three", cancelled: false });
+  f.reply(1, { sessionId: "copy", model: initial, thinkingLevel: "medium" });
+  f.reply(2, { tokens, cost: 0.5 });
+  f.reply(3, { disposition: "started" });
+  f.reply(4, { sessionId: "copy" });
+  f.send({ type: "message_start", message: { role: "assistant" } });
+  expect(f.commands.at(-1)).toMatchObject({ type: "get_fork_messages" });
+  f.reply(5, { messages: [{ entryId: "entry1" }, { entryId: "entry9", text: "aside" }] });
+  f.send({ type: "message_start", message: { role: "assistant" } });
+  expect(f.commands).toHaveLength(6);
+  expect(f.events).toContainEqual({ type: "point", point: { before: "entry9" } });
+  expect(f.raw.join()).not.toContain("entry9");
+});
+
+test("a copy that Pi cannot cut takes no prompt", () => {
+  const f = fixture(undefined, false, undefined, undefined, {
+    reference: "source",
+    upTo: { before: "entry3" },
+  });
+  f.pi.start("aside");
+  f.reply(0, undefined, { success: false, error: "Entry not found" });
+  expect(f.events.at(-1)).toMatchObject({ type: "turn-ended", outcome: "failed" });
+  expect(f.commands.map((command) => command.type)).toEqual(["fork", "get_state"]);
+  expect(f.closed()).toBe(1);
+});
+
 test("a copy whose inherited totals are unknown takes no prompt", () => {
   const f = fixture(undefined, false, undefined, undefined, { reference: "source" });
   f.pi.start("aside");

@@ -75,6 +75,7 @@ function setup() {
     drops: string[] = [],
     logs: string[] = [];
   const events: AdapterEvent[] = [];
+  const points: AdapterEvent[] = [];
   const clock = new TestClock();
   const open: AdapterOpenOptions = {
     clean: plainText,
@@ -90,12 +91,12 @@ function setup() {
     log: (line) => logs.push(line),
     rawLog: (line) => raw.push(line),
     drop: (reason) => drops.push(reason),
-    report: (event) => events.push(event),
+    report: (event) => (event.type === "point" ? points : events).push(event),
   };
   const password = randomBytes(32).toString("base64url");
   const credential = Buffer.from("opencode:" + password).toString("base64");
   const http = new OpenCodeHttp(origin, password, open, clock);
-  return { http, open, clock, raw, drops, logs, events, password, credential };
+  return { http, open, clock, raw, drops, logs, events, points, password, credential };
 }
 
 test("only the probe is anonymous and the server must identify the launched process and address", async () => {
@@ -252,9 +253,11 @@ test("a failed resume keeps the reference and never sends a prompt", async () =>
 
 test("a copy is forked from the saved session, gets the rules of its mode and its own reference", async () => {
   const calls: string[] = [];
+  let forked: unknown;
   const f = transport({
-    copyOf: { reference: "ses_source" },
+    copyOf: { reference: "ses_source", upTo: { before: "msg_third" } },
     route(path, init) {
+      if (path.endsWith("/fork")) forked = JSON.parse(init.body as string);
       if (path.startsWith("/session/")) calls.push(init.method + " " + path);
       if (path === "/config") return Response.json([]);
       if (path === "/session/ses_source/fork")
@@ -268,6 +271,8 @@ test("a copy is forked from the saved session, gets the rules of its mode and it
   await waitFor(() => expect(f.events.at(-1)).toMatchObject({ outcome: "done" }));
   expect(calls.slice(0, 2)).toEqual(["POST /session/ses_source/fork", "PATCH /session/ses_a"]);
   expect(calls.filter((call) => call.includes("ses_source"))).toHaveLength(1);
+  expect(forked).toEqual({ before: "msg_third" });
+  expect(f.points).toEqual([{ type: "point", point: { before: f.id() } }]);
   expect(f.events[0]).toEqual({ type: "reference", reference: "ses_a" });
   await f.session.close();
 });

@@ -176,6 +176,11 @@ export const sessionsSendParamsSchema = z
      * again, and gets the same result.
      */
     key: messageKeySchema.optional(),
+    /**
+     * The person's earlier message that this one takes the place of: it and all after it leave the
+     * conversation, and a running turn stops first. For servers with `going-back`.
+     */
+    replaces: itemIdSchema.optional(),
   })
   .refine(textOrAttachments, noText);
 

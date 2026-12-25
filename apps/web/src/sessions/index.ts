@@ -6,6 +6,7 @@ export {
   actionState,
   type Agent,
   type AgentCapabilities,
+  type FilesGoingBack,
   type AgentState,
   type Base,
   type Bases,
@@ -69,6 +70,7 @@ export { showDetails, useAskedDetails } from "./details";
 export { Dot, sentenceOf, states, stateText, TitleText } from "./look";
 export { useMinuteClock } from "./minute-clock";
 export { openSession } from "./open";
+export { whenListed } from "./when-listed";
 export {
   appFailures,
   checkFolderName,

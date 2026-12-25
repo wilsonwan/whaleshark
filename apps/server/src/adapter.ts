@@ -217,9 +217,11 @@ export interface AdapterOpenOptions {
    * without `reference`. The copy knows what the agent has saved of that conversation, also while a
    * turn runs in it, and that conversation never changes. The adapter reports the copy's own
    * reference, and `conversation-gone` when there is nothing to copy. `usageSoFar` is what the
-   * copied conversation had used, and the copy reports only what it uses itself.
+   * copied conversation had used, and the copy reports only what it uses itself. With `upTo` the
+   * copy ends there. It is a point the adapter reported while that conversation, or one it is a
+   * copy of, was open.
    */
-  copyOf?: { reference: string };
+  copyOf?: { reference: string; upTo?: ConversationPoint };
   /**
    * The agent may use nothing but the `preAllowed` tools of `tools`: none of its own tools, no
    * other MCP server, no hook, plugin or extension of the person or the project, whatever `mode`
@@ -404,6 +406,12 @@ export interface BackgroundWork {
   end?: { at: number; how: BackgroundEnd };
 }
 
+/**
+ * A place in an agent's conversation, in the agent's own words: right before the message with this
+ * id, or right after the entry with it. A string of 1 to 200 characters.
+ */
+export type ConversationPoint = { before: string } | { after: string };
+
 export type SubagentStop = { outcome: "stopped" } | { outcome: "failed"; text: string };
 
 export type ModeSwitch =
@@ -484,6 +492,12 @@ export type AdapterEvent =
    * recorded the conversation. The server stores it and never sends it to a client.
    */
   | { type: "reference"; reference: string }
+  /**
+   * Where the running turn is in the conversation: `before` is right before the turn's own message,
+   * and `after` is behind all that the conversation holds by now. Only from an adapter that
+   * declares `copies`, always of the same kind, after the reference, and the last one of a turn counts.
+   */
+  | { type: "point"; point: ConversationPoint }
   /**
    * The agent could not find the conversation the reference names. The server clears the
    * reference, fails the running turn and closes the adapter session.

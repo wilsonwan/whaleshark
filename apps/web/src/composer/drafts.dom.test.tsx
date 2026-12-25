@@ -15,6 +15,7 @@ import {
   newSessionKey,
   resetDrafts,
 } from "./drafts";
+import { editSent, stopEditingSent } from "./put-back";
 
 const machine = "local";
 const a = () => draftFor("a", machine);
@@ -58,6 +59,25 @@ describe("after the app starts again", () => {
       base,
       issue,
     });
+  });
+
+  test("a message that takes the place of a sent one still does, with the files of that one", () => {
+    const sent = { ...file, id: "sent" };
+    editSent(a(), "item", { text: "Said before", attachments: [sent] });
+    a().update({ text: "Said better" });
+    vi.useFakeTimers({ now: Date.now() + 2 * pendingAttachmentKeepMs, toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    reload();
+    expect(a().read()).toMatchObject({
+      text: "Said better",
+      replaces: { item: "item", text: "Said before" },
+      chips: [{ state: "ready", file: sent, again: true }],
+      failure: null,
+    });
+    stopEditingSent(a());
+    expect(a().read()).toMatchObject({ text: "Said better", chips: [{ file: sent }] });
+    reload();
+    expect(a().read().replaces).toBeUndefined();
   });
 
   test("a quote saved by an older version of the app comes back as an excerpt", () => {

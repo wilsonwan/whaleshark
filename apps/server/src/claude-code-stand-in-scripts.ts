@@ -65,6 +65,12 @@ export interface StandInPlayer {
   next(prefix: string): string;
   /** A UUID no other of the program has. */
   uuid(): string;
+  /** Every message the conversation knows, the running one last. */
+  told(): readonly string[];
+  /** Resolves once the folder has no file `.git/hold`, with which a test keeps the agent waiting. */
+  released(): Promise<void>;
+  /** Writes a file itself, as a tool of a real agent does. */
+  saveFile(path: string, text: string): void;
   readonly version: string;
   readonly folder: string;
   readonly conversation: string;
@@ -857,6 +863,22 @@ async function closeWith(player: StandInPlayer, text: string): Promise<void> {
   await last.text([text]);
   await last.end();
   await success(player, text);
+}
+
+async function playWrite(player: StandInPlayer, tool: "Write" | "Bash"): Promise<void> {
+  const [, name = "", ...words] = (player.told().at(-1) ?? "").trim().split(" ");
+  const content = words.join(" ") + "\n";
+  const path = `${player.folder}/${name}`;
+  await player.released();
+  const message = new Assistant(player, { partial: true });
+  const id = await message.tool(
+    tool,
+    tool === "Write" ? { file_path: path, content } : { command: `printf ${name}` },
+  );
+  await message.end();
+  player.saveFile(path, content);
+  await toolResult(player, id, { text: "Done", structured: {} });
+  await closeWith(player, `Wrote ${name}`);
 }
 
 async function playOneCall(
@@ -1786,6 +1808,17 @@ export const standInScripts: Record<string, StandInScript> = {
     await closeWith(player, subagentAskText);
   },
 
+  /** `write NAME TEXT` makes a file as a real agent would, and says so. */
+  write: (player) => playWrite(player, "Write"),
+
+  /** As `write`, but with a command, which does not say what it changed. */
+  shell: (player) => playWrite(player, "Bash"),
+
+  /** Says every message that the conversation knows, one on each line. */
+  async remember(player) {
+    await closeWith(player, `I know: ${player.told().join(" | ")}`);
+  },
+
   async mode(player) {
     const { started } = player;
     const options = [
@@ -1988,7 +2021,11 @@ export const deafScripts: ReadonlySet<string> = new Set(["deaf"]);
 
 export const lingerScripts: ReadonlySet<string> = new Set(["linger"]);
 
+/** Only the words of these messages are kept, so that a test finds no others in the agent's home. */
+export const rememberingScripts: readonly string[] = ["remember", "write", "shell"];
+
 export function standInScriptName(text: string): string {
+  text = text.replace(/^\[From Whaleshark[^\]]*\]\n\n/, "");
   const [word = ""] = text.trim().split(/\s+/u);
   const first = word === "/compact" ? "compact" : word;
   return Object.hasOwn(standInScripts, first) ? first : "default";

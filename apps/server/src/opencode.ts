@@ -558,7 +558,10 @@ export class OpenCodeSession {
             })
             .catch(modeError)
         : reference === undefined
-          ? await http.post(saved + "/fork", {})
+          ? await http.post(
+              saved + "/fork",
+              copyOf?.upTo && "before" in copyOf.upTo ? { before: copyOf.upTo.before } : {},
+            )
           : await http.get(saved);
     const data = fields(response) ? response.data : undefined;
     if (
@@ -609,6 +612,11 @@ export class OpenCodeSession {
     this.#turn = undefined;
     if (this.#settled) void this.#released?.then(this.#settled);
     this.#server.http.report(event);
+  }
+
+  #acknowledge(turn: Turn): void {
+    turn.acknowledged = true;
+    this.#open.report({ type: "point", point: { before: turn.id } });
   }
 
   async startTurn(
@@ -693,7 +701,7 @@ export class OpenCodeSession {
       if (command) {
         turn.command = true;
         await http.empty(path + "/command", body);
-        turn.acknowledged = true;
+        this.#acknowledge(turn);
         if (this.#turn !== turn) return;
         if (turn.stopping) this.#sendInterrupt(turn);
         if (turn.phase === "submitted") await this.#commandStatus(turn, path);
@@ -709,7 +717,7 @@ export class OpenCodeSession {
         data.type === (turn.manual ? "compaction" : "user") &&
         data.sessionID === this.#id
       ) {
-        turn.acknowledged = true;
+        this.#acknowledge(turn);
         if (turn.stopping) this.#sendInterrupt(turn);
       } else if (answer !== undefined) this.#open.drop("unexpected OpenCode reply to the prompt");
     } catch (error) {

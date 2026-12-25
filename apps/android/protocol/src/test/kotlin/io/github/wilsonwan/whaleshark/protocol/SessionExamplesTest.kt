@@ -840,6 +840,8 @@ class SessionExamplesTest {
                     },
                     p["attachments"]?.jsonArray?.map { it.jsonPrimitive.content },
                     p["again"] == JsonPrimitive(true),
+                    key = p["key"]?.jsonPrimitive?.content,
+                    replaces = p["replaces"]?.jsonPrimitive?.content,
                 )
             "sessions.queue" -> readQueue(session())
             "sessions.unqueue" -> unqueueMessage(session(), p.str("entry"))

@@ -37,6 +37,7 @@ import {
   methods,
   errorCode,
   forgeSignInFeature,
+  goingBackFeature,
   maxBranchHintCharacters,
   maxArchivedPageSessions,
   maxArchivedQueryLength,
@@ -194,6 +195,7 @@ function sessionOf(
     context: data.context ?? null,
     ...(data.plan && { plan: data.plan.map(planStep) }),
     ...(data.suggestion && { suggestion: data.suggestion }),
+    ...(data.wentBack && { wentBack: data.wentBack }),
     hold: data.hold ?? null,
     ...(data.background?.length && { background: data.background }),
     ...(data.line && { line: data.line }),
@@ -1523,7 +1525,15 @@ export function createServerSource(
       ? failed(leftQueueText, errorCode.notFound)
       : outcome;
 
-  const send: SessionSource["send"] = async (session, text, delivery, attachments, again, key) => {
+  const send: SessionSource["send"] = async (
+    session,
+    text,
+    delivery,
+    attachments,
+    again,
+    key,
+    replaces,
+  ) => {
     const sending = measuring.start("app_send", session);
     const reply = await ask(
       "sessions.send",
@@ -1534,6 +1544,7 @@ export function createServerSource(
         ...(attachments?.length && { attachments }),
         ...(again && { again }),
         ...(key && { key }),
+        ...(replaces !== undefined && { replaces }),
       },
       sending && { trace: sending.trace },
     );
@@ -1871,6 +1882,16 @@ export function createServerSource(
     },
     stopBackground: (session, id) => call("sessions.stopBackground", { session, id }, done),
     listPorts: (session) => call("ports.list", { session }, ({ ports }) => ports),
+    sessionPoints: (session) =>
+      announces(goingBackFeature)
+        ? call("sessions.points", { session }, ({ points }) => points)
+        : Promise.resolve(ok([])),
+    goBack: (session, item, files) =>
+      call("sessions.goBack", { session, item, ...files }, ({ lost }) => lost),
+    undoGoBack: (session, files) =>
+      call("sessions.undoGoBack", { session, ...files }, ({ lost }) => lost),
+    copySession: (session, item) =>
+      call("sessions.copy", { session, item }, (made) => made.session),
     openSideChat: (session, fresh) =>
       call("sideChats.open", fresh ? { session, fresh } : { session }, ({ chat }) => chat),
     askSideChat: (chat, text) => call("sideChats.send", { chat, text }, done),

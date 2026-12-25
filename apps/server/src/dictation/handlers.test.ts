@@ -83,6 +83,7 @@ describe("the dictation methods", () => {
         "project-places",
         "skills",
         "project-choices",
+        "going-back",
       ],
     });
   });

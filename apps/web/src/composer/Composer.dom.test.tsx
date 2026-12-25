@@ -996,7 +996,8 @@ describe("attachments", () => {
     expect(first!.querySelector('[data-hidden-character="U+202E"]')).toBeTruthy();
     expect(second!.textContent).toMatch(/^dot\.png68 bytes/);
     expect(second!.querySelector("[data-quote-body]")!.textContent).toBe("");
-    expect(second!.querySelector("button,img,p")).toBeNull();
+    const sent = within(second!).getByRole("group", { name: /^dot.png/ });
+    expect(sent.querySelector("button,img,p")).toBeNull();
   });
 
   test("a drop waits for the upload, follows its session, and sends the returned id once, as a start, a steer or a queued message", async () => {
