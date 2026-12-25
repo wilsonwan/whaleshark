@@ -10,9 +10,11 @@ import { z } from "zod";
 import { cutString } from "../item-size.ts";
 
 /** The version of what the two computers say. The one that asks names it in its first line. */
-export const linkVersion = 2;
+export const linkVersion = 3;
 /** From this version on, a computer runs the session tools for the other one. */
 export const toolsVersion = 2;
+/** From this version on, a computer hears when the mode of a session changed that asked it. */
+export const modesVersion = 3;
 /** The most bytes in one line, in either direction. */
 export const maxLinkLineBytes = 256 * 1024;
 /** How often the computer that asks says that it is there, and how long the other one waits. */
@@ -22,6 +24,8 @@ export const silentMs = 2.5 * hereMs;
 /** The most calls that one computer runs for another at once. */
 export const maxAskedAtOnce = 16;
 export const maxReportLength = 8000;
+/** The most sessions in one word about their modes. */
+export const maxClaimsAtOnce = 100;
 
 const callId = z.int().min(1).max(Number.MAX_SAFE_INTEGER);
 
@@ -71,6 +75,8 @@ const askedSchema = z.discriminatedUnion("do", [
     input: z.unknown(),
   }),
   z.object({ do: z.literal("cancel"), id: callId }),
+  /** Where sessions stand now that asked before. */
+  z.object({ do: z.literal("modes"), claims: z.array(z.unknown()).max(maxClaimsAtOnce) }),
 ]);
 const saidSchema = z.discriminatedUnion("is", [
   z.object({ is: z.literal("open"), link: z.int().min(1).max(1000) }),

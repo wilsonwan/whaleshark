@@ -183,8 +183,9 @@ What an agent can do on a linked computer:
 - **It sees** which linked computers can be reached, which of its projects and agents they have, and how busy
   they are.
 - **It works with the sessions there as with those at home**: it may read, message, wait for and stop them.
-  It never gets a higher permission mode there than it has at home. Only you answer a permission request
-  there.
+  It never gets a higher permission mode there than it has at home. When you lower its mode, the work that
+  it started there gets the lower mode too, or stops when its agent there has none that low. Only you answer
+  a permission request there.
 - **The other computer uses its own copy of the project.** The project must be there already. Nothing is
   cloned by itself. In a Git repository, work begins at a branch that was pushed to `origin`, or to the only
   remote when it has another name. What you did not commit or push stays behind, and the agent is told so.
@@ -225,7 +226,8 @@ Each computer that takes work, or shares its own, has these settings:
 - **Agents at once**: how many may work there before it counts as full. At first this goes by the size of the
   computer: one for every two processors and every 3 GB of memory, whichever is fewer.
 - **Permissions of that work**, on a computer that takes work: the most that the work of the others may do
-  there. **The same as at home** means that the permission mode of the agent that asks counts.
+  there. **The same as at home** means that the permission mode of the agent that asks counts. A
+  lower choice also counts for the work that already runs there.
 
 Choose with care which computers may use the others. An agent on a computer whose first switch is on
 can reach further than that computer. This counts most for the hub itself.

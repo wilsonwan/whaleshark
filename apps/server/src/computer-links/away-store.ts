@@ -65,6 +65,13 @@ export class AwayStore {
     return this.#read("starter = ? AND is_child = 1 ORDER BY created DESC LIMIT ?", starter, limit);
   }
 
+  computersOf(starter: string): string[] {
+    return this.#db
+      .prepare("SELECT DISTINCT computer FROM away_sessions WHERE starter = ?")
+      .all(starter)
+      .map((row) => String(row.computer));
+  }
+
   working(computer: string): AwaySessionRow[] {
     return this.#read("computer = ? AND is_working = 1", computer);
   }

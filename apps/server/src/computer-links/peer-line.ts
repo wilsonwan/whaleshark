@@ -14,10 +14,12 @@ import {
   hereMs,
   linkVersion,
   maxLinkLineBytes,
+  modesVersion,
   readSaid,
   toolsVersion,
   written,
   type Asked,
+  type Claim,
   type Said,
 } from "./wire.ts";
 
@@ -129,6 +131,13 @@ export class PeerLine {
       this.#send({ do: "ask", id, ...question });
       if (signal?.aborted) cancel();
     });
+  }
+
+  /** Lost when the line breaks. False when the computer there does not know the word. */
+  tellModes(claims: Claim[]): boolean {
+    if (this.#version < modesVersion) return false;
+    this.#send({ do: "modes", claims });
+    return true;
   }
 
   /** Tries again now, for example because there is another way to the hub. */

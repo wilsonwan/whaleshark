@@ -615,6 +615,7 @@ function serverHandlers(
     away: {
       caller: (id) => linkedWork.awaySessions.caller(id),
       running: (starter) => linkedWork.awaySessions.running(starter),
+      modeChanged: (id) => linkedWork.awaySessions.modeChanged(id),
     },
     mission: (id, parent) => missions.of(id, parent),
     brief: (id) => missions.brief(id),
@@ -1178,6 +1179,7 @@ function serverHandlers(
     conversation: toolConversation,
     sessions: () => sessions,
     toolSessions: () => sessions,
+    lowerStarted: (starter, limit) => sessions.lowerStartedAway(starter, limit),
     project: async (id) => {
       await shared.ready();
       return projects.get(id);

@@ -391,6 +391,8 @@ export interface AwayWork {
   caller(id: string): AwayCaller | undefined;
   /** How many subagents of a session work on other computers now. */
   running(starter: string): number;
+  /** The mode of a session here may have changed. */
+  modeChanged(id: string): void;
 }
 
 interface TurnStart {
@@ -1145,23 +1147,55 @@ export class Sessions implements ToolSessions {
       const child = this.#get(id);
       this.#claimSwitch(child, "mode");
       try {
-        if (mode) {
-          try {
-            await this.#switchMode(child, mode, true);
-            continue;
-          } catch (error) {
-            if (!(error instanceof MethodError)) throw error;
-          }
-        }
-        this.#noChildMode(child);
-        this.#endHold(child);
-        void this.#closeWithLastItems(child);
-        this.#settle(child, { kind: "stopped" });
-        this.#storeMode(child, mode ?? limit);
+        await this.#lowerOrStop(child, mode, limit);
       } finally {
         child.switching.delete("mode");
       }
     }
+  }
+
+  async #lowerOrStop(live: Live, mode: PermissionMode | undefined, limit: PermissionMode) {
+    if (mode) {
+      try {
+        return await this.#switchMode(live, mode, true);
+      } catch (error) {
+        if (!(error instanceof MethodError)) throw error;
+      }
+    }
+    this.#noChildMode(live);
+    this.#endHold(live);
+    void this.#closeWithLastItems(live);
+    this.#settle(live, { kind: "stopped" });
+    this.#storeMode(live, mode ?? limit);
+  }
+
+  /**
+   * Lowers the sessions that a session of another computer started, or those of all, with their
+   * subagents. It stops one that cannot be lowered. False when one was busy with another change.
+   */
+  async lowerStartedAway(starter: string | undefined, limit: PermissionMode): Promise<boolean> {
+    if (this.#closed) return true;
+    const lowerOne = async (id: string) => {
+      try {
+        const live = this.#get(id);
+        this.#claimSwitch(live, "mode");
+        try {
+          const mode = this.#allowedMode(live, limit);
+          const changes = this.#modeChanges(live, mode ?? limit);
+          if (changes.length) await this.#applyModes(changes);
+          await this.#lowerOrStop(live, mode, limit);
+          return true;
+        } finally {
+          live.switching.delete("mode");
+        }
+      } catch (error) {
+        if (!(error instanceof MethodError)) this.#escalate(error);
+        return false;
+      }
+    };
+    const lowered = await Promise.all(this.#store.startedAway(starter, limit).map(lowerOne));
+    this.#trimArchived();
+    return lowered.every(Boolean);
   }
 
   #switchMode(live: Live, mode: PermissionMode, loweringChild = false) {
@@ -1209,7 +1243,9 @@ export class Sessions implements ToolSessions {
   #noChildMode(live: Live) {
     this.#notice(
       live,
-      "The agent could not use a permission mode at or below its parent’s. The subagent cannot run.",
+      live.record.parent
+        ? "The agent could not use a permission mode at or below its parent’s. The subagent cannot run."
+        : "The agent could not use a permission mode as low as this session may have now, so its work was stopped.",
     );
   }
 
@@ -1237,6 +1273,11 @@ export class Sessions implements ToolSessions {
     const changes = this.#modeChanges(live, mode);
     if (changes.length) return this.#lowerBeforeTurn(live, mode, changes, retry);
     this.#changeIdleMode(live, mode);
+  }
+
+  /** Whether another computer started it, and its agent has no mode as low as it may have. */
+  #hasNoAwayMode({ record: { startedBy, agent, mode } }: Live) {
+    return !!startedBy && !!readAwaySession(startedBy) && !this.#options.modes.offers(agent, mode);
   }
 
   #changeIdleMode(live: Live, mode: PermissionMode) {
@@ -2021,7 +2062,7 @@ export class Sessions implements ToolSessions {
     if (source) {
       if (tree.includes(source.session))
         throw new ActionError("invalid_input", "Finish your own turn to stop it");
-      for (const id of tree) this.#ceiling(source.session, this.#mode(this.#get(id)));
+      for (const id of tree) this.#checkStop(source.session, root, this.#get(id));
     }
     if (tree.some((id) => this.#stopping.has(id))) {
       if (root.turn?.stop) {
@@ -2055,7 +2096,7 @@ export class Sessions implements ToolSessions {
         const live = this.#find(id);
         if (!live || !worksOrRuns(live)) continue;
         activeSender(params);
-        if (source) this.#ceiling(source.session, this.#mode(live));
+        if (source) this.#checkStop(source.session, root, live);
         await this.#stopOne(live);
         source?.stopped?.push(id);
         if (id !== params.session) {
@@ -2073,6 +2114,12 @@ export class Sessions implements ToolSessions {
     } finally {
       for (const id of tree) this.#stopping.delete(id);
     }
+  }
+
+  /** A person can raise the mode of what another computer started. Its starter still stops it. */
+  #checkStop(caller: string, root: Live, live: Live) {
+    if (this.#awayCaller(caller) && root.record.startedBy === caller) return;
+    this.#ceiling(caller, this.#mode(live));
   }
 
   async #stopOne(live: Live) {
@@ -3134,7 +3181,9 @@ export class Sessions implements ToolSessions {
         const now = this.#clock.now();
         if (live.record.continueAt !== at || now < at) return;
         const adapter = this.#adapters.get(live.record.agent);
-        const reason = dropReason(live.record, now);
+        const reason =
+          dropReason(live.record, now) ??
+          (this.#hasNoAwayMode(live) ? "its agent does not offer its permission mode" : undefined);
         if (reason || !adapter) {
           const text =
             "Whaleshark did not continue this session because " +
@@ -3665,11 +3714,12 @@ export class Sessions implements ToolSessions {
       for (const change of changes.reverse()) {
         const child = this.#get(change.id);
         child.record = { ...child.record, mode: change.mode ?? change.limit };
-        this.#options.modeChanged?.(child.record.id);
+        this.#modeChanged(child.record.id);
         void this.#closeAgent(child, "its parent’s permission mode changed");
         this.#put(child);
       }
       this.#options.agentChanged?.(session);
+      this.#options.away?.modeChanged(session);
       this.#put(latest);
       this.#options.log(
         `Switched session ${session} from ${old} to ${agent}, kept ${kept} entries, left out ${leftOut}, ${characters(handover)} characters`,
@@ -3816,11 +3866,16 @@ export class Sessions implements ToolSessions {
     return new MethodError(errorCode.agentUnavailable, cut);
   }
 
+  #modeChanged(id: string): void {
+    this.#options.modeChanged?.(id);
+    this.#options.away?.modeChanged(id);
+  }
+
   #storeMode(live: Live, mode: PermissionMode): void {
     inTransaction(this.#options.db, () => this.#store.setMode(live.record.id, mode));
     const changed = mode !== live.record.mode;
     live.record = { ...live.record, mode };
-    if (changed) this.#options.modeChanged?.(live.record.id);
+    if (changed) this.#modeChanged(live.record.id);
     this.#put(live);
     this.#options.log(`Set the mode of session ${live.record.id} to ${mode}`);
   }
@@ -5147,6 +5202,10 @@ export class Sessions implements ToolSessions {
     const now = this.#clock.now();
     this.#refuseClaim(live.record.id);
     this.#refuseSource(live);
+    if (this.#hasNoAwayMode(live)) {
+      const { agent, mode } = live.record;
+      throw new ActionError(errorCode.notAllowed, modeNotOffered(agent, mode));
+    }
     let firstSeq = live.timeline.seq + 1;
     if (this.#stopping.has(live.record.id))
       throw new MethodError(errorCode.sessionBusy, "The session is being stopped");
