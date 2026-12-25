@@ -21,6 +21,7 @@ import { agentVariableMethods } from "./agent-variables.ts";
 import { accessEvents, accessMethods } from "./access.ts";
 import { computersEvents, computersMethods } from "./computers.ts";
 import { guestEvents, guestMethods } from "./guests.ts";
+import { computerLinksEvents, computerLinksMethods } from "./computer-links.ts";
 import { hubEvents, hubMethods } from "./hub.ts";
 import { phoneEvents, phoneMethods } from "./phones.ts";
 import { projectChoicesMethods } from "./project-choices.ts";
@@ -294,6 +295,7 @@ export const methods = {
   ...computersMethods,
   ...accessMethods,
   ...hubMethods,
+  ...computerLinksMethods,
   ...guestMethods,
   ...deviceMethods,
   ...buildMethods,
@@ -642,6 +644,7 @@ export const events = {
   ...computersEvents,
   ...accessEvents,
   ...hubEvents,
+  ...computerLinksEvents,
   ...guestEvents,
   ...deviceEvents,
   ...savedSettingsEvents,

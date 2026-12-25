@@ -17,6 +17,9 @@ your own computers.
   It is one of your own computers, and it cannot open the others. An MCP server that you put on the hub
   makes the hub see what agents send to it and what it returns. When the hub leads your devices to
   your computers, it sees which device reaches which computer, when and how much, and never what.
+- If you [let your computers work for each other](hub.md#let-your-computers-work-for-each-other), they
+  speak with each other over SSH, directly or through the hub, which cannot read it. Your app gives each
+  the public key of the other. The private halves stay where they were made.
 - If you let [a guest](guests.md) watch a session, what that session says goes to their browser. Nobody
   can until you make a link. With **Anyone with the link** it goes through servers of Tailscale, which
   cannot read it.

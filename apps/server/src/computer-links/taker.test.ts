@@ -1,0 +1,114 @@
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { connect } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { linksSocketName, memberGreeting } from "../hub/program.ts";
+import { TestClock } from "../test-sessions.ts";
+import { maxLinesPerMinute, Taker } from "./taker.ts";
+import { maxLinkLineBytes, silentMs } from "./wire.ts";
+
+const lineId = "a".repeat(32);
+let folder: string;
+let clock: TestClock;
+let taker: Taker;
+let isAllowed: boolean;
+let left: string[];
+
+beforeEach(async () => {
+  folder = mkdtempSync(join(tmpdir(), "links-"));
+  clock = new TestClock();
+  isAllowed = true;
+  left = [];
+  taker = new Taker({
+    dataDir: folder,
+    clock,
+    log: () => {},
+    computerOf: (line) => (isAllowed && line === lineId ? "lamp" : undefined),
+    seen: () => {},
+    ended: (computer) => left.push(computer),
+  });
+  await taker.open(true);
+});
+
+afterEach(async () => {
+  await taker.open(false);
+  rmSync(folder, { recursive: true, force: true });
+});
+
+async function call(line = lineId) {
+  const socket = connect(join(folder, linksSocketName));
+  let got = "";
+  let isClosed = false;
+  socket.on("error", () => {});
+  socket.on("data", (chunk: Buffer) => (got += chunk.toString()));
+  socket.once("close", () => (isClosed = true));
+  await once(socket, "connect");
+  socket.write(memberGreeting(line));
+  return {
+    say: (text: string) => socket.write(text),
+    got: () => got,
+    closes: () => expect.poll(() => isClosed).toBe(true),
+  };
+}
+
+const open = '{"is":"open","link":1}\n';
+
+test("a line that nobody knows is closed without a word", async () => {
+  const stranger = await call("b".repeat(32));
+  stranger.say('{"link":1}\n');
+  await stranger.closes();
+  expect(stranger.got()).toBe("");
+});
+
+test("a later version of the other computer gets the version that both know", async () => {
+  const lamp = await call();
+  lamp.say('{"link":9,"new":true}\n{"do":"here"}\n');
+  await expect.poll(lamp.got).toBe(`${open}{"is":"here"}\n`);
+});
+
+test.each([
+  ["something else first", "hello\n"],
+  ["an unknown word", '{"link":1}\n{"do":"start"}\n'],
+  ["a line without an end", "x".repeat(maxLinkLineBytes + 1)],
+  ["too many lines", `{"link":1}\n${'{"do":"here"}\n'.repeat(maxLinesPerMinute)}`],
+])("%s ends the line", async (_name, text) => {
+  const lamp = await call();
+  lamp.say(text);
+  await lamp.closes();
+  expect(taker.isHere("lamp")).toBe(false);
+});
+
+test("a link that ended takes no further word, also on a line that is open", async () => {
+  const lamp = await call();
+  lamp.say('{"link":1}\n');
+  await expect.poll(lamp.got).toBe(open);
+  isAllowed = false;
+  lamp.say('{"do":"here"}\n');
+  await lamp.closes();
+  expect(lamp.got()).toBe(open);
+});
+
+test("a computer hears that the link was ended, and one that ends it is heard", async () => {
+  const lamp = await call();
+  lamp.say('{"link":1}\n');
+  await expect.poll(lamp.got).toBe(open);
+  taker.remove("lamp");
+  await lamp.closes();
+  expect(lamp.got()).toBe(`${open}{"is":"ended"}\n`);
+  expect(left).toEqual([]);
+
+  const again = await call();
+  again.say('{"link":1}\n{"do":"end"}\n');
+  await again.closes();
+  expect(left).toEqual(["lamp"]);
+});
+
+test("a computer that is silent for long is gone", async () => {
+  const lamp = await call();
+  lamp.say('{"link":1}\n');
+  await expect.poll(lamp.got).toBe(open);
+  clock.advance(silentMs);
+  await lamp.closes();
+});

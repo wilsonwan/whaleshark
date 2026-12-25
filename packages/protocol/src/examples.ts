@@ -857,6 +857,78 @@ const hubExamples = {
     ],
   },
 };
+const linkedTo = { computer: kilnId, name: "Kiln", key: phonePublicKey };
+const linkedFrom = { computer: lampId, name: "Lamp", key: phonePublicKey };
+const computerLinkStates = [
+  { hub: null, uses: false, takes: false, to: [], from: [], out: [] },
+  {
+    hub: kilnId,
+    uses: true,
+    takes: true,
+    to: [{ ...linkedTo, state: "open" }],
+    from: [{ ...linkedFrom, lastAt: 1765450800000 }],
+    out: [],
+  },
+  {
+    hub: kilnId,
+    uses: true,
+    takes: false,
+    closed: "Computers in the Linux of a Windows computer cannot take work yet.",
+    to: [{ ...linkedTo, state: "unreachable", message: "Kiln cannot be reached now." }],
+    from: [],
+    out: [lampId],
+    problem: "The key of Lamp is still on this computer.",
+  },
+];
+const computerLinksExamples = {
+  "computerLinks.subscribe": { params: [{}], result: computerLinkStates },
+  "computerLinks.switch": {
+    params: [
+      { hub: kilnId, uses: true },
+      { hub: kilnId, takes: false },
+    ],
+    result: [{}],
+  },
+  "computerLinks.key": {
+    params: [{ hub: kilnId, computer: lampId }],
+    result: [{ key: phonePublicKey }],
+  },
+  "computerLinks.admit": {
+    params: [{ hub: kilnId, ...linkedFrom }],
+    result: [
+      { state: "admitted", user: "sam", addresses: [{ address: "192.168.1.20", port: 22 }] },
+      { state: "admitted", user: "sam", addresses: [] },
+      {
+        state: "failed",
+        message: "No SSH server is running on Kiln. Run this command there, then try again.",
+        command: "sudo systemctl enable --now ssh",
+      },
+      {
+        state: "failed",
+        message: "The SSH server on Kiln takes no new connections for a moment.",
+        waitMs: 15000,
+      },
+    ],
+  },
+  "computerLinks.join": {
+    params: [
+      {
+        hub: kilnId,
+        computer: kilnId,
+        name: "Kiln",
+        user: "sam",
+        addresses: [{ address: "192.168.1.20", port: 22 }],
+        hostKeys: kilnKeys,
+      },
+    ],
+    result: [{}],
+  },
+  "computerLinks.end": {
+    params: [{ computer: lampId }, { computer: lampId, out: true }],
+    result: [{}],
+  },
+  "computerLinks.allow": { params: [{ computer: lampId }], result: [{}] },
+};
 const hubArrivals = [{ epoch: hubEpoch, notices: hubKept }];
 const phonePairings = [
   { state: "asked", name: "Pixel 11", number: "042917" },
@@ -6622,6 +6694,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(hubExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 8900 + index * 10, examples.params),
     ),
+    ...Object.entries(computerLinksExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 9700 + index * 10, examples.params),
+    ),
     ...Object.entries(guestExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 9100 + index * 10, examples.params),
     ),
@@ -6908,6 +6983,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.values(hubExamples).flatMap((examples, index) =>
       replies(8900 + index * 10, examples.result),
     ),
+    ...Object.values(computerLinksExamples).flatMap((examples, index) =>
+      replies(9700 + index * 10, examples.result),
+    ),
     ...Object.values(guestExamples).flatMap((examples, index) =>
       replies(9100 + index * 10, examples.result),
     ),
@@ -6931,6 +7009,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...accessWaiting.map((data) => ({ type: "event", name: "access.changed", data })),
     ...accessEnds.map((data) => ({ type: "event", name: "access.ended", data })),
     ...hubStates.map((data) => ({ type: "event", name: "hub.changed", data })),
+    ...computerLinkStates.map((data) => ({ type: "event", name: "computerLinks.changed", data })),
     ...hubArrivals.map((data) => ({ type: "event", name: "hub.notices", data })),
     { type: "event", name: "hub.gone", data: {} },
     ...guestStates.map((data) => ({ type: "event", name: "guests.changed", data })),
@@ -7775,6 +7854,7 @@ export const methodExamples: Record<
   ...computersExamples,
   ...accessExamples,
   ...hubExamples,
+  ...computerLinksExamples,
   ...guestExamples,
   "mcp.add": {
     params: [...mcpExamples["mcp.add"].params, registration],
@@ -7948,6 +8028,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "access.offered": [{ request: accessId, value: accessValue }],
   "access.ended": accessEnds,
   "hub.changed": hubStates,
+  "computerLinks.changed": computerLinkStates,
   "hub.notices": hubArrivals,
   "hub.gone": [{}],
   "guests.changed": guestStates,

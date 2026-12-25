@@ -66,6 +66,7 @@ import { wayLauncher } from "./guests/way/launch.ts";
 import { foldersOf } from "./guests/folders.ts";
 import { Hider } from "./guests/hide.ts";
 import { unitLauncher, type Launcher } from "./guests/launch.ts";
+import { ComputerLinks } from "./computer-links/index.ts";
 import { Hub } from "./hub/index.ts";
 import { readServerId, type Machine } from "./machine.ts";
 import { createMcpHandlers } from "./mcp/handlers.ts";
@@ -1100,6 +1101,19 @@ function serverHandlers(
       network: ownNetwork,
     }),
   );
+  const computerLinks = new ComputerLinks({
+    id: readServerId(parts.db),
+    dataDir: parts.dataDir,
+    uid: parts.uid,
+    clock: sessionClock,
+    log: parts.log,
+    hub: hub.forLinks,
+    displayName: () => settings.values.displayName,
+    account: options.phones,
+  });
+  hub.useLinks(computerLinks);
+  parts.onStop(() => computerLinks.stop());
+  computerLinks.start();
   const keys = openCloudKeys(parts.dataDir, parts.log);
   const dictation = createDictationHandlers(
     { ...parts, saved, keys: keys.dictation },
@@ -1205,6 +1219,7 @@ function serverHandlers(
     ...phones.handlers,
     ...others.handlers,
     ...hub.handlers,
+    ...computerLinks.handlers,
     ...guestLinks.handlers,
     ...(phones.connected ? { phoneConnected: phones.connected } : {}),
     ...dictation.handlers,

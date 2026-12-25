@@ -95,6 +95,7 @@ describe("client connection", () => {
           "github-repositories",
           "hub",
           "hub-mcp",
+          "computer-links",
           "record",
           "diagnostics",
           "record-receiver",

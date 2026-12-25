@@ -32,6 +32,7 @@ describe("compatibility", () => {
       "github-repositories",
       "hub",
       "hub-mcp",
+      "computer-links",
       "hub-reach",
       "image-read",
       "session-ports",

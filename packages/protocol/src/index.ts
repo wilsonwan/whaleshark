@@ -30,6 +30,7 @@ export * from "./git.ts";
 export * from "./going-back.ts";
 export * from "./github-repositories.ts";
 export * from "./guests.ts";
+export * from "./computer-links.ts";
 export * from "./hub.ts";
 export * from "./key-shapes.ts";
 export * from "./mcp.ts";
