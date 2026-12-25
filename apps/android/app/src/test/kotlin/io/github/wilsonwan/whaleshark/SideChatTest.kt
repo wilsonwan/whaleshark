@@ -93,6 +93,19 @@ class SideChatTest : ConversationFixture() {
     private fun FakeMachine.count(method: String) = calls.count { it.method == method }
 
     @Test
+    fun aLargePasteStaysInTheSideChat() = runTest {
+        val fake = show { capabilities("files", "sideChat") }
+        val long = "a".repeat(5001)
+        tag("message").performTextInput(long)
+        settle()
+        assertArrayEquals(long.encodeToByteArray(), fake.uploaded.single())
+        openFromMenu()
+        box().performTextInput(long)
+        box().assertTextContains(long)
+        assertEquals(1, fake.uploaded.size)
+    }
+
+    @Test
     fun aPullPastTheEndSaysWhatItDoesAndOpensTheSheet() = runTest {
         val fake = show()
         finger {

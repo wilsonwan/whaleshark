@@ -82,6 +82,21 @@ test("the shortcut opens a side chat that answers without a word to the session"
   await user.keyboard("{Escape}");
 });
 
+test("a side chat keeps a large paste in its text-only box", async () => {
+  const { user, source } = await start();
+  const upload = vi.spyOn(source, "upload");
+  const text = "a".repeat(5001);
+  await user.click(await screen.findByRole("textbox", { name: "Message" }));
+  await user.paste(text);
+  await screen.findByRole("group", { name: /Pasted text.*ready/ });
+  await shortcut();
+  const field = await box();
+  await user.click(field);
+  await user.paste(text);
+  expect(field.value).toBe(text);
+  expect(upload).toHaveBeenCalledOnce();
+});
+
 test("a question is answered in the panel, which keeps the chat while another session shows", async () => {
   const { user, send } = await start();
   await shortcut();

@@ -1,5 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
@@ -80,6 +82,33 @@ class NewSessionTest {
 
     private fun MachineSessions.tap(choices: StartChoices = choices()) =
         newSession.start(checkNotNull(connection), choices)
+
+    @Test
+    fun aFirstMessageCanBeAPastedFile() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        fake.capabilities("files")
+        val machine = owner(fake)
+        val input = machine.newSession.input
+        input.change(TextFieldValue(""))
+        val long = "text".repeat(1251)
+        input.type(TextFieldValue(long, TextRange(long.length)))
+        testScheduler.runCurrent()
+        assertEquals("", input.draft.text)
+        assertArrayEquals(long.encodeToByteArray(), fake.uploaded.single())
+        machine.tap()
+        testScheduler.runCurrent()
+        assertEquals(
+            "upload-1",
+            fake.params("sessions.send")
+                .single()
+                .getValue("attachments")
+                .jsonArray
+                .single()
+                .jsonPrimitive
+                .content,
+        )
+    }
 
     @Test
     fun modeUsesTheHighestOfferAtOrBelowTheDefaultAndNeverALooserOne() {

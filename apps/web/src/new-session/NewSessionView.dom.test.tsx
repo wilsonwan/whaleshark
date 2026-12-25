@@ -660,6 +660,24 @@ describe("choosing the machine", () => {
     expect(list).toHaveBeenCalled();
   });
 
+  test("a large paste uploads only to the chosen computer and starts with its file", async () => {
+    const { there, here, remote } = await sample();
+    const local = vi.spyOn(here, "upload");
+    const upload = vi.spyOn(there, "upload");
+    const start = vi.spyOn(there, "startSession");
+    await remote();
+    await waitFor(() => expect(screen.getByLabelText("Choose files or images")).toBeTruthy());
+    const text = "a".repeat(5001);
+    fireEvent.paste(message(), { clipboardData: { files: [], getData: () => text } });
+    await screen.findByRole("group", { name: /Pasted text.*ready/ });
+    expect(upload).toHaveBeenCalledOnce();
+    expect(local).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(send());
+    });
+    expect(start.mock.calls[0]?.[0].attachments).toHaveLength(1);
+  });
+
   test("a remote start that is not sent acts only on the whole project and the right drafts", async () => {
     const { there, here, remote } = await sample();
     const original = vi.spyOn(here, "startSession");

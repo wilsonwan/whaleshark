@@ -1,3 +1,4 @@
+import type { PastedText } from "./paste";
 import { begin } from "../update/current";
 import {
   maxAttachmentNameLength,
@@ -83,6 +84,7 @@ export function addFiles(
   draft: Draft,
   files: Iterable<File>,
   capabilities: AgentCapabilities,
+  paste?: PastedText,
 ) {
   if (!capabilities.images && !capabilities.files) return "The agent does not take attachments.";
   const errors: string[] = [];
@@ -100,7 +102,12 @@ export function addFiles(
     }
     const finished = begin("upload");
     if (!finished) return "Whaleshark will restart to finish updating.";
-    const chip = { state: "uploading", file: info, controller: new AbortController() } as const;
+    const chip = {
+      state: "uploading",
+      file: info,
+      controller: new AbortController(),
+      paste,
+    } as const;
     draft.update({ chips: [...draft.read().chips, chip] });
     void upload(source, draft, file, chip).finally(finished);
   }

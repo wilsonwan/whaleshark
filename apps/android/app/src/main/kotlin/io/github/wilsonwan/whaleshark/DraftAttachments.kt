@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
@@ -47,13 +49,49 @@ private fun DraftAttachment(
     busy: Boolean,
 ) {
     val state = chip.state
+    val pasted = chip.pasted
+    val name = if (pasted == null) chip.name else "Pasted text"
     val size = fileSize(chip.size)
+    var open by remember { mutableStateOf(false) }
+    if (open && pasted != null) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(name) },
+            text = {
+                val chunks = remember(pasted) { wrappedChunks(pasted) }
+                LazyColumn {
+                    items(chunks.size) { index ->
+                        Text(
+                            revealHidden(chunks[index]),
+                            inlineContent = marks,
+                            style = codeStyle(MaterialTheme.typography.bodyMedium),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        open = false
+                        input.putIn(chip)
+                    },
+                    enabled = !busy,
+                ) { Text("Put in the message") }
+            },
+            dismissButton = { TextButton(onClick = { open = false }) { Text("Close") } },
+        )
+    }
     val status =
         when (state) {
             ChipState.Waiting -> "Waiting"
             is ChipState.Uploading -> "Uploading ${fileSize(state.bytes)} of $size"
             is ChipState.Failed -> revealHidden(state.message).text
-            is ChipState.Ready -> "$size · Attachment ready"
+            is ChipState.Ready ->
+                if (pasted == null) "$size · Attachment ready"
+                else remember(pasted) {
+                    val lines = pasted.lineSequence().count()
+                    if (lines == 1) "1 line" else "$lines lines"
+                }
             is ChipState.Gone -> "No longer on the computer"
         }
     val colors = MaterialTheme.colorScheme
@@ -70,14 +108,16 @@ private fun DraftAttachment(
                 tint = colors.onSurfaceVariant,
             )
             Column(
-                Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 8.dp).semantics(
+                Modifier.weight(1f)
+                    .then(if (pasted == null) Modifier else Modifier.clickable { open = true })
+                    .padding(horizontal = 10.dp, vertical = 8.dp).semantics(
                     mergeDescendants = true
                 ) {
                     if (state !is ChipState.Waiting) liveRegion = LiveRegionMode.Polite
                 }
             ) {
                 Text(
-                    revealHidden(chip.name),
+                    revealHidden(name),
                     inlineContent = marks,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -105,7 +145,7 @@ private fun DraftAttachment(
             }
             IconAction(
                 LineIcons.x,
-                "Remove ${revealHidden(chip.name).text}",
+                "Remove ${revealHidden(name).text}",
                 "remove-attachment-$index",
                 enabled = !busy,
             ) {

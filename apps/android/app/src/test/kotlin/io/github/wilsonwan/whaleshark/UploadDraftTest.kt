@@ -1,5 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
 import kotlinx.coroutines.cancel
@@ -36,10 +38,10 @@ class UploadDraftTest {
     private val sends
         get() = fake.params("sessions.send")
 
-    private suspend fun TestScope.open() {
+    private suspend fun TestScope.open(files: Boolean = true) {
         fake = FakeMachine(backgroundScope)
         fake.connect()
-        fake.capabilities("images", "files", "steer")
+        if (files) fake.capabilities("images", "files", "steer") else fake.capabilities()
         machine =
             MachineSessions(
                 fake,
@@ -50,6 +52,141 @@ class UploadDraftTest {
             )
         machine.selected.value = "s"
         testScheduler.runCurrent()
+    }
+
+    @Test
+    fun aRefusedPasteFollowsEditsWithoutReplacingNewWords() = runTest {
+        open()
+        val long = "x".repeat(5001)
+        val gate = fake.hold("attachments.upload")
+        fake.failNext("attachments.upload", "internal", "full")
+        input.change(TextFieldValue("ab", TextRange(1)))
+        input.type(TextFieldValue("a${long}b", TextRange(1 + long.length)))
+        testScheduler.runCurrent()
+        input.change(TextFieldValue("first ab", TextRange(6)))
+        input.change(TextFieldValue("first ab last", TextRange(9, 13)))
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("first a${long}b last", input.draft.text)
+        assertTrue(input.draft.chips.isEmpty())
+    }
+
+    @Test
+    fun puttingBackAnOversizedPasteAllowsEditingButBlocksSending() = runTest {
+        open()
+        val long = "x".repeat(100001)
+        input.type(TextFieldValue(long, TextRange(long.length)))
+        testScheduler.runCurrent()
+        input.putIn(input.draft.chips.single())
+        assertTrue(input.draft.chips.isEmpty())
+        assertEquals(long, input.draft.text)
+        assertFalse(composer.send(connection, input.draft, "fake", SendAction.SEND))
+        input.edit(long + "y")
+        assertEquals(long + "y", input.draft.text)
+        input.edit(long.dropLast(1))
+        assertTrue(input.draft.sendable)
+    }
+
+    @Test
+    fun anOlderConnectionWithoutFileSupportKeepsThePasteInline() = runTest {
+        open(files = false)
+        val long = "x".repeat(5001)
+        val next = TextFieldValue(long, TextRange(long.length))
+        input.type(next)
+        testScheduler.runCurrent()
+        assertEquals(long, input.draft.text)
+        assertTrue(uploads.isEmpty())
+        input.change(TextFieldValue(""))
+        fake.capabilities("files")
+        machine.agents.refresh(connection)
+        testScheduler.runCurrent()
+        input.type(next)
+        testScheduler.runCurrent()
+        assertEquals(long, input.draft.chips.single().pasted)
+        assertEquals(1, uploads.size)
+    }
+
+    @Test
+    fun largePastesUploadAndReturnAtTheCurrentSelection() = runTest {
+        open()
+        val text = "🦈".repeat(5000)
+        input.type(TextFieldValue(text, TextRange(text.length)))
+        assertEquals(text, input.draft.text)
+        input.change(TextFieldValue("ab", TextRange(1)))
+        val long = text + "!"
+        input.type(TextFieldValue("a${long}b", TextRange(long.length + 1)))
+        assertEquals("ab", input.draft.text)
+        testScheduler.runCurrent()
+        assertArrayEquals(long.encodeToByteArray(), fake.uploaded.single())
+        val chip = input.draft.chips.single()
+        assertEquals(long, chip.pasted)
+        input.moveCaret(2)
+        input.putIn(chip)
+        assertEquals("ab$long", input.draft.text)
+        assertEquals(TextRange(long.length + 2), input.value.selection)
+        assertTrue(input.draft.chips.isEmpty())
+    }
+
+    @Test
+    fun lineLimitAndRefusalKeepTheWords() = runTest {
+        open()
+        val short = "x\r\n".repeat(79)
+        val long = short + "x\n"
+        fun paste(text: String) {
+            input.change(TextFieldValue(""))
+            input.type(TextFieldValue(text, TextRange(text.length)))
+        }
+        paste(short)
+        assertEquals(short, input.draft.text)
+        fake.failNext("attachments.upload", "internal", "full")
+        paste(long)
+        assertEquals(long, input.draft.chips.single().pasted)
+        testScheduler.runCurrent()
+        assertEquals(long, input.draft.text)
+        assertTrue(input.draft.chips.isEmpty())
+        input.add(*List(10) { picked("next$it") }.toTypedArray())
+        paste(long)
+        assertEquals(long, input.draft.text)
+        assertTrue(input.attachmentErrors.isEmpty())
+    }
+
+    @Test
+    fun aPasteOverTheFileLimitGoesThroughTheUsualMessageLengthCheck() = runTest {
+        open()
+        val large = "x".repeat(ProtocolLimits.MAX_FILE_BYTES + 1)
+        input.type(TextFieldValue(large, TextRange(large.length)))
+        testScheduler.runCurrent()
+        assertEquals(large.length, input.draft.attempted)
+        assertTrue(input.draft.chips.isEmpty())
+        assertTrue(uploads.isEmpty())
+        val fits = large.take(5001)
+        input.type(TextFieldValue(fits, TextRange(fits.length)))
+        testScheduler.runCurrent()
+        assertEquals(fits, input.draft.chips.single().pasted)
+        assertEquals(1, uploads.size)
+    }
+
+    @Test
+    fun aPasteCountsItsUtf8BytesAlongsideTheOtherFiles() = runTest {
+        open()
+        val max = ProtocolLimits.MAX_FILE_BYTES
+        val remaining = ProtocolLimits.MAX_MESSAGE_ATTACHMENT_BYTES - 2 * max
+        val files = listOf(max, max, remaining - 6000).mapIndexed { index, size ->
+            Attachment("file$index", AttachmentKind.FILE, "note.txt", size.toLong(), null)
+        }
+        composer.draft = Draft(attachments = files)
+        val text = "é".repeat(5001)
+        val paste = TextFieldValue(text, TextRange(text.length))
+        input.type(paste)
+        testScheduler.runCurrent()
+        assertEquals(text, input.draft.text)
+        assertEquals(files, input.draft.attachments)
+        assertTrue(uploads.isEmpty())
+        composer.draft = Draft(attachments = files.dropLast(1))
+        input.type(paste)
+        testScheduler.runCurrent()
+        assertEquals(text, input.draft.chips.last().pasted)
+        assertEquals(1, uploads.size)
     }
 
     @Test

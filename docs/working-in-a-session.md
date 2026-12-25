@@ -20,6 +20,9 @@ should be and what must stay as it is.
   agent, and gets shorter with each letter. Both are also in the menu of **+** there. Skills are
   listed before the agent has started, and the commands of some agents only after its first answer.
 - Press **+**, then **Attach files or images** to add a picture or a file.
+- A paste of more than 5,000 characters or more than 80 lines becomes a file called **Pasted text**
+  if the agent takes files and there is room. Open it to read it or choose **Put in the message**,
+  or paste straight into the box with Ctrl+Shift+V (Cmd+Shift+V on Mac).
 - Press **+**, then **Saved prompts** to keep a text that you use often. It begins with what stands in
   the box. Press a prompt to put it into the box, where you can still change it. Under a message of
   your own, **Save as prompt** does the same. On the phone, press and hold the message for it. Your

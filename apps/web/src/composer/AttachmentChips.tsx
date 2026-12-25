@@ -1,3 +1,6 @@
+import { Button as BaseButton } from "@base-ui/react/button";
+import { Dialog } from "../ui/Dialog";
+import { Button } from "../ui/Button";
 import { CircleAlert, File, Image, LoaderCircle, RotateCw, X } from "lucide-react";
 import { useId, useState } from "react";
 import { lengthText } from "../dictation/wav";
@@ -17,9 +20,11 @@ function AttachmentChip({
   chip,
   remove,
   retry,
+  putIn,
   disabled,
 }: {
   chip: Chip;
+  putIn?: (chip: Chip) => void;
   remove?: (chip: Chip) => void;
   retry?: (chip: Chip) => void;
   disabled?: boolean;
@@ -27,7 +32,16 @@ function AttachmentChip({
   const { file, state } = chip;
   const recording = file.kind === "audio";
   const length = chipLength(chip);
-  const size = recording && length !== undefined ? lengthText(length) : sizeText(file.size);
+  const [open, setOpen] = useState(false);
+  const paste = chip.paste;
+  const name = paste ? "Pasted text" : file.name;
+  const size = paste
+    ? paste.lines === 1
+      ? "1 line"
+      : `${paste.lines} lines`
+    : recording && length !== undefined
+      ? lengthText(length)
+      : sizeText(file.size);
   const Kind = file.kind === "image" ? Image : File;
   const description = useId();
   const [playFailure, setPlayFailure] = useState<string>();
@@ -35,11 +49,38 @@ function AttachmentChip({
   return (
     <span
       role="group"
-      aria-label={`${file.name}, ${size}, ${recording ? "recording" : file.kind}, ${state === "gone" ? "no longer on the server" : state}`}
+      aria-label={`${name}, ${size}, ${recording ? "recording" : file.kind}, ${state === "gone" ? "no longer on the server" : state}`}
       aria-describedby={message ? description : undefined}
       className="inline-flex min-h-7 max-w-full min-w-0 items-center gap-1 rounded-row border border-line bg-fill-strong px-1.5 text-small"
     >
-      {recording ? (
+      {paste ? (
+        <>
+          <BaseButton
+            className="flex min-w-0 cursor-pointer items-center gap-1"
+            onClick={() => setOpen(true)}
+          >
+            <File aria-hidden className="size-3.5 shrink-0" />
+            <span className="truncate">{name}</span>
+          </BaseButton>
+          <Dialog
+            open={open}
+            onOpenChange={setOpen}
+            title={name}
+            description={size}
+            footer={
+              putIn && (
+                <Button disabled={disabled} onClick={() => putIn(chip)}>
+                  Put in the message
+                </Button>
+              )
+            }
+          >
+            <pre className="font-code text-code wrap-anywhere whitespace-pre-wrap">
+              <Revealed text={paste.text} />
+            </pre>
+          </Dialog>
+        </>
+      ) : recording ? (
         <>
           <PlayButton chip={chip} onFailure={setPlayFailure} />
           {chip.clip && <Levels levels={chip.clip.levels} />}
@@ -48,7 +89,7 @@ function AttachmentChip({
         <>
           <Kind aria-hidden className="size-3.5 shrink-0" />
           <span className={`min-w-0 truncate ${state === "gone" ? "text-muted line-through" : ""}`}>
-            <Revealed text={file.name} />
+            <Revealed text={name} />
           </span>
         </>
       )}
@@ -83,10 +124,10 @@ function AttachmentChip({
       )}
       {remove && (
         <IconButton
-          label={`Remove ${file.name}`}
+          label={`Remove ${name}`}
           tooltip={
             <>
-              Remove <Revealed text={file.name} />
+              Remove <Revealed text={name} />
             </>
           }
           icon={<X />}
@@ -102,9 +143,11 @@ export function AttachmentChips({
   chips,
   remove,
   retry,
+  putIn,
   disabled,
 }: {
   chips: readonly Chip[];
+  putIn?: (chip: Chip) => void;
   remove?: (chip: Chip) => void;
   retry?: (chip: Chip) => void;
   disabled?: boolean;
@@ -112,7 +155,14 @@ export function AttachmentChips({
   return chips.length ? (
     <div className="flex max-h-36 flex-wrap gap-1 overflow-y-auto">
       {chips.map((chip, index) => (
-        <AttachmentChip key={index} chip={chip} remove={remove} retry={retry} disabled={disabled} />
+        <AttachmentChip
+          key={chip.paste?.id ?? index}
+          chip={chip}
+          putIn={putIn}
+          remove={remove}
+          retry={retry}
+          disabled={disabled}
+        />
       ))}
     </div>
   ) : null;

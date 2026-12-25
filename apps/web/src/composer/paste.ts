@@ -1,0 +1,128 @@
+import {
+  useLayoutEffect,
+  useRef,
+  type ClipboardEvent,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
+import { newKey, ready, useConnection, useSource, type AgentCapabilities } from "../sessions";
+import { addFiles } from "./attachments";
+import type { Chip, Draft } from "./drafts";
+
+export interface PastedText {
+  id: string;
+  text: string;
+  lines: number;
+  start: number;
+  end: number;
+  into: string;
+}
+
+function followEdit(paste: PastedText, value: string) {
+  const before = paste.into;
+  if (before === value) return;
+  paste.into = value;
+  let first = 0;
+  while (first < before.length && before[first] === value[first]) first++;
+  if (first >= paste.end) return;
+  const delta = value.length - before.length;
+  let last = before.length;
+  while (last > first && last + delta > first && before[last - 1] === value[last + delta - 1])
+    last--;
+  if (last <= paste.start) {
+    paste.start += delta;
+    paste.end += delta;
+  } else {
+    paste.start = paste.end = Math.min(first, paste.start);
+  }
+}
+
+export function usePaste(
+  field: RefObject<HTMLTextAreaElement | null>,
+  draft: Draft,
+  capabilities: AgentCapabilities,
+  value: string,
+  change: (next: string) => void,
+  disabled: boolean,
+) {
+  const source = useSource();
+  const connected = ready(useConnection());
+  const inline = useRef(false);
+  const caret = useRef<number | undefined>(undefined);
+  const chips = draft.read().chips;
+  function putIn(chip: Chip) {
+    const paste = chip.paste;
+    const element = field.current;
+    if (!paste || disabled || !element || !draft.read().chips.includes(chip)) return;
+    const original = chip.state === "failed";
+    const start = original ? paste.start : element.selectionStart;
+    const end = original ? paste.end : element.selectionEnd;
+    const text = paste.text.replace(/\r\n?/gu, "\n");
+    caret.current = start + text.length;
+    draft.remove(chip);
+    change(value.slice(0, start) + text + value.slice(end));
+    element.focus();
+  }
+
+  useLayoutEffect(() => {
+    const at = caret.current;
+    if (at !== undefined) {
+      caret.current = undefined;
+      field.current?.setSelectionRange(at, at);
+    }
+    for (const chip of chips) {
+      if (chip.paste && (chip.state === "uploading" || chip.state === "failed"))
+        followEdit(chip.paste, value);
+    }
+    const failed = chips.find((chip) => chip.paste && chip.state === "failed");
+    if (failed) putIn(failed);
+  });
+
+  function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    inline.current =
+      (event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "v";
+  }
+
+  function paste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const plain = inline.current;
+    inline.current = false;
+    if (plain) return false;
+    if (disabled || !connected || !capabilities.files || event.clipboardData.files.length)
+      return false;
+    const text = event.clipboardData.getData("text/plain");
+    if (text.length < 80) return false;
+    let lines = 1;
+    let characters = 0;
+    let previous = "";
+    for (const character of text) {
+      characters++;
+      if (character === "\r" || (character === "\n" && previous !== "\r")) lines++;
+      previous = character;
+    }
+    if (lines <= 80 && characters <= 5000) return false;
+    const file = new File([text], "Pasted text.txt", { type: "text/plain" });
+    const { selectionStart: start, selectionEnd: end } = event.currentTarget;
+    if (
+      !addFiles(source, draft, [file], capabilities, {
+        id: newKey(),
+        text,
+        lines,
+        start,
+        end,
+        into: value,
+      })
+    ) {
+      event.preventDefault();
+      draft.update({ failure: null });
+    }
+    return true;
+  }
+  return {
+    keyDown,
+    keyUp: () => {
+      inline.current = false;
+    },
+    paste,
+    putIn,
+  };
+}
