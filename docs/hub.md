@@ -152,8 +152,9 @@ the app is connected through the hub at that moment, it asks first and names the
 
 ## Let your computers work for each other
 
-You can link your computers, so that one may start work on another and follow it. For now this makes
-the link only. The tools with which an agent uses it are not there yet.
+You can link your computers. An agent on one can then start sessions and subagents on another, follow
+them, and hear when they end. You ask for it in your own words, for example "run the tests on the desktop
+as well", and the agent chooses the computer.
 
 Open **Settings**, then **Hub**. Each computer has two switches under **Work on other computers**. Both
 are off until you switch them on:
@@ -176,6 +177,21 @@ and the desktop may use the server, the laptop may not use the server through th
   hub. The way through the hub needs **Reach my computers through the hub**.
 - **A computer that takes work** needs an SSH server, and cannot be the Linux of a Windows computer for
   now.
+
+What an agent can do on a linked computer:
+
+- **It sees** which linked computers can be reached, which of its projects and agents they have, and how busy
+  they are.
+- **It works with the sessions there as with those at home**: it may read, message, wait for and stop them.
+  It never gets a higher permission mode there than it has at home. Only you answer a permission request
+  there.
+- **The other computer uses its own copy of the project.** The project must be there already. Nothing is
+  cloned by itself. In a Git repository, work begins at a branch that was pushed. What you did not commit
+  or push stays behind, and the agent is told so. Files cannot be attached for another computer.
+- **When the connection breaks**, the work there goes on. The agent is told after two minutes, and hears of
+  the end when the computer is back.
+- **Some sessions stay at home**: one that another computer asked for, one that began with an issue or a
+  pull request, and one that guests may write to cannot use other computers.
 
 Choose with care which computers may use the others. An agent on a computer whose first switch is on
 can reach further than that computer. This counts most for the hub itself.

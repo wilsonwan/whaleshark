@@ -28,12 +28,15 @@ export async function lineOpens(asks: Joined, takes: Joined): Promise<void> {
 }
 
 /** The hub, two computers that joined it, and the hub's id. */
-export async function threeComputers() {
+export async function threeComputers(how?: Parameters<typeof joined>[3]) {
   const app = await connect();
   await chooseItself(app);
   const hub = await serverId(app);
   await app.client.call("hub.reach", { hub, on: true });
-  const [lamp, desk] = [await joined(app, "lamp"), await joined(app, "desk")];
+  const [lamp, desk] = [
+    await joined(app, "lamp", undefined, how),
+    await joined(app, "desk", undefined, how),
+  ];
   return { app, hub, lamp, desk };
 }
 

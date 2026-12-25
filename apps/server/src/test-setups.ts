@@ -75,7 +75,7 @@ const realHandlers = (parts: ServerParts): Handlers =>
     tools: firstTools(),
   });
 
-const phonesHandlers = (parts: ServerParts): Handlers =>
+const phonesHandlers = (parts: ServerParts, options?: Partial<HandlerOptions>): Handlers =>
   createHandlers(parts, {
     maxProjects,
     maxSessions,
@@ -89,6 +89,7 @@ const phonesHandlers = (parts: ServerParts): Handlers =>
     guestLauncher: plainLauncher(),
     guestsOutside: noWay,
     sessionClock: clockOfTest(),
+    ...options,
   });
 
 export const standInPath = fileURLToPath(new URL("./claude-code-stand-in.ts", import.meta.url));
@@ -1240,7 +1241,16 @@ export const testSetups: Record<string, ServerSetup> = {
   },
   // The real migrations and handlers, letting phones in through the SSH server of a test, with the
   // keys in the folder that HOME names.
-  phones: { migrations, handlers: phonesHandlers, hostName: systemHostName },
+  phones: {
+    migrations,
+    handlers: (parts) => phonesHandlers(parts),
+    hostName: systemHostName,
+  },
+  "phones-agents": {
+    migrations,
+    handlers: (parts) => phonesHandlers(parts, { adapters: [fakeAdapter] }),
+    hostName: systemHostName,
+  },
   guests: withGuests({ guestLauncher: plainLauncher(), guestsOutside: noWay }),
   "guests-service": withGuests({ serviceManager: true }),
   "host-name-file": { migrations, handlers: realHandlers, hostName: hostNameFromFile },
