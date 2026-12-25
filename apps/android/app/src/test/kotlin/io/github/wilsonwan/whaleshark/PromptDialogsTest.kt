@@ -53,7 +53,7 @@ class PromptDialogsTest {
             compose
                 .onNodeWithText("connect to studio as sam at any time", substring = true)
                 .assertTextContains("do everything there that this app can", substring = true)
-                .assertTextContains("each step asks for it again", substring = true)
+                .assertTextContains("asked for it each time this phone connects", substring = true)
             assertEquals(emptyList<Boolean>(), answers)
             compose.onNodeWithTag(button).performClick()
             compose.waitForIdle()
