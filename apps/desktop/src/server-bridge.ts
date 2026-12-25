@@ -62,6 +62,7 @@ export function installServerBridge(
     own(event) &&
     method !== "pages.read" &&
     method !== "browser.announce" &&
+    method !== "browser.filmEnded" &&
     method !== "mcp.signInStart" &&
     method !== "mcp.signInFinish" &&
     method !== "mcp.signInCancel"

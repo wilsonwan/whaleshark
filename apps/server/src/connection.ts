@@ -309,6 +309,7 @@ export class ServerConnection {
         this.#features,
         this.#clock,
         (bytes) => this.#state === "open" && this.#write(bytes),
+        this.#transferPort,
       );
       this.#disconnect = this.#handlers.connected?.({
         requester: this.#requester,

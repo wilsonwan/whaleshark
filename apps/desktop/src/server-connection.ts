@@ -364,6 +364,7 @@ export class ServerConnection {
         read: BrowserShares["read"],
         update: (state: "shared" | "failed" | "stopped") => void,
         act?: BrowserShares["act"],
+        film?: Parameters<BrowserShares["offer"]>[7],
       ]
     ) => attempt.browser.offer(attempt.client, this.directory, session, ...args);
   }
@@ -906,6 +907,7 @@ export class ServerConnection {
         app: this.#options.app,
         browserRead: browser.read,
         browserAct: browser.act,
+        browserFilm: browser.film,
         grownItems: true,
         visualCheck: draw && ((params, signal) => this.#checkVisual(attempt, draw, params, signal)),
         portForwardStreams: { schedule: (work) => setImmediate(work) },

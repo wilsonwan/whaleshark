@@ -62,6 +62,7 @@ function matches(input: Input, shortcut: Shortcut) {
   );
 }
 
+/** Its size is even, as Chromium films a view of an odd size smaller, with a black edge. */
 export function clipped(
   rect: Rectangle,
   zoom: number,
@@ -73,9 +74,9 @@ export function clipped(
   const top = Math.max(0, Math.ceil(y * zoom));
   const right = Math.min(width, Math.floor((x + w) * zoom));
   const bottom = Math.min(height, Math.floor((y + h) * zoom));
-  return right > left && bottom > top
-    ? { x: left, y: top, width: right - left, height: bottom - top }
-    : null;
+  const even = (length: number) => 2 * Math.floor(length / 2);
+  const size = { width: even(right - left), height: even(bottom - top) };
+  return size.width > 0 && size.height > 0 ? { x: left, y: top, ...size } : null;
 }
 
 const showing = new WeakMap<BrowserWindow, () => void>();

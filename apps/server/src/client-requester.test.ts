@@ -1,4 +1,10 @@
-import { encodeMessage, preamble, type Reply } from "@whaleshark/protocol";
+import {
+  encodeDataFrame,
+  encodeMessage,
+  maxUploadTransfer,
+  preamble,
+  type Reply,
+} from "@whaleshark/protocol";
 import { test, expect, vi } from "vite-plus/test";
 import type { ClientRequester } from "./connection.ts";
 import { setupConnection, setupHandlers } from "./test-connection.ts";
@@ -235,5 +241,38 @@ test("an app that did not offer it is never asked to check a visual", async () =
   await expect(requester.checkVisual!(page, new AbortController().signal)).rejects.toMatchObject({
     code: "browser_unavailable",
   });
+  expect(sent).toHaveLength(1);
+});
+
+test("a film takes the data of its own transfer until it is closed", async () => {
+  const features = ["clientRequests", "browserActions", "browserFilm"];
+  const { requester, reply, sent, connection } = setup(features);
+  const take = vi.fn((data: Uint8Array) => [...data]);
+  const share = { session: "s", generation: params.generation };
+  const film = requester.film!(share, take, new AbortController().signal);
+  const { transfer } = film;
+  expect(transfer).toBeGreaterThan(maxUploadTransfer);
+  expect(sent.at(-1)).toMatchObject({ method: "browser.film", params: { ...share, transfer } });
+  connection.receive(Buffer.from(encodeDataFrame(transfer, new Uint8Array([1]))));
+  reply({ type: "reply", id: 0, result: {} });
+  await film.began;
+  connection.receive(Buffer.from(encodeDataFrame(transfer, new Uint8Array([2]))));
+  film.ask();
+  expect(sent.at(-1)).toEqual({ type: "event", name: "browser.endFilm", data: { transfer } });
+  film.close();
+  connection.receive(Buffer.from(encodeDataFrame(transfer, new Uint8Array([3]))));
+  expect(take.mock.results.map(({ value }) => value as number[])).toEqual([[1], [2]]);
+  expect(connection.state).toBe("open");
+});
+
+test("an app that did not offer films is never asked for one", () => {
+  const { requester, sent } = setup(["clientRequests", "browserActions"]);
+  const film = () =>
+    requester.film!(
+      { session: "s", generation: params.generation },
+      () => {},
+      new AbortController().signal,
+    );
+  expect(film).toThrow(expect.objectContaining({ code: "browser_unavailable" }));
   expect(sent).toHaveLength(1);
 });

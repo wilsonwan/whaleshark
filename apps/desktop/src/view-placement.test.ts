@@ -1,6 +1,6 @@
 import type { Input } from "electron";
 import { expect, test } from "vite-plus/test";
-import { claimed } from "./view-placement";
+import { claimed, clipped } from "./view-placement";
 
 const binding = (key: string, code: string, shift = false) => ({
   key,
@@ -26,4 +26,10 @@ test("a sign that a keyboard gives only with Shift is kept like the sign alone, 
   expect(claimed(press("?", "Slash", true), bindings)).toBeUndefined();
   expect(claimed(press("B", "KeyB", true), bindings)).toBeUndefined();
   expect(claimed(press("1", "Digit1", true), bindings)).toBeUndefined();
+});
+
+test("a view has an even size within its place", () => {
+  const place = { x: 1, y: 2, width: 891, height: 761 };
+  expect(clipped(place, 1, [1000, 1000])).toEqual({ ...place, width: 890, height: 760 });
+  expect(clipped({ ...place, width: 1 }, 1, [1000, 1000])).toBeNull();
 });

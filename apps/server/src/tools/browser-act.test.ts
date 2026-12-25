@@ -281,7 +281,10 @@ test.each(["busy", "closed", "write failed", "accepted"] as const)(
   async (state) => {
     const h = await shared("full-access");
     const write = vi.fn(() => state !== "write failed");
-    const requester = new ClientRequests(features, h.clock, write);
+    const requester = new ClientRequests(features, h.clock, write, {
+      open: () => true,
+      close: () => {},
+    });
     h.peerDesktop.act = requester.act.bind(requester);
     const controller = new AbortController();
     const slot =

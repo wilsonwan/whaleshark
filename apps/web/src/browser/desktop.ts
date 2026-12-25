@@ -209,8 +209,10 @@ export interface View extends Target {
   shortcut?: number | "escape";
   actions?: true;
   sharing?: "starting" | "shared" | "stopped" | "failed";
+  /** The agent films the page. */
+  filming?: true;
 }
-type Control = "focus" | "dismiss" | "reload" | "back" | "forward";
+type Control = "stopFilm" | "focus" | "dismiss" | "reload" | "back" | "forward";
 type Rect = Pick<DOMRect, "x" | "y" | "width" | "height">;
 interface Pane {
   share(view: View, agent: string | null, actions?: boolean): void;
@@ -245,6 +247,7 @@ function isView(value: unknown, target: Target): value is View {
     v.title.length <= 240 &&
     Array.from(v.title).length <= 120 &&
     (v.actions === undefined || v.actions === true) &&
+    (v.filming === undefined || v.filming === true) &&
     (v.sharing === undefined || ["starting", "shared", "failed", "stopped"].includes(v.sharing)) &&
     typeof v.back === "boolean" &&
     typeof v.forward === "boolean" &&

@@ -593,3 +593,71 @@ test("checks have their own limit and deadline, and can be cancelled", async () 
     })),
   );
 });
+
+const filmRequest: Message = {
+  type: "request",
+  id: 0,
+  method: "browser.film",
+  params: { session: "s", generation: "a".repeat(32), transfer: 2 ** 31 },
+};
+const filmHandlers = {
+  browserRead: async () => page,
+  browserAct: async () => actionResult,
+};
+
+test("a film needs its own feature on both sides", async () => {
+  const all = ["clientRequests", "browserActions", "browserFilm"];
+  const film = () => ({ begin: vi.fn(async () => {}), end: vi.fn() });
+  const older = setup(filmHandlers, false, all);
+  expect(older.client.hello.features).not.toContain("browserFilm");
+  older.send(filmRequest);
+  expect(older.messages.at(-1)).toMatchObject({ error: { code: "unsupported" } });
+  const reader = setup({ browserRead: async () => page, browserFilm: film() }, false, all);
+  expect(reader.client.hello.features).not.toContain("browserFilm");
+  const unoffered = film();
+  const { send, messages } = setup(
+    { ...filmHandlers, browserFilm: unoffered },
+    false,
+    all.slice(0, 2),
+  );
+  send(filmRequest);
+  expect(messages.at(-1)).toMatchObject({ error: { code: "unsupported" } });
+  expect(unoffered.begin).not.toHaveBeenCalled();
+  const offered = film();
+  const both = setup({ ...filmHandlers, browserFilm: offered }, false, all);
+  both.send(filmRequest);
+  await vi.waitFor(() =>
+    expect(both.messages.at(-1)).toEqual({ type: "reply", id: 0, result: {} }),
+  );
+  both.send({ type: "event", name: "browser.endFilm", data: { transfer: "x" } });
+  both.send({ type: "event", name: "browser.endFilm", data: { transfer: 2 ** 31 } });
+  expect(offered.end).toHaveBeenCalledExactlyOnceWith(2 ** 31);
+  expect(both.onEvent).not.toHaveBeenCalled();
+});
+
+test("data waits for room, and is not sent once it is called off or the connection ended", async () => {
+  let unsent = 11;
+  const write = vi.fn();
+  const { client } = setup({ unsentBytes: () => unsent, write });
+  write.mockClear();
+  const off = new AbortController();
+  const data = new Uint8Array([1]);
+  const send = (signal = new AbortController().signal) => client.sendDataAfter(10, 5, data, signal);
+  const waiting = send();
+  const cancelled = send(off.signal);
+  off.abort();
+  await cancelled;
+  client.drained();
+  await Promise.resolve();
+  expect(write).not.toHaveBeenCalled();
+  unsent = 10;
+  client.drained();
+  await waiting;
+  expect(write).toHaveBeenCalledExactlyOnceWith(encodeDataFrame(5, data));
+  unsent = 11;
+  const late = send();
+  client.close();
+  write.mockClear();
+  await late;
+  expect(write).not.toHaveBeenCalled();
+});
