@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -381,7 +382,7 @@ class WaitingUpdateTest : SetupFixture() {
     }
 
     @Test
-    fun onePersonSignInServesAllThreeCommandsAndRefreshDoesNotAsk() = loopback {
+    fun onePersonSignInServesEveryLookAndTheInstall() = loopback {
         val password = UUID.randomUUID().toString()
         val protected =
             TestSshServer(auth = ServerAuth(password = password), setup = scripts::respond)
@@ -392,13 +393,13 @@ class WaitingUpdateTest : SetupFixture() {
             scripts.probe = facts("none")
             phone.prompts.onQuestion = { password }
             assertTrue(engine.probe(true) is Outcome.Checked)
-            assertEquals(Outcome.Installed(null), engine.install())
-            assertEquals(2, phone.prompts.questions.size)
+            assertEquals(Outcome.Installed("1.2.3"), engine.install())
+            assertEquals(1, phone.prompts.questions.size)
             phone.prompts.questions.clear()
-            assertEquals(listOf("probe", "probe", "stage", "stopped"), scripts.calls)
-            val refused = engine.progress.value.refreshFailure
-            assertEquals(NeedsPersonReason.SignInNeeded, refused?.reason)
-            assertEquals("Workbench asks you to sign in again.", refused?.message)
+            assertEquals(listOf("probe", "probe", "stage", "stopped", "probe"), scripts.calls)
+            assertNull(engine.progress.value.refreshFailure)
+            engine.cancel()
+            phone.scope.cancel()
         }
     }
 

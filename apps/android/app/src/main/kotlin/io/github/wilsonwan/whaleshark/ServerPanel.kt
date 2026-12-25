@@ -64,7 +64,7 @@ internal data class ServerView(
     val progress: Progress = Progress(),
     val failure: ServerFailure? = (progress.result as? Outcome.Failure)?.details(),
     val refreshFailure: ServerFailure? = progress.refreshFailure?.details(),
-    /** True for a connection that was added just now, until its install starts or it connects. */
+    /** True while the computer is to get a server by itself. */
     val adding: Boolean = false,
 ) {
     val running = progress.action != null && progress.result == null && failure == null
@@ -94,6 +94,9 @@ internal interface ServerPanel {
 
     fun send(command: ServerCommand, shown: ServerView)
 
+    /** The computer gets a server by itself as soon as one can be installed there. */
+    fun want() = Unit
+
     fun close() = Unit
 }
 
@@ -102,6 +105,7 @@ internal class MachineServerPanel(
     private val setup: MachineSetup,
     private val scope: CoroutineScope,
     private val added: AddedConnections = AddedConnections(),
+    pauses: InstallPauses = InstallPauses(),
 ) : ServerPanel {
     private val id = connection.entry.id
     private val update = ServerUpdate(connection, setup, scope)
@@ -121,7 +125,7 @@ internal class MachineServerPanel(
             .collect { if (it != null) connected = it }
     }
 
-    private val installation = scope.launch { installAdded(id, connection, setup, added) }
+    private val installation = scope.launch { installAdded(id, connection, setup, added, pauses) }
 
     private val observation = scope.launch {
         setup.progress.collect { progress ->
@@ -147,13 +151,24 @@ internal class MachineServerPanel(
         val state by setup.setupState.collectAsState()
         val progress by setup.progress.collectAsState()
         val attempt by connection.attaches.collectAsState()
-        return display(state, progress, attempt)
+        val wanted by added.ids.collectAsState()
+        return display(state, progress, attempt, id in wanted)
     }
 
     override fun current() =
-        display(setup.setupState.value, setup.progress.value, connection.currentAttach)
+        display(
+            setup.setupState.value,
+            setup.progress.value,
+            connection.currentAttach,
+            added.holds(id),
+        )
 
-    private fun display(state: SetupState, progress: Progress, attempt: Any?): ServerView {
+    private fun display(
+        state: SetupState,
+        progress: Progress,
+        attempt: Any?,
+        wanted: Boolean,
+    ): ServerView {
         val ready = state as? SetupState.Ready
         val previous = lastChange?.takeIf { progress.action == Operation.PROBE }
         val report =
@@ -190,7 +205,7 @@ internal class MachineServerPanel(
             refreshFailure =
                 (refused?.takeIf { it.first === progress }?.second ?: shown.refreshFailure)
                     ?.details(),
-            adding = added.holds(id),
+            adding = wanted,
         )
     }
 
@@ -204,9 +219,12 @@ internal class MachineServerPanel(
             else -> false
         }
 
+    override fun want() = added.add(id)
+
     override fun send(command: ServerCommand, shown: ServerView) {
         val offer = shown.offer?.source
         refused = null
+        if (command == ServerCommand.INSTALL && offer?.replaces == false) want()
         val before = setup.progress.value
         scope.launch {
             val result =
@@ -219,6 +237,7 @@ internal class MachineServerPanel(
                     ServerCommand.ROLLBACK -> setup.rollback(offer)
                     ServerCommand.LINGER -> setup.enableLinger()
                 }
+            if (command == ServerCommand.CANCEL && result == Outcome.Cancelled) added.remove(id)
             if (
                 command != ServerCommand.OPEN &&
                     result is Outcome.Failure &&
