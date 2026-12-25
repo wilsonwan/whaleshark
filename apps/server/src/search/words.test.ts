@@ -55,6 +55,12 @@ describe("the line around what was found", () => {
     expect(found("Only one of them: test", "test missing")).toBeUndefined();
   });
 
+  test("marks only the matching long identifier and only up to the query prefix", () => {
+    const prefix = "x".repeat(64);
+    const alpha = `${prefix}alpha`;
+    expect(found(`${prefix}beta ${alpha}more`, alpha)).toEqual([alpha]);
+  });
+
   test("is one plain line that starts near the words", () => {
     const text = `${"Before it. ".repeat(40)}\n\n## The **page** has a\nfailing \`test\`. ${"After it. ".repeat(60)}`;
     const line = lineAround(text, phrasesOf("failing"))!;

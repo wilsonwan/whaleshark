@@ -1,6 +1,7 @@
 import { bestEffort } from "../best-effort.ts";
 import { randomUUID } from "node:crypto";
 import {
+  accessSync,
   closeSync,
   constants,
   lstatSync,
@@ -113,6 +114,7 @@ export interface SessionAttachments {
     takes: AdapterCapabilities,
     again?: boolean,
   ): StoredAttachment[];
+  requireFiles(attachments: readonly StoredAttachment[]): void;
   /** Links pending attachments to a queue entry. Run it in the caller's transaction. */
   queue(ids: readonly string[], sessionId: string, entryId: string, now: number): void;
   /** Marks attachments sent. Run it in the caller's transaction. */
@@ -535,7 +537,7 @@ export class Attachments implements SessionAttachments {
   /**
    * Removes pending attachments older than `pendingAttachmentKeepMs` and sent ones older than `sentKeepMs`,
    * except those a running turn holds. Removes, held or not, queued ones whose entry is gone and
-   * rows whose file is gone. Removes id-named folders and `.part` files that no row or running
+   * non-queued rows whose file is gone. Removes id-named folders and `.part` files that no row or running
    * upload names.
    */
   prune(): void {
@@ -560,7 +562,9 @@ export class Attachments implements SessionAttachments {
     );
     mark(this.#store.orphaned(), () => "orphaned");
     mark(
-      rows.filter((attachment) => !this.#isStoredFile(attachment)),
+      rows.filter(
+        (attachment) => attachment.state !== "queued" && this.#isStoredFile(attachment) === false,
+      ),
       () => "missing",
     );
     this.#remove([...reasons.values()].map(({ attachment }) => attachment));
@@ -636,11 +640,28 @@ export class Attachments implements SessionAttachments {
     }
   }
 
-  #isStoredFile(attachment: StoredAttachment): boolean {
+  requireFiles(attachments: readonly StoredAttachment[]): void {
+    for (const attachment of attachments) {
+      const stored = this.#isStoredFile(attachment, true);
+      if (stored === undefined || (!stored && attachment.state === "queued"))
+        throw new MethodError(errorCode.failed, "The attachment could not be read");
+      if (!stored)
+        throw new MethodError(
+          errorCode.notFound,
+          `No attachment has the id ${quote(attachment.id, 64)}`,
+        );
+    }
+  }
+
+  #isStoredFile(attachment: StoredAttachment, requireRead = false): boolean | undefined {
+    const path = join(this.#folder, attachment.id, attachment.file);
     try {
-      return lstatSync(join(this.#folder, attachment.id, attachment.file)).isFile();
-    } catch {
-      return false;
+      if (!lstatSync(path).isFile()) return false;
+      if (requireRead) accessSync(path, constants.R_OK);
+      return true;
+    } catch (error) {
+      if (isSystemError(error) && error.code === "ENOENT") return false;
+      return undefined;
     }
   }
 

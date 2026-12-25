@@ -2,9 +2,30 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Attachment } from "@whaleshark/protocol";
-import { afterAll, describe, expect, test } from "vite-plus/test";
+import { afterAll, describe, expect, test, vi } from "vite-plus/test";
 import { AttachmentStore } from "./attachments/store.ts";
+import { idleCloseMs } from "./sessions.ts";
 import { setup, projectId, tick, refusalOf } from "./sessions-test-support.ts";
+
+let unreadable: string | undefined;
+let inaccessible: string | undefined;
+
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return {
+    ...fs,
+    accessSync(path: string, mode?: number) {
+      if (path === unreadable && mode === fs.constants.R_OK)
+        throw Object.assign(new Error("Permission denied"), { code: "EACCES" });
+      fs.accessSync(path, mode);
+    },
+    lstatSync(path: string, options?: Parameters<typeof fs.lstatSync>[1]) {
+      if (path === inaccessible)
+        throw Object.assign(new Error("Permission denied"), { code: "EACCES" });
+      return fs.lstatSync(path, options);
+    },
+  };
+});
 
 describe("attachments on messages", () => {
   const mebibyte = 1024 * 1024;
@@ -160,6 +181,12 @@ describe("attachments on messages", () => {
     expect(context.sessions.queue({ session: id }).entries).toEqual([
       expect.objectContaining({ text: "then this", attachments: [first, second] }),
     ]);
+    inaccessible = context.path(first);
+    try {
+      context.attachments.prune();
+    } finally {
+      inaccessible = undefined;
+    }
     context.report({ type: "turn-ended", outcome: "done" });
     await tick();
     expect(context.last().turnAttachments.at(-1)).toEqual([
@@ -176,6 +203,159 @@ describe("attachments on messages", () => {
       text: "then this",
       attachments: [first, second],
     });
+  });
+
+  test("pruning keeps a pending attachment it cannot inspect", () => {
+    const context = attached();
+    const file = context.pending();
+    inaccessible = context.path(file);
+    try {
+      context.attachments.prune();
+    } finally {
+      inaccessible = undefined;
+    }
+    expect(context.stateOf(file)).toBe("pending");
+    expect(existsSync(context.path(file))).toBe(true);
+  });
+
+  test.each(["queue", "edit", "restore"])(
+    "can %s a waiting message while its file is unreadable",
+    async (operation) => {
+      const context = attached();
+      const file = context.pending();
+      const session = await context.running();
+      const message = { session, text: "later", attachments: [file.id] };
+      const queue = () => context.sessions.send({ ...message, delivery: "queue" });
+      const entries = () => context.sessions.queue({ session }).entries;
+      if (operation !== "queue") queue();
+      unreadable = context.path(file);
+      try {
+        if (operation === "queue") queue();
+        else {
+          const entry = entries()[0]!.id;
+          if (operation === "edit")
+            context.sessions.editQueued({ ...message, entry, text: "edited" });
+          else {
+            context.sessions.unqueue({ session, entry });
+            context.sessions.restoreQueued({ session, entry });
+          }
+        }
+        context.report({ type: "turn-ended", outcome: "done" });
+        await tick();
+        expect(context.last().turns).toEqual(["go"]);
+        expect(entries()).toEqual([
+          expect.objectContaining({
+            text: operation === "edit" ? "edited" : "later",
+            attachments: [file],
+          }),
+        ]);
+        expect(context.stateOf(file)).toBe("queued");
+      } finally {
+        unreadable = undefined;
+      }
+      context.sessions.sendQueued({ session, entry: entries()[0]!.id });
+      await tick();
+      expect(context.last().turnAttachments.at(-1)).toEqual([context.handed(file)]);
+    },
+  );
+
+  test.each(["inspect", "read"])(
+    "a queued message waits if the server cannot %s its file",
+    async (operation) => {
+      const context = attached();
+      const file = context.pending();
+      const id = await context.running();
+      context.sessions.send({
+        session: id,
+        text: "later",
+        delivery: "queue",
+        attachments: [file.id],
+      });
+      if (operation === "inspect") inaccessible = context.path(file);
+      else unreadable = context.path(file);
+      try {
+        context.report({ type: "turn-ended", outcome: "done" });
+        await tick();
+        expect(context.stateOf(file)).toBe("queued");
+        expect(context.last().turnAttachments).toHaveLength(1);
+      } finally {
+        inaccessible = undefined;
+        unreadable = undefined;
+      }
+    },
+  );
+
+  test("a file lost while the agent opens fails the turn before handoff", async () => {
+    const context = attached();
+    const file = context.pending();
+    const id = await context.running();
+    context.sessions.send({
+      session: id,
+      text: "later",
+      delivery: "queue",
+      attachments: [file.id],
+    });
+    context.report({ type: "turn-ended", outcome: "interrupted" });
+    await tick();
+    context.clock.advance(idleCloseMs);
+    await tick();
+    let release = () => {};
+    context.failures.hold = new Promise<void>((resolve) => (release = resolve));
+    const [entry] = context.sessions.queue({ session: id }).entries;
+    context.sessions.sendQueued({ session: id, entry: entry!.id });
+    await tick();
+    expect(context.opened).toHaveLength(1);
+    rmSync(context.path(file));
+    release();
+    await tick();
+    expect(context.opened).toHaveLength(2);
+    expect(context.last().turns).toEqual([]);
+    expect(context.state(id)).toBe("error");
+    expect(context.items(id)).toContainEqual(
+      expect.objectContaining({ kind: "user", text: "later", attachments: [file] }),
+    );
+  });
+
+  test("a message waits in the queue if its attachment is missing", async () => {
+    const context = attached();
+    const file = context.pending();
+    const id = await context.running();
+    context.sessions.send({
+      session: id,
+      text: "later",
+      delivery: "queue",
+      attachments: [file.id],
+    });
+    rmSync(context.path(file));
+    context.attachments.prune();
+    context.report({ type: "turn-ended", outcome: "done" });
+    await tick();
+    expect(context.sessions.queue({ session: id }).entries).toEqual([
+      expect.objectContaining({ text: "later", attachments: [file] }),
+    ]);
+    expect(context.last().turnAttachments).toHaveLength(1);
+    const [entry] = context.sessions.queue({ session: id }).entries;
+    const retry = () => context.sessions.sendQueued({ session: id, entry: entry!.id });
+    expect(refusalOf(retry)).toEqual({
+      code: "failed",
+      message: "The attachment could not be read",
+    });
+    writeFileSync(context.path(file), "x");
+    retry();
+    await tick();
+    expect(context.last().turnAttachments.at(-1)).toEqual([context.handed(file)]);
+  });
+
+  test("a missing file cannot be sent before pruning either", async () => {
+    const context = attached();
+    const file = context.pending();
+    const { id } = context.sessions.start({ project: projectId, agent: "test" }).session;
+    rmSync(context.path(file));
+    expect(
+      refusalOf(() => context.sessions.send({ session: id, text: "now", attachments: [file.id] }))
+        .code,
+    ).toBe("not_found");
+    expect(context.stateOf(file)).toBe("pending");
   });
 
   test("a queued message removed from the queue makes its attachments pending again, with a new hour, so they can be sent again", async () => {
