@@ -3916,7 +3916,7 @@ export class Sessions implements ToolSessions {
           ...(agentVariables?.secrets ?? []),
           ...(projectVariables?.secrets ?? []),
         ]);
-        const granted =
+        const grantTools = () =>
           adapter.tools === undefined
             ? undefined
             : this.#options.tools?.grant(
@@ -3929,7 +3929,9 @@ export class Sessions implements ToolSessions {
                       secrets: live.secrets,
                     }
                   : undefined,
+                adapter.tools === "http-after-proof",
               );
+        let granted = grantTools();
         const release = () => {
           granted?.revoke();
           this.#endHold(live, generation);
@@ -3955,7 +3957,14 @@ export class Sessions implements ToolSessions {
               ...(live.record.reference === undefined &&
                 live.record.copyOf && { copyOf: live.record.copyOf }),
               ...this.#titleOptions(live, generation, turn.firstTitle),
-              ...(granted && { tools: granted.tools }),
+              ...(granted && {
+                tools: granted.tools,
+                renewTools: () => {
+                  if (this.#closed || live.generation !== generation) return;
+                  granted = grantTools();
+                  return granted?.tools;
+                },
+              }),
               report: (event) => {
                 if (event.type === "exited") release();
                 this.#report(live, generation, event);

@@ -293,6 +293,30 @@ class MissionsTest : ShellFixture() {
     }
 
     @Test
+    fun theCoordinatorGetsProjectToolsAfterConfirmingPermissions() = runTest {
+        open {
+            shop()
+            val entry = agents.getValue("agents").jsonArray.first().jsonObject
+            agents = buildJsonObject {
+                putJsonArray("agents") {
+                    addJsonObject {
+                        entry.forEach { (key, value) -> put(key, value) }
+                        put("id", "grok")
+                        put("name", "Grok Build")
+                        put("tools", true)
+                    }
+                }
+            }
+        }
+        go("place-MISSIONS", "project-new")
+        go("project-more")
+        loaded("project-coordinator")
+        compose
+            .onNodeWithText("Project tools are available once the agent confirms its permissions.")
+            .assertExists()
+    }
+
+    @Test
     fun aNewProjectNeedsLittleAndStartsAtOnce() = runTest {
         val fake = open()
         go("place-MISSIONS", "project-new", "project-send")

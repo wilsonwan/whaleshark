@@ -338,6 +338,7 @@ private fun MissionMore(
     enabled: Boolean,
 ) {
     val fresh = draft.before == null
+    val agent = sessions.agents.cached.find { it.id == (draft.coordinator ?: start)?.agent }
     if (fresh)
         AgentRow(
             "Model of the coordinator",
@@ -346,6 +347,10 @@ private fun MissionMore(
             sessions,
             draft.coordinator ?: start,
             enabled,
+            detail =
+                if (agent?.tools == true && (agent.id == "grok" || agent.id == "copilot"))
+                    "Project tools are available once the agent confirms its permissions."
+                else null,
         ) {
             draft.coordinator = it
         }
@@ -372,7 +377,6 @@ private fun MissionMore(
         draft.endless = it
     }
     if (!fresh) return
-    val agent = sessions.agents.cached.find { it.id == (draft.coordinator ?: start)?.agent }
     var open by remember { mutableStateOf(false) }
     NavRow(
         "Permissions",
@@ -462,6 +466,7 @@ private fun AgentRow(
     sessions: MachineSessions,
     chosen: MissionAgent?,
     enabled: Boolean,
+    detail: String? = null,
     change: (MissionAgent) -> Unit,
 ) {
     val sheet = remember { AgentSheetState() }
@@ -497,6 +502,7 @@ private fun AgentRow(
     NavRow(
         title,
         tag,
+        detail = detail,
         value = listOfNotNull(running.name ?: "No agent", running.levelName).joinToString(" · "),
         enabled = able,
     ) {

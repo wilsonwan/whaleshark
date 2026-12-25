@@ -190,6 +190,11 @@ function NewMissionDialog({
         <div id={moreId} hidden={!more} className={more ? "flex flex-col gap-2" : undefined}>
           <AgentLine
             label="Model of the coordinator"
+            hint={
+              leader?.tools && (leader.id === "grok" || leader.id === "copilot")
+                ? "Project tools are available once the agent confirms its permissions."
+                : undefined
+            }
             from={from}
             value={leads}
             error={problems.coordinator}

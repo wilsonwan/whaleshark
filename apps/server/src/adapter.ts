@@ -105,10 +105,10 @@ export interface AgentAdapter {
   spendReset?(options: CheckOptions, accountKey?: string, handle?: string): Promise<void>;
   /**
    * How the agent takes Whaleshark's tools: `http` when the adapter can hand its agent an HTTP MCP
-   * server with a header. Absent when its agent cannot take tools: the server then makes no token
-   * for its sessions and gives no `tools` when it opens one.
+   * server with a header. `http-after-proof` permits discovery only until the adapter verifies
+   * the opening's permissions and activates the grant. Absent when its agent cannot take tools.
    */
-  readonly tools?: "http";
+  readonly tools?: "http" | "http-after-proof";
   /** Its agent can start a conversation as a copy of another one: it takes `copyOf`. */
   readonly copies?: true;
   /**
@@ -237,6 +237,7 @@ export interface AdapterOpenOptions {
   acceptTitle?: (title: string) => void;
   /** Present only for an adapter that declares `tools`. */
   tools?: AdapterTools;
+  renewTools?: () => AdapterTools | undefined;
   /** Reports an event. The server applies one session's events strictly in this order. */
   report: (event: AdapterEvent) => void;
   /**
@@ -269,6 +270,8 @@ export class OnlyToolsError extends Error {
  * own agent configuration. The token works until release or session close and is never logged.
  */
 export interface AdapterTools {
+  /** Only for a pending grant. Returns false if the grant has ended. */
+  activate?: () => boolean;
   /** Declare before connecting that the client never refreshes its tool list. */
   listToolsOnce?: () => void;
   /** The endpoint's address: `http://127.0.0.1:<port>/mcp`. */

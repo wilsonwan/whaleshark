@@ -109,7 +109,9 @@ describe("the adapter's members", () => {
         files: false,
         audio: false,
       });
-      expect(adapter.tools).toBe(hooks === antigravity ? "http" : undefined);
+      expect(adapter.tools).toBe(
+        hooks === antigravity ? "http" : hooks === copilot ? "http-after-proof" : undefined,
+      );
       expect(adapter).not.toHaveProperty("title");
       if (hooks === copilot || hooks === antigravity)
         expect(adapter).toHaveProperty("readLimits", expect.any(Function));
@@ -809,7 +811,7 @@ describe("the ACP tools handover", () => {
     expect(reply.join("")).toBe("ok");
   });
 
-  test("Copilot receives no grant ahead of policy evidence on new or resume", async () => {
+  test("Copilot rejects a grant without an activation gate on new or resume", async () => {
     const route = "resume";
     let reference: string | undefined;
     for (const method of ["new", route]) {

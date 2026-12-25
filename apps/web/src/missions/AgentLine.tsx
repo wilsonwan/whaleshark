@@ -58,7 +58,7 @@ export function AgentLine({
   onChange,
 }: {
   label: string;
-  hint?: string;
+  hint?: string | undefined;
   from: Starting;
   value: MissionAgent | null;
   error?: string | undefined;

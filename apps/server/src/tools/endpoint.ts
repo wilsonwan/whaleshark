@@ -82,7 +82,11 @@ export interface SessionTools {
    * `revoke` must be called when that adapter session closes. A new grant for the same session
    * revokes the earlier one.
    */
-  grant(session: string, context?: RelaySession): { tools: AdapterTools; revoke: () => void };
+  grant(
+    session: string,
+    context?: RelaySession,
+    pending?: boolean,
+  ): { tools: AdapterTools; revoke: () => void };
   /** Ends the running calls of tools that work only during a turn. */
   turnEnded(session: string, stopped: boolean): void;
 }
@@ -256,10 +260,11 @@ export class ToolsEndpoint {
         this.#relay = new CommandRelay(options);
       },
       trustChanged: (project) => this.#relay?.trustChanged(project),
-      grant: (session, context) => {
+      grant: (session, context, pending = false) => {
         const earlier = this.#tokens.ofSession(session);
         if (earlier !== undefined) this.#revoke(earlier);
         const { token, grant } = this.#tokens.issue(session, options.clock.now());
+        grant.pending = pending;
         this.#served.set(grant, served);
         const revoke = () => this.#revoke(grant);
         return {
@@ -282,7 +287,15 @@ export class ToolsEndpoint {
             preAllowed: catalogue.preAllowed,
             asksPerson: catalogue.asksPerson,
             servers: [],
-            ...(context && this.#relay?.offer(grant, context, this.url)),
+            ...(pending
+              ? {
+                  activate: () => {
+                    if (grant.revoked || this.#stopped || !grant.pending) return false;
+                    grant.pending = false;
+                    return true;
+                  },
+                }
+              : context && this.#relay?.offer(grant, context, this.url)),
             release: revoke,
           },
           revoke,
@@ -359,6 +372,8 @@ export class ToolsEndpoint {
     if (grant === undefined) {
       return this.#refuse(res, 401, "token", { "WWW-Authenticate": "Bearer" }, unauthorizedBody);
     }
+    const pending = grant.pending;
+    if (pending && serverId) return this.#refuse(res, 403, "token");
     const route = serverId ? this.#relay?.find(grant, serverId) : undefined;
     if (serverId && !route) return this.#refuse(res, 404, "path");
     const sessionId = req.headers["mcp-session-id"];
@@ -421,6 +436,16 @@ export class ToolsEndpoint {
     if (grant.revoked || this.#stopped) {
       return this.#refuse(res, 401, "token", { "WWW-Authenticate": "Bearer" }, unauthorizedBody);
     }
+    if (
+      pending &&
+      req.method === "POST" &&
+      (!body ||
+        typeof body !== "object" ||
+        !("method" in body) ||
+        typeof body.method !== "string" ||
+        !["initialize", "notifications/initialized", "tools/list", "ping"].includes(body.method))
+    )
+      return this.#refuse(res, 403, "token");
     if (route) {
       if (this.#relay?.find(grant, route.id) !== route) return this.#refuse(res, 404, "path");
       if (reading.aborted || (sessionId !== undefined && readingLink?.id !== sessionId))

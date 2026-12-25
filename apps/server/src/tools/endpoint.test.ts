@@ -137,15 +137,22 @@ describe("the listener", () => {
         trusted: () => true,
         processes: { add: () => {}, remove: () => {} },
       });
-      const { tools } = service.grant("redirect", {
+      const context = {
         agent: "fake",
         project: "project",
         env: { HOME: root.path, PATH: dirname(process.execPath) },
         secrets: new GivenSecrets(),
-      });
+      };
+      const { tools } = service.grant("redirect", context);
       tools.confirmServers!(["notes"]);
       const relay = tools.servers[0]!.url;
       expect(relay.startsWith(tools.url + "/s/")).toBe(true);
+      const pending = service.grant("pending", context, true).tools;
+      expect(pending.servers).toEqual([]);
+      const attempt = () => fetch(relay, { headers: { Authorization: "Bearer " + pending.token } });
+      expect((await attempt()).status).toBe(403);
+      expect(pending.activate?.()).toBe(true);
+      expect((await attempt()).status).toBe(404);
       for (const url of [
         tools.url,
         relay,

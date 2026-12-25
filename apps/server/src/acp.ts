@@ -106,6 +106,10 @@ export function locateProgram(hooks: AcpHooks, env: AgentEnvironment): AcpProgra
   return command === undefined ? undefined : { command, args: [] };
 }
 
+function needsOpeningProof(hooks: AcpHooks) {
+  return !!hooks.opening || !!hooks.permissionOption;
+}
+
 export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdapter {
   hooks = checkedHooks(hooks);
   const option = hooks.permissionOption;
@@ -210,7 +214,9 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
     ...(hooks.readLimits && {
       readLimits: acpLimits(hooks.readLimits, prepareCommand),
     }),
-    ...(hooks.tools && { tools: "http" }),
+    ...(hooks.tools && {
+      tools: needsOpeningProof(hooks) ? "http-after-proof" : "http",
+    }),
     id: hooks.id,
     ...(hooks.setup && {
       setup: {
@@ -231,7 +237,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
       spendReset: false,
       subagents: false,
       stopSubagent: false,
-      relayedServers: !!hooks.tools && !!hooks.relayedServers,
+      relayedServers: !!hooks.tools && !needsOpeningProof(hooks) && !!hooks.relayedServers,
       steer: hooks.steer !== undefined,
       commands: hooks.commands ?? false,
       images: hooks.images ?? false,
@@ -814,6 +820,7 @@ class AcpSession implements AdapterSession {
     }
     if (this.#hooks.images && !this.#facts.prompt.image) this.#open.log(acpTexts.noImage(name));
     const evidence = this.#evidence;
+    const deadline = this.#clock.now() + requestMs;
     evidence?.begin(requestMs, () => link.close());
     const answer = await this.#startConversation(link, this.#open.reference);
     if (evidence) {
@@ -832,6 +839,8 @@ class AcpSession implements AdapterSession {
     const result =
       this.#modes.open(answer, evidence?.state === "accepted") ??
       (await this.#select(mode, evidence?.remaining));
+    if (this.#open.tools?.activate && this.#clock.now() > deadline && !evidence)
+      throw new AcpFailure(acpTexts.didNotAnswer(name));
     if (evidence?.late) {
       evidence.refuse("late");
       throw new AcpFailure(this.#unconfirmed());
@@ -857,6 +866,9 @@ class AcpSession implements AdapterSession {
     if (fresh && evidence) this.#open.report({ type: "reference", reference: this.#sessionId! });
     this.#opened = true;
     await link.settled();
+    this.#tools.activate(
+      this.#modes.verified && !this.#ended() && (!evidence || evidence.state === "accepted"),
+    );
   }
 
   #startProcess(): AcpLink {
@@ -978,7 +990,8 @@ class AcpSession implements AdapterSession {
     const params = {
       cwd: folder,
       mcpServers: this.#tools.servers(
-        this.#facts.mcp.http && this.#hooks.modeAllowed?.(this.#modes.mode, []) !== false,
+        this.#facts.mcp.http,
+        needsOpeningProof(this.#hooks) || this.#hooks.modeAllowed?.(this.#modes.mode, []) === false,
       ),
       _meta: this.#evidence?.metadata ?? this.#isolation()?.settings,
     };
@@ -1027,6 +1040,13 @@ class AcpSession implements AdapterSession {
       }
       throw this.#failureOf(answered.error);
     }
+    if (
+      this.#open.tools?.activate &&
+      isObject(answered.result) &&
+      "sessionId" in answered.result &&
+      answered.result.sessionId !== reference
+    )
+      throw new AcpFailure(acpTexts.unreadableAnswer(name));
     return answered.result;
   }
 

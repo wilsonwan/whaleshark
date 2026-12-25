@@ -1113,7 +1113,10 @@ export const testSetups: Record<string, ServerSetup> = {
   acp: onlyAcp({ capabilities: ["resume", "close", "http"] }),
   "grok-clock": grokClockSetup(),
   grok: withAdapters([
-    acpAdapter(grok, { locate: () => acpStandIn({ version: grokStandInVersion }) }),
+    acpAdapter(grok, {
+      locate: () =>
+        acpStandIn({ version: grokStandInVersion, capabilities: ["resume", "close", "http"] }),
+    }),
   ]),
   "copilot-usage": withAdapters([
     acpAdapter(copilot, {
