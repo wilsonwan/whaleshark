@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.hub.SessionAt
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.fitsTitleInput
 import io.github.wilsonwan.whaleshark.protocol.hideKeys
@@ -220,6 +221,12 @@ private fun ColumnScope.Main(
                     choose(action)
                 }
             }
+            val share = sessions?.let { sharing(SessionAt(it.machineId, row.id)) }
+            if (share != null && row.session.archivedAt == null)
+                MenuRow("Let someone watch…", LineIcons.eye, "menu-share") {
+                    dismiss()
+                    share()
+                }
             inside?.sideChat?.let { show ->
                 MenuRow("Side chat", LineIcons.messagesSquare, "session-side-chat") {
                     dismiss()

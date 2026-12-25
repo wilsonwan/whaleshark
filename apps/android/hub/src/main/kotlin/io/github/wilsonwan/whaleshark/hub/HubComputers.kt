@@ -10,7 +10,6 @@ import io.github.wilsonwan.whaleshark.connection.cutMessage
 import io.github.wilsonwan.whaleshark.connection.serverText
 import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
-import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.HubAdmission
 import io.github.wilsonwan.whaleshark.protocol.HubLink
@@ -24,8 +23,6 @@ import io.github.wilsonwan.whaleshark.sessions.MachineLink
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import java.util.Base64
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -88,15 +85,7 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
     }
 
     fun update(own: List<OwnComputer>) {
-        val now = own.associateBy { it.connection }
-        for ((id, one) in open.toMap()) {
-            val next = now[id]
-            if (next?.server !== one.own.server) {
-                one.close()
-                open -= id
-            } else one.own = next
-        }
-        for ((id, one) in now) if (id !in open) open[id] = Followed(one).also { it.start() }
+        open.follow(own) { Followed(scope, it, part, ::look) }
         look()
     }
 
@@ -275,23 +264,7 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
     /** Makes one change to the MCP servers of the hub, on the [computer] that has to know. */
     suspend fun <T> changeMcp(computer: String, call: SessionCall<T>): SessionResult<T> {
         val one = talking()[computer] ?: return SessionResult.Failure(AWAY)
-        return try {
-            SessionResult.Success(one.request(call))
-        } catch (_: NotConnectedException) {
-            SessionResult.Failure(AWAY)
-        } catch (_: ConnectionEndedException) {
-            SessionResult.Failure(LOST, replyLost = true)
-        } catch (e: CallException) {
-            when (val failure = e.failure) {
-                is CallFailure.Server ->
-                    SessionResult.Failure(
-                        cutMessage(serverText(failure.error.message)),
-                        failure.error.code,
-                    )
-                is CallFailure.Ended -> SessionResult.Failure(LOST, replyLost = true)
-                else -> SessionResult.Failure(UNREADABLE)
-            }
-        }
+        return one.answer(call)
     }
 
     /**
@@ -318,85 +291,18 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
 
     private fun nameOf(computer: String) =
         open.values.find { it.own.computer == computer }?.own?.name.orEmpty()
-
-    private inner class Followed(var own: OwnComputer) {
-        var connected: MachineState.Connected? = null
-        var state: HubState? = null
-        var old = false
-        val hasMcp
-            get() = connected?.features.orEmpty().contains(HubMcp.FEATURE)
-
-        val hasReach
-            get() = connected?.features.orEmpty().contains(Hub.REACH)
-
-        private var jobs = emptyList<Job>()
-
-        fun start() {
-            jobs =
-                listOf(
-                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                        own.server.events.collect(::receive)
-                    },
-                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                        own.server.state.collect(::follow)
-                    },
-                )
-        }
-
-        fun close() = jobs.forEach { it.cancel() }
-
-        private fun follow(now: MachineState) {
-            val next = now as? MachineState.Connected
-            if (next === connected) return
-            connected = next
-            state = null
-            old = next != null && Hub.FEATURE !in next.features
-            if (next != null && !old) scope.launch { subscribe(next) }
-            look()
-        }
-
-        private suspend fun subscribe(on: MachineState.Connected) {
-            val first =
-                try {
-                    request(Hub.subscribe())
-                } catch (_: NotConnectedException) {
-                    null
-                } catch (_: ConnectionEndedException) {
-                    null
-                } catch (_: CallException) {
-                    null
-                }
-            if (connected !== on || state != null) return
-            state = first
-            look()
-        }
-
-        private fun receive(event: Event) {
-            if (event.name != Hub.CHANGED || connected == null) return
-            state = Hub.changed(event) ?: return
-            look()
-        }
-
-        suspend fun <T> request(call: SessionCall<T>): T {
-            val on = connected ?: throw NotConnectedException()
-            return call.method.result(own.server.callOn(on, call.method.name, call.params))
-        }
-
-        suspend fun tell(call: SessionCall<Unit>): Boolean =
-            try {
-                request(call)
-                true
-            } catch (_: NotConnectedException) {
-                false
-            } catch (_: ConnectionEndedException) {
-                false
-            } catch (_: CallException) {
-                false
-            }
-    }
 }
 
+private typealias Followed = ToldByServer<HubState>
+
+private val part = ServerPart(Hub.FEATURE, Hub.CHANGED, Hub::subscribe, Hub::changed)
+
+private val Followed.hasMcp
+    get() = has(HubMcp.FEATURE)
+
+private val Followed.hasReach
+    get() = has(Hub.REACH)
+
+private suspend fun Followed.tell(call: SessionCall<Unit>) = answer(call) is SessionResult.Success
+
 private const val NO_KEY = "This phone has no host key for the hub. Connect to it, then try again."
-private const val AWAY = "It is not connected now. Connect to it, then try again."
-private const val LOST = "The connection ended. Look at the list again."
-private const val UNREADABLE = "The answer could not be read. Update Whaleshark there."
