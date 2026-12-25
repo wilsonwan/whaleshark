@@ -11,7 +11,7 @@ import {
 import { gitMessage, type GitOutput, type RunGit } from "./git-run.ts";
 import { chooseRemote, configValue } from "./git-remote.ts";
 import { readStatus } from "./git-status.ts";
-import { untrackedSecrets } from "./likely-secrets.ts";
+import { newFileSecrets } from "./likely-secrets.ts";
 import {
   hiddenFolders,
   maxSmallOutputBytes,
@@ -394,7 +394,7 @@ const nul = Buffer.of(0);
 
 /** Leaves out new files that most likely hold a secret. */
 async function stageAll(scene: Scene) {
-  const secrets = await untrackedSecrets(scene.run, scene.repository, scene.folders);
+  const secrets = await newFileSecrets(scene.run, scene.repository, scene.folders);
   if (!secrets.length) {
     await git(scene, ["add", "--all"]);
     return;

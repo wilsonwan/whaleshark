@@ -6,7 +6,7 @@ import { hasSecretName, isPrivateKey } from "./secret-files.ts";
 
 const startBytes = 256;
 const readsAtOnce = 32;
-const maxUntrackedBytes = 32 * 1024 * 1024;
+const maxNewFileBytes = 32 * 1024 * 1024;
 
 export const secretOmission = "likely holds a secret";
 
@@ -44,25 +44,32 @@ export async function likelySecrets(root: string, paths: readonly Buffer[]): Pro
 }
 
 /** The new files that `git add --all` would take and that most likely hold a secret. */
-export async function untrackedSecrets(
-  run: Run,
-  repository: Repository,
-  folders: readonly string[],
-) {
-  const output = await run({
-    cwd: repository.root,
-    args: ["ls-files", "--others", "--exclude-standard", "-z"],
-    maxStdout: maxUntrackedBytes,
-    overflow: "cut",
-  });
-  checkExit(output, { folders });
-  if (output.cut)
-    throw new MethodError(
-      errorCode.tooLarge,
-      "The repository has too many new files to check them all. Stage the files by name, or use a terminal.",
-    );
+export async function newFileSecrets(run: Run, repository: Repository, folders: readonly string[]) {
   const paths: Buffer[] = [];
-  for (let from = 0, end; (end = output.stdout.indexOf(0, from)) !== -1; from = end + 1)
-    paths.push(output.stdout.subarray(from, end));
+  let remaining = maxNewFileBytes;
+  for (const args of [
+    ["ls-files", "--others", "--exclude-standard", "-z"],
+    [
+      "-c",
+      "diff.autoRefreshIndex=false",
+      "diff",
+      "--ita-invisible-in-index",
+      "--no-renames",
+      "--diff-filter=A",
+      "--name-only",
+      "-z",
+    ],
+  ]) {
+    const output = await run({ cwd: repository.root, args, maxStdout: remaining, overflow: "cut" });
+    checkExit(output, { folders });
+    if (output.cut)
+      throw new MethodError(
+        errorCode.tooLarge,
+        "The repository has too many new files to check them all. Stage the files by name, or use a terminal.",
+      );
+    remaining -= output.stdout.length;
+    for (let from = 0, end; (end = output.stdout.indexOf(0, from)) !== -1; from = end + 1)
+      paths.push(output.stdout.subarray(from, end));
+  }
   return likelySecrets(repository.root, paths);
 }

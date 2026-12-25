@@ -623,6 +623,92 @@ describe("the store of the open session", () => {
   const sourceOf = () =>
     createMockGitSource({ repositories: { s1: repository(), s2: repository() } });
 
+  test("switching sessions during commit still pushes once for the original session", async () => {
+    const source = sourceOf();
+    source.setHold(["commit", "push"]);
+    const first = gitStoreFor(source, "s1");
+    first.attach();
+    await first.afterFirstRead();
+    first.setMessage("Work");
+    const running = first.commitAndPush();
+    const before = first.getSnapshot();
+    gitStoreFor(source, "s2");
+    const returned = gitStoreFor(source, "s1");
+    source.pending()[0]!.release();
+    await flush();
+    expect(callsOf(source, "push").map((call) => call.session)).toEqual(["s1"]);
+    expect(returned.getSnapshot()).toMatchObject({ running: "push", message: "" });
+    source.pending()[0]!.release();
+    await running;
+    expect(returned.getSnapshot().running).toBeNull();
+    expect(first.getSnapshot()).toBe(before);
+  });
+
+  test("returning during commit preserves a new draft and shows a failed push", async () => {
+    const source = sourceOf();
+    source.setHold(["commit"]);
+    source.fail({ action: "push", code: errorCode.gitFailed, message: "Authentication failed" });
+    const first = gitStoreFor(source, "s1");
+    first.attach();
+    await first.afterFirstRead();
+    first.setMessage("Work");
+    const running = first.commitAndPush();
+    gitStoreFor(source, "s2");
+    const returned = gitStoreFor(source, "s1");
+    returned.attach();
+    await returned.afterFirstRead();
+    returned.setMessage("Next");
+    source.pending()[0]!.release();
+    await running;
+    expect(returned.getSnapshot().message).toBe("Next");
+    expect(returned.getSnapshot().notice).toMatchObject({
+      failed: true,
+      text: "Authentication failed",
+    });
+  });
+
+  test.each(["switch", "close"])(
+    "a visit with Git closed keeps a failed push until acknowledged (%s)",
+    async (leave) => {
+      const source = sourceOf();
+      source.setHold(["push"]);
+      source.fail({ action: "push", code: errorCode.gitFailed, message: "Authentication failed" });
+      const first = gitStoreFor(source, "s1");
+      const close = first.attach();
+      await first.afterFirstRead();
+      first.setMessage("Work");
+      const running = first.commitAndPush();
+      await flush();
+      if (leave === "switch") gitStoreFor(source, "s2");
+      else close();
+      source.pending()[0]!.release();
+      await running;
+      expect(gitStoreFor(source, "s1").getSnapshot().notice?.text).toBe("Authentication failed");
+      gitStoreFor(source, "s2");
+      const visible = gitStoreFor(source, "s1");
+      visible.attach();
+      await visible.afterFirstRead();
+      expect(visible.getSnapshot().notice?.text).toBe("Authentication failed");
+      visible.acknowledgePublish();
+      gitStoreFor(source, "s2");
+      expect(gitStoreFor(source, "s1").getSnapshot().notice).toBeNull();
+    },
+  );
+
+  test("a held commit never pushes to a different machine", async () => {
+    const source = sourceOf();
+    source.setHold(["commit"]);
+    const first = gitStoreFor(source, "s1");
+    first.attach();
+    await first.afterFirstRead();
+    first.setMessage("Work");
+    const running = first.commitAndPush();
+    source.setMachine("other");
+    source.pending()[0]!.release();
+    await running;
+    expect(callsOf(source, "push")).toEqual([]);
+  });
+
   test("is retired when another session is asked for, and its answers are ignored", async () => {
     const source = sourceOf();
     source.setHold(["status"]);

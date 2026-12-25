@@ -9,6 +9,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -337,6 +338,48 @@ describe("git.stage", () => {
     await scene.stage({ all: true });
     expect(porcelain(repo)).toMatch(/^A {2}\.env$/m);
     expect(porcelain(repo)).toMatch(/^\?\? app\/notes$/m);
+  });
+
+  test("stage all does not refresh the index while finding new files", async () => {
+    write(repo, "a.txt", "x\n");
+    commitAll(env, repo);
+    write(repo, "deploy", "-----BEGIN PRIVATE KEY-----\n");
+    git(env, repo, "add", "-N", "deploy");
+    utimesSync(join(repo, "a.txt"), 1, 1);
+    hook(repo, "post-index-change", "echo KEY=1 > .env");
+    write(repo, "b.txt", "y\n");
+    await open().stage({ all: true });
+    expect(porcelain(repo)).toBe("A  b.txt\n A deploy\n?? .env\n");
+  });
+
+  test("status lists tracked edits before left-out intent files", async () => {
+    write(repo, "z.txt", "x\n");
+    commitAll(env, repo);
+    write(repo, "z.txt", "y\n");
+    write(repo, ".env", "KEY=1\n");
+    git(env, repo, "add", "-N", ".env");
+    const { repository } = await open().status();
+    expect(repository?.entries.map((entry) => entry.path)).toEqual(["z.txt", ".env"]);
+  });
+
+  test("stage all leaves out a new key marked with intent to add until staged by path", async () => {
+    write(repo, "a.txt", "x\n");
+    commitAll(env, repo);
+    write(repo, "a.txt", "y\n");
+    write(repo, "deploy", "-----BEGIN PRIVATE KEY-----\n");
+    git(env, repo, "add", "-N", "deploy");
+    const scene = open();
+    const { status } = await scene.stage({ all: true });
+    await scene.commit("Edit a");
+    expect(git(env, repo, "ls-tree", "--name-only", "HEAD")).toBe("a.txt\n");
+    expect(status?.repository?.entries).toContainEqual({
+      kind: "untracked",
+      path: "deploy",
+      submodule: false,
+      leftOut: true,
+    });
+    await scene.stage({ paths: ["deploy"] });
+    expect(porcelain(repo)).toBe("A  deploy\n");
   });
 
   test("a path that names a folder holding a change is not found, and nothing is staged", async () => {
