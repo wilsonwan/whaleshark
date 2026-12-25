@@ -1,11 +1,11 @@
 import { join } from "node:path";
 import type { Terminal } from "@whaleshark/protocol";
 import { afterEach, beforeEach } from "vite-plus/test";
+import { endProcessesWith } from "../test-processes.ts";
 import { root, socketPath, start, useSessionServers } from "../test-session-server.ts";
 import type { ServerProcess } from "../test-support.ts";
 import { TerminalClient } from "./test-terminal-client.ts";
 import { writeTestShell } from "./test-shell.ts";
-import { killProcessesWith, processesWith, until } from "./test-terminals.ts";
 
 export let shell: string;
 
@@ -25,8 +25,7 @@ export function useTerminalServers(): void {
   beforeEach(prepareShell);
   afterEach(async () => {
     for (const client of clients.splice(0)) client.close();
-    killProcessesWith(root);
-    await until(() => processesWith(root).length === 0, "every process of the test to end");
+    await endProcessesWith(root);
   });
 }
 

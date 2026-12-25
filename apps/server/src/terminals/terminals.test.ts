@@ -15,20 +15,14 @@ import { errorCode, type EventData, type EventName } from "@whaleshark/protocol"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { Transfers } from "../connection.ts";
 import { systemSessionClock } from "../timeline.ts";
+import { endProcessesWith, processesWith } from "../test-processes.ts";
 import { TestClock } from "../test-sessions.ts";
 import { HostConnection } from "./host-connection.ts";
 import { hostLaunch } from "./launch.ts";
 import { changeIntervalMs, Terminals } from "./terminals.ts";
 import { writeTestShell } from "./test-shell.ts";
 import { terminalsLogName, terminalsSocketName, type HostTerminal } from "./host-protocol.ts";
-import {
-  HostClient,
-  isAlive,
-  killProcessesWith,
-  processesWith,
-  startHost,
-  until,
-} from "./test-terminals.ts";
+import { HostClient, isAlive, startHost, until } from "./test-terminals.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -46,8 +40,7 @@ beforeEach(() => {
 afterEach(async () => {
   terminals?.stop();
   terminals = undefined;
-  killProcessesWith(root);
-  await until(() => processesWith(root).length === 0, "every process of the test to end");
+  await endProcessesWith(root);
   rmSync(root, { recursive: true, force: true });
 });
 

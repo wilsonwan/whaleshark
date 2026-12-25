@@ -45,7 +45,8 @@ import {
   systemPresenceFiles,
   type PresenceFiles,
 } from "./worktree-presence.ts";
-import { killListed, steppedGit as gitSteps } from "./worktree-test-support.ts";
+import { endProcessesWith } from "./test-processes.ts";
+import { steppedGit as gitSteps } from "./worktree-test-support.ts";
 
 /** The temporary folders and Git environment of the running test. The bindings change at every test. */
 export let root: string;
@@ -53,6 +54,7 @@ export let env: GitEnvironment;
 export let repo: string;
 export let dataDir: string;
 export let pids: string;
+const stops: (() => Promise<void>)[] = [];
 
 export function useWorktreeScene(): void {
   beforeEach(() => {
@@ -68,9 +70,11 @@ export function useWorktreeScene(): void {
     commitAll(env, repo, "first");
     write(repo, ".env", "SECRET=1\n");
   });
-  afterEach(() => {
+  afterEach(async () => {
     vi.restoreAllMocks();
-    killListed(pids);
+    const stopped = Promise.all(stops.splice(0).map((stop) => stop()));
+    await endProcessesWith(root);
+    await stopped;
     rmSync(root, { recursive: true, force: true });
   });
 }
@@ -100,6 +104,7 @@ export async function open(options: SceneOptions = {}) {
     onTools: (tools) => {
       toolOptions = tools;
     },
+    onStop: (stop) => stops.push(stop),
     db,
     directory,
     dataDir,

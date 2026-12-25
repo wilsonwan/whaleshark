@@ -31,6 +31,7 @@ import {
   type RunGit,
 } from "./git-run.ts";
 import { MethodError } from "./method-error.ts";
+import { endProcessesWith } from "./test-processes.ts";
 import { TestClock } from "./test-sessions.ts";
 
 const systemPath = "/usr/bin:/bin";
@@ -53,19 +54,8 @@ beforeEach(() => {
   run = gitRunner({ environment: () => Promise.resolve(environment), clock });
 });
 
-afterEach(() => {
-  for (const name of readdirSync(programs)) {
-    if (!name.endsWith(".pid")) continue;
-    const pid = Number(readFileSync(join(programs, name), "utf8"));
-    if (!Number.isInteger(pid) || pid <= 1) continue;
-    for (const target of [-pid, pid]) {
-      try {
-        process.kill(target, "SIGKILL");
-      } catch {
-        continue;
-      }
-    }
-  }
+afterEach(async () => {
+  await endProcessesWith(root);
   rmSync(root, { recursive: true, force: true });
 });
 
