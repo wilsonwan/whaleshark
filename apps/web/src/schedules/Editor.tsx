@@ -391,41 +391,39 @@ export function Editor({
               label="Run in a new worktree"
               error={errorOf("worktree")}
               below={
-                !bases ? (
-                  <BasesStatus failure={failure} reload={retry} />
-                ) : (
-                  worktree &&
-                  base && (
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                      <BasePicker
-                        bases={bases}
-                        value={base}
-                        disabled={false}
-                        onChange={(value) => aim({ base: value ?? undefined })}
-                      />
-                      {base.kind === "remote" && (
-                        <Checkbox
-                          label="Fetch first"
-                          checked={base.fetch !== false}
-                          onCheckedChange={(fetch) => aim({ base: { ...base, fetch } })}
+                !bases
+                  ? chosenProject && <BasesStatus failure={failure} reload={retry} />
+                  : worktree &&
+                    base && (
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                        <BasePicker
+                          bases={bases}
+                          value={base}
+                          disabled={false}
+                          onChange={(value) => aim({ base: value ?? undefined })}
                         />
-                      )}
-                      {hint || hinting ? (
-                        <Input
-                          aria-label="Branch hint"
-                          placeholder="Branch hint"
-                          autoFocus={hinting}
-                          value={hint}
-                          onChange={(e) => aim({ hint: e.target.value })}
-                        />
-                      ) : (
-                        <Button size="small" variant="quiet" onClick={() => startHint(true)}>
-                          Add a branch hint
-                        </Button>
-                      )}
-                    </div>
-                  )
-                )
+                        {base.kind === "remote" && (
+                          <Checkbox
+                            label="Fetch first"
+                            checked={base.fetch !== false}
+                            onCheckedChange={(fetch) => aim({ base: { ...base, fetch } })}
+                          />
+                        )}
+                        {hint || hinting ? (
+                          <Input
+                            aria-label="Branch hint"
+                            placeholder="Branch hint"
+                            autoFocus={hinting}
+                            value={hint}
+                            onChange={(e) => aim({ hint: e.target.value })}
+                          />
+                        ) : (
+                          <Button size="small" variant="quiet" onClick={() => startHint(true)}>
+                            Add a branch hint
+                          </Button>
+                        )}
+                      </div>
+                    )
               }
             >
               <Switch

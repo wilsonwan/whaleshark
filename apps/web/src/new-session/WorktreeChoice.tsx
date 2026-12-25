@@ -87,7 +87,7 @@ export function useWorktreeChoice(
         ...change,
       },
     });
-  const controls = (
+  const controls = project !== null && (
     <>
       <div className="@container w-56 max-w-full min-w-0">
         <Select

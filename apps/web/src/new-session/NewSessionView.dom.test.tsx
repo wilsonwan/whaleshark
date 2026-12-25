@@ -539,6 +539,23 @@ describe("choosing the machine", () => {
     expect(screen.queryByText(/is not on build-linux/)).toBeNull();
   });
 
+  test("with several projects and none chosen, nothing loads, and choosing one offers where to work", async () => {
+    const { remote, there, user } = await sample();
+    const list = vi.spyOn(there, "listBases");
+    draftFor("", build).update({ text: "Written before a project was chosen" });
+    await remote();
+    expect(picker("Project").textContent).toBe("Choose a project");
+    expect(screen.queryByText("Loading worktree bases…")).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Folder or worktree" })).toBeNull();
+    expect(list).not.toHaveBeenCalled();
+    await user.click(picker("Project"));
+    const [first, second] = await screen.findAllByRole("option");
+    expect(second!.textContent).not.toBe("Add a project…");
+    await user.click(first!);
+    expect(await screen.findByRole("combobox", { name: "Folder or worktree" })).toBeTruthy();
+    expect(list).toHaveBeenCalled();
+  });
+
   test("a remote start that is not sent acts only on the whole project and the right drafts", async () => {
     const { there, here, remote } = await sample();
     const original = vi.spyOn(here, "startSession");
