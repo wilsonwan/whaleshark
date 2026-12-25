@@ -60,11 +60,15 @@ class ServerUpdatesTest : ShellFixture() {
 
     private fun working(vararg titles: String) = titles.map { data(it, SessionState.WORKING) }
 
-    private suspend fun TestScope.office(vararg entities: JsonObject): ScriptedUpdates {
+    private suspend fun TestScope.office(
+        vararg entities: JsonObject,
+        features: List<String> = emptyList(),
+    ): ScriptedUpdates {
         val panel = ScriptedPanel()
         app.panels["m"] = panel
         val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()) + entities)
         machine = fake
+        fake.features = fake.features + features
         fake.connect()
         supply(fake)
         openSavedMachine()
@@ -177,6 +181,22 @@ class ServerUpdatesTest : ShellFixture() {
         tap("server-now-m")
         tag("server-update-question").assertDoesNotExist()
         assertEquals(listOf("now", "now"), updates.calls)
+    }
+
+    @Test
+    fun whereSessionsGoOnNoneIsNamed() = runTest {
+        val updates =
+            office(session("a", "Paint the shed", "working"), features = listOf(SESSIONS_GO_ON))
+        updates.stage.value = UpdateStage.Waiting(busy = false, keepOpen = false)
+        tap("side-sheet-open")
+        tag("open-m").assert(hasText("Waits for a quiet moment"))
+        tap("open-m")
+        text("Waits for a quiet moment").assertExists()
+        tap("server-now-m")
+        tag("server-update-question")
+            .assertTextEquals(
+                "This stops what runs on office now, such as a command in a terminal."
+            )
     }
 
     @Test

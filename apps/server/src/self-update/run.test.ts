@@ -27,6 +27,7 @@ const to = "2.0.0";
 const times: UpdateTimes = {
   lookMs: 1000,
   quietMs: 60_000,
+  stepMs: 60_000,
   stoppedMs: 10_000,
   silentMs: 300_000,
   startMs: 30_000,
@@ -144,6 +145,22 @@ test("an update that began by itself waits a quiet minute even when nothing runs
   await update([idle]);
   expect(installed()).toBe(to);
   expect(clock).toBeGreaterThanOrEqual(times.quietMs);
+});
+
+test("the end of a step of an agent is waited for, up to a minute", async () => {
+  const midStep: Work = { ...idle, midStep: true };
+  handOver();
+  await update([midStep, midStep, idle]);
+  expect(installed()).toBe(to);
+  expect(clock).toBeLessThan(times.stepMs);
+});
+
+test("a step that goes on longer than a minute does not hold the update up", async () => {
+  handOver();
+  await update([{ ...idle, midStep: true }]);
+  expect(installed()).toBe(to);
+  expect(clock).toBeGreaterThanOrEqual(times.stepMs);
+  expect(clock).toBeLessThan(2 * times.stepMs);
 });
 
 test("work that begins right before the switch puts the update back to waiting", async () => {

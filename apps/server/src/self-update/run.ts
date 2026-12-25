@@ -17,6 +17,8 @@ export interface UpdateTimes {
   lookMs: number;
   /** How long nothing may run before an update that waited, or began by itself, goes on. */
   quietMs: number;
+  /** How long a server on which nothing else runs waits for an agent to end a step. */
+  stepMs: number;
   /** How long no server may run before that counts as idle, and not as a restart. */
   stoppedMs: number;
   /** How long a server may leave the question unanswered. */
@@ -32,6 +34,7 @@ export interface UpdateTimes {
 export const updateTimes: UpdateTimes = {
   lookMs: 2_000,
   quietMs: 60_000,
+  stepMs: 60_000,
   stoppedMs: 10_000,
   silentMs: 5 * 60_000,
   startMs: 10 * 60_000,
@@ -155,9 +158,11 @@ async function waitUntilIdle(
     const lasted = now() - kindSince;
     if (turnedOff(job, seen)) return "dropped";
     switch (seen.kind) {
-      case "idle":
-        if (!waited || now() - quietSince >= times.quietMs) return "ready";
+      case "idle": {
+        const quiet = (waited ? times.quietMs : 0) + (seen.midStep ? times.stepMs : 0);
+        if (now() - quietSince >= quiet) return "ready";
         break;
+      }
       case "stopped":
         if (lasted >= times.stoppedMs) return "ready";
         break;

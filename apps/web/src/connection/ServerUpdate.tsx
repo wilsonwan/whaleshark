@@ -1,4 +1,9 @@
-import { errorCode, runningBackground, type SessionBackground } from "@whaleshark/protocol";
+import {
+  errorCode,
+  runningBackground,
+  type SessionBackground,
+  sessionsGoOnFeature,
+} from "@whaleshark/protocol";
 import { LoaderCircle } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -16,6 +21,7 @@ import { useDesktop } from "./setup-context";
 
 const mostNames = 3;
 const waitingText = "Updates when its work is done";
+const quietText = "Waits for a quiet moment";
 
 /** Where the update of the server of a computer stands. Undefined when there is none to do. */
 export function useUpdateStage(id: string | null | undefined): UpdateStage | undefined {
@@ -30,9 +36,14 @@ interface Working {
   background: readonly SessionBackground[];
 }
 
-/** The sessions there in which something runs. */
-function useWorking(id: string): Working[] {
+/**
+  The sessions there in which something runs that an update stops. Undefined where the server lets
+  every session go on after it.
+*/
+function useWorking(id: string): Working[] | undefined {
   const sessions = useSourceState()?.sessions ?? [];
+  const state = useMachines().machines.find((machine) => machine.id === id)?.state;
+  if (state?.state === "connected" && state.features.includes(sessionsGoOnFeature)) return;
   return sessions.flatMap(({ machine, archivedAt, state, title, ...session }): Working[] => {
     if (machine !== id || archivedAt !== null) return [];
     const background = runningBackground(session);
@@ -56,7 +67,8 @@ function inBackground({ title, background }: Working) {
   return `${background.length === 1 ? one : `${background.length} ${more}`} in “${title}”`;
 }
 
-export function waitingWords(working: readonly Working[]) {
+export function waitingWords(working: readonly Working[] | undefined) {
+  if (!working) return quietText;
   const needYou = working.filter(({ state }) => state === "needs-you");
   if (needYou.length === 1) return `${waitingText}. “${needYou[0]!.title}” needs you`;
   if (needYou.length > 1) return `${waitingText}. ${needYou.length} sessions need you`;
@@ -66,7 +78,7 @@ export function waitingWords(working: readonly Working[]) {
     : `Waits for background work in ${working.length} sessions`;
 }
 
-export function whatStops(computer: string, working: readonly Working[]) {
+export function whatStops(computer: string, working: readonly Working[] = []) {
   const [first] = working;
   if (!first) return `This stops what runs on ${computer} now, such as a command in a terminal.`;
   if (working.length === 1 && first.state === "background")
@@ -184,7 +196,7 @@ function WaitingActions({ id, hurries }: { id: string; hurries: boolean }) {
   );
 }
 
-function wordsOf(stage: UpdateStage, working: readonly Working[]) {
+function wordsOf(stage: UpdateStage, working: readonly Working[] | undefined) {
   switch (stage.state) {
     case "older":
       return "The server is older";

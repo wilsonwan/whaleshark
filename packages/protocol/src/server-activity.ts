@@ -11,6 +11,8 @@ export const serverActivityMethods = {
        * sessions do is in the directory.
        */
       busy: z.boolean(),
+      /** An agent is in the middle of a step, such as a command. Absent from an older server. */
+      midStep: z.boolean().optional(),
     }),
   },
 };

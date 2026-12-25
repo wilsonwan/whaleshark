@@ -237,12 +237,12 @@ private fun RollbackConfirmation(
             "Restoring the backup from $time loses later changes from the restored database. The newer database is kept beside it."
         )
     }
-    IdleHold(name, offer.idle)
+    IdleHold(name, offer.idleToRollBack)
     CancelFirst(back)
     Action(
         "Roll back",
         "server-rollback",
-        enabled = offer.canRollback && offer.idle == Idle.IDLE,
+        enabled = offer.canRollback && offer.idleToRollBack == Idle.IDLE,
         onClick = rollback,
     )
 }

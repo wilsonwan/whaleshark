@@ -1871,7 +1871,7 @@ const projectsAdd = {
   ],
 };
 
-const serverActivity = { params: [{}], result: [{ busy: false }, { busy: true }] };
+const serverActivity = { params: [{}], result: [{ busy: false }, { busy: true, midStep: true }] };
 
 const foldersRepositories = {
   params: [{}, { place: "windows" }],

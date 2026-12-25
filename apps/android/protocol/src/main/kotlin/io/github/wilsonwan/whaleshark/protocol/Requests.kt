@@ -27,6 +27,9 @@ const val SAY_INSTEAD = "say-instead"
 /** The server continues one session by itself after its usage limit. */
 const val GO_ON = "go-on"
 
+/** Every session goes on by itself after the server was stopped for an update. */
+const val SESSIONS_GO_ON = "sessions-go-on"
+
 /** What an approval asks about a command when the server cannot say safely what it does. */
 const val PLAIN_COMMAND_WORDS = "Run this command?"
 

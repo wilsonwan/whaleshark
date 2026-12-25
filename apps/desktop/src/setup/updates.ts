@@ -1,7 +1,7 @@
 import { isReleaseVersion, releaseKind } from "../../../../scripts/release-manifest";
 import { gone, type MachineRegistry } from "../ssh/machines";
 import { localMachine, type ConnectionState } from "../server-state";
-import type { Reply, Setup } from "./actions";
+import { updateActivity, type Reply, type Setup } from "./actions";
 import type { LeftVersion } from "./left-version";
 import { compare, tooOld, version } from "./probe";
 
@@ -36,7 +36,7 @@ function running(state: ConnectionState) {
 
 /** Whether something runs there that an update stops, or undefined when nobody can tell. */
 async function busyThere({ connection }: Target): Promise<boolean | undefined> {
-  const { activity } = connection.directory;
+  const activity = updateActivity(connection);
   if (activity === "unknown") return undefined;
   if (activity === "busy") return true;
   const reply = await connection.request("server.activity", {});
@@ -79,7 +79,7 @@ class ServerUpdate {
     const carried = this.#carried;
     if (!carried) return;
     const own = setup.updating(id);
-    const busy = connection.directory.activity === "busy";
+    const busy = updateActivity(connection) === "busy";
     if (own)
       return own.waiting
         ? { state: "waiting", busy, keepOpen: true }
@@ -136,7 +136,7 @@ class ServerUpdate {
     const { setup } = this.#options;
     const { id, connection } = this.target;
     if (tooOld(connection.state)) return setup.invoke("update", id, "now", now);
-    return setup.invoke("update", id, connection.directory.activity === "idle" ? "now" : "idle");
+    return setup.invoke("update", id, updateActivity(connection) === "idle" ? "now" : "idle");
   }
 
   hurry() {
@@ -246,7 +246,7 @@ class ServerUpdate {
         if (seen.state !== "download") connection.expectStart();
         return soonMs;
       }
-      return connection.directory.activity === "busy" ? laterMs : afterWorkMs;
+      return updateActivity(connection) === "busy" ? laterMs : afterWorkMs;
     }
     if (!mayBegin) return;
     this.#begun = state.connection;
