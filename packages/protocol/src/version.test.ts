@@ -44,6 +44,7 @@ describe("compatibility", () => {
       "message-keys",
       "changed-variables",
       "changed-settings",
+      "replace-variable",
       "queue-actions",
       "record-receiver",
       "guests",

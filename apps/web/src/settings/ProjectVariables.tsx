@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { plainText } from "../git/paths";
 import { useSource, type Project } from "../sessions";
 import { EnvironmentVariables } from "./EnvironmentVariables";
 
@@ -18,10 +17,7 @@ export function ProjectVariables({ project, offline }: { project: Project; offli
           setSaveFailure(outcome.ok ? null : outcome.failure.message);
           return outcome.ok;
         }}
-        setSecret={async (name, value) => {
-          const outcome = await source.setProjectSecret(project.id, name, value);
-          return outcome.ok ? null : plainText(outcome.failure.message);
-        }}
+        setSecret={(...args) => source.setProjectSecret(project.id, ...args)}
       />
     </div>
   );

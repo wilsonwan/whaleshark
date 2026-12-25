@@ -164,6 +164,8 @@ export const projectVariableMethods = {
       project: entityIdSchema,
       name: envNameSchema,
       value: mcpSecretSchema.nullable(),
+      /** With replace-variable, replace this plain variable instead of adding a new one. */
+      replace: envNameSchema.optional(),
     }),
     result: z.object({}),
   },
