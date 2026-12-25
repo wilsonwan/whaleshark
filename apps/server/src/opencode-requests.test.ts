@@ -37,6 +37,17 @@ test("single and multiple selections retain their original keys and values inclu
   });
 });
 
+test("one option and custom text can satisfy a two-value minimum", () => {
+  const selection = form({ ...multi, minItems: 2 });
+  if (!selection) throw new Error("Missing questions");
+  expect(selection.details).toMatchObject({
+    questions: [{ multiple: true, written: true, options: [{ label: "A" }] }],
+  });
+  expect(formAnswer(selection.fields, [{ chosen: ["A"], written: "extra" }])).toEqual({
+    other: ["a", "extra"],
+  });
+});
+
 test("list limits apply to selected values and written text together", () => {
   const options = [option, { label: "B", value: "b" }];
   const selection = form({ ...multi, options, minItems: 2, maxItems: 2 });

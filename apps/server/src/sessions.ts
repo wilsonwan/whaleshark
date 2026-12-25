@@ -4961,7 +4961,7 @@ export class Sessions implements ToolSessions {
       this.#releaseWatch(live, turn.firstSeq);
       if (this.#keepsPoints(live)) {
         const { reference } = next;
-        const untaken = turn.startedIn === undefined;
+        const untaken = turn.startedIn === undefined && turn.point === undefined;
         this.#points.end(next.id, turn.firstSeq, { reference, point: turn.point, untaken });
       }
       if (next.wentBack?.sent) {

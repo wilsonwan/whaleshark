@@ -214,7 +214,7 @@ type Turn = {
   recovery?: Recovery;
   recoverRequests?: boolean;
   manual: boolean;
-  command?: boolean;
+  pendingCommand?: boolean;
   images?: boolean;
   steering?: OpenCodeSteering;
   settling?: boolean;
@@ -548,6 +548,7 @@ export class OpenCodeSession {
         fields(row) &&
         row.type === "user" &&
         row.sessionID === this.#id &&
+        !turn.steering?.owns(row.id) &&
         fields(row.time) &&
         typeof row.time.created === "number" &&
         row.time.created >= (turn.submittedAt ?? 0),
@@ -644,6 +645,21 @@ export class OpenCodeSession {
       if (!turn.stopping) event = { type: "turn-ended", outcome: "failed", error: lostTouch };
     }
     if (this.#turn !== turn) return;
+    if (!this.#closed && turn.pendingCommand && turn.phase !== "submitted") {
+      const reply = await this.#server.http
+        .get(`/session/${this.#id}/message/${turn.id}`)
+        .catch(() => undefined);
+      if (this.#turn !== turn) return;
+      if (
+        turn.pendingCommand &&
+        fields(reply) &&
+        fields(reply.data) &&
+        reply.data.type === "user" &&
+        reply.data.id === turn.id &&
+        (reply.data.sessionID === undefined || reply.data.sessionID === this.#id)
+      )
+        this.#recordPoint(turn);
+    }
     if (this.#failure && !turn.stopping)
       event = { type: "turn-ended", outcome: "failed", error: this.#failure };
     this.#turn = undefined;
@@ -651,8 +667,8 @@ export class OpenCodeSession {
     this.#server.http.report(event);
   }
 
-  #acknowledge(turn: Turn): void {
-    turn.acknowledged = true;
+  #recordPoint(turn: Turn): void {
+    turn.pendingCommand = false;
     this.#open.report({ type: "point", point: { before: turn.id } });
   }
 
@@ -736,9 +752,9 @@ export class OpenCodeSession {
       turn.phase = "submitted";
       turn.submittedAt = this.#clock.now();
       if (command) {
-        turn.command = true;
+        turn.pendingCommand = true;
         await http.empty(path + "/command", body);
-        this.#acknowledge(turn);
+        turn.acknowledged = true;
         if (this.#turn !== turn) return;
         if (turn.stopping) this.#sendInterrupt(turn);
         if (turn.phase === "submitted") await this.#commandStatus(turn, path);
@@ -754,7 +770,8 @@ export class OpenCodeSession {
         data.type === (turn.manual ? "compaction" : "user") &&
         data.sessionID === this.#id
       ) {
-        this.#acknowledge(turn);
+        turn.acknowledged = true;
+        this.#recordPoint(turn);
         if (turn.stopping) this.#sendInterrupt(turn);
       } else if (answer !== undefined) this.#open.drop("unexpected OpenCode reply to the prompt");
     } catch (error) {
@@ -926,7 +943,7 @@ export class OpenCodeSession {
         if (fields(message) && message.sessionID !== undefined && message.sessionID !== this.#id)
           continue;
         if (
-          turn.command &&
+          turn.pendingCommand &&
           turn.phase === "submitted" &&
           fields(message) &&
           message.type === "user" &&
@@ -949,6 +966,7 @@ export class OpenCodeSession {
             if (interrupted) turn.mapping.end({ outcome: "interrupted" });
             return;
           }
+          if (turn.pendingCommand) this.#recordPoint(turn);
           this.#advance(turn, "running", fields(message.time) ? message.time.created : undefined);
           if (turn.manual) messages.push(message);
           messages.reverse();
@@ -1128,10 +1146,12 @@ export class OpenCodeSession {
       value.created < turn.enqueuedAt
     )
       return;
+    if (turn.pendingCommand && type === "session.inbox.delivered" && data.inboxID === turn.id)
+      this.#recordPoint(turn);
     if (turn.phase === "submitted" || turn.phase === "enqueued") {
       if (
         turn.phase === "submitted" &&
-        turn.command &&
+        turn.pendingCommand &&
         type === "session.inbox.enqueued" &&
         fields(data.item) &&
         data.item.type === "user" &&

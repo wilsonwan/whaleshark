@@ -85,12 +85,9 @@ export function formDetails(
     )
       return;
     const choices = field.options === undefined && !list ? [] : field.options;
-    if (
-      !Array.isArray(choices) ||
-      choices.length > maxOptions ||
-      (list && choices.length + Number(field.custom === true) < Math.max(1, minItems ?? 0))
-    )
-      return;
+    if (!Array.isArray(choices) || choices.length > maxOptions) return;
+    const available = choices.length + Number(field.custom === true);
+    if (list && available < Math.max(1, minItems ?? 0)) return;
     const options = [];
     const values: Field["options"] = [];
     for (const option of choices) {
@@ -118,7 +115,7 @@ export function formDetails(
       text,
       header: title && title !== text ? title : null,
       options,
-      multiple: list && maxItems !== 1 && options.length > 1,
+      multiple: list && maxItems !== 1 && available > 1,
       written: !options.length || field.custom === true,
     });
     retained.push({ key: field.key, list, minItems, maxItems, options: values });
