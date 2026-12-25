@@ -17,11 +17,11 @@ import { systemSsh } from "./ssh.ts";
 export const sshdPath = ["/usr/sbin/sshd", "/usr/bin/sshd"].find((path) => existsSync(path));
 
 /** From version 9.8 OpenSSH takes no connection for a while from who often does not sign in. */
-export const withoutPenalties = (() => {
+export function withoutPenalties(): boolean {
   const said = spawnSync("ssh", ["-V"], { encoding: "utf8" }).stderr ?? "";
   const [, major, minor] = /^OpenSSH_(\d+)\.(\d+)/.exec(said) ?? [];
   return !(Number(major) > 9 || (Number(major) === 9 && Number(minor) >= 8));
-})();
+}
 
 /** The command the Android app runs to reach the server. */
 export const attachCommand =
