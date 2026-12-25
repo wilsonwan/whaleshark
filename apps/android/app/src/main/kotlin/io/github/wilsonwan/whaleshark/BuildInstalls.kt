@@ -72,8 +72,11 @@ internal class InstalledBuild(val open: Intent?)
 
 internal class BuildFailure(message: String) : IOException(message)
 
-/** The phone's side of installing builds. All of it blocks, for a background thread. */
+/** The phone's side of installing builds. Its functions block, for a background thread. */
 internal interface AppInstalls {
+    /** The id of this very app, which Android closes when it installs a build of it. */
+    val itself: String
+
     /** Removes what an earlier run of the app left behind. */
     fun clean()
 
@@ -108,7 +111,19 @@ internal class BuildInstalls(
     private val jobs = mutableMapOf<String, Job>()
     private val answers = mutableMapOf<Int, Channel<BuildAnswer>>()
     private var asked = emptySet<BuildStage.Confirming>()
-    private val cleaned = scope.launch { withContext(Dispatchers.IO) { phone.clean() } }
+    private val replacing = mutableSetOf<Int>()
+    private val cleaned = scope.launch {
+        withContext(Dispatchers.IO) {
+            phone.clean()
+            settle()
+        }
+    }
+
+    /** Whether Android may close the app at any moment to install a build of it. */
+    val closing
+        get() = replacing.isNotEmpty()
+
+    fun replacesThisApp(build: ItemContent.Build) = build.app == phone.itself
 
     fun start(machine: MachineSessions, build: ItemContent.Build) {
         val previous = jobs[build.build]
@@ -153,14 +168,32 @@ internal class BuildInstalls(
     }
 
     /** The app of [build] when this very build is the one on this phone. */
-    suspend fun installed(build: ItemContent.Build): InstalledBuild? =
-        withContext(Dispatchers.IO) {
+    suspend fun installed(build: ItemContent.Build): InstalledBuild? {
+        cleaned.join()
+        return withContext(Dispatchers.IO) {
             val at = phone.installedAt(build.app) ?: return@withContext null
             val known = store().getString(build.app, null)
-            if (known == note(build, at)) InstalledBuild(phone.opener(build.app)) else null
+            if (known != note(build.build, at)) null
+            else InstalledBuild(if (replacesThisApp(build)) null else phone.opener(build.app))
         }
+    }
 
-    private fun note(build: ItemContent.Build, at: Long) = "${build.build} $at"
+    private fun note(build: String, at: Long?) = "$build $at"
+
+    /** Notes what Android installed after it closed the app, which got no answer. */
+    private fun settle() {
+        val notes = store()
+        val given = notes.all.filterKeys { it.startsWith(GIVEN) }
+        notes.edit(commit = true) {
+            for ((key, value) in given) {
+                val app = key.removePrefix(GIVEN)
+                val build = value.toString().substringBefore(' ')
+                val at = phone.installedAt(app)
+                if (at != null && value != note(build, at)) putString(app, note(build, at))
+                remove(key)
+            }
+        }
+    }
 
     private suspend fun bring(machine: MachineSessions, build: ItemContent.Build) {
         val session = withContext(Dispatchers.IO) { phone.begin(build) }
@@ -174,7 +207,11 @@ internal class BuildInstalls(
             finished = true
         } finally {
             answers.remove(session)
-            if (!finished) withContext(NonCancellable + Dispatchers.IO) { phone.abandon(session) }
+            replacing.remove(session)
+            withContext(NonCancellable + Dispatchers.IO) {
+                if (!finished) phone.abandon(session)
+                store().edit(commit = true) { remove(GIVEN + build.app) }
+            }
         }
     }
 
@@ -211,8 +248,14 @@ internal class BuildInstalls(
     private suspend fun install(session: Int, build: ItemContent.Build) {
         val heard = Channel<BuildAnswer>(Channel.UNLIMITED)
         answers[session] = heard
+        if (replacesThisApp(build)) replacing += session
         stages[build.build] = BuildStage.Installing
-        withContext(Dispatchers.IO) { storing { phone.commit(session) } }
+        withContext(Dispatchers.IO) {
+            store().edit(commit = true) {
+                putString(GIVEN + build.app, note(build.build, phone.installedAt(build.app)))
+            }
+            storing { phone.commit(session) }
+        }
         for (answer in heard) when (answer) {
             is BuildAnswer.Confirm -> stages[build.build] = BuildStage.Confirming(answer.request)
             is BuildAnswer.Refused -> throw BuildFailure(answer.message)
@@ -224,7 +267,7 @@ internal class BuildInstalls(
     private suspend fun remember(build: ItemContent.Build) =
         withContext(Dispatchers.IO) {
             val at = phone.installedAt(build.app) ?: return@withContext
-            store().edit(commit = true) { putString(build.app, note(build, at)) }
+            store().edit(commit = true) { putString(build.app, note(build.build, at)) }
         }
 
     private fun <T> storing(write: () -> T): T =
@@ -236,4 +279,5 @@ internal class BuildInstalls(
 }
 
 internal const val NO_ROOM = "There is not enough space on this phone."
+private const val GIVEN = "given "
 private const val NOT_STORED = "This phone could not store the build. Try again."
