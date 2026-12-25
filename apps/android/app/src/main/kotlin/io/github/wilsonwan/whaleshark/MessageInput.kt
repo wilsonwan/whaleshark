@@ -285,9 +285,10 @@ internal class MessageInput(
         )
             return false
         val bytes = text.encodeToByteArray()
-        val file = PickedFile("Pasted text.txt", bytes.size.toLong(), false, pasted = text) {
-            bytes.inputStream()
-        }
+        val file =
+            PickedFile("Pasted text.txt", bytes.size.toLong(), false, pasted = text) {
+                bytes.inputStream()
+            }
         if (UploadChip(file).rejection(draft.chips, shown.agent) != null) return false
         attach(shown, listOf(file), emptyList())
         return draft.chips.size > shown.draft.chips.size

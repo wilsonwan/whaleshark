@@ -2,8 +2,8 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -76,7 +76,9 @@ private fun DraftAttachment(
                         input.putIn(chip)
                     },
                     enabled = !busy,
-                ) { Text("Put in the message") }
+                ) {
+                    Text("Put in the message")
+                }
             },
             dismissButton = { TextButton(onClick = { open = false }) { Text("Close") } },
         )
@@ -88,10 +90,11 @@ private fun DraftAttachment(
             is ChipState.Failed -> revealHidden(state.message).text
             is ChipState.Ready ->
                 if (pasted == null) "$size · Attachment ready"
-                else remember(pasted) {
-                    val lines = pasted.lineSequence().count()
-                    if (lines == 1) "1 line" else "$lines lines"
-                }
+                else
+                    remember(pasted) {
+                        val lines = pasted.lineSequence().count()
+                        if (lines == 1) "1 line" else "$lines lines"
+                    }
             is ChipState.Gone -> "No longer on the computer"
         }
     val colors = MaterialTheme.colorScheme
@@ -110,11 +113,10 @@ private fun DraftAttachment(
             Column(
                 Modifier.weight(1f)
                     .then(if (pasted == null) Modifier else Modifier.clickable { open = true })
-                    .padding(horizontal = 10.dp, vertical = 8.dp).semantics(
-                    mergeDescendants = true
-                ) {
-                    if (state !is ChipState.Waiting) liveRegion = LiveRegionMode.Polite
-                }
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .semantics(mergeDescendants = true) {
+                        if (state !is ChipState.Waiting) liveRegion = LiveRegionMode.Polite
+                    }
             ) {
                 Text(
                     revealHidden(name),

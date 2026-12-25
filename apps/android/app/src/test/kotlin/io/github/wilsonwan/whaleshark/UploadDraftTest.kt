@@ -171,9 +171,10 @@ class UploadDraftTest {
         open()
         val max = ProtocolLimits.MAX_FILE_BYTES
         val remaining = ProtocolLimits.MAX_MESSAGE_ATTACHMENT_BYTES - 2 * max
-        val files = listOf(max, max, remaining - 6000).mapIndexed { index, size ->
-            Attachment("file$index", AttachmentKind.FILE, "note.txt", size.toLong(), null)
-        }
+        val files =
+            listOf(max, max, remaining - 6000).mapIndexed { index, size ->
+                Attachment("file$index", AttachmentKind.FILE, "note.txt", size.toLong(), null)
+            }
         composer.draft = Draft(attachments = files)
         val text = "é".repeat(5001)
         val paste = TextFieldValue(text, TextRange(text.length))

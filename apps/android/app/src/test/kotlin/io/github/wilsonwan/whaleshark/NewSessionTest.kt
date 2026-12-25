@@ -100,7 +100,8 @@ class NewSessionTest {
         testScheduler.runCurrent()
         assertEquals(
             "upload-1",
-            fake.params("sessions.send")
+            fake
+                .params("sessions.send")
                 .single()
                 .getValue("attachments")
                 .jsonArray
