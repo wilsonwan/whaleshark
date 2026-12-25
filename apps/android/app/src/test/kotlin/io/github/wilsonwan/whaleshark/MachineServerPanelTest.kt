@@ -353,10 +353,17 @@ class MachineServerPanelTest : ShellFixture() {
     fun anAddedConnectionNeverReplacesAServerWithoutAsking() {
         peer.service = "yes"
         connectAdded()
-        awaitState { panel.current().offer?.replaces == true && !panel.current().busy }
+        val before = panel.current().offer?.facts
+        var view = panel.current()
+        awaitState {
+            view = panel.current()
+            machine.state.value is MachineState.NotInstalled &&
+                view.offer?.facts !== before &&
+                view.offer?.replaces == true &&
+                !view.busy
+        }
         compose.waitForIdle()
         assertTrue(peer.changes.isEmpty())
-        val view = panel.current()
         assertTrue(view.adding)
         assertEquals(InstallNext.INSTALL, view.installNext())
         assertEquals(
