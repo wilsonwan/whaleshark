@@ -602,6 +602,47 @@ const guestLoan = {
 const guestStates = [
   { on: false, links: [] },
   { on: false, closed: "Only the hub can share sessions with guests.", links: [] },
+  { on: true, links: [], outside: { to: "here", is: "off", notes: [], signedIn: false } },
+  {
+    on: true,
+    links: [],
+    outside: {
+      to: "anyone",
+      is: "step",
+      text: "Sign in to Tailscale and add this computer to your network.",
+      link: "https://login.tailscale.com/a/example",
+      notes: [],
+      signedIn: false,
+    },
+  },
+  {
+    on: true,
+    links: [],
+    outside: {
+      to: "network",
+      is: "step",
+      text: "The links will name this computer. Is that right?",
+      confirm: "whaleshark-guests.kite.ts.net",
+      notes: [],
+      signedIn: true,
+    },
+  },
+  {
+    on: true,
+    links: [guestLink],
+    outside: {
+      to: "anyone",
+      is: "on",
+      name: "whaleshark-guests.kite.ts.net",
+      notes: [
+        {
+          text: "The links do not work from outside yet. That can take up to 10 minutes.",
+          act: false,
+        },
+      ],
+      signedIn: true,
+    },
+  },
   {
     on: true,
     links: [
@@ -656,6 +697,15 @@ const madeGuestLink = {
 const guestExamples = {
   "guests.subscribe": { params: [{}], result: guestStates },
   "guests.switch": { params: [{ on: true }, { on: false }], result: [{}] },
+  "guests.outside": {
+    params: [
+      { to: "anyone", forget: false },
+      { to: "anyone", name: "whaleshark-guests.kite.ts.net", forget: false },
+      { to: "here", forget: true },
+    ],
+    result: [{}],
+  },
+  "guests.lookAgain": { params: [{}], result: [{}] },
   "guests.make": {
     params: [
       {

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { currentView, getHistory } from "../history/history";
 import { updateLayout, withSidebar } from "../layout/layout";
 import type { MachinesStore } from "../machines/store";
+import { openGuest, useGuestLinks } from "../guests";
 import { useSource } from "../sessions";
 import type { DesktopNotifications } from "../desktop";
 import { watchNotifications } from "./watch";
@@ -15,6 +16,7 @@ export function Notifications({
   machines: MachinesStore | null;
 }) {
   const source = useSource();
+  const guests = useGuestLinks();
   const [missing, setMissing] = useState(false);
   useEffect(() => {
     function openKey() {
@@ -24,11 +26,14 @@ export function Notifications({
       if (view.kind === "session" && status.source === "server")
         return status.state.machine + "/" + view.id;
     }
-    return watchNotifications(desktop, [source], machines, openKey, () => {
+    const showMissing = () => {
       updateLayout((state, window) => withSidebar({ ...state, drawer: null }, true, window));
       setMissing(true);
-    });
-  }, [desktop, source, machines]);
+    };
+    return watchNotifications(desktop, [source], machines, openKey, showMissing, (guest) =>
+      openGuest(source, guests, guest),
+    );
+  }, [desktop, source, machines, guests]);
   return missing ? (
     <div
       role="alert"

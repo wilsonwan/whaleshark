@@ -8,6 +8,8 @@ import { appIdSchema } from "./settings-sync.ts";
 export const guestsFeature = "guests";
 /** A server that announces it lends its sessions to the hub, and shares lent ones as the hub. */
 export const guestLoansFeature = "guest-loans";
+/** A server that announces it can open its guest links to people outside of its computer. */
+export const guestsOutsideFeature = "guests-outside";
 /** Both sides announce it when notices about guest links can be shown. */
 export const guestNoticesFeature = "guest-notices";
 
@@ -76,6 +78,50 @@ const guestLoanSchema = z.object({
 });
 export type GuestLoan = z.output<typeof guestLoanSchema>;
 
+/** Whom the links are for: this computer alone, the person's Tailscale network, or everybody. */
+const audience = z.enum(["here", "network", "anyone"]);
+export type GuestAudience = z.output<typeof audience>;
+/** The whole public name of a computer, in lower case. */
+const publicName = z
+  .string()
+  .max(253)
+  .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2,}[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/);
+/** Every step that a person takes elsewhere is on a page of Tailscale. */
+const stepLink = z
+  .string()
+  .max(300)
+  .regex(/^https:\/\/(?:login\.)?tailscale\.com\/[\x21-\x7e]*$/);
+
+const outsideSchema = z.object({
+  to: audience,
+  /**
+   * `off`: nobody outside is let in. `ready`: it opens with the next link. `busy`: it goes on by
+   * itself. `step`: it waits for the person. `on`: guests are let in. `stopped`: it goes on only
+   * after `guests.lookAgain`.
+   */
+  is: z.enum(["off", "ready", "busy", "step", "on", "stopped"]),
+  /** What it does, or what the person has to do, in words for the person. */
+  text: boundedText(400).optional(),
+  /** Where the person does it. */
+  link: stepLink.optional(),
+  /** The name that the person is asked to agree to, with `guests.outside`. */
+  confirm: publicName.optional(),
+  /** The name that the person agreed to. */
+  name: publicName.optional(),
+  /** What the person should know while guests are let in, in words for the person. */
+  notes: z
+    .array(
+      z.object({
+        text: boundedText(400),
+        /** Whether the person has to do something. */ act: z.boolean(),
+      }),
+    )
+    .max(5),
+  /** Whether this computer holds a sign-in to Tailscale, which `forget` ends. */
+  signedIn: z.boolean(),
+});
+export type GuestsOutside = z.output<typeof outsideSchema>;
+
 const guestsSchema = z.object({
   /** Whether links can be made. A person switches it on, and only on the hub. */
   on: z.boolean(),
@@ -83,6 +129,8 @@ const guestsSchema = z.object({
   closed: boundedText(300).optional(),
   /** The links that work, the oldest first. One that ended is gone. */
   links: z.array(guestLinkSchema).max(maxGuestLinks),
+  /** How people outside of this computer are let in. Absent where this is not the hub. */
+  outside: outsideSchema.optional(),
   /** The sessions that this computer lends to the hub. Absent on the hub and without one. */
   loans: z.array(guestLoanSchema).max(maxGuestLoans).optional(),
 });
@@ -104,6 +152,27 @@ export const guestMethods = {
     result: z.object({}),
   },
   /**
+   * Chooses whom the links are for. Whoever is shown a name to agree to calls it again with that
+   * name: `conflict` when it is another one by now. With `forget`, which goes with `here` alone, the
+   * computer also signs out of Tailscale. Links that were made for another address end. Fails with
+   * `not_allowed` where links are switched off, except for `here`.
+   */
+  "guests.outside": {
+    params: z
+      .object({
+        to: audience,
+        name: publicName.optional(),
+        forget: z.boolean().default(false),
+        by: appIdSchema.optional(),
+      })
+      .refine(({ to, name, forget }) => (to === "here" ? name === undefined : !forget), {
+        error: "expected a name only for people outside, and to forget only without them",
+      }),
+    result: z.object({}),
+  },
+  /** Tries once more what waits or stopped, and signs in again where that is what is missing. */
+  "guests.lookAgain": { params: z.object({}), result: z.object({}) },
+  /**
    * Lends one session of this computer to the hub, for one link. Nothing leaves this computer until
    * the hub asks for the loan by its id. With `renews`, a loan of the same session, "from now on"
    * goes on from where that one began. Fails with `not_allowed` on the hub and where no hub was
@@ -123,7 +192,8 @@ export const guestMethods = {
   "guests.takeBack": { params: z.object({ loan: loanId }), result: z.object({}) },
   /**
    * Makes a link to one session. Fails with `limit_reached` when there are too many, `conflict` when
-   * a guest of this name has one, and `failed` with the reason when guests cannot be served.
+   * a guest of this name has one, and `failed` with the reason when guests cannot be served, also
+   * when people outside are to be let in and cannot be yet.
    */
   "guests.make": {
     params: z.object({

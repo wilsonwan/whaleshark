@@ -55,6 +55,8 @@ export interface MachineSummary {
   listed?: true;
   /** The person is still adding it, so the server is to be installed there once. */
   adding?: true;
+  /** How many attempts to connect ended without a connection, also when the state stayed the same. */
+  failedAttempts?: number;
   update?: UpdateStage;
 }
 
@@ -431,6 +433,7 @@ export class MachineRegistry {
         route: link.routeNumber,
         state: link.connection.pageState,
       };
+      if (link.connection.failedAttempts) summary.failedAttempts = link.connection.failedAttempts;
       if (link.update) summary.update = link.update;
       if (link === this.#current) summary.selection = this.#selection;
       if (link.connection.directory.watching) summary.activity = link.connection.directory.activity;
@@ -510,6 +513,10 @@ export class MachineRegistry {
       [...this.#links.values()].find((link) => this.#serverId(link) === listed.id);
     const before = there();
     if (before) {
+      if (before.entry && !hasServer(before.connection.state)) {
+        before.entry = { ...before.entry, adding: true };
+        this.#persist(this.#entries(), this.#current?.id);
+      }
       this.#activate(before);
       return { state: "joined", id: before.id };
     }

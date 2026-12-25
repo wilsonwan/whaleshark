@@ -16,8 +16,8 @@ import { SourceProvider } from "../sessions";
 import { chooseScope } from "../settings";
 import { agent, flush, machine } from "../test/server";
 import { HubProvider, RunsOnHub } from "./index";
-import { openPage } from "./test-app";
-import { idOf, type Computer } from "./test-hub";
+import { openPage } from "../test/hub-app";
+import { idOf, type Computer } from "../test/hub";
 
 beforeEach(() => localStorage.clear());
 

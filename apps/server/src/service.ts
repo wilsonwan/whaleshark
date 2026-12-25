@@ -16,6 +16,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { protocolMajor } from "@whaleshark/protocol";
 import { describeProgram } from "./bundle/unit-program.ts";
 import { checkServer } from "./check.ts";
+import { holdsDevice, wayPlaces } from "./guests/way/places.ts";
 import { entryPath, socketPathFor } from "./paths.ts";
 import { journalTag, unitName, unitText, unusableExecutable } from "./unit.ts";
 
@@ -258,8 +259,11 @@ export function install(context: ServiceContext): number {
   return applyUnit(context, manager, unitText(context), { programChanged: false });
 }
 
+const stillSignedIn =
+  "This computer is still signed in to Tailscale, for guests from outside. To end that, remove the device whaleshark-guests on https://login.tailscale.com/admin/machines.";
+
 /** Stops and removes the user unit. It leaves the data folder and the lingering setting alone. */
-export function uninstall(context: ServiceContext): number {
+export function uninstall(context: ServiceContext, dataDir: string): number {
   const path = unitPath(context);
   if (!existsSync(path)) {
     context.out(`The user service is not installed: there is no ${path}`);
@@ -296,6 +300,7 @@ export function uninstall(context: ServiceContext): number {
   context.out(
     "The program folder, the data folder and the setting that keeps the server running after you log out are unchanged.",
   );
+  if (holdsDevice(wayPlaces(dataDir).own)) context.out(stillSignedIn);
   return 0;
 }
 

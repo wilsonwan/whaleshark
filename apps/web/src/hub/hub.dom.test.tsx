@@ -2,8 +2,8 @@ import { hubFeature, otherComputersFeature } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test } from "vite-plus/test";
 import { ownKept, writeSavedSetting } from "../saved-settings";
-import { openPage } from "./test-app";
-import { idOf } from "./test-hub";
+import { openPage } from "../test/hub-app";
+import { idOf } from "../test/hub";
 
 const openHub = (names: readonly string[]) => openPage("hub", "Hub", names);
 

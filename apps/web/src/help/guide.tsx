@@ -2,6 +2,7 @@ import { repository } from "./links";
 
 export type GuidePage =
   | "docs/hub.md"
+  | "docs/guests.md"
   | "docs/README.md"
   | "docs/get-started.md"
   | "docs/connect-a-computer.md"

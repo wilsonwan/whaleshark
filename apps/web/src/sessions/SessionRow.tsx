@@ -3,6 +3,7 @@ import { useId, type KeyboardEvent, type ReactNode } from "react";
 import { AgentMark } from "../agent-line";
 import { directorySummary, machineDescription } from "../connection";
 import { plainText } from "../git/paths";
+import { WatchedMark } from "../guests";
 import { ProjectIcon } from "../projects";
 import { Badge } from "../ui/Badge";
 import { cx, openInSidebar } from "../ui/classes";
@@ -145,6 +146,7 @@ function TitleLine(props: RowLookProps & { children: ReactNode }) {
         </svg>
       )}
       <span className="row-marks flex shrink-0 items-center gap-1.5">
+        <WatchedMark session={session.id} />
         <PullRequests session={session} />
         <StateMark {...props} />
       </span>

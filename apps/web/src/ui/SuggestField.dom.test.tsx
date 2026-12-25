@@ -31,6 +31,30 @@ test("a field takes a known value and any other text", async () => {
   expect(field.value).toBe("someone else");
 });
 
+test("a field hides nothing beside it while it has nothing to offer", async () => {
+  function Sample() {
+    const [value, setValue] = useState("");
+    return (
+      <>
+        <SuggestField
+          aria-label="Author"
+          suggestions={["ada"]}
+          value={value}
+          onValueChange={setValue}
+        />
+        <button type="button">Next</button>
+      </>
+    );
+  }
+  render(<Sample />);
+  const field = screen.getByRole<HTMLInputElement>("combobox", { name: "Author" });
+  await press(field);
+  expect(await screen.findByRole("option", { name: "ada" })).toBeTruthy();
+  await act(async () => fireEvent.change(field, { target: { value: "someone else" } }));
+  expect(field.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.getByRole("button", { name: "Next" })).toBeTruthy();
+});
+
 test("a list adds what is chosen, typed or left, once each, and Backspace takes the last away", async () => {
   function Sample() {
     const [values, setValues] = useState<string[]>([]);

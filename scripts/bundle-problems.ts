@@ -2,6 +2,7 @@ import { closeSync, constants, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { programFiles } from "../apps/server/src/guests/files.ts";
 import { videoProgramFile } from "../apps/server/src/devices/video-program.ts";
+import { wayListName } from "../apps/server/src/guests/way/source.ts";
 import { isUnloaded, keptPackages } from "../apps/server/src/bundle/native.ts";
 import { launcherFileName, listTree, type BundleTree } from "../apps/server/src/bundle/manifest.ts";
 import type { BundlePlatform } from "./server-bundle.ts";
@@ -24,6 +25,7 @@ const topLevelFiles: ReadonlySet<string> = new Set([
   videoProgramFile,
   "package.json",
   "bundle.json",
+  wayListName,
 ]);
 
 const otherSystemWords: readonly string[] = [

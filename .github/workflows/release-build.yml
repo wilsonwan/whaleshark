@@ -38,7 +38,7 @@ jobs:
         run: node scripts/check-release-event.ts
   server-x64:
     name: Server for x64
-    needs: version
+    needs: [version, guest-way]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -50,7 +50,11 @@ jobs:
       - uses: ./.github/actions/install
         with:
           cache: "false"
-      - run: pnpm bundle:server
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-guest-way${{ inputs.nightly && '-nightly' || '' }}
+          path: way
+      - run: pnpm bundle:server --way way
       - run: pnpm check:bundle
       - run: pnpm check:bare
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -61,7 +65,7 @@ jobs:
           if-no-files-found: error
   server-arm64:
     name: Server for ARM
-    needs: version
+    needs: [version, guest-way]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     env:
@@ -73,7 +77,11 @@ jobs:
       - uses: ./.github/actions/install
         with:
           cache: "false"
-      - run: pnpm bundle:server --platform linux-arm64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-guest-way${{ inputs.nightly && '-nightly' || '' }}
+          path: way
+      - run: pnpm bundle:server --platform linux-arm64 --way way
       - run: pnpm check:bundle
       - run: pnpm check:bare
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -134,7 +142,7 @@ jobs:
           if-no-files-found: error
   linux:
     name: Linux app
-    needs: [version, release-list]
+    needs: [version, guest-way, release-list]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -152,7 +160,11 @@ jobs:
         with:
           name: server-release${{ inputs.nightly && '-nightly' || '' }}
           path: list
-      - run: pnpm package
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-guest-way${{ inputs.nightly && '-nightly' || '' }}
+          path: way
+      - run: pnpm package --way way
       - run: node scripts/allow-electron-userns.ts "$WHALESHARK_PACKAGE_CHECK_DIR/squashfs-root/whaleshark"
       - run: pnpm check:package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

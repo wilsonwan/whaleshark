@@ -60,6 +60,10 @@ export type SuggestionAnswer = "taken" | "waiting" | "limit";
 export type Order =
   | { kind: "prove"; home: string; port: number }
   | { kind: "begin"; origins: string[] }
+  /** The page is reached under these addresses from now on. */
+  | { kind: "allow"; origins: string[] }
+  /** Answers one request for the path `/here/<ask>` with `word`. */
+  | { kind: "number"; ask: string; word: string }
   | { kind: "link"; link: LinkOrder }
   | { kind: "opened"; link: string; ok: boolean }
   | { kind: "title"; link: string; title: string }
@@ -75,8 +79,16 @@ export type Order =
   /**
    * `address` is the same word for the same address until the server restarts, and tells nothing.
    * So is `wide` for a /48 of IPv6. `guest` says that a right key came from the address before.
+   * `own` is a visit of the server itself, which has a place beside those of all others.
    */
-  | { kind: "open"; connection: number; address: string; wide?: string; guest: boolean }
+  | {
+      kind: "open";
+      connection: number;
+      address: string;
+      wide?: string;
+      guest: boolean;
+      own?: true;
+    }
   | { kind: "close"; connection: number }
   | { kind: "sent"; connection: number; bytes: number }
   | { kind: "ping"; n: number };
@@ -107,7 +119,9 @@ function frame(kind: number, length: number): Buffer {
   return bytes;
 }
 
-export function controlFrame(message: Order | Answer): Buffer {
+export const controlFrame = (message: Order | Answer): Buffer => messageFrame(message);
+
+export function messageFrame(message: object): Buffer {
   const text = JSON.stringify(message);
   const bytes = frame(controlKind, Buffer.byteLength(text));
   bytes.write(text, headBytes + 1);

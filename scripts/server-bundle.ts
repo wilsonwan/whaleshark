@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
@@ -15,6 +16,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
+import { gunzipSync } from "node:zlib";
 import { build, normalizePath, type Plugin } from "vite-plus";
 import {
   hashFile,
@@ -41,6 +43,8 @@ import {
   maxBundleBytes,
   noticesFileName,
 } from "./bundle-problems.ts";
+import { wayListName, wayListSchema } from "../apps/server/src/guests/way/source.ts";
+import { wayFileName } from "./guest-way-build.ts";
 import { findPackage } from "./installed-package.ts";
 import { noticesText, ownLicence, serverEntries } from "./licences/server.ts";
 import {
@@ -116,6 +120,8 @@ export function bundleDir(platform: ServerPlatform): string {
 export interface BundleArgs {
   platform: ServerPlatform;
   buildId: string | undefined;
+  /** The folder with the packed programs that let guests in from outside. */
+  way: string | undefined;
 }
 
 /** Reads the build's command line, or returns a message for people when it is wrong. */
@@ -123,11 +129,15 @@ export function parseBundleArgs(
   args: readonly string[],
   arch: string = process.arch,
 ): BundleArgs | string {
-  let values: { platform?: string; build?: string };
+  let values: { platform?: string; build?: string; way?: string };
   try {
     ({ values } = parseArgs({
       args: [...args],
-      options: { platform: { type: "string" }, build: { type: "string" } },
+      options: {
+        platform: { type: "string" },
+        build: { type: "string" },
+        way: { type: "string" },
+      },
       strict: true,
       allowPositionals: false,
     }));
@@ -150,7 +160,7 @@ export function parseBundleArgs(
   if (values.build !== undefined && !buildIdPattern.test(values.build)) {
     return "The build id is 1 to 40 characters of 0-9, A-Z, a-z, . and -";
   }
-  return { platform: machine, buildId: values.build };
+  return { platform: machine, buildId: values.build, way: values.way };
 }
 
 const run = promisify(execFile);
@@ -334,6 +344,28 @@ export function writeGuestProgram(source: string, into: string): void {
     writeFileSync(join(into, name), text, { mode: fileMode });
 }
 
+/** Names the program that lets guests in from outside, which the server fetches when it is asked to. */
+export function writeWayList(
+  way: string,
+  version: string,
+  platform: ServerPlatform,
+  into: string,
+): void {
+  const name = wayFileName(version, platform);
+  const packed = readFileSync(join(way, name));
+  const contents = (bytes: Uint8Array) => ({
+    size: bytes.length,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  });
+  const list = wayListSchema.parse({
+    version,
+    name,
+    ...contents(packed),
+    program: contents(gunzipSync(packed)),
+  });
+  writeFileSync(join(into, wayListName), `${JSON.stringify(list, null, 2)}\n`, { mode: fileMode });
+}
+
 function copyPackage(source: string, destination: string, skip: readonly string[]): void {
   const copy = (relative: string) => {
     for (const entry of readdirSync(join(source, relative), { withFileTypes: true })) {
@@ -416,6 +448,8 @@ export interface BuildOptions {
   outDir: string;
   platform: ServerPlatform;
   buildId?: string;
+  /** The folder with the packed programs that let guests in from outside. A release has them. */
+  way?: string;
   /** The environment that may name a nightly version. */
   env?: NodeJS.ProcessEnv;
   node: NodeDownload & { version: string };
@@ -491,6 +525,7 @@ export async function buildServerBundle(options: BuildOptions): Promise<BuildRes
       join(options.checkout, "apps", "server", "src", "guests"),
       join(partial, guestFolderName),
     );
+    if (options.way !== undefined) writeWayList(options.way, version, options.platform, partial);
     log("Copying the native packages");
     copyKeptPackages(
       keptPackages(platform.arch),

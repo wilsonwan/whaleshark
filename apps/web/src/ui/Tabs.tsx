@@ -1,6 +1,6 @@
 import { Tabs as BaseTabs } from "@base-ui/react/tabs";
 import { ChevronsRight, X } from "lucide-react";
-import { useState, type HTMLAttributes, type ReactNode } from "react";
+import { useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 import { cx, disabledLook, inlineIcon } from "./classes";
 import { IconButton } from "./IconButton";
 import { Menu, MenuItem } from "./Menu";
@@ -41,6 +41,8 @@ export interface TabsProps<Value extends string> {
     className?: string;
     /** Whether the empty part of the bar drags the window. */
     drags: boolean;
+    /** What a tab shows takes the focus itself, also when it is chosen from the menu. */
+    takesFocus?: boolean;
     /** Shown right after the tabs. */
     beside?: ReactNode;
     /** Shown at the end of the bar. */
@@ -70,6 +72,7 @@ export function Tabs<Value extends string>({
     setUncontrolled(next);
     onValueChange?.(next);
   };
+  const choseFromMenu = useRef(false);
   const rest = tabs.filter((_, index) => !fitting.shown[index]);
   const list = (
     <BaseTabs.List
@@ -142,14 +145,23 @@ export function Tabs<Value extends string>({
           <div ref={fitting.bar} className="flex min-w-0 flex-1 items-center gap-1">
             {list}
             {rest.length > 0 && (
-              <Menu trigger={<IconButton label="More tabs" icon={<ChevronsRight />} />}>
+              <Menu
+                trigger={<IconButton label="More tabs" icon={<ChevronsRight />} />}
+                onOpenChange={(open) => {
+                  if (open) choseFromMenu.current = false;
+                }}
+                finalFocus={() => !(bar.takesFocus && choseFromMenu.current)}
+              >
                 {rest.map((tab) => (
                   <MenuItem
                     key={tab.value}
                     icon={tab.icon}
                     title={tab.title}
                     disabled={tab.disabled}
-                    onClick={() => choose(tab.value)}
+                    onClick={() => {
+                      choseFromMenu.current = true;
+                      choose(tab.value);
+                    }}
                   >
                     {tab.label}
                   </MenuItem>

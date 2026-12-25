@@ -29,6 +29,7 @@ import { closed, hashed, idOf, rawGuest, secretOf, TestGuest } from "./test-gues
 import { plainLauncher } from "./test-launcher.ts";
 import { asks, delays, testBusyVisitors } from "./test-busy-visitors.ts";
 import {
+  allowOutside,
   answers,
   anotherWasFirst,
   browser,
@@ -61,6 +62,34 @@ const keyHashes = () => answers.flatMap((answer) => (answer.kind === "opened" ? 
 
 describe("the real program", () => {
   beforeEach(() => serve());
+
+  test("answers with a word that the server told it once, and only at its path", async () => {
+    const guest = browser();
+    const get = async (path: string, method = "GET") => {
+      const response = await guest.send(method, path);
+      let text = "";
+      for await (const chunk of response.setEncoding("utf8")) text += String(chunk);
+      return [response.statusCode, text];
+    };
+    host.send({ kind: "number", ask: "a-path-of-the-server", word: "a-word" });
+    expect(await get("/here/another-path")).toEqual([404, "Not found"]);
+    expect(await get("/here/a-path-of-the-server", "POST")).toEqual([404, "Not found"]);
+    expect(await get("/here/a-path-of-the-server")).toEqual([200, "a-word"]);
+    expect(await get("/here/a-path-of-the-server")).toEqual([404, "Not found"]);
+  });
+
+  test("is reached under another address only while the server allows it", async () => {
+    const guest = browser();
+    const asked = async () =>
+      (await guest.send("GET", "/", { headers: { Host: "whaleshark-guests.kite.ts.net" } }))
+        .statusCode;
+    expect(await asked()).toBe(421);
+    allowOutside("https://whaleshark-guests.kite.ts.net");
+    expect(await asked()).toBe(200);
+    expect((await guest.send("GET", "/")).statusCode).toBe(200);
+    allowOutside(undefined);
+    expect(await asked()).toBe(421);
+  });
 
   test("is refused all it must not do, and holds no file, process or variable", async () => {
     expect(proofs).toHaveLength(2);

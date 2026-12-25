@@ -233,6 +233,8 @@ export class Setup {
       return this.#start(target, { action, kind: "background" });
     if (action === "install" && id !== "local" && args.length === 1 && when === "replace")
       return this.#start(target, { action, kind: "person", replace: true });
+    if (action === "install" && id !== "local" && args.length === 1 && when === "again")
+      return this.#start(target, { action, kind: "background" });
     if (
       args.length ||
       (action !== "probe" &&
@@ -320,6 +322,7 @@ export class Setup {
       if (job.progress.installing && action === "cancelInstall") {
         if (!job.stop) return fail(`The server is being set up on ${name}. Wait until it is done.`);
         job.stop.abort();
+        this.#options.registry.added(id);
         return cancelled;
       }
       if (job.wake && request.when === "now" && !request.confirmed) {
@@ -368,7 +371,8 @@ export class Setup {
       })
       .then((reply: Reply) => {
         if (this.#jobs.get(id) === current) this.#jobs.delete(id);
-        if (stop && !signal.aborted) this.#options.registry.added(id);
+        if (stop && !signal.aborted && reply.ok && current.report?.current)
+          this.#options.registry.added(id);
         this.changed(id);
         return current.report && !signal.aborted ? { ...reply, report: current.report } : reply;
       });
@@ -611,10 +615,11 @@ export class Setup {
 
   /** The report says why nothing was installed on a computer that cannot take the server. */
   async #installThere(job: Job): Promise<Reply> {
-    const info = await this.#probe(job, "person");
+    const { kind } = job.request;
+    const info = await this.#probe(job, kind);
     if (info.unsupported || info.missing || !info.version) return { ok: true };
     if (info.current) {
-      await this.#options.registry.retry(job.target.id, "person");
+      await this.#options.registry.retry(job.target.id, kind);
       return { ok: true };
     }
     if (info.system?.service && !job.request.replace) return { ok: true };
@@ -745,7 +750,7 @@ export class Setup {
     const { target, request } = job;
     const { id, connection, signal, name } = target;
     const update = request.action !== "install";
-    const kind = "person";
+    const { kind } = request;
     if (!this.#carried(id) && !this.#options.release) return fail(noRelease);
     const original = connection.state;
     const exception = tooOld(original);
@@ -784,10 +789,11 @@ export class Setup {
               : `${name} needs 700 MiB free in ${space[2]}; it has ${space[1]} KiB.`,
           );
         if (code && nightly && /^MISSING$/m.test(output.text)) throw new SetupError(outdatedBuild);
+        const failed = output.failedStep ?? output.step;
         if (code || !output.completeStage)
           throw output.failure(
             code,
-            `${stageProblems[output.failedStep ?? output.step] ?? `The program folder on ${name} cannot be used.`} Nothing was installed.`,
+            `${stageProblems[failed] ?? `The program folder on ${name} cannot be used.`} Nothing was installed.${failed === "download" ? ` Check that ${name} can reach github.com.` : ""}`,
           );
         install = pair.install;
         installIfStopped = pair.installIfStopped;
@@ -879,7 +885,7 @@ export class Setup {
       await this.#starting(job.target, async () => {
         const { code, output } = await this.#remote(job, {
           action: "install",
-          kind: waitForIdle ? "background" : "person",
+          kind: waitForIdle ? "background" : request.kind,
           script: install!,
           guard,
           liveOnly: waitForIdle || (!request.confirmed && request.action !== "install"),
@@ -898,7 +904,7 @@ export class Setup {
           reasons[code] ?? `The server could not be installed on ${where}.`,
         );
       });
-      connects = request.action === "install" && id !== "local" ? "person" : "background";
+      connects = request.action === "install" && id !== "local" ? request.kind : "background";
       const linux = this.#linux(id);
       if (linux) {
         linux.forget();

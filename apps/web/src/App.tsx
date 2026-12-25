@@ -43,6 +43,7 @@ import { keepConversations } from "./machines/memory";
 import { connectionTo, isConnected } from "./machines";
 import { createMachinesStore } from "./machines/store";
 import { Notifications } from "./notifications";
+import { GuestsProvider, ShareDialogs } from "./guests";
 import { HubProvider } from "./hub";
 import { AccessCards, OtherComputersProvider } from "./other-computers";
 import { PhonesAfterUpdate } from "./phones";
@@ -254,66 +255,70 @@ function AppContent({
             <MachinesProvider store={machines}>
               <OtherComputersProvider value={workspace?.others}>
                 <HubProvider value={workspace?.hub}>
-                  <GitProvider source={active?.git ?? git}>
-                    <TooltipProvider>
-                      <SetupProvider desktop={desktop}>
-                        <GitHubSignInHost>
-                          <SourceProvider source={sessionSource}>
-                            <FilesProvider source={active?.files ?? files}>
-                              <TerminalProvider source={active?.terminals ?? terminals}>
-                                <DeviceProvider source={active?.devices}>
-                                  <Voice source={active?.dictation}>
-                                    <Shell
-                                      gitFor={(machine) =>
-                                        workspace
-                                          ? (workspace.tools.get(machine) ?? workspace.fallback).git
-                                          : git
-                                      }
-                                      forge={forge}
-                                      directory={source}
-                                      desktopWindow={desktop.window}
-                                      pages={desktop.pages}
-                                    />
-                                    <FirstTalkSheet />
-                                  </Voice>
-                                </DeviceProvider>
-                              </TerminalProvider>
-                            </FilesProvider>
-                          </SourceProvider>
-                          <DeviceWindow
-                            devicesOf={(machine) =>
-                              (workspace?.tools.get(machine) ?? workspace?.fallback)?.devices
-                            }
-                            showTab={() => showToolsTab("device")}
-                          />
-                          <CommandPalette />
-                          <SourceProvider source={source.forMachine?.(target) ?? source}>
-                            <CleanupOverlay />
-                          </SourceProvider>
-                          <SourceProvider source={settingsSource}>
-                            <Voice source={settings?.dictation}>
-                              <SettingsWindow inUse={open} />
-                            </Voice>
-                          </SourceProvider>
-                          <AddProjectDialog />
-                          <ComputerReady onFirst={finishGettingStarted} />
-                          <OfferedPrompt />
-                          <CloneFollower />
-                          <BringingFollower />
-                          <UnusedProjectSettings />
-                          <PhonesAfterUpdate />
-                        </GitHubSignInHost>
-                      </SetupProvider>
-                      {notice}
-                      <AccessCards />
-                      {desktop.notifications && (
-                        <Notifications desktop={desktop.notifications} machines={machines} />
-                      )}
-                      {machines && desktop.prompts ? (
-                        <PromptDialog prompts={desktop.prompts} />
-                      ) : null}
-                    </TooltipProvider>
-                  </GitProvider>
+                  <GuestsProvider value={workspace?.guests}>
+                    <GitProvider source={active?.git ?? git}>
+                      <TooltipProvider>
+                        <SetupProvider desktop={desktop}>
+                          <GitHubSignInHost>
+                            <SourceProvider source={sessionSource}>
+                              <FilesProvider source={active?.files ?? files}>
+                                <TerminalProvider source={active?.terminals ?? terminals}>
+                                  <DeviceProvider source={active?.devices}>
+                                    <Voice source={active?.dictation}>
+                                      <Shell
+                                        gitFor={(machine) =>
+                                          workspace
+                                            ? (workspace.tools.get(machine) ?? workspace.fallback)
+                                                .git
+                                            : git
+                                        }
+                                        forge={forge}
+                                        directory={source}
+                                        desktopWindow={desktop.window}
+                                        pages={desktop.pages}
+                                      />
+                                      <FirstTalkSheet />
+                                    </Voice>
+                                  </DeviceProvider>
+                                </TerminalProvider>
+                              </FilesProvider>
+                            </SourceProvider>
+                            <DeviceWindow
+                              devicesOf={(machine) =>
+                                (workspace?.tools.get(machine) ?? workspace?.fallback)?.devices
+                              }
+                              showTab={() => showToolsTab("device")}
+                            />
+                            <CommandPalette />
+                            <SourceProvider source={source.forMachine?.(target) ?? source}>
+                              <CleanupOverlay />
+                            </SourceProvider>
+                            <SourceProvider source={settingsSource}>
+                              <Voice source={settings?.dictation}>
+                                <SettingsWindow inUse={open} />
+                              </Voice>
+                            </SourceProvider>
+                            <AddProjectDialog />
+                            <ComputerReady onFirst={finishGettingStarted} />
+                            <OfferedPrompt />
+                            <CloneFollower />
+                            <BringingFollower />
+                            <UnusedProjectSettings />
+                            <PhonesAfterUpdate />
+                            <ShareDialogs />
+                          </GitHubSignInHost>
+                        </SetupProvider>
+                        {notice}
+                        <AccessCards />
+                        {desktop.notifications && (
+                          <Notifications desktop={desktop.notifications} machines={machines} />
+                        )}
+                        {machines && desktop.prompts ? (
+                          <PromptDialog prompts={desktop.prompts} />
+                        ) : null}
+                      </TooltipProvider>
+                    </GitProvider>
+                  </GuestsProvider>
                 </HubProvider>
               </OtherComputersProvider>
             </MachinesProvider>

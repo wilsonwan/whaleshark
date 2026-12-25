@@ -1,7 +1,12 @@
 import { otherComputersFeature } from "./computers.ts";
 import { forgeSignInFeature, forgeToolFeature } from "./forge-sign-in.ts";
 import { gitHubRepositoriesFeature } from "./github-repositories.ts";
-import { guestLoansFeature, guestNoticesFeature, guestsFeature } from "./guests.ts";
+import {
+  guestLoansFeature,
+  guestNoticesFeature,
+  guestsFeature,
+  guestsOutsideFeature,
+} from "./guests.ts";
 import { changeNoticesFeature } from "./notifications.ts";
 import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
 import { imageReadFeature } from "./images.ts";
@@ -159,6 +164,8 @@ export const androidAppName = "whaleshark-android";
  * notification that names neither a session nor an automation.
  * `guest-loans`: it lends its sessions to its hub with `guests.lend`, and as the hub it lets guests
  * watch what other computers lend.
+ * `guests-outside`: it lets guests in from outside of its computer once a person chose that with
+ * `guests.outside`.
  * `change-notices`: it also notifies when a device was let in, the hub was changed or an MCP server
  * was shared through the hub, with a notification that names the change.
  * `conversation-search`: it finds words inside conversations with `sessions.search`.
@@ -226,6 +233,7 @@ export const serverFeatures: readonly string[] = [
   guestsFeature,
   guestNoticesFeature,
   guestLoansFeature,
+  guestsOutsideFeature,
   changeNoticesFeature,
   conversationSearchFeature,
   speechRecommendationFeature,

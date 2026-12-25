@@ -88,7 +88,9 @@ password of the Linux computer. Nothing shows while you type.
    the page also shows under **Permissions** how much agents may do there without asking. You need not
    choose anything. Press **Done**.
 
-If the install fails, the row says why. Press **Try again** when that is solved.
+If the install fails, the row says why. Press **Try again** when that is solved. The app also tries
+again by itself after a while, and when a lost connection is back or you open the app again, until it
+has worked once or you press **Cancel**.
 
 If it says **This build of the app carries no server release**,
 [install the server by hand](../CONTRIBUTING.md#install-the-server-from-a-checkout) and press

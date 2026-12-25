@@ -67,6 +67,7 @@ describe("the dictation methods", () => {
         "guests",
         "guest-notices",
         "guest-loans",
+        "guests-outside",
         "change-notices",
         "conversation-search",
         "dictation-recommend",

@@ -806,7 +806,7 @@ test("a computer that was removed takes the notice of its automation along", asy
   close();
 });
 
-test("a guest link that was made is shown unless all notifications are off, and a click goes nowhere", async () => {
+test("a guest link that was made is shown unless all notifications are off, and a click leads to the guest links", async () => {
   const { part, click, fake } = await page();
   const guest: Notification = {
     id: "guest",
@@ -826,9 +826,8 @@ test("a guest link that was made is shown unless all notifications are off, and 
     silent: false,
     urgency: "normal",
   });
-  const view = currentView(getHistory());
-  act(() => click(guestKey));
-  expect(currentView(getHistory())).toEqual(view);
+  await act(async () => click(guestKey));
+  expect(screen.getByRole("dialog", { name: "Hub" })).toBeTruthy();
   writeSavedSetting("notify.on", false);
   send(fake, { ...guest, id: "again", guest: "BBBBBBBBBBBBBBBB" });
   expect(part.show).toHaveBeenCalledOnce();

@@ -17,6 +17,9 @@ your own computers.
   It is one of your own computers, and it cannot open the others. An MCP server that you put on the hub
   makes the hub see what agents send to it and what it returns. When the hub leads your devices to
   your computers, it sees which device reaches which computer, when and how much, and never what.
+- If you let [a guest](guests.md) watch a session, what that session says goes to their browser. Nobody
+  can until you make a link. With **Anyone with the link** it goes through servers of Tailscale, which
+  cannot read it.
 - The private half of the phone's key stays on the phone. The desktop app's own key stays in its data folder.
 - Whaleshark collects no usage statistics and sends no crash reports.
 - Each computer keeps [a record of what happened](#the-record-of-what-happened) for itself.

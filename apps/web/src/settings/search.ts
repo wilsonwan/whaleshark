@@ -162,6 +162,7 @@ export const settingsItems: readonly SettingsItem[] = [
   { page: "about", name: "What's new", terms: "whats release notes changes changelog" },
   { page: "about", name: "Connections", terms: "server versions connected" },
   { page: "about", name: "Getting started", terms: "help first steps setup" },
+  { page: "hub", name: "Guest links", terms: "share watch browser visitor tailscale" },
   { page: "about", name: "Report a problem", terms: "help bug issue github feedback" },
   { page: "about", name: "Copy details for a bug report", terms: "report issue system" },
   { page: "about", name: "Open logs folder", terms: "log", systems: everyDesktop },

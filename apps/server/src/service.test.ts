@@ -153,7 +153,7 @@ describe("uninstall", () => {
     const dataDir = join(context.home, ".whaleshark");
     mkdirSync(dataDir, { recursive: true });
     takeCalls();
-    expect(uninstall(context)).toBe(0);
+    expect(uninstall(context, join(context.home, ".whaleshark"))).toBe(0);
     expect(existsSync(unitPath(context))).toBe(false);
     expect(existsSync(dataDir)).toBe(true);
     expect(out.at(-1)).toBe(
@@ -167,8 +167,16 @@ describe("uninstall", () => {
     ]);
   });
 
+  test("says where to end a sign-in to Tailscale that stays in the data folder", () => {
+    expect(install(context)).toBe(0);
+    const dataDir = join(context.home, ".whaleshark");
+    mkdirSync(join(dataDir, "guest-way", "own", "device"), { recursive: true });
+    expect(uninstall(context, dataDir)).toBe(0);
+    expect(out.at(-1)).toContain("https://login.tailscale.com/admin/machines");
+  });
+
   test("says so and exits with 0 when nothing is installed", () => {
-    expect(uninstall(context)).toBe(0);
+    expect(uninstall(context, join(context.home, ".whaleshark"))).toBe(0);
     expect(out.join("\n")).toMatch(/not installed/);
     expect(takeCalls()).toEqual([]);
   });
@@ -176,7 +184,7 @@ describe("uninstall", () => {
   test("no user service manager gives code 1 and keeps the unit", () => {
     expect(install(context)).toBe(0);
     answer("systemctl", "show", 1, "Failed to connect to bus");
-    expect(uninstall(context)).toBe(1);
+    expect(uninstall(context, join(context.home, ".whaleshark"))).toBe(1);
     expect(existsSync(unitPath(context))).toBe(true);
   });
 });

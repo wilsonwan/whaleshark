@@ -16,9 +16,11 @@ import (
 )
 
 const (
-	// memory is what Go tries to stay under. As many visitors as there may be, all sending while the
-	// server reads nothing, were measured to need 300 MB.
-	memory = 320 << 20
+	// memory is what Go tries to stay under. As many visitors as there may be were measured to need
+	// 330 MB while they take nothing, and 500 MB when they also send and the server takes nothing.
+	// With others who come and go meanwhile it stayed at this number. The server ends the program at
+	// 1 GB.
+	memory = 640 << 20
 
 	// lastWordTime is how long the server may take to hear why the program ends.
 	lastWordTime = 5 * time.Second
