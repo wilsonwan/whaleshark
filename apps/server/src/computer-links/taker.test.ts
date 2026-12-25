@@ -15,6 +15,7 @@ let clock: TestClock;
 let taker: Taker;
 let isAllowed: boolean;
 let left: string[];
+let told: [string, unknown[]][];
 let addresses: { address: string; port: number }[];
 
 beforeEach(async () => {
@@ -22,6 +23,7 @@ beforeEach(async () => {
   clock = new TestClock();
   isAllowed = true;
   left = [];
+  told = [];
   addresses = [];
   taker = new Taker({
     dataDir: folder,
@@ -32,6 +34,7 @@ beforeEach(async () => {
     addresses: async () => addresses,
     ended: (computer) => left.push(computer),
     run: async () => ({ text: "{}" }),
+    modes: (computer, claims) => told.push([computer, claims]),
     all: () => ({ news: [], isWhole: true }),
   });
   await taker.open(true);
@@ -79,6 +82,13 @@ test("an earlier version of the other computer hears nothing that it does not kn
   const lamp = await call();
   lamp.say('{"link":1}\n{"do":"here"}\n');
   await expect.poll(lamp.got).toBe(`${open}{"is":"here"}\n`);
+});
+
+test("a computer says what its sessions may do now", async () => {
+  const lamp = await call();
+  lamp.say('{"link":3}\n{"do":"modes","claims":[{"session":"s"}]}\n{"do":"here"}\n');
+  await expect.poll(lamp.got).toContain('{"is":"here"}');
+  expect(told).toEqual([["lamp", [{ session: "s" }]]]);
 });
 
 test.each([

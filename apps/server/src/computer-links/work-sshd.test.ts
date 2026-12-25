@@ -104,6 +104,11 @@ describe.skipIf(withoutSshd)("Work on a linked computer", { timeout: 90_000 }, (
       .poll(async () => JSON.stringify(known(await timeline(lamp.app, starter))), slow)
       .toContain("Built there");
 
+    const modeThere = async () => (await entityData(desk.app, "session", id)).mode;
+    expect(await modeThere()).not.toBe("ask");
+    await lamp.app.client.call("sessions.setMode", { session: starter, mode: "ask" });
+    await expect.poll(modeThere, slow).toBe("ask");
+
     const anywhere = { computer: "any", text: "/echo Built anywhere" };
     expect(await call("session_start", anywhere)).toContain("did not let this computer choose");
     await press(lamp, hub, { shares: true, turn: "never" });

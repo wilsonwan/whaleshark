@@ -12,6 +12,7 @@ import {
   maxPageBytes,
   maxEditsPageItems,
   maxPageItems,
+  permissionModes,
   permissionModeSchema,
   planStepSchema,
   readAwaySession,
@@ -583,6 +584,18 @@ export class SessionStore {
       yield id;
       yield* this.descendants(id, true);
     }
+  }
+
+  /** The sessions above a mode that a session of another computer started, or any of them. */
+  startedAway(starter: string | undefined, above: PermissionMode): string[] {
+    const allowed = permissionModes.slice(0, permissionModes.indexOf(above) + 1);
+    return this.db
+      .prepare(
+        `SELECT id FROM sessions WHERE started_away IS NOT NULL AND started_away = coalesce(?, started_away)
+          AND mode NOT IN (SELECT value FROM json_each(?))`,
+      )
+      .all(starter ?? null, JSON.stringify(allowed))
+      .map(({ id }) => String(id));
   }
 
   *descendants(parent: string, inheritedOnly = false): Generator<string> {

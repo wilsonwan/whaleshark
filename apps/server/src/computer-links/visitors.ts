@@ -39,8 +39,13 @@ const maxKnownCallers = 1000;
 const maxTold = 200;
 
 const lowestMode = permissionModes[0];
+const highestMode = permissionModes.at(-1)!;
+/** How long a session may be busy with something else before it is tried again. */
+export const lowerAgainMs = 2000;
 const lower = (one: PermissionMode, other: PermissionMode) =>
   permissionModes.indexOf(one) < permissionModes.indexOf(other) ? one : other;
+export const isHigher = (one: PermissionMode, other: PermissionMode) =>
+  permissionModes.indexOf(one) > permissionModes.indexOf(other);
 
 export const startSchema = z.strictObject({
   /** What the project has in common on all computers of the person. */
@@ -71,6 +76,8 @@ export interface VisitorsOptions {
   /** What another computer may know of this one. */
   describe: () => Promise<Described>;
   send: (computer: string, news: News) => void;
+  /** Lowers what a caller, or any other computer, started here. False when some of it was busy. */
+  lowerStarted: (starter: string | undefined, limit: PermissionMode) => Promise<boolean>;
 }
 
 type Refusal = { error: string };
@@ -96,7 +103,7 @@ export class Visitors {
   caller(id: string): AwayCaller | undefined {
     const away = readAwaySession(id);
     if (away?.role !== "from" || !this.#options.isLinked(away.computer)) return undefined;
-    const most = this.#options.most() ?? permissionModes.at(-1)!;
+    const most = this.#options.most() ?? highestMode;
     const claim = this.#claims.get(id);
     if (!claim) return { mode: most, hops: 0, depth: 0 };
     return { mode: lower(claim.mode, most), hops: claim.hops, depth: claim.depth };
@@ -131,25 +138,57 @@ export class Visitors {
     signal: AbortSignal,
   ): Promise<ToolOutcome> {
     if (tool === "describe") return { text: JSON.stringify(await this.#options.describe()) };
-    const visitor = this.#remember(computer, claim);
+    const { visitor, lowered } = this.#remember(computer, claim);
+    await lowered;
     if (tool === "start") return this.#start(computer, visitor, input, signal);
     const entry = this.#tools.get(tool);
     if (!entry) return { error: "unsupported: That computer does not offer this" };
     const parsed = entry.input.safeParse(input);
     if (!parsed.success || hasFiles(parsed.data))
       return { error: "invalid_input: The input does not fit the tool there" };
-    return this.#call(entry, visitor, parsed.data, signal, this.#conversation(visitor));
+    const own = this.#conversation(visitor);
+    const isStarter = (target: string) => own.session(target).data.startedBy === visitor;
+    const conversation: Conversation = {
+      ...own,
+      ...(tool === "session_stop" && {
+        checkMode: (caller, target) => own.checkMode(caller, isStarter(target) ? visitor : target),
+      }),
+    };
+    return this.#call(entry, visitor, parsed.data, signal, conversation);
+  }
+
+  /** Sessions of another computer say what they may do now. */
+  modes(computer: string, claims: unknown[]): void {
+    for (const claim of claims) this.#remember(computer, claim);
+  }
+
+  /** The person chose another limit for the work of others. */
+  limitChanged(before: PermissionMode | undefined): void {
+    const limit = this.#options.most() ?? highestMode;
+    if (isHigher(before ?? highestMode, limit)) void this.#lowerStarted(undefined);
+  }
+
+  /** Follows a caller that may do less, or whose last word was forgotten. */
+  async #lowerStarted(starter: string | undefined): Promise<void> {
+    const { most, lowerStarted, clock } = this.#options;
+    const limit = starter === undefined ? most() : this.caller(starter)?.mode;
+    if (limit === undefined || (await lowerStarted(starter, limit))) return;
+    clock.setTimeout(() => void this.#lowerStarted(starter), lowerAgainMs);
   }
 
   /** One without a claim that this server understands gets the lowest mode. */
-  #remember(computer: string, given: unknown): string {
+  #remember(computer: string, given: unknown): { visitor: string; lowered?: Promise<void> } {
     const parsed = claimSchema.safeParse(given);
     const claim = parsed.data ?? { session: "unknown", mode: lowestMode, hops: 0, depth: 0 };
     const id = awaySessionId({ role: "from", computer, session: claim.session });
+    const before = this.#claims.get(id)?.mode ?? highestMode;
     this.#claims.delete(id);
     this.#claims.set(id, claim);
     if (this.#claims.size > maxKnownCallers) this.#claims.delete(this.#claims.keys().next().value!);
-    return id;
+    return {
+      visitor: id,
+      ...(isHigher(before, claim.mode) && { lowered: this.#lowerStarted(id) }),
+    };
   }
 
   #conversation(visitor: string, project?: StoredProject, agent = "") {
