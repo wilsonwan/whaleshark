@@ -23,6 +23,10 @@ export interface LinkedPlace extends NamedComputer {
   isOld?: true;
   /** Absent where a person can change nothing about it. */
   switches?: Record<LinkSwitch, LinkSwitchPlace>;
+  /** What it keeps beside the switches. Absent while that cannot be changed. */
+  settings?: Pick<Required<ComputerLinks>, "shares" | "turn" | "atOnce"> & {
+    most: ComputerLinks["most"];
+  };
   /** What is on there and was not confirmed in this app. */
   unconfirmed: LinkSwitch[];
   lines: string[];
@@ -86,7 +90,10 @@ function standing(
     switches[which].isOn &&
     !linked.switching.has(switchKey(computer, which)) &&
     !linked.confirmed[which].has(computer);
+  const { shares, turn, atOnce, most } = state;
+  const hasSettings = shares !== undefined && turn !== undefined && atOnce !== undefined;
   return {
+    ...(isReady && hasSettings && { settings: { shares, turn, atOnce, most } }),
     ...(!(isReady && isJoined) && { text: "Follows when it has joined the hub" }),
     switches,
     unconfirmed: linkSwitches.filter(isUnconfirmed),

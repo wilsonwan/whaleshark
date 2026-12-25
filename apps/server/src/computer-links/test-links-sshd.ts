@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ComputerLinks } from "@whaleshark/protocol";
+import type { ComputerLinks, Params } from "@whaleshark/protocol";
 import { expect } from "vite-plus/test";
 import { chooseItself, serverId } from "../hub/test-hub-sshd.ts";
 import { joined, slow } from "../hub/test-reach-sshd.ts";
@@ -43,7 +43,7 @@ export async function threeComputers(how?: Parameters<typeof joined>[3]) {
 export const press = (
   { app }: { app: ProtocolClient },
   hub: string,
-  switches: { uses?: boolean; takes?: boolean },
+  switches: Omit<Params<"computerLinks.switch">, "hub">,
 ) => app.client.call("computerLinks.switch", { hub, ...switches });
 
 interface LinkOptions {

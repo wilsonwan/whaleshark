@@ -1,5 +1,5 @@
 import { computerLinksFeature } from "@whaleshark/protocol";
-import { act, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test } from "vite-plus/test";
 import { hubFeatures } from "../test/hub";
 import { openPage } from "../test/hub-app";
@@ -138,4 +138,36 @@ test("shows what went wrong under the computer to look at", async () => {
   );
   expect(row("Lamp").getByText("Attic cannot be reached now.")).toBeTruthy();
   expect(row("Lamp").getByText("An earlier key is still on this computer.")).toBeTruthy();
+});
+
+test("a computer that shares its work or takes some has settings for that", async () => {
+  const { user, row, control, lamp, attic } = await openLinks();
+  expect(row("Lamp").getAllByRole("switch")).toHaveLength(2);
+  expect(row("Lamp").queryByRole("combobox")).toBeNull();
+
+  await user.click(control("Lamp", uses));
+  await user.click(await row("Lamp").findByRole("switch", { name: "Lamp Share the work" }));
+  await waitFor(() => expect(lamp.links().shares).toBe(true));
+
+  await user.click(control("Attic", takes));
+  await user.click(await row("Attic").findByRole("combobox", { name: "Attic Gets shared work" }));
+  await user.click(await screen.findByRole("option", { name: "Less often" }));
+  await waitFor(() => expect(attic.links().turn).toBe("less"));
+  await user.click(row("Attic").getByRole("combobox", { name: "Attic Permissions of that work" }));
+  await user.click(await screen.findByRole("option", { name: "At most: Accept edits" }));
+  await waitFor(() => expect(attic.links().most).toBe("accept-edits"));
+
+  const agents = within(row("Attic").getByRole("group", { name: "Attic: agents at once" }));
+  await user.click(agents.getByRole("button", { name: /larger/ }));
+  await waitFor(() => expect(attic.links().atOnce).toEqual({ chosen: 5, bySize: 4 }));
+  await user.click(await agents.findByRole("button", { name: /reset/ }));
+  await waitFor(() => expect(attic.links().atOnce).toEqual({ bySize: 4 }));
+});
+
+test("a computer whose server cannot choose has no settings for that", async () => {
+  const { user, row, control, attic } = await openLinks();
+  await act(async () => attic.tellLinks({ shares: undefined, turn: undefined, atOnce: undefined }));
+  await user.click(control("Attic", takes));
+  await waitFor(() => expect(attic.links().takes).toBe(true));
+  expect(row("Attic").queryByRole("combobox")).toBeNull();
 });

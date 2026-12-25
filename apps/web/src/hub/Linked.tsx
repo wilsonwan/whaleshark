@@ -8,6 +8,7 @@ import type { HubComputers, HubPicture } from "./computers";
 import { useLinked, useLinkedPicture } from "./context";
 import type { LinkedComputers } from "./linked-computers";
 import { linkSwitches } from "./linked-notes";
+import { WorkSettings } from "./WorkSettings";
 import { linkedPlaces, type LinkedPlace, type LinkedProblem } from "./linked-words";
 
 const labels = {
@@ -47,7 +48,7 @@ function Places({ hub, computer, picture, linked }: LinkedProps & { linked: Link
 }
 
 function LinkedRow({
-  place: { computer, name, text, isOld, switches, unconfirmed, lines, problems },
+  place: { computer, name, text, isOld, switches, settings, unconfirmed, lines, problems },
   linked,
 }: {
   place: LinkedPlace;
@@ -79,6 +80,14 @@ function LinkedRow({
             />
           ))
         : null}
+      {switches && settings ? (
+        <WorkSettings
+          heading={heading}
+          name={name}
+          place={{ switches, settings }}
+          onChange={(change) => void linked.set(computer, change)}
+        />
+      ) : null}
       {lines.map((line) => (
         <p key={line} className="px-3.5 pb-1.5 text-small text-muted wrap-anywhere">
           {line}

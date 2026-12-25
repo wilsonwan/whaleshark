@@ -40,6 +40,7 @@ import { runsInWsl } from "../wsl.ts";
 import type { AwayWork as SessionsAway } from "../sessions.ts";
 import type { ToolComputers } from "../tools/session-tools.ts";
 import type { ToolSessions } from "../tools/catalogue.ts";
+import { agentsBySize, type Described } from "./describe.ts";
 import { AwayWork, type AwayWorkOptions, type LinkedComputer } from "./away-work.ts";
 import { HubWay } from "./hub-way.ts";
 import { PeerLine } from "./peer-line.ts";
@@ -67,7 +68,7 @@ export interface HubForLinks {
 }
 
 /** What the links need of the sessions. */
-export type LinkedWork = Omit<AwayWorkOptions, "clock" | "log" | "linked"> &
+export type LinkedWork = Omit<AwayWorkOptions, "clock" | "log" | "linked" | "here" | "shares"> &
   Omit<
     VisitorsOptions,
     "clock" | "log" | "conversation" | "most" | "isLinked" | "send" | "sessions"
@@ -133,6 +134,7 @@ export class ComputerLinks {
     });
     this.#visitors = new Visitors({
       ...options.work,
+      describe: () => this.#describe(),
       sessions: options.work.toolSessions,
       clock,
       log,
@@ -140,7 +142,18 @@ export class ComputerLinks {
       isLinked: (computer) => this.#mayUseThis(computer),
       send: (computer, news) => this.#taker.tell(computer, news),
     });
-    this.#away = new AwayWork({ ...options.work, clock, log, linked: () => this.#linked() });
+    this.#away = new AwayWork({
+      ...options.work,
+      describe: () => this.#describe(),
+      clock,
+      log,
+      linked: () => this.#linked(),
+      here: () => ({
+        computer: options.id,
+        name: computerName(hostname(), options.displayName()),
+      }),
+      shares: () => !!this.#store.kept.shares,
+    });
     this.#taker = new Taker({
       run: (computer, asked, signal) => this.#visitors.run(computer, asked, signal),
       all: (computer) => this.#visitors.all(computer),
@@ -165,6 +178,12 @@ export class ComputerLinks {
       readAwaySession(id)?.role === "from" ? this.#visitors.caller(id) : this.#away.caller(id),
     running: (starter) => this.#away.running(starter),
   };
+
+  async #describe(): Promise<Described> {
+    const described = await this.#options.work.describe();
+    const { turn = "normal", atOnce = agentsBySize() } = this.#store.kept;
+    return { ...described, turn, atOnce };
+  }
 
   #mayUseThis(computer: string): boolean {
     const { takes, from, hub } = this.#store.kept;
@@ -217,9 +236,12 @@ export class ComputerLinks {
   }
 
   #state(): LinksState {
-    const { uses, takes, most, to, from, out } = this.#store.kept;
+    const { uses, takes, most, shares, turn, atOnce, to, from, out } = this.#store.kept;
     return {
       ...(most && { most }),
+      shares: !!shares,
+      turn: turn ?? "normal",
+      atOnce: { ...(atOnce && { chosen: atOnce }), bySize: agentsBySize() },
       hub: this.#options.hub.id,
       uses,
       takes,
@@ -270,10 +292,11 @@ export class ComputerLinks {
       throw new MethodError(errorCode.notAllowed, "This computer takes no work from others.");
   }
 
-  #switch({ hub, uses, takes, most }: ParsedParams<"computerLinks.switch">): void {
+  #switch({ hub, ...asked }: ParsedParams<"computerLinks.switch">): void {
+    const { uses, takes, most, shares, turn, atOnce } = asked;
     if (uses === false) this.#dropTo(() => true);
     if (takes === false) this.#dropFrom(() => true);
-    if (uses || takes) this.#checkHub(hub);
+    if (uses || takes || shares) this.#checkHub(hub);
     if (takes && this.#closed !== undefined)
       throw new MethodError(errorCode.notAllowed, this.#closed);
     this.#store.change({
@@ -281,6 +304,9 @@ export class ComputerLinks {
       ...(uses !== undefined && { uses }),
       ...(takes !== undefined && { takes }),
       ...(most !== undefined && { most: most ?? undefined }),
+      ...(shares !== undefined && { shares }),
+      ...(turn !== undefined && { turn }),
+      ...(atOnce !== undefined && { atOnce: atOnce ?? undefined }),
     });
     void this.#taker.open(this.#store.kept.takes);
     this.#changed();

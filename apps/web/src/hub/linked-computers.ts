@@ -46,6 +46,11 @@ export interface LinkedPicture {
   refusals: ReadonlyMap<string, JoinProblem>;
 }
 
+export type LinkSettings = Pick<
+  Params<"computerLinks.switch">,
+  "most" | "shares" | "turn" | "atOnce"
+>;
+
 export const switchKey = (computer: string, which: LinkSwitch) => `${computer} ${which}`;
 
 interface Followed {
@@ -594,6 +599,18 @@ export function createLinkedComputers({ hub, machines, storage }: LinkedComputer
     async press(computer: string, which: LinkSwitch, isOn: boolean) {
       if (isOn) await switchOn(computer, which);
       else switchOff(computer, which);
+    },
+
+    /** Changes what goes with the switches of a connected computer. */
+    async set(computer: string, change: LinkSettings) {
+      const hubId = used();
+      const one = openLinks().get(computer);
+      if (hubId === null || !one || one.state.hub !== hubId) return;
+      refusals.delete(computer);
+      const reply = await ask(one, "computerLinks.switch", { hub: hubId, ...change });
+      if ("problem" in reply && reply.problem) refusals.set(computer, reply.problem);
+      else await refresh(one);
+      look();
     },
 
     /** The person agrees here to what another device switched on. It changes nothing there. */

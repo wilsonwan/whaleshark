@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 import { hubLeadWord } from "../hub/program.ts";
 import { reachable, registerReachHooks, slow } from "../hub/test-reach-sshd.ts";
-import { startHub } from "../hub/test-hub-sshd.ts";
+import { chooseItself, serverId, startHub } from "../hub/test-hub-sshd.ts";
 import { holder, registerPhoneHooks, withoutSshd } from "../phones/test-phones-sshd.ts";
-import { root } from "../test-session-server.ts";
+import { connect, root } from "../test-session-server.ts";
 import {
   admitTo,
   lineOpens,
@@ -21,6 +21,24 @@ const greeting = '{"link":1}\n';
 describe.skipIf(withoutSshd)("Linked computers", { timeout: 90_000 }, () => {
   registerPhoneHooks();
   registerReachHooks();
+
+  test("nothing is shared at first, and a person sets how much a computer takes", async () => {
+    await startHub();
+    const app = await connect();
+    const state = () => linksOf({ app });
+    const { atOnce } = await state();
+    expect(await state()).toMatchObject({ shares: false, turn: "normal" });
+    expect(atOnce).toEqual({ bySize: expect.any(Number) });
+    await chooseItself(app);
+    const hub = await serverId(app);
+    const elsewhere = `${"9".repeat(8)}-0000-4000-8000-000000000000`;
+    await expect(press({ app }, elsewhere, { shares: true })).rejects.toThrow("Another hub");
+    await press({ app }, hub, { shares: true, turn: "less", atOnce: 3 });
+    const set = { shares: true, turn: "less" };
+    expect(await state()).toMatchObject({ ...set, atOnce: { ...atOnce, chosen: 3 } });
+    await press({ app }, hub, { atOnce: null });
+    expect(await state()).toMatchObject({ ...set, atOnce });
+  });
 
   test("nothing is linked before both switches are on, and off ends it on both sides", async () => {
     await startHub();

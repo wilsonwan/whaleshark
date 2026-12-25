@@ -19,6 +19,7 @@ import { maxResultBytes, type ToolOutcome } from "../tools/catalogue.ts";
 import {
   checkValues,
   countStart,
+  type AtHome,
   type Conversation,
   type StartInput,
   type ToolComputers,
@@ -26,13 +27,18 @@ import {
 import { awayStart } from "./away-start.ts";
 import { isWorking, type AwaySessionRow, type AwayStore } from "./away-store.ts";
 import type { PeerAnswer, PeerLine } from "./peer-line.ts";
-import { describedSchema } from "./describe.ts";
+import { describedSchema, type Described } from "./describe.ts";
+import { NowhereError, Sharing, type Given } from "./sharing.ts";
 import { visitorTools } from "./visitors.ts";
 import { maxReportLength, type Claim, type News, type Said } from "./wire.ts";
 
 const second = 1000;
 const askMs = 60 * second;
 const describeMs = 10 * second;
+/** Shorter than what the agents wait for a tool. */
+export const roomMs = 45 * second;
+/** The word for the computer that the server chooses. */
+const anyComputer = "any";
 /** Beyond what the tool itself waits. */
 const spareMs = 15 * second;
 /** A start may fetch from the remote. */
@@ -82,6 +88,10 @@ export interface AwayWorkOptions {
   log: (line: string) => void;
   /** The computers that the agents of this one may use. */
   linked: () => LinkedComputer[];
+  here: () => { computer: string; name: string };
+  describe: () => Promise<Described>;
+  /** Whether this server may choose the computer. */
+  shares: () => boolean;
   conversation: () => Conversation;
   sessions: () => Pick<Sessions, "reportFromAway" | "showAwayRun">;
   project: (id: string) => Promise<StoredProject | undefined>;
@@ -101,11 +111,23 @@ export class AwayWork implements ToolComputers {
   readonly #heard = new Map<string, Set<string>>();
   readonly #breaks = new Map<string, { timer: unknown; isSaid: boolean }>();
 
+  readonly #open = new Set<string>();
+  readonly sharing: Sharing;
+
   constructor(options: AwayWorkOptions) {
     this.#options = options;
+    this.sharing = new Sharing({
+      clock: options.clock,
+      here: options.here,
+      describeHere: options.describe,
+      linked: options.linked,
+      describe: (computer) =>
+        this.#describe(options.linked().find((one) => one.computer === computer)?.line),
+    });
   }
 
   stop(): void {
+    this.sharing.stop();
     for (const { timer } of this.#breaks.values()) this.#options.clock.clearTimeout(timer);
     this.#breaks.clear();
   }
@@ -140,9 +162,11 @@ export class AwayWork implements ToolComputers {
     caller: string,
     given: unknown,
     signal: AbortSignal,
-  ): Promise<ToolOutcome> | undefined {
+  ): Promise<ToolOutcome | AtHome> | undefined {
     const input = (given ?? {}) as Record<string, unknown>;
     const { computer: wanted, ...rest } = input;
+    if (wanted === anyComputer)
+      return this.#answer(caller, () => this.#startAnywhere(caller, rest, tool, signal));
     if (typeof wanted === "string")
       return this.#answer(caller, () => {
         const computer = this.#named(wanted);
@@ -180,15 +204,7 @@ export class AwayWork implements ToolComputers {
       const computers = await Promise.all(
         linked().map(async ({ computer, name, line, message }) => {
           const about = { computer: clean(name), id: computer };
-          const answer = await line?.ask(
-            { tool: "describe", claim: {}, input: {} },
-            describeMs,
-            signal,
-          );
-          const described =
-            answer && "text" in answer
-              ? describedSchema.safeParse(parsed(answer.text)).data
-              : undefined;
+          const described = await this.#describe(line, signal);
           if (!described)
             return {
               ...about,
@@ -221,6 +237,17 @@ export class AwayWork implements ToolComputers {
     });
   }
 
+  async #describe(
+    line: LinkedComputer["line"],
+    signal?: AbortSignal,
+  ): Promise<Described | undefined> {
+    const question = { tool: "describe", claim: {}, input: {} };
+    const answer = await line?.ask(question, describeMs, signal ?? new AbortController().signal);
+    return answer && "text" in answer
+      ? describedSchema.safeParse(parsed(answer.text)).data
+      : undefined;
+  }
+
   /** The word of a linked computer about the sessions that were started there. */
   said(computer: string, message: Extract<Said, { is: "news" | "told" }>): void {
     const heard = this.#heard.get(computer) ?? new Set();
@@ -240,10 +267,13 @@ export class AwayWork implements ToolComputers {
     const { clock, store } = this.#options;
     const broken = this.#breaks.get(computer);
     if (isOpen) {
+      this.#open.add(computer);
+      this.sharing.look();
       clock.clearTimeout(broken?.timer);
       this.#breaks.delete(computer);
       return;
     }
+    if (this.#open.delete(computer)) this.sharing.wentAway(computer);
     if (broken) return;
     const mark = { timer: undefined as unknown, isSaid: false };
     this.#breaks.set(computer, mark);
@@ -260,7 +290,9 @@ export class AwayWork implements ToolComputers {
 
   /** The person ended the link. */
   unlinked(computer: string): void {
-    this.lineChanged(computer, true);
+    this.#open.delete(computer);
+    this.#options.clock.clearTimeout(this.#breaks.get(computer)?.timer);
+    this.#breaks.delete(computer);
     this.#heard.delete(computer);
     for (const row of this.#options.store.working(computer))
       this.#end(
@@ -333,11 +365,13 @@ export class AwayWork implements ToolComputers {
       );
   }
 
-  async #answer(caller: string, run: () => Promise<ToolOutcome>): Promise<ToolOutcome> {
+  async #answer<T>(caller: string, run: () => Promise<T>): Promise<T | { error: string }> {
     try {
       this.#checkCaller(caller);
       return await run();
     } catch (error) {
+      if (error instanceof NowhereError)
+        return { error: `not_allowed: ${this.#plain(caller, error.message)}` };
       if (!(error instanceof MethodError)) throw error;
       const isOurs = error instanceof ActionError;
       const message = isOurs ? error.message : "The action could not be completed";
@@ -436,6 +470,67 @@ export class AwayWork implements ToolComputers {
     if (this.#known.size > maxKnown) this.#known.delete(this.#known.keys().next().value!);
   }
 
+  async #startAnywhere(
+    caller: string,
+    input: Record<string, unknown>,
+    tool: string,
+    signal: AbortSignal,
+  ): Promise<ToolOutcome | AtHome> {
+    if (tool !== "session_start" && tool !== "subagent_start")
+      throw new ActionError("invalid_input", "Give the name of one computer");
+    if (!this.#options.shares())
+      throw new ActionError(
+        errorCode.notAllowed,
+        "The user did not let this computer choose. Give a computer from computer_list, or none to work here",
+      );
+    const start = input as StartInput;
+    const wanted = {
+      project: await this.#keyElsewhere(caller, start),
+      agent: start.agent ?? this.#options.conversation().session(caller).data.agent,
+    };
+    const turn = await this.sharing.find(caller, wanted, roomMs, signal);
+    if (!turn)
+      throw new ActionError(errorCode.limitReached, "Too much work waits for a computer already");
+    if ("place" in turn)
+      return {
+        text: JSON.stringify({
+          started: false,
+          waiting: true,
+          place: turn.place,
+          note: "Every computer that could do this is full. Nothing was started. Make the same call again to wait on: your place is kept for two minutes. Without a computer it starts here at once.",
+        }),
+      };
+    const { computer, isHere, settled }: Given = turn.found;
+    if (isHere) return { settled };
+    try {
+      return await this.#start(this.#withId(computer), caller, start, tool, signal);
+    } finally {
+      settled();
+    }
+  }
+
+  /** What the project is called on the other computers. Undefined when they cannot do this work. */
+  async #keyElsewhere(caller: string, input: StartInput): Promise<string | undefined> {
+    try {
+      return (await this.#prepare(caller, input)).ask.key;
+    } catch (error) {
+      if (error instanceof ActionError) return undefined;
+      throw error;
+    }
+  }
+
+  async #prepare(caller: string, input: StartInput) {
+    const { conversation, project: read, repository } = this.#options;
+    const server = conversation();
+    const own = server.session(caller).data.project;
+    const id = input.project ?? own;
+    checkValues(server, caller, [input.project]);
+    const project = await read(id);
+    if (!project) throw new ActionError(errorCode.notFound, "No project has that id");
+    const target = id === own ? { session: caller } : { project: id };
+    return awayStart(server, caller, input, { project, repository: await repository(target) });
+  }
+
   async #start(
     computer: LinkedComputer,
     caller: string,
@@ -443,18 +538,10 @@ export class AwayWork implements ToolComputers {
     tool: string,
     signal: AbortSignal,
   ): Promise<ToolOutcome> {
-    const { conversation, project: read, repository, clock } = this.#options;
+    const { conversation, clock } = this.#options;
     const server = conversation();
     const isChild = tool === "subagent_start";
-    const id = input.project ?? server.session(caller).data.project;
-    const isOwnProject = id === server.session(caller).data.project;
-    checkValues(server, caller, [input.project]);
-    const project = await read(id);
-    if (!project) throw new ActionError(errorCode.notFound, "No project has that id");
-    const { ask, missing } = awayStart(server, caller, input, {
-      project,
-      repository: await repository(isOwnProject ? { session: caller } : { project: id }),
-    });
+    const { ask, missing } = await this.#prepare(caller, input);
     if (!isChild) countStart(server, caller);
     const ticket = isChild ? server.reserveChild(caller, signal) : undefined;
     try {

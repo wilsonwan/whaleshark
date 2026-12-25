@@ -1190,7 +1190,16 @@ function serverHandlers(
         .conversation()
         .active()
         .filter(({ data }) => data.state === "working");
-      return describe(projects.inOrder(), agents, working.length);
+      const isAtLimit = (agent: string) =>
+        !!limits
+          .latest(agent)
+          ?.windows.some(
+            ({ scope, percentUsed, resetsAt }) =>
+              scope === null &&
+              (percentUsed ?? 0) >= 100 &&
+              (resetsAt === null || resetsAt > sessionClock.now()),
+          );
+      return describe(projects.inOrder(), agents, working.length, isAtLimit);
     },
     observe: (changed) => parts.directory.observeSessions({ changed, log: parts.log }),
   };
