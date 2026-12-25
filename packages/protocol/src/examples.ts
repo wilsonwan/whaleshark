@@ -6092,6 +6092,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       protocol: 1,
       features: ["dictation", "portForwardStreams"],
       app: { name: "whaleshark-server", version: "0.0.1" },
+      now: 1766134800000,
     },
   ],
   request: [

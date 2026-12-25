@@ -244,7 +244,7 @@ export function ToolLine({
       </span>
       {waits ? null : status === "running" ? (
         <span className="shrink-0 text-muted">
-          <Elapsed start={workingSince(call)} />
+          <Elapsed step={workingSince(call)} />
         </span>
       ) : (
         <LineEnd call={call} failed={failed && !check} />
