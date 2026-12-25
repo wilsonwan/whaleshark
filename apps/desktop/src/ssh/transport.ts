@@ -33,7 +33,7 @@ export interface OpenOptions {
   kind: AttemptKind;
   /** The person is there to answer a question while the command starts. */
   person: boolean;
-  /** Runs a setup script beside the link that is up, where the program can do that. */
+  /** Runs beside the link that is up, or the sign-in that is kept, where the program can do that. */
   shared: boolean;
   /** Runs the command as the administrator there, where the program can do that unasked. */
   root?: boolean;

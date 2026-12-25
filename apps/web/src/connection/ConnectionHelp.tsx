@@ -1,14 +1,19 @@
 import { CircleCheck, CircleDashed, CircleMinus, CircleX, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useMachines, useMachinesStore } from "../machines/context";
+import { inSentence } from "../machines/name";
 import { checkSteps, type CheckStep } from "../machines/interface";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { Dialog } from "../ui/Dialog";
 import { Revealed } from "../ui/Revealed";
 import { checkLog, runCheck, stepsFor, type Step, type StepState } from "./check";
+import { InstallHere } from "./InstallHere";
+import { isMissing, useInstallStep } from "./ServerSetup";
 import { UpdateHere } from "./ServerUpdate";
 import { useDesktop } from "./setup-context";
+
+const answers: ReadonlySet<string> = new Set(["connected", "not-running", "incompatible"]);
 
 const icons: Record<StepState["outcome"], React.ReactNode> = {
   waiting: <CircleDashed className="text-subtle" />,
@@ -40,7 +45,7 @@ export function ConnectionHelp({
 }) {
   const store = useMachinesStore();
   const { machines } = useMachines();
-  const { app } = useDesktop();
+  const { app, setup } = useDesktop();
   const machine = machines.find((row) => row.id === id);
   const [steps, setSteps] = useState<Step[]>([]);
   const [running, setRunning] = useState(false);
@@ -62,8 +67,21 @@ export function ConnectionHelp({
     return () => controller.abort();
   }, [open, store, id, round]);
 
+  const installing = !!useInstallStep(id);
+  const lacksServer =
+    !running && steps.some(({ id, state }) => id === "server" && state.outcome === "failed");
+  const goesOn = lacksServer && !installing && !!machine && answers.has(machine.state.state);
+  useEffect(() => {
+    if (goesOn) setRound((count) => count + 1);
+  }, [goesOn]);
+
   if (!machine) return null;
-  const shown = steps.length ? steps : stepsFor(machine);
+  const canInstall =
+    lacksServer && !!setup && machine.kind === "ssh" && (installing || isMissing(machine.state));
+  const installs = canInstall && installing;
+  const shown = (steps.length ? steps : stepsFor(machine)).map((step) =>
+    installs && step.id === "server" ? { ...step, state: { outcome: "checking" as const } } : step,
+  );
   const failed = shown.find((step) => step.state.outcome === "failed");
   const message =
     !running && failed && "message" in machine.state && !checkSteps.includes(failed.id as CheckStep)
@@ -77,7 +95,7 @@ export function ConnectionHelp({
       footer={
         <>
           <Button
-            disabled={running}
+            disabled={running || installs}
             onClick={() => {
               void navigator.clipboard
                 ?.writeText(checkLog(machine, shown, app?.version ?? "unknown", new Date()))
@@ -88,7 +106,7 @@ export function ConnectionHelp({
           </Button>
           <Button
             variant="primary"
-            disabled={running}
+            disabled={running || installs}
             onClick={() => setRound((count) => count + 1)}
           >
             Check again
@@ -99,11 +117,13 @@ export function ConnectionHelp({
       <p className="mb-3 text-muted">
         {running
           ? "Checking each step in turn…"
-          : failed
-            ? `The step that fails: ${failed.label}.`
-            : shown.every((step) => step.state.outcome === "passed")
-              ? "Every step passed. The connection works."
-              : "No step failed."}
+          : installs
+            ? `Installing Whaleshark on ${inSentence(machine.name)}. The check goes on when it is done.`
+            : failed
+              ? `The step that fails: ${failed.label}.`
+              : shown.every((step) => step.state.outcome === "passed")
+                ? "Every step passed. The connection works."
+                : "No step failed."}
       </p>
       <ol aria-label="Steps" className="flex flex-col gap-2">
         {shown.map((step) => (
@@ -139,10 +159,13 @@ export function ConnectionHelp({
                   <Revealed text={message} />
                 </span>
               )}
-              {step.state.outcome === "failed" && (
+              {step.id === "server" && canInstall && (
+                <InstallHere state={{ ...machine.state, machine: machine.id }} />
+              )}
+              {step.state.outcome === "failed" && !canInstall && (
                 <span className="text-small font-medium text-primary">{step.state.advice}</span>
               )}
-              {step === failed && !running && (
+              {step === failed && !running && !canInstall && (
                 <UpdateHere machine={machine.id} updated={() => setRound((count) => count + 1)} />
               )}
             </span>

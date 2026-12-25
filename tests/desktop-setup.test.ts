@@ -733,6 +733,19 @@ describe("a connection that is being added", () => {
     expect([cancellable("download"), cancellable("install")]).toEqual([true, false]);
   });
 
+  test("another try by the app itself never asks to sign in", async () => {
+    const id = await add();
+    const retry = vi.spyOn(f.registry, "retry");
+    const begin = vi.spyOn(f.prompts, "begin");
+    expect(await f.setup.invoke("install", id, "again")).toMatchObject({
+      ok: true,
+      report: { current: version },
+    });
+    expect(retry.mock.calls).toEqual([[id, "background"]]);
+    expect(begin).not.toHaveBeenCalled();
+    expect(summary(id).adding).toBeUndefined();
+  });
+
   test("an unsupported system gets no install, and the report says why", async () => {
     f.remote({ OS: "Darwin" });
     const id = await add();
@@ -740,7 +753,6 @@ describe("a connection that is being added", () => {
     expect(reply).toMatchObject({ ok: true, report: { unsupported: expect.any(String) } });
     expect(reply).not.toHaveProperty("message");
     expect(existsSync(join(f.home, "downloads"))).toBe(false);
-    expect(summary(id).adding).toBeUndefined();
   });
 
   test("a service from a checkout is left alone, also when it is stopped", async () => {
@@ -780,7 +792,7 @@ describe("a connection that is being added", () => {
     expect(reply).not.toHaveProperty("message");
     expect(existsSync(join(f.home, "calls"))).toBe(false);
     expect(summary(id)).toMatchObject({ active: how === "cancel" });
-    expect(summary(id).adding).toBeUndefined();
+    expect(summary(id).adding).toBe(how === "cancel" ? undefined : true);
     expect(await f.setup.invoke("cancelInstall", id)).toMatchObject({ ok: false });
     end();
   });
@@ -790,11 +802,14 @@ describe("a connection that is being added", () => {
     const id = await add();
     const failed = await f.setup.invoke("install", id);
     expect(failed).toMatchObject({ ok: false, report: { current: null } });
-    expect(failed.message).toMatch(/^The server could not be downloaded\. Nothing was installed\./);
+    expect(failed.message).toMatch(
+      /^The server could not be downloaded\. Nothing was installed\. Check that .+ can reach github\.com\./,
+    );
     expect(failed.message).not.toMatch(/STEP|STAGED/);
-    expect(summary(id).adding).toBeUndefined();
+    expect(saved(id)?.adding).toBe(true);
     f.remote();
     expect(await f.setup.invoke("install", id)).toMatchObject({ ok: true });
+    expect(saved(id)).not.toHaveProperty("adding");
   });
 
   test("an app that closes in the middle goes on at its next start, with one install", async () => {

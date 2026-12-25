@@ -117,6 +117,7 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
       });
       const connection = new ServerConnection({
         openCarrier,
+        forgetSignIn: openCarrier.forgetSignIn,
         portForwardStreams: !platform.sshMultiplexing || entry().ownKey === true,
         socket,
         machine: id,

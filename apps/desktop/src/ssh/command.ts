@@ -4,7 +4,8 @@ import { checkEntry, sshHost, type MachineEntry } from "./entry";
 import { leadArguments } from "./askpass-protocol";
 import { runLimited, type Spawn } from "./run-limited";
 
-export const remoteCommand = `sh -c 'p="\${XDG_DATA_HOME:-}"; case "$p" in /*) ;; *) p="$HOME/.local/share";; esac; d="$p/whaleshark/server/current"; if [ -x "$d/node" ]; then exec "$d/node" "$d/lib/main.js" attach; else echo "WHALESHARK-ATTACH 1 not-installed"; fi'`;
+/** Without a server it waits for the end of its input, so that a sign-in can be kept. */
+export const remoteCommand = `sh -c 'p="\${XDG_DATA_HOME:-}"; case "$p" in /*) ;; *) p="$HOME/.local/share";; esac; d="$p/whaleshark/server/current"; if [ -x "$d/node" ]; then exec "$d/node" "$d/lib/main.js" attach; else echo "WHALESHARK-ATTACH 1 not-installed"; cat >/dev/null; fi'`;
 
 export function forcedOptions(
   controlPath: string | undefined,
@@ -93,6 +94,8 @@ export function sshArguments(
   controlPath: string | undefined,
   options: {
     setup?: "direct" | "client";
+    /** Goes through the control socket of an `ssh` that runs. */
+    shared?: boolean;
     platform?: Platform;
     person?: boolean;
     home?: string;
@@ -113,6 +116,7 @@ export function sshArguments(
   }
   const { host, user, port, identityFile } = checked.entry;
   const home = options.home ?? homedir();
+  const isClient = options.shared || options.setup === "client";
   return {
     ok: true,
     args: [
@@ -121,8 +125,8 @@ export function sshArguments(
       ...(options.trust ? trustOptions(options.trust, platform) : []),
       ...forcedOptions(
         platform.sshMultiplexing ? controlPath : undefined,
-        options.setup !== "client" && options.person,
-        platform.sshMultiplexing && options.setup === "client",
+        !isClient && options.person,
+        platform.sshMultiplexing && isClient,
         options.connectSeconds,
       ),
       ...(port === undefined ? [] : ["-p", String(port)]),

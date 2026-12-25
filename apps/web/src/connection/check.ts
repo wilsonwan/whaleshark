@@ -135,7 +135,9 @@ export function attemptResults(
 
 function settled(store: MachinesStore, id: string, signal: AbortSignal): Promise<MachineState> {
   return new Promise((resolve) => {
-    const current = () => store.get().machines.find((row) => row.id === id)?.state;
+    const row = () => store.get().machines.find((row) => row.id === id);
+    const current = () => row()?.state;
+    const before = row()?.failedAttempts;
     let seenConnecting = false;
     const finish = () => {
       stop();
@@ -146,7 +148,8 @@ function settled(store: MachinesStore, id: string, signal: AbortSignal): Promise
       const state = current();
       if (signal.aborted || !state) return finish();
       if (state.state === "connecting") seenConnecting = true;
-      else if (seenConnecting || state.state === "connected") finish();
+      else if (seenConnecting || state.state === "connected" || row()?.failedAttempts !== before)
+        finish();
     };
     const stop = store.subscribe(look);
     const timer = setTimeout(finish, attemptLimitMs);
