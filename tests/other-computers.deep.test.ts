@@ -23,6 +23,36 @@ import { until } from "./desktop-support";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
 useTwoComputers();
 
+test.skipIf(withoutSshd)(
+  "two servers let an unanswered request expire without renewing it",
+  async () => {
+    await shortenRequestsOnLathe(2000);
+    const three = await addComputer("Press", 3500);
+    const asks: string[] = [];
+    const { b } = await twoDevices({
+      b: {
+        knows: [one, three],
+        between: (server, machine) => ({
+          ...server,
+          request(method, params) {
+            if (method === "access.ask") asks.push(machine);
+            return server.request(method, params);
+          },
+        }),
+      },
+    });
+    await b.connected(three);
+    const { connecting } = await ask(b);
+    await until(
+      () => connecting.state().step === "ended" || asks.length > 2,
+      "both requests to expire",
+    );
+    expect(asks).toHaveLength(2);
+    expect(new Set(asks).size).toBe(2);
+    expect(connecting.state()).toMatchObject({ step: "ended", end: "expired" });
+  },
+);
+
 test.skipIf(withoutSshd)("a request that nobody answers ends by itself", async () => {
   await shortenRequestsOnLathe(2000);
   const { a, b } = await twoDevices();

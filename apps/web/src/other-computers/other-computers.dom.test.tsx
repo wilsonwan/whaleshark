@@ -260,6 +260,28 @@ test("Connect all stays open for the ones that were left out, and names them", a
   expect(within(dialog).queryByRole("button", { name: "Done" })).toBeNull();
 });
 
+test("Try again retries only the failed computer when both have the same name", async () => {
+  const first = listed(2, "Work");
+  const second = listed(3, "Work");
+  const { user, join } = await openConnections(
+    [first, second],
+    [
+      { state: "joined", id: "00000000000a" },
+      { state: "unreachable" },
+      { state: "joined", id: "00000000000b" },
+    ],
+  );
+  await user.click(within(await group()).getByRole("button", { name: "Connect all" }));
+  await screen.findByText("Work is connected.");
+  await user.click(button("Try again"));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: /Connect to/ })).toBeNull());
+  expect(join.mock.calls.map(([computer]) => computer.id)).toEqual([
+    first.id,
+    second.id,
+    second.id,
+  ]);
+});
+
 function showCards(cards: AccessCard[]) {
   const answer = vi.fn(async () => {});
   const dismiss = vi.fn();
