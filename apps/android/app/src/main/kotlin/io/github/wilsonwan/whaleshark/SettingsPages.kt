@@ -314,9 +314,9 @@ internal fun NewSessionsPage(
             }
         if (!all)
             NavRow(
-                "Default project trust",
+                "Default folder trust",
                 "default-trust",
-                "What a new project starts with",
+                "What a new folder starts with",
                 trustNames.getValue(settings.defaultProjectTrust),
                 enabled = enabled,
             ) {
@@ -324,7 +324,7 @@ internal fun NewSessionsPage(
             }
         if (!all && targets.sessions.connection?.features?.contains(PROJECT_PLACES) == true)
             NavRow(
-                "Folder for projects",
+                "Place for new folders",
                 "projects-folder",
                 "New folders and clones go into it",
                 (settings.projectsFolder ?: NEW_PROJECTS_FOLDER).marked(),
@@ -423,7 +423,7 @@ internal fun NewSessionsPage(
         }
         if (all)
             OfEachComputer(
-                "Every computer has its own writer of titles, permissions, project trust, port forwarding and power setting"
+                "Every computer has its own writer of titles, permissions, folder trust, port forwarding and power setting"
             )
         if (writer.presetSheet.open)
             PresetSheet(
@@ -440,9 +440,9 @@ internal fun NewSessionsPage(
                 }
             "folder" -> ProjectsFolderSheet(targets, close)
             "trust" ->
-                Sheet("Default project trust", close) {
+                Sheet("Default folder trust", close) {
                     Caption(
-                        "What a new project starts with",
+                        "What a new folder starts with",
                         Modifier.padding(horizontal = 24.dp),
                     )
                     Column(Modifier.padding(vertical = 8.dp)) {
@@ -464,7 +464,7 @@ internal fun NewSessionsPage(
 private fun ProjectsFolderSheet(targets: SettingsTargets, close: () -> Unit) {
     val connection = targets.sessions.connection ?: return
     FolderSheet(
-        "Folder for projects",
+        "Place for new folders",
         targets.sessions,
         connection,
         close,

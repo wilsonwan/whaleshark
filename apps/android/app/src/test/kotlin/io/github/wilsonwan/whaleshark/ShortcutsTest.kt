@@ -34,7 +34,7 @@ class RecentSessionsTest {
         assertEquals(
             listOf(
                 RecentSession("office", "c", "Working", "notes"),
-                RecentSession("laptop", "d", "New session", "Unknown project"),
+                RecentSession("laptop", "d", "New session", "Unknown folder"),
             ),
             recent,
         )

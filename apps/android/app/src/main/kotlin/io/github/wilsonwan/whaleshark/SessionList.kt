@@ -31,7 +31,7 @@ internal fun DirectorySnapshot.projectList(project: String?): ProjectList {
             .filter { it.session.archivedAt == null }
             .groupingBy { it.session.project }
             .eachCount()
-    val all = ProjectChoice(null, "All projects", counts.values.sum())
+    val all = ProjectChoice(null, "All folders", counts.values.sum())
     val projects =
         listOf(all) +
             entities.values

@@ -81,7 +81,7 @@ private fun List<RequestDetails.Approval>.countFiles() = flatMapTo(HashSet()) { 
 internal fun List<WaitingFile>.title(): String {
     val all = map { it.details }
     val files = all.countFiles()
-    val where = if (all.all { it.outside == true }) " outside the project" else ""
+    val where = if (all.all { it.outside == true }) " outside the folder" else ""
     val what = if (files == 1) "this file" else "$files files"
     return "${first().details.filesKind?.verb} $what$where?"
 }

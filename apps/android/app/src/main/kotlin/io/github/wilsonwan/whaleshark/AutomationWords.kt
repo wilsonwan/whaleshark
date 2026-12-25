@@ -187,7 +187,7 @@ internal fun agentMessage(values: AutomationValues, words: TimeWords): String = 
         if (name.isEmpty()) "Make an automation.\n\n" else "Make an automation named “$name”.\n\n"
     )
     values.time.time()?.let { append("When: ${words.time(it)}\n") }
-    append("Where: a new session in this project")
+    append("Where: a new session in this folder")
     if (values.target.worktree == true) append(", in its own worktree")
     if (values.prompt.isNotBlank()) append("\n\nIt asks:\n${values.prompt.trim()}")
     if (values.script.isNotBlank()) {

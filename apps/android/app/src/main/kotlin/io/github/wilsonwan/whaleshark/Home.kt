@@ -492,9 +492,9 @@ private fun HomeEmpty(
                 val source = known.first()
                 Quiet(
                     LineIcons.folder,
-                    "Add a project on ${source.name} to start a session.",
+                    "Add a folder on ${source.name} to start a session.",
                 )
-                Action("Add a project", "first-project", look = Look.FILLED) {
+                Action("Add a folder", "first-project", look = Look.FILLED) {
                     actions.addProject(source.id)
                 }
             }

@@ -31,7 +31,8 @@ private fun EmptyPage(
         next()
     }
 
-internal const val FORGE_IS_FOR = "Forge shows the PRs, issues and runs of your projects on GitHub."
+internal const val FORGE_IS_FOR =
+    "Forge shows the PRs, issues and runs that your folders have on GitHub."
 
 /** [add] is null while no computer can take a project. */
 @Composable
@@ -42,7 +43,7 @@ internal fun EmptyForge(outside: Boolean, add: (() -> Unit)?) =
     ) {
         if (add != null)
             Action(
-                if (outside) "Add one from GitHub" else "Add a project",
+                if (outside) "Add one from GitHub" else "Add a folder",
                 "forge-add",
                 look = Look.FILLED,
                 onClick = add,

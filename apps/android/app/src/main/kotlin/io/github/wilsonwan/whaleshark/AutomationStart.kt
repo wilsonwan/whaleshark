@@ -112,7 +112,7 @@ internal fun CreateWithAgent(
                 .padding(bottom = 12.dp)
         ) {
             Text(
-                "The agent makes the automation in a new session. Choose the project.",
+                "The agent makes the automation in a new session. Choose the folder.",
                 Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
@@ -160,7 +160,7 @@ internal fun CreateWithAgent(
                 }
             }
             if (projects == 0)
-                Text("Add a project first.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                Text("Add a folder first.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
         }
     }
     replace?.let { go ->

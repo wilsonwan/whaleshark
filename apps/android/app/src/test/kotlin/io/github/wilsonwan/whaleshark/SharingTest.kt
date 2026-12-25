@@ -140,7 +140,7 @@ class SharingShellTest : ShellFixture() {
         awaitTag("start-composer")
         tag("message").assertTextEquals("Mine\n\nLook at this")
         compose.onNodeWithText(HIDDEN_LEFT_OUT).assertExists()
-        tag("new-project").assertContentDescriptionEquals("Project: Demo")
+        tag("new-project").assertContentDescriptionEquals("Folder: Demo")
         assertNull(app.sharing.waiting)
         testScheduler.runCurrent()
         assertTrue(fake.calls.none { it.method.startsWith("sessions.") })

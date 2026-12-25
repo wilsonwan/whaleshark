@@ -119,7 +119,7 @@ private fun PathLine(files: SessionFiles) {
             val last = index == folders.size
             if (index > 0) Caption("/")
             Text(
-                if (index == 0) fileLabel("Project") else fileLabel(folders[index - 1]),
+                if (index == 0) fileLabel("Working folder") else fileLabel(folders[index - 1]),
                 Modifier.clip(RoundedCornerShape(8.dp))
                     .then(
                         if (last) Modifier.semantics { heading() }
@@ -200,7 +200,7 @@ private fun FileEntry.description() =
                 LinkKind.OUTSIDE -> "Link outside the working folder"
                 else -> "Link to other"
             }
-    } + (link?.target?.let { " → " + it.ifEmpty { "Project" } } ?: "")
+    } + (link?.target?.let { " → " + it.ifEmpty { "Working folder" } } ?: "")
 
 private fun iconOf(name: String) = if (isPictureName(name)) LineIcons.image else LineIcons.file
 

@@ -249,7 +249,7 @@ private fun Plus(
     }
     val rows: @Composable ColumnScope.() -> Unit = {
         if (input.listsFiles)
-            PlusRow("A file of the project", "add-project-file", LineIcons.atSign) {
+            PlusRow("A file from the folder", "add-project-file", LineIcons.atSign) {
                 open = false
                 write { begin('@') }
             }

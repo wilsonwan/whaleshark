@@ -68,7 +68,7 @@ class TogetherPanelTest : ConversationFixture() {
     @Test
     fun eachFileHasATickAndTheButtonCountsThem() = runTest {
         val machine = reads(3)
-        text("Read 3 files outside the project?").assertExists()
+        text("Read 3 files outside the folder?").assertExists()
         tag("file-0")
             .assertIsOn()
             .assertTextContains("file-1.ts")

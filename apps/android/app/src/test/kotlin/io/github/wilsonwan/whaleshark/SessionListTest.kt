@@ -151,7 +151,7 @@ class SessionListTest {
         val list = directory.projectList("project")
         assertEquals(
             listOf(
-                ProjectChoice(null, "All projects", 3),
+                ProjectChoice(null, "All folders", 3),
                 ProjectChoice("project", "app", 2),
                 ProjectChoice("z", "app", 1),
                 ProjectChoice("b", "Beta", 0),

@@ -62,7 +62,7 @@ internal fun ColumnScope.SideMenu(
         if (sources.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
             SectionHeading("Manage", side = 20.dp)
-            NavRow("Projects", "manage-projects", LineIcons.folder) { actions.open("projects") }
+            NavRow("Folders", "manage-projects", LineIcons.folder) { actions.open("projects") }
             NavRow("Agents", "manage-agents", LineIcons.squareTerminal) { actions.open("agents") }
             NavRow(
                 "Archived sessions",

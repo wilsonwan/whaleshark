@@ -291,7 +291,7 @@ private fun ForgeChips(
     ) {
         sheet(ForgeSheet.FILTER)
     }
-    HeaderChip("All", "forge-project-all", chosen == null, label = "All projects") {
+    HeaderChip("All", "forge-project-all", chosen == null, label = "All folders") {
         choose(null)
     }
     for (m in machines) for (source in m.sources) key(source.machine, source.project) {
@@ -441,7 +441,7 @@ private fun ForgeRows(
             }
         if (shown.isEmpty() && offline.isEmpty())
             item(key = "none", contentType = "empty") {
-                if (single) Quiet(LineIcons.anvil, "The chosen project is not available now.")
+                if (single) Quiet(LineIcons.anvil, "The chosen folder is not available now.")
                 else EmptyForge(outside = false, host?.let { { addProject(it) } })
             }
         items(
@@ -547,8 +547,8 @@ internal val outsideGitHub =
     setOf(ErrorCodes.NO_REMOTE, ErrorCodes.NOT_A_REPOSITORY, "not_on_forge")
 
 internal fun outsideText(code: String) =
-    if (code == "not_on_forge") "This project is not on GitHub. Only GitHub is supported for now."
-    else "There is nothing on GitHub for this project yet."
+    if (code == "not_on_forge") "This folder is not on GitHub. Only GitHub is supported for now."
+    else "There is nothing on GitHub for this folder yet."
 
 @Composable
 private fun GreyLine(text: String, tag: String, retry: () -> Unit) =

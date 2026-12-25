@@ -107,7 +107,7 @@ internal fun StartComposer(
         when {
             busy -> "Starting the session."
             offline != null -> offline.text
-            choices.project == null -> "Choose a project."
+            choices.project == null -> "Choose a folder."
             !form.worktree.ready ->
                 if (form.worktree.known) "Choose where to work."
                 else "Checking where the session can work."
@@ -313,9 +313,9 @@ private fun ProjectChip(
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     Chip(
-        current?.name ?: "Project",
+        current?.name ?: "Folder",
         "new-project",
-        label = "Project: ${current?.name ?: "none"}",
+        label = "Folder: ${current?.name ?: "none"}",
         icon = {
             if (current == null)
                 Icon(LineIcons.folder, contentDescription = null, Modifier.size(16.dp))
@@ -354,8 +354,8 @@ private fun ProjectSheet(
     val search = rememberTextFieldState()
     val query = search.text.trim()
     val found = projects.filter { it.name.contains(query, ignoreCase = true) }
-    Sheet("Project", close, tall = projects.size > LONG_LIST) {
-        if (projects.size > LONG_LIST) SheetSearch(search, "Search projects", "project-search")
+    Sheet("Folder", close, tall = projects.size > LONG_LIST) {
+        if (projects.size > LONG_LIST) SheetSearch(search, "Search folders", "project-search")
         LazyColumn(
             Modifier.weight(1f, fill = false).selectableGroup().testTag("new-project-options"),
             contentPadding = PaddingValues(vertical = 8.dp),
@@ -377,7 +377,7 @@ private fun ProjectSheet(
                 }
             }
             item {
-                NavRow("Add a project", "new-project-add", LineIcons.plus) {
+                NavRow("Add a folder", "new-project-add", LineIcons.plus) {
                     close()
                     actions.addProject()
                 }
