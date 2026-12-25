@@ -61,6 +61,13 @@ test("the program for guests and the one for Android devices are there whole, wi
   expect(bundleProblem(dir, x64)).toBe("guest/server.mjs is not part of the program for guests");
 });
 
+test("a bundle may name the program that lets guests in from outside, and never holds it", () => {
+  put({ ...good, "guest-way.json": "{}" });
+  expect(bundleProblem(dir, x64)).toBeUndefined();
+  put({ ...good, "whaleshark-guest-way-linux-x64": elf() });
+  expect(bundleProblem(dir, x64)).toContain("is not part of a bundle's layout");
+});
+
 test("a symbolic link is a problem", () => {
   put(good);
   symlinkSync("/bin/sh", join(dir, "lib", "link.js"));

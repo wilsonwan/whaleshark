@@ -4,6 +4,9 @@ import {
   type Guests as GuestsState,
   type SessionEntity,
 } from "@whaleshark/protocol";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
@@ -13,14 +16,16 @@ import type { Call } from "../methods.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
 import { Hider } from "./hide.ts";
-import { Guests } from "./index.ts";
+import { Guests, outsideFarewellMs } from "./index.ts";
 import type { GuestNotice } from "./own-copy.ts";
 import type { LinkOrder } from "./program/wire.ts";
 import { hashed } from "./test-guest.ts";
 import { PlayedSessions } from "./test-played-sessions.ts";
+import { playedSource, playedWay, wayAt, wayName, type PlayedWayLauncher } from "./way/test-way.ts";
 import { playedLauncher, type PlayedLauncher, type PlayedProgram } from "./test-launcher.ts";
 
 const hourMs = 60 * 60_000;
+const closed = { to: "here", is: "off", notes: [], signedIn: false };
 const session = "00000000-0000-4000-8000-000000000001";
 const other = "00000000-0000-4000-8000-000000000002";
 
@@ -28,15 +33,18 @@ let db: DatabaseSync;
 let clock: TestClock;
 let isHub: boolean;
 let launcher: PlayedLauncher;
+let way: PlayedWayLauncher;
 let guests: Guests;
 let directory: Directory;
 let notices: GuestNotice[];
 let states: GuestsState[];
 let played: PlayedSessions;
 let sharedOf: string[];
+let dataDir: string;
 
 beforeEach(() => {
   db = memoryDatabase();
+  dataDir = mkdtempSync(join(tmpdir(), "guests-"));
   clock = new TestClock();
   isHub = true;
   played = new PlayedSessions();
@@ -45,6 +53,7 @@ beforeEach(() => {
 afterEach(() => {
   void guests.stop();
   db.close();
+  rmSync(dataDir, { recursive: true, force: true });
 });
 
 const put = (id: string, changes?: Partial<SessionEntity["data"]>) => played.put(id, changes);
@@ -52,6 +61,13 @@ const put = (id: string, changes?: Partial<SessionEntity["data"]>) => played.put
 /** Starts the part of the server that knows the guests, on the database as it is. */
 function run() {
   launcher = playedLauncher();
+  way = playedWay(
+    (ask) =>
+      program()
+        .orderOf("number")
+        .find((order) => order.ask === ask)?.word,
+    () => clock.now(),
+  );
   notices = [];
   states = [];
   sharedOf = [];
@@ -71,10 +87,11 @@ function run() {
       isToken: () => false,
     }),
     launcher,
+    outside: { launcher: way, source: playedSource(), ask: async () => true },
     clock,
     home: "/home/robin",
     log: () => {},
-    dataDir: "/nowhere",
+    dataDir,
     hub: {
       id: null,
       get isHub() {
@@ -127,7 +144,7 @@ const sent = () =>
     .flatMap((order) => order.items.map(({ text }) => text));
 
 test("it is off until a person switches it on, and runs no program without a link", async () => {
-  expect(state()).toEqual({ on: false, links: [] });
+  expect(state()).toEqual({ on: false, links: [], outside: closed });
   expect((await refused(make))[0]).toBe(errorCode.notAllowed);
   on();
   expect(state().on).toBe(true);
@@ -289,7 +306,7 @@ test("a stop reaches the program at once and outlasts a restart", async () => {
   );
   void guests.stop();
   run();
-  expect(state()).toEqual({ on: true, links: [] });
+  expect(state()).toEqual({ on: true, links: [], outside: closed });
   await settle();
   expect(launcher.programs).toEqual([]);
 });
@@ -349,7 +366,7 @@ test("turning it off, moving the hub and archiving the session end the links", a
   on();
   await make();
   void guests.handlers["guests.switch"]({ on: false }, call);
-  expect(state()).toEqual({ on: false, links: [] });
+  expect(state()).toEqual({ on: false, links: [], outside: closed });
   on();
   await make();
   isHub = false;
@@ -357,7 +374,7 @@ test("turning it off, moving the hub and archiving the session end the links", a
   expect(state().links).toEqual([]);
   isHub = true;
   guests.hubChanged();
-  expect(state()).toEqual({ on: false, links: [] });
+  expect(state()).toEqual({ on: false, links: [], outside: closed });
   on();
   await make();
   put(session, { archivedAt: 5 });
@@ -374,7 +391,7 @@ test("a computer that stopped being the hub while the server was off has no link
   isHub = true;
   void guests.stop();
   run();
-  expect(state()).toEqual({ on: false, links: [] });
+  expect(state()).toEqual({ on: false, links: [], outside: closed });
 });
 
 test("a computer that becomes the hub later hears of a title, an archive and a removal", async () => {
@@ -500,4 +517,174 @@ test("a link ends for good once the page has another address", async () => {
   run();
   expect(state().links).toEqual([]);
   expect(db.prepare("SELECT count(*) AS n FROM guest_links").get()?.n).toBe(0);
+});
+
+const choose = (to: "here" | "network" | "anyone", more: object = {}) =>
+  guests.handlers["guests.outside"]({ to, forget: false, ...more }, call);
+const outside = () => state().outside;
+
+async function openOutside(to: "network" | "anyone" = "anyone"): Promise<void> {
+  await choose(to);
+  await settle();
+  await choose(to, { name: wayName });
+  await settle();
+  expect(outside()).toMatchObject({ to, is: "on" });
+}
+
+test("people outside are let in only where links are on, on the hub", async () => {
+  expect((await refused(() => choose("anyone")))[0]).toBe(errorCode.notAllowed);
+  isHub = false;
+  expect(outside()).toBeUndefined();
+  for (const to of ["here", "anyone"] as const)
+    expect((await refused(() => choose(to)))[0]).toBe(errorCode.notAllowed);
+  await settle();
+  expect(way.ways).toEqual([]);
+});
+
+test("a link has the public address once it is open, and the program knows no other link", async () => {
+  on();
+  const local = await make();
+  await openOutside();
+  expect(state().links).toEqual([]);
+  const { address } = await make();
+  expect(address).toMatch(new RegExp(`^${wayAt(443)}/#[\\w-]{16}\\.[\\w-]{43}$`));
+  await settle();
+  expect(links().at(-1)?.origin).toBe(wayAt(443));
+  expect(program().orderOf("allow").at(-1)?.origins).toEqual([
+    new URL(local.address).origin,
+    wayAt(443),
+  ]);
+  const said = JSON.stringify(way.ways.map(({ orders }) => orders));
+  expect(said).not.toContain(new URL(address).hash.slice(1));
+  expect(said).not.toContain(session);
+});
+
+test("the choice is told to the person's devices, without the name", async () => {
+  on();
+  await choose("anyone", { by: "00000000000a" });
+  expect(notices.at(-1)).toMatchObject({
+    cause: "guests-on",
+    title: "Guest links were opened to the outside",
+    text: "Anyone with a guest link can now watch what a link shows",
+    by: "00000000000a",
+  });
+  const count = notices.length;
+  await settle();
+  await choose("anyone", { name: wayName });
+  await choose("here");
+  expect(notices).toHaveLength(count);
+});
+
+test("a link is not made while the way in waits for a person", async () => {
+  on();
+  way.network.refusal = { why: "https", link: "https://login.tailscale.com/admin/dns" };
+  await choose("network");
+  await settle();
+  expect((await refused(make))[1]).toMatch(/^Links will have this name/);
+  await choose("network", { name: wayName });
+  await settle();
+  expect((await refused(make))[1]).toMatch(/^Switch on HTTPS/);
+  expect(state().links).toEqual([]);
+});
+
+test("it closes an hour after the last link, and opens again with the next", async () => {
+  on();
+  await openOutside();
+  const { link } = await make();
+  void guests.handlers["guests.stop"]({ link: link.id }, call);
+  for (let left = outsideFarewellMs - 5000; left > 0; left -= 5000) {
+    clock.advance(5000);
+    await sleep(0);
+  }
+  await settle();
+  expect(way.ways[0]?.killed).toBe(false);
+  clock.advance(5000);
+  expect(way.ways[0]?.killed).toBe(true);
+  expect(program().killed).toBe(true);
+  expect(outside()?.is).toBe("ready");
+  expect((await make()).address).toContain(wayAt(443));
+  expect(way.ways).toHaveLength(2);
+});
+
+test("links from outside go on after a restart, and so does the way in", async () => {
+  on();
+  await openOutside();
+  await make();
+  await guests.stop();
+  run();
+  await settle();
+  expect(state().links).toMatchObject([{ name: "Kim" }]);
+  expect(outside()).toMatchObject({ to: "anyone", is: "on", name: wayName });
+});
+
+test("a link that is renewed has the public address too, and none while nobody is let in", async () => {
+  on();
+  await openOutside();
+  const { link } = await make();
+  const renew = (id: string) =>
+    guests.handlers["guests.renew"]({ link: id }, call) as ReturnType<typeof make>;
+  const renewed = await renew(link.id);
+  expect(renewed.address).toContain(`${wayAt(443)}/#`);
+  way.ways[0]?.about("shut", { why: "old" });
+  await settle();
+  const [code, text] = await refused(() => renew(renewed.link.id));
+  expect(code).toBe(errorCode.failed);
+  expect(text).toMatch(/older than 90 days/);
+  expect(state().links.map(({ id }) => id)).toEqual([renewed.link.id]);
+});
+
+test("a restart without a link starts nothing", async () => {
+  on();
+  await openOutside();
+  await guests.stop();
+  run();
+  await settle();
+  expect(way.ways).toEqual([]);
+  expect(outside()).toMatchObject({ to: "anyone", is: "ready" });
+});
+
+test("another name of the device ends every link for good", async () => {
+  on();
+  await openOutside();
+  await make();
+  way.ways[0]?.runs({ name: "whaleshark-guests-1.kite.ts.net" });
+  await settle();
+  expect(state().links).toEqual([]);
+  way.ways[0]?.runs();
+  await settle();
+  expect(state().links).toEqual([]);
+  expect(outside()).toMatchObject({ is: "step", confirm: wayName });
+});
+
+test.each(["guests.switch", "another hub"])(
+  "%s off lets nobody outside in any more",
+  async (how) => {
+    on();
+    await openOutside();
+    await make();
+    if (how === "guests.switch") void guests.handlers["guests.switch"]({ on: false }, call);
+    else {
+      isHub = false;
+      guests.hubChanged();
+    }
+    expect(way.ways[0]?.killed).toBe(true);
+    isHub = true;
+    expect(outside()).toMatchObject({ to: "here", is: "off" });
+    expect(state().links).toEqual([]);
+    on();
+    await make();
+    expect(way.ways).toHaveLength(1);
+  },
+);
+
+test("a link says why nobody outside can open it", async () => {
+  on();
+  await openOutside();
+  await make();
+  way.ways[0]?.about("shut", { why: "old" });
+  await settle();
+  expect(state().links[0]?.problem).toMatch(/older than 90 days/);
+  void guests.handlers["guests.lookAgain"]({}, call);
+  await settle();
+  expect(state().links[0]?.problem).toBeUndefined();
 });

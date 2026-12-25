@@ -115,7 +115,7 @@ export async function runCli(argv: readonly string[], setup: ServerSetup): Promi
       break;
     case "uninstall":
       forgetUpdates(defaultServiceContext());
-      process.exitCode = uninstall(defaultServiceContext());
+      process.exitCode = uninstall(defaultServiceContext(), resolveDataDir(undefined));
       break;
     case "status":
       process.exitCode = await status(defaultServiceContext(), resolveDataDir(command.dataDir));

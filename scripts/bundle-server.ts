@@ -5,7 +5,7 @@ import { buildServerBundle, bundleDir, checkoutRoot, parseBundleArgs } from "./s
 const args = parseBundleArgs(process.argv.slice(2));
 if (typeof args === "string") {
   console.error(
-    `${args}\nUsage: node scripts/bundle-server.ts [--platform linux-x64|linux-arm64] [--build <id>]`,
+    `${args}\nUsage: node scripts/bundle-server.ts [--platform linux-x64|linux-arm64] [--build <id>] [--way <folder>]`,
   );
   process.exit(2);
 }
@@ -22,6 +22,7 @@ try {
     outDir: bundleDir(args.platform),
     platform: args.platform,
     buildId: args.buildId,
+    way: args.way,
     env: process.env,
     node: { ...download, version: runtime.version },
     library,

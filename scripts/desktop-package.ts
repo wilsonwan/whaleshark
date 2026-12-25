@@ -123,13 +123,22 @@ export function ownBuild(list: string | undefined, env: NodeJS.ProcessEnv, cwd =
   return commit.status === 0 ? commit.stdout.trim() : "source";
 }
 
+/** `way` is the folder with the packed programs that let guests in from outside. */
+export function serverArgs(build: string | undefined, way: string | undefined): string[] {
+  return ["bundle:server", ...(build ? ["--build", build] : []), ...(way ? ["--way", way] : [])];
+}
+
 export async function packageDesktop(args: string[], list = process.env.WHALESHARK_RELEASE_LIST) {
-  const { values } = parseArgs({ args, options: { build: { type: "string" } } });
+  const { values } = parseArgs({
+    args,
+    options: { build: { type: "string" }, way: { type: "string" } },
+  });
   const build = values.build ?? ownBuild(list, process.env);
   if (build !== undefined && list !== undefined)
     throw Error("A release list cannot be used with --build");
   const version = bundleVersion(desktop.version, build, process.env);
   if (process.platform === "win32") {
+    if (values.way !== undefined) throw Error("The Windows app holds no server for --way");
     const { program, args: argsForBuild } = windowsBuild(
       build,
       list,
@@ -139,9 +148,7 @@ export async function packageDesktop(args: string[], list = process.env.WHALESHA
     execFileSync(program, argsForBuild, { stdio: "inherit", shell: false });
   } else {
     execFileSync("pnpm", ["build"], { stdio: "inherit" });
-    execFileSync("pnpm", ["bundle:server", ...(build ? ["--build", build] : [])], {
-      stdio: "inherit",
-    });
+    execFileSync("pnpm", serverArgs(build, values.way), { stdio: "inherit" });
   }
   await buildImage(version, list);
 }

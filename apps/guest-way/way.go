@@ -100,6 +100,8 @@ type way struct {
 	letting atomic.Bool
 
 	gate *gate
+	// opening is the gate that waits for its certificate, or nil.
+	opening *gate
 	// stop ends the work of opening a gate, or is nil.
 	stop     context.CancelFunc
 	visiting bool
@@ -223,6 +225,9 @@ func (w *way) start() {
 		Dir: w.folder.device(), Hostname: hostname, ControlURL: w.edition.control, Logf: quiet, UserLogf: quiet,
 	}
 	err := w.within(func(context.Context) error { return w.server.Start() })
+	if err == nil {
+		err = limitBuffers(w.server)
+	}
 	if err == nil {
 		w.tailscale, err = w.server.LocalClient()
 	}
@@ -370,18 +375,22 @@ func (w *way) port(to audience) uint16 {
 	return 0
 }
 
-// check closes the gate when something changed that a person did not agree to.
+// check closes the gate, or ends its opening, when something changed that a person did not agree to.
 func (w *way) check() {
 	if file, err := os.Open(nameFiles[0]); err == nil {
 		file.Close()
 	} else if errors.Is(err, fs.ErrPermission) {
 		w.end(namesChanged)
 	}
-	if w.gate == nil {
+	agreed := w.gate
+	if agreed == nil {
+		agreed = w.opening
+	}
+	if agreed == nil {
 		return
 	}
-	reason := w.obstacle(w.gate.to, w.gate.name)
-	if reason == "" && w.state.State == "running" && w.gate.to == anyone && ipn.CheckFunnelPort(w.gate.port, w.self) != nil {
+	reason := w.obstacle(agreed.to, agreed.name)
+	if reason == "" && w.state.State == "running" && agreed.to == anyone && ipn.CheckFunnelPort(agreed.port, w.self) != nil {
 		reason = noPort
 	}
 	if reason != "" {
@@ -430,6 +439,7 @@ func (w *way) open(to audience, name string) {
 	w.stop = cancel
 	w.letting.Store(true)
 	opening := &gate{to: to, name: name, port: w.port(to)}
+	w.opening = opening
 	go w.prepare(ctx, opening)
 }
 
@@ -517,7 +527,7 @@ func (w *way) begin(opening *gate, settings *tls.Config) {
 		w.refuse(notOpened)
 		return
 	}
-	w.gate = opening
+	w.gate, w.opening = opening, nil
 	w.speaker.say(openedAnswer{"opened", w.opens, opening.to, opening.name, opening.port})
 	own := w.own
 	go func() {
@@ -535,6 +545,7 @@ func (w *way) begin(opening *gate, settings *tls.Config) {
 // cannot close.
 func (w *way) close() {
 	w.letting.Store(false)
+	w.opening = nil
 	if w.stop != nil {
 		w.stop()
 		w.stop = nil

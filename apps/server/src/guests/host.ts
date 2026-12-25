@@ -1,7 +1,8 @@
 import type { SessionClock } from "../timeline.ts";
 import { answerSchema } from "./answers.ts";
 import { Allowance } from "./bounds.ts";
-import { Door, Violation } from "./door.ts";
+import type { Audience } from "./addresses.ts";
+import { Door, Violation, type Entrance } from "./door.ts";
 import { LocalWay, localOrigin } from "./local-way.ts";
 import { NotKeptIn, type Launcher, type Started } from "./launch.ts";
 import {
@@ -67,6 +68,8 @@ export interface HostOptions {
   /** The port the links name, or 0 while there is none. */
   port: () => number;
   listening: (port: number) => void;
+  /** The address of the page for people outside of this computer, or undefined. */
+  outside?: () => string | undefined;
   /** The program is proven and serves. Now it can be told its links. */
   up: () => void;
   answered: (answer: GuestAnswer) => void;
@@ -117,6 +120,25 @@ export class Host {
 
   get connections(): number {
     return this.#door.connections;
+  }
+
+  /** A way in beside the one on this computer. */
+  entrance(audience: Audience): Entrance {
+    return this.#door.entrance(audience);
+  }
+
+  takeTurnedAway(): number {
+    return this.#door.takeTurnedAway();
+  }
+
+  /** Call it when the address for people outside is another one, or there is none any more. */
+  moved(): void {
+    this.send({ kind: "allow", origins: this.#origins });
+  }
+
+  get #origins(): string[] {
+    const outside = this.#options.outside?.();
+    return [localOrigin(this.#way.port ?? 0), ...(outside === undefined ? [] : [outside])];
   }
 
   /** Starts the program where it does not run, also one that was given up. */
@@ -183,6 +205,7 @@ export class Host {
       },
       answered: this.#options.answered,
       proved: this.#options.proved,
+      origins: () => this.#origins,
       failed: (why, words, lasted) => {
         if (this.#run !== run) return;
         this.#run = undefined;
@@ -243,6 +266,7 @@ interface RunOptions {
   up: () => void;
   answered: (answer: GuestAnswer) => void;
   proved: HostOptions["proved"];
+  origins: () => string[];
   /** `words` are of the start alone: what the program says after a guest reached it is unread. */
   failed: (why: string, words: string, lasted: number) => void;
 }
@@ -389,7 +413,7 @@ class Run {
       const open = unproven(answer.proof, true);
       if (open.length) return this.#fail(unprovenText, `last: ${open.join(", ")}`);
       this.phase = "beginning";
-      this.send({ kind: "begin", origins: [localOrigin(this.#port)] });
+      this.send({ kind: "begin", origins: this.#options.origins() });
     } else if (this.phase === "beginning" && answer.kind === "up") {
       clock.clearTimeout(this.#timer);
       this.phase = "up";
