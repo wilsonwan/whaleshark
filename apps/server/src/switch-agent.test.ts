@@ -1,9 +1,12 @@
-import { expect, test, vi } from "vite-plus/test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import type { AgentCheck, AgentAdapter, UsageEvent } from "./adapter.ts";
 import { AttachmentStore } from "./attachments/store.ts";
 import { SessionStore } from "./session-store.ts";
 import { maxHeldArchived, idleCloseMs, type Sessions } from "./sessions.ts";
 import { everyMode, testAdapter } from "./test-sessions.ts";
+import { temporaryFolder } from "./test-support.ts";
 import { projectId, setup, tick } from "./tools/test-secrets.ts";
 import { setup as tools } from "./tools/test-session-tools.ts";
 import { usageReport } from "./usage/report.ts";
@@ -42,7 +45,7 @@ function barrier<T = void>() {
   });
   return { release, fail, promise };
 }
-function scene(db?: ReturnType<typeof setup>["db"]) {
+function scene(db?: ReturnType<typeof setup>["db"], dataDir?: string) {
   const other = testAdapter("other", everyMode.slice(0, 2), {
     commands: true,
     images: false,
@@ -50,7 +53,7 @@ function scene(db?: ReturnType<typeof setup>["db"]) {
     limitStop: true,
   });
   const second: AgentAdapter = { ...other.adapter, name: "Other agent", tools: "http" };
-  const h = setup({ db, others: [second], continueAfterLimit: true });
+  const h = setup({ db, dataDir, others: [second], continueAfterLimit: true });
   Object.assign(h.adapter.capabilities, {
     commands: true,
     limitStop: true,
@@ -444,7 +447,9 @@ test.each(["Test agent", "Other agent"])(
 test.each(["check", "close"])(
   "a claim during %s refuses overlapping operations and keeps an upload pending",
   async (stage) => {
-    const h = scene();
+    const { path, remove } = await temporaryFolder();
+    onTestFinished(remove);
+    const h = scene(undefined, path);
     const session = await h.started();
     h.report(done);
     const gate = barrier();
@@ -455,7 +460,10 @@ test.each(["check", "close"])(
     });
     await tick();
     const attachments = new AttachmentStore(h.db);
-    for (const kind of ["image", "file"] as const)
+    for (const kind of ["image", "file"] as const) {
+      const folder = join(path, "attachments", kind);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, kind), "12345");
       attachments.insert({
         id: kind,
         file: kind,
@@ -465,6 +473,7 @@ test.each(["check", "close"])(
         mediaType: kind === "image" ? "image/png" : null,
         since: h.clock.now(),
       });
+    }
     for (const delivery of ["queue", "start", "steer"] as const)
       expect(() =>
         h.sessions.send({ session, text: "", delivery, attachments: ["image"] }),

@@ -81,7 +81,8 @@ async function setup(program: string, options: Partial<EmulatorComputer> = {}) {
     rmSync(home, { recursive: true });
   });
   await until(() => devices.length > 0, "the first list");
-  const lines = () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : []);
+  const lines = () =>
+    existsSync(calls) ? readFileSync(calls, "utf8").split("\n").filter(Boolean) : [];
   /** Lets adb find the device, whose system is up. */
   const boot = (serial: string, onPowerOff: () => void = () => {}) =>
     adb.set({

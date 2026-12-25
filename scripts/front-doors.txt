@@ -203,7 +203,6 @@ dictation/microphone.ts <- composer/dictate.ts
 dictation/microphone.ts <- composer/recording.ts
 dictation/microphone.ts <- conversation/VoiceConversation.dom.test.tsx
 dictation/microphone.ts <- conversation/ports.ts
-dictation/mock-source.ts <- composer/Dictation.dom.test.tsx
 dictation/mock-source.ts <- composer/learning.test.ts
 dictation/mock-source.ts <- conversation/VoiceConversation.dom.test.tsx
 dictation/mock-source.ts <- machines/workspace.ts
@@ -618,12 +617,10 @@ new-session/memory.ts <- forge/Forge.dom.test.tsx
 new-session/memory.ts <- forge/Start.tsx
 new-session/memory.ts <- machines/memory.ts
 new-session/memory.ts <- machines/workspace.dom.test.tsx
-new-session/memory.ts <- palette/steps.tsx
 new-session/memory.ts <- projects/Clones.dom.test.tsx
 new-session/memory.ts <- schedules/Editor.tsx
 new-session/memory.ts <- schedules/Schedules.dom.test.tsx
 new-session/memory.ts <- shell/SessionView.tsx
-new-session/memory.ts <- start/GettingStarted.tsx
 new-session/memory.ts <- test/app.tsx
 new-session/memory.ts <- worktrees/SessionWorktree.tsx
 new-session/models.ts <- agent-line/AgentPicker.tsx

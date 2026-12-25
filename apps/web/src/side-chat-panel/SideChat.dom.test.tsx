@@ -1,6 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
-import { createMockDictationSource } from "../dictation/mock-source";
 import { useFastClock } from "../test/fast-clock";
 import { failed, noCapabilities, ok } from "../sessions";
 import { agentWith, allCapabilities, createAgentSource, deferred } from "../test/agents";
@@ -11,6 +10,7 @@ import {
   showView,
   sideReply,
   type MockSource,
+  createMockDictationSource,
 } from "../test/app";
 import { project, session, T0 } from "../test/sessions";
 import { canHaveSideChat } from "../side-chat";

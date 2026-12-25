@@ -5,7 +5,15 @@ export { EndButton, sendHints, sendWaits } from "./EndButton";
 export { activeRecording, finishBeforeSend } from "./dictate";
 export { DictatedField } from "./DictatedField";
 export { ExcerptChips } from "./ExcerptChips";
-export { Draft, draftFor, keepWords, machineOf, sessionDraft, uploaded } from "./drafts";
+export {
+  Draft,
+  draftFor,
+  hiddenKeyText,
+  keepWords,
+  machineOf,
+  sessionDraft,
+  uploaded,
+} from "./drafts";
 export { joinExcerpts, withExcerpts, type Excerpt } from "./excerpts";
 export { useAsk } from "./ask";
 export { useAttach } from "./attach";

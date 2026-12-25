@@ -39,7 +39,6 @@ import {
 import { shownHunks } from "../requests/model";
 import { useSavedSetting } from "../saved-settings";
 import { agentRunning, type Outcome, type Session } from "../sessions";
-import { startsTurn } from "../timeline/model";
 import { pathInside, useSessionFolder } from "../timeline/session-folder";
 import { useEarlier, useFeed } from "../timeline/use-feed";
 import { Button } from "../ui/Button";
@@ -53,7 +52,13 @@ import { commentsOf, type SessionComments } from "./comments";
 import { useEarlierEdits, withEarlier } from "./earlier-edits";
 import { Filling, useDrawn } from "./filling";
 import { CommentedDiffs } from "./LineNotes";
-import { changeRanges, rangeLabels, recordedChanges, type ChangeRange } from "./model";
+import {
+  changeRanges,
+  holdsTurnStart,
+  rangeLabels,
+  recordedChanges,
+  type ChangeRange,
+} from "./model";
 import { revealed, useReveal, type Reveal } from "./reveal";
 import { seenFilesOf, stampOf, useMark, type SeenFiles } from "./seen";
 
@@ -372,7 +377,7 @@ function Recorded({
   const { timeline, loadingOlder } = view;
   const { edits, retry: retryEdits } = useEarlierEdits(session.id, feed, view, range === "session");
   const wanted =
-    range === "session" ? edits.kind === "unsupported" : !timeline.items.some(startsTurn);
+    range === "session" ? edits.kind === "unsupported" : !holdsTurnStart(timeline.items);
   const load = range === "session" ? loadAll : loadOlder;
   const { failed, retry } = useEarlier(timeline, loadingOlder, wanted, load);
   if (failed || edits.kind === "failed")
