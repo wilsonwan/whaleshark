@@ -52,6 +52,12 @@ private fun FilterField(
         val latest = value().orEmpty()
         if (field.text.toString() != latest) field.setTextAndPlaceCursorAtEnd(latest)
     }
+    val latestChange by rememberUpdatedState(change)
+    LaunchedEffect(field) {
+        // Undo and redo change the text without the input transformation.
+        snapshotFlow { field.text.toString() }
+            .collect { if (it != value().orEmpty()) latestChange(it.ifEmpty { null }) }
+    }
     OutlinedTextField(
         field,
         Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("field-$label").semantics {
