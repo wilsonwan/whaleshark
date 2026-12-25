@@ -22,7 +22,7 @@ export const state = ({ client }: ProtocolClient): Promise<HubState> =>
   client.call("hub.subscribe", {});
 
 /** A computer with its own server and its own SSH server, which joined the hub. */
-export async function joined(hubApp: ProtocolClient, name: string) {
+export async function joined(hubApp: ProtocolClient, name: string, joins = joinHub) {
   const home = join(root, `${name}-home`);
   const data = join(root, `${name}-data`);
   mkdirSync(join(home, ".ssh"), { recursive: true, mode: 0o700 });
@@ -39,7 +39,7 @@ export async function joined(hubApp: ProtocolClient, name: string) {
   ends.push(() => app.close());
   const hub = await serverId(hubApp);
   await chooseHub(app, hub);
-  const computer = await joinHub(hubApp, app, name);
+  const computer = await joins(hubApp, app, name);
   await app.client.call("hub.reach", { hub, on: true });
   return { app, computer, own, device, home, server };
 }

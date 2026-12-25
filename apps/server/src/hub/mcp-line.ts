@@ -4,7 +4,13 @@ import { osReason } from "../exit.ts";
 import { hubChanged } from "../record/hub.ts";
 import { record } from "../record/index.ts";
 import type { SessionClock } from "../timeline.ts";
-import { openLineToHub, telling, type NoLine, type startSsh, type Way } from "./courier.ts";
+import {
+  atEachAddress,
+  openLineToHub,
+  type NoLine,
+  type startSsh,
+  type WayToHub,
+} from "./courier.ts";
 import { maxCalls } from "./mcp-counter.ts";
 import { maxReplyBytes, readReply, type HubReply, type HubServer } from "./mcp-replies.ts";
 import { LineReader, maxRequestBytes, type McpRequest } from "./mcp-requests.ts";
@@ -12,6 +18,7 @@ import type { Outcome } from "./mcp-session.ts";
 import { hubMcpWord } from "./program.ts";
 
 type Refusal = NoLine;
+type Child = ReturnType<typeof startSsh>;
 /** `new` until the hub was asked. Every other word than `open` says why it cannot be used. */
 export type LineState = "new" | "open" | Refusal;
 
@@ -33,8 +40,8 @@ const unreachable = { failure: "The hub cannot be reached now." };
 export interface HubLineOptions {
   clock: SessionClock;
   log: (line: string) => void;
-  /** The folder of the key, and how to reach the hub, once this computer joined. */
-  way: () => (Pick<Way, "user" | "addresses"> & { folder: string }) | undefined;
+  /** How to reach the hub, once this computer joined. */
+  way: () => WayToHub | undefined;
   /** Hears of the servers that this computer may use now. */
   servers: (servers: HubServer[]) => void;
   changed: () => void;
@@ -53,7 +60,7 @@ export class HubLine {
   readonly #options: HubLineOptions;
   readonly #running = new Map<number, Question>();
   #waiting: Question[] = [];
-  #child: ReturnType<typeof startSsh> | undefined;
+  #child: Child | undefined;
   #opening: Promise<boolean> | undefined;
   #stopped = new AbortController();
   #refusedAt: number | undefined;
@@ -155,18 +162,16 @@ export class HubLine {
     this.#child?.stdin.write(`${JSON.stringify(request)}\n`);
   }
 
-  async #open(to: NonNullable<ReturnType<HubLineOptions["way"]>>, signal: AbortSignal) {
-    let failure: Refusal = "unreachable";
-    for (const address of to.addresses) {
-      const state = await this.#try(to, address, signal);
-      if (signal.aborted) return false;
-      if (state === "open") return true;
-      if (!telling.includes(state)) {
-        failure = state;
-        break;
-      }
-      if (telling.indexOf(state) < telling.indexOf(failure)) failure = state;
-    }
+  async #open(way: WayToHub, signal: AbortSignal) {
+    const failure = await atEachAddress(
+      way,
+      async (address, connectSeconds) => ({
+        state: await this.#try({ way, address, word: hubMcpWord }, { signal, connectSeconds }),
+      }),
+      signal,
+    );
+    if (signal.aborted) return false;
+    if (failure === "open") return true;
     if (refusals.includes(failure)) this.#refusedAt = this.#options.clock.now();
     this.#options.log(`Cannot use the MCP servers of the hub: ${failure}`);
     hubChanged("mcp", failure);
@@ -175,20 +180,19 @@ export class HubLine {
   }
 
   #try(
-    { folder, user }: { folder: string; user: string },
-    address: Way["addresses"][number],
-    signal: AbortSignal,
+    question: Parameters<typeof openLineToHub>[0],
+    { signal, connectSeconds }: { signal: AbortSignal; connectSeconds: number },
   ): Promise<"open" | Refusal> {
     const { clock, start } = this.#options;
     return new Promise((resolve) => {
-      let child: ReturnType<typeof startSsh>;
+      const attempt = new AbortController();
       const reader = new LineReader(maxReplyBytes);
-      const late = clock.setTimeout(() => child?.kill("SIGKILL"), openMs);
+      const late = clock.setTimeout(() => attempt.abort(), openMs);
       const settle = (state: "open" | Refusal) => {
         clock.clearTimeout(late);
         resolve(state);
       };
-      const receive = (chunk: Buffer) => {
+      const receive = (child: Child, chunk: Buffer) => {
         for (const line of reader.push(chunk) ?? [undefined]) {
           const reply = line && readReply(line);
           if (!reply) {
@@ -203,21 +207,22 @@ export class HubLine {
           if (reply.is === "servers") settle("open");
         }
       };
-      const opened = (rest: Buffer) => {
-        child.stdout.on("data", receive);
-        if (rest.length) receive(rest);
-      };
-      const ended = (why: Refusal | undefined) => {
-        settle(why ?? "failed");
-        if (this.#child === child) this.#end("unreachable");
+      let opened: Child | undefined;
+      const events = {
+        opened: (child: Child, rest: Buffer) => {
+          opened = child;
+          child.stdout.on("data", (chunk: Buffer) => receive(child, chunk));
+          if (rest.length) receive(child, rest);
+        },
+        ended: (why: Refusal | undefined) => {
+          settle(why ?? "failed");
+          if (opened && this.#child === opened) this.#end("unreachable");
+        },
       };
       try {
-        child = openLineToHub(
-          { folder, user, address, word: hubMcpWord },
-          `${JSON.stringify(opening)}\n`,
-          { opened, ended },
-          { signal, start },
-        );
+        const both = AbortSignal.any([signal, attempt.signal]);
+        const first = `${JSON.stringify(opening)}\n`;
+        openLineToHub(question, first, events, { signal: both, start, connectSeconds });
       } catch (error) {
         this.#options.log(`Could not start ssh for the MCP servers of the hub: ${osReason(error)}`);
         settle("failed");
@@ -225,7 +230,7 @@ export class HubLine {
     });
   }
 
-  #opened(child: ReturnType<typeof startSsh>): void {
+  #opened(child: Child): void {
     this.#child = child;
     this.#told = undefined;
     this.#refusedAt = undefined;
