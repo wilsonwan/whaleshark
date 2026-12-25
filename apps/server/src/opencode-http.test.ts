@@ -1787,6 +1787,88 @@ test("changed commands replace the list in full, malformed and repeated lists le
   await f.session.close();
 });
 
+test.each(["event", "inbox", "history", "interrupted"])(
+  "only a delivered command supplies a fork point (%s)",
+  async (source) => {
+    const inbox = pendingReply();
+    const item = {
+      type: "user",
+      id: "msg_review",
+      sessionID: "ses_a",
+      time: { created: new TestClock().now() },
+    };
+    const f = transport({
+      route(path, init) {
+        if (path === "/command") return Response.json({ data: [{ name: "review" }] });
+        if (path === "/config") return Response.json([]);
+        if (path.endsWith("/command")) return new Response(null, { status: 204 });
+        if (path.endsWith("/message/msg_review"))
+          return source === "inbox"
+            ? Response.json({ data: item })
+            : Response.json({}, { status: 404 });
+        if (path.endsWith("/inbox")) {
+          if (source === "interrupted") return Response.json({ data: [item] });
+          if (source === "event") f.send("session.inbox.enqueued", { inboxID: item.id, item });
+          if (source !== "inbox") return Response.json({ data: [] });
+          f.session.steer("later", "next", []);
+          return inbox.promise;
+        }
+        if (path.endsWith("/prompt")) {
+          const { id } = JSON.parse(init.body as string);
+          inbox.resolve(Response.json({ data: [{ ...item, id }, item] }));
+          f.send("session.inbox.delivered", { inboxID: id });
+          return Response.json({ data: { ...item, id, delivery: "steer" } });
+        }
+        if (path === "/session/ses_a" && init.method === "GET")
+          return Response.json({ data: { id: "ses_a", time: { busy: item.time.created } } });
+      },
+      page: () =>
+        Response.json({
+          data: source === "history" ? [{ type: "idle", outcome: "succeeded" }, item] : [],
+        }),
+    });
+    await f.session.startTurn("/review");
+    if (source === "interrupted") {
+      f.session.interrupt();
+      f.send("session.execution.interrupted", { reason: "user" });
+      await waitFor(() => expect(f.events.at(-1)).toMatchObject({ outcome: "interrupted" }));
+      await f.session.close();
+      expect(f.points).toEqual([]);
+      return;
+    }
+    if (source !== "history") {
+      expect(f.points).toEqual([]);
+      f.send("session.execution.started");
+      if (source === "event") f.send("session.inbox.delivered", { inboxID: item.id });
+      f.send("session.execution.succeeded");
+    }
+    await waitFor(() => expect(f.events.at(-1)).toMatchObject({ outcome: "done" }));
+    await f.session.close();
+    expect(f.points).toEqual([{ type: "point", point: { before: item.id } }]);
+    const saved = f.points[0];
+    if (saved?.type !== "point") throw new Error("Missing command point");
+    let forked: unknown;
+    const copy = transport({
+      copyOf: { reference: item.sessionID, upTo: saved.point },
+      route(path, init) {
+        if (path.endsWith("/fork")) {
+          forked = JSON.parse(init.body as string);
+          return Response.json({ data: { id: "ses_copy", location: { directory: "/project" } } });
+        }
+        if (path === "/config") return Response.json([]);
+        if (path.endsWith("/inbox")) return Response.json({ data: [] });
+      },
+    });
+    await copy.session.startTurn("again");
+    copy.send("session.inbox.enqueued", { sessionID: "ses_copy", inboxID: copy.id() });
+    copy.send("session.execution.started", { sessionID: "ses_copy" });
+    copy.send("session.execution.succeeded", { sessionID: "ses_copy" });
+    await waitFor(() => expect(copy.events.at(-1)).toMatchObject({ outcome: "done" }));
+    await copy.session.close();
+    expect(forked).toEqual({ before: item.id });
+  },
+);
+
 test("a local command can complete without an execution and a plan command cannot start one", async () => {
   const submitted: string[] = [];
   const f = transport({
@@ -1805,6 +1887,7 @@ test("a local command can complete without an execution and a plan command canno
     },
   });
   await f.session.startTurn("/local");
+  expect(f.points).toEqual([]);
   expect(f.events.at(-1)).toMatchObject({ outcome: "done" });
   await f.session.startTurn("/plan");
   await f.session.close();

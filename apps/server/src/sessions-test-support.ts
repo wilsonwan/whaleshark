@@ -41,6 +41,7 @@ export function setup(
     trust?: ProjectTrust;
     holdsSomethingToTrust?: SessionsOptions["holdsSomethingToTrust"];
     startsUntrusted?: boolean;
+    copies?: true;
     offered?: readonly OfferedMode[];
     capabilities?: Partial<AgentCapabilities>;
     defaultMode?: PermissionMode;
@@ -91,6 +92,7 @@ export function setup(
     adapters: [
       {
         ...test.adapter,
+        copies: options.copies,
         reopenMode: options.reopenMode,
         ...(options.startsUntrusted && { startsUntrusted: true }),
       },
