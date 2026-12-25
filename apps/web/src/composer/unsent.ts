@@ -180,7 +180,7 @@ class Unsent {
     else this.#editing.delete(key);
   }
 
-  replace(key: string, text: string, files: readonly string[]) {
+  replace(key: string, text: string, files: UnsentMessage["files"]) {
     this.follow();
     const row = this.#messages.find((message) => message.key === key);
     if (!row || !canChange(row)) return;
@@ -198,7 +198,7 @@ class Unsent {
       ...row,
       key: newKey(),
       text,
-      files: row.files.filter(({ id }) => files.includes(id)),
+      files,
       state: "waiting",
       hidden: undefined,
       attempt: undefined,

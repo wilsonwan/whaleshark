@@ -8,6 +8,7 @@ import {
   ready,
   useConnection,
   useSource,
+  type AgentCapabilities,
   type Outcome,
   type QueueEntry,
   type Session,
@@ -16,7 +17,16 @@ import { cut } from "../ui/cut";
 import { Revealed } from "../ui/Revealed";
 import { useLeaving } from "./leaving";
 import { tooLong } from "./length";
-import { changeLeftText, keepWords, unsavedText, type Draft, type KeptWhy } from "./drafts";
+import {
+  changeLeftText,
+  keepEdit,
+  keepWords,
+  unsavedText,
+  type Draft,
+  editDraft,
+  readyFiles,
+  type KeptWhy,
+} from "./drafts";
 import type { useQueue } from "./queue";
 import { useRemovals, type Removal } from "./removals";
 import { useReorder } from "./reorder";
@@ -36,7 +46,7 @@ export function WaitingMessages({
   session,
   queue,
   draft,
-  steers,
+  capabilities,
   sendBlocked,
   taking,
   editNewest,
@@ -46,8 +56,7 @@ export function WaitingMessages({
   session: Session;
   queue: ReturnType<typeof useQueue>;
   draft: Draft;
-  /** Whether the agent takes a message while it runs. */
-  steers: boolean;
+  capabilities: AgentCapabilities;
   sendBlocked?: string;
   taking: TakingOut;
   /** Filled with what opens the newest message to change it, which returns whether there was one. */
@@ -65,8 +74,7 @@ export function WaitingMessages({
   const running = agentRunning(session);
   const { removals, add, drop } = useRemovals();
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
-  const [editing, setEditing] = useState<QueueEntry>();
-  const written = useRef("");
+  const [editing, setEditing] = useState<{ entry: QueueEntry; draft: Draft }>();
   const saving = useRef<{ recover: boolean } | null>(null);
   const waits = ({ kind }: QueueEntry) => kind === "follow-up";
   const removed = new Set(removals.map(({ entry }) => entry.id));
@@ -92,19 +100,19 @@ export function WaitingMessages({
 
   const loseEdit = (why: KeptWhy) => {
     saving.current = null;
-    const text = written.current;
-    if (editing && text !== editing.text) keepWords(draft, text, why);
+    if (editing) keepEdit(draft, editing.draft, editing.entry.text, why);
     setEditing(undefined);
   };
   const loseMessage = useEffectEvent(() => loseEdit({ note: changeLeftText }));
   const leaveEdit = () => {
     if (!saving.current) return loseEdit({ failure: unsavedText });
-    saving.current.recover = written.current !== editing?.text;
+    saving.current.recover = true;
     saving.current = null;
     setEditing(undefined);
   };
   useLeaving(leaveEdit);
-  const editedIsGone = editing && !entries.some((entry) => entry.id === editing.id && waits(entry));
+  const editedIsGone =
+    editing && !entries.some((entry) => entry.id === editing.entry.id && waits(entry));
   useEffect(() => {
     if (editedIsGone) loseMessage();
   }, [editedIsGone]);
@@ -117,11 +125,13 @@ export function WaitingMessages({
     }
     draft.update({ failure: null });
     if (editing) leaveEdit();
-    written.current = entry.text;
-    setEditing(entry);
+    setEditing({ entry, draft: editDraft(entry.text, entry.attachments) });
   };
 
-  const save = async (entry: QueueEntry, text: string, ids: string[]) => {
+  const save = async (entry: QueueEntry, row: Draft) => {
+    const { text, chips } = row.read();
+    const attachments = readyFiles(chips);
+    const ids = attachments.map((file) => file.id);
     const problem = tooLong(text);
     if (problem) return draft.update({ failure: problem });
     const pending = { recover: false };
@@ -130,10 +140,10 @@ export function WaitingMessages({
     const active = saving.current === pending;
     if (active) saving.current = null;
     if (!outcome.ok) {
-      if (pending.recover) keepWords(draft, text, { failure: outcome.failure.message });
+      if (pending.recover) keepEdit(draft, row, entry.text, { failure: outcome.failure.message });
       return;
     }
-    const attachments = entry.attachments?.filter(({ id }) => ids.includes(id));
+
     expect((all) =>
       all.map((other) => (other.id === entry.id ? { ...other, text, attachments } : other)),
     );
@@ -195,7 +205,7 @@ export function WaitingMessages({
     const at = here.indexOf(entry);
     return {
       edit: () => edit(entry),
-      ...((running ? canAct && steers : true) && { send: () => sendNow(entry) }),
+      ...((running ? canAct && capabilities.steer : true) && { send: () => sendNow(entry) }),
       sendBlocked: sendBlocked ?? (canAct ? undefined : occupied),
       remove: () => remove(entry),
       ...(canAct &&
@@ -239,12 +249,13 @@ export function WaitingMessages({
                   }}
                 />
               );
-            return editing?.id === entry.id ? (
+            return editing?.entry.id === entry.id ? (
               <EditedRow
                 key={entry.id}
-                entry={editing}
-                written={(text) => (written.current = text)}
-                onSave={(text, ids) => save(entry, text, ids)}
+                entry={editing.entry}
+                draft={editing.draft}
+                capabilities={capabilities}
+                onSave={() => save(entry, editing.draft)}
                 onCancel={() => {
                   setEditing(undefined);
                   onDone();

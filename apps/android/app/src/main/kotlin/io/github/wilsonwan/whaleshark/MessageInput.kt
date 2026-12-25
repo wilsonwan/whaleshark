@@ -68,6 +68,7 @@ internal class MessageInput(
         val messages = errors.toMutableList()
         for (file in files) {
             val chip = UploadChip(file)
+            if (chip.pasted != null) chip.pasteRange = value.selection
             val reason = chip.rejection(accepted, shown.agent)
             if (reason == null) accepted.add(chip)
             else {
@@ -81,7 +82,14 @@ internal class MessageInput(
             val updated = draft.withChips(accepted)
             machine.drafts[key] = updated
             if (draft === updated)
-                added.forEach { it.upload(machine, shown.connection, uploadAgent) }
+                added.forEach { chip ->
+                    chip.upload(
+                        machine,
+                        shown.connection,
+                        { putIn(chip, chip.pasteRange) },
+                        uploadAgent,
+                    )
+                }
             else {
                 added.forEach(UploadChip::discard)
                 messages.add("All draft slots are busy. Try again.")
@@ -99,7 +107,7 @@ internal class MessageInput(
         val problem = chip.rejection(draft.chips - chip, shown.agent)
         attachmentErrors =
             if (problem == null) emptyList() else listOf(cutMessage("$problem ${chip.name}"))
-        if (problem == null) chip.upload(machine, shown.connection, uploadAgent)
+        if (problem == null) chip.upload(machine, shown.connection, agent = uploadAgent)
     }
 
     fun remove(shown: Draft, chip: UploadChip) {
@@ -230,10 +238,25 @@ internal class MessageInput(
         }
     }
 
-    fun edit(text: String) {
-        if (editable()) {
-            invalidatePicker()
-            machine.drafts[key] = draft.edit(text, ProtocolLimits.MAX_MESSAGE_LENGTH)
+    fun edit(text: String, puttingBack: Boolean = false) {
+        if (!editable()) return
+        invalidatePicker()
+        val before = draft.text
+        machine.drafts[key] = draft.edit(text, ProtocolLimits.MAX_MESSAGE_LENGTH, puttingBack)
+        if (draft.text == before) return
+        for (chip in draft.chips) {
+            val range = chip.pasteRange ?: continue
+            val first = before.commonPrefixWith(text).length
+            if (first >= range.max) continue
+            val shift = text.length - before.length
+            val start = range.min + shift
+            chip.pasteRange =
+                if (
+                    start >= first &&
+                        text.regionMatches(start, before, range.min, before.length - range.min)
+                )
+                    TextRange(start, range.max + shift)
+                else TextRange(minOf(first, range.min))
         }
     }
 
@@ -243,12 +266,42 @@ internal class MessageInput(
     /** Takes an edit from the text field, where a pasted key opens [pastedKey] instead. */
     fun type(next: TextFieldValue) {
         val paste = pasteBetween(value, next)
+        if (paste != null && next.composition == null && attachPaste(paste.text)) return
         val match = paste?.let { matchKey(it.text) }
         val project = project()
         if (paste == null || match == null || project == null || !editable() || pastedKey != null)
             return change(next)
         dismiss()
         pastedKey = PastedKey(match, project, paste)
+    }
+
+    private fun attachPaste(text: String): Boolean {
+        if (text.length < 80) return false
+        val shown = attachmentTarget() ?: return false
+        if (!shown.agent.files || machine.closing()) return false
+        if (
+            text.codePointCount(0, text.length) <= 5000 &&
+                text.lineSequence().take(81).count() <= 80
+        )
+            return false
+        val bytes = text.encodeToByteArray()
+        val file =
+            PickedFile("Pasted text.txt", bytes.size.toLong(), false, pasted = text) {
+                bytes.inputStream()
+            }
+        if (UploadChip(file).rejection(draft.chips, shown.agent) != null) return false
+        attach(shown, listOf(file), emptyList())
+        return draft.chips.size > shown.draft.chips.size
+    }
+
+    fun putIn(chip: UploadChip, range: TextRange? = null) {
+        val text = chip.pasted ?: return
+        if (!editable() || machine.drafts.sending(key) || chip !in draft.chips) return
+        val current = value
+        val at = range ?: current.selection
+        val next = current.text.replaceRange(at.min, at.max, text)
+        change(TextFieldValue(next, TextRange(at.min + text.length)), puttingBack = true)
+        if (draft.text == next) remove(draft, chip)
     }
 
     fun projectVariables(id: String) =
@@ -308,11 +361,11 @@ internal class MessageInput(
         )
     }
 
-    fun change(next: TextFieldValue) {
+    fun change(next: TextFieldValue, puttingBack: Boolean = false) {
         if (!editable()) return
         val previous = value
         if (next.text != previous.text) {
-            edit(next.text)
+            edit(next.text, puttingBack)
             if (draft.text != next.text) return dismiss()
         }
         selection = next.selection

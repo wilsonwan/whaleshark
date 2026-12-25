@@ -42,10 +42,11 @@ internal class Draft(
             excerpts.isNotEmpty() &&
                 message.let { it.codePointCount(0, it.length) } > ProtocolLimits.MAX_MESSAGE_LENGTH
 
-    fun edit(value: String, limit: Int): Draft {
+    fun edit(value: String, limit: Int, puttingBack: Boolean = false): Draft {
         val count = value.codePointCount(0, value.length)
-        return if (count > limit) Draft(text, count, chips = chips, excerpts = excerpts)
-        else Draft(value, chips = chips, excerpts = excerpts)
+        if (count <= limit) return Draft(value, chips = chips, excerpts = excerpts)
+        val keep = puttingBack || text.codePointCount(0, text.length) > limit
+        return Draft(if (keep) value else text, count, chips = chips, excerpts = excerpts)
     }
 
     fun warning(subject: String, limit: Int) = attempted?.let {

@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import {
   maxMessageAttachments,
+  maxMessageAttachmentBytes,
+  maxFileBytes,
   type Attachment,
   type SessionsCommandsResult,
   savedSettingsFeature,
@@ -38,7 +40,7 @@ import { needing, openItem, project, session } from "../test/sessions";
 import { agentItem, userItem } from "../test/timeline";
 import { hoverForTooltip } from "../test/tooltip";
 import { removePrompt, savedPrompts, savePrompt } from "./saved-prompts";
-import { changeLeftText, getDraft, unsavedText } from "./drafts";
+import { changeLeftText, getDraft, sessionDraft, uploaded, unsavedText } from "./drafts";
 import { focusComposer, registerComposer, resetComposerFocus } from "./focus";
 import { fullTextLimit, rowTextLimit } from "./WaitingRow";
 import { waitingLine } from "./WaitingMessages";
@@ -62,6 +64,8 @@ function start(
 const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 const button = (name: string) => screen.queryByRole("button", { name });
 const messageField = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
+const pasteText = (box: HTMLTextAreaElement, text: string) =>
+  fireEvent.paste(box, { clipboardData: { files: [], getData: () => text } });
 const userMessages = () =>
   within(screen.getByRole("region", { name: "Conversation" }))
     .queryAllByRole("article", { name: "You" })
@@ -631,6 +635,24 @@ describe("the queue", () => {
     expect(screen.queryByText("Connection lost.")).toBeNull();
   });
 
+  test("a large paste in a queued edit waits for its own upload and saves its id", async () => {
+    const { user, source } = startQueue(three());
+    const reply = deferred<Outcome<Attachment>>();
+    vi.spyOn(source, "upload").mockReturnValue(reply.promise);
+    await openQueue();
+    await user.click(rowButton(rows()[1]!, "Edit")!);
+    expect(pasteText(editor(), "a".repeat(5001))).toBe(false);
+    fireEvent.keyDown(editor(), { key: "Enter" });
+    expect(source.editQueued).not.toHaveBeenCalled();
+    reply.resolve(
+      ok({ name: "Pasted text.txt", kind: "file", size: 5001, id: "p", mediaType: null }),
+    );
+    await screen.findByRole("group", { name: /Pasted text.*ready/ });
+    fireEvent.keyDown(editor(), { key: "Enter" });
+    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f2", "Two", ["p"]);
+    expect(field().value).toBe("");
+  });
+
   test("a message is changed in its row, which keeps its place, and the box keeps what is in it", async () => {
     const { user, source } = startQueue(three(), "working");
     await openQueue();
@@ -1182,6 +1204,204 @@ describe("attachments", () => {
   const announcements = (message: string) =>
     screen.getAllByText(message).filter((element) => element.closest('[aria-live="polite"]'));
 
+  test("a large paste uploads UTF-8, opens and replaces the current selection without sending the file", async () => {
+    const { source, user } = startTwo();
+    const upload = vi.spyOn(source, "upload").mockResolvedValue(ok(stored));
+    await openSession();
+    await user.type(field(), "abc");
+    const short = "🦈".repeat(5000);
+    expect(pasteText(field(), short)).toBe(true);
+    const long = short + "!";
+    expect(pasteText(field(), long)).toBe(false);
+    await chip(/Pasted text, 1 line, file, ready/);
+    expect(field().value).toBe("abc");
+    expect(upload).toHaveBeenCalledOnce();
+    const [name, bytes] = upload.mock.calls[0]!;
+    expect(name).toBe("Pasted text.txt");
+    expect(new TextDecoder().decode(bytes)).toBe(long);
+    field().setSelectionRange(1, 2);
+    await user.click(control("Pasted text"));
+    const dialog = await screen.findByRole("dialog", { name: "Pasted text" });
+    expect(dialog.textContent).toContain(long);
+    await user.click(control("Put in the message"));
+    expect(field().value).toBe("a" + long + "c");
+    expect(field().selectionStart).toBe(1 + long.length);
+    expect(button("Pasted text")).toBeNull();
+  });
+
+  test("the message below a paste grows when the window narrows", async () => {
+    startTwo();
+    await openSession();
+    fireEvent.change(field(), { target: { value: "Find the slow requests in this log." } });
+    pasteText(field(), "line\n".repeat(80));
+    await chip(/Pasted text.*ready/);
+    const box = field();
+    Object.defineProperty(box, "scrollHeight", { configurable: true, value: 56 });
+    fireEvent.resize(window);
+    expect(box.style.height).toBe("56px");
+  });
+
+  test("putting back the first of two pastes closes its preview and keeps the second attached", async () => {
+    const { user } = startTwo();
+    await openSession();
+    const first = "first\n".repeat(80);
+    pasteText(field(), first);
+    const one = await chip(/Pasted text, 81 lines.*ready/);
+    pasteText(field(), "second\n".repeat(81));
+    await chip(/Pasted text, 82 lines.*ready/);
+    await user.click(within(one).getByRole("button", { name: "Pasted text" }));
+    await user.click(control("Put in the message"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(field().value).toBe(first);
+    expect(screen.getByRole("group", { name: /Pasted text, 82 lines.*ready/ })).toBeTruthy();
+  });
+
+  test("putting back Windows lines leaves the caret at the end for the next paste", async () => {
+    const { user } = startTwo();
+    await openSession();
+    const putBack = async (text: string) => {
+      pasteText(field(), text);
+      await chip(/Pasted text.*ready/);
+      await user.click(control("Pasted text"));
+      await user.click(control("Put in the message"));
+    };
+    await putBack("first\r\n".repeat(80) + "end");
+    const first = "first\n".repeat(80) + "end";
+    expect(field().selectionStart).toBe(first.length);
+    const second = "second\n".repeat(80);
+    await putBack(second);
+    expect(field().value).toBe(first + second);
+    expect(field().selectionStart).toBe(first.length + second.length);
+  });
+
+  test("a paste over the single file limit stays with the browser without an upload", async () => {
+    const { source } = startTwo();
+    const upload = vi.spyOn(source, "upload");
+    await openSession();
+    expect(pasteText(field(), "x".repeat(maxFileBytes + 1))).toBe(true);
+    expect(upload).not.toHaveBeenCalled();
+    expect(pasteText(field(), "x".repeat(5001))).toBe(false);
+    await chip(/Pasted text.*ready/);
+    expect(upload).toHaveBeenCalledOnce();
+  });
+
+  test("80 lines stay inline, 81 attach to a first message, and either plain paste shortcut bypasses once", async () => {
+    const { source } = startTwo();
+    const upload = vi.spyOn(source, "upload").mockResolvedValue(ok(stored));
+    await screen.findByLabelText("Choose files or images");
+    const short = "x\r\n".repeat(79);
+    const long = short + "x\n";
+    expect(pasteText(field(), short)).toBe(true);
+    for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
+      fireEvent.keyDown(field(), { key: "V", shiftKey: true, ...modifier });
+      expect(pasteText(field(), long)).toBe(true);
+    }
+    expect(pasteText(field(), long)).toBe(false);
+    await chip(/Pasted text, 81 lines, file, ready/);
+    expect(upload).toHaveBeenCalledOnce();
+  });
+
+  test("the byte limit includes the UTF-8 bytes of a paste and the files already in the draft", async () => {
+    const { source } = startTwo();
+    const upload = vi.spyOn(source, "upload");
+    await openSession();
+    const sizes = [maxFileBytes, maxFileBytes, maxMessageAttachmentBytes - 2 * maxFileBytes - 6000];
+    act(() =>
+      sessionDraft(source, "a").update({
+        chips: uploaded(sizes.map((size, index) => ({ ...stored, size, id: String(index) }))),
+      }),
+    );
+    const text = "é".repeat(5001);
+    expect(pasteText(field(), text)).toBe(true);
+    expect(upload).not.toHaveBeenCalled();
+    act(() => sessionDraft(source, "a").update({ chips: [] }));
+    expect(pasteText(field(), text)).toBe(false);
+    await chip(/Pasted text.*ready/);
+    expect(upload).toHaveBeenCalledOnce();
+  });
+
+  test("a delayed refusal follows the original paste through edits and keeps newly selected words", async () => {
+    const { source, user } = startTwo();
+    const reply = deferred<Outcome<Attachment>>();
+    vi.spyOn(source, "upload").mockReturnValue(reply.promise);
+    await openSession();
+    await user.type(field(), "ab");
+    field().setSelectionRange(1, 1);
+    const text = "x".repeat(5001);
+    expect(pasteText(field(), text)).toBe(false);
+    fireEvent.change(field(), { target: { value: "first ab" } });
+    fireEvent.change(field(), { target: { value: "first ab last" } });
+    field().setSelectionRange(9, 13);
+    await act(async () => reply.resolve(failed("Full")));
+    expect(field().value).toBe("first a" + text + "b last");
+    expect(button("Pasted text")).toBeNull();
+  });
+
+  test.each([true, false])(
+    "a refused send restores the pasted file and its action (new session %s)",
+    async (first) => {
+      const { source, user } = startTwo();
+      vi.spyOn(source, "upload").mockResolvedValue(ok(stored));
+      if (first) {
+        vi.spyOn(source, "startSession").mockResolvedValue({
+          outcome: "not-sent",
+          session: "a",
+          failure: { message: "Busy" },
+        });
+        await screen.findByLabelText("Choose files or images");
+      } else {
+        await openSession();
+        source.send.mockResolvedValueOnce(failed("Busy"));
+      }
+      const text = "a\n".repeat(80);
+      expect(pasteText(field(), text)).toBe(false);
+      await chip(/Pasted text, 81 lines.*ready/);
+      enter();
+      await screen.findByText("Busy");
+      await chip(/Pasted text, 81 lines.*ready/);
+      await user.click(control("Pasted text"));
+      expect((await screen.findByRole("dialog")).textContent).toContain(text);
+      await user.click(control("Put in the message"));
+      expect(field().value).toBe(text);
+      expect(button("Pasted text")).toBeNull();
+    },
+  );
+
+  test("an older server without file support keeps the same paste inline", async () => {
+    const text = "x".repeat(5001);
+    const { source, user } = startApp({
+      sessions: [session("a", { agent: "old" })],
+      features: [],
+      agents: [agentWith("old", {})],
+    });
+    const upload = vi.spyOn(source, "upload");
+    await openSession();
+    await user.click(field());
+    await user.paste(text);
+    expect(field().value).toBe(text);
+    expect(upload).not.toHaveBeenCalled();
+    cleanup();
+    startTwo();
+    await openSession();
+    expect(pasteText(field(), text)).toBe(false);
+    await chip(/Pasted text.*ready/);
+  });
+
+  test("a server refusal restores the paste and a full draft leaves pasting to the box", async () => {
+    const { source, user } = startTwo();
+    const upload = vi.spyOn(source, "upload").mockResolvedValue(failed("Full"));
+    await openSession();
+    await user.type(field(), "ab");
+    field().setSelectionRange(1, 1);
+    const text = "x".repeat(5001);
+    expect(pasteText(field(), text)).toBe(false);
+    await waitFor(() => expect(field().value).toBe("a" + text + "b"));
+    expect(button("Pasted text")).toBeNull();
+    drop(...Array.from({ length: maxMessageAttachments }, () => note()));
+    expect(pasteText(field(), text)).toBe(true);
+    expect(upload).toHaveBeenCalledOnce();
+  });
+
   test("the chooser takes several files, announces readiness, and the server decides the kind; the timeline shows sent chips without controls", async () => {
     const { source, user } = startTwo();
     const upload = vi
@@ -1323,6 +1543,7 @@ describe("attachments", () => {
     await user.click(control("Remove notes.txt"));
 
     expect(screen.getByLabelText("Choose files or images")).toBeTruthy();
+    expect(pasteText(field(), "x".repeat(5001))).toBe(true);
     drop(note("thing"));
     expect(screen.getByText("thing: The agent does not take files.")).toBeTruthy();
     drop(...Array.from({ length: maxMessageAttachments + 1 }, (_, i) => note(`refused-${i}.`)));

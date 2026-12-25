@@ -1,3 +1,4 @@
+import type { PastedText } from "./paste";
 import { forgetCorrections } from "./learning";
 import { editSpans, type Span } from "./spans";
 import type { Bar } from "./dictate";
@@ -41,7 +42,7 @@ export interface Clip {
   wav: Uint8Array;
 }
 
-export type Chip =
+export type Chip = { paste?: PastedText } & (
   | { state: "uploading"; file: FileInfo; controller: AbortController; clip?: Clip }
   | {
       state: "ready";
@@ -53,7 +54,8 @@ export type Chip =
       again?: true;
     }
   | { state: "gone"; file: Attachment; message: string; announcement?: number; clip?: Clip }
-  | { state: "failed"; file: FileInfo; message: string; announcement?: number; clip?: Clip };
+  | { state: "failed"; file: FileInfo; message: string; announcement?: number; clip?: Clip }
+);
 
 export interface FileInfo {
   name: string;
@@ -67,13 +69,22 @@ export const hiddenKeyText = "A key in this message was not kept. Add it again b
 
 const gone = (file: Attachment): Chip => ({ state: "gone", file, message: goneAttachmentText });
 
-export function uploaded(files: readonly Attachment[] = [], failure?: Failure): Chip[] {
-  return files.map((file) =>
-    failure?.message === expiredAttachmentText &&
-    (!failure.attachment || failure.attachment === file.id)
-      ? gone(file)
-      : { state: "ready", file, since: Date.now() },
-  );
+export function uploaded(
+  files: readonly Attachment[] = [],
+  failure?: Failure,
+  original: readonly Chip[] = [],
+): Chip[] {
+  return files.map((file) => {
+    const paste = original.find(
+      (chip) => chip.state === "ready" && chip.file.id === file.id,
+    )?.paste;
+    const chip: Chip =
+      failure?.message === expiredAttachmentText &&
+      (!failure.attachment || failure.attachment === file.id)
+        ? gone(file)
+        : { state: "ready", file, since: Date.now() };
+    return paste ? { ...chip, paste } : chip;
+  });
 }
 
 /** The files of a message that was sent, to go out with another one. */
@@ -330,6 +341,7 @@ export class Draft {
     if (!this.#state.chips.includes(chip)) return;
     const completed = {
       ...result,
+      ...(chip.paste && { paste: chip.paste }),
       ...(result.state === "ready" && { since: Date.now() }),
       announcement: ++this.#announcement,
     };
@@ -367,6 +379,20 @@ export const changeLeftText = "That message is no longer waiting. Your version i
 export const unsavedText = "The message was not changed. Your version is in the box.";
 
 export type KeptWhy = Pick<DraftState, "failure"> | Required<Pick<DraftState, "note">>;
+
+export function editDraft(text: string, attachments: readonly Attachment[] = []) {
+  const draft = new Draft();
+  draft.update({ text, chips: uploaded(attachments) });
+  return draft;
+}
+
+export function keepEdit(draft: Draft, edit: Draft, original: string, why: KeptWhy) {
+  const { text, chips } = edit.read();
+  const words = [text === original ? "" : text, ...chips.map((chip) => chip.paste?.text)]
+    .filter(Boolean)
+    .join("\n");
+  if (words) keepWords(draft, words, why);
+}
 
 /** Puts words after what stands in the box, and says why they are there. */
 export function keepWords(draft: Draft, words: string, why: KeptWhy) {

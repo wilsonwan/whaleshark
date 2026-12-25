@@ -41,6 +41,7 @@ import { learn } from "./learning";
 import { corrections, spanLimit, type Span } from "./spans";
 import { dismissPrediction, predictionOf, usePredictionDismissals } from "./prediction";
 import {
+  type Chip,
   backAgain,
   draftFor,
   sentBefore,
@@ -228,6 +229,7 @@ export function Composer({
       again,
     }: Pick<UnsentMessage, "text" | "delivery" | "excerpts" | "files" | "replaces" | "again">,
     spans?: readonly Span[],
+    pastes?: readonly Chip[],
   ) => {
     onSent();
     const at = Date.now();
@@ -276,7 +278,7 @@ export function Composer({
               end: span.end + shift,
             })),
           ].slice(-spanLimit),
-          chips: [...backAgain(uploaded(files, outcome.failure), again), ...current.chips],
+          chips: [...backAgain(uploaded(files, outcome.failure, pastes), again), ...current.chips],
           ...(replaces && !current.replaces && { replaces }),
           failure: outcome.failure.message,
         });
@@ -308,6 +310,7 @@ export function Composer({
           end: Math.min(current.length, span.end - trim),
         }))
         .filter((span) => span.start < span.end),
+      chips.filter((chip) => chip.paste),
     );
   };
 
@@ -417,7 +420,7 @@ export function Composer({
         session={session}
         queue={queue}
         draft={draft}
-        steers={capabilities.steer}
+        capabilities={capabilities}
         sendBlocked={blocked}
         taking={{ pending, take }}
         editNewest={editNewest}
@@ -428,6 +431,7 @@ export function Composer({
         key={JSON.stringify(["held", machine, id])}
         unsent={unsent}
         messages={held}
+        capabilities={capabilities}
         entries={entries}
         draft={draft}
         onChange={() => void unsent.send(source)}

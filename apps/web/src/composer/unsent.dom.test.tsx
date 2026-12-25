@@ -1,4 +1,4 @@
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { errorCode, maxMessageLength, messageKeysFeature } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
@@ -333,6 +333,23 @@ test("what is sent without a connection waits in order, also over a restart, and
   expect(source.send).toHaveBeenCalledTimes(2);
 });
 
+test("a held message pastes inline offline and can take a pasted file after reconnecting", async () => {
+  const { user, source } = start();
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "One");
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Edit" }));
+  const text = "x".repeat(5001);
+  await user.paste(text);
+  expect((editField() as HTMLTextAreaElement).value).toBe("One" + text);
+  await act(async () => source.reconnect());
+  await user.paste(text);
+  await screen.findByRole("group", { name: /Pasted text.*ready/ });
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(source.send).toHaveBeenCalledOnce());
+  expect(source.send.mock.calls[0]![3]).toHaveLength(1);
+});
+
 test("a waiting message is changed in its row, and a removed one comes back to its place", async () => {
   const { user, source } = start();
   await openSession();
@@ -618,7 +635,9 @@ test("a message longer than the server takes stays in the box, with plain words"
   const { user, source } = start();
   await openSession();
   await user.click(field());
+  fireEvent.keyDown(field(), { key: "V", ctrlKey: true, shiftKey: true });
   await user.paste("x".repeat(maxMessageLength + 1));
+  fireEvent.keyUp(field(), { key: "V" });
   await user.keyboard("{Enter}");
   expect(
     screen.getByText("This message is too long. Shorten it to 100,000 characters."),
