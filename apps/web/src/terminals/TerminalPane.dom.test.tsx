@@ -126,6 +126,7 @@ test("the terminal passes the shortcuts of the app on", async () => {
   fireEvent.keyDown(input(), { key: ",", ctrlKey: true });
   expect(getOverlays().settings).toBe("general");
   await user.keyboard("{Escape}");
+  await waitFor(() => expect(getOverlays().settings).toBeNull());
 });
 test("New opens a hidden pane, keys go round the terminals, and each session keeps its terminal and its tab", async () => {
   await start();

@@ -1052,7 +1052,15 @@ describe("an agent's settings and models", () => {
     expect(picker.getByRole("button", { name: "Codex" })).toBeTruthy();
   });
 
-  test("a hidden model leaves the picker and comes back in its saved place", async () => {
+  test("a hidden model is not in the picker", async () => {
+    const { user } = app(startsWithClaude, { codex: { hidden: ["small"] } });
+    const picker = await pickerOutsideSettings(user);
+    await user.click(await picker.findByRole("button", { name: "Codex" }));
+    expect(await picker.findByRole("button", { name: /^Large/ })).toBeTruthy();
+    expect(picker.queryByRole("button", { name: /^Small/ })).toBeNull();
+  });
+
+  test("a model that was hidden comes back in its saved place", async () => {
     const { user, update, source } = app(startsWithClaude);
     const models = await codexDetail(user);
     const large = models.getByText("Large").closest("li")!;

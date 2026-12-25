@@ -38,10 +38,10 @@ function start() {
     projects: [project("p1")],
     sessions: [
       session("a"),
-      session("b", { parent: "a", state: "working", title: "Writer" }),
-      session("c", { parent: "a", title: "Tester" }),
+      session("b", { parent: "a", state: "working", title: "Writer", lastActivity: T0 - 1 }),
+      session("c", { parent: "a", title: "Tester", lastActivity: T0 }),
     ],
-    timelines: { a: [finished, run] },
+    timelines: { a: [run, finished] },
   });
   return { ...renderApp({ source }), source };
 }
@@ -94,6 +94,7 @@ test("the session menu opens the list of the subagents, where one leads to its s
   expect(within(view).queryByRole("button", { name: "Stop Tester" })).toBeNull();
   expect(within(view).queryByRole("button", { name: "Stop Planner" })).toBeNull();
   await user.click(within(view).getByRole("button", { name: "Open session Tester" }));
+  expect(currentView(getHistory())).toEqual({ kind: "session", id: "c" });
   expect(
     within(screen.getByRole("main", { name: "Main" })).getAllByText("Tester").length,
   ).toBeGreaterThan(0);

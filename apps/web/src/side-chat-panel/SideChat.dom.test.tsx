@@ -108,6 +108,7 @@ test("an answer can be stopped, and nothing more is asked until then", async () 
   expect(ask).toHaveBeenCalledOnce();
   await user.click(stop);
   expect(await within(side).findByRole("button", { name: "Send" })).toBeTruthy();
+  await act(() => vi.advanceTimersByTimeAsync(1000));
   expect(within(side).queryByText(sideReply)).toBeNull();
   expect((await box()).value).toBe("And this?");
 });

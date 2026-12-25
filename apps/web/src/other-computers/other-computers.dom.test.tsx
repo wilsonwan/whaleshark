@@ -184,6 +184,7 @@ test("without access it says where to go, then shows the number, asks for it, an
   const { user, join, dialog } = await letIn();
   await within(dialog).findByText(/^Does the other device show \d{3} \d{3} too\?$/);
   const yes = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Yes, connect" });
+  expect(yes.disabled).toBe(true);
   expect(document.activeElement?.closest("button")).toBeNull();
   await user.keyboard("{Enter}");
   expect(join).toHaveBeenCalledTimes(1);
