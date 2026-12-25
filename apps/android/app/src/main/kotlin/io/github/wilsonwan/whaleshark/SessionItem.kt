@@ -60,6 +60,8 @@ internal data class HomeSource(
     val trouble: Trouble? = null,
     /** Whether the server is put on the computer now, which the page says by itself. */
     val installs: Boolean = false,
+    /** The id of the server for life, once it is known. */
+    val computer: String? = null,
 ) {
     val connected
         get() = state as? MachineState.Connected
@@ -67,7 +69,12 @@ internal data class HomeSource(
     /** Whether the sessions are those of the last time, because the server sent none yet. */
     val last
         get() = directory.cursor == null && directory.entities.isNotEmpty()
+
+    val away
+        get() = trouble != null && (connected == null || last)
 }
+
+private val indent = 24.dp
 
 /** The still mark of work under way, in place of a spinner. */
 @Composable
@@ -90,12 +97,14 @@ internal fun SessionItem(
     found: FoundPlace? = null,
     swipes: Swipes? = null,
     showProject: Boolean = true,
+    /** The title of the session of another computer that the row stands below. */
+    starter: String? = null,
     open: (String) -> Unit,
 ) {
     val machine = source.sessions
     val connection = source.connected.takeUnless { source.last }
     val epoch = source.directory.cursor?.epoch
-    val away = source.trouble != null && connection == null
+    val away = source.away
     val stale = source.last || away
     val colors = MaterialTheme.colorScheme
     val section = row.session.section(now)
@@ -127,7 +136,7 @@ internal fun SessionItem(
     }
     val item: @Composable ((() -> Unit) -> Unit) -> Unit = { openedOr ->
         Surface(
-            Modifier.padding(horizontal = 8.dp),
+            Modifier.padding(start = if (starter == null) 8.dp else 8.dp + indent, end = 8.dp),
             RoundedCornerShape(rowCorner),
             background,
             colors.onSurface,
@@ -154,6 +163,7 @@ internal fun SessionItem(
             val label = buildString {
                 append(row.label(agent, watch?.state, showProject))
                 if (showConnection && !away) append(", on ${source.name}")
+                if (starter != null) append(", started by $starter")
                 if (watched) append(", a guest watches now")
                 if (found != null)
                     append(", ${revealHidden(found.line.joinToString("") { it.text }).text}")

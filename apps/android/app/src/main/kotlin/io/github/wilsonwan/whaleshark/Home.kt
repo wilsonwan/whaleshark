@@ -108,7 +108,17 @@ internal fun Machine.source(): HomeSource {
         if (state is MachineState.Connecting && !state.starting) last
         else trouble(name, state).takeUnless { installs }
     SideEffect { if (state != MachineState.Idle) last = trouble }
-    return HomeSource(entry.id, name, icon, state, shownDirectory(), sessions, trouble, installs)
+    return HomeSource(
+        entry.id,
+        name,
+        icon,
+        state,
+        shownDirectory(),
+        sessions,
+        trouble,
+        installs,
+        serverId,
+    )
 }
 
 @Composable
@@ -170,7 +180,11 @@ internal fun HomePane(
         }
     }
     val search = view.search
-    val list = remember(rows, now, search) { homeList(rows, now, search.orEmpty()) }
+    val across = sources.across()
+    val list =
+        remember(rows, now, search, across) {
+            homeList(rows, now, search.orEmpty(), across)
+        }
     val words = search?.let(::searchWords).orEmpty()
     val further = rememberWordSearch(words, sources)
     val archived = if (words.isEmpty()) emptyList() else further.archived(shown, filter)
@@ -251,6 +265,7 @@ internal fun HomePane(
                                             actions.openPlace(source.id, session, to)
                                         },
                                         swipes = swipes,
+                                        starter = row.starter,
                                     ) {
                                         actions.open(source.id, it, null)
                                     }

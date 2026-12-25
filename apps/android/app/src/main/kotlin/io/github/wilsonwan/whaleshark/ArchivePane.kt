@@ -9,11 +9,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.hub.SessionAt
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 @Composable
 internal fun ArchivePane(
     source: HomeSource,
+    across: SessionsAcross,
     several: Boolean,
     selected: String?,
     choose: @Composable () -> Unit,
@@ -26,7 +28,8 @@ internal fun ArchivePane(
     val archives = machine.archives
     val state = archives.list
     val connection = source.connected
-    val rows = archives.rows(directory)
+    val rows =
+        archives.rows(directory).filter { across.ownerOf(SessionAt(source.id, it.id)) == null }
     val now = System.currentTimeMillis()
     LaunchedEffect(state, rows, archives.more, archives.paused, archives.failure) {
         snapshotFlow { state.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String } }
