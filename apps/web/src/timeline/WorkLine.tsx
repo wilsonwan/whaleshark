@@ -53,7 +53,7 @@ export function WorkLine({
         {now.others ? ` and ${now.others} more` : null}
       </span>
       <span aria-hidden>
-        <Elapsed key={now.start} start={now.start} />
+        <Elapsed start={since} step={now.start} />
       </span>
     </>
   ) : live ? (

@@ -44,7 +44,7 @@ internal fun PromptDialogs(
                     title = { Text("Let this phone in without a password?") },
                     text = {
                         Text(
-                            "It can then connect to ${question.connectionName} as ${question.user} at any time, and do everything there that this app can. The password is not stored, and you will not need it again. If you choose Not now, each step asks for it again.",
+                            "It can then connect to ${question.connectionName} as ${question.user} at any time, and do everything there that this app can. The password is not stored, and you will not need it again. If you choose Not now, you are asked for it each time this phone connects.",
                             Modifier.verticalScroll(rememberScrollState()),
                         )
                     },

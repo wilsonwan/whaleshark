@@ -104,6 +104,28 @@ describe("when the status is read", () => {
     expect(callsOf(source, "status")).toHaveLength(1);
   });
 
+  test("and a message is written only while a view shows it, also when the view closes before the answer", async () => {
+    const { source, store } = setup();
+    store.refresh();
+    await store.afterFirstRead();
+    await flush();
+    const hideChanges = store.attach({ showsMessage: false });
+    store.refresh();
+    await flush();
+    source.setHold(["status"]);
+    const hide = store.attach();
+    store.refresh();
+    hide();
+    source.setHold([]);
+    for (const read of source.pending()) read.release();
+    await flush();
+    await flush();
+    expect(callsOf(source, "writeMessage")).toEqual([]);
+    hideChanges();
+    store.attach();
+    await vi.waitFor(() => expect(callsOf(source, "writeMessage")).toHaveLength(1));
+  });
+
   test("never on a timer", async () => {
     vi.useFakeTimers();
     const { source, store } = setup();

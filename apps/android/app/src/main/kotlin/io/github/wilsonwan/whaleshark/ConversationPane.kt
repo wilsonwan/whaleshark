@@ -142,8 +142,11 @@ internal fun ConversationDetails(
     }
     holder.SaveableStateProvider(id) {
         val row = directory.session(id)?.let(directory::sessionRow)
+        val ahead = sessions?.connection?.clockAhead ?: 0
+        val now = remember(ahead) { { System.currentTimeMillis() + ahead } }
         CompositionLocalProvider(
-            LocalSessionFolder provides rememberSessionFolder(id, row, sessions, over)
+            LocalSessionFolder provides rememberSessionFolder(id, row, sessions, over),
+            LocalServerNow provides now,
         ) {
             WithSideChat(id, row, sessions, connected) {
                 ConversationBody(
@@ -427,6 +430,12 @@ private fun ConversationBody(
                         ))
                     .associate { it.id to it.title }
             }
+        val copied = sessions?.goingBack(id)?.copied
+        LaunchedEffect(copied) {
+            if (copied == null) return@LaunchedEffect
+            sessions.goingBack(id).showedCopy()
+            openSession(copied)
+        }
         ConversationHistory(
             row,
             directory,

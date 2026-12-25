@@ -27,6 +27,7 @@ import { sharedProjectMethods } from "./shared-projects.ts";
 import { cloneMethods, cloneEvents } from "./clones.ts";
 import { boundedText } from "./messages.ts";
 import { sessionsSearchParamsSchema, sessionsSearchResultSchema } from "./session-search.ts";
+import { goingBackMethods } from "./going-back.ts";
 import { sideChatEvents, sideChatMethods } from "./side-chats.ts";
 import { serverActivityMethods } from "./server-activity.ts";
 import { scheduleMethods } from "./schedules.ts";
@@ -406,6 +407,7 @@ export const methods = {
     result: sessionsSearchResultSchema,
   },
   ...sideChatMethods,
+  ...goingBackMethods,
   /** Reads sessions by id, archived or not. */
   "sessions.get": { params: sessionsGetParamsSchema, result: sessionsGetResultSchema },
   "timeline.fetch": { params: timelineFetchParamsSchema, result: timelineFetchResultSchema },

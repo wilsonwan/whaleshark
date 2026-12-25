@@ -82,10 +82,14 @@ export function serverReleaseFileName(version: string, arch: BundleArch): string
 
 /** The one address the release file of `version` for `arch` is downloaded from. Throws for a version that is not a bundle's. */
 export function serverReleaseUrl(version: string, arch: BundleArch): string {
+  return releaseFileUrl(version, serverReleaseFileName(version, arch));
+}
+
+/** The address of a file of the release of `version`. Throws for a version that is not a bundle's. */
+export function releaseFileUrl(version: string, name: string): string {
   checkBundleVersion(version, "The version");
   const tag = encodeURIComponent(`v${version}`);
-  const name = encodeURIComponent(serverReleaseFileName(version, arch));
-  return `https://github.com/wilsonwan/whaleshark/releases/download/${tag}/${name}`;
+  return `https://github.com/wilsonwan/whaleshark/releases/download/${tag}/${encodeURIComponent(name)}`;
 }
 
 /**

@@ -1,0 +1,446 @@
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { access, copyFile, lstat, mkdir, readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { likelySecrets } from "../likely-secrets.ts";
+import { hasSecretName } from "../secret-files.ts";
+import type { GitOutput, RunGit } from "../git-run.ts";
+import type { SessionClock } from "../timeline.ts";
+
+/** The trees of every point are held by one ref for each session, so that Git does not clean them. */
+export const pointsRefPrefix = "refs/whaleshark/points/";
+
+const maxListBytes = 64 * 1024 * 1024;
+const maxNewFiles = 20_000;
+const maxNewFileBytes = 50 * 1024 * 1024;
+const timeLimitMs = 20_000;
+const readsAtOnce = 64;
+const gitlink = "160000";
+const oidPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+
+export interface Folder {
+  /** The top folder of the working tree, a real path. */
+  root: string;
+  /** The Git folder of this working tree. */
+  gitDir: string;
+  /** The Git folder of its repository, which stays when the working tree is removed. */
+  repository: string;
+  /** The folder in it that the agent works in, a real path. */
+  working: string;
+  /** Whether the filters that the repository's configuration names may run. */
+  trusted: boolean;
+}
+
+export interface FileChange {
+  path: string;
+  /** The mode and the blob it gets, or null when it goes away. */
+  to: { mode: string; oid: string } | null;
+}
+
+export class PointsError extends Error {}
+
+/**
+ * Keeps the files of a working tree as Git trees, and brings them back. It has an index of its own,
+ * so that the person's index, branch and commits stay as they are. Files that Git ignores, that
+ * likely hold a secret or that are new and over 50 MB are never kept, changed or removed.
+ */
+export class FilePoints {
+  readonly #git: RunGit;
+  readonly #clock: SessionClock;
+  readonly #indexes: string;
+  readonly #lines = new Map<string, Promise<unknown>>();
+
+  constructor(options: { git: RunGit; clock: SessionClock; dataDir: string }) {
+    this.#git = options.git;
+    this.#clock = options.clock;
+    this.#indexes = join(options.dataDir, "file-points");
+  }
+
+  /** The tree of the files as they are now. Work on one working tree runs one after another. */
+  take(folder: Folder): Promise<string> {
+    return this.#inLine(folder, () => this.#take(folder));
+  }
+
+  /** The paths that differ between two trees, and what each is in the second. */
+  async changes(folder: Folder, from: string, to: string): Promise<FileChange[]> {
+    if (from === to) return [];
+    const output = await this.#run(folder, [
+      "diff-tree",
+      "-r",
+      "-z",
+      "--raw",
+      "--no-renames",
+      "--no-abbrev",
+      "--no-ext-diff",
+      from,
+      to,
+    ]);
+    const fields = records(output.stdout);
+    const changes: FileChange[] = [];
+    for (let at = 0; at + 1 < fields.length; at += 2) {
+      const [fromMode, mode, , oid] = fields[at]!.toString().split(" ") as [
+        string,
+        string,
+        string,
+        string,
+      ];
+      const path = utf8(fields[at + 1]!);
+      if (path === undefined || fromMode === `:${gitlink}` || mode === gitlink) continue;
+      changes.push({ path, to: mode === "000000" ? null : { mode, oid } });
+    }
+    return changes;
+  }
+
+  /**
+   * Of these changes, those that may be made in the folder: none to a file that likely holds a
+   * secret or whose filter must not run, and none over a file that is not in `now`, such as one that
+   * Git ignores.
+   */
+  async allowed(folder: Folder, now: string, changes: readonly FileChange[]) {
+    const filtered = folder.trusted ? new Set<string>() : await this.#filtered(folder, changes);
+    const candidates = changes.filter(({ path }) => !hasSecretName(path) && !filtered.has(path));
+    const known = await this.#pathsOf(folder, now, candidates);
+    const allowed: FileChange[] = [];
+    for (let from = 0; from < candidates.length; from += readsAtOnce) {
+      const part = candidates.slice(from, from + readsAtOnce);
+      const free = await Promise.all(part.map(({ path }) => isFree(folder.root, path, known)));
+      allowed.push(...part.filter((_, index) => free[index]));
+    }
+    const secrets = await likelySecrets(
+      folder.root,
+      allowed.map(({ path }) => Buffer.from(path)),
+    );
+    const secret = new Set(secrets.map((path) => path.toString()));
+    return allowed.filter(({ path }) => !secret.has(path));
+  }
+
+  /**
+   * Makes the changes in the folder, all or none: it fails before the first one when a file is no
+   * longer as in `now`, or when Git has cleaned what a file held.
+   */
+  restore(folder: Folder, now: string, changes: readonly FileChange[]): Promise<void> {
+    return this.#inLine(folder, async () => {
+      if (changes.length === 0) return;
+      await this.#checkHeld(folder, changes);
+      if ((await this.#take(folder)) !== now)
+        throw new PointsError("The files changed in the meantime. Try again.");
+      const index = await this.#index(folder);
+      const scratch = { ...index, file: `${index.file}.target` };
+      try {
+        await copyFile(index.file, scratch.file);
+        const none = "0".repeat(now.length);
+        const removals = changes.map(({ path }) => `0 ${none}\t${path}\0`);
+        const additions = changes.map(({ path, to }) =>
+          to ? `${to.mode} ${to.oid}\t${path}\0` : "",
+        );
+        await this.#run(folder, ["update-index", "-z", "--index-info"], {
+          index: scratch,
+          input: Buffer.from([...removals, ...additions].join("")),
+        });
+        const target = await this.#oid(folder, ["write-tree"], { index: scratch });
+        await this.#run(folder, ["read-tree", "-m", "-u", now, target], {
+          index,
+        });
+      } finally {
+        await rm(scratch.file, { force: true });
+      }
+    });
+  }
+
+  /** Makes these the trees that a session holds, by any names. None lets go of all of them. */
+  hold(folder: Folder, session: string, trees: ReadonlyMap<string, string>): Promise<void> {
+    return this.#inLine(folder, async () => {
+      const ref = pointsRefPrefix + session;
+      if (trees.size === 0) {
+        await this.#run(folder, ["update-ref", "-d", ref], { bare: true });
+        return;
+      }
+      const lines = [...trees].map(([name, tree]) => `040000 tree ${tree}\t${name}\0`);
+      const input = Buffer.from(lines.join(""));
+      const all = await this.#oid(folder, ["mktree", "-z"], { input, bare: true });
+      await this.#run(folder, ["update-ref", ref, all], { bare: true });
+      if (await this.#areHeld(folder, [all, ...trees.values()], "tree")) return;
+      // A broken ref makes Git's own cleaning fail.
+      await this.#run(folder, ["update-ref", "-d", ref], { bare: true });
+      throw new PointsError("Git cleaned the files while they were kept.");
+    });
+  }
+
+  async #index(folder: Folder): Promise<Index> {
+    const name = createHash("sha256").update(folder.gitDir).digest("hex").slice(0, 32);
+    return { file: join(this.#indexes, name), filtersOff: await this.#filtersOff(folder) };
+  }
+
+  #inLine<T>({ gitDir }: Folder, work: () => Promise<T>): Promise<T> {
+    const done = (this.#lines.get(gitDir) ?? Promise.resolve()).then(work, work);
+    const settled = done.catch(() => {});
+    this.#lines.set(gitDir, settled);
+    void settled.then(() => {
+      if (this.#lines.get(gitDir) === settled) this.#lines.delete(gitDir);
+    });
+    return done;
+  }
+
+  async #take(folder: Folder): Promise<string> {
+    const index = await this.#index(folder);
+    const old = await isFile(index.file);
+    try {
+      return await this.#takeWith(folder, index, old);
+    } catch (error) {
+      // Git may have cleaned a file that only this index still named.
+      if (old && error instanceof PointsError) return this.#takeWith(folder, index, false);
+      throw error;
+    }
+  }
+
+  async #takeWith(folder: Folder, index: Index, started: boolean): Promise<string> {
+    if (!started) await this.#start(folder, index);
+    try {
+      const listed = await this.#run(
+        folder,
+        ["ls-files", "-z", "--modified", "--deleted", "--others", "--exclude-standard", "-t"],
+        { index },
+      );
+      const news: Buffer[] = [];
+      const known = new Map<string, Buffer>();
+      for (const record of records(listed.stdout)) {
+        const path = record.subarray(2);
+        if (record[0] === 0x3f) news.push(path);
+        else known.set(path.toString("latin1"), path);
+      }
+      const linked = await behindLinks(folder.root, known.values());
+      if (linked.length > 0) await this.#forgetPaths(folder, index, linked);
+      for (const path of linked) known.delete(path.toString("latin1"));
+      const paths = [...known.values(), ...(await this.#kept(folder, news))];
+      if (paths.length > 0)
+        await this.#run(
+          folder,
+          ["update-index", "--add", "--remove", "--replace", "-z", "--stdin"],
+          {
+            index,
+            input: Buffer.concat(paths.flatMap((path) => [path, Buffer.alloc(1)])),
+          },
+        );
+      return await this.#oid(folder, ["write-tree"], { index });
+    } catch (error) {
+      for (const file of [index.file, `${index.file}.lock`]) await rm(file, { force: true });
+      throw error;
+    }
+  }
+
+  /** The person's index already knows which files did not change, so that Git need not read them. */
+  async #start(folder: Folder, index: Index) {
+    await mkdir(this.#indexes, { recursive: true, mode: 0o700 });
+    await copyFile(join(folder.gitDir, "index"), index.file).catch(() =>
+      this.#run(folder, ["read-tree", "--empty"], { index }),
+    );
+    const listed = await this.#run(folder, ["ls-files", "-z"], { index });
+    const secrets = records(listed.stdout).filter((path) => hasSecretName(path.toString("latin1")));
+    if (secrets.length > 0) await this.#forgetPaths(folder, index, secrets);
+  }
+
+  async #forgetPaths(folder: Folder, index: Index, paths: readonly Buffer[]) {
+    await this.#run(folder, ["update-index", "--force-remove", "-z", "--stdin"], {
+      index,
+      input: Buffer.concat(paths.flatMap((path) => [path, Buffer.alloc(1)])),
+    });
+  }
+
+  async #kept({ root }: Folder, paths: readonly Buffer[]): Promise<Buffer[]> {
+    if (paths.length > maxNewFiles) throw new PointsError("There are too many new files to keep.");
+    const kept: Buffer[] = [];
+    for (let from = 0; from < paths.length; from += readsAtOnce) {
+      const part = paths.slice(from, from + readsAtOnce);
+      const fits = await Promise.all(
+        part.map(async (path) => {
+          const file = Buffer.concat([Buffer.from(`${root}/`), path]);
+          try {
+            const found = await lstat(file);
+            if (found.isSymbolicLink()) return true;
+            if (!found.isFile() || found.size > maxNewFileBytes) return false;
+            await access(file, constants.R_OK);
+            return true;
+          } catch {
+            return false;
+          }
+        }),
+      );
+      kept.push(...part.filter((_, index) => fits[index]));
+    }
+    const secrets = new Set(await likelySecrets(root, kept));
+    return kept.filter((path) => !secrets.has(path));
+  }
+
+  /** What makes Git run none of the filters that the configuration of an untrusted folder names. */
+  async #filtersOff(folder: Folder): Promise<string[]> {
+    if (folder.trusted) return [];
+    const drivers = await this.#filterDrivers(folder);
+    return drivers.flatMap((driver) =>
+      [
+        `${driver}.clean=`,
+        `${driver}.smudge=`,
+        `${driver}.process=`,
+        `${driver}.required=false`,
+      ].flatMap((setting) => ["-c", setting]),
+    );
+  }
+
+  async #filterDrivers(folder: Folder): Promise<string[]> {
+    const output = await this.#run(
+      folder,
+      ["config", "-z", "--name-only", "--get-regexp", "^filter\\."],
+      { codes: [0, 1] },
+    );
+    const names = records(output.stdout).map((name) => name.toString());
+    if (names.some((name) => name.includes("=")))
+      throw new PointsError("The repository names a filter that cannot be left out.");
+    return [...new Set(names.map((name) => name.slice(0, name.lastIndexOf("."))))];
+  }
+
+  async #filtered(folder: Folder, changes: readonly FileChange[]): Promise<Set<string>> {
+    if (changes.length === 0) return new Set();
+    const output = await this.#run(folder, ["check-attr", "-z", "--stdin", "filter"], {
+      input: Buffer.from(changes.map(({ path }) => `${path}\0`).join("")),
+    });
+    const fields = records(output.stdout).map((field) => field.toString());
+    const filtered = new Set<string>();
+    for (let at = 0; at + 2 < fields.length; at += 3)
+      if (fields[at + 2] !== "unspecified" && fields[at + 2] !== "unset") filtered.add(fields[at]!);
+    return filtered;
+  }
+
+  async #pathsOf(folder: Folder, tree: string, changes: readonly FileChange[]) {
+    if (changes.length === 0) return new Set<string>();
+    const output = await this.#run(folder, ["ls-tree", "-r", "-z", "--name-only", tree]);
+    return new Set(records(output.stdout).map((path) => path.toString()));
+  }
+
+  async #checkHeld(folder: Folder, changes: readonly FileChange[]) {
+    const oids = [...new Set(changes.flatMap(({ to }) => (to ? [to.oid] : [])))];
+    if (oids.length > 0 && !(await this.#areHeld(folder, oids, "blob")))
+      throw new PointsError("Git has cleaned what the files held then.");
+  }
+
+  async #areHeld(folder: Folder, oids: readonly string[], type: "blob" | "tree") {
+    const output = await this.#run(folder, ["cat-file", "--batch-check=%(objecttype)"], {
+      input: Buffer.from(oids.map((oid) => `${oid}\n`).join("")),
+      bare: true,
+    });
+    const types = output.stdout.toString().split("\n").filter(Boolean);
+    return types.every((found) => found === type);
+  }
+
+  async #oid(folder: Folder, args: string[], options?: RunOptions): Promise<string> {
+    const output = await this.#run(folder, args, options);
+    const oid = output.stdout.toString().trim();
+    if (!oidPattern.test(oid)) throw new PointsError("Git gave no id for the files.");
+    return oid;
+  }
+
+  async #run(folder: Folder, args: string[], options: RunOptions = {}): Promise<GitOutput> {
+    const output = await this.#git({
+      cwd: options.bare ? folder.repository : folder.root,
+      args: [
+        ...(options.bare ? ["--git-dir=."] : []),
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.splitIndex=false",
+        "-c",
+        "core.quotePath=false",
+        ...(options.index?.filtersOff ?? []),
+        ...args,
+      ],
+      startedAt: this.#clock.now(),
+      timeLimitMs,
+      maxStdout: maxListBytes,
+      overflow: "fail",
+      localOnly: true,
+      ...(options.index && { indexFile: options.index.file }),
+      ...(options.input && { input: options.input }),
+    });
+    if (output.code === null || !(options.codes ?? [0]).includes(output.code))
+      throw new PointsError(`Git could not ${args[0]}: ${output.stderr.trim().slice(-300)}`);
+    return output;
+  }
+}
+
+/** Git may run the filters of a repository whenever it writes an index. */
+interface Index {
+  file: string;
+  filtersOff: readonly string[];
+}
+
+interface RunOptions {
+  index?: Index;
+  input?: Buffer;
+  codes?: readonly number[];
+  /** Runs in the repository itself, without the working tree. */
+  bare?: boolean;
+}
+
+const isFile = (path: string) =>
+  lstat(path).then(
+    () => true,
+    () => false,
+  );
+
+/** Those of the paths that lead through a link, whose files are not in the folder any more. */
+async function behindLinks(root: string, paths: Iterable<Buffer>): Promise<Buffer[]> {
+  const links = new Map<string, boolean>();
+  const isBehind = async (path: Buffer): Promise<boolean> => {
+    const end = path.lastIndexOf("/");
+    if (end === -1) return false;
+    const parent = path.subarray(0, end);
+    const key = parent.toString("latin1");
+    const known = links.get(key);
+    if (known !== undefined) return known;
+    const found = await lstat(Buffer.concat([Buffer.from(`${root}/`), parent])).catch(() => {});
+    const behind = found?.isSymbolicLink() === true || (await isBehind(parent));
+    links.set(key, behind);
+    return behind;
+  };
+  const found: Buffer[] = [];
+  for (const path of paths) if (await isBehind(path)) found.push(path);
+  return found;
+}
+
+/** Whether a file can get a path without taking the place of one that is not `known`. */
+async function isFree(root: string, path: string, known: ReadonlySet<string>): Promise<boolean> {
+  if (known.has(path)) return true;
+  for (let end = path.indexOf("/"); end !== -1; end = path.indexOf("/", end + 1)) {
+    const parent = path.slice(0, end);
+    if (known.has(parent)) return true;
+    const found = await lstat(join(root, parent)).catch(() => undefined);
+    if (!found) return true;
+    if (!found.isDirectory()) return false;
+  }
+  const found = await lstat(join(root, path)).catch(() => undefined);
+  return !found || (found.isDirectory() && (await holdsOnly(root, path, known)));
+}
+
+async function holdsOnly(root: string, folder: string, known: ReadonlySet<string>) {
+  for (const entry of await readdir(join(root, folder), { withFileTypes: true })) {
+    const path = `${folder}/${entry.name}`;
+    if (known.has(path)) continue;
+    if (!entry.isDirectory() || !(await holdsOnly(root, path, known))) return false;
+  }
+  return true;
+}
+
+const strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+function utf8(bytes: Buffer): string | undefined {
+  try {
+    return strict.decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
+function records(output: Buffer): Buffer[] {
+  const found: Buffer[] = [];
+  for (let from = 0, end; (end = output.indexOf(0, from)) !== -1; from = end + 1)
+    found.push(output.subarray(from, end));
+  return found;
+}

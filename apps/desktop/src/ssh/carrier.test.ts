@@ -26,6 +26,7 @@ import {
 } from "./carrier";
 import { AskpassServer, type Prompt } from "./askpass-server";
 import { sshArguments } from "./command";
+import { platformFor } from "../platform";
 import { entry, fakeSpawn, helper, temporaryFolder } from "./test-support";
 
 const okLine = "WHALESHARK-ATTACH 1 ok\n";
@@ -528,6 +529,110 @@ test("a sign-in address is a complete word on a bounded line", () => {
   expect([...reader.push(Buffer.from("tailscale.com/a/example\r\n"))]).toEqual([url]);
   const largest = url.padEnd(512, "x");
   expect([...reader.push(Buffer.from(" ".repeat(512) + largest + "\n"))]).toEqual([largest]);
+});
+
+describe("the sign-in to a computer without a server", () => {
+  const missing = "WHALESHARK-ATTACH 1 not-installed\n";
+  function signingIn(overrides: Partial<SshCarrierDeps> = {}) {
+    const prompts = { begin: () => ({ askpass, end: () => {} }) };
+    return setup({ prompts: prompts as never, ...overrides });
+  }
+  const askpass = { program: "/ask", socket: "/ask.sock", token: "t" };
+  const mayAsk = (t: ReturnType<typeof signingIn>) =>
+    t.spawned.map(({ options }) => options.env?.SSH_ASKPASS === askpass.program);
+  const isClient = (args: string[]) => args.includes("ControlMaster=no");
+  const setUp = (t: ReturnType<typeof signingIn>) =>
+    t.open.setup(async (_deps, live) => ({ live }));
+
+  test("serves the install and the connection after it, and ends with that connection", async () => {
+    const t = signingIn();
+    const { child: signedIn } = await t.run("person");
+    signedIn.out(missing);
+    expect(t.record.failures[0]?.outcome).toMatchObject({ state: "not-installed" });
+    expect(signedIn.signals).toEqual([]);
+    expect(await setUp(t)).toEqual({ live: true });
+
+    const { carrier, child: attached } = await t.run("person");
+    expect(mayAsk(t)).toEqual([true, false]);
+    expect(isClient(t.spawned[0]!.args)).toBe(false);
+    expect(isClient(t.spawned[1]!.args)).toBe(true);
+    attached.out(okLine);
+    expect(t.record.connected).toBe(1);
+    expect(signedIn.signals).toEqual([]);
+    carrier.close();
+    await settle();
+    expect(signedIn.signals).toEqual(["SIGTERM"]);
+
+    await t.run("person");
+    expect(mayAsk(t)).toEqual([true, false, true]);
+    expect(isClient(t.spawned[2]!.args)).toBe(false);
+  });
+
+  test("stays while the server is still missing", async () => {
+    const t = signingIn();
+    const { child: signedIn } = await t.run("person");
+    signedIn.out(missing);
+    const { child: look } = await t.run();
+    look.out(missing);
+    await settle();
+    expect(look.signals).toEqual(["SIGTERM"]);
+    expect(signedIn.signals).toEqual([]);
+    expect(await setUp(t)).toEqual({ live: true });
+  });
+
+  test("is asked again once its ssh has ended", async () => {
+    const t = signingIn();
+    const { child: signedIn } = await t.run("person");
+    signedIn.out(missing);
+    signedIn.end(255);
+    await settle();
+    expect(await setUp(t)).toEqual({ live: false });
+    await t.run("person");
+    expect(isClient(t.spawned[1]!.args)).toBe(false);
+    expect(mayAsk(t)).toEqual([true, true]);
+  });
+
+  test("ends when it is to be forgotten, before the next ssh starts", async () => {
+    const t = signingIn();
+    const { child: signedIn } = await t.run("person");
+    signedIn.out(missing);
+    signedIn.endsOn = ["SIGKILL"];
+    t.open.forgetSignIn();
+    t.start("person");
+    await settle();
+    expect(t.spawned).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(signedIn.signals).toEqual(["SIGTERM", "SIGKILL"]);
+    expect(t.spawned).toHaveLength(2);
+    expect(isClient(t.spawned[1]!.args)).toBe(false);
+  });
+
+  test("ends with the app", async () => {
+    const { run } = signingIn();
+    const { child: signedIn } = await run("person");
+    signedIn.out(missing);
+    killRunningSsh();
+    expect(signedIn.exitCode ?? signedIn.signalCode).not.toBeNull();
+  });
+
+  test.each<[string, "person" | "background", Partial<SshCarrierDeps>]>([
+    ["a look by the app itself", "background", {}],
+    [
+      "Windows, where ssh cannot share",
+      "person",
+      {
+        platform: platformFor("win32"),
+        openssh: async () => ({ ok: true, program: "ssh.exe" }),
+      },
+    ],
+  ])("is not kept for %s", async (_name, kind, overrides) => {
+    const t = signingIn(overrides);
+    const { child } = await t.run(kind);
+    child.out(missing);
+    await settle();
+    expect(child.signals).toHaveLength(1);
+    expect(await setUp(t)).toEqual({ live: false });
+  });
 });
 
 test("a background sign-in banner stops the ssh immediately", async () => {

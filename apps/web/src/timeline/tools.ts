@@ -104,8 +104,14 @@ export function formatDuration(ms: number): string {
   if (time < 10_000) return `${(Math.floor(time / 100) / 10).toFixed(1)}s`;
   const seconds = Math.floor(time / 1000);
   if (seconds < 60) return `${seconds}s`;
-  return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
+  const minutes = Math.floor(seconds / 60);
+  const padded = (part: number) => String(part % 60).padStart(2, "0");
+  if (minutes < 60) return `${minutes}m ${padded(seconds)}s`;
+  return `${Math.floor(minutes / 60)}h ${padded(minutes)}m`;
 }
+
+/** A step shows its own time from here on. */
+export const longStepMs = 10_000;
 
 export interface ToolDetails {
   input: string | null;
@@ -147,7 +153,7 @@ export interface EndPart {
 
 /**
   What a tool line shows at its right end: "Exit 2" for a command that did not exit with 0,
-  the number of results of a search, "Declined" or "Cancelled", and the duration.
+  the number of results of a search, "Declined" or "Cancelled", and the duration of a long one.
 */
 export function toolLineEnd(call: ToolCall & { tool: Exclude<Tool, { kind: "edit" }> }): EndPart[] {
   const { tool, status, duration } = call;
@@ -160,7 +166,7 @@ export function toolLineEnd(call: ToolCall & { tool: Exclude<Tool, { kind: "edit
   }
   const ended = endedWords[status];
   if (ended && tool.kind === "other") parts.push({ kind: "ended", text: ended });
-  if (duration !== null && status !== "running") {
+  if (duration !== null && duration >= longStepMs && status !== "running") {
     parts.push({ kind: "duration", text: formatDuration(duration) });
   }
   return parts;

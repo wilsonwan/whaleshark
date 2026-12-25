@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tailcfg/nodecap"
 )
@@ -165,31 +166,34 @@ func TestWhatTheNetworkDoesNotAllowIsNamedWithItsPage(t *testing.T) {
 	}
 }
 
+// changes are those that a person did not agree to.
+var changes = map[string]struct {
+	change func(*testing.T, *tailnet)
+	why    why
+}{
+	"another name": {func(t *testing.T, n *tailnet) {
+		n.change(t, func(node *tailcfg.Node) { node.Name = "other." + domain + "." })
+	}, otherName},
+	"a name that is none": {func(t *testing.T, n *tailnet) {
+		n.change(t, func(node *tailcfg.Node) { node.Name = "a_kite." + domain + "." })
+	}, otherName},
+	"no certificates": {func(t *testing.T, n *tailnet) {
+		n.allow(t, nodecap.Funnel, allFunnelPorts)
+	}, needsHTTPS},
+	"no way from the internet": {func(t *testing.T, n *tailnet) {
+		n.allow(t, nodecap.HTTPS, allFunnelPorts)
+	}, needsFunnel},
+	"another port": {func(t *testing.T, n *tailnet) {
+		n.allow(t, nodecap.HTTPS, nodecap.Funnel, nodecap.FunnelPorts+"?ports=10000")
+	}, noPort},
+	"signed out": {func(t *testing.T, n *tailnet) {
+		n.SetExpireAllNodes(true)
+	}, signedOut},
+}
+
 func TestTheGateClosesWhenSomethingChangesThatNobodyAgreedTo(t *testing.T) {
 	t.Parallel()
-	for name, each := range map[string]struct {
-		change func(*testing.T, *tailnet)
-		why    why
-	}{
-		"another name": {func(t *testing.T, n *tailnet) {
-			n.change(t, func(node *tailcfg.Node) { node.Name = "other." + domain + "." })
-		}, otherName},
-		"a name that is none": {func(t *testing.T, n *tailnet) {
-			n.change(t, func(node *tailcfg.Node) { node.Name = "a_kite." + domain + "." })
-		}, otherName},
-		"no certificates": {func(t *testing.T, n *tailnet) {
-			n.allow(t, nodecap.Funnel, allFunnelPorts)
-		}, needsHTTPS},
-		"no way from the internet": {func(t *testing.T, n *tailnet) {
-			n.allow(t, nodecap.HTTPS, allFunnelPorts)
-		}, needsFunnel},
-		"another port": {func(t *testing.T, n *tailnet) {
-			n.allow(t, nodecap.HTTPS, nodecap.Funnel, nodecap.FunnelPorts+"?ports=10000")
-		}, noPort},
-		"signed out": {func(t *testing.T, n *tailnet) {
-			n.SetExpireAllNodes(true)
-		}, signedOut},
-	} {
+	for name, each := range changes {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			net, folder := openTailnet(t), privateFolder(t)
@@ -210,6 +214,39 @@ func TestTheGateClosesWhenSomethingChangesThatNobodyAgreedTo(t *testing.T) {
 			}
 			p.say(order{Kind: "look", N: 1})
 			p.wait(said{"kind": "serves", "to": "", "exact": true})
+		})
+	}
+}
+
+func TestTheWaitForACertificateEndsWhenSomethingChangesThatNobodyAgreedTo(t *testing.T) {
+	t.Parallel()
+	for name, each := range changes {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			net := openTailnet(t)
+			settings := net.settings()
+			settings.Refusals = 1000
+			p := signedIn(t, net, privateFolder(t), settings)
+			n := p.open(anyone, guestName)
+			p.wait(said{"kind": "certificate", "failed": 1})
+			each.change(t, net)
+			p.wait(said{"kind": "shut", "n": n, "why": each.why})
+			// One may have been asked for at this very moment. The next would follow within 2 seconds.
+			asked := 0
+			for quiet := time.After(3 * time.Second); ; {
+				select {
+				case answer := <-p.answers:
+					if answer["kind"] == "certificate" {
+						asked++
+					}
+					continue
+				case <-quiet:
+				}
+				break
+			}
+			if asked > 1 {
+				t.Fatalf("a certificate was asked for %d times more", asked)
+			}
 		})
 	}
 }
@@ -631,5 +668,100 @@ func TestTheTestProgramNeedsAControlServerOfThisComputer(t *testing.T) {
 		if err := <-p.ended; err == nil || !strings.Contains(err.Error(), "exit status 2") {
 			t.Errorf("%q: %v", control, err)
 		}
+	}
+}
+
+func TestAVisitorTakesLittleMemoryAndNoneAfterItsFarewell(t *testing.T) {
+	t.Parallel()
+	net := openTailnet(t)
+	p, w := inThisProcess(t, net)
+	p.signIn(net)
+	p.opened(anyone)
+	visitor := newServersOfTailscale(t, net, w.edition.folder)
+	conn, err := visitor.outsideSoon("203.0.113.9:1", 443)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	connection := number(p.wait(said{"kind": "connection"}), "connection")
+	held := w.visitors.find(connection)
+	endpoint := endpointOf(held.conn)
+	if endpoint == nil {
+		t.Fatal("Tailscale's end of the connection was not found")
+	}
+	for way, size := range map[string]int64{
+		"received": endpoint.SocketOptions().GetReceiveBufferSize(),
+		"to send":  endpoint.SocketOptions().GetSendBufferSize(),
+	} {
+		if size > buffer {
+			t.Errorf("%d bytes %s may wait", size, way)
+		}
+	}
+
+	for free := window; ; {
+		for ; free > 0; free -= maxPiece {
+			p.data(connection, make([]byte, maxPiece))
+		}
+		stuck := time.After(2 * time.Second)
+		select {
+		case answer := <-p.answers:
+			if answer["kind"] == "sent" {
+				free += int(number(answer, "bytes"))
+			}
+			continue
+		case <-stuck:
+		}
+		break
+	}
+	p.say(order{Kind: "close", Connection: connection})
+	time.Sleep(time.Second)
+	if state := tcp.EndpointState(endpoint.State()); state == tcp.StateError {
+		t.Fatal("it had no time for its farewell")
+	}
+	for end := time.Now().Add(farewellTime + patience); tcp.EndpointState(endpoint.State()) != tcp.StateError; {
+		if time.Now().After(end) {
+			t.Fatalf("it is still there: %v", tcp.EndpointState(endpoint.State()))
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	w.visitors.mu.Lock()
+	defer w.visitors.mu.Unlock()
+	if len(w.visitors.leaving) != 0 {
+		t.Error("it still has a place")
+	}
+}
+
+func TestWhoIsLeavingMakesRoomForTheNext(t *testing.T) {
+	t.Parallel()
+	net := openTailnet(t)
+	p, w := inThisProcess(t, net)
+	p.signIn(net)
+	p.opened(anyone)
+	var conns []*closing
+	w.visitors.mu.Lock()
+	for range maxVisitors {
+		conn := newClosing()
+		conns = append(conns, conn)
+		w.visitors.leaving = append(w.visitors.leaving, &visitor{conn: conn})
+	}
+	w.visitors.mu.Unlock()
+	visitor := newServersOfTailscale(t, net, w.edition.folder)
+	conn, err := visitor.outsideSoon("203.0.113.9:1", 443)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	p.wait(said{"kind": "connection"})
+	conns[0].wait(t)
+	w.visitors.mu.Lock()
+	left := len(w.visitors.leaving)
+	w.visitors.mu.Unlock()
+	select {
+	case <-conns[1].closed:
+		t.Error("more than the oldest had to go")
+	default:
+	}
+	if left != maxVisitors-1 {
+		t.Errorf("%d are leaving", left)
 	}
 }

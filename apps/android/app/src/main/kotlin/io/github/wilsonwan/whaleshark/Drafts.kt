@@ -87,6 +87,13 @@ internal class Draft(
     fun saved() = SavedText(text, chips.mapNotNull { it.saved }, excerpts)
 }
 
+/** An earlier message that the box changes: one that was [sent], or one that waits in the queue. */
+private data class Edited(val id: String, val sent: Boolean)
+
+/** The words and files of a sent message, to send them again. */
+internal fun ItemContent.User.asDraft() =
+    Draft(text, chips = attachments.map { UploadChip(it, again = true) })
+
 /** What the person wrote and has not sent, on every connection. [files] keeps it on the phone. */
 internal class Drafts(
     private val files: DraftFiles? = null,
@@ -101,9 +108,9 @@ internal class Drafts(
     val notes = mutableStateMapOf<DraftKey, String>()
     private val empty = Draft()
     private var origins by mutableStateOf<Map<DraftKey, Origin>>(emptyMap())
-    private var edits by mutableStateOf<Map<DraftKey, String>>(emptyMap())
+    private var edits by mutableStateOf<Map<DraftKey, Edited>>(emptyMap())
 
-    /** What stood in the box when the person began to change a queued message there. */
+    /** What stood in the box when the person began to change an earlier message there. */
     private var asides by mutableStateOf<Map<DraftKey, Draft>>(emptyMap())
     private val restored = mutableSetOf<DraftKey>()
     private var written = emptyMap<DraftKey, SavedDraft>()
@@ -126,14 +133,17 @@ internal class Drafts(
     }
 
     /** The queued message that the draft of [key] changes, or null when it is a new message. */
-    fun edits(key: DraftKey) = edits[key]
+    fun edits(key: DraftKey) = edits[key]?.takeIf { !it.sent }?.id
+
+    /** The sent message whose place the draft of [key] takes, or null. */
+    fun replaces(key: DraftKey) = edits[key]?.takeIf { it.sent }?.id
 
     /**
-     * Whether a queued message can take the place of the draft of [key], which is kept meanwhile.
+     * Whether an earlier message can take the place of the draft of [key], which is kept meanwhile.
      */
     fun canEdit(key: DraftKey) = key !in edits && !protected(key)
 
-    fun beginEdit(key: DraftKey, entry: String, draft: Draft): Boolean {
+    fun beginEdit(key: DraftKey, id: String, draft: Draft, sent: Boolean = false): Boolean {
         val aside = this[key]
         entries -= key
         this[key] = draft
@@ -142,7 +152,7 @@ internal class Drafts(
             return false
         }
         if (!aside.empty) asides += key to aside
-        edits += key to entry
+        edits += key to Edited(id, sent)
         return true
     }
 
@@ -154,10 +164,30 @@ internal class Drafts(
         this[key] = this[key] + aside
     }
 
-    /** Adds [draft] to what the person writes, and not to a queued message they change. */
+    /** Ends the change of an earlier message, and forgets the changed words. */
+    fun dropEdit(key: DraftKey) {
+        this[key] = Draft()
+        endEdit(key)
+    }
+
+    /** Adds [draft] to what the person writes, and not to an earlier message they change. */
     fun giveBack(key: DraftKey, draft: Draft) {
         if (key in edits) asides += key to (asides[key] ?: empty) + draft
         else this[key] = this[key] + draft
+    }
+
+    /** Takes out again what [giveBack] added, unless the person changed its words. */
+    fun takeBack(key: DraftKey, draft: Draft) {
+        val now = this[key]
+        val end = "\n\n${draft.text}"
+        val rest =
+            when {
+                draft.text.isEmpty() -> now.text
+                now.text == draft.text -> ""
+                now.text.endsWith(end) -> now.text.removeSuffix(end)
+                else -> return
+            }
+        this[key] = Draft(rest, chips = now.chips - draft.chips.toSet(), excerpts = now.excerpts)
     }
 
     suspend fun load() {
@@ -173,7 +203,15 @@ internal class Drafts(
                         else saved.files.map { UploadChip(it.attachment) }
                     saved.key to Draft(saved.text, chips = chips, excerpts = saved.excerpts)
                 } + entries
-        edits = back.mapNotNull { saved -> saved.edits?.let { saved.key to it } }.toMap() + edits
+        edits =
+            back
+                .mapNotNull { saved ->
+                    val edited =
+                        saved.edits?.let { Edited(it, sent = false) }
+                            ?: saved.replaces?.let { Edited(it, sent = true) }
+                    edited?.let { saved.key to it }
+                }
+                .toMap() + edits
         asides =
             back.mapNotNull { saved -> saved.aside?.let { saved.key to it.draft() } }.toMap() +
                 asides
@@ -202,9 +240,10 @@ internal class Drafts(
                     text,
                     origins[key],
                     files,
-                    edits = edits[key],
+                    edits = edits(key),
                     excerpts = excerpts,
                     aside = asides[key]?.saved(),
+                    replaces = replaces(key),
                 )
             }
             .filterValues { !it.empty || it.aside != null }
@@ -224,10 +263,20 @@ internal class Drafts(
     /** The connection of the new session written last, or null. */
     fun newestStart() = entries.keys.lastOrNull { it.session == null }?.machine
 
-    /** Waits until nothing else fills the box, and says [why] above it, as a warning or a note. */
-    suspend fun giveBack(key: DraftKey, draft: Draft, why: String, failed: Boolean = true) {
+    /**
+     * Waits until nothing else fills the box, and says [why] above it, as a warning or a note. A
+     * draft that [replaces] a sent message goes on doing so when it can.
+     */
+    suspend fun giveBack(
+        key: DraftKey,
+        draft: Draft,
+        why: String,
+        failed: Boolean = true,
+        replaces: String? = null,
+    ) {
         snapshotFlow { reserved(key) }.first { !it }
-        giveBack(key, draft)
+        if (replaces == null || !canEdit(key) || !beginEdit(key, replaces, draft, sent = true))
+            giveBack(key, draft)
         (if (failed) warnings else notes)[key] = why
     }
 

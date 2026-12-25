@@ -18,6 +18,7 @@ const maxRequestsOfOne = 20;
 export const refusalMs = 250;
 /** What waits for a slow reader before it is cut off. */
 export const maxPending = 1024 * 1024;
+const maxWords = 4;
 
 const policy = [
   "default-src 'none'",
@@ -109,6 +110,7 @@ export class Web {
   /** The links whose number of streams the server does not know yet. */
   readonly #changed = new Set<Link>();
   readonly #server;
+  readonly #words = new Map<string, string>();
   #origins: ReadonlyMap<string, string> = new Map();
 
   constructor(options: WebOptions) {
@@ -125,6 +127,13 @@ export class Web {
   /** The addresses under which the page is reached. A request for any other name is refused. */
   allow(origins: readonly string[]): void {
     this.#origins = new Map(origins.map((origin) => [new URL(origin).host, origin]));
+  }
+
+  /** Answers the first request for this path with the word. Only the last few are waited for. */
+  expect(ask: string, word: string): void {
+    this.#words.set(`/here/${ask}`, word);
+    const [oldest] = this.#words.keys();
+    if (this.#words.size > maxWords && oldest !== undefined) this.#words.delete(oldest);
   }
 
   connect(socket: GuestSocket): void {
@@ -197,6 +206,12 @@ export class Web {
       asked();
       const type = request.url === "/" ? "html" : (request.url ?? "").split(".").at(-1);
       this.#send(response, 200, types[type ?? ""] ?? "text/plain", page);
+      return;
+    }
+    const word = request.method === "GET" ? this.#words.get(request.url ?? "") : undefined;
+    if (word !== undefined) {
+      this.#words.delete(request.url ?? "");
+      this.#send(response, 200, "text/plain; charset=utf-8", word, { Connection: "close" });
       return;
     }
     if (!act) return this.#nothing(response);

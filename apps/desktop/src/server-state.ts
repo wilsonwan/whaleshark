@@ -22,6 +22,11 @@ export type StateBody =
       protocol: number;
       features: string[];
       /**
+       * How far the server's clock is ahead of this computer's, in milliseconds, and negative when it
+       * is behind. Absent from an older server.
+       */
+      clockAhead?: number;
+      /**
        * Set once this connection dropped an event, or left out a directory entity, that this app
        * cannot read, as from a newer server. A later connection starts without it.
        */

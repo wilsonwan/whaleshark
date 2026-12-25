@@ -14,7 +14,7 @@ import { setupConnection, setupHandlers } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
 import { Devices } from "./devices.ts";
 import { createDeviceHandlers } from "./handlers.ts";
-import { FakePlatform, pixel } from "./test-platform.ts";
+import { FakePlatform, pixel, roomy } from "./test-platform.ts";
 
 const picture = (time: number, isFull = false): DevicePicture => ({
   isFull,
@@ -34,6 +34,7 @@ function setup() {
     clock,
     log: (line) => logs.push(line),
     isWorking: () => true,
+    ...roomy(),
   });
   const handlers = { ...setupHandlers(), ...createDeviceHandlers(devices) };
   const connect = () => {

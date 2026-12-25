@@ -1,7 +1,16 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { errorCode } from "@whaleshark/protocol";
 import { afterEach, expect, test } from "vite-plus/test";
-import { openSession, repositoryOf, showGitTab, startOpen } from "../test/git";
+import {
+  hideTools,
+  openSession,
+  repositoryOf,
+  showGitTab,
+  showTool,
+  startGit,
+  startOpen,
+} from "../test/git";
+import { session } from "../test/sessions";
 import { resetCommitDrafts } from "./drafts";
 import { sampleLink } from "./mock-pull-requests";
 import type { MockRepositoryInit } from "./mock-repository";
@@ -63,6 +72,34 @@ test("the message is written once when the page opens, and one button then commi
     await within(tools()).findByRole("button", { name: /^#100 Update the project/ }),
   );
   expect(await within(tools()).findByText("Open on GitHub")).toBeTruthy();
+});
+
+test("no message is written after a turn while only the summary, the marks in Files, the changes or the PR show, and one is when Git opens", async () => {
+  const app = startGit({
+    repositories: { s1: repositoryOf({ files: changed }) },
+    options: { commitText: () => "Add the discount code" },
+  });
+  const calls = (action: string) => app.git.calls.filter((call) => call.action === action);
+  const turn = async () => {
+    const reads = calls("status").length;
+    await act(async () => app.sessions.put({ sessions: [session("s1", { state: "working" })] }));
+    await act(async () => app.sessions.put({ sessions: [session("s1", { state: "idle" })] }));
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(calls("status").length).toBeGreaterThan(reads));
+  };
+  hideTools();
+  await openSession("s1");
+  await turn();
+  for (const tab of ["files", "changes", "pull-request"] as const) {
+    await showTool(tab);
+    await turn();
+  }
+  expect(calls("writeMessage")).toEqual([]);
+
+  await showGitTab();
+  await waitFor(() => expect(field().value).toBe("Add the discount code"));
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(calls("writeMessage")).toHaveLength(1);
 });
 
 test("typed text stays when a text arrives late or the page opens again, and the wand replaces it with a way back", async () => {

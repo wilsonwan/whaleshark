@@ -46,6 +46,7 @@ describe("compatibility", () => {
       "guests",
       "guest-notices",
       "guest-loans",
+      "guests-outside",
       "change-notices",
       "conversation-search",
       "dictation-recommend",
@@ -56,11 +57,14 @@ describe("compatibility", () => {
       "devices",
       "device-input",
       "device-use",
+      "device-start",
+      "device-make",
       "file-names",
       "go-on",
       "project-places",
       "skills",
       "project-choices",
+      "going-back",
     ]);
   });
 

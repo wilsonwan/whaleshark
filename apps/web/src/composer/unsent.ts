@@ -14,7 +14,7 @@ import {
   type SessionSource,
 } from "../sessions";
 import type { Place } from "./draft-store";
-import { draftFor, hiddenKeyText, machineOf, newSessionKey, uploaded } from "./drafts";
+import { backAgain, draftFor, hiddenKeyText, machineOf, newSessionKey, uploaded } from "./drafts";
 import { joinExcerpts } from "./excerpts";
 import {
   fullText,
@@ -292,13 +292,18 @@ async function handOver(
   const files = message.files.map(({ id }) => id);
   const key = takesKeys(source) ? message.key : undefined;
   const send = (delivery: UnsentMessage["delivery"]) => {
-    if (key) return source.send(session.id, text, delivery, files, undefined, key);
+    const again = files.some((id) => message.again?.includes(id)) || undefined;
+    const replaces = message.replaces?.item;
+    if (replaces !== undefined)
+      return source.send(session.id, text, delivery, files, again, key, replaces);
+    if (key || again) return source.send(session.id, text, delivery, files, again, key);
     if (files.length) return source.send(session.id, text, delivery, files);
     return source.send(session.id, text, delivery);
   };
   const chosen = message.delivery;
-  const others = late ? [deliveryNow(chosen, true), "queue" as const] : [];
-  let delivery = late ? deliveryNow(chosen, agentRunning(session)) : chosen;
+  const adapts = late && !message.replaces;
+  const others = adapts ? [deliveryNow(chosen, true), "queue" as const] : [];
+  let delivery = adapts ? deliveryNow(chosen, agentRunning(session)) : chosen;
   let outcome = await send(delivery);
   for (const other of others) {
     if (outcome.ok || !canGoOtherwise(outcome.failure)) break;
@@ -332,7 +337,10 @@ function giveBack({ machine, session }: Place, message: UnsentMessage, failure: 
   draft.update({
     text: [message.text, current.text].filter(Boolean).join("\n"),
     excerpts: joinExcerpts(message.excerpts, current.excerpts),
-    chips: [...uploaded(message.files, failure), ...current.chips],
+    chips: [...backAgain(uploaded(message.files, failure), message.again), ...current.chips],
+    ...(session !== newSessionKey &&
+      message.replaces &&
+      !current.replaces && { replaces: message.replaces }),
     failure: failure.message,
   });
 }

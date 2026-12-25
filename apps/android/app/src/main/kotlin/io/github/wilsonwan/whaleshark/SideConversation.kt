@@ -94,11 +94,13 @@ internal fun SideConversation(store: TimelineStore, works: Boolean, agent: Strin
                     item("working") {
                         val working = page.working
                         val step = working?.step?.line(folder = folder)
+                        val now = LocalServerNow.current
                         WorkingLine(
-                            remember(working, folder) {
+                            remember(working, folder, now) {
                                 Working(
                                     step?.title ?: working?.words ?: "Working",
-                                    working?.since ?: System.currentTimeMillis(),
+                                    working?.since ?: now(),
+                                    working?.stepSince,
                                     endsWithPath = step?.endsWithPath == true,
                                 )
                             },

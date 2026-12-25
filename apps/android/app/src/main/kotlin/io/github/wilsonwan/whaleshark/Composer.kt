@@ -61,8 +61,9 @@ internal fun Composer(
     val warning = draft.warning("Messages", ProtocolLimits.MAX_MESSAGE_LENGTH)
     val sending = controls.busy(Operation.SEND)
     val stopping = controls.busy(Operation.STOP)
+    val goesBack = controls.machine.goingBack(controls.id).busy
     val editing = controls.editing != null
-    val action = if (editing) SendAction.SAVE else session.sendAction(agent)
+    val action = if (editing) SendAction.SAVE else controls.nextAction(session, agent)
     val unwritten = draft.text.isBlank() && !draft.sendable
     val something =
         draft.text.isNotBlank() ||
@@ -239,7 +240,7 @@ internal fun Composer(
     Column(Modifier.fillMaxWidth()) {
         Notices(room) {
             DictationNotes(controls)
-            if (sending || stopping || controls.busy(Operation.UNQUEUE))
+            if (sending || stopping || goesBack || controls.busy(Operation.UNQUEUE))
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             warning?.let { MessageLine(it) }
             controls.failure?.let { MessageLine(it) }
@@ -278,6 +279,11 @@ internal fun Composer(
                     open = controls.input.focused || choosing.open,
                     focus = focus,
                     waiting = ask?.let { { RequestLine(it) { collapse(false) } } },
+                    above =
+                        if (controls.replacing == null) null
+                        else {
+                            { ReplacesLine(!sending, controls::stopEditing) }
+                        },
                     dictate =
                         speech?.takeIf { controls.dictating || !session.running || unwritten },
                     busy = sending || reserved,

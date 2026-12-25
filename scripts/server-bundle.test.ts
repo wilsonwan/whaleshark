@@ -17,10 +17,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import { gzipSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { parseManifest, readManifest, verifyBundle } from "../apps/server/src/bundle/manifest.ts";
 import { programFiles } from "../apps/server/src/guests/files.ts";
+import { releasedWay, wayListName, wayListSchema } from "../apps/server/src/guests/way/source.ts";
 import { isUnloaded, keptPackages } from "../apps/server/src/bundle/native.ts";
 import { latestVersion, migrations } from "../apps/server/src/migrations.ts";
 import { protocolMajor } from "../packages/protocol/src/index.ts";
@@ -38,10 +40,15 @@ import {
   stripProgram,
   testModules,
   writeManifest,
+  writeWayList,
   type BuiltFile,
 } from "./server-bundle.ts";
 import { debPackage } from "./test-deb.ts";
 import type { PackOptions } from "./server-tarball.ts";
+
+const { version: serverVersion } = JSON.parse(
+  readFileSync(join(checkoutRoot, "apps/server/package.json"), "utf8"),
+) as { version: string };
 
 let root: string;
 beforeEach(() => {
@@ -92,11 +99,21 @@ describe("the platform", () => {
   });
 
   test("is the machine's own unless --platform names it", () => {
-    expect(parseBundleArgs([], "x64")).toEqual({ platform: "linux-x64", buildId: undefined });
-    expect(parseBundleArgs([], "arm64")).toEqual({ platform: "linux-arm64", buildId: undefined });
-    expect(parseBundleArgs(["--platform", "linux-arm64", "--build", "abc"], "arm64")).toEqual({
+    expect(parseBundleArgs([], "x64")).toEqual({
+      platform: "linux-x64",
+      buildId: undefined,
+      way: undefined,
+    });
+    expect(parseBundleArgs([], "arm64")).toEqual({
+      platform: "linux-arm64",
+      buildId: undefined,
+      way: undefined,
+    });
+    const all = ["--platform", "linux-arm64", "--build", "abc", "--way", "packed"];
+    expect(parseBundleArgs(all, "arm64")).toEqual({
       platform: "linux-arm64",
       buildId: "abc",
+      way: "packed",
     });
   });
 
@@ -236,6 +253,23 @@ test("stripping keeps a program that runs, and a file that is not a program fail
   put(root, { script: "#!/bin/sh\n" });
   await expect(stripProgram(join(root, "script"))).rejects.toThrow();
 }, 60_000);
+
+test("the bundle names the program for guests of its release, so that only that one is fetched", async () => {
+  const packed = gzipSync("the program");
+  put(root, { "way/whaleshark-guest-way-1.2.3-linux-x64.gz": packed });
+  writeWayList(join(root, "way"), "1.2.3", "linux-x64", root);
+  const list = wayListSchema.parse(JSON.parse(readFileSync(join(root, wayListName), "utf8")));
+  const asked: string[] = [];
+  const source = releasedWay(join(root, "kept"), list, (url) => {
+    asked.push(url);
+    return Promise.resolve(new Response(packed));
+  });
+  const program = await source.fetch(new AbortController().signal);
+  expect(readFileSync(program, "utf8")).toBe("the program");
+  expect(asked).toEqual([expect.stringContaining("whaleshark-guest-way-1.2.3-linux-x64.gz")]);
+  const missing = () => writeWayList(join(root, "way"), "1.2.4", "linux-x64", root);
+  expect(missing).toThrow("ENOENT");
+});
 
 describe("the kept packages", () => {
   function makeStore(): { server: string } {
@@ -506,11 +540,16 @@ describe("building the whole bundle", () => {
     const stripped: string[] = [];
     const packed: PackOptions[] = [];
     const packedPath = join(root, "dist", "bundle", "packed.tar.gz");
+    const ownVersion = bundleVersion(serverVersion, "abc123");
+    put(root, {
+      [`way/whaleshark-guest-way-${ownVersion}-linux-x64.gz`]: gzipSync("the program"),
+    });
     const result = await buildServerBundle({
       checkout: checkoutRoot,
       outDir,
       platform: "linux-x64",
       buildId: "abc123",
+      way: join(root, "way"),
       node,
       library,
       patchelf,
@@ -532,6 +571,7 @@ describe("building the whole bundle", () => {
       "NOTICES.txt",
       "bundle.json",
       "guest",
+      "guest-way.json",
       "lib",
       "libatomic.so.1",
       "node",
@@ -542,6 +582,10 @@ describe("building the whole bundle", () => {
     ]);
     expect(readFileSync(join(outDir, "scrcpy-server"), "utf8")).toBe("The program for Android");
     expect(readdirSync(join(outDir, "guest")).sort()).toEqual(Object.keys(programFiles).sort());
+    expect(JSON.parse(readFileSync(join(outDir, "guest-way.json"), "utf8"))).toMatchObject({
+      version: ownVersion,
+      program: { size: "the program".length },
+    });
     expect(packed).toEqual([
       { bundleDir: outDir, version: result.version, arch: "x64", mtime: expect.any(Number) },
     ]);

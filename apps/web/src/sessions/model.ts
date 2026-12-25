@@ -107,6 +107,8 @@ interface SessionFields {
   plan?: readonly PlanStep[];
   /** The prompt the agent predicts the user sends next. Absent while there is none. */
   suggestion?: string;
+  /** The conversation went back to an earlier message, which can still be undone. */
+  wentBack?: { files: boolean };
   hold: SessionHold | null;
   /** What its agent runs beside the conversation, and what ended last. Absent while there is none. */
   background?: readonly SessionBackground[];

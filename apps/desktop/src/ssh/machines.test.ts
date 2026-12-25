@@ -642,6 +642,21 @@ describe("adding", () => {
     expect(adding(t, added)).toBeUndefined();
   });
 
+  test("tells of each attempt that finds no server, though the state stays the same", () => {
+    const { t, added } = add();
+    const told = vi.fn();
+    t.last(added).events.failed(outcome("not-installed", "missing"));
+    t.machines.onChange(told);
+    const before = t.machines.list().find((row) => row.id === added)!;
+    void t.registry.retry(added);
+    return vi.waitFor(() => {
+      t.last(added).events.failed(outcome("not-installed", "missing"));
+      const after = t.machines.list().find((row) => row.id === added)!;
+      expect(after).toEqual({ ...before, failedAttempts: 2 });
+      expect(told).toHaveBeenCalled();
+    });
+  });
+
   test("a connection from before is not being added", () => {
     const t = setup({ entries: [machine(1)] });
     t.last(id(1)).events.failed(outcome("not-installed", "missing"));
@@ -1567,6 +1582,18 @@ describe("joining a computer of the list", () => {
     expect(findWay).not.toHaveBeenCalled();
     expect(attempts).toHaveLength(1);
     expect(registry.list()).toHaveLength(2);
+  });
+
+  test("a computer that is there already gets the server it lacks, and keeps the one it has", async () => {
+    const mine = machine(1, { serverId: kiln.id });
+    const t = joining({ state: "unreachable" }, {}, [mine]);
+    const adding = () => t.registry.list().find(({ id }) => id === mine.id)?.adding;
+    await t.registry.join(kiln, "try");
+    expect(adding()).toBe(true);
+    await connected(t, mine.id);
+    expect(adding()).toBeUndefined();
+    await t.registry.join(kiln, "try");
+    expect(adding()).toBeUndefined();
   });
 
   test("refuses what is not a computer of the list, and tells the name and key of this app", async () => {

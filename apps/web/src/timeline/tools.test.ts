@@ -14,7 +14,7 @@ import {
 const esc = "\u001b";
 
 describe("durations", () => {
-  test('read "0.4s" under 10 seconds, "12s" under a minute and "2m 05s" from there', () => {
+  test('read "0.4s" under 10 seconds, "12s" under a minute "2m 05s" under an hour and "1h 02m" from there', () => {
     expect(formatDuration(400)).toBe("0.4s");
     expect(formatDuration(0)).toBe("0.0s");
     expect(formatDuration(9_999)).toBe("9.9s");
@@ -23,7 +23,8 @@ describe("durations", () => {
     expect(formatDuration(59_999)).toBe("59s");
     expect(formatDuration(60_000)).toBe("1m 00s");
     expect(formatDuration(125_000)).toBe("2m 05s");
-    expect(formatDuration(3_725_000)).toBe("62m 05s");
+    expect(formatDuration(3_599_999)).toBe("59m 59s");
+    expect(formatDuration(3_725_000)).toBe("1h 02m");
   });
 });
 

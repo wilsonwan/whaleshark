@@ -17,7 +17,13 @@ sealed interface Message
 data class AppInfo(val name: String, val version: String)
 
 /** [protocol] is the major version. Feature names and app texts are counted in code points. */
-data class Hello(val protocol: Long, val features: List<String>, val app: AppInfo) : Message
+/** [now] is what the clock of a server said when it sent this. Null from older servers. */
+data class Hello(
+    val protocol: Long,
+    val features: List<String>,
+    val app: AppInfo,
+    val now: Long? = null,
+) : Message
 
 /**
  * [params] is empty when the request has none. A received request's [params] may be any JSON value,
@@ -207,6 +213,7 @@ private fun readHello(fields: Fields): Hello {
             app.text("name", ProtocolLimits.MAX_APP_TEXT_LENGTH),
             app.text("version", ProtocolLimits.MAX_APP_TEXT_LENGTH),
         ),
+        fields.optional("now", ::readCount),
     )
 }
 
@@ -267,6 +274,7 @@ fun encodeMessage(message: Message): ByteArray {
                             put("version", message.app.version)
                         },
                     )
+                    message.now?.let { put("now", it) }
                 }
             is Request ->
                 buildJsonObject {

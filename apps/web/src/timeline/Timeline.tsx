@@ -4,12 +4,14 @@ import { PicturesSession } from "../pictures";
 import { ReadingSession, ReadingFollower } from "../read-aloud";
 import { useCapabilities } from "../new-session";
 import { useModelList } from "../new-session/models";
+import { MessageActionsContext, useMessageActions, WentBack } from "../going-back";
 import { canHaveSideChat } from "../side-chat";
 import { askInSideChat, machineOf, useAsk, type Excerpt } from "../composer";
 import { joinRequests } from "./joined-requests";
 import { readerRows, turnNames, withRequest } from "./reader";
 import { ReaderItems, useReader } from "./ReaderControls";
 import { Jobs } from "./Jobs";
+import { ClockAhead, clockAhead } from "./Jobs";
 import { SendAgainProvider, sendAgain } from "./send-again";
 import { createMotion } from "./motion";
 import { SessionAgentProvider } from "./session-agent";
@@ -622,6 +624,7 @@ export function Timeline({
   const lastWritten = items.findLast(
     (item) => item.kind === "user" && !item.from && !item.automatic,
   )?.id;
+  const actions = useMessageActions(session, lastWritten);
   const since = session.workingSince ?? items.findLast((item) => item.kind === "user")?.time;
   const endsInWork = shown.at(-1)?.kind === "work";
   const busy =
@@ -708,6 +711,7 @@ export function Timeline({
             className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center"
           >
             <p className="text-muted">No messages yet</p>
+            <WentBack session={session} />
             {indicator}
           </div>
         ) : (
@@ -723,28 +727,33 @@ export function Timeline({
                 Loading earlier messages
               </p>
             ) : null}
-            <SessionAgentProvider value={agent}>
-              <SessionFolderProvider value={folder}>
-                <KeepInPlaceContext.Provider value={keepInPlace}>
-                  <ScrollRootContext.Provider value={scrollRoot}>
-                    <AskContext.Provider value={ask}>
-                      <ReadingSession.Provider value={reading}>
-                        <PicturesSession.Provider value={session.id}>
-                          <SubagentStopContext.Provider value={stop}>
-                            <SendAgainProvider value={again}>
-                              <WaitingStepsProvider value={waiting}>
-                                {groups.map(showGroup)}
-                              </WaitingStepsProvider>
-                            </SendAgainProvider>
-                          </SubagentStopContext.Provider>
-                        </PicturesSession.Provider>
-                      </ReadingSession.Provider>
-                    </AskContext.Provider>
-                  </ScrollRootContext.Provider>
-                </KeepInPlaceContext.Provider>
-              </SessionFolderProvider>
-            </SessionAgentProvider>
+            <ClockAhead value={clockAhead(connection)}>
+              <SessionAgentProvider value={agent}>
+                <SessionFolderProvider value={folder}>
+                  <KeepInPlaceContext.Provider value={keepInPlace}>
+                    <ScrollRootContext.Provider value={scrollRoot}>
+                      <AskContext.Provider value={ask}>
+                        <ReadingSession.Provider value={reading}>
+                          <PicturesSession.Provider value={session.id}>
+                            <SubagentStopContext.Provider value={stop}>
+                              <SendAgainProvider value={again}>
+                                <WaitingStepsProvider value={waiting}>
+                                  <MessageActionsContext.Provider value={actions}>
+                                    {groups.map(showGroup)}
+                                  </MessageActionsContext.Provider>
+                                </WaitingStepsProvider>
+                              </SendAgainProvider>
+                            </SubagentStopContext.Provider>
+                          </PicturesSession.Provider>
+                        </ReadingSession.Provider>
+                      </AskContext.Provider>
+                    </ScrollRootContext.Provider>
+                  </KeepInPlaceContext.Provider>
+                </SessionFolderProvider>
+              </SessionAgentProvider>
+            </ClockAhead>
             <SendingMessages messages={sending} />
+            <WentBack session={session} />
             {indicator}
             <Jobs session={session.id} />
           </div>

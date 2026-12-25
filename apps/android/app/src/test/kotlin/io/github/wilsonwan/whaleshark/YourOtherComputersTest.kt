@@ -23,6 +23,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -295,6 +296,24 @@ class YourOtherComputersTest : ShellFixture() {
         assertEquals(app.offered, pinOf("Kiln"))
         assertEquals(emptyList<Any>(), fake.sent("access.ask"))
         tag("connections").assertIsDisplayed()
+    }
+
+    @Test
+    fun aComputerThatIsConnectedToAgainIsToGetAServerAgain() = runTest {
+        val kiln = listed(KILN, "Kiln")
+        open(kiln)
+        val pins = mapOf(kilnAddress to app.offered)
+        app.scope.launch { shell.takeIn(kiln, pins) }
+        awaitSaved("Kiln")
+        val id = shell.machines.value!!.single { it.name == "Kiln" }.entry.id
+        app.added.remove(id)
+        assertFalse(app.added.holds(id))
+        app.scope.launch { shell.takeIn(kiln, pins) }
+        compose.waitUntil(10000) {
+            flush()
+            app.added.holds(id)
+        }
+        assertEquals(listOf("Kiln", "Lathe"), saved())
     }
 
     @Test

@@ -1,0 +1,198 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vite-plus/test";
+import { failed, ok } from "../sessions";
+import { agentWith, allCapabilities } from "../test/agents";
+import { createMockSource, renderApp, showView, type MockSource } from "../test/app";
+import { project, session, T0 } from "../test/sessions";
+
+beforeEach(() => localStorage.clear());
+
+const sheet = {
+  id: "00000000-0000-4000-8000-000000000001",
+  name: "plan.txt",
+  size: 4,
+  kind: "file",
+  mediaType: null,
+} as const;
+
+const said = (id: string, text: string, attachments?: readonly (typeof sheet)[]) =>
+  ({ id, kind: "user", text, time: T0, ...(attachments && { attachments }) }) as const;
+const answer = (id: string, text: string) =>
+  ({
+    id,
+    kind: "agent",
+    author: "Sample agent",
+    model: null,
+    text,
+    streaming: false,
+    time: T0,
+  }) as const;
+
+async function start(change?: (source: MockSource) => void) {
+  const source = createMockSource(
+    {
+      projects: [project("p1")],
+      sessions: [session("a", { title: "Tunnel" })],
+      timelines: {
+        a: [
+          said("one", "Why does it close?"),
+          answer("one-answer", "It sleeps."),
+          said("two", "Fix that", [sheet]),
+          answer("two-answer", "Fixed."),
+        ],
+      },
+    },
+    { agents: [agentWith("sample-ready", allCapabilities)] },
+  );
+  change?.(source);
+  const app = renderApp({ source });
+  await act(async () => showView({ kind: "session", id: "a" }));
+  await screen.findByText("Fixed.");
+  return { ...app, source };
+}
+
+const box = () => screen.findByRole<HTMLTextAreaElement>("textbox", { name: /^Message/ });
+const files = () => screen.queryAllByRole("group", { name: /^plan.txt/ });
+const shown = (text: string) =>
+  within(document.querySelector<HTMLElement>('section[aria-label="Conversation"]')!).queryByText(
+    text,
+  ) !== null;
+
+async function choose({ user }: Awaited<ReturnType<typeof start>>, message: number, name: string) {
+  const menus = await screen.findAllByRole("button", { name: "More" });
+  await user.click(menus[message]!);
+  await user.click(await screen.findByRole("menuitem", { name: new RegExp(`^${name}`) }));
+}
+
+test("a message is edited in the box, and the new one takes its place when it is sent", async () => {
+  const app = await start();
+  const send = vi.spyOn(app.source, "send");
+  await app.user.type(await box(), "and this");
+  await choose(app, 1, "Edit and send again");
+  const field = await box();
+  expect(field.value).toBe("Fix that\nand this");
+  await waitFor(() => expect(document.activeElement).toBe(field));
+  expect(files()).toHaveLength(2);
+  expect(shown("Fixed.")).toBe(true);
+
+  await app.user.clear(field);
+  await app.user.type(field, "Explain that{Enter}");
+  expect(send).toHaveBeenCalledWith(
+    "a",
+    "Explain that",
+    "start",
+    [sheet.id],
+    true,
+    undefined,
+    "two",
+  );
+  await waitFor(() => expect(shown("Fixed.")).toBe(false));
+  expect(shown("Explain that")).toBe(true);
+  expect(shown("It sleeps.")).toBe(true);
+  expect(screen.queryByText(/^Takes the place/)).toBeNull();
+});
+
+test("leaving the edit gives the box back as it was", async () => {
+  const app = await start();
+  await app.user.type(await box(), "and this");
+  await choose(app, 1, "Edit and send again");
+  await app.user.click(screen.getByRole("button", { name: "Stop editing" }));
+  expect((await box()).value).toBe("and this");
+  expect(files()).toHaveLength(1);
+  expect(screen.queryByText(/^Takes the place/)).toBeNull();
+});
+
+test("an edit that did not go out waits in the box and still takes the message's place", async () => {
+  const app = await start();
+  const send = vi.spyOn(app.source, "send").mockResolvedValueOnce(failed("Not now"));
+  await choose(app, 0, "Edit and send again");
+  await app.user.type(await box(), "{Enter}");
+  expect(await screen.findByText("Not now")).toBeTruthy();
+  expect((await box()).value).toBe("Why does it close?");
+  await app.user.type(await box(), "{Enter}");
+  expect(send).toHaveBeenLastCalledWith(
+    "a",
+    "Why does it close?",
+    "start",
+    [],
+    undefined,
+    undefined,
+    "one",
+  );
+});
+
+test("going back puts the words into the box, and undo takes them out again", async () => {
+  const app = await start();
+  await choose(app, 1, "Go back to here");
+  expect(await screen.findByText("Went back")).toBeTruthy();
+  expect([shown("Fixed."), shown("It sleeps.")]).toEqual([false, true]);
+  expect((await box()).value).toBe("Fix that");
+  await app.user.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(shown("Fixed.")).toBe(true));
+  expect((await box()).value).toBe("");
+  expect(screen.queryByText("Went back")).toBeNull();
+});
+
+test("going back to the first message can be undone, until a new message is sent", async () => {
+  const app = await start();
+  await choose(app, 0, "Go back to here");
+  expect(await screen.findByText("No messages yet")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+  await app.user.type(await box(), " Say why.{Enter}");
+  await waitFor(() => expect(screen.queryByText("Went back")).toBeNull());
+  expect(shown("Why does it close? Say why.")).toBe(true);
+});
+
+test("asks only when files change that the agent did not change", async () => {
+  const lost = { paths: ["notes.md"], more: 2, token: "t" };
+  const app = await start();
+  const real = app.source.goBack;
+  const goBack = vi.spyOn(app.source, "goBack").mockResolvedValueOnce(ok(lost));
+  await choose(app, 1, "Go back to here");
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("notes.md")).toBeTruthy();
+  expect(within(dialog).getByText("and 2 more")).toBeTruthy();
+  expect(shown("Fixed.")).toBe(true);
+  goBack.mockImplementation(real);
+  await app.user.click(within(dialog).getByRole("button", { name: "Go back" }));
+  expect(goBack).toHaveBeenLastCalledWith("a", "two", { confirmed: "t" });
+  expect(await screen.findByText("Went back")).toBeTruthy();
+
+  const undo = vi.spyOn(app.source, "undoGoBack").mockResolvedValueOnce(ok(lost));
+  await app.user.click(screen.getByRole("button", { name: "Undo" }));
+  const again = await screen.findByRole("dialog");
+  await app.user.click(within(again).getByRole("button", { name: "Keep all files as they are" }));
+  expect(undo).toHaveBeenLastCalledWith("a", { keepFiles: true });
+});
+
+test("a copy opens with the conversation up to the answer", async () => {
+  const app = await start();
+  await choose(app, 0, "New session from here");
+  await waitFor(() => expect(shown("Fixed.")).toBe(false));
+  expect(shown("It sleeps.")).toBe(true);
+  expect(screen.getAllByText("Copy of Tunnel").length).toBeGreaterThan(0);
+});
+
+test("says why it could not go back, and offers only what the server can do", async () => {
+  const app = await start((source) => {
+    vi.spyOn(source, "sessionPoints").mockResolvedValue(
+      ok([{ item: "two", edit: true, goBack: "conversation", copy: false }]),
+    );
+    vi.spyOn(source, "goBack").mockResolvedValue(failed("Another session works here."));
+  });
+  expect(await screen.findAllByRole("button", { name: "More" })).toHaveLength(1);
+  await app.user.click(screen.getByRole("button", { name: "More" }));
+  const menu = await screen.findByRole("menu");
+  expect(within(menu).queryByText("New session from here")).toBeNull();
+  expect(within(menu).getByText("The files stay as they are")).toBeTruthy();
+  await app.user.click(within(menu).getByText("Go back to here"));
+  expect(await screen.findByText("Another session works here.")).toBeTruthy();
+  expect(shown("Fixed.")).toBe(true);
+});
+
+test("says before going back that the files change too", async () => {
+  const app = await start();
+  await app.user.click((await screen.findAllByRole("button", { name: "More" }))[1]!);
+  const menu = await screen.findByRole("menu");
+  expect(within(menu).getByText("Also undoes the changes to files")).toBeTruthy();
+});

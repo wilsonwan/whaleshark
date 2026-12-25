@@ -6,6 +6,7 @@ import {
   encodeMessage,
   frameKind,
   preamble,
+  type Hello,
   type Message,
 } from "@whaleshark/protocol";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite-plus/test";
@@ -99,7 +100,7 @@ function logFrom(): (pattern: RegExp) => string[] {
 describe("hello and ping", () => {
   test("a new connection first receives the preamble and the server's hello", async () => {
     const client = await connect();
-    await client.waitFor((message) => message.type === "hello");
+    const { now } = (await client.waitFor((message) => message.type === "hello")) as Hello;
     const hello = {
       type: "hello",
       protocol: 1,
@@ -146,6 +147,7 @@ describe("hello and ping", () => {
         "guests",
         "guest-notices",
         "guest-loans",
+        "guests-outside",
         "change-notices",
         "conversation-search",
         "dictation-recommend",
@@ -156,13 +158,17 @@ describe("hello and ping", () => {
         "devices",
         "device-input",
         "device-use",
+        "device-start",
+        "device-make",
         "file-names",
         "go-on",
         "project-places",
         "skills",
         "project-choices",
+        "going-back",
       ],
       app: { name: "whaleshark-server", version },
+      now,
     };
     const expected = concatBytes(preamble, encodeMessage(hello as Message));
     expect(Buffer.concat(client.bytes).subarray(0, expected.length)).toEqual(expected);

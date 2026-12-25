@@ -166,6 +166,10 @@ internal class MachineSessions(
     /** The side chat of a session, which stays when its sheet is closed. */
     fun sideChat(id: String) = sideChats.getOrPut(id) { SideChatState(this, id) }
 
+    private val returns = mutableMapOf<String, GoingBackState>()
+
+    fun goingBack(id: String) = returns.getOrPut(id) { GoingBackState(this, id) }
+
     private val fileNames = mutableMapOf<String, NamedFiles>()
 
     fun namedFiles(id: String) = fileNames.getOrPut(id) { NamedFiles(this, id) }

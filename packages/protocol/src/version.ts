@@ -1,7 +1,12 @@
 import { otherComputersFeature } from "./computers.ts";
 import { forgeSignInFeature, forgeToolFeature } from "./forge-sign-in.ts";
 import { gitHubRepositoriesFeature } from "./github-repositories.ts";
-import { guestLoansFeature, guestNoticesFeature, guestsFeature } from "./guests.ts";
+import {
+  guestLoansFeature,
+  guestNoticesFeature,
+  guestsFeature,
+  guestsOutsideFeature,
+} from "./guests.ts";
 import { changeNoticesFeature } from "./notifications.ts";
 import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
 import { imageReadFeature } from "./images.ts";
@@ -9,9 +14,15 @@ import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
 import { skillsFeature } from "./commands.ts";
 import { fileNamesFeature } from "./files.ts";
+import { goingBackFeature } from "./going-back.ts";
 import { conversationSearchFeature } from "./session-search.ts";
 import { deviceInputFeature } from "./device-input.ts";
-import { devicesFeature, deviceUseFeature } from "./devices.ts";
+import {
+  deviceMakeFeature,
+  devicesFeature,
+  deviceStartFeature,
+  deviceUseFeature,
+} from "./devices.ts";
 import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
@@ -82,12 +93,15 @@ export const supportedFeatures: readonly string[] = [
   devicesFeature,
   deviceInputFeature,
   deviceUseFeature,
+  deviceStartFeature,
+  deviceMakeFeature,
   fileNamesFeature,
   messageKeysFeature,
   goOnFeature,
   projectPlacesFeature,
   skillsFeature,
   projectChoicesFeature,
+  goingBackFeature,
 ];
 
 /**
@@ -150,6 +164,8 @@ export const androidAppName = "whaleshark-android";
  * notification that names neither a session nor an automation.
  * `guest-loans`: it lends its sessions to its hub with `guests.lend`, and as the hub it lets guests
  * watch what other computers lend.
+ * `guests-outside`: it lets guests in from outside of its computer once a person chose that with
+ * `guests.outside`.
  * `change-notices`: it also notifies when a device was let in, the hub was changed or an MCP server
  * was shared through the hub, with a notification that names the change.
  * `conversation-search`: it finds words inside conversations with `sessions.search`.
@@ -162,6 +178,8 @@ export const androidAppName = "whaleshark-android";
  * `devices`: it lists emulators and shows their screens with the `devices.*` methods.
  * `device-input`: it takes touches, keys and text for a device that it shows.
  * `device-use`: it says which agent acts on a device, and takes `devices.giveBack`.
+ * `device-start`: it starts and stops emulators, and says so in `DeviceList.emulators`.
+ * `device-make`: it makes, changes and deletes emulators of its own.
  * `file-names`: it says which files the names in a text mean with `files.locate`.
  * `project-places`: it says where projects may come from with `projects.places`, looks up one
  * repository with `forge.repository`, has the setting `projectsFolder`, and asks about trust only
@@ -169,6 +187,8 @@ export const androidAppName = "whaleshark-android";
  * `skills`: it finds the skills of an agent before it starts with `skills.list`.
  * `project-choices`: a project keeps the agent, model and permission mode of its new sessions and its
  * icon, with `projects.setChoices` and `projects.icons`.
+ * `going-back`: it answers `sessions.points`, `sessions.goBack`, `sessions.undoGoBack` and
+ * `sessions.copy`, and `sessions.send` takes `replaces`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -213,6 +233,7 @@ export const serverFeatures: readonly string[] = [
   guestsFeature,
   guestNoticesFeature,
   guestLoansFeature,
+  guestsOutsideFeature,
   changeNoticesFeature,
   conversationSearchFeature,
   speechRecommendationFeature,
@@ -223,11 +244,14 @@ export const serverFeatures: readonly string[] = [
   devicesFeature,
   deviceInputFeature,
   deviceUseFeature,
+  deviceStartFeature,
+  deviceMakeFeature,
   fileNamesFeature,
   goOnFeature,
   projectPlacesFeature,
   skillsFeature,
   projectChoicesFeature,
+  goingBackFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

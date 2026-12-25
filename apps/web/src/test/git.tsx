@@ -88,12 +88,16 @@ export async function openSession(id: string) {
   });
 }
 
-export async function showGitTab() {
+export async function showTool(tab: Parameters<typeof showToolsTab>[0]) {
   await act(async () => {
-    showToolsTab("git");
+    showToolsTab(tab);
     await Promise.resolve();
   });
 }
+
+export const showGitTab = () => showTool("git");
+
+export const hideTools = () => act(() => updateLayout((state) => withTools(state, false)));
 
 export async function startOpen(...args: Parameters<typeof startGit>) {
   const app = startGit(...args);
@@ -105,16 +109,11 @@ export async function startOpen(...args: Parameters<typeof startGit>) {
   return app;
 }
 
-export async function showPullRequestTab() {
-  await act(async () => {
-    showToolsTab("pull-request");
-    await Promise.resolve();
-  });
-}
+export const showPullRequestTab = () => showTool("pull-request");
 
 export async function startPullRequest(...args: Parameters<typeof startGit>) {
   const app = startGit(...args);
-  act(() => updateLayout((state) => withTools(state, false)));
+  hideTools();
   await openSession("s1");
   await showPullRequestTab();
   return app;

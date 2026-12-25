@@ -19,13 +19,13 @@ A receiver holds at most one incomplete frame per connection, and its memory gro
 
 Every message is a JSON object with a string `type`. Unknown fields are ignored and dropped.
 
-| `type`    | Sent by                            | Fields                                                                                                                                                                                                |
-| --------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hello`   | Both sides, as their first message | `protocol`: the major version, an integer. `features`: at most 256 flag names of 1 to 64 characters. `app`: `name` and `version`, strings of 1 to 100 characters.                                     |
-| `request` | Either negotiated sender           | `id`: an integer from 0 to 2^53 - 1, chosen by the sender. `method`: a method name. `params`: an object, optional, and an empty object when absent. `trace`: optional, see [The record](#the-record). |
-| `reply`   | The receiver of a request          | `id`: the request's `id`. Exactly one of `result`, an object, or `error`, an object with a string `code` and a string `message`.                                                                      |
-| `event`   | The server                         | `name`: an event name. `data`: an object.                                                                                                                                                             |
-| `bye`     | Both sides, as their last message  | `reason`: a string code. `message`: a string for people.                                                                                                                                              |
+| `type`    | Sent by                            | Fields                                                                                                                                                                                                                                               |
+| --------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hello`   | Both sides, as their first message | `protocol`: the major version, an integer. `features`: at most 256 flag names of 1 to 64 characters. `app`: `name` and `version`, strings of 1 to 100 characters. `now`: optional, what the clock of a server says, in milliseconds since the epoch. |
+| `request` | Either negotiated sender           | `id`: an integer from 0 to 2^53 - 1, chosen by the sender. `method`: a method name. `params`: an object, optional, and an empty object when absent. `trace`: optional, see [The record](#the-record).                                                |
+| `reply`   | The receiver of a request          | `id`: the request's `id`. Exactly one of `result`, an object, or `error`, an object with a string `code` and a string `message`.                                                                                                                     |
+| `event`   | The server                         | `name`: an event name. `data`: an object.                                                                                                                                                                                                            |
+| `bye`     | Both sides, as their last message  | `reason`: a string code. `message`: a string for people.                                                                                                                                                                                             |
 
 - `params`, `result`, `data` and `error` are always JSON objects, never a bare value or an array.
 - Every character count in this file, for feature names as well as for `app.name` and `app.version`, is in Unicode code points, not in UTF-16 code units or bytes.
@@ -152,7 +152,7 @@ The server also treats any message of a known type other than `hello` before the
 - Each side sends its preamble and hello as soon as the connection is open, without waiting for the other's.
 - The protocol major version is `protocolMajor` in `src/version.ts`, starting at 1. There is no minor version.
 - Two peers can talk when their major versions are equal. Nothing else is compared. When they differ, the side that sees it sends `bye` with `incompatible` and closes. The peer has still received this side's hello, so it knows the other version and can offer an update.
-- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. One that announces `project-icons` answers [`projects.icon`](#a-projects-icon). With `automation-notifications`, it also notifies about failed automation runs, see [Automation notifications](#automation-notifications). One that announces `git-folders` finds repositories, see [Git folders](#git-folders). `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `read-aloud` reads text aloud, see [Read aloud](#read-aloud). One that announces `session-links` links several pull requests and issues to a session, see [Session links](#session-links). One that announces `phones` lets phones in with a code, see [Phones](#phones). With `phone-names`, a phone tells it its name, see [Phones](#phones). With `audio-attachments`, a client can send [recordings](#recordings). One that announces `saved-settings` keeps a copy of the settings that follow a person, see [Keeping settings the same](#keeping-settings-the-same). A client that announces `grown-items` takes [grown items](#grown-items). One that announces `timeline-edits` gives [only the edits](#fetching-only-the-edits) of a timeline. A server that announces `github-sign-in` signs in to GitHub, see [Sign in to GitHub](#sign-in-to-github). A server that announces `new-folder` makes folders for new projects, see [Making a new folder](#making-a-new-folder). One that announces `github-repositories` lists the repositories of the signed-in GitHub account and chooses where a clone goes, see [Repositories on GitHub](#repositories-on-github). One that announces `other-computers` describes its computer for the other devices and carries their requests for access, see [The person's computers](#the-persons-computers). One that announces `hub` can collect the notices of the person's other computers, see [The hub](#the-hub). One that announces `hub-reach` lets devices reach computers through the hub, see [Reaching computers through the hub](#reaching-computers-through-the-hub). One that announces `guests` can let a guest watch a session in a browser, see [Guests](#guests), and with `guest-notices` it also notifies about that. With `change-notices` it notifies about what changed on the person's computers, see [Notifications about changes](#notifications-about-changes). With `guest-loans` it lends sessions to its hub for that, see [Sessions of other computers](#sessions-of-other-computers). One that announces `image-read` gives the pictures of a session to a client that shows them, see [Pictures](#pictures). One that announces `session-ports` lists the ports of a session's programs, see [The ports of a session](#the-ports-of-a-session). One that announces `queue-edits` changes a queued message in its place, see [The follow-up queue](#the-follow-up-queue). One that announces `message-keys` takes a message that is sent twice only once, see [Sending a message once](#sending-a-message-once). One that announces `conversation-search` finds words inside conversations, see [Searching conversations](#searching-conversations). One that announces `shared-projects` tells which projects are the same on several computers, see [One project on several computers](#one-project-on-several-computers). One that announces `file-names` says which files the names in a text mean, see [`files.locate`](#fileslocate). One that announces `project-places` says where projects may come from, see [Where projects come from](#where-projects-come-from). One that announces `project-choices` keeps what was chosen for one project, see [Choices of a project](#choices-of-a-project). One that announces `devices` shows the devices of its computer, see [Devices](#devices). One that announces `device-input` takes touches for them, see [Touching a device](#touching-a-device). With `device-use`, it says which agent uses a device, see [Agents and the person](#agents-and-the-person). A phone that announces `agent-fields` sends back the fields of `agentPreferences` that it does not know, and so the variables of each agent. When an Android app without it saves `agentPreferences`, the server keeps each agent's variables as they are.
+- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. One that announces `project-icons` answers [`projects.icon`](#a-projects-icon). With `automation-notifications`, it also notifies about failed automation runs, see [Automation notifications](#automation-notifications). One that announces `git-folders` finds repositories, see [Git folders](#git-folders). `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `read-aloud` reads text aloud, see [Read aloud](#read-aloud). One that announces `session-links` links several pull requests and issues to a session, see [Session links](#session-links). One that announces `phones` lets phones in with a code, see [Phones](#phones). With `phone-names`, a phone tells it its name, see [Phones](#phones). With `audio-attachments`, a client can send [recordings](#recordings). One that announces `saved-settings` keeps a copy of the settings that follow a person, see [Keeping settings the same](#keeping-settings-the-same). A client that announces `grown-items` takes [grown items](#grown-items). One that announces `timeline-edits` gives [only the edits](#fetching-only-the-edits) of a timeline. A server that announces `github-sign-in` signs in to GitHub, see [Sign in to GitHub](#sign-in-to-github). A server that announces `new-folder` makes folders for new projects, see [Making a new folder](#making-a-new-folder). One that announces `github-repositories` lists the repositories of the signed-in GitHub account and chooses where a clone goes, see [Repositories on GitHub](#repositories-on-github). One that announces `other-computers` describes its computer for the other devices and carries their requests for access, see [The person's computers](#the-persons-computers). One that announces `hub` can collect the notices of the person's other computers, see [The hub](#the-hub). One that announces `hub-reach` lets devices reach computers through the hub, see [Reaching computers through the hub](#reaching-computers-through-the-hub). One that announces `guests` can let a guest watch a session in a browser, see [Guests](#guests), and with `guest-notices` it also notifies about that. With `change-notices` it notifies about what changed on the person's computers, see [Notifications about changes](#notifications-about-changes). With `guest-loans` it lends sessions to its hub for that, see [Sessions of other computers](#sessions-of-other-computers). With `guests-outside` it can let guests in from outside of its computer, see [Guests from outside](#guests-from-outside). One that announces `image-read` gives the pictures of a session to a client that shows them, see [Pictures](#pictures). One that announces `session-ports` lists the ports of a session's programs, see [The ports of a session](#the-ports-of-a-session). One that announces `queue-edits` changes a queued message in its place, see [The follow-up queue](#the-follow-up-queue). One that announces `message-keys` takes a message that is sent twice only once, see [Sending a message once](#sending-a-message-once). One that announces `conversation-search` finds words inside conversations, see [Searching conversations](#searching-conversations). One that announces `shared-projects` tells which projects are the same on several computers, see [One project on several computers](#one-project-on-several-computers). One that announces `file-names` says which files the names in a text mean, see [`files.locate`](#fileslocate). One that announces `project-places` says where projects may come from, see [Where projects come from](#where-projects-come-from). One that announces `project-choices` keeps what was chosen for one project, see [Choices of a project](#choices-of-a-project). One that announces `devices` shows the devices of its computer, see [Devices](#devices). One that announces `device-input` takes touches for them, see [Touching a device](#touching-a-device). With `device-use`, it says which agent uses a device, see [Agents and the person](#agents-and-the-person). One that announces `going-back` lets a session go back to an earlier message, see [Going back to a message](#going-back-to-a-message). A phone that announces `agent-fields` sends back the fields of `agentPreferences` that it does not know, and so the variables of each agent. When an Android app without it saves `agentPreferences`, the server keeps each agent's variables as they are.
 
 ## Methods and events
 
@@ -250,8 +250,10 @@ The server also treats any message of a known type other than `hello` before the
 | `hub.reach`               | `hub`: a server's id. `on`.                                                                       | An empty object. See [Reaching computers through the hub](#reaching-computers-through-the-hub).                                   |
 | `hub.take`                | `member`: a secret id. `notices`: at most 50.                                                     | `state`: `taken` or `gone`. See [The hub](#the-hub).                                                                              |
 | `hub.follow`              | `after`, optional: `epoch` and `seq`.                                                             | `epoch`, `seq` and `notices`. See [The hub](#the-hub).                                                                            |
-| `guests.subscribe`        | None.                                                                                             | `on`, `closed`, `links` and `loans`. See [Guests](#guests).                                                                       |
+| `guests.subscribe`        | None.                                                                                             | `on`, `closed`, `links`, `outside` and `loans`. See [Guests](#guests).                                                            |
 | `guests.switch`           | `on`, and maybe `by`.                                                                             | An empty object. See [Guests](#guests).                                                                                           |
+| `guests.outside`          | `to`, and maybe `name`, `forget` and `by`.                                                        | An empty object. See [Guests from outside](#guests-from-outside).                                                                 |
+| `guests.lookAgain`        | None.                                                                                             | An empty object. See [Guests from outside](#guests-from-outside).                                                                 |
 | `guests.make`             | `session`, `name` and `scope`. `lasts`, `suggest`, `from`, `files`, optional.                     | `link` and `address`. See [Guests](#guests).                                                                                      |
 | `guests.renew`            | `link`: a link's id. `loan`, optional.                                                            | `link` and `address`. See [Guests](#guests).                                                                                      |
 | `guests.stop`             | `link`: a link's id.                                                                              | An empty object. See [Guests](#guests).                                                                                           |
@@ -275,7 +277,7 @@ The server also treats any message of a known type other than `hello` before the
 | `hub.changed`           | The state, as in `hub.subscribe`.                                                                                                        |
 | `hub.notices`           | `epoch` and `notices`, new ones as in `hub.follow`.                                                                                      |
 | `hub.gone`              | An empty object: the server is no longer the hub.                                                                                        |
-| `guests.changed`        | `on`, `closed`, `links` and `loans`, as in `guests.subscribe`.                                                                           |
+| `guests.changed`        | `on`, `closed`, `links`, `outside` and `loans`, as in `guests.subscribe`.                                                                |
 
 The client connection checks each event's `data` against the event table in `src/methods.ts`. A known event whose `data` fails its schema, such as one with a value from a newer server, is dropped and the connection stays: the client reports it through `onUnreadableEvent`, and a client that follows what the event changes reads it again. For `directory.changed`, the client subscribes to the directory again. An event of a name it does not know is ignored.
 
@@ -399,7 +401,7 @@ Where the `automation-notifications` feature is in use, the server also makes a 
 
 ### Notifications about guests
 
-Where the `guest-notices` feature is in use, the server also makes a notification when a [guest link](#guests) was made, with the cause `guest-link`, and when guest links were switched on, with the cause `guests-on`. It has a `guest` field with 1 to 40 letters, digits, hyphens and underscores in place of `session`, a `title` of at most 200 characters, maybe a `text` of at most 160, and `request` null. The words are for the person: they name the guest and the session. Nothing that happens later ends such a notification. It stands for a day. For a session that a computer lends, that computer makes the notification when it sends the first copy, with the id of the loan as `guest`, and the hub makes none. The hub passes it to the phones [in words of its own](#the-hub).
+Where the `guest-notices` feature is in use, the server also makes a notification when a [guest link](#guests) was made, with the cause `guest-link`, and when guest links were switched on or opened to people outside of the computer, with the cause `guests-on`. It has a `guest` field with 1 to 40 letters, digits, hyphens and underscores in place of `session`, a `title` of at most 200 characters, maybe a `text` of at most 160, and `request` null. The words are for the person: they name the guest and the session. Nothing that happens later ends such a notification. It stands for a day. For a session that a computer lends, that computer makes the notification when it sends the first copy, with the id of the loan as `guest`, and the hub makes none. The hub passes it to the phones [in words of its own](#the-hub).
 
 ### Notifications about changes
 
@@ -413,7 +415,7 @@ Where the `change-notices` feature is in use, the server also makes a notificati
 
 Computers that tell of the same change give the same `change`, so a client shows one line for all of them. For `hub-changed` the `id` and `at` are the same on each computer too: they come from the stamp of the setting.
 
-A notification about guests or a change may have `by`: 12 hexadecimal digits that name the app in which the person did it. An app chooses them once for itself, and the stamps of its [settings](#settings-that-follow-the-person) begin with them. The app that `by` names shows nothing, because the person just did it there. A device also shows nothing about itself being let in. `phones.answer`, `phones.letIn`, `guests.switch`, `hub.mcpAdd` and `hub.mcpShare` take `by` from the app. It is what the app says of itself, and it decides nothing else.
+A notification about guests or a change may have `by`: 12 hexadecimal digits that name the app in which the person did it. An app chooses them once for itself, and the stamps of its [settings](#settings-that-follow-the-person) begin with them. The app that `by` names shows nothing, because the person just did it there. A device also shows nothing about itself being let in. `phones.answer`, `phones.letIn`, `guests.switch`, `guests.outside`, `hub.mcpAdd` and `hub.mcpShare` take `by` from the app. It is what the app says of itself, and it decides nothing else.
 
 ## Paths a client sends
 
@@ -779,6 +781,28 @@ A client that loses the connection after a `sessions.send` cannot know whether t
 - A client uses a new key for every new message, and the same one for each try of it. The person's change to the text of a message that may have arrived makes a new message.
 - A message that was taken off the queue stays gone when its key comes again, until the server restarts. `sessions.restoreQueued` puts it back with the same id.
 - An older server ignores `key` and takes the message again.
+
+### Going back to a message
+
+A server that announces `going-back` can change what a session's agent was asked. It never cuts the agent's own conversation: the agent's next turn starts as a copy of that conversation up to the earlier point.
+
+| Method                | What it does                                                                                                |
+| --------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `sessions.points`     | Says what can be done from each of the person's newest messages, at most 50.                                |
+| `sessions.goBack`     | Takes a message and all after it out of the conversation, and brings the files back as they were then.      |
+| `sessions.undoGoBack` | Brings back what `sessions.goBack` took, the files too, on any client and also after a restart.             |
+| `sessions.copy`       | Makes a new session that knows the conversation up to the answer to a message. It works in the same folder. |
+
+`sessions.send` takes `replaces`, the `id` of an earlier `user` item. The message then takes the place of that one: it and all after it leave the conversation, and the files stay as they are. It always starts a turn, whatever its `delivery`. The agent is told, in a line that is not shown as the person's words, that the files may be newer than it remembers.
+
+- **A point.** `edit` says whether `replaces` takes the message. `goBack` is `files` when the files come back with the conversation, `conversation` when only that does, and absent when the session cannot go back there. A client treats another value as `conversation`. `copy` says whether `sessions.copy` takes it. A message that is not listed offers none of this. The list is empty for subagents and for agents that cannot copy a conversation up to a point.
+- **What runs stops first.** Going back and `replaces` end a running turn, with its subagents and background commands. Queued messages stay, but do not go out by themselves.
+- **Undo.** `wentBack` of a session says that `sessions.undoGoBack` works, and whether the files went back too. It goes away once the agent has a new message. Going back twice is undone as one.
+- **Files of others.** `sessions.goBack` and `sessions.undoGoBack` do nothing and give `lost` when files would change that the agent did not change itself. `lost` has at most 100 `paths`, how many `more` there are, and a `token`. A client shows them, and sends the same request with that token as `confirmed`, or with `keepFiles` to leave all files as they are. When the files changed meanwhile, the server gives `lost` again.
+- **Another session at work.** While a session that is not one of its subagents works in the same folder, both fail with `session_busy`. `keepFiles` still works.
+- **The timeline.** A client that follows the session gets it anew with `reset`. An older client does too, so it never shows what left.
+
+The server keeps the files as Git trees around each turn, for 30 days and the newest 50 turns, only in a Git working tree. A ref for each session, `refs/whaleshark/points/<session>`, holds them. It names a tree and no commit, so `git log --all` does not show it. Files that Git ignores, that [likely hold a secret](#files-that-likely-hold-a-secret), and new files over 50 MB are not kept, changed or removed. Commits, branches and the index stay as they are.
 
 ### The follow-up queue
 
@@ -1286,6 +1310,39 @@ One suggestion of a link waits at a time, and a guest can send 20 in an hour. A 
 The guest sees the title, the messages of the person, the answers of the agent, and each step as one line in fixed words. The server leaves out what commands print, what files hold, reasoning, usage, attachments, visuals, questions with their details, paths outside the project and the names of computers. It hides the secrets that it can recognise. That is a help and not a promise, and an app says so where a link is made, with `guestHidingText`.
 
 Only a person changes links. No tool of an agent does, and no automation.
+
+### Guests from outside
+
+Without a choice of the person, links work on the computer of the hub alone. Where the `guests-outside` feature is in use, the state has `outside`, and the person can let guests in through Tailscale. The hub then runs a program that joins the person's Tailscale network as a device of its own. The computer's own Tailscale is not used and not changed.
+
+- `guests.outside` chooses whom the links are for: `here`, this computer alone, `network`, the people in the person's Tailscale network, or `anyone` with the link. It fails with `not_allowed` where links are switched off, except for `here`. With `forget`, which goes with `here` alone, the computer also signs out of Tailscale and deletes the key of the device.
+- When the state has `confirm`, the person is asked whether that name may be public. The client calls `guests.outside` again with it as `name`. It fails with `conflict` when the name is another one by now.
+- `guests.lookAgain` tries once more what waits or stopped. It is also what signs in again after the sign-in ended: the server never does that by itself.
+- `guests.make` and `guests.renew` give an address with the public name once guests are let in. They fail with `failed` and the reason while people outside are to be let in and cannot be yet.
+- Links end for good when the address that they were made for changes.
+- Switching links off, choosing another hub or none also chooses `here`.
+
+| Field      | Value                                                                                                    |
+| ---------- | -------------------------------------------------------------------------------------------------------- |
+| `to`       | The choice: `here`, `network` or `anyone`.                                                               |
+| `is`       | See below.                                                                                               |
+| `text`     | What happens or what the person has to do, in words for the person. Absent when there is nothing to say. |
+| `link`     | The page of Tailscale on which the person does it. A client opens only this one, and shows it as it is.  |
+| `confirm`  | The name that the person is asked to agree to.                                                           |
+| `name`     | The name that the person agreed to.                                                                      |
+| `notes`    | At most 5 texts that the person should know meanwhile, for example that a repair is needed.              |
+| `signedIn` | Whether the computer holds a sign-in to Tailscale, which `forget` ends.                                  |
+
+| `is`      | Meaning                                                                                                  |
+| --------- | -------------------------------------------------------------------------------------------------------- |
+| `off`     | Nobody outside is let in.                                                                                |
+| `ready`   | It opens when a link is made. An hour after the last link ended it closes and is `ready` again.          |
+| `busy`    | It goes on by itself.                                                                                    |
+| `step`    | It waits for the person. `text` says what to do, with `link` or `confirm`. It notices when that is done. |
+| `on`      | Guests are let in, and the server found the right page behind the name.                                  |
+| `stopped` | It goes on only after `guests.lookAgain`. `text` says why it stopped.                                    |
+
+The words come from the server and never from Tailscale. Only a person makes this choice, as with links.
 
 ### Sessions of other computers
 
@@ -2544,22 +2601,28 @@ A size out of bounds is `invalid_params`. Over a limit of terminals, `terminals.
 
 ## Devices
 
-A server that announces `devices` shows the screens of the devices of its computer live. It lists the Android emulators that run there. A client takes every `kind`, `platform` and `state` below, also those that the server does not send yet. The schemas refuse any other, so a new one comes only with a feature flag. Guests have no part in this.
+A server that announces `devices` shows the screens of the devices of its computer live. It lists the Android emulators that run there and, when it announces `device-start`, those that are off. A client takes every `kind`, `platform` and `state` below, also those that the server does not send yet. The schemas refuse any other, so a new one comes only with a feature flag. Guests have no part in this.
 
-| Method             | Params                                                                                    | Result                                                             |
-| ------------------ | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `devices.list`     | `watch`: optional boolean.                                                                | `tools` and `devices`, in the order to show them.                  |
-| `devices.unwatch`  | None.                                                                                     | An empty object. No `devices.changed` follows.                     |
-| `devices.attach`   | `device`: its id. `transfer`: a transfer number the client chooses. `quality`: see below. | An empty object. The screen follows as data frames.                |
-| `devices.detach`   | `transfer`.                                                                               | An empty object, also for a transfer the connection does not have. |
-| `devices.giveBack` | `device`: its id.                                                                         | An empty object, also when no agent waits.                         |
+| Method              | Params                                                                                    | Result                                                                |
+| ------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `devices.list`      | `watch`: optional boolean.                                                                | `tools`, `devices`, in the order to show them, and maybe `emulators`. |
+| `devices.unwatch`   | None.                                                                                     | An empty object. No `devices.changed` follows.                        |
+| `devices.attach`    | `device`: its id. `transfer`: a transfer number the client chooses. `quality`: see below. | An empty object. The screen follows as data frames.                   |
+| `devices.detach`    | `transfer`.                                                                               | An empty object, also for a transfer the connection does not have.    |
+| `devices.giveBack`  | `device`: its id.                                                                         | An empty object, also when no agent waits.                            |
+| `devices.start`     | `device`: its id.                                                                         | `device`: its id from now on.                                         |
+| `devices.stop`      | `device`: its id.                                                                         | An empty object, once it is off.                                      |
+| `devices.setAtOnce` | `count`: 1 to 3.                                                                          | An empty object.                                                      |
+| `devices.create`    | `settings`: see below.                                                                    | `device`: the id of the new emulator, which is off.                   |
+| `devices.change`    | `device`: its id. `settings`: all of them.                                                | `device`: its id from now on.                                         |
+| `devices.delete`    | `device`: its id.                                                                         | An empty object, once it is deleted.                                  |
 
-| Event             | Data                                                                                                                      |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `devices.changed` | `tools` and `devices`: the whole list, after any change to it. Sent to a connection that listed with `watch`.             |
-| `devices.ended`   | `transfer` and `reason`: `gone` when the device stopped, `failed` when its picture cannot be had. The transfer is closed. |
+| Event             | Data                                                                                                                       |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `devices.changed` | `tools`, `devices` and `emulators`: the whole list, after any change to it. Sent to a connection that listed with `watch`. |
+| `devices.ended`   | `transfer` and `reason`: `gone` when the device stopped, `failed` when its picture cannot be had. The transfer is closed.  |
 
-`tools` is `ready`, `missing` when the computer has no tools for devices, or `failed` when they do not answer. A device has `id`, `name`, `kind` (`emulator` or `phone`), `platform` (`android` or `ios`), maybe `version`, and `state`: `off`, `starting`, `ready`, `unauthorized` when the person has yet to allow it on the device, or `offline`. Only a `ready` device can be attached. The server looks for devices only while a connection watches the list or shows a device, and reads a screen only while a connection shows it.
+`tools` is `ready`, `missing` when the computer has no tools for devices, or `failed` when they do not answer. A device has `id`, `name`, `kind` (`emulator` or `phone`), `platform` (`android` or `ios`), maybe `version`, and `state`: `off`, `starting`, `ready`, `unauthorized` when the person has yet to allow it on the device, or `offline`. Only a `ready` device can be attached. The server looks for devices only while a connection watches the list or shows a device, and reads a screen only while a connection shows it. It also looks while it has an emulator to start or one that it started.
 
 `quality` is the best the client wants. `high` is at most 1280 pixels long, with up to 60 pictures a second in 4 Mbit/s. `low` is at most 1024 pixels long, with up to 30 pictures a second in 1 Mbit/s. `still` is whole images, at most one a second, for a client that cannot decode the video. The server goes from `high` to `low` when the line falls behind again and again, and to images when the device gives no video. A client therefore takes every size and both sorts of picture on any transfer. It attaches again to get `high` back. A device that could not encode `high` in time stays in `low` for five minutes.
 
@@ -2588,6 +2651,29 @@ A server that announces `device-input` takes data frames for what the person doe
 | 7, rotate  | Nothing. The screen turns between upright and sideways. A new size follows.                                                                                            |
 
 A place is two numbers of 2 bytes, from 0 at the left and top to 65535 at the right and bottom. The fingers of each transfer are its own. The server lifts those that are down, without a tap, when the transfer ends or its quality changes, and leaves out a finger that never went down. While the server sends images and no video, it does nothing with these frames. `encodeDeviceInput` makes them.
+
+### Starting and stopping emulators
+
+A server that announces `device-start` also lists the emulators that are off, and starts and stops them. `emulators` is present when the computer has the program that runs them, or when there is none for that kind of computer.
+
+| Field of `emulators` | Meaning                                                                                                                                                                                                           |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `atOnce`             | How many may run at once, from 1 to 3. It is 1 until `devices.setAtOnce`, and counts for the whole server.                                                                                                        |
+| `memory`             | The bytes of memory of the computer.                                                                                                                                                                              |
+| `problem`            | Why none can start. `kvm-missing`: the computer does not offer `/dev/kvm`. `kvm-closed`: its Linux keeps `/dev/kvm` from the user of the server. `unsupported`: there are no emulators for this kind of computer. |
+| `isSlow`             | True when the computer has no graphics card for them.                                                                                                                                                             |
+
+An emulator that is off has another id than while it runs. `devices.start` answers with the new one as soon as the program runs, long before the device is `ready`. When there is no room, because as many run as may or because memory is short, the answer has the old id, and the device waits. `waitsFor` is then the device that has to stop first. Those that wait start in the order of the calls. `devices.stop` ends a wait too. `failure` is `start` when the last start did not succeed, and `run` when the emulator ended by itself after that. `isStopping` says that an emulator still shuts down.
+
+The server ends an emulator by itself only when an agent started it: after 30 minutes in which no agent used it and no connection showed it, or earlier when another one waits for its place. It ends all that it started when it stops itself. A start or stop that cannot be is `failed`, with a message for people.
+
+### Emulators of the server's own
+
+A server that announces `device-make` also makes emulators. `emulators.versions` has the versions of Android whose system images are in the SDK of the computer, the newest first. It may be empty.
+
+`settings` are `size` (`small`, `phone`, `foldable` or `tablet`), `version` (one of `emulators.versions`) and maybe `memory`, which is 2, 4 or 6 GB. Without `memory`, the server takes what fits the computer. A device that has `settings` was made by the server. Only such a device can be changed and deleted, and any other is `failed`. The server gives it its name.
+
+`devices.change` stops an emulator that runs and starts it again, so it answers with the id that `devices.start` would. Another version of Android removes the apps and data on it. `devices.delete` stops it first.
 
 ### Agents and the person
 

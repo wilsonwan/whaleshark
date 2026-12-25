@@ -52,6 +52,29 @@ paragraphs. Above the words you find **Copy** and **Ask about this**. The second
 message box as a small label. Add more if you want, write your question and send. The agent gets the
 words as a quote above your question. Press the cross on a label to leave it out.
 
+## Change what you asked
+
+Every message of yours has a menu. On the desktop, point at the message and press **More**. On the
+phone, hold the message. An entry that the agent cannot do is not there.
+
+- **Edit and send again** puts the words and files back into the message box. Nothing changes until you
+  send. Then the new message takes the place of the old one, and what came after it leaves the
+  conversation. The files of the project stay as they are.
+- **Go back to here** takes the message and all after it out of the conversation. It brings the files of
+  the project back as they were then, and puts your words into the message box. If files would change
+  that the agent did not change itself, you see their names first.
+- **New session from here** makes a copy that knows the conversation up to the answer. It works in the
+  same folder.
+
+If the agent is working, the first two stop it. After you went back, press **Undo** at the end of the
+conversation to get everything back, also on another device. Undo is there until you send a new message.
+
+Files come back only in a Git repository, for the newest 50 messages and for 30 days. Whaleshark never
+touches your commits and branches, files that Git ignores, and files that look like keys. It keeps the
+files inside the repository, so `git push --mirror` would send them along; a normal push does not.
+
+Claude Code, Codex, OpenCode and Pi can do this. Other agents do not show it.
+
 ## Ask something on the side
 
 A side chat lets you ask about a session while its agent goes on. It knows the conversation so far, and
@@ -267,11 +290,12 @@ settings of the computer turns this off.
 
 ## Use an Android emulator on the desktop
 
-When an Android emulator runs on the computer of the session, you can see and use it beside the
-conversation, also when that computer is somewhere else.
+You can see and use the Android emulators of the session's computer beside the conversation, also when
+that computer is somewhere else.
 
 1. Open the tools pane and choose **Device**. If one emulator runs, you see its screen at once.
-   Otherwise choose one from the list.
+   Otherwise choose one from the list, or press **Start** beside one that is off. It shows when it is
+   ready.
 2. Click and drag on the screen as you would with a finger, and turn the wheel to scroll. After a
    click your keyboard types on the device, until you click somewhere else. Escape goes back.
 3. Above the screen are **Back**, **Home** and **Turn the device**. Press the last again to turn it
@@ -280,11 +304,27 @@ conversation, also when that computer is somewhere else.
 5. Choose **Open in a window of its own** to put the device beside other programs. It stays there
    when you go to another session. **Back beside the conversation** brings it back.
 
-Whaleshark finds the emulators of the Android SDK on that computer and does not start them itself. On
-a slow connection, or when the computer is very busy, the picture becomes smaller so that it stays in
+The list has the emulators that Android Studio or its tools made on that computer, and those that you
+made here. Whaleshark never changes or removes one of Android Studio. Emulators start without a window on that computer. One runs at a time, as each needs
+4 to 5 GB of memory. **Emulators at once** below the list allows two or three. One for which there is
+no room waits until another one stops, and the list says for which.
+
+An emulator that you started, here or in another program, runs until you stop it. One that an agent
+started stops when nobody has used or watched it for 30 minutes, or when another one needs its place.
+Those that were started here also stop with the server.
+
+Press **New emulator** for one of a size, a version of Android and an amount of memory that you
+choose. The list has the versions whose system images are in the Android SDK of that computer. The
+button beside such an emulator opens its settings, where you can also delete it. Another version of
+Android begins empty: the apps and data on it are deleted.
+
+Emulators need a computer with macOS, or with Linux and an Intel or AMD processor. If Linux keeps them
+locked, the list shows the command that unlocks them.
+
+On a slow connection, or when the computer is very busy, the picture becomes smaller so that it stays in
 time. Nothing is sent while nobody looks.
 
-Agents can use the emulator too. Ask one to try your app: it installs and opens it, taps and types,
+Agents can use the emulator too. Ask one to try your app: it starts an emulator, installs and opens the app, taps and types,
 reads the screen and the log, and looks at pictures of it. In the modes **Ask for everything** and
 **Accept edits** it asks you before each action. One agent at a time uses an emulator, and another one waits.
 

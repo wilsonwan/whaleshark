@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
 import type { Readable, Writable } from "node:stream";
 import { findProgram, hostModeVariable } from "../terminals/launch.ts";
-import { cageEntry, placeProgram, programEntry, readProgram, type ProgramFolder } from "./files.ts";
+import { cageEntry, placeProgram, programEntry, readProgram } from "./files.ts";
 
 const managerVariables = ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"];
 const commandTimeoutMs = 5000;
@@ -100,7 +100,7 @@ export interface Launcher {
 
 export function follow(
   child: ChildProcess,
-  folder: ProgramFolder,
+  cleanUp: () => void,
 ): Pick<Started, "stdin" | "stdout" | "ended"> {
   const { stdin, stdout, stderr } = child;
   if (!stdin || !stdout || !stderr) throw new Error("The guest program has no pipes");
@@ -111,7 +111,7 @@ export function follow(
   stdin.on("error", () => stdin.destroy());
   const ended = new Promise<string>((resolve) => {
     const end = (text: string) => {
-      rmSync(folder.path, { recursive: true, force: true });
+      cleanUp();
       resolve(text);
     };
     child.on("error", (error) => end(error.message));
@@ -135,8 +135,9 @@ const words = (text: string) => text.split(/\s+/).filter(Boolean);
 const refusedCalls = new Set(words(takenOut));
 /** Calls that no version of systemd may have added to the list. */
 const forbidden = /socket|connect|kill|ptrace|unlink|rename|sched_set|setrlimit|pidfd|process_/;
-/** What the service manager says of a unit whose limits are all there. */
-const expected: Readonly<Record<string, (value: string) => boolean>> = {
+/** What the service manager says of each limit of a unit when it is there. */
+export type UnitLimits = Readonly<Record<string, (value: string) => boolean>>;
+const guestLimits: UnitLimits = {
   SystemCallFilter: (value) => {
     const calls = words(value);
     return (
@@ -152,9 +153,11 @@ const expected: Readonly<Record<string, (value: string) => boolean>> = {
   TasksMax: (value) => value === String(maxTasks),
   RestrictNamespaces: (value) => value === "yes",
 };
-const shown = ["--user", "show", "-p", Object.keys(expected).join(",")];
 /** The first limit that is not as it was asked for, from the output of `systemctl show`. */
-export function missingLimit(output: string): string | undefined {
+export function missingLimit(
+  output: string,
+  expected: UnitLimits = guestLimits,
+): string | undefined {
   const said = new Map(
     output.split("\n").map((line) => {
       const at = line.indexOf("=");
@@ -190,87 +193,116 @@ export interface UnitOptions {
   files?: () => ReadonlyMap<string, string>;
 }
 
-/** Starts the program as a transient service of the user's service manager. */
+/** Why nothing can be started as a service of the user, or undefined. */
+export function managerProblem({ serviceManager, env }: UnitOptions): string | undefined {
+  if (
+    !serviceManager ||
+    env[hostModeVariable] === "detached" ||
+    !findProgram("systemd-run", env.PATH)
+  )
+    return "Guest links need systemd, which keeps the page for guests away from everything else on this computer.";
+  if (!env.XDG_RUNTIME_DIR && !env.DBUS_SESSION_BUS_ADDRESS)
+    return "Guest links need systemd to run for your user. Sign in to this computer once, or run loginctl enable-linger.";
+  return undefined;
+}
+
+export interface Unit {
+  /** The start of its name. */
+  name: string;
+  folder: string;
+  properties: readonly string[];
+  limits: UnitLimits;
+  command: readonly string[];
+  /** Called once it ended. */
+  cleanUp: () => void;
+}
+
+/** Starts a program as a transient service of the user's service manager, without any variable. */
+export function startUnit(env: NodeJS.ProcessEnv, plan: Unit): Omit<Started, "lock"> {
+  const systemdRun = findProgram("systemd-run", env.PATH) ?? "";
+  const unit = `${plan.name}-${randomBytes(6).toString("hex")}`;
+  const args = [
+    "--user",
+    "--quiet",
+    "--collect",
+    "--pipe",
+    "--wait",
+    `--unit=${unit}`,
+    `--working-directory=${plan.folder}`,
+    ...plan.properties.flatMap((property) => ["-p", property]),
+    findProgram("env", env.PATH) ?? "",
+    "-i",
+    ...plan.command,
+  ];
+  const known = Object.fromEntries(
+    managerVariables.flatMap((name) => (env[name] ? [[name, env[name]]] : [])),
+  );
+  const systemctl = systemdRun.replace(/systemd-run$/, "systemctl");
+  const child = spawn(systemdRun, args, { env: known, stdio: ["pipe", "pipe", "pipe"] });
+  let checked: number | undefined;
+  const inUnit = (pid: number) =>
+    readFileSync(`/proc/${pid}/cgroup`, "utf8")
+      .trim()
+      .replace(/ \(deleted\)$/, "")
+      .endsWith(`/${unit}.service`);
+  const shown = ["--user", "show", "-p", Object.keys(plan.limits).join(","), `${unit}.service`];
+  return {
+    ...follow(child, plan.cleanUp),
+    async check(pid) {
+      if (!inUnit(pid)) throw new NotKeptIn("The process is not the one that was started");
+      checked = pid;
+      const status = readFileSync(`/proc/${pid}/status`, "utf8");
+      if (!/^NoNewPrivs:\s+1$/m.test(status) || !/^Seccomp:\s+2$/m.test(status))
+        throw new NotKeptIn("The limits of its service do not hold");
+      const missing = missingLimit(await run(systemctl, shown, known), plan.limits);
+      if (missing && inUnit(pid)) throw new NotKeptIn(`The service manager did not set ${missing}`);
+      if (missing) throw new Error("The service ended while its limits were read");
+    },
+    kill() {
+      child.stdin?.destroy();
+      child.kill("SIGKILL");
+      let still = false;
+      try {
+        still = checked !== undefined && inUnit(checked);
+      } catch {
+        return;
+      }
+      if (still) killProcess(checked);
+      else if (checked === undefined)
+        execFile(
+          systemctl,
+          ["--user", "kill", "--signal=SIGKILL", `${unit}.service`],
+          { env: known, timeout: commandTimeoutMs },
+          () => {},
+        );
+    },
+  };
+}
+
+/** Starts the program for guests. */
 export function unitLauncher(options: UnitOptions): Launcher {
   const { env } = options;
-  const programs = () => ({
-    systemdRun: findProgram("systemd-run", env.PATH),
-    prlimit: findProgram("prlimit", env.PATH),
-    clean: findProgram("env", env.PATH),
-  });
   return {
     problem() {
-      const { systemdRun, prlimit, clean } = programs();
-      if (!options.serviceManager || env[hostModeVariable] === "detached" || !systemdRun)
-        return "Guest links need systemd, which keeps the page for guests away from everything else on this computer.";
-      if (!prlimit || !clean)
+      const problem = managerProblem(options);
+      if (problem) return problem;
+      if (!findProgram("prlimit", env.PATH) || !findProgram("env", env.PATH))
         return "Guest links need the program prlimit, which keeps the page for guests away from everything else on this computer. Install the package util-linux.";
-      if (!env.XDG_RUNTIME_DIR && !env.DBUS_SESSION_BUS_ADDRESS)
-        return "Guest links need systemd to run for your user. Sign in to this computer once, or run loginctl enable-linger.";
       return undefined;
     },
     start() {
-      const { systemdRun = "", prlimit = "", clean = "" } = programs();
       const folder = placeProgram((options.files ?? readProgram)());
       const node = options.nodePath ?? process.execPath;
-      const unit = `whaleshark-guest-${randomBytes(6).toString("hex")}`;
-      const args = [
-        "--user",
-        "--quiet",
-        "--collect",
-        "--pipe",
-        "--wait",
-        `--unit=${unit}`,
-        `--working-directory=${folder.empty}`,
-        ...unitProperties.flatMap((property) => ["-p", property]),
-        clean,
-        "-i",
-        node,
-        ...nodeArgs(node, folder.program),
-      ];
-      const known = Object.fromEntries(
-        managerVariables.flatMap((name) => (env[name] ? [[name, env[name]]] : [])),
-      );
-      const systemctl = systemdRun.replace(/systemd-run$/, "systemctl");
-      const child = spawn(systemdRun, args, { env: known, stdio: ["pipe", "pipe", "pipe"] });
-      let checked: number | undefined;
-      const inUnit = (pid: number) =>
-        readFileSync(`/proc/${pid}/cgroup`, "utf8")
-          .trim()
-          .replace(/ \(deleted\)$/, "")
-          .endsWith(`/${unit}.service`);
       return {
-        ...follow(child, folder),
-        async check(pid) {
-          if (!inUnit(pid)) throw new NotKeptIn("The process is not the guest program");
-          checked = pid;
-          const status = readFileSync(`/proc/${pid}/status`, "utf8");
-          if (!/^NoNewPrivs:\s+1$/m.test(status) || !/^Seccomp:\s+2$/m.test(status))
-            throw new NotKeptIn("The limits of its service do not hold");
-          const missing = missingLimit(await run(systemctl, [...shown, `${unit}.service`], known));
-          if (missing && inUnit(pid))
-            throw new NotKeptIn(`The service manager did not set ${missing}`);
-          if (missing) throw new Error("The service ended while its limits were read");
-        },
-        lock: (pid) => lockProcess(prlimit, pid),
-        kill() {
-          child.stdin?.destroy();
-          child.kill("SIGKILL");
-          let still = false;
-          try {
-            still = checked !== undefined && inUnit(checked);
-          } catch {
-            return;
-          }
-          if (still) killProcess(checked);
-          else if (checked === undefined)
-            execFile(
-              systemctl,
-              ["--user", "kill", "--signal=SIGKILL", `${unit}.service`],
-              { env: known, timeout: commandTimeoutMs },
-              () => {},
-            );
-        },
+        ...startUnit(env, {
+          name: "whaleshark-guest",
+          folder: folder.empty,
+          properties: unitProperties,
+          limits: guestLimits,
+          command: [node, ...nodeArgs(node, folder.program)],
+          cleanUp: () => rmSync(folder.path, { recursive: true, force: true }),
+        }),
+        lock: (pid) => lockProcess(findProgram("prlimit", env.PATH) ?? "", pid),
       };
     },
   };

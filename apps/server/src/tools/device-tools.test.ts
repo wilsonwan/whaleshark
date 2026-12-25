@@ -1,6 +1,6 @@
-import { encodeDataFrame, encodeDeviceInput } from "@whaleshark/protocol";
+import { encodeDataFrame, encodeDeviceInput, type Device } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
-import { FakePlatform, item, pixel } from "../devices/test-platform.ts";
+import { FakePlatform, item, pixel, tablet } from "../devices/test-platform.ts";
 import { previewJson } from "../given-secrets.ts";
 import { deviceTools } from "./device-tools.ts";
 import { tick } from "./test-secrets.ts";
@@ -8,8 +8,7 @@ import { setup as setupSessions } from "./test-session-tools.ts";
 
 type Setup = Parameters<typeof setupSessions>[0];
 
-async function setup(options: Setup = {}) {
-  const devices = new FakePlatform();
+async function setup(options: Setup = {}, devices = new FakePlatform()) {
   const s = setupSessions({ mode: "full-access", devices, ...options });
   s.sessions.send({ session: s.caller, text: "Test the app" });
   await tick();
@@ -29,6 +28,13 @@ async function setup(options: Setup = {}) {
       encodeDataFrame(transfer, encodeDeviceInput({ type: "key", key: "home" })),
     );
   return { ...s, devices, pass, attach, touch };
+}
+
+/** On a computer that has an emulator which is off, beside those that run. */
+async function setupEmulators(options: Setup = {}, ...running: Device[]) {
+  const platform = new FakePlatform();
+  const emulators = platform.addEmulators(...running);
+  return { ...(await setup(options, platform)), emulators };
 }
 
 const tap = { action: "tap", x: 0.5, y: 0.5 };
@@ -268,14 +274,112 @@ describe("an action of an agent", () => {
   });
 });
 
+describe("an emulator that an agent needs", () => {
+  test("starts, is the agent's until it stops, and is stopped by it", async () => {
+    const { devices, call, result, emulators } = await setupEmulators();
+    expect(await call("device_read", {})).toMatchObject({
+      error: "failed: No device is ready. Start an emulator with device_start.",
+    });
+    expect(await call("device_read", { device: tablet.id })).toMatchObject({
+      error: "failed: Tablet is off. Start it with device_start.",
+    });
+    const starting = result<{ device: string }>("device_start", {});
+    await tick();
+    const { id } = devices.devices[0]!;
+    expect(await result("device_list", {})).toEqual({
+      devices: [{ id, name: "Tablet", android: "16", state: "starting", used_by: "you" }],
+    });
+    emulators.boot(id);
+    expect(await starting).toEqual({ device: id, name: "Tablet", state: "ready" });
+    expect(await result("device_start", {})).toEqual(await starting);
+    expect(await result("device_stop", {})).toEqual({ stopped: "Tablet" });
+    expect(emulators.asked).toEqual([`start ${tablet.id}`, `stop ${id}`]);
+  });
+
+  test("waits a minute for room, and hears what for", async () => {
+    const { call, start, sessions, caller, pass, emulators } = await setupEmulators({}, pixel);
+    sessions.rename({ session: caller, title: "Shopping list" });
+    await call("device_act", tap);
+    const other = start();
+    sessions.send({ session: other, text: "go" });
+    await tick();
+    const waiting = call("device_start", { device: tablet.id }, other);
+    await pass(61);
+    expect(await waiting).toMatchObject({
+      error:
+        "session_busy: Tablet was not started. Pixel 9 runs for the session “Shopping list”, and there is no room for both. Try again later, or use what runs.",
+    });
+    emulators.end(pixel.id);
+    await pass(60);
+    expect(emulators.asked).toEqual([]);
+  });
+
+  test("says when it does not come up", async () => {
+    const { devices, call, emulators } = await setupEmulators();
+    const starting = call("device_start", {});
+    await tick();
+    emulators.end(devices.devices[0]!.id);
+    expect(await starting).toMatchObject({ error: "failed: Tablet did not start." });
+  });
+
+  test("tells its agent once that it crashed", async () => {
+    const { devices, call, emulators } = await setupEmulators({}, pixel);
+    await call("device_act", tap);
+    emulators.crashed.add(pixel.id);
+    devices.act = () => Promise.reject(new Error("gone"));
+    const crashed = {
+      error: expect.stringContaining("Pixel 9 stopped by itself. That is a fault"),
+    };
+    expect(await call("device_act", tap)).toMatchObject(crashed);
+    emulators.end(pixel.id);
+    expect(await call("device_act", tap)).toMatchObject({
+      error: "failed: No device is ready. Start an emulator with device_start.",
+    });
+  });
+
+  test("is left alone when the person started it", async () => {
+    const { call } = await setupEmulators({}, pixel);
+    expect(await call("device_stop", {})).toMatchObject({
+      error: expect.stringContaining("only the person stops it"),
+    });
+  });
+
+  test("starts only when the person allows it", async () => {
+    const { call, sessions, caller, data, emulators } = await setupEmulators({ mode: "ask" });
+    const waiting = call("device_start", {});
+    await tick();
+    expect(sessions.fetch({ session: caller }).items.at(-1)).toMatchObject({
+      details: { title: "Start Tablet?" },
+    });
+    const { request } = data(caller);
+    sessions.answer({
+      session: caller,
+      request: request!.id,
+      answer: { kind: "approval", choice: "deny" },
+    });
+    expect(await waiting).toMatchObject({ error: expect.stringMatching(/^not_allowed: /) });
+    expect(emulators.asked).toEqual([]);
+  });
+
+  test("cannot start on a computer that does not run any", async () => {
+    const { call, emulators } = await setupEmulators();
+    emulators.found = { problem: "kvm-closed" };
+    expect(await call("device_start", {})).toMatchObject({
+      error: expect.stringContaining("cannot run emulators yet"),
+    });
+  });
+});
+
 test("only looking goes without the person's word", () => {
   const rows = deviceTools.map(({ name, askFirst, asksPerson, needsTurn }) => ({
     name,
     asks: askFirst && !!asksPerson && needsTurn,
   }));
   expect(rows.filter(({ asks }) => asks).map(({ name }) => name)).toEqual([
+    "device_start",
     "device_act",
     "device_install",
     "device_open",
+    "device_stop",
   ]);
 });

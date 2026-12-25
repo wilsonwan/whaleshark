@@ -55,6 +55,30 @@ function fakeStore(
   return { store, retry };
 }
 
+test("an attempt that ends as the one before it ends the wait at once", async () => {
+  const state = { state: "not-installed", reason: "missing", ...at } as MachineState;
+  const machine: MachineSummary = { ...ssh, state, failedAttempts: 1 };
+  let rows = [machine];
+  let tell = (_list: MachineSummary[]) => {};
+  const desktop = {
+    storeProblem: async () => null,
+    list: async () => rows,
+    onChange: (listener: typeof tell) => {
+      tell = listener;
+      return () => {};
+    },
+    retry: () => {
+      rows = [{ ...machine, failedAttempts: 2 }];
+      tell(rows);
+    },
+    check: async () => ({ outcome: "passed", detail: "ok" }),
+  } as unknown as DesktopMachines;
+  const store = createMachinesStore(desktop);
+  store.start();
+  const steps = await runCheck(store, machine, () => {}, new AbortController().signal);
+  expect(steps.find((step) => step.id === "server")?.state.outcome).toBe("failed");
+});
+
 const outcomes = (steps: Step[]) => steps.map((step) => [step.id, step.state.outcome]);
 
 test("an SSH check runs the steps on this computer in turn, and stops at the first that fails", async () => {

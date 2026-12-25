@@ -11,6 +11,7 @@ import {
   helperName,
   ownBuild,
   packageDesktop,
+  serverArgs,
   writeDesktopRelease,
   desktopRelease,
 } from "./desktop-package.ts";
@@ -30,6 +31,11 @@ import { sandboxMessage } from "../apps/desktop/src/instance.ts";
 test("Node loads the package check without a bundler", () => {
   const module = JSON.stringify(new URL("./package-check.ts", import.meta.url).href);
   execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${module})`]);
+});
+
+test("the server of a package is built like the one of the release", () => {
+  expect(serverArgs(undefined, "way")).toEqual(["bundle:server", "--way", "way"]);
+  expect(serverArgs("kite", undefined)).toEqual(["bundle:server", "--build", "kite"]);
 });
 
 test("selects the newest AppImage and bounds its size", ({ onTestFinished }) => {

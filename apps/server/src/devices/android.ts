@@ -1,9 +1,12 @@
 import { randomInt } from "node:crypto";
 import type { Readable } from "node:stream";
-import { maxDeviceNameLength, maxDeviceVersionLength, type Device } from "@whaleshark/protocol";
+import { maxDeviceVersionLength, type Device } from "@whaleshark/protocol";
 import type { SessionClock } from "../timeline.ts";
 import { Adb, AdbUnreachable, type TrackedDevice } from "./adb.ts";
-import { adbPortOf, findAdb, startAdb, type Environment } from "./android-tools.ts";
+import { titleOf } from "./android-avds.ts";
+import { AndroidEmulators, offId, type EmulatorComputer } from "./android-emulators.ts";
+import { adbPortOf, clean, findAdb, startAdb, type Environment } from "./android-tools.ts";
+import type { DeviceNotes } from "./device-notes.ts";
 import { pipeline } from "node:stream/promises";
 import {
   actionCommand,
@@ -22,6 +25,7 @@ import {
   type DeviceAction,
   type DeviceLogWish,
   type DevicePlatform,
+  type DevicesChanged,
   type DeviceScreen,
   type OpenTarget,
   type Photo,
@@ -54,18 +58,18 @@ export interface AndroidOptions {
   log(line: string): void;
   /** The file of scrcpy's server. Without it a screen is shown as single images. */
   videoProgram?: string;
+  notes: DeviceNotes;
+  /** Holds the emulators that this server makes. */
+  ownAvds: string;
+  computer?: EmulatorComputer;
 }
 
 interface Details {
-  name: string;
+  /** As its files are called. */
+  avd: string;
   version?: string;
   hasStarted: boolean;
 }
-
-const clean = (text: string, limit: number) =>
-  Array.from(text.replace(/[\p{Cc}\p{Cs}]/gu, "").trim())
-    .slice(0, limit)
-    .join("");
 
 const detailsCommand = ["ro.boot.qemu.avd_name", "ro.build.version.release", "sys.boot_completed"]
   .map((name) => `getprop ${name}`)
@@ -75,7 +79,7 @@ export function readDetails(printed: string): Details {
   const [name = "", version = "", started = ""] = printed.split("\n").map((line) => line.trim());
   const shown = clean(version, maxDeviceVersionLength);
   return {
-    name: clean(name.replaceAll("_", " "), maxDeviceNameLength) || "Android emulator",
+    avd: name,
     ...(shown && { version: shown }),
     hasStarted: started === "1",
   };
@@ -89,10 +93,15 @@ export class Android implements DevicePlatform {
   #adb: Adb | undefined;
   #loggedProblem: string | undefined;
   readonly video?: DevicePlatform["video"];
+  readonly emulators: AndroidEmulators;
 
   constructor(options: AndroidOptions) {
     this.#options = options;
     const { videoProgram } = options;
+    this.emulators = new AndroidEmulators({
+      ...options,
+      run: (serial, command) => this.#say(serial, command),
+    });
     if (videoProgram)
       this.video = (device: string, quality: VideoQuality, sink: VideoSink) =>
         scrcpyVideo(this.#reached(), videoProgram, device, quality, sink);
@@ -174,12 +183,14 @@ export class Android implements DevicePlatform {
     return this.#adb;
   }
 
-  watch(changed: (tools: PlatformTools, devices: readonly Device[]) => void): () => void {
+  watch(changed: DevicesChanged): () => void {
     const { clock } = this.#options;
+    const { emulators } = this;
     const known = new Map<string, Details>();
     let list: TrackedDevice[] = [];
     let isStopped = false;
     let stopTracking: (() => void) | undefined;
+    let stopLooking: (() => void) | undefined;
     let timer: unknown;
 
     const asking = new Set<string>();
@@ -194,7 +205,7 @@ export class Android implements DevicePlatform {
         return;
       isHeldBack = false;
       clock.clearTimeout(holdTimer);
-      changed("ready", describe(list, known));
+      changed("ready", describe(list, known, emulators), emulators.found);
     };
     const release = () => {
       isHeldBack = false;
@@ -210,6 +221,7 @@ export class Android implements DevicePlatform {
         if (!isThere()) break;
         answered.add(serial);
         if (printed) known.set(serial, readDetails(printed.toString("utf8")));
+        if (known.get(serial)?.hasStarted) emulators.booted(serial);
         tell();
         if (known.get(serial)?.hasStarted) break;
         await new Promise<void>((resolve) => clock.setTimeout(resolve, askAgainMs));
@@ -220,10 +232,12 @@ export class Android implements DevicePlatform {
     const track = async (): Promise<PlatformTools> => {
       const env = await this.#options.environment();
       const adb = new Adb(adbPortOf(env));
+      await emulators.look();
       const follow = () =>
         adb.track(
           (next) => {
             list = next.filter(({ serial }) => emulator.test(serial));
+            emulators.runs(new Set(list.map(({ serial }) => serial)));
             for (const [serial, details] of known) {
               const row = list.find((each) => each.serial === serial);
               if (!row) known.delete(serial);
@@ -249,11 +263,13 @@ export class Android implements DevicePlatform {
         stopTracking = await follow();
       }
       if (isStopped) stopTracking();
+      else stopLooking = emulators.watch(tell);
       this.#loggedProblem = undefined;
       return "ready";
     };
     const begin = () => {
       stopTracking = undefined;
+      stopLooking?.();
       list = [];
       if (isStopped) return;
       void track()
@@ -273,22 +289,68 @@ export class Android implements DevicePlatform {
       clock.clearTimeout(timer);
       clock.clearTimeout(holdTimer);
       stopTracking?.();
+      stopLooking?.();
     };
   }
 }
 
-function describe(list: readonly TrackedDevice[], known: ReadonlyMap<string, Details>): Device[] {
-  return list
-    .map(({ serial, state }): Device => {
+function describe(
+  list: readonly TrackedDevice[],
+  known: ReadonlyMap<string, Details>,
+  emulators: AndroidEmulators,
+): Device[] {
+  const { avds, own, failures } = emulators;
+  const listed = list.filter(({ serial }) => !emulators.isGone(serial));
+  const seen = new Set(listed.map(({ serial }) => serial));
+  const running = [
+    ...listed.map(({ serial, state }) => {
       const details = known.get(serial);
+      const started = own.find((each) => each.serial === serial)?.avd;
+      const name = details?.avd || started?.name || "";
+      const avd = avds.find((each) => each.name === name) ?? started;
+      return {
+        serial,
+        name,
+        title: avd?.title ?? titleOf(name),
+        version: details?.version ?? avd?.version,
+        settings: avd?.settings,
+        isReady: state === "device" && details?.hasStarted === true,
+      };
+    }),
+    ...own
+      .filter(({ serial }) => !seen.has(serial))
+      .map(({ serial, avd }) => ({
+        ...avd,
+        serial,
+        version: avd.version,
+        settings: avd.settings,
+        isReady: false,
+      })),
+  ];
+  const kind = { kind: "emulator", platform: "android" } as const;
+  return [
+    ...running.map(({ serial, title, version, settings, isReady }): Device => {
+      const isStopping = emulators.isStopping(serial);
       return {
         id: serial,
-        name: details?.name ?? "Android emulator",
-        kind: "emulator",
-        platform: "android",
-        ...(details?.version && { version: details.version }),
-        state: state === "device" && details?.hasStarted ? "ready" : "starting",
+        name: title,
+        ...kind,
+        ...(version && { version }),
+        state: isStopping ? "off" : isReady ? "ready" : "starting",
+        ...(isStopping && { isStopping }),
+        ...(settings && { settings }),
       };
-    })
-    .sort((a, b) => byName.compare(a.name, b.name) || byName.compare(a.id, b.id));
+    }),
+    ...avds
+      .filter(({ name }) => !running.some((each) => each.name === name))
+      .map((avd): Device => ({
+        id: offId(avd),
+        name: avd.title,
+        ...kind,
+        ...(avd.version && { version: avd.version }),
+        state: "off",
+        ...(avd.settings && { settings: avd.settings }),
+        ...(failures.has(avd.name) && { failure: failures.get(avd.name) }),
+      })),
+  ].sort((a, b) => byName.compare(a.name, b.name) || byName.compare(a.id, b.id));
 }

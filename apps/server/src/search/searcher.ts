@@ -1,5 +1,5 @@
 import { maxFoundSessions, type FoundPlace } from "@whaleshark/protocol";
-import type { Conversations } from "./conversations.ts";
+import type { Conversations, StoredSession } from "./conversations.ts";
 import { writtenText } from "./conversations.ts";
 import type { SearchIndex } from "./index-file.ts";
 import { lineAround } from "./line.ts";
@@ -49,17 +49,18 @@ export class Searcher {
     yield* this.#index.clean();
   }
 
-  *#readSession({ id, seq }: { id: string; seq: number }) {
-    let from = this.#index.readTo(id) ?? 0;
-    // The server went back to an earlier copy of its database.
-    if (from > seq) {
+  *#readSession({ id, seq, cutAt }: StoredSession) {
+    const read = this.#index.readTo(id) ?? { seq: 0, cutAt };
+    let from = read.seq;
+    // The first happens after the server went back to an earlier copy of its database.
+    if (from > seq || read.cutAt !== cutAt) {
       while (!this.#index.forget(id, forgottenAtOnce)) yield;
       from = 0;
     }
     for (;;) {
       const { texts, to, done } = this.#conversations.changedAfter(id, from);
       from = done ? Math.max(to, seq) : to;
-      this.#index.put(id, from, texts);
+      this.#index.put(id, from, texts, cutAt);
       yield;
       if (done) return;
     }

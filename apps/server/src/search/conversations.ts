@@ -6,6 +6,8 @@ import type { IndexedText } from "./index-file.ts";
 export interface StoredSession {
   id: string;
   seq: number;
+  /** The `seq` at which items last left the conversation or came back, or 0. */
+  cutAt: number;
 }
 
 const searchedKinds = "('user', 'agent', 'request')";
@@ -38,7 +40,9 @@ export class Conversations {
       timeout: busyTimeoutMs,
       allowExtension: false,
     });
-    this.#sessions = this.#db.prepare("SELECT id, seq FROM sessions ORDER BY last_activity DESC");
+    this.#sessions = this.#db.prepare(
+      "SELECT id, seq, cut_at FROM sessions ORDER BY last_activity DESC",
+    );
     this.#changed = this.#db.prepare(`SELECT seq, rev,
       CASE WHEN open = 0 AND json_extract(body, '$.kind') IN ${searchedKinds} THEN body END AS body
       FROM timeline_items WHERE session_id = ? AND rev > ? ORDER BY rev LIMIT ${maxStepItems}`);
@@ -54,7 +58,11 @@ export class Conversations {
 
   /** Every session, the most recently active first. */
   sessions(): StoredSession[] {
-    return this.#sessions.all().map((row) => ({ id: String(row.id), seq: Number(row.seq) }));
+    return this.#sessions.all().map((row) => ({
+      id: String(row.id),
+      seq: Number(row.seq),
+      cutAt: Number(row.cut_at),
+    }));
   }
 
   /**

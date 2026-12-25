@@ -208,7 +208,7 @@ class ConversationTest {
             mapOf(
                 1 to "You:",
                 2 to "Thinking",
-                6 to "Ran pnpm test, done, 1.0s",
+                6 to "Ran pnpm test, done",
                 7 to "Stopped yes, 1m 01s",
                 10 to "Read src/folders.ts lines 10–42",
                 13 to "Reading README.md, running",

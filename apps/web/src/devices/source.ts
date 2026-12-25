@@ -8,6 +8,7 @@ import {
   type DeviceInput,
   type DeviceList,
   type DeviceQuality,
+  type EmulatorSettings,
   type MethodName,
   type Params,
   type Result,
@@ -35,6 +36,16 @@ export interface DevicePort {
   ): ShownScreen;
   /** Lets the agent go on that waits because the person used the device. */
   giveBack(device: string): void;
+  /** Starts an emulator, or lets it wait. `device` in the answer is its id from then on. */
+  start(device: string): Promise<Outcome<{ device: string }>>;
+  /** Stops an emulator, or ends its wait. */
+  stop(device: string): Promise<Outcome<unknown>>;
+  setAtOnce(count: number): Promise<Outcome<unknown>>;
+  /** Makes an emulator, which is off. */
+  create(settings: EmulatorSettings): Promise<Outcome<{ device: string }>>;
+  /** Changes one that the server made. One that runs starts again. */
+  change(device: string, settings: EmulatorSettings): Promise<Outcome<{ device: string }>>;
+  delete(device: string): Promise<Outcome<unknown>>;
 }
 
 /** The devices behind one connection. */
@@ -84,6 +95,12 @@ export function createDeviceServerSource(server: DesktopServer): DeviceSource {
       giveBack(device) {
         void call("devices.giveBack", { device });
       },
+      start: (device) => call("devices.start", { device }),
+      stop: (device) => call("devices.stop", { device }),
+      create: (settings) => call("devices.create", { settings }),
+      change: (device, settings) => call("devices.change", { device, settings }),
+      delete: (device) => call("devices.delete", { device }),
+      setAtOnce: (count) => call("devices.setAtOnce", { count }),
       show(device, quality, receive) {
         const transfer = reserve(server);
         const stopData = server.onData?.((frame) => {

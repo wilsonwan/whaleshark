@@ -932,6 +932,7 @@ class CodexSession implements AdapterSession {
     this.#initialized = true;
     const { reference } = this.#open;
     const source = this.#source;
+    const upTo = reference === undefined ? this.#open.copyOf?.upTo : undefined;
     const models = await readModels(
       (params) => this.#request("model/list", params),
       this.#open.clean,
@@ -956,6 +957,7 @@ class CodexSession implements AdapterSession {
         : this.#request(reference === undefined ? "thread/fork" : "thread/resume", {
             threadId: source,
             ...settings,
+            ...(upTo && "after" in upTo && { lastTurnId: upTo.after }),
             excludeTurns: true,
           });
     };
@@ -1088,6 +1090,8 @@ class CodexSession implements AdapterSession {
     const ended = event.type === "turn-ended" ? this.#turn : undefined;
     const stopped = ended !== undefined && ended.interrupt !== "none";
     if (event.type === "turn-ended") {
+      const id = this.#turn?.id;
+      if (id !== undefined) this.#open.report({ type: "point", point: { after: id } });
       if (this.#turn?.interrupt !== "none" || event.outcome === "interrupted")
         this.#mapping.subagents.close();
       if (event.outcome === "failed" && event.limit?.resetsAt === null) {

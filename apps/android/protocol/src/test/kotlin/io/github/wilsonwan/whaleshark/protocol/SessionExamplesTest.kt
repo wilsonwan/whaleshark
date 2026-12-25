@@ -757,6 +757,10 @@ class SessionExamplesTest {
             "sideChats.stop" -> SideChats.stop(p.str("chat"))
             "sideChats.delete" -> SideChats.delete(p.str("chat"))
             "sideChats.restore" -> SideChats.restore(p.str("chat"))
+            "sessions.points" -> GoingBack.points(session())
+            "sessions.goBack" -> GoingBack.goBack(session(), p.str("item"), lostFilesAnswer(p))
+            "sessions.undoGoBack" -> GoingBack.undo(session(), lostFilesAnswer(p))
+            "sessions.copy" -> GoingBack.copy(session(), p.str("item"))
             "sessions.stop" -> stopSession(session())
             "sessions.stopSubagent" -> stopSubagent(session(), p.str("item"))
             "sessions.stopBackground" -> stopBackground(session(), p.str("id"))
@@ -840,6 +844,8 @@ class SessionExamplesTest {
                     },
                     p["attachments"]?.jsonArray?.map { it.jsonPrimitive.content },
                     p["again"] == JsonPrimitive(true),
+                    key = p["key"]?.jsonPrimitive?.content,
+                    replaces = p["replaces"]?.jsonPrimitive?.content,
                 )
             "sessions.queue" -> readQueue(session())
             "sessions.unqueue" -> unqueueMessage(session(), p.str("entry"))
@@ -1089,6 +1095,10 @@ class SessionExamplesTest {
                 "sideChats.stop",
                 "sideChats.delete",
                 "sideChats.restore",
+                "sessions.points",
+                "sessions.goBack",
+                "sessions.undoGoBack",
+                "sessions.copy",
                 "sessions.setMode",
                 "sessions.switchAgent",
                 "git.status",
@@ -1164,6 +1174,7 @@ class SessionExamplesTest {
                     is LogPage,
                     is LogMatches,
                     is ForgeStartText,
+                    is GoneBack,
                     is GitStatus -> compareFields(raw, result)
                     is SideChat -> compareFields(raw["chat"], result)
                     is GitWritten -> {
@@ -1299,6 +1310,7 @@ class SessionExamplesTest {
                                 when (name) {
                                     "projects.clone" -> "clone"
                                     "sessions.worktree" -> "sessionFolder"
+                                    "sessions.copy" -> "session"
                                     else -> "run"
                                 }
                             ),
@@ -1443,6 +1455,10 @@ class SessionExamplesTest {
                                 raw.getValue("icons").jsonArray.map { it.jsonObject.str("path") },
                                 result.map { (it as IconChoice).path },
                             )
+                            continue
+                        }
+                        if ("points" in raw) {
+                            compareFields(raw["points"], result)
                             continue
                         }
                         if (method == SessionMethods.pages) {
@@ -1633,6 +1649,10 @@ private fun listed(repository: ListedRepository) =
             "description" to JsonPrimitive(repository.description),
         )
     )
+
+private fun lostFilesAnswer(p: JsonObject) =
+    if ("keepFiles" in p) LostFilesAnswer.Keep
+    else p["confirmed"]?.let { LostFilesAnswer.Change(it.jsonPrimitive.content) }
 
 private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
     val refresh = p["refresh"]?.jsonPrimitive?.boolean

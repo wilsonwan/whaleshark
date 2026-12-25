@@ -9,6 +9,7 @@ import type { ControlPathResult } from "./private-folder";
 import type { MachineEntry } from "./entry";
 import { classifyFailure, notTheListedOne, sshFailedExit, usageExit } from "./failure";
 import type { HubWays } from "./hub-ways";
+import { KeptSignIn } from "./kept-sign-in";
 import { sameHostKey, type KnownKeys } from "./known-keys";
 import { opensshMissingMessage, windowsMissingMessage, type OpenSshCheck } from "./openssh";
 import type { Spawn } from "./run-limited";
@@ -222,10 +223,12 @@ export function sshTransport(deps: SshCarrierDeps): Transport {
         lead: lead?.askpass,
         ...(purpose === "attach" &&
           !throughHub &&
+          !client &&
           mayHurry(entry.serverId) && { connectSeconds: directSeconds }),
         trust,
         platform: deps.platform,
         person,
+        shared: client,
         ...(purpose === "setup" && { setup: client ? "client" : "direct" }),
         home: deps.home,
         extraArgs: deps.extraArgs,
@@ -372,13 +375,18 @@ class Run implements Carrier {
   /** What `ssh` printed when nothing answered at the address, once the hub leads there instead. */
   #direct?: { printed: Printed; code: number | null };
   readonly exited: Promise<void>;
+  readonly #kept: KeptSignIn;
+  #isShared = false;
+  #hasConnected = false;
 
   constructor(
+    kept: KeptSignIn,
     deps: CarrierDeps,
     events: CarrierEvents,
     previous: Promise<void>,
     kind: AttemptKind,
   ) {
+    this.#kept = kept;
     this.#deps = deps;
     this.#events = events;
     this.exited = new Promise((resolve) => (this.#resolveExited = resolve));
@@ -403,11 +411,12 @@ class Run implements Carrier {
   async #start(previous?: Promise<void>): Promise<void> {
     const { transport } = this.#deps;
     const kind = this.#kind;
-    const person = kind === "person" && !!transport.signIn;
+    const shared = !this.#direct && this.#kept.live;
+    const person = !shared && kind === "person" && !!transport.signIn;
     const opened = await transport.open("attach", {
       kind,
       person,
-      shared: false,
+      shared,
       ...(this.#direct && { throughHub: true }),
     });
     if (this.#closed) return this.#resolveExited();
@@ -421,9 +430,11 @@ class Run implements Carrier {
       return this.#needsPerson("Whaleshark could not prepare the SSH prompts.");
     await previous;
     if (this.#closed) return this.#resolveExited();
+    if (shared && !this.#kept.live) return this.#start();
+    this.#isShared = shared;
     let child: ChildProcess;
     try {
-      child = opened.start(this.#signIn?.askpass);
+      child = opened.start(shared ? undefined : this.#signIn?.askpass);
     } catch (error) {
       return this.#fail("spawn", {
         state: "unavailable",
@@ -546,6 +557,7 @@ class Run implements Carrier {
       case "ok":
         if (this.#draining) return;
         this.#phase = "pipe";
+        this.#hasConnected = true;
         this.#endSignIn();
         this.#ready();
         this.#events.connected();
@@ -632,15 +644,35 @@ class Run implements Carrier {
     exit: number | string = this.#exitCode(),
   ): void {
     if (this.#phase === "done" || this.#closed) return;
+    const keeps = classification === "not-installed" && this.#keepsSignIn();
     this.#phase = "done";
     this.#closed = true;
     this.#endSignIn();
+    if (keeps) this.#kept.keep(this.#child!);
     this.#deps.log(
       `${this.#deps.transport.label} ${this.#entry?.id ?? "unknown"}: ${classification} (exit ${exit})`,
     );
     this.#events.failed({ message: "message" in outcome ? outcome.message : "", outcome });
+    if (keeps) return this.#resolveExited();
     this.#terminate();
     this.#resolveWithoutChild();
+  }
+
+  #keepsSignIn(): boolean {
+    return (
+      this.#kind === "person" &&
+      !!this.#deps.transport.signIn &&
+      (this.#deps.platform ?? linux).sshMultiplexing &&
+      !this.#isShared &&
+      !this.#direct &&
+      this.#child?.exitCode === null &&
+      this.#child.signalCode === null
+    );
+  }
+
+  /** Whether the server answered over the sign-in that is kept. */
+  get usedKept(): boolean {
+    return this.#isShared && this.#hasConnected;
   }
 
   #exitCode(): number | string {
@@ -701,6 +733,7 @@ export type CommandQueue<Deps extends CarrierDeps = CarrierDeps> = <T>(
 
 /** Runs are serialised: a new program starts only after the one before it has exited. */
 export function carrierFor<Deps extends CarrierDeps>(deps: Deps) {
+  const kept = new KeptSignIn();
   let last: Promise<void> = Promise.resolve();
   let master: Run | undefined;
   let command: Promise<void> = Promise.resolve();
@@ -720,9 +753,10 @@ export function carrierFor<Deps extends CarrierDeps>(deps: Deps) {
     const closing = [...forwards.values()];
     for (const child of forwards.keys()) stopChild(child);
     const previous = closing.length ? Promise.all([last, ...closing]).then(() => {}) : last;
-    const run = new Run(deps, events, previous, kind);
+    const run = new Run(kept, deps, events, previous, kind);
     master = run;
-    last = Promise.all([last, run.exited]).then(() => {});
+    const exited = run.exited.then(() => (run.usedKept ? kept.end() : undefined));
+    last = Promise.all([last, exited]).then(() => {});
     return run;
   };
   function setup<T>(work: (deps: Deps, live: boolean) => Promise<T>): Promise<T> {
@@ -733,7 +767,7 @@ export function carrierFor<Deps extends CarrierDeps>(deps: Deps) {
       if (link?.live)
         return work({ ...deps, trackForward, live: () => link.live && master === link }, true);
       await before;
-      return work(deps, false);
+      return kept.live ? work({ ...deps, live: () => kept.live }, true) : work(deps, false);
     });
     command = result.then(
       () => {},
@@ -742,5 +776,8 @@ export function carrierFor<Deps extends CarrierDeps>(deps: Deps) {
     last = Promise.all([before, command]).then(() => {});
     return result;
   }
-  return Object.assign(open, { setup });
+  function forgetSignIn() {
+    last = Promise.all([last, kept.end()]).then(() => {});
+  }
+  return Object.assign(open, { setup, forgetSignIn });
 }

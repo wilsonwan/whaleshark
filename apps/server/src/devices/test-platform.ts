@@ -1,9 +1,13 @@
+import { tmpdir } from "node:os";
 import type { Readable } from "node:stream";
-import type { Device, DeviceInput } from "@whaleshark/protocol";
+import type { Device, DeviceInput, EmulatorSettings } from "@whaleshark/protocol";
+import { DeviceNotes } from "./device-notes.ts";
 import type {
   DeviceAction,
   DeviceLogWish,
   DevicePlatform,
+  FoundEmulators,
+  PlatformEmulators,
   DeviceScreen,
   OpenTarget,
   Photo,
@@ -20,10 +24,135 @@ export const pixel: Device = {
   version: "17",
   state: "ready",
 };
+/** One that is off. */
+export const tablet: Device = {
+  id: "avd:Tablet",
+  name: "Tablet",
+  kind: "emulator",
+  platform: "android",
+  version: "16",
+  state: "off",
+};
+
+/** Notes that are lost at the end, in a file that is never there. */
+export class ForgottenNotes extends DeviceNotes {
+  #values = { ...super.values };
+
+  constructor() {
+    super(tmpdir(), () => {});
+  }
+
+  override get values() {
+    return this.#values;
+  }
+
+  override set(change: Partial<DeviceNotes["values"]>) {
+    this.#values = { ...this.#values, ...change };
+  }
+}
+
+/** What `Devices` needs of the computer, with much memory. */
+export const roomy = () => ({
+  notes: new ForgottenNotes(),
+  memory: () => ({ total: 64 * 1024 ** 3, free: 60 * 1024 ** 3 }),
+});
+
+/** Starts and stops the devices of a `FakePlatform`. */
+export class FakeEmulators implements PlatformEmulators {
+  found: FoundEmulators = {};
+  readonly asked: string[] = [];
+  isClosed = false;
+  needs = 4 * 1024 ** 3;
+  readonly #platform: FakePlatform;
+  readonly #off = new Map<string, Device>();
+  #port = 5560;
+
+  constructor(platform: FakePlatform) {
+    this.#platform = platform;
+  }
+
+  memoryFor(): number {
+    return this.needs;
+  }
+
+  start(device: string): Promise<string> {
+    this.asked.push(`start ${device}`);
+    const id = `emulator-${(this.#port += 2)}`;
+    this.#replace(device, (row) => {
+      this.#off.set(id, row);
+      return { ...row, id, state: "starting" };
+    });
+    return Promise.resolve(id);
+  }
+
+  /** Lets one that starts be ready. */
+  boot(id: string): void {
+    this.#replace(id, (row) => ({ ...row, state: "ready" }));
+  }
+
+  /** Lets one be off. */
+  end(id: string): void {
+    this.#replace(
+      id,
+      (row) => this.#off.get(id) ?? { ...row, id: `avd:${row.name}`, state: "off" },
+    );
+  }
+
+  readonly crashed = new Set<string>();
+
+  hasCrashed(device: string): Promise<boolean> {
+    return Promise.resolve(this.crashed.has(device));
+  }
+
+  offIdOf(device: string): string | undefined {
+    return this.#off.get(device)?.id;
+  }
+
+  create(settings: EmulatorSettings): Promise<string> {
+    const { devices } = this.#platform;
+    const id = `avd:Whaleshark_${devices.length}`;
+    const { version } = settings;
+    this.#platform.devices = [...devices, { ...tablet, id, name: "Own", version, settings }];
+    this.#platform.tell();
+    return Promise.resolve(id);
+  }
+
+  change(device: string, settings: EmulatorSettings): Promise<void> {
+    this.asked.push(`change ${device}`);
+    this.#replace(device, (row) => ({ ...row, version: settings.version, settings }));
+    return Promise.resolve();
+  }
+
+  delete(device: string): Promise<void> {
+    this.asked.push(`delete ${device}`);
+    this.#platform.devices = this.#platform.devices.filter(({ id }) => id !== device);
+    this.#platform.tell();
+    return Promise.resolve();
+  }
+
+  stop(device: string): Promise<void> {
+    this.asked.push(`stop ${device}`);
+    this.#replace(device, (row) => ({ ...row, state: "off", isStopping: true }));
+    return Promise.resolve();
+  }
+
+  close(): Promise<void> {
+    this.isClosed = true;
+    return Promise.resolve();
+  }
+
+  #replace(id: string, change: (row: Device) => Device): void {
+    const platform = this.#platform;
+    platform.devices = platform.devices.map((row) => (row.id === id ? change(row) : row));
+    platform.tell();
+  }
+}
+
 export class FakePlatform implements DevicePlatform {
   devices: Device[] = [pixel];
   watchers = 0;
   changed: Parameters<DevicePlatform["watch"]>[0] = () => {};
+  emulators?: FakeEmulators;
   readonly videos: {
     quality: VideoQuality;
     sink: VideoSink;
@@ -33,10 +162,20 @@ export class FakePlatform implements DevicePlatform {
   }[] = [];
   image: Uint8Array | undefined;
 
+  tell(): void {
+    this.changed("ready", this.devices, this.emulators?.found);
+  }
+
+  /** The computer runs emulators, and one is off beside those that run. */
+  addEmulators(...running: Device[]): FakeEmulators {
+    this.devices = [...running, tablet];
+    return (this.emulators = new FakeEmulators(this));
+  }
+
   watch(changed: Parameters<DevicePlatform["watch"]>[0]) {
     this.watchers++;
     this.changed = changed;
-    queueMicrotask(() => changed("ready", this.devices));
+    queueMicrotask(() => changed("ready", this.devices, this.emulators?.found));
     return () => {
       this.watchers--;
     };

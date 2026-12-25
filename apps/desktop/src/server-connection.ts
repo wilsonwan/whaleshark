@@ -154,6 +154,8 @@ export interface PageSink {
 
 export interface ServerConnectionOptions {
   openCarrier: OpenCarrier;
+  /** Ends what a sign-in left open for the next attempt. */
+  forgetSignIn?: () => void;
   /** The socket's path for people, with the home folder as `~`. */
   socket: string;
   app: { name: string; version: string };
@@ -282,6 +284,7 @@ export class ServerConnection {
   #attempt: Attempt | undefined;
   #wait: Timer | undefined;
   #waitEndsAt = 0;
+  #failedAttempts = 0;
   #triedAt = 0;
   #failures = 0;
   #nextConnection: () => number;
@@ -368,6 +371,11 @@ export class ServerConnection {
     return client?.features.includes(phoneDoorFeature)
       ? (endpoint) => client.openPhones(endpoint)
       : undefined;
+  }
+
+  /** How many attempts ended without a connection. The listeners hear of each. */
+  get failedAttempts(): number {
+    return this.#failedAttempts;
   }
 
   get attempting(): boolean {
@@ -808,6 +816,7 @@ export class ServerConnection {
     const attempt = this.#attempt;
     this.#attempt = undefined;
     attempt?.client.close();
+    this.#options.forgetSignIn?.();
   }
 
   async #checkVisual(
@@ -925,6 +934,7 @@ export class ServerConnection {
       server: { name: hello.app.name, version: hello.app.version },
       protocol: hello.protocol,
       features: [...attempt.client.features],
+      ...(hello.now !== undefined && { clockAhead: hello.now - Date.now() }),
       ...(attempt.carrier?.isThroughHub && { throughHub: true }),
     });
     attempt.step.end();
@@ -974,7 +984,10 @@ export class ServerConnection {
     attempt.connecting.end({ error, throughHub: attempt.carrier?.isThroughHub === true });
     if (next.state === "not-running" && this.#starting) return this.#awaitStart();
     if (next.state === "not-installed" && this.#options.startsServer) this.forgetStart();
+    this.#failedAttempts++;
+    const before = this.#state;
     this.#setState(next);
+    if (this.#state === before) this.#tell();
     switch (next.state) {
       case "incompatible":
         this.#schedule(this.#backoff.longestWaitMs);
@@ -1078,7 +1091,11 @@ export class ServerConnection {
 
   #publish(next: ConnectionState) {
     this.#page?.state(next);
-    for (const listener of this.#listeners) listener(next);
+    this.#tell(next);
+  }
+
+  #tell(state = this.#state) {
+    for (const listener of this.#listeners) listener(state);
   }
 
   #log(line: string): void {

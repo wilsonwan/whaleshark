@@ -6,8 +6,8 @@ import {
   type SessionSource,
   type StartOutcome,
   type StartRequest,
-  type Session,
   openSession,
+  whenListed,
 } from "../sessions";
 import {
   clearNewSessionAttachments,
@@ -46,32 +46,6 @@ export const automationRequest = (text: string) =>
 
 let attempt = 0;
 let stopWaiting = () => {};
-
-function whenListed(
-  source: SessionSource,
-  id: string,
-  listed: (session: Session) => void,
-  gone: () => void,
-): () => void {
-  const find = () => source.getState()?.sessions.find((session) => session.id === id);
-  const now = find();
-  if (now) {
-    listed(now);
-    return () => {};
-  }
-  const stop = source.subscribe((change) => {
-    if (change.removedSessions.includes(id)) {
-      stop();
-      gone();
-      return;
-    }
-    const session = find();
-    if (!session) return;
-    stop();
-    listed(session);
-  });
-  return stop;
-}
 
 /**
   Gives up the start on its way, if any: its answer is ignored, the wait for its session ends,

@@ -26,7 +26,7 @@ import {
   testPages,
 } from "./test-sessions.ts";
 import { batchMs } from "./timeline.ts";
-import { splitBatch } from "./timeline-feed.ts";
+import { splitBatch, TimelineFeed } from "./timeline-feed.ts";
 
 const projectId = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
 
@@ -525,6 +525,37 @@ describe("text that grows", () => {
     expect(again.events[0]!.grown).toMatchObject([{ item: { text: "after" } }]);
     const later = again.events.flatMap((change) => held.receive(change)!);
     expect(merge(made, again.result.items, later)).toEqual(fetchAll(session));
+  });
+
+  test("after a gap a version comes whole, since the subscriber no longer has the item", () => {
+    const feed = new TimelineFeed("s", "e");
+    const events: TimelineChanged[] = [];
+    const written = (rev: number, text: string) => ({
+      id: "m",
+      seq: 1,
+      rev,
+      time: 0,
+      open: true,
+      body: JSON.stringify({ id: "m", seq: 1, rev, time: 0, ...message(text) }),
+    });
+    feed.subscribe(
+      { changedSince: () => [], page: () => ({ bodies: [], older: false }) },
+      0,
+      undefined,
+      (change) => events.push(change),
+      true,
+    );
+    const text = word.repeat(9);
+    feed.publish({ previous: 0, seq: 1, versions: [written(1, text)] });
+    feed.publish({ previous: 1, seq: 2, versions: [written(2, `${text} two`)] });
+    feed.publish({ previous: 3, seq: 4, versions: [] });
+    feed.publish({ previous: 4, seq: 5, versions: [written(5, `${text} two three`)] });
+    expect(events.map(({ items, grown }) => [items.length, grown?.length ?? 0])).toEqual([
+      [1, 0],
+      [0, 1],
+      [0, 0],
+      [1, 0],
+    ]);
   });
 
   test("a version that masks an earlier part comes whole", async () => {

@@ -1,6 +1,6 @@
 import { attachmentSchema, hideKeys, type Attachment } from "@whaleshark/protocol";
 import type { Delivery } from "../sessions";
-import { excerptsOf, placeStore, type Place } from "./draft-store";
+import { excerptsOf, placeStore, replacedOf, type Place, type SavedDraft } from "./draft-store";
 import { withExcerpts, type Excerpt } from "./excerpts";
 
 export interface UnsentMessage {
@@ -22,6 +22,9 @@ export interface UnsentMessage {
   archived?: true;
   /** Whether a key in it was masked, so that it is no longer what the person wrote. */
   hidden?: true;
+  replaces?: SavedDraft["replaces"];
+  /** The ids of those of its files that an earlier message had. */
+  again?: readonly string[];
 }
 
 const store = placeStore("whaleshark.unsent.");
@@ -51,6 +54,10 @@ function messageOf(value: unknown): UnsentMessage[] {
     const parsed = attachmentSchema.safeParse(file);
     return parsed.success ? [parsed.data] : [];
   });
+  const replaces = replacedOf(row.replaces);
+  const again = Array.isArray(row.again)
+    ? row.again.filter((id): id is string => typeof id === "string")
+    : undefined;
   return [
     {
       key: row.key,
@@ -63,6 +70,8 @@ function messageOf(value: unknown): UnsentMessage[] {
       ...(typeof row.project === "string" && { project: row.project }),
       ...(row.archived === true && { archived: true }),
       ...(row.hidden === true && { hidden: true }),
+      ...(replaces && { replaces }),
+      ...(again && { again }),
     },
   ];
 }
@@ -72,7 +81,11 @@ function masked(message: UnsentMessage): UnsentMessage {
   const excerpts = message.excerpts.map((row) => ({ ...row, text: hideKeys(row.text) }));
   const hidden =
     text !== message.text || excerpts.some((row, i) => row.text !== message.excerpts[i]!.text);
-  return hidden ? { ...message, text, excerpts, hidden } : message;
+  const replaces = message.replaces && {
+    ...message.replaces,
+    text: hideKeys(message.replaces.text),
+  };
+  return { ...message, text, excerpts, replaces, ...(hidden && { hidden }) };
 }
 
 export function readUnsent(place: Place): { raw: string | null; messages: UnsentMessage[] } {

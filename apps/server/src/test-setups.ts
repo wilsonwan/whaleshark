@@ -36,6 +36,7 @@ import { fakeAdapter, fakeAdapterWith } from "./fake-agent.ts";
 import { fakeModels, refusedModelPrefix } from "./fake-scripts.ts";
 import { clockOfTest, loopbackPhones } from "./phones/test-sshd.ts";
 import { plainLauncher } from "./guests/test-launcher.ts";
+import { noWay } from "./guests/way/test-way.ts";
 import { firstTools } from "./tools/first-tools.ts";
 import { badTools, testTools } from "./tools/test-catalogue.ts";
 import {
@@ -86,6 +87,7 @@ const phonesHandlers = (parts: ServerParts): Handlers =>
     tools: firstTools(),
     phones: loopbackPhones(parts),
     guestLauncher: plainLauncher(),
+    guestsOutside: noWay,
     sessionClock: clockOfTest(),
   });
 
@@ -371,6 +373,10 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "sessions.markUnread": noSessions,
     "sessions.archived": noSessions,
     "sessions.search": noSessions,
+    "sessions.points": noSessions,
+    "sessions.goBack": noSessions,
+    "sessions.undoGoBack": noSessions,
+    "sessions.copy": noSessions,
     "sideChats.open": noSessions,
     "sideChats.send": noSessions,
     "sideChats.stop": noSessions,
@@ -451,6 +457,12 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "devices.unwatch": noDevices,
     "devices.attach": noDevices,
     "devices.giveBack": noDevices,
+    "devices.start": noDevices,
+    "devices.stop": noDevices,
+    "devices.setAtOnce": noDevices,
+    "devices.create": noDevices,
+    "devices.change": noDevices,
+    "devices.delete": noDevices,
     "devices.detach": noDevices,
     "files.search": noProjects,
     "browser.announce": noProjects,
@@ -505,6 +517,8 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "hub.mcpKeep": noSettings,
     "guests.subscribe": noSessions,
     "guests.switch": noSessions,
+    "guests.outside": noSessions,
+    "guests.lookAgain": noSessions,
     "guests.make": noSessions,
     "guests.renew": noSessions,
     "guests.stop": noSessions,
@@ -809,7 +823,7 @@ function withFake(fake: (dataDir: string) => AgentAdapter, clock?: SessionClock)
 }
 
 function withGuests(
-  options: Pick<HandlerOptions, "guestLauncher" | "serviceManager">,
+  options: Pick<HandlerOptions, "guestLauncher" | "guestsOutside" | "serviceManager">,
 ): ServerSetup {
   return {
     migrations,
@@ -1211,7 +1225,7 @@ export const testSetups: Record<string, ServerSetup> = {
   // The real migrations and handlers, letting phones in through the SSH server of a test, with the
   // keys in the folder that HOME names.
   phones: { migrations, handlers: phonesHandlers, hostName: systemHostName },
-  guests: withGuests({ guestLauncher: plainLauncher() }),
+  guests: withGuests({ guestLauncher: plainLauncher(), guestsOutside: noWay }),
   "guests-service": withGuests({ serviceManager: true }),
   "host-name-file": { migrations, handlers: realHandlers, hostName: hostNameFromFile },
   // The real migrations and handlers, with a host name that changes at every read.

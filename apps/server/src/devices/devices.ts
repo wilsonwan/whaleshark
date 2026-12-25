@@ -15,7 +15,9 @@ import type { Transfers } from "../connection.ts";
 import { MethodError } from "../method-error.ts";
 import type { Call } from "../methods.ts";
 import type { SessionClock } from "../timeline.ts";
+import type { DeviceNotes } from "./device-notes.ts";
 import { DeviceUses } from "./device-use.ts";
+import { EmulatorStarts, type ComputerMemory } from "./emulator-starts.ts";
 import { Fingers } from "./fingers.ts";
 import { PictureLine } from "./picture-line.ts";
 import type { DevicePlatform } from "./platform.ts";
@@ -32,6 +34,8 @@ export interface DevicesOptions {
   log(line: string): void;
   /** Whether a turn of the session runs. */
   isWorking: (session: string) => boolean;
+  notes: DeviceNotes;
+  memory: () => ComputerMemory;
 }
 
 interface View {
@@ -59,6 +63,7 @@ export class Devices {
   readonly #videos = new Map<string, SharedVideo>();
   readonly #slowUntil = new Map<string, number>();
   readonly uses: DeviceUses;
+  readonly starts: EmulatorStarts;
   #found: DeviceList | undefined;
   #list: DeviceList | undefined;
   #stopFollowing: (() => void) | undefined;
@@ -70,6 +75,15 @@ export class Devices {
       isWorking: options.isWorking,
       isHeld: (device) =>
         [...this.#views].some((view) => view.device === device && view.fingers.areDown),
+      changed: () => this.#tell(),
+    });
+    this.starts = new EmulatorStarts({
+      ...options,
+      emulators: options.platform.emulators,
+      follow: (changed) => this.follow(changed),
+      isUsed: (device) =>
+        this.uses.of(device) !== undefined ||
+        [...this.#views].some((view) => view.device === device),
       changed: () => this.#tell(),
     });
   }
@@ -88,8 +102,12 @@ export class Devices {
     const first = new Promise<DeviceList>((resolve) => (known = resolve));
     const watcher = (list: DeviceList) => (isKnown ? changed(list) : known(list));
     this.#watchers.add(watcher);
-    this.#stopFollowing ??= this.#options.platform.watch((tools, devices) => {
-      this.#found = { tools, devices: devices.slice(0, maxDevices) };
+    this.#stopFollowing ??= this.#options.platform.watch((tools, devices, emulators) => {
+      this.#found = {
+        tools,
+        devices: devices.slice(0, maxDevices),
+        ...(emulators && { emulators: { ...emulators, atOnce: 1, memory: 0 } }),
+      };
       this.#tell();
     });
     if (this.#list) known(this.#list);
@@ -106,13 +124,13 @@ export class Devices {
 
   #tell(): void {
     if (!this.#found) return;
-    const next = {
+    const next = this.starts.shown({
       ...this.#found,
       devices: this.#found.devices.map((device) => {
         const use = this.uses.of(device.id);
         return use ? { ...device, use } : device;
       }),
-    };
+    });
     if (isDeepStrictEqual(next, this.#list)) return;
     this.#list = next;
     this.#endGone(next.devices);
@@ -194,11 +212,14 @@ export class Devices {
     }
   }
 
-  stop(): void {
+  /** Resolves once the emulators that this server started have ended. */
+  async stop(): Promise<void> {
     for (const view of this.#views) this.#remove(view);
     this.uses.stop();
+    const closed = this.starts.close();
     this.#watchers.clear();
     this.#unfollow();
+    await closed;
   }
 
   #unfollow(): void {
@@ -288,5 +309,6 @@ export class Devices {
     if (!this.#views.delete(view)) return;
     this.#leave(view);
     view.unfollow();
+    this.starts.check();
   }
 }

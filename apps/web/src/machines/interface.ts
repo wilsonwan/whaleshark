@@ -56,6 +56,8 @@ export interface MachineSummary {
   listed?: true;
   /** The person is still adding it, so the server is to be installed there once. */
   adding?: true;
+  /** How many attempts to connect ended without a connection, also when the state stayed the same. */
+  failedAttempts?: number;
 }
 
 export interface MachineEntryInput {
@@ -228,6 +230,8 @@ function readSummary(value: unknown): MachineSummary | undefined {
     read.selection = summary.selection;
   if (summary.activity === "idle" || summary.activity === "busy" || summary.activity === "unknown")
     read.activity = summary.activity;
+  if (Number.isSafeInteger(summary.failedAttempts))
+    read.failedAttempts = summary.failedAttempts as number;
   const update = readStage(summary.update);
   if (update) read.update = update;
   if (kind === "local") return read;

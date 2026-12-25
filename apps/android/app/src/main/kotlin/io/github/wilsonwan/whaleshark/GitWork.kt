@@ -364,10 +364,14 @@ internal class GitWork(
         listed = repository?.entries.orEmpty().map { it.path }.toSet()
         repository?.let(::compare)
         if (repository != null) readPull()
-        if (textWanted && repository != null) {
-            textWanted = false
-            writeText(false)
-        }
+        writeWanted()
+    }
+
+    /** Writes the text that the changes need, once the person sees them. */
+    fun writeWanted() {
+        if (!textWanted || !changes.watched || changes.loading || repository == null) return
+        textWanted = false
+        writeText(false)
     }
 
     fun wantMessage() {

@@ -6,6 +6,11 @@ import { Revealed } from "../ui/Revealed";
 import { Editor, type Draft } from "./Editor";
 import { changes, sameContent, type Definition } from "./form";
 import { ScheduleError, type Row, type Schedules } from "./source";
+import {
+  forgetUnfinishedAutomation,
+  keepUnfinishedAutomation,
+  unfinishedAutomation,
+} from "./unfinished";
 export type Action =
   | { kind: "new"; draft?: Draft }
   | { kind: "edit" | "delete"; row: Row; name: string };
@@ -33,6 +38,7 @@ export function Actions({
   focus: () => HTMLElement | null;
 }) {
   const { kind } = action;
+  const draft = action.kind === "new" ? action.draft : undefined;
   const { rows, pending } = store.snapshot();
   const current = "row" in action ? rows.get(action.row.id) : undefined;
   const [version, reload] = useState(0);
@@ -71,6 +77,7 @@ export function Actions({
     try {
       if (kind === "new" && value) {
         const { schedule } = await store.write(undefined, "schedules.create", value);
+        forgetUnfinishedAutomation(store, draft);
         created(schedule.id);
       } else if (!current) return;
       else if (kind === "delete" && !changed) {
@@ -154,10 +161,17 @@ export function Actions({
             <Editor
               key={form}
               original={schedule}
-              draft={action.kind === "new" ? action.draft : undefined}
+              draft={draft}
+              written={kind === "new" ? unfinishedAutomation(store, draft) : undefined}
               disabled={busy || conflict || reading}
-              onTouch={() => touch((before) => before ?? schedule)}
-              cancel={close}
+              onTouch={(values) => {
+                if (kind === "new") keepUnfinishedAutomation(store, draft, values);
+                else touch((before) => before ?? schedule);
+              }}
+              cancel={() => {
+                if (kind === "new") forgetUnfinishedAutomation(store, draft);
+                close();
+              }}
               save={(value) => void send(value)}
             />
           ) : failed ? null : (

@@ -602,6 +602,42 @@ const guestLoan = {
 const guestStates = [
   { on: false, links: [] },
   { on: false, closed: "Only the hub can share sessions with guests.", links: [] },
+  { on: true, links: [], outside: { to: "here", is: "off", notes: [], signedIn: false } },
+  {
+    on: true,
+    links: [],
+    outside: {
+      to: "anyone",
+      is: "step",
+      text: "Sign in to Tailscale and add this computer to your network.",
+      link: "https://login.tailscale.com/a/example",
+      notes: [],
+      signedIn: false,
+    },
+  },
+  {
+    on: true,
+    links: [],
+    outside: {
+      to: "network",
+      is: "step",
+      text: "The links will name this computer. Is that right?",
+      confirm: "whaleshark-guests.kite.ts.net",
+      notes: [],
+      signedIn: true,
+    },
+  },
+  {
+    on: true,
+    links: [guestLink],
+    outside: {
+      to: "anyone",
+      is: "on",
+      name: "whaleshark-guests.kite.ts.net",
+      notes: ["The links do not work from outside yet. That can take up to 10 minutes."],
+      signedIn: true,
+    },
+  },
   {
     on: true,
     links: [
@@ -656,6 +692,15 @@ const madeGuestLink = {
 const guestExamples = {
   "guests.subscribe": { params: [{}], result: guestStates },
   "guests.switch": { params: [{ on: true }, { on: false }], result: [{}] },
+  "guests.outside": {
+    params: [
+      { to: "anyone", forget: false },
+      { to: "anyone", name: "whaleshark-guests.kite.ts.net", forget: false },
+      { to: "here", forget: true },
+    ],
+    result: [{}],
+  },
+  "guests.lookAgain": { params: [{}], result: [{}] },
   "guests.make": {
     params: [
       {
@@ -1397,6 +1442,7 @@ const directoryChanged = [
         ...modelChoice,
         suggestion: "Run the tests again",
         earlierAgents: [{ id: "other", name: "Other agent" }],
+        wentBack: { files: true },
       }),
     ],
   },
@@ -2684,6 +2730,7 @@ const sessionsSend = {
     { session: sessionId, text: "Listen to this", attachments: [recordingId] },
     { session: sessionId, text: "   ", delivery: "steer", attachments: [logFileId] },
     { session: sessionId, text: "No attachments", attachments: [] },
+    { session: sessionId, text: "Add two tests instead", replaces: "item-3" },
   ],
   result: [{}],
 };
@@ -2786,6 +2833,43 @@ const sideChatExamples = {
   "sideChats.stop": { params: ofSideChat, result: [{}] },
   "sideChats.delete": { params: ofSideChat, result: [{}] },
   "sideChats.restore": { params: ofSideChat, result: [{ chat: sideChat }] },
+};
+
+const ofMessage = { session: sessionId, item: "item-3" };
+const lostFiles = {
+  lost: { paths: ["src/app.ts", "notes/plan.md"], more: 0, token: "4c1f0a" },
+};
+const goingBackExamples = {
+  "sessions.points": {
+    params: [{ session: sessionId }],
+    result: [
+      {
+        points: [
+          { item: "item-3", edit: true, goBack: "files", copy: true },
+          { item: "item-9", edit: true, goBack: "conversation", copy: false },
+          { item: "item-12", edit: true, copy: false },
+        ],
+      },
+      { points: [] },
+    ],
+  },
+  "sessions.goBack": {
+    params: [
+      ofMessage,
+      { ...ofMessage, keepFiles: true as const },
+      { ...ofMessage, confirmed: "4c1f0a" },
+    ],
+    result: [{}, lostFiles],
+  },
+  "sessions.undoGoBack": {
+    params: [
+      { session: sessionId },
+      { session: sessionId, keepFiles: true as const },
+      { session: sessionId, confirmed: "4c1f0a" },
+    ],
+    result: [{}, lostFiles],
+  },
+  "sessions.copy": { params: [ofMessage], result: [{ session: sideChat.id }] },
 };
 
 const sessionsSearch = {
@@ -5205,10 +5289,54 @@ const shownDevices = [
     platform: "android",
     state: "starting",
   },
+  {
+    id: "avd:Tall_phone",
+    name: "Tall phone",
+    kind: "emulator",
+    platform: "android",
+    version: "16",
+    state: "off",
+    waitsFor: "emulator-5554",
+  },
+  {
+    id: "avd:Old_phone",
+    name: "Old phone",
+    kind: "emulator",
+    platform: "android",
+    state: "off",
+    failure: "start",
+  },
+  {
+    id: "emulator-5562",
+    name: "Round phone",
+    kind: "emulator",
+    platform: "android",
+    state: "off",
+    isStopping: true,
+  },
+  {
+    id: "avd:Whaleshark_1a2b3c4d",
+    name: "Tablet",
+    kind: "emulator",
+    platform: "android",
+    version: "17",
+    state: "off",
+    settings: { size: "tablet", version: "17", memory: 4 },
+  },
 ];
 const deviceLists = [
   { tools: "ready", devices: shownDevices },
   { tools: "missing", devices: [] },
+  {
+    tools: "ready",
+    devices: [],
+    emulators: { atOnce: 1, memory: 34359738368, versions: ["17", "16"] },
+  },
+  {
+    tools: "ready",
+    devices: [],
+    emulators: { atOnce: 3, memory: 8589934592, problem: "kvm-closed", isSlow: true },
+  },
 ];
 const deviceEndings = [
   { transfer: 2147483650, reason: "gone" },
@@ -5226,6 +5354,24 @@ const deviceExamples = {
     result: [{}],
   },
   "devices.giveBack": { params: [{ device: "emulator-5554" }], result: [{}] },
+  "devices.start": {
+    params: [{ device: "avd:Pixel_9" }, { device: "avd:Tall_phone" }],
+    result: [{ device: "emulator-5554" }, { device: "avd:Tall_phone" }],
+  },
+  "devices.stop": { params: [{ device: "emulator-5554" }], result: [{}] },
+  "devices.create": {
+    params: [
+      { settings: { size: "phone", version: "17" } },
+      { settings: { size: "foldable", version: "16", memory: 6 } },
+    ],
+    result: [{ device: "avd:Whaleshark_1a2b3c4d" }],
+  },
+  "devices.change": {
+    params: [{ device: "avd:Whaleshark_1a2b3c4d", settings: { size: "small", version: "17" } }],
+    result: [{ device: "avd:Whaleshark_1a2b3c4d" }],
+  },
+  "devices.delete": { params: [{ device: "avd:Whaleshark_1a2b3c4d" }], result: [{}] },
+  "devices.setAtOnce": { params: [{ count: 2 }], result: [{}] },
   "devices.detach": { params: [{ transfer: 2147483650 }], result: [{}] },
 };
 const recordTrace = "4bf92f3577b34da6a3ce929d0e0e4736";
@@ -6092,6 +6238,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       protocol: 1,
       features: ["dictation", "portForwardStreams"],
       app: { name: "whaleshark-server", version: "0.0.1" },
+      now: 1766134800000,
     },
   ],
   request: [
@@ -6187,6 +6334,10 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sideChats.stop", 8420, ofSideChat),
     ...requests("sideChats.delete", 8430, ofSideChat),
     ...requests("sideChats.restore", 8440, ofSideChat),
+    ...requests("sessions.points", 8450, goingBackExamples["sessions.points"].params),
+    ...requests("sessions.goBack", 8460, goingBackExamples["sessions.goBack"].params),
+    ...requests("sessions.undoGoBack", 8470, goingBackExamples["sessions.undoGoBack"].params),
+    ...requests("sessions.copy", 8480, goingBackExamples["sessions.copy"].params),
     ...requests("projects.setTrust", 610, projectsSetTrust.params),
     ...requests("settings.update", 620, settingsUpdate.params),
     ...requests("timeline.fetch", 295, timelineFetch.params),
@@ -7519,6 +7670,7 @@ export const methodExamples: Record<
   "sessions.archived": sessionsArchived,
   "sessions.search": sessionsSearch,
   ...sideChatExamples,
+  ...goingBackExamples,
   "sessions.get": sessionsGet,
   "timeline.fetch": timelineFetch,
   "timeline.edits": timelineEdits,

@@ -73,6 +73,13 @@ afterEach(() => {
 });
 
 describe("hello and states", () => {
+  test("knows how far the clock of the server is ahead", async () => {
+    const { connection, last } = setup();
+    last().hello(protocolMajor, "2.0.0", [], Date.now() + 90_000);
+    await settle();
+    expect(connection.state).toMatchObject({ state: "connected", clockAhead: 90_000 });
+  });
+
   test("a server's hello with the same major gives connected, with its version and connection 1", async () => {
     const { connection, last, states } = setup();
     expect(connection.state.state).toBe("connecting");
@@ -130,12 +137,15 @@ describe("hello and states", () => {
         "devices",
         "device-input",
         "device-use",
+        "device-start",
+        "device-make",
         "file-names",
         "message-keys",
         "go-on",
         "project-places",
         "skills",
         "project-choices",
+        "going-back",
         "portForwardStreams",
         "phoneDoor",
         "hub-reach",

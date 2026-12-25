@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { memo, useContext, useState, useEffect, type ReactNode } from "react";
 import { Markdown } from "../markdown";
+import { MessageMenu } from "../going-back";
 import { ReadAloudButton } from "../read-aloud";
 import { cx } from "../ui/classes";
 import {
@@ -117,7 +118,7 @@ function MessageMeta({ item, now }: MessageProps<UserMessage | AgentMessage>) {
       data-meta=""
       className={cx(
         "-mb-2 flex min-h-6 [@media(hover:hover)]:-mb-5 items-center gap-1.5 text-meta text-muted transition-opacity duration-(--motion-fast)",
-        "group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-pressed=true]]:opacity-100 has-[[role=alert]]:opacity-100 [@media(hover:hover)]:opacity-0",
+        "group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-pressed=true]]:opacity-100 has-[[role=alert]]:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(hover:hover)]:opacity-0",
       )}
     >
       <time dateTime={new Date(item.time).toISOString()} title={fullTime(item.time)}>
@@ -160,6 +161,9 @@ function MessageMeta({ item, now }: MessageProps<UserMessage | AgentMessage>) {
         >
           <BookBookmark className="size-3.5" />
         </button>
+      )}
+      {item.kind === "user" && !item.from && !item.automatic && (
+        <MessageMenu message={item} onCopy={() => void copy()} />
       )}
       {status === "failed" && <span role="alert">Could not copy</span>}
     </div>

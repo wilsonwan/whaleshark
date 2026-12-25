@@ -173,10 +173,15 @@ internal val Tool.icon
             is Tool.Other -> LineIcons.wrench
         }
 
-/** What the agent does now, and since when. */
+/** When it started, moved on by the time it waited for the person. */
+internal val TimelineItem.workingSince: Long
+    get() = time + ((content as? ItemContent.ToolRun)?.waited ?: 0)
+
+/** What the agent does now. [since] is when the turn started, and [stepSince] when the step did. */
 internal class Working(
     val words: String,
     val since: Long,
+    val stepSince: Long? = null,
     val step: ItemContent.ToolRun? = null,
     val endsWithPath: Boolean = false,
 )
@@ -190,7 +195,8 @@ internal fun working(
         !it.content.beginsTurn && it.content !is ItemContent.TurnEnd
     }
     val asked = items.getOrNull(items.size - turn.size - 1) ?: turn.firstOrNull() ?: last
-    val step = turn.lastOrNull { it.content.runs && it.id !in waiting }?.content
+    val running = turn.lastOrNull { it.content.runs && it.id !in waiting }
+    val step = running?.content
     val words =
         when {
             step is ItemContent.ToolRun -> step.line().title
@@ -198,5 +204,10 @@ internal fun working(
             (last.content as? ItemContent.Agent)?.streaming == true -> "Writing"
             else -> "Working"
         }
-    return Working(words, asked.time, step as? ItemContent.ToolRun)
+    return Working(
+        words,
+        asked.time,
+        running?.takeIf { step is ItemContent.ToolRun }?.workingSince,
+        step as? ItemContent.ToolRun,
+    )
 }

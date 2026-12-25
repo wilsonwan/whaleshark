@@ -63,6 +63,17 @@ interface Target {
   hint: string;
 }
 
+/** What the person changed in the form. */
+export interface Written {
+  name?: string;
+  enabled?: boolean;
+  prompt?: string;
+  time?: Chosen;
+  target?: Target;
+  script?: string;
+  useScript?: boolean;
+}
+
 type Place = Field | "runs" | "project" | "agent" | "mode" | "worktree";
 interface Problem {
   field: Place;
@@ -82,6 +93,7 @@ const underMore = new Set<Place>(["script"]);
 export function Editor({
   original,
   draft,
+  written: before,
   onTouch,
   save,
   cancel,
@@ -89,7 +101,9 @@ export function Editor({
 }: {
   original?: Schedule;
   draft?: Draft;
-  onTouch?: () => void;
+  /** What was already changed when the form opens. */
+  written?: Written;
+  onTouch?: (values: Written) => void;
   save: (value: Definition) => void;
   cancel?: () => void;
   disabled: boolean;
@@ -115,17 +129,9 @@ export function Editor({
   const memory = memoryFor(source.machineId ?? newMachine());
   const initial = original?.target ?? draft?.from;
   const start = initial?.kind === "new" ? initial : undefined;
-  const [own, change] = useState<{
-    name?: string;
-    enabled?: boolean;
-    prompt?: string;
-    time?: Chosen;
-    target?: Target;
-    script?: string;
-    useScript?: boolean;
-  }>({});
-  function edit(values: typeof own) {
-    onTouch?.();
+  const [own, change] = useState<Written>(before ?? {});
+  function edit(values: Written) {
+    onTouch?.(values);
     change((before) => ({ ...before, ...values }));
   }
   const name = own.name ?? original?.name ?? draft?.name ?? "";

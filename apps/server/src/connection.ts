@@ -285,7 +285,7 @@ export class ServerConnection {
   }
 
   #sendHello(): void {
-    if (this.#write(preamble)) this.#send(this.#hello);
+    if (this.#write(preamble)) this.#send({ ...this.#hello, now: Date.now() });
   }
 
   #handle(message: Message): void {

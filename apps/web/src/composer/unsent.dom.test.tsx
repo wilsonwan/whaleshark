@@ -20,8 +20,10 @@ import {
   machineOf,
   newSessionKey,
   resetDrafts,
+  sessionDraft,
   unsavedText,
 } from "./drafts";
+import { editSent } from "./put-back";
 import { archivedText, removedText, resetUnsent } from "./unsent";
 import { readUnsent, writeUnsent } from "./unsent-store";
 
@@ -351,4 +353,49 @@ test("a message longer than the server takes stays in the box, with plain words"
   ).toBeTruthy();
   expect(field().value).toHaveLength(maxMessageLength + 1);
   expect(source.send).not.toHaveBeenCalled();
+});
+
+test("a message in the place of an earlier one waits as such, also over a restart", async () => {
+  const sheet = {
+    id: "00000000-0000-4000-8000-000000000001",
+    name: "plan.txt",
+    size: 4,
+    kind: "file",
+    mediaType: null,
+  } as const;
+  const keep = async () => {
+    const { user, source } = start();
+    await openSession();
+    act(() => source.disconnect());
+    act(() => editSent(sessionDraft(source, "a"), "m1", { text: "Fix", attachments: [sheet] }));
+    await write(user, " that");
+    expect(rows()).toHaveLength(1);
+    cleanup();
+    resetDrafts();
+    resetUnsent();
+  };
+  await keep();
+  const { source, keys } = start([session("a", { state: "working" })]);
+  await waitFor(() => expect(source.send).toHaveBeenCalledTimes(1));
+  expect(source.send).toHaveBeenCalledWith(
+    "a",
+    "Fix that",
+    "start",
+    [sheet.id],
+    true,
+    keys()[0],
+    "m1",
+  );
+  cleanup();
+
+  await keep();
+  const later = start([session("a", { archivedAt: 2 })]);
+  await waitFor(() =>
+    expect(draftFor("a", machineOf(later.source.getConnection())).read()).toMatchObject({
+      text: "Fix that",
+      replaces: { item: "m1", text: "Fix" },
+      chips: [{ state: "ready", again: true }],
+      failure: archivedText,
+    }),
+  );
 });

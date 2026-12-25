@@ -34,6 +34,8 @@ internal data class UnsentMessage(
     val archived: Boolean = false,
     /** Whether a key in the text was masked. */
     val hidden: Boolean = false,
+    /** The sent message whose place it takes, or null. */
+    val replaces: String? = null,
 ) {
     val text
         get() = content.excerpts.with(content.text)
@@ -161,6 +163,7 @@ internal class OutboxFiles(folder: () -> File) {
                 put("project", message.project)
                 put("archived", message.archived)
                 put("hidden", message.hidden || masked != message.content)
+                put("replaces", message.replaces)
             }
         }
     }
@@ -178,6 +181,7 @@ internal class OutboxFiles(folder: () -> File) {
                     message.text("project"),
                     message.needed("archived").toBooleanStrict(),
                     message.needed("hidden").toBooleanStrict(),
+                    message.text("replaces"),
                 )
             }
 }

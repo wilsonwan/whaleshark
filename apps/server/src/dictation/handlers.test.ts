@@ -67,6 +67,7 @@ describe("the dictation methods", () => {
         "guests",
         "guest-notices",
         "guest-loans",
+        "guests-outside",
         "change-notices",
         "conversation-search",
         "dictation-recommend",
@@ -77,11 +78,14 @@ describe("the dictation methods", () => {
         "devices",
         "device-input",
         "device-use",
+        "device-start",
+        "device-make",
         "file-names",
         "go-on",
         "project-places",
         "skills",
         "project-choices",
+        "going-back",
       ],
     });
   });

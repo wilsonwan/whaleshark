@@ -1,6 +1,5 @@
 package io.github.wilsonwan.whaleshark
 
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.text.AnnotatedString
 import io.github.wilsonwan.whaleshark.connection.MachineState
@@ -12,11 +11,7 @@ import io.github.wilsonwan.whaleshark.setup.Outcome
 internal fun ServerView.installsNext(state: MachineState?): Boolean {
     if ((state as? MachineState.NotInstalled)?.reason == NotInstalledReason.Missing) return true
     if (progress.action != Operation.INSTALL) return false
-    return running ||
-        progress.result is Outcome.Installed &&
-            (state is MachineState.Connecting ||
-                state is MachineState.NotRunning ||
-                state is MachineState.Reconnecting)
+    return running || progress.result is Outcome.Installed && state is MachineState.Connecting
 }
 
 /** Puts Whaleshark on the computer from the page of a computer that was added. */
@@ -31,7 +26,7 @@ internal fun InstallPage(
     val offer = view.offer
     val installing = view.installing
     val installed = view.progress.result is Outcome.Installed
-    val failed = view.installFailed
+    val next = view.installNext()
     var replacing by remember(panel) { mutableStateOf<ServerView?>(null) }
     fun install() {
         if (offer?.replaces == true) replacing = view
@@ -44,10 +39,9 @@ internal fun InstallPage(
                 installing -> "You can look around meanwhile. Keep the app open until it is done."
                 installed -> "It is on $name. Connecting…"
                 view.checking -> "Checking $name…"
-                view.release == null || offer?.install != true ->
-                    offer?.message ?: "Whaleshark is not on $name yet."
-                failed -> "That did not work. You can try it again."
-                else -> "Your agents work on $name, so Whaleshark has to be there too."
+                else ->
+                    view.whyNotInstalled(name)
+                        ?: "Your agents work on $name, so Whaleshark has to be there too."
             }
         ),
         {
@@ -56,17 +50,12 @@ internal fun InstallPage(
                 installed -> MainAction("Connecting…", "start-install", enabled = false) {}
                 view.release == null ->
                     MainAction("Open the connection", "start-connection", onClick = openConnection)
-                offer?.install == true ->
-                    MainAction(
-                        if (failed) "Try again" else "Install",
-                        "start-install",
-                        enabled = !view.busy,
-                        onClick = ::install,
-                    )
-                view.checking -> MainAction("Checking…", "start-check", enabled = false) {}
+                next == null -> MainAction("Checking…", "start-check", enabled = false) {}
+                next.command == ServerCommand.INSTALL ->
+                    MainAction(next.label, "start-install", onClick = ::install)
                 else ->
-                    MainAction("Check again", "start-check", enabled = !view.busy) {
-                        panel.sendIfCurrent(ServerCommand.CHECK, view)
+                    MainAction(next.label, "start-check") {
+                        if (panel.sendIfCurrent(next.command, view)) panel.want()
                     }
             }
         },
@@ -83,8 +72,7 @@ internal fun InstallPage(
             KeepAwake()
             InstallSteps(view.progress.step)
         } else if (!installed) {
-            if (view.release == null) Text("This build of the app carries no server release.")
-            ServerReport(name, view)
+            view.failure?.let { InstallLog(it) }
             if (offer?.install == true) InstallDetails(view)
         }
     }
