@@ -60,7 +60,7 @@ async function tooltip(name: string, reason: string) {
   );
 }
 
-test("a row's Stage and Unstage send its paths, show the status returned and move focus to the next row", async () => {
+test("a row's Stage sends its paths, shows the status returned and moves focus to the next row", async () => {
   const { git, user } = await start();
   await user.click(button("Stage package.json"));
   await waitFor(() => expect(active()).toBe("notes.txt, untracked"));
@@ -72,11 +72,16 @@ test("a row's Stage and Unstage send its paths, show the status returned and mov
       name: "notes.txt, added",
     }),
   ).toBeTruthy();
-  await user.click(button("Unstage src/new-name.ts"));
-  await screen.findByRole("list", { name: "Staged, 4" });
   expect(actionCalls(git)).toEqual([
     { action: "stage", session: "s1", params: { paths: ["package.json"] } },
     { action: "stage", session: "s1", params: { paths: ["notes.txt"] } },
+  ]);
+});
+test("a renamed row's Unstage sends both its paths and shows the status returned", async () => {
+  const { git, user } = await start();
+  await user.click(button("Unstage src/new-name.ts"));
+  await screen.findByRole("list", { name: "Staged, 2" });
+  expect(actionCalls(git)).toEqual([
     {
       action: "unstage",
       session: "s1",
