@@ -40,6 +40,7 @@ internal fun compareDevices(raw: JsonObject, read: DeviceList) {
         assertEquals("isStopping" in one, device.isStopping)
         assertEquals(one.text("waitsFor"), device.waitsFor)
         assertEquals(one.text("failure"), device.failure?.name?.lowercase())
+        assertEquals(one.text("problem") == "usb-rules", device.needsUsbRules)
         val settings = one["settings"]?.jsonObject
         assertEquals(settings?.text("size"), device.settings?.size?.name?.lowercase())
         assertEquals(settings?.text("version"), device.settings?.version)
@@ -153,6 +154,18 @@ class DevicesTest {
         assertNull(read().failure)
         assertNull(read("memory" to JsonPrimitive(7)).settings)
         assertNull(read("size" to JsonPrimitive("watch")).settings)
+    }
+
+    @Test
+    fun anAddressOfAPhoneHasAHostAndAPort() {
+        for (address in
+            listOf("192.168.0.7:37123", "[fd7a:115c:a1e0::7]:37123", "pixel.lan:5555")) assertTrue(
+            isPhoneAddress(address)
+        )
+        for (text in
+            listOf("", "192.168.0.7", "192.168.0.7:", "a b:5555", "10.0.0.7:123456")) assertFalse(
+            isPhoneAddress(text)
+        )
     }
 
     @Test

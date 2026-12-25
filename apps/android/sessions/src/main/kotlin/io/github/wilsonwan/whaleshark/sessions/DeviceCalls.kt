@@ -6,11 +6,13 @@ import io.github.wilsonwan.whaleshark.protocol.EmulatorSettings
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.attachDevice
 import io.github.wilsonwan.whaleshark.protocol.changeEmulator
+import io.github.wilsonwan.whaleshark.protocol.connectPhone
 import io.github.wilsonwan.whaleshark.protocol.createEmulator
 import io.github.wilsonwan.whaleshark.protocol.deleteEmulator
 import io.github.wilsonwan.whaleshark.protocol.detachDevice
 import io.github.wilsonwan.whaleshark.protocol.giveDeviceBack
 import io.github.wilsonwan.whaleshark.protocol.listDevices
+import io.github.wilsonwan.whaleshark.protocol.pairPhone
 import io.github.wilsonwan.whaleshark.protocol.setEmulatorsAtOnce
 import io.github.wilsonwan.whaleshark.protocol.startEmulator
 import io.github.wilsonwan.whaleshark.protocol.stopEmulator
@@ -56,6 +58,12 @@ internal constructor(
     suspend fun delete(source: Connected, id: String) = on(source, deleteEmulator(id))
 
     suspend fun setAtOnce(source: Connected, count: Int) = on(source, setEmulatorsAtOnce(count))
+
+    /** Without an [address] the server looks for the phone, which takes some seconds. */
+    suspend fun pair(source: Connected, code: String, address: String?) =
+        on(source, pairPhone(code, address))
+
+    suspend fun connect(source: Connected, address: String) = on(source, connectPhone(address))
 
     suspend fun detach(source: Connected, transfer: Long) = on(source, detachDevice(transfer))
 }

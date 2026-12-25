@@ -144,6 +144,7 @@ internal fun DeviceRoute(
                 beside,
                 toList.takeIf {
                     book.list?.emulators != null ||
+                        book.takesPhones(connection) ||
                         book.list?.devices.orEmpty().any { it.id != device }
                 },
                 leave,

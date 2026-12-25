@@ -61,7 +61,7 @@ data class Emulators(
     val versions: List<String>,
 )
 
-private inline fun <reified T : Enum<T>> Fields.known(key: String): T? {
+internal inline fun <reified T : Enum<T>> Fields.known(key: String): T? {
     val word = textOrNull(key)
     return enumValues<T>().find { it.name.lowercase().replace('_', '-') == word }
 }

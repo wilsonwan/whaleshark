@@ -3,6 +3,8 @@ package io.github.wilsonwan.whaleshark.sessions
 import io.github.wilsonwan.whaleshark.protocol.DEVICES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_INPUT
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_MAKE
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_PAIR
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_PHONES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_START
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
 import io.github.wilsonwan.whaleshark.protocol.Event
@@ -64,6 +66,12 @@ class ScriptedDevices(private val machine: FakeMachine) {
         }
         for (method in listOf("devices.stop", "devices.delete", "devices.setAtOnce")) machine
             .answers(method) { JsonObject(emptyMap()) }
+    }
+
+    /** The server lists real phones, and with [pairs] takes the code that one shows. */
+    fun offerPhones(pairs: Boolean = true) {
+        machine.features = machine.features + DEVICE_PHONES
+        if (pairs) machine.features = machine.features + DEVICE_PAIR
     }
 
     private fun JsonObject.transfer() = getValue("transfer").jsonPrimitive.long

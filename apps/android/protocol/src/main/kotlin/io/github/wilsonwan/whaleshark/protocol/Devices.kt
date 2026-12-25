@@ -89,7 +89,7 @@ enum class DeviceConnection {
 /**
  * [version] is that of its system, where it is known. An app that runs on the device itself finds
  * it by its [mark]. Only a real phone has a [connection], and [isAsleep] while its screen is off,
- * which the next input turns on.
+ * which the next input turns on. It [needsUsbRules] when the Linux of the computer keeps it away.
  *
  * The rest is only on emulators. One that is off can wait to start until the device [waitsFor]
  * stops, or still shut down while it [isStopping]. The server changes and deletes only one that has
@@ -112,6 +112,7 @@ data class Device(
     val failure: EmulatorFailure? = null,
     val isStopping: Boolean = false,
     val settings: EmulatorSettings? = null,
+    val needsUsbRules: Boolean = false,
 )
 
 /**
@@ -185,6 +186,7 @@ private fun readDevice(f: Fields): Device {
         readEmulatorFailure(f),
         f.isTrue("isStopping"),
         readEmulatorSettings(f),
+        f.textOrNull("problem") == "usb-rules",
     )
 }
 
@@ -213,6 +215,11 @@ object DeviceMethods {
     val change = SessionMethod("devices.change", ::readId)
     val delete = SessionMethod("devices.delete") { Unit }
     val setAtOnce = SessionMethod("devices.setAtOnce") { Unit }
+    val pair =
+        SessionMethod("devices.pair") {
+            it.known<PhonePairing>("state") ?: invalid(it.at("state"), "expected how far it is")
+        }
+    val connect = SessionMethod("devices.connect") { Unit }
 }
 
 internal val deviceReaders =

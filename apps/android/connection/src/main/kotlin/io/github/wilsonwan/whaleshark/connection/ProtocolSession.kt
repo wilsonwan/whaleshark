@@ -16,6 +16,8 @@ import io.github.wilsonwan.whaleshark.protocol.ConnectionState
 import io.github.wilsonwan.whaleshark.protocol.DEVICES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_INPUT
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_MAKE
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_PAIR
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_PHONES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_START
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
@@ -164,6 +166,8 @@ internal class ProtocolSession(
             BUILD_FILES,
             DEVICE_START,
             DEVICE_MAKE,
+            DEVICE_PHONES,
+            DEVICE_PAIR,
             MESSAGE_KEYS,
             SKILLS,
             visuals?.let { VisualChecks.FEATURE },

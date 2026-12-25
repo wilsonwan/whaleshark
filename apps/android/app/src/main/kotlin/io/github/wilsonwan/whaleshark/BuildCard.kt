@@ -51,6 +51,7 @@ import io.github.wilsonwan.whaleshark.protocol.Device
 import io.github.wilsonwan.whaleshark.protocol.DeviceKind
 import io.github.wilsonwan.whaleshark.protocol.DevicePlatform
 import io.github.wilsonwan.whaleshark.protocol.DeviceState
+import io.github.wilsonwan.whaleshark.protocol.Emulators
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
@@ -84,11 +85,12 @@ private val firstOf =
         BuildOpening.OPEN,
     )
 
-private val Device.takesBuilds
-    get() =
-        state == DeviceState.READY ||
-            kind == DeviceKind.EMULATOR &&
-                (state == DeviceState.OFF || state == DeviceState.STARTING)
+private fun Device.takesBuilds(emulators: Emulators?) =
+    state == DeviceState.READY ||
+        kind == DeviceKind.EMULATOR &&
+            (state == DeviceState.OFF || state == DeviceState.STARTING) &&
+            !isStopping &&
+            emulators?.problem == null
 
 private class CardLine(val text: String, val failed: Boolean = false, val told: Boolean = true)
 
@@ -162,6 +164,8 @@ private fun ReadyBuild(
     val devices =
         if (desk?.openPage == null || BUILDS !in features) emptyList()
         else desk.machine.devices.list?.devices.orEmpty()
+    val emulators = desk?.machine?.devices?.list?.emulators
+    val takers = devices.filter { it.takesBuilds(emulators) }
     val told =
         devices
             .filter { it.opened?.build == build.build }
@@ -186,13 +190,13 @@ private fun ReadyBuild(
             Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
                 BuildFacts(build, time, line)
                 Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
-                    val opens = told != null || devices.any { it.takesBuilds }
+                    val opens = told != null || takers.isNotEmpty()
                     if (desk != null && opens)
                         OpenHere(
                             desk,
                             build.build,
                             connection,
-                            devices.filter { it.takesBuilds },
+                            takers,
                             told,
                             asking,
                             { asking = it },
