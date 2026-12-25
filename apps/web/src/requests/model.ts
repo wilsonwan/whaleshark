@@ -312,6 +312,7 @@ const choiceWords: ReadonlyArray<readonly [label: RegExp, words: string]> = [
   [/^allow for this turn$/i, " for this turn"],
   [/^always( allow)?$|^allow always$/i, " for good"],
   [/^(deny|reject|decline|no)$/i, ""],
+  [/^deny and stop$/i, " and stopped the turn"],
 ];
 
 function choiceEnd(label: string) {

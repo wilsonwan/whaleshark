@@ -131,6 +131,7 @@ describe("how a request ended", () => {
     expect(chose("Allow once", true)).toBe("You allowed a command once");
     expect(chose("Allow for this session", true)).toBe("You allowed a command for this session");
     expect(chose("Deny", false)).toBe("You denied a command");
+    expect(chose("Deny and stop", false)).toBe("You denied a command and stopped the turn");
     expect(chose("Deny — No", false)).toBe("You denied a command");
     expect(
       endedWords({
