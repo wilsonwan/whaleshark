@@ -465,7 +465,7 @@ private fun ConversationBody(
                         subagentsView = SubagentsView(keys, keys.singleOrNull(), keys.size == 1)
                     }
                 },
-            device?.open,
+            device?.takeIf { it.runs }?.open,
         )
     }
 }

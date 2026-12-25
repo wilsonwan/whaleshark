@@ -4,8 +4,8 @@ import android.graphics.Bitmap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
@@ -206,7 +206,7 @@ class DeviceScreenTest : ShellFixture() {
         tag("device-$SMALL").assertTextContains("Small phone")
         devices.becomes(SMALL, "starting")
         settle()
-        tag("device-$SMALL").assertIsNotEnabled()
+        tag("device-$SMALL").assertHasNoClickAction()
         tag("device-$SMALL").assertTextContains("Android 17 · Starting")
         devices.becomes(SMALL, "ready")
         settle()
@@ -680,7 +680,7 @@ class DeviceScreenTest : ShellFixture() {
         tap("session-device")
         settle()
         tag("device-$PHONE").assertTextContains("Android 17 over Wi-Fi")
-        tag("device-phone-2").assertIsNotEnabled()
+        tag("device-phone-2").assertHasNoClickAction()
         tag("device-phone-2").assertTextContains("Say yes on the phone to “Allow USB debugging?”")
         tap("device-$PHONE")
         settle()

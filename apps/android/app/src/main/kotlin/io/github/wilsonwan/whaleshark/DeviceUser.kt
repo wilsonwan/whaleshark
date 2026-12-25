@@ -29,6 +29,14 @@ internal data class DeviceUser(val isOwn: Boolean, val title: String?) {
                 else -> "The agent of “${title.marked()}”"
             }
 
+    val tester
+        get() =
+            when {
+                isOwn -> "The agent"
+                title == null -> "Another agent"
+                else -> "“${title.marked()}”"
+            }
+
     val inList
         get() =
             when {
@@ -42,7 +50,7 @@ internal data class DeviceUser(val isOwn: Boolean, val title: String?) {
 internal fun Machine.userOf(use: DeviceUse, session: String) =
     DeviceUser(
         use.session == session,
-        (directory().session(use.session)?.data as? EntityData.Session)?.title,
+        (directory().session(use.session)?.data as? EntityData.Session)?.title?.ifBlank { null },
     )
 
 private val DeviceAct.words

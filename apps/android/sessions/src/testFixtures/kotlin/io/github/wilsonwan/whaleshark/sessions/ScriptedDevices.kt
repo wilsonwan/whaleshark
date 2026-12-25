@@ -2,10 +2,13 @@ package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.protocol.DEVICES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_INPUT
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_MAKE
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_START
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
 import io.github.wilsonwan.whaleshark.protocol.Event
 import java.nio.ByteBuffer
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -46,11 +49,29 @@ class ScriptedDevices(private val machine: FakeMachine) {
         }
     }
 
+    /** What the server says of its emulators, once it starts them. */
+    var emulators: JsonObject? = null
+        private set
+
+    /** The computer runs emulators, and makes those with these [versions]. */
+    fun offerEmulators(vararg versions: String, problem: String? = null) {
+        machine.features = machine.features + DEVICE_START + DEVICE_MAKE
+        emulators = buildJsonObject {
+            put("atOnce", 1)
+            put("memory", 32L * 1024 * 1024 * 1024)
+            if (problem != null) put("problem", problem)
+            put("versions", JsonArray(versions.map(::JsonPrimitive)))
+        }
+        for (method in listOf("devices.stop", "devices.delete", "devices.setAtOnce")) machine
+            .answers(method) { JsonObject(emptyMap()) }
+    }
+
     private fun JsonObject.transfer() = getValue("transfer").jsonPrimitive.long
 
     private fun list() = buildJsonObject {
         put("tools", "ready")
         put("devices", JsonArray(rows.values.toList()))
+        emulators?.let { put("emulators", it) }
     }
 
     fun add(
@@ -95,9 +116,28 @@ class ScriptedDevices(private val machine: FakeMachine) {
     }
 
     /** Says how far the [build] is that a person opened on the device [id]. */
-    suspend fun has(id: String, state: String, build: JsonObject) {
-        val row = rows.getValue(id) + ("state" to JsonPrimitive(state)) + ("build" to build)
+    suspend fun has(id: String, state: String, build: JsonObject) =
+        has(id, "state" to JsonPrimitive(state), "build" to build)
+
+    /** Puts [fields] on the device [id], or with null takes them away. */
+    suspend fun has(id: String, vararg fields: Pair<String, JsonElement?>) {
+        val row = rows.getValue(id).toMutableMap()
+        for ((key, value) in fields) if (value == null) row.remove(key) else row[key] = value
         rows[id] = JsonObject(row)
+        tell()
+    }
+
+    /** An emulator has another id once it started or ended. */
+    suspend fun moved(id: String, to: String, state: String, failure: String? = null) {
+        val row = rows.remove(id) ?: error("no device $id")
+        rows[to] =
+            JsonObject(
+                row - "failure" +
+                    ("id" to JsonPrimitive(to)) +
+                    ("state" to JsonPrimitive(state)) +
+                    (if (failure == null) emptyMap()
+                    else mapOf("failure" to JsonPrimitive(failure)))
+            )
         tell()
     }
 
