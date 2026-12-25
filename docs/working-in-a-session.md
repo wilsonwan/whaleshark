@@ -267,11 +267,12 @@ settings of the computer turns this off.
 
 ## Use an Android emulator on the desktop
 
-When an Android emulator runs on the computer of the session, you can see and use it beside the
-conversation, also when that computer is somewhere else.
+You can see and use the Android emulators of the session's computer beside the conversation, also when
+that computer is somewhere else.
 
 1. Open the tools pane and choose **Device**. If one emulator runs, you see its screen at once.
-   Otherwise choose one from the list.
+   Otherwise choose one from the list, or press **Start** beside one that is off. It shows when it is
+   ready.
 2. Click and drag on the screen as you would with a finger, and turn the wheel to scroll. After a
    click your keyboard types on the device, until you click somewhere else. Escape goes back.
 3. Above the screen are **Back**, **Home** and **Turn the device**. Press the last again to turn it
@@ -280,11 +281,22 @@ conversation, also when that computer is somewhere else.
 5. Choose **Open in a window of its own** to put the device beside other programs. It stays there
    when you go to another session. **Back beside the conversation** brings it back.
 
-Whaleshark finds the emulators of the Android SDK on that computer and does not start them itself. On
-a slow connection, or when the computer is very busy, the picture becomes smaller so that it stays in
+The list has the emulators that Android Studio or its tools made on that computer. Whaleshark never
+changes or removes one. They start without a window on that computer. One runs at a time, as each needs
+4 to 5 GB of memory. **Emulators at once** below the list allows two or three. One for which there is
+no room waits until another one stops, and the list says for which.
+
+An emulator that you started, here or in another program, runs until you stop it. One that an agent
+started stops when nobody has used or watched it for 30 minutes, or when another one needs its place.
+Those that were started here also stop with the server.
+
+Emulators need a computer with macOS, or with Linux and an Intel or AMD processor. If Linux keeps them
+locked, the list shows the command that unlocks them.
+
+On a slow connection, or when the computer is very busy, the picture becomes smaller so that it stays in
 time. Nothing is sent while nobody looks.
 
-Agents can use the emulator too. Ask one to try your app: it installs and opens it, taps and types,
+Agents can use the emulator too. Ask one to try your app: it starts an emulator, installs and opens the app, taps and types,
 reads the screen and the log, and looks at pictures of it. In the modes **Ask for everything** and
 **Accept edits** it asks you before each action. One agent at a time uses an emulator, and another one waits.
 

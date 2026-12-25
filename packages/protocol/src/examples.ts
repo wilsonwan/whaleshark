@@ -5205,10 +5205,41 @@ const shownDevices = [
     platform: "android",
     state: "starting",
   },
+  {
+    id: "avd:Tall_phone",
+    name: "Tall phone",
+    kind: "emulator",
+    platform: "android",
+    version: "16",
+    state: "off",
+    waitsFor: "emulator-5554",
+  },
+  {
+    id: "avd:Old_phone",
+    name: "Old phone",
+    kind: "emulator",
+    platform: "android",
+    state: "off",
+    failure: "start",
+  },
+  {
+    id: "emulator-5562",
+    name: "Round phone",
+    kind: "emulator",
+    platform: "android",
+    state: "off",
+    isStopping: true,
+  },
 ];
 const deviceLists = [
   { tools: "ready", devices: shownDevices },
   { tools: "missing", devices: [] },
+  { tools: "ready", devices: [], emulators: { atOnce: 1, memory: 34359738368 } },
+  {
+    tools: "ready",
+    devices: [],
+    emulators: { atOnce: 3, memory: 8589934592, problem: "kvm-closed", isSlow: true },
+  },
 ];
 const deviceEndings = [
   { transfer: 2147483650, reason: "gone" },
@@ -5226,6 +5257,12 @@ const deviceExamples = {
     result: [{}],
   },
   "devices.giveBack": { params: [{ device: "emulator-5554" }], result: [{}] },
+  "devices.start": {
+    params: [{ device: "avd:Pixel_9" }, { device: "avd:Tall_phone" }],
+    result: [{ device: "emulator-5554" }, { device: "avd:Tall_phone" }],
+  },
+  "devices.stop": { params: [{ device: "emulator-5554" }], result: [{}] },
+  "devices.setAtOnce": { params: [{ count: 2 }], result: [{}] },
   "devices.detach": { params: [{ transfer: 2147483650 }], result: [{}] },
 };
 const recordTrace = "4bf92f3577b34da6a3ce929d0e0e4736";
@@ -6092,6 +6129,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       protocol: 1,
       features: ["dictation", "portForwardStreams"],
       app: { name: "whaleshark-server", version: "0.0.1" },
+      now: 1766134800000,
     },
   ],
   request: [

@@ -19,13 +19,13 @@ A receiver holds at most one incomplete frame per connection, and its memory gro
 
 Every message is a JSON object with a string `type`. Unknown fields are ignored and dropped.
 
-| `type`    | Sent by                            | Fields                                                                                                                                                                                                |
-| --------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hello`   | Both sides, as their first message | `protocol`: the major version, an integer. `features`: at most 256 flag names of 1 to 64 characters. `app`: `name` and `version`, strings of 1 to 100 characters.                                     |
-| `request` | Either negotiated sender           | `id`: an integer from 0 to 2^53 - 1, chosen by the sender. `method`: a method name. `params`: an object, optional, and an empty object when absent. `trace`: optional, see [The record](#the-record). |
-| `reply`   | The receiver of a request          | `id`: the request's `id`. Exactly one of `result`, an object, or `error`, an object with a string `code` and a string `message`.                                                                      |
-| `event`   | The server                         | `name`: an event name. `data`: an object.                                                                                                                                                             |
-| `bye`     | Both sides, as their last message  | `reason`: a string code. `message`: a string for people.                                                                                                                                              |
+| `type`    | Sent by                            | Fields                                                                                                                                                                                                                                               |
+| --------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hello`   | Both sides, as their first message | `protocol`: the major version, an integer. `features`: at most 256 flag names of 1 to 64 characters. `app`: `name` and `version`, strings of 1 to 100 characters. `now`: optional, what the clock of a server says, in milliseconds since the epoch. |
+| `request` | Either negotiated sender           | `id`: an integer from 0 to 2^53 - 1, chosen by the sender. `method`: a method name. `params`: an object, optional, and an empty object when absent. `trace`: optional, see [The record](#the-record).                                                |
+| `reply`   | The receiver of a request          | `id`: the request's `id`. Exactly one of `result`, an object, or `error`, an object with a string `code` and a string `message`.                                                                                                                     |
+| `event`   | The server                         | `name`: an event name. `data`: an object.                                                                                                                                                                                                            |
+| `bye`     | Both sides, as their last message  | `reason`: a string code. `message`: a string for people.                                                                                                                                                                                             |
 
 - `params`, `result`, `data` and `error` are always JSON objects, never a bare value or an array.
 - Every character count in this file, for feature names as well as for `app.name` and `app.version`, is in Unicode code points, not in UTF-16 code units or bytes.
@@ -2544,22 +2544,25 @@ A size out of bounds is `invalid_params`. Over a limit of terminals, `terminals.
 
 ## Devices
 
-A server that announces `devices` shows the screens of the devices of its computer live. It lists the Android emulators that run there. A client takes every `kind`, `platform` and `state` below, also those that the server does not send yet. The schemas refuse any other, so a new one comes only with a feature flag. Guests have no part in this.
+A server that announces `devices` shows the screens of the devices of its computer live. It lists the Android emulators that run there and, when it announces `device-start`, those that are off. A client takes every `kind`, `platform` and `state` below, also those that the server does not send yet. The schemas refuse any other, so a new one comes only with a feature flag. Guests have no part in this.
 
-| Method             | Params                                                                                    | Result                                                             |
-| ------------------ | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `devices.list`     | `watch`: optional boolean.                                                                | `tools` and `devices`, in the order to show them.                  |
-| `devices.unwatch`  | None.                                                                                     | An empty object. No `devices.changed` follows.                     |
-| `devices.attach`   | `device`: its id. `transfer`: a transfer number the client chooses. `quality`: see below. | An empty object. The screen follows as data frames.                |
-| `devices.detach`   | `transfer`.                                                                               | An empty object, also for a transfer the connection does not have. |
-| `devices.giveBack` | `device`: its id.                                                                         | An empty object, also when no agent waits.                         |
+| Method              | Params                                                                                    | Result                                                                |
+| ------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `devices.list`      | `watch`: optional boolean.                                                                | `tools`, `devices`, in the order to show them, and maybe `emulators`. |
+| `devices.unwatch`   | None.                                                                                     | An empty object. No `devices.changed` follows.                        |
+| `devices.attach`    | `device`: its id. `transfer`: a transfer number the client chooses. `quality`: see below. | An empty object. The screen follows as data frames.                   |
+| `devices.detach`    | `transfer`.                                                                               | An empty object, also for a transfer the connection does not have.    |
+| `devices.giveBack`  | `device`: its id.                                                                         | An empty object, also when no agent waits.                            |
+| `devices.start`     | `device`: its id.                                                                         | `device`: its id from now on.                                         |
+| `devices.stop`      | `device`: its id.                                                                         | An empty object, once it is off.                                      |
+| `devices.setAtOnce` | `count`: 1 to 3.                                                                          | An empty object.                                                      |
 
-| Event             | Data                                                                                                                      |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `devices.changed` | `tools` and `devices`: the whole list, after any change to it. Sent to a connection that listed with `watch`.             |
-| `devices.ended`   | `transfer` and `reason`: `gone` when the device stopped, `failed` when its picture cannot be had. The transfer is closed. |
+| Event             | Data                                                                                                                       |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `devices.changed` | `tools`, `devices` and `emulators`: the whole list, after any change to it. Sent to a connection that listed with `watch`. |
+| `devices.ended`   | `transfer` and `reason`: `gone` when the device stopped, `failed` when its picture cannot be had. The transfer is closed.  |
 
-`tools` is `ready`, `missing` when the computer has no tools for devices, or `failed` when they do not answer. A device has `id`, `name`, `kind` (`emulator` or `phone`), `platform` (`android` or `ios`), maybe `version`, and `state`: `off`, `starting`, `ready`, `unauthorized` when the person has yet to allow it on the device, or `offline`. Only a `ready` device can be attached. The server looks for devices only while a connection watches the list or shows a device, and reads a screen only while a connection shows it.
+`tools` is `ready`, `missing` when the computer has no tools for devices, or `failed` when they do not answer. A device has `id`, `name`, `kind` (`emulator` or `phone`), `platform` (`android` or `ios`), maybe `version`, and `state`: `off`, `starting`, `ready`, `unauthorized` when the person has yet to allow it on the device, or `offline`. Only a `ready` device can be attached. The server looks for devices only while a connection watches the list or shows a device, and reads a screen only while a connection shows it. It also looks while it has an emulator to start or one that it started.
 
 `quality` is the best the client wants. `high` is at most 1280 pixels long, with up to 60 pictures a second in 4 Mbit/s. `low` is at most 1024 pixels long, with up to 30 pictures a second in 1 Mbit/s. `still` is whole images, at most one a second, for a client that cannot decode the video. The server goes from `high` to `low` when the line falls behind again and again, and to images when the device gives no video. A client therefore takes every size and both sorts of picture on any transfer. It attaches again to get `high` back. A device that could not encode `high` in time stays in `low` for five minutes.
 
@@ -2588,6 +2591,21 @@ A server that announces `device-input` takes data frames for what the person doe
 | 7, rotate  | Nothing. The screen turns between upright and sideways. A new size follows.                                                                                            |
 
 A place is two numbers of 2 bytes, from 0 at the left and top to 65535 at the right and bottom. The fingers of each transfer are its own. The server lifts those that are down, without a tap, when the transfer ends or its quality changes, and leaves out a finger that never went down. While the server sends images and no video, it does nothing with these frames. `encodeDeviceInput` makes them.
+
+### Starting and stopping emulators
+
+A server that announces `device-start` also lists the emulators that are off, and starts and stops them. `emulators` is present when the computer has the program that runs them, or when there is none for that kind of computer.
+
+| Field of `emulators` | Meaning                                                                                                                                                                                                           |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `atOnce`             | How many may run at once, from 1 to 3. It is 1 until `devices.setAtOnce`, and counts for the whole server.                                                                                                        |
+| `memory`             | The bytes of memory of the computer.                                                                                                                                                                              |
+| `problem`            | Why none can start. `kvm-missing`: the computer does not offer `/dev/kvm`. `kvm-closed`: its Linux keeps `/dev/kvm` from the user of the server. `unsupported`: there are no emulators for this kind of computer. |
+| `isSlow`             | True when the computer has no graphics card for them.                                                                                                                                                             |
+
+An emulator that is off has another id than while it runs. `devices.start` answers with the new one as soon as the program runs, long before the device is `ready`. When there is no room, because as many run as may or because memory is short, the answer has the old id, and the device waits. `waitsFor` is then the device that has to stop first. Those that wait start in the order of the calls. `devices.stop` ends a wait too. `failure` is `start` when the last start did not succeed, and `run` when the emulator ended by itself after that. `isStopping` says that an emulator still shuts down.
+
+The server ends an emulator by itself only when an agent started it: after 30 minutes in which no agent used it and no connection showed it, or earlier when another one waits for its place. It ends all that it started when it stops itself. A start or stop that cannot be is `failed`, with a message for people.
 
 ### Agents and the person
 

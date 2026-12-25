@@ -876,6 +876,8 @@ internal constructor(
                                     open.features,
                                     changed,
                                     throughHub = throughHub,
+                                    clockAhead =
+                                        open.serverHello.now?.let { it - parts.now() } ?: 0,
                                 ),
                                 target,
                             )

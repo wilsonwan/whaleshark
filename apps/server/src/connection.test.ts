@@ -1,4 +1,10 @@
-import { encodeStreamControl, encodeFrame, encodeMessage, preamble } from "@whaleshark/protocol";
+import {
+  encodeStreamControl,
+  encodeFrame,
+  encodeMessage,
+  type Hello,
+  preamble,
+} from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import { helloTimeoutMs } from "./connection.ts";
 import { setupConnection as setup } from "./test-connection.ts";
@@ -49,6 +55,15 @@ describe("hello time limit", () => {
 });
 
 describe("messages", () => {
+  test("the hello says what the clock of the server says", () => {
+    const before = Date.now();
+    const [hello] = setup().sent;
+    expect(hello).toMatchObject({ type: "hello", now: expect.any(Number) });
+    const { now } = hello as Hello;
+    expect(now).toBeGreaterThanOrEqual(before);
+    expect(now).toBeLessThanOrEqual(Date.now());
+  });
+
   test("ping gets an empty result, and replies carry the request's id", () => {
     const { connection, sent } = setup();
     connection.receive(Buffer.concat([preamble, encodeMessage(clientHello()), ping(7), ping(3)]));

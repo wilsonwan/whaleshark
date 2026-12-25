@@ -304,10 +304,11 @@ private fun tools(count: Long) =
 @Composable
 private fun Subagent.Task.timed(): String {
     val running = state == SubagentState.RUNNING
+    val now = LocalServerNow.current
     val passed by
-        produceState(System.currentTimeMillis() - item.time, item.time, running) {
+        produceState(now() - item.time, item.time, running, now) {
             while (running) {
-                value = System.currentTimeMillis() - item.time
+                value = now() - item.time
                 delay(1000)
             }
         }

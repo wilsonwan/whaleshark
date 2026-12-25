@@ -174,6 +174,22 @@ class MachineSshTest {
     }
 
     @Test
+    fun theClockOfTheServerIsKnown() = sshTest {
+        val ahead = 3_600_000L
+        server.greeting =
+            Hello(
+                1,
+                emptyList(),
+                AppInfo("whaleshark-server", "3.2.1"),
+                now = System.currentTimeMillis() + ahead,
+            )
+        val machine = machine(ssh().address)
+        machine.start()
+        val known = machine.reaches<MachineState.Connected>().clockAhead
+        assertTrue("$known", known in ahead - 60_000..ahead)
+    }
+
+    @Test
     fun theDirectoryIsSubscribedAndFollowsItsChanges() = sshTest {
         val machine = machine(ssh().address)
         machine.start()

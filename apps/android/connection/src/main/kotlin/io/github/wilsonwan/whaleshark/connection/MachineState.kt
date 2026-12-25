@@ -23,6 +23,8 @@ sealed interface MachineState {
         val changedHostKeys: List<NeedsPersonReason.HostKeyChanged>,
         val connectionNumber: Long = 0,
         val throughHub: Boolean = false,
+        /** How far the clock of the server is ahead of the phone's, in milliseconds. */
+        val clockAhead: Long = 0,
     ) : MachineState
 
     data class Reconnecting(val nextAttemptAt: Long, val lastFailure: String) : MachineState
