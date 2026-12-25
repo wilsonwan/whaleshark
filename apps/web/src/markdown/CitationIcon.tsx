@@ -1,4 +1,12 @@
-import { Globe, Mail } from "lucide-react";
+import { GitHubMark } from "../ui/GitHubMark";
+import {
+  CircleDot,
+  CirclePlay,
+  GitCommitHorizontal,
+  GitPullRequest,
+  Globe,
+  Mail,
+} from "lucide-react";
 import { createContext, useContext, useEffect, useState } from "react";
 import { useNear } from "../ui/use-near";
 
@@ -68,12 +76,36 @@ function Website({ host, read }: { host: string; read: ReadIcon }) {
   );
 }
 
+const inlineIcon = "mr-1 inline-block size-[1em] align-[-0.15em]";
+
+function GitHubIcon({ path }: { path: string }) {
+  const [, owner, repo, kind, id, run] = path.split("/");
+  if (owner && repo && id) {
+    if (kind === "pull" && /^\d+$/.test(id))
+      return <GitPullRequest aria-hidden className={inlineIcon} />;
+    if (kind === "issues" && /^\d+$/.test(id))
+      return <CircleDot aria-hidden className={inlineIcon} />;
+    if (kind === "commit" && /^[a-f0-9]{7,64}$/i.test(id))
+      return <GitCommitHorizontal aria-hidden className={inlineIcon} />;
+    if (kind === "actions" && id === "runs" && run && /^\d+$/.test(run))
+      return <CirclePlay aria-hidden className={inlineIcon} />;
+  }
+  return <GitHubMark aria-hidden className={inlineIcon} />;
+}
+
 export function CitationIcon({ href, streaming }: { href: string; streaming: boolean }) {
   const read = useContext(CitationIcons);
   if (!read) return null;
   const url = new URL(href);
-  if (url.protocol === "mailto:")
-    return <Mail aria-hidden className="mr-1 inline-block size-[1em] align-[-0.15em]" />;
+  if (url.protocol === "mailto:") return <Mail aria-hidden className={inlineIcon} />;
+  if (
+    (url.hostname === "github.com" || url.hostname === "www.github.com") &&
+    !url.port &&
+    !url.username &&
+    !url.password
+  ) {
+    return <GitHubIcon path={url.pathname} />;
+  }
   const host = streaming || url.port || url.username || url.password ? "" : url.hostname;
   return <Website key={host} host={host} read={read} />;
 }

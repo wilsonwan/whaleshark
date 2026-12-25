@@ -1,10 +1,10 @@
 import github from "@lobehub/icons-static-svg/icons/github.svg";
 
-export function GitHubMark() {
+export function GitHubMark({ className = "size-4" }: { className?: string }) {
   return (
     <span
       aria-hidden
-      className="inline-block size-4 bg-current"
+      className={`inline-block bg-current ${className}`}
       style={{ mask: `url("${github}") center / contain no-repeat` }}
     />
   );
