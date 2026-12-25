@@ -18,6 +18,7 @@ type Reader = (params: BrowserReadParams, signal: AbortSignal) => Promise<Browse
 type Actor = (params: BrowserActParams, signal: AbortSignal) => Promise<BrowserActResult>;
 /** Where a film of the shared page goes. */
 export interface FilmedLine extends FilmLine {
+  stopped(): void;
   /** The last call, and not once the page is shared no more. */
   ended(reason: BrowserFilmEnding): void;
 }
@@ -26,6 +27,7 @@ export type Filmer = (line: FilmedLine, signal: AbortSignal) => Promise<() => vo
 interface Film {
   over: AbortController;
   finish?: () => void;
+  sendPendingStop?: () => void;
 }
 
 /** The most that waits on the connection before a film adds to it. */
@@ -94,6 +96,9 @@ export class BrowserShares {
       films.set(transfer, film);
       const line: FilmedLine = {
         send: (data) => client.sendDataAfter(maxFilmUnsentBytes, transfer, data, over.signal),
+        stopped: () => {
+          film.sendPendingStop = () => line.ended("person");
+        },
         ended: (reason) => {
           if (films.get(transfer) !== film) return;
           films.delete(transfer);
@@ -104,6 +109,7 @@ export class BrowserShares {
       try {
         film.finish = await route.film(line, signal);
       } catch (error) {
+        film.sendPendingStop?.();
         films.delete(transfer);
         over.abort();
         throw error;
@@ -158,7 +164,10 @@ export class BrowserShares {
     const stop = (state: "failed" | "stopped" = "stopped") => {
       if (!current()) return;
       this.#routes.delete(session);
-      for (const { over } of route.films.values()) over.abort();
+      for (const film of route.films.values()) {
+        film.sendPendingStop?.();
+        film.over.abort();
+      }
       route.films.clear();
       off();
       start.abort();

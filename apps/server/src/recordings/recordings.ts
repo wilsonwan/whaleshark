@@ -61,9 +61,13 @@ export type RecordingEnd =
   | "browser";
 
 /** Takes what is filmed. */
-export interface FilmTarget extends Pick<FilmSink, "size" | "picture"> {
+interface FilmTarget extends Pick<FilmSink, "size" | "picture"> {
   /** The last call, and not after the film was stopped. */
   ended(why: RecordingEnd): void;
+}
+
+export interface BrowserFilmTarget extends FilmTarget {
+  stoppedByPerson: () => void;
 }
 
 /** A film that runs. */
@@ -158,8 +162,7 @@ export class Recordings {
   readonly #folder: string;
   /** Each until the agent was told how it ended. */
   readonly #running = new Map<string, Running>();
-  /** Whose film of the browser the person stopped in the turn that runs. */
-  readonly #stoppedByPerson = new Set<string>();
+  readonly #browserTurns = new Map<string, { stoppedByPerson: boolean }>();
   #stopPrune?: () => void;
 
   constructor(options: RecordingsOptions) {
@@ -175,6 +178,7 @@ export class Recordings {
     this.#stopPrune?.();
     for (const running of this.#running.values()) this.#drop(running);
     this.#running.clear();
+    this.#browserTurns.clear();
   }
 
   /**
@@ -207,16 +211,21 @@ export class Recordings {
   /** The same for the browser that a person shares, which `film` begins to film. */
   async startBrowser(
     session: string,
-    film: (target: FilmTarget) => Promise<Filmed>,
+    film: (target: BrowserFilmTarget) => Promise<Filmed>,
     signal: AbortSignal,
   ): Promise<Recording | undefined> {
-    if (this.#stoppedByPerson.has(session))
+    const turn = this.#browserTurns.get(session) ?? { stoppedByPerson: false };
+    if (turn.stoppedByPerson)
       throw new RecordingRefused(
         "The person stopped the film of the browser. Do not film it again in this turn, unless they ask for it in a new message.",
       );
+    this.#browserTurns.set(session, turn);
+    const stoppedByPerson = () => {
+      turn.stoppedByPerson = true;
+    };
     return this.#start(
       session,
-      film,
+      (target) => film({ ...target, stoppedByPerson }),
       "The browser sent no picture of its page. It sends none while the person does not see the page.",
       signal,
     );
@@ -306,7 +315,7 @@ export class Recordings {
   turnEnded(session: string): void {
     const running = this.#running.get(session);
     if (running) this.#end(running, "turn");
-    this.#stoppedByPerson.delete(session);
+    this.#browserTurns.delete(session);
   }
 
   /** The files of a recording of that session, which stay where they are until `forget`. */
@@ -338,7 +347,7 @@ export class Recordings {
       const running = this.#running.get(session);
       if (running) this.#drop(running);
       this.#running.delete(session);
-      this.#stoppedByPerson.delete(session);
+      this.#browserTurns.delete(session);
       this.#remove(this.#folderOf(session));
     }
   }
@@ -444,7 +453,6 @@ export class Recordings {
   /** Ends it before the agent does. */
   #end(running: Running, why: RecordingEnd): void {
     if (running.state !== "open") return;
-    if (why === "person") this.#stoppedByPerson.add(running.session);
     if (running.startedAt === undefined) this.#drop(running);
     else this.#finish(running, why).catch(() => {});
   }

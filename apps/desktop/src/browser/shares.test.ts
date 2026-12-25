@@ -378,6 +378,36 @@ test("a film goes to its transfer, and ends when the agent asks and when the pag
   peer.connection.close();
 });
 
+test("the server gets the last pictures before the person's stop", async () => {
+  const peer = await filming();
+  await peer.ask(1, 5_000);
+  peer.line().stopped();
+  expect(peer.last().method).not.toBe("browser.filmEnded");
+  await peer.line().send(new Uint8Array([1]));
+  expect(peer.socket.frames).toHaveLength(1);
+  peer.line().ended("person");
+  expect(peer.last()).toMatchObject({
+    method: "browser.filmEnded",
+    params: { transfer: 5_000, reason: "person" },
+  });
+  peer.connection.close();
+});
+
+test("withdrawal sends a pending stop before ending the share", async () => {
+  const peer = await filming();
+  await peer.ask(1, 5_000);
+  peer.line().stopped();
+  await peer.line().send(new Uint8Array([1]));
+  expect(peer.socket.frames).toHaveLength(1);
+  peer.stop();
+  peer.line().ended("person");
+  expect(peer.socket.requests().slice(-2)).toMatchObject([
+    { method: "browser.filmEnded", params: { transfer: 5_000, reason: "person" } },
+    { method: "browser.announce", params: { shared: false } },
+  ]);
+  peer.connection.close();
+});
+
 test("no picture leaves the app once the person shares no more", async () => {
   const peer = await filming();
   await peer.ask(1, 5_000);

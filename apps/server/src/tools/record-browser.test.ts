@@ -245,6 +245,68 @@ test("once the person stopped a film, the agent begins no other in that turn", a
   expect(await s.begin()).toEqual(runs);
 });
 
+test("the person's stop counts while the agent waits for the last picture", async () => {
+  const s = await setup();
+  s.share();
+  await s.begin();
+  const stopping = s.stop();
+  await s.pass(800);
+  expect(s.last().film.ask).toHaveBeenCalled();
+  expect(s.last().film.close).not.toHaveBeenCalled();
+  s.ended("person");
+  await stopping;
+  expect(await s.begin()).toMatchObject({
+    error: expect.stringContaining("The person stopped the film"),
+  });
+});
+
+test("the person's stop counts after the server stops waiting for the last picture", async () => {
+  const s = await setup();
+  s.share();
+  await s.begin();
+  const stopping = s.stop();
+  await s.pass(800);
+  await s.pass(5_000);
+  await stopping;
+  expect(s.last().film.close).toHaveBeenCalledOnce();
+  s.ended("person");
+  expect(await s.begin()).toMatchObject({
+    error: expect.stringContaining("The person stopped the film"),
+  });
+});
+
+test("a late stop from a finished turn does not block the next turn", async () => {
+  const s = await setup();
+  s.share();
+  await s.begin();
+  s.agent.report({ type: "turn-ended", outcome: "done" });
+  await s.pass(100);
+  expect(s.last().film.ask).toHaveBeenCalled();
+  expect(s.last().film.close).not.toHaveBeenCalled();
+  s.sessions.send({ session: s.session, text: "Film it again" });
+  await s.pass(100);
+  s.ended("person");
+  expect(await s.begin()).toMatchObject({ text: expect.stringContaining('"recording":"runs"') });
+});
+
+test("unsharing while the last pictures are on their way preserves the person's stop", async () => {
+  const s = await setup();
+  s.share();
+  await s.begin();
+  await s.pass(100);
+  const { close } = s.last().film;
+  expect(close).not.toHaveBeenCalled();
+  s.ended("person");
+  s.browser.announce({ ...s.on, shared: false }, s.peer);
+  s.browser.announce({ ...s.on, generation: "b".repeat(32) }, s.peer);
+  expect(close).toHaveBeenCalledOnce();
+  expect(await s.call("record_start", { browser: true })).toMatchObject({
+    error: expect.stringContaining("The person stopped the film"),
+  });
+  expect(s.films).toHaveLength(1);
+  expect(await s.stop()).toMatchObject({ note: expect.stringContaining("The person stopped it") });
+});
+
 test("a press on stop before the film began counts too", async () => {
   let refuse = (_error: Error) => {};
   const s = await setup({
