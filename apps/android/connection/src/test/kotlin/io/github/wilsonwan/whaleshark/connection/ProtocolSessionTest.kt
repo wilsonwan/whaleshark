@@ -64,6 +64,7 @@ class ProtocolSessionTest {
                     "go-on",
                     "sessions-go-on",
                     "going-back",
+                    "keep-runs",
                     "agent-fields",
                     "github-sign-in",
                     "github-tool",

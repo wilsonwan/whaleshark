@@ -308,11 +308,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
 
     private fun project(id: String?) = id != null && EntityKey("project", id) in directory.entities
 
-    private fun newestProject() =
-        directory.entities.values
-            .mapNotNull { it.data as? EntityData.Session }
-            .maxByOrNull { it.lastActivity }
-            ?.project
+    private fun newestProject() = directory.sessions().firstOrNull()?.session?.project
 
     /**
      * Takes the text typed on another connection, which gets the text of this one in exchange. The

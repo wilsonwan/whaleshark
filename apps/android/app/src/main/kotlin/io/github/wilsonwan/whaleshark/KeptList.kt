@@ -26,13 +26,15 @@ private const val MAX_WORDS = 200
 private val WRITE_EVERY = 2.minutes
 
 /**
- * Only what a row of the list shows. What a session asks is left out, and keys are masked. The
- * cursor is null, because nothing can be read or answered from it.
+ * Only what a row of the list shows. What a session asks is left out, and keys are masked. Those
+ * that belong to something else are left out, as nothing here tells that they do. The cursor is
+ * null, because nothing can be read or answered from it.
  */
 internal fun DirectorySnapshot.forTheList() =
     DirectorySnapshot(
         null,
         entities.values
+            .filter { ownerOf(it.id) == null }
             .mapNotNull { it.data.forTheList()?.let { data -> it.copy(data = data) } }
             .associateBy { it.key },
     )

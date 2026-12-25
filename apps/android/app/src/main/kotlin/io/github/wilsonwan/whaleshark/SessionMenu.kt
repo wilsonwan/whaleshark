@@ -215,7 +215,7 @@ private fun ColumnScope.Main(
                     show()
                 }
             }
-            for (action in original.session.choices(section)) {
+            for (action in original.choices(section, target?.keeps == true)) {
                 if (action == RowAction.ARCHIVE && row.session.running) continue
                 MenuRow(action.label, action.icon, "menu-${action.label}", enabled) {
                     choose(action)

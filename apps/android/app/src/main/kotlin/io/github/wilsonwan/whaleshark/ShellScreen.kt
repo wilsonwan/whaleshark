@@ -227,6 +227,16 @@ internal fun ShellScreen(shell: Shell) {
         place = Place.SESSIONS
         selected = machine.entry.id
         session = id
+        machine.sessions
+            ?.shownDirectory()
+            ?.runOf(id)
+            ?.takeUnless { it.kept }
+            ?.let {
+                leaveForm()
+                automation = "${machine.entry.id}/${it.automation}"
+                failedRun = false
+                fromAutomation = true
+            }
         for (other in machines.orEmpty()) other.sessions?.newSession?.leaveMade()
         machine.sessions?.let { sessions ->
             sessions.selected.value = id
@@ -590,13 +600,30 @@ internal fun ShellScreen(shell: Shell) {
                             }
                         go(next)
                     }
+                    val directories = sources.map { it.directory }
+                    val runs =
+                        remember(directories) {
+                            directories.mapNotNull { it.runsState() }.minOrNull()
+                        }
+                    val openRun = opened?.let { id ->
+                        sources
+                            .find { it.id == selected }
+                            ?.directory
+                            ?.runOf(id)
+                            ?.takeUnless { it.kept }
+                    }
                     fun frameAt(at: Place) =
                         Frame(
                             at,
                             half.takeIf { wide },
                             sheet,
                             sources.any { it.trouble != null },
-                            at.takeUnless { wide && pages.firstOrNull() == SETTINGS_LIST },
+                            when {
+                                wide && pages.firstOrNull() == SETTINGS_LIST -> null
+                                at == Place.SESSIONS && openRun != null -> Place.AUTOMATIONS
+                                else -> at
+                            },
+                            runs,
                             ::tab,
                         )
                     val frame = frameAt(place)
@@ -1251,6 +1278,7 @@ internal fun ShellScreen(shell: Shell) {
                                                         base.listWidth,
                                                         base.sheet,
                                                         base.attention,
+                                                        run = base.run,
                                                         go = base.go,
                                                     )
                                                 val currentStack = latestStack.value

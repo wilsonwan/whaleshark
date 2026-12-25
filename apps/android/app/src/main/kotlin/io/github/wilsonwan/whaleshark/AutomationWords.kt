@@ -151,7 +151,7 @@ internal fun RunOutcome.words(): RunWords =
     when (this) {
         RunOutcome.STARTING -> RunWords("Starting", ColorTokens.statusWorking)
         RunOutcome.STARTED,
-        RunOutcome.SENT -> RunWords("Done", ColorTokens.statusDone)
+        RunOutcome.SENT -> RunWords("Done", null)
         RunOutcome.SKIPPED -> RunWords("Skipped", null)
         RunOutcome.FAILED -> RunWords("Failed", ColorTokens.statusError)
         RunOutcome.MISSED -> RunWords("Missed", ColorTokens.statusError)
@@ -160,17 +160,23 @@ internal fun RunOutcome.words(): RunWords =
         RunOutcome.UNKNOWN -> RunWords("Ran", null)
     }
 
-/** A run that started a [session] says how that session goes now. */
-internal fun RunOutcome.words(session: EntityData.Session?): RunWords =
-    when (session?.state.takeIf { this == RunOutcome.STARTED }) {
-        SessionState.WORKING -> RunWords("Running", ColorTokens.statusWorking)
-        SessionState.NEEDS_YOU -> RunWords("Needs you", ColorTokens.statusApprBadgeFg)
-        SessionState.ERROR -> RunWords("Error", ColorTokens.statusError)
-        SessionState.STOPPED -> RunWords("Stopped", null)
-        SessionState.DONE,
-        SessionState.IDLE,
-        null -> words()
-    }
+internal val RunState.run
+    get() =
+        when (this) {
+            RunState.NEEDS_YOU -> RunWords("Needs you", ColorTokens.statusApprBadgeFg)
+            RunState.WORKING -> RunWords("Working", ColorTokens.statusWorking)
+        }
+
+/** A run that started a [session] says how that session goes now, with its subagents in [state]. */
+internal fun RunOutcome.words(session: EntityData.Session?, state: RunState?): RunWords =
+    if (this != RunOutcome.STARTED) words()
+    else
+        state?.run
+            ?: when (session?.state) {
+                SessionState.ERROR -> RunWords("Failed", ColorTokens.statusError)
+                SessionState.STOPPED -> RunWords("Stopped", null)
+                else -> words()
+            }
 
 internal const val FIRST_WORDS = "Make an automation that "
 
