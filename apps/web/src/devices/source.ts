@@ -11,6 +11,7 @@ import {
   type EmulatorSettings,
   type MethodName,
   type Params,
+  type PhonePairing,
   type Result,
 } from "@whaleshark/protocol";
 import type { DesktopServer } from "../desktop";
@@ -46,6 +47,10 @@ export interface DevicePort {
   /** Changes one that the server made. One that runs starts again. */
   change(device: string, settings: EmulatorSettings): Promise<Outcome<{ device: string }>>;
   delete(device: string): Promise<Outcome<unknown>>;
+  /** Pairs with the phone that shows the code, at `address` or wherever the server finds it. */
+  pair(code: string, address?: string): Promise<Outcome<{ state: PhonePairing }>>;
+  /** Connects a phone that is paired. */
+  connect(address: string): Promise<Outcome<unknown>>;
 }
 
 /** The devices behind one connection. */
@@ -100,6 +105,8 @@ export function createDeviceServerSource(server: DesktopServer): DeviceSource {
       create: (settings) => call("devices.create", { settings }),
       change: (device, settings) => call("devices.change", { device, settings }),
       delete: (device) => call("devices.delete", { device }),
+      pair: (code, address) => call("devices.pair", { code, ...(address && { address }) }),
+      connect: (address) => call("devices.connect", { address }),
       setAtOnce: (count) => call("devices.setAtOnce", { count }),
       show(device, quality, receive) {
         const transfer = reserve(server);

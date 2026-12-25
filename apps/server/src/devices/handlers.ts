@@ -16,6 +16,8 @@ export type DeviceHandlers = Pick<
   | "devices.create"
   | "devices.change"
   | "devices.delete"
+  | "devices.pair"
+  | "devices.connect"
   | "devices.detach"
 >;
 
@@ -70,6 +72,13 @@ export function createDeviceHandlers(devices: Devices): DeviceHandlers {
     }),
     "devices.delete": async ({ device }) => {
       await answered(devices.starts.delete(device));
+      return {};
+    },
+    "devices.pair": async ({ code, address }) => ({
+      state: await answered(devices.pairing((phones) => phones.pair(code, address))),
+    }),
+    "devices.connect": async ({ address }) => {
+      await answered(devices.pairing((phones) => phones.connect(address)));
       return {};
     },
     "devices.detach": ({ transfer }, call) => {

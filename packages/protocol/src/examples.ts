@@ -5339,6 +5339,25 @@ const shownDevices = [
     mark: "00112233445566778899aabbccddeeff",
     isAsleep: true,
   },
+  {
+    id: "phone-5e4d3c2b1a",
+    name: "Drawing board",
+    kind: "phone",
+    platform: "android",
+    version: "16",
+    state: "ready",
+    connection: "cable",
+    isTablet: true,
+  },
+  {
+    id: "phone-0f1e2d3c4b",
+    name: "Phone",
+    kind: "phone",
+    platform: "android",
+    state: "offline",
+    connection: "cable",
+    problem: "usb-rules",
+  },
 ];
 const deviceLists = [
   { tools: "ready", devices: shownDevices },
@@ -5388,6 +5407,15 @@ const deviceExamples = {
   },
   "devices.delete": { params: [{ device: "avd:Whaleshark_1a2b3c4d" }], result: [{}] },
   "devices.setAtOnce": { params: [{ count: 2 }], result: [{}] },
+  "devices.pair": {
+    params: [
+      { code: "048213" },
+      { code: "048213", address: "192.168.0.7:37123" },
+      { code: "048213", address: "[fd7a:115c:a1e0::7]:37123" },
+    ],
+    result: [{ state: "connected" }, { state: "paired" }, { state: "not-found" }],
+  },
+  "devices.connect": { params: [{ address: "192.168.0.7:41235" }], result: [{}] },
   "devices.detach": { params: [{ transfer: 2147483650 }], result: [{}] },
 };
 const recordTrace = "4bf92f3577b34da6a3ce929d0e0e4736";

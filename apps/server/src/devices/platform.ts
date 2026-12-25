@@ -7,6 +7,7 @@ import type {
   DevicePlace,
   EmulatorProblem,
   EmulatorSettings,
+  PhonePairing,
 } from "@whaleshark/protocol";
 import type { ScreenSize } from "./scrcpy-stream.ts";
 
@@ -129,6 +130,14 @@ export interface PlatformPhones {
   putBack(phone: string): Promise<void>;
 }
 
+/** Adds real phones over the network. */
+export interface PlatformPairing {
+  /** With the phone that shows this code, at `address` or wherever it is found. */
+  pair(code: string, address?: string): Promise<PhonePairing>;
+  /** Connects one that is paired. */
+  connect(address: string): Promise<void>;
+}
+
 export type DevicesChanged = (
   tools: PlatformTools,
   /** Those that run or are connected, and the emulators that are off. */
@@ -143,6 +152,7 @@ export interface DevicePlatform {
   watch(changed: DevicesChanged): () => void;
   emulators?: PlatformEmulators;
   phones?: PlatformPhones;
+  pairing?: PlatformPairing;
   /** Undefined when this computer cannot get video from its devices. */
   video?(device: string, quality: VideoQuality, sink: VideoSink): Video;
   /** The screen as an image file. */

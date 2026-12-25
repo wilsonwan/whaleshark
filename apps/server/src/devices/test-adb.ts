@@ -18,6 +18,8 @@ const counted = (text: string) => `${Buffer.byteLength(text).toString(16).padSta
 export class FakeAdb {
   readonly pushed: { path: string; bytes: Buffer }[] = [];
   readonly commands: string[] = [];
+  /** What it says about a service of its own. One that starts with `Failed` is told as a failure. */
+  says: (service: string) => string | undefined = () => undefined;
   readonly #devices: FakeDevice[] = [];
   readonly #trackers = new Set<Socket>();
   readonly #sockets = new Set<Socket>();
@@ -80,6 +82,9 @@ export class FakeAdb {
         socket.write("OKAY");
         continue;
       }
+      const said = service.startsWith("host:") && this.says(service.slice("host:".length));
+      if (typeof said === "string")
+        return void socket.end(`OKAY${said.startsWith("Failed") ? "FAIL" : ""}${counted(said)}`);
       return this.#open(socket, service, device);
     }
   }

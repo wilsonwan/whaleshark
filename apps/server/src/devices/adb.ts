@@ -39,8 +39,10 @@ export function readExactly(socket: Socket, size: number): Promise<Buffer> {
   });
 }
 
-async function readText(socket: Socket): Promise<string> {
-  const size = parseInt((await readExactly(socket, 4)).toString("latin1"), 16);
+const readWord = async (socket: Socket) => (await readExactly(socket, 4)).toString("latin1");
+
+async function readText(socket: Socket, length?: string): Promise<string> {
+  const size = parseInt(length ?? (await readWord(socket)), 16);
   if (!Number.isInteger(size)) throw new AdbRefused("adb answered with something unreadable");
   return (await readExactly(socket, size)).toString("utf8");
 }
@@ -48,7 +50,7 @@ async function readText(socket: Socket): Promise<string> {
 async function ask(socket: Socket, service: string): Promise<void> {
   const text = Buffer.from(service);
   socket.write(Buffer.concat([Buffer.from(text.length.toString(16).padStart(4, "0")), text]));
-  const status = (await readExactly(socket, 4)).toString("latin1");
+  const status = await readWord(socket);
   if (status === "OKAY") return;
   throw new AdbRefused(
     status === "FAIL" ? "adb or the device refused" : "adb answered something else",
@@ -97,6 +99,24 @@ export class Adb {
       await ask(socket, `host:${service}`);
       return socket;
     });
+  }
+
+  /**
+   * What adb's server says about something it does itself, such as `connect:<address>`, and whether
+   * it says that this failed. Rejects when it does not know the service or takes too long.
+   */
+  async say(service: string, withinMs = answerMs): Promise<{ isDone: boolean; text: string }> {
+    const socket = await this.host(service);
+    const timer = setTimeout(() => socket.destroy(), withinMs);
+    try {
+      const word = await readWord(socket);
+      return word === "FAIL"
+        ? { isDone: false, text: await readText(socket) }
+        : { isDone: true, text: await readText(socket, word) };
+    } finally {
+      clearTimeout(timer);
+      socket.destroy();
+    }
   }
 
   /** Opens a service of a device, such as `exec:<command>`. The caller destroys the socket. */
@@ -192,7 +212,7 @@ export class Adb {
 
 export interface TrackedDevice {
   serial: string;
-  /** adb's own word, such as `device`, `offline` or `unauthorized`. */
+  /** adb's own word, such as `device`, `offline`, `unauthorized` or `no permissions`. */
   state: string;
   /** Reached over the network and not by cable. */
   isWireless: boolean;
@@ -202,7 +222,7 @@ const network = /:\d+$|\._adb(?:-tls-connect)?\._tcp\.?$/;
 
 export function readDevices(text: string): TrackedDevice[] {
   return text.split("\n").flatMap((line) => {
-    const [, serial, state] = /^(.+\._tcp\.?|\S+)\s+(\S+)/.exec(line) ?? [];
+    const [, serial, state] = /^(.+\._tcp\.?|\S+)\s+(no permissions|\S+)/.exec(line) ?? [];
     return serial && state ? [{ serial, state, isWireless: network.test(serial) }] : [];
   });
 }
