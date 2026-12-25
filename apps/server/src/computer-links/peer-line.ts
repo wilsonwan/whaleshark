@@ -30,6 +30,8 @@ export const restMs = 10 * minute;
 export const lookMs = 20 * second;
 /** A line that lasted shorter than this counts as a failed try. */
 const steadyMs = minute;
+/** How long a sleep or a new network of this computer may still be what breaks a line. */
+const movedMs = minute;
 const openMs = 30 * second;
 const goodbyeMs = 5 * second;
 /** The word goes to a program that does not read it. */
@@ -77,6 +79,7 @@ export class PeerLine {
   #retry: unknown;
   #watch: unknown;
   #looked: { at: number; network: string };
+  #movedAt = -Infinity;
   #saidHereAt = 0;
   readonly #calls = new Map<number, (answer: PeerAnswer) => void>();
   #lastCall = 0;
@@ -97,6 +100,11 @@ export class PeerLine {
   /** Whether the computer there is too old to run tools for this one. */
   get isOld(): boolean {
     return this.#state === "open" && this.#version < toolsVersion;
+  }
+
+  /** Whether this computer slept or changed its network so lately that the line may break from it. */
+  get hasMoved(): boolean {
+    return this.#movesNow() || this.#options.clock.now() - this.#movedAt <= movedMs;
   }
 
   ask(question: Question, limitMs: number, signal?: AbortSignal): Promise<PeerAnswer> {
@@ -186,7 +194,7 @@ export class PeerLine {
   }
 
   #over(signal: AbortSignal, state: PeerState, mayPass = false): void {
-    if (signal.aborted) return;
+    if (signal.aborted || this.#isStopped) return;
     this.#cut();
     this.#failures++;
     this.#say(state);
@@ -196,18 +204,23 @@ export class PeerLine {
     this.#wait(pause * (0.75 + random() / 2));
   }
 
+  /** Whether this computer slept or changed its network since it last looked. */
+  #movesNow(): boolean {
+    const { clock, network } = this.#options;
+    return clock.now() - this.#looked.at > 2 * lookMs || network() !== this.#looked.network;
+  }
+
   /** Notices a new network and a computer that slept, and says now and then that this one is here. */
   #look(): void {
     const { clock, network } = this.#options;
     this.#watch = clock.setTimeout(() => {
-      const before = this.#looked;
       const now = clock.now();
+      const moves = this.#movesNow();
+      if (moves) this.#movedAt = now;
       this.#looked = { at: now, network: network() };
       this.#look();
-      const isElsewhere = this.#looked.network !== before.network;
-      const hasSlept = now - before.at > 2 * lookMs;
       if (!this.#child) {
-        if (hasSlept || isElsewhere) this.startOver();
+        if (moves) this.startOver();
       } else if (now - this.#saidHereAt >= hereMs - lookMs) {
         this.#saidHereAt = now;
         this.#send({ do: "here" });
@@ -225,7 +238,7 @@ export class PeerLine {
         (address, connectSeconds) => this.#open({ way, address, word }, { signal, connectSeconds }),
         signal,
       ));
-    if (signal.aborted) return;
+    if (signal.aborted || this.#isStopped) return;
     if (!this.#child && elsewhere.includes(state)) {
       const entrance = await hubWay.open(computer, signal);
       if (entrance) {

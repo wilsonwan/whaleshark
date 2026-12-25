@@ -186,8 +186,9 @@ What an agent can do on a linked computer:
   It never gets a higher permission mode there than it has at home. Only you answer a permission request
   there.
 - **The other computer uses its own copy of the project.** The project must be there already. Nothing is
-  cloned by itself. In a Git repository, work begins at a branch that was pushed. What you did not commit
-  or push stays behind, and the agent is told so. Files cannot be attached for another computer.
+  cloned by itself. In a Git repository, work begins at a branch that was pushed to `origin`, or to the only
+  remote when it has another name. What you did not commit or push stays behind, and the agent is told so.
+  Files cannot be attached for another computer.
 - **When the connection breaks**, the work there goes on. The agent is told after two minutes, and hears of
   the end when the computer is back.
 - **You see the session in your list**, below the one that started it, with the name of its computer. The
