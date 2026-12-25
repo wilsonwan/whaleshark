@@ -15,7 +15,7 @@ import { bestMatches } from "./files-find-match.ts";
 import { locate } from "./files-locate.ts";
 import { readImageFile, type ImagePage, type ImageStart } from "./images.ts";
 import { listFolder } from "./files-list.ts";
-import { readBuildFile, readFile, readHtmlFile } from "./files-read.ts";
+import { readBuildFile, readFile, readHtmlFile, readPictureFile } from "./files-read.ts";
 import { searchFolder, searchTimedOutMessage, searchTimeLimitMs } from "./files-search.ts";
 import { systemFiles, type FilesSystem } from "./files-system.ts";
 import type { RunGit } from "./git-run.ts";
@@ -44,7 +44,8 @@ type FilesMethod =
   | "files.find"
   | "files.locate"
   | "show_page"
-  | "device_offer_build";
+  | "device_offer_build"
+  | "show_proof";
 
 interface CallSettings {
   timeLimitMs: number;
@@ -166,6 +167,21 @@ export class Files {
         signal,
       },
       (call) => readHtmlFile(call, path),
+    );
+  }
+
+  /** The bytes of a picture in the session's folder. */
+  readPicture(session: string, path: string, signal: AbortSignal): Promise<Buffer> {
+    return this.#call(
+      "show_proof",
+      { session },
+      {
+        timeLimitMs: filesTimeLimitMs,
+        timedOutMessage: "The picture took longer than 10 seconds to read.",
+        unloggedCode: errorCode.notFound,
+        signal,
+      },
+      (call) => readPictureFile(call, path),
     );
   }
 

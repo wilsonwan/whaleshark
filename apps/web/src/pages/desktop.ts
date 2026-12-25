@@ -31,6 +31,10 @@ export interface DesktopPages {
   /** Takes what the app shows, and the same in the other scheme for a page drawn out of sight. */
   style(shown: VisualStyle, other: Omit<VisualStyle, "faces">): void;
   shortcuts(list: (KeyCombo & { code?: string; release?: boolean })[]): void;
+  /** A picture of what is in view of a page, as a `data:` URL. Null when it cannot be had. */
+  capture(key: PageKey): Promise<string | null>;
+  /** What is at a place in view, from 0 to 1 along each side, such as `the button “Connect”`. */
+  element(key: PageKey, place: { x: number; y: number }): Promise<string | null>;
   onChange(listener: (event: PageEvent) => void): () => void;
 }
 
@@ -40,14 +44,26 @@ const validHeight = (value: unknown): value is number =>
 export function readPages(raw: unknown): DesktopPages | undefined {
   if (!raw || typeof raw !== "object") return;
   const pages = raw as DesktopPages;
-  for (const name of ["open", "close", "whole", "style", "shortcuts", "onChange"] as const)
+  for (const name of [
+    "open",
+    "close",
+    "whole",
+    "style",
+    "shortcuts",
+    "capture",
+    "element",
+    "onChange",
+  ] as const)
     if (typeof pages[name] !== "function") return;
+  const text = (value: unknown) => (typeof value === "string" ? value : null);
   return {
     open: (key) => pages.open(key),
     close: (key) => pages.close(key),
     whole: (key, whole) => pages.whole(key, whole),
     style: (shown, other) => pages.style(shown, other),
     shortcuts: (list) => pages.shortcuts(list),
+    capture: async (key) => text(await pages.capture(key)),
+    element: async (key, place) => text(await pages.element(key, place)),
     onChange: (listener) => {
       const off = pages.onChange((event) => {
         if (!event || !Number.isSafeInteger(event.load) || event.load <= 0) return;

@@ -58,6 +58,7 @@ function entry(item: TimelineItem, secrets: GivenSecrets) {
     case "build":
     case "compaction":
     case "page":
+    case "proof":
     case "thinking":
     case "unknown":
       return;

@@ -6,7 +6,8 @@ import {
 } from "@whaleshark/protocol";
 import { app, type BrowserWindow, type WebContents } from "electron";
 import { pageChannels } from "./page-channels";
-import { PageDrawing } from "./page-drawing";
+import { onAppBackground, PageDrawing } from "./page-drawing";
+import { elementAt } from "./page-element";
 import { PageHealth } from "./page-health";
 import {
   hostPages,
@@ -51,6 +52,8 @@ interface Live {
 
 /** The most pages that run at once. */
 const maxLive = 6;
+/** Of the JPEG picture of a page that the person marks. */
+const captureQuality = 90;
 /** In CSS pixels. */
 const maxHeight = 1_000_000;
 
@@ -298,6 +301,30 @@ export function installPages(
       if (row.ready) void fit(row);
     });
   }
+  /** The contents of a page that shows, for a request of the app's own window. */
+  function shown(event: Parameters<typeof fromOwnPage>[1], key: unknown) {
+    if (win.isDestroyed() || !fromOwnPage(win, event) || !valid(key)) return undefined;
+    const row = live.get(key.page);
+    const isSame =
+      row?.key.load === key.load &&
+      row.key.machine === key.machine &&
+      row.key.session === key.session;
+    return isSame && row.ready && !row.contents?.isDestroyed() ? row.contents : undefined;
+  }
+  ipc.handle(pageChannels.capture, async (event, key) => {
+    const contents = shown(event, key);
+    if (!contents || !style) return null;
+    try {
+      const picture = await onAppBackground(contents, style, await contents.capturePage());
+      return `data:image/jpeg;base64,${picture.toJPEG(captureQuality).toString("base64")}`;
+    } catch {
+      return null;
+    }
+  });
+  ipc.handle(pageChannels.element, async (event, key, place) => {
+    const contents = shown(event, key);
+    return contents ? elementAt(contents, place).catch(() => null) : null;
+  });
   const unsubscribe = machines.onChange((list) => {
     for (const row of live.values()) {
       if (!list.some((m) => m.id === row.key.machine && m.active)) end(row);

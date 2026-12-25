@@ -4,6 +4,7 @@ import { ExitError, exitCode } from "../exit.ts";
 import { cutString } from "../item-size.ts";
 import type { BrowserShares } from "../browser-shares.ts";
 import type { BuildInput } from "../builds/builds.ts";
+import type { ProofInput } from "../proofs/proofs.ts";
 import type { AgentDevices } from "../devices/agent-devices.ts";
 import type { Terminals } from "../terminals/terminals.ts";
 import type { VisualChecks } from "../visual-checks.ts";
@@ -32,6 +33,8 @@ export interface ToolSessions {
   showPage(session: string, input: PageInput, signal: AbortSignal): Promise<ToolOutcome>;
   /** Shows an app that the agent built, for the person to try. */
   offerBuild(session: string, input: BuildInput, signal: AbortSignal): Promise<ToolOutcome>;
+  /** Shows finished work, for the person to look at and to mark. */
+  showProof(session: string, input: ProofInput, signal: AbortSignal): Promise<ToolOutcome>;
   /** Adds a `notice` item to the session's timeline, committed before it returns. */
   addNotice(session: string, text: string): void;
   /** Sets the session's hold, or ends it with undefined. */

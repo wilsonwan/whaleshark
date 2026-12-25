@@ -119,6 +119,7 @@ describe("client connection", () => {
           "device-tools",
           "builds",
           "build-files",
+          "proofs",
           "file-names",
           "message-keys",
           "go-on",

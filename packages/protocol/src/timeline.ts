@@ -2,6 +2,7 @@ import { agentIdSchema, agentText } from "./agent-identity.ts";
 import { z } from "zod";
 import { messageAttachmentsSchema } from "./attachments.ts";
 import { buildItemSchema } from "./builds.ts";
+import { proofItemSchema } from "./proofs.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
 
@@ -535,6 +536,7 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
   }),
   pageItemSchema,
   buildItemSchema,
+  proofItemSchema,
   z.object({
     kind: z.literal("agent-switch"),
     from: switchAgent,

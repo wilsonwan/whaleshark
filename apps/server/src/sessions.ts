@@ -92,6 +92,7 @@ import { scrubbedError, type AgentVariableValues } from "./variables.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
 import { Builds, type BuildInput, type BuildsOptions } from "./builds/builds.ts";
+import { Proofs, type ProofInput, type ProofsOptions } from "./proofs/proofs.ts";
 import { goBackNote, Pages, type PageStorage, type GoBack } from "./pages/pages.ts";
 import type { PageInput } from "./tools/show-page.ts";
 import { cleanIssue, cleanPull } from "./link-text.ts";
@@ -373,7 +374,9 @@ export interface SessionsOptions {
   attachments: SessionAttachments;
   /** Keeps the files around each turn. Without it, only conversations go back. */
   folderFiles?: () => FolderFiles | undefined;
-  pages: PageStorage & Pick<BuildsOptions, "readBuild" | "buildBytes">;
+  pages: PageStorage &
+    Pick<BuildsOptions, "readBuild" | "buildBytes"> &
+    Pick<ProofsOptions, "readPicture" | "proofBytes">;
   /** Told the number of archived sessions at load and at each change of it. */
   archivedCount?: (count: number) => void;
   /** How guests may watch a session now, or undefined when none may. */
@@ -665,6 +668,7 @@ const mayChangeFiles = ({ kind, tool }: ReportedContent): boolean =>
 export class Sessions implements ToolSessions {
   readonly pages: Pages;
   readonly builds: Builds;
+  readonly proofs: Proofs;
   readonly #points: PointStore;
   readonly #cutOff: CutOffStore;
   #goOnTimer: unknown;
@@ -954,6 +958,10 @@ export class Sessions implements ToolSessions {
     };
     this.pages = new Pages(kept);
     this.builds = new Builds(kept);
+    this.proofs = new Proofs({
+      ...kept,
+      findPage: (session, page) => this.findPage(session, page),
+    });
     this.#adapters = new Map(options.adapters.map((adapter) => [adapter.id, adapter]));
     this.#presence =
       options.presence ?? new WorktreePresence({ clock: this.#clock, log: options.log });
@@ -6365,6 +6373,10 @@ export class Sessions implements ToolSessions {
 
   offerBuild(session: string, input: BuildInput, signal: AbortSignal): Promise<ToolOutcome> {
     return this.builds.offer(session, input, this.#get(session).secrets, signal);
+  }
+
+  showProof(session: string, input: ProofInput, signal: AbortSignal): Promise<ToolOutcome> {
+    return this.proofs.show(session, input, this.#get(session).secrets, signal);
   }
 
   /** Ordered after every version still waiting in a running turn. */

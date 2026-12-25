@@ -196,7 +196,9 @@ test("an element that moves in the document can keep running, and the shell gets
 test("the pages interface exposes only view controls and state changes", () => {
   const pages = exposed.pages!;
   expect(Object.keys(pages).sort()).toEqual([
+    "capture",
     "close",
+    "element",
     "onChange",
     "open",
     "shortcuts",
@@ -216,6 +218,10 @@ test("the pages interface exposes only view controls and state changes", () => {
     ["pages:close", key],
     ["pages:shortcuts", []],
   ]);
+  pages.capture!(key);
+  expect(ipcRenderer.invoke).toHaveBeenLastCalledWith("pages:capture", key);
+  pages.element!(key, { x: 0, y: 1 });
+  expect(ipcRenderer.invoke).toHaveBeenLastCalledWith("pages:element", key, { x: 0, y: 1 });
   const listener = vi.fn();
   const off = pages.onChange!(listener) as () => void;
   const fn = ipcRenderer.on.mock.calls.find(([name]) => name === "pages:changed")![1] as (

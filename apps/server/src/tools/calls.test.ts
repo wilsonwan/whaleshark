@@ -48,6 +48,7 @@ function setup() {
     },
     showPage: () => Promise.reject(new Error("These tests show no page")),
     offerBuild: () => Promise.reject(new Error("These tests offer no build")),
+    showProof: () => Promise.reject(new Error("These tests show no proof")),
     askForApproval: () => Promise.reject(new Error("Unexpected approval")),
     askForSecret: () => Promise.reject(new Error("These tests ask for no secret")),
   };

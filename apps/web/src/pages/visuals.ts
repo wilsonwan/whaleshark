@@ -55,6 +55,8 @@ export interface Full {
   from: DOMRect | null;
   /** Whether it is on its way back there. */
   closing: boolean;
+  /** Shown in the review of a proof, which has a dialog of its own. */
+  isReviewed?: true;
 }
 
 /** The most pages that run at once, wherever they show. */
@@ -298,8 +300,20 @@ export class Visuals {
     this.#moved(visual);
     this.#publish();
   }
+  /** Gives a visual the room of the review of a proof, until the function returned is called. */
+  review(visual: Visual) {
+    this.full = { visual, from: null, closing: false, isReviewed: true };
+    this.#moved(visual);
+    this.#publish();
+    return () => {
+      if (!this.full?.isReviewed || this.full.visual !== visual) return;
+      this.full = null;
+      this.#moved(visual);
+      this.#publish();
+    };
+  }
   leaveFull() {
-    if (!this.full || this.full.closing) return;
+    if (!this.full || this.full.closing || this.full.isReviewed) return;
     this.full = { ...this.full, closing: true };
     this.#publish();
   }

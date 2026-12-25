@@ -1,0 +1,62 @@
+import type { Mark } from "./reviews";
+
+const maxSide = 1600;
+/** The colours of `--mark` and `--mark-fg`, which a canvas cannot read. */
+const pin = { fill: "#f5a524", text: "#201400", edge: "#ffffff" };
+
+async function pictureAt(url: string): Promise<HTMLImageElement> {
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  return image;
+}
+
+/** The picture that was marked, with the mark and its number on it. */
+export async function markedPicture({ frame, x, y }: Mark, number: number): Promise<File> {
+  const image = await pictureAt(frame);
+  const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight));
+  const canvas = document.createElement("canvas");
+  const width = (canvas.width = Math.max(1, Math.round(image.naturalWidth * scale)));
+  const height = (canvas.height = Math.max(1, Math.round(image.naturalHeight * scale)));
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = pin.edge;
+  context.fillRect(0, 0, width, height);
+  context.drawImage(image, 0, 0, width, height);
+  drawPin(context, { x: x * width, y: y * height }, number);
+  const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", 0.9));
+  if (!blob) throw new Error("The canvas gave no picture");
+  return new File([blob], `note-${number}.jpg`, { type: blob.type });
+}
+
+/** Its sharp corner is the place. It turns to stay inside the picture. */
+function drawPin(
+  context: CanvasRenderingContext2D,
+  { x, y }: { x: number; y: number },
+  number: number,
+) {
+  const { width, height } = context.canvas;
+  const size = Math.min(80, Math.max(26, Math.max(width, height) / 24));
+  const round = size / 2;
+  const isLeft = x + size > width;
+  const isBelow = y - size < 0;
+  const left = isLeft ? x - size : x;
+  const top = isBelow ? y : y - size;
+  const corners = [
+    isBelow && !isLeft ? 0 : round,
+    isBelow && isLeft ? 0 : round,
+    !isBelow && isLeft ? 0 : round,
+    !isBelow && !isLeft ? 0 : round,
+  ];
+  context.beginPath();
+  context.roundRect(left, top, size, size, corners);
+  context.fillStyle = pin.fill;
+  context.fill();
+  context.lineWidth = Math.max(2, size / 14);
+  context.strokeStyle = pin.edge;
+  context.stroke();
+  context.fillStyle = pin.text;
+  context.font = `700 ${Math.round(size * 0.55)}px sans-serif`;
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillText(String(number), left + round, top + round);
+}

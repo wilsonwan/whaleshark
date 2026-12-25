@@ -35,6 +35,7 @@ const structural: ReadonlySet<string> = new Set([
   "id",
   "page",
   "build",
+  "proof",
   "platform",
   "state",
 ]);

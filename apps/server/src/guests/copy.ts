@@ -43,6 +43,7 @@ export const decisions: { readonly [K in ItemKind]: Decision<K> } = {
   notice: "left-out",
   page: "left-out",
   build: "left-out",
+  proof: "left-out",
   "agent-switch": "left-out",
   compaction: "left-out",
 };

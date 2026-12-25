@@ -42,6 +42,8 @@ async function setup(items = [page()], browser = false) {
     whole: vi.fn<(key: PageKey, whole: boolean) => void>(),
     style: vi.fn(),
     shortcuts: vi.fn(),
+    capture: vi.fn(),
+    element: vi.fn(),
     onChange: (listener: typeof update) => {
       update = listener;
       return () => {

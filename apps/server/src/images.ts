@@ -21,6 +21,7 @@ import { readBytes, withFile } from "./files-read.ts";
 import type { OpenFile, OpenFileStat } from "./files-system.ts";
 import type { GitReader } from "./git.ts";
 import { MethodError } from "./method-error.ts";
+import type { Proofs } from "./proofs/proofs.ts";
 import type { SessionStore } from "./session-store.ts";
 import { drawableSvg } from "./svg.ts";
 
@@ -179,6 +180,7 @@ export interface ImagesOptions {
   files: Pick<Files, "readImage">;
   git: Pick<GitReader, "changedFile">;
   items: Pick<SessionStore, "item">;
+  proofs: Pick<Proofs, "picture">;
 }
 
 /**
@@ -211,6 +213,8 @@ export class Images {
         return this.#file(source, after);
       case "change":
         return this.#change(source, after);
+      case "proof":
+        return Promise.resolve(pageOf(this.#proof(source), after));
     }
   }
 
@@ -244,6 +248,12 @@ export class Images {
     if (bytes.length !== end - offset) throw changed();
     const next = end === size ? null : end;
     return { mediaType: sent.mediaType, version: attachment, size, bytes, next };
+  }
+
+  #proof({ session, item, picture }: Source<"proof">): Buffer {
+    const found = this.#options.proofs.picture(session, item, picture);
+    if (!found) throw notInSession();
+    return found;
   }
 
   #reply(

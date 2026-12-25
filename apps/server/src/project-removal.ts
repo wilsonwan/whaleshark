@@ -30,6 +30,7 @@ export interface ProjectRemovalsOptions {
     | "worktreeOf"
     | "pages"
     | "builds"
+    | "proofs"
   >;
   schedules: Pick<Schedules, "visible" | "delete">;
   terminals: Pick<Terminals, "list">;
@@ -138,6 +139,7 @@ export class ProjectRemovals {
       this.#options.attachments.removeFiles(deleted.attachments);
       sessions.pages.removeFiles(deleted.pages);
       sessions.builds.removeSessions(deleted.sessions);
+      sessions.proofs.removeSessions(deleted.sessions);
       try {
         this.#options.variables.remove(id);
       } catch {

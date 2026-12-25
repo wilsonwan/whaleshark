@@ -172,6 +172,8 @@ async function desktopApp() {
     whole: vi.fn(),
     style: vi.fn(),
     shortcuts: vi.fn(),
+    capture: vi.fn(),
+    element: vi.fn(),
     onChange: () => () => {},
   };
   const desktop = { server: a.server, machines: machines.part, pages };

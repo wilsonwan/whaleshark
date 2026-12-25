@@ -64,6 +64,7 @@ describe("compatibility", () => {
       "device-tools",
       "builds",
       "build-files",
+      "proofs",
       "file-names",
       "go-on",
       "sessions-go-on",

@@ -589,6 +589,7 @@ function serverHandlers(
       uid: parts.uid,
       readPage: (id, path, signal) => files.readPage(id, path, signal),
       readBuild: (id, path, signal, keep) => files.readBuild(id, path, signal, keep),
+      readPicture: (id, path, signal) => files.readPicture(id, path, signal),
     },
     archivedCount: (count) => parts.machine.setArchivedSessions(count),
     shared: (id) => guests?.shared(id),
@@ -793,7 +794,13 @@ function serverHandlers(
     fail: parts.fail,
   });
   sideChats = chats;
-  const images = new Images({ attachments, files, git, items: new SessionStore(parts.db) });
+  const images = new Images({
+    attachments,
+    files,
+    git,
+    items: new SessionStore(parts.db),
+    proofs: sessions.proofs,
+  });
   const moves = new SessionMoves({
     db: parts.db,
     sessions,
@@ -1011,6 +1018,7 @@ function serverHandlers(
   attachments.start();
   sessions.pages.start();
   sessions.builds.start();
+  sessions.proofs.start();
   sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
   sessions.goOnAfterRestart();
@@ -1025,6 +1033,7 @@ function serverHandlers(
     attachments.stop();
     sessions.pages.stop();
     sessions.builds.stop();
+    sessions.proofs.stop();
     sessions.usage.stop();
     jobs.stop();
     terminals.stop();

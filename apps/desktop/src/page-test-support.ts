@@ -48,6 +48,10 @@ export class Guest extends EventEmitter {
   executeJavaScriptInIsolatedWorld = vi.fn(
     async (_world: number, _scripts: { code: string }[]): Promise<unknown> => undefined,
   );
+  capturePage = vi.fn(async () => ({
+    toBitmap: () => Buffer.alloc(4),
+    getSize: () => ({ width: 1, height: 1 }),
+  }));
   forcefullyCrashRenderer = vi.fn();
   close = vi.fn(() => {
     this.closed = true;
@@ -57,6 +61,11 @@ export class Guest extends EventEmitter {
 /** The contents of every view made since the last `forgetPages`. */
 export const views: Guest[] = [];
 export const electron = {
+  nativeImage: {
+    createFromBitmap: (pixels: Buffer) => ({
+      toJPEG: (quality: number) => Buffer.from(`jpeg ${quality} of ${[...pixels].join()}`),
+    }),
+  },
   session: { fromPartition },
   protocol: { registerSchemesAsPrivileged: register },
   app,
