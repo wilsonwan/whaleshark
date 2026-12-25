@@ -11,6 +11,7 @@ import { gone, type MachineRegistry } from "../ssh/machines";
 import { localName } from "../server-state";
 import { plainText } from "../ssh/text";
 import {
+  canRepair,
   checkChange,
   compare,
   version,
@@ -72,6 +73,7 @@ export type Progress = {
   waiting?: boolean;
   /** Set for each step of an install on another computer. */
   installing?: true;
+  replace?: boolean;
   /** The install has not begun to change that computer. */
   cancellable?: boolean;
   report?: Report;
@@ -229,6 +231,7 @@ function wait(job: Job) {
 export class Setup {
   #options: Options;
   #jobs = new Map<string, Job>();
+  #failedReplacements = new WeakMap<AbortSignal, Reply>();
   #previews = new WeakMap<AbortSignal, { plan: Preview; state: Target["connection"]["state"] }>();
   #seen = new WeakMap<AbortSignal, Seen>();
   progress: (event: Progress) => void = () => {};
@@ -239,12 +242,22 @@ export class Setup {
   }
 
   jobs() {
-    return [...this.#jobs.values()]
-      .filter(
-        ({ target, request: { action } }) =>
-          !target.signal.aborted && action !== "update" && !handedActions.has(action),
+    const jobs: Progress[] = [];
+    for (const { id } of this.#options.registry.list()) {
+      const target = this.#options.registry.target(id);
+      if (!target) continue;
+      const job = this.#jobs.get(id);
+      if (job?.target.signal === target.signal && job.progress.installing) jobs.push(job.progress);
+      else if (this.#failedReplacements.has(target.signal))
+        jobs.push({ machine: id, step: "install", installing: true, replace: true });
+      else if (
+        job?.target.signal === target.signal &&
+        job.request.action !== "update" &&
+        !handedActions.has(job.request.action)
       )
-      .map((job) => job.progress);
+        jobs.push(job.progress);
+    }
+    return jobs;
   }
 
   async invoke(action: unknown, id: unknown, ...args: unknown[]): Promise<Reply> {
@@ -254,8 +267,14 @@ export class Setup {
     const invalid = fail("Invalid setup request.");
     const { local, linux } = this.#options;
     if (id === "local" && !local && !linux) return invalid;
+    if (action === "dismissInstall" && !args.length) {
+      this.#failedReplacements.delete(target.signal);
+      return { ok: true };
+    }
     if (action === "resume" && !args.length) {
       const job = this.#jobs.get(id);
+      const failure = this.#failedReplacements.get(target.signal);
+      if (failure && !job?.progress.installing) return failure;
       if (job?.target.signal === target.signal) return job.result;
       return this.#start(target, { action: "probe", kind: "background" });
     }
@@ -388,7 +407,13 @@ export class Setup {
       target,
       request,
       progress: stop
-        ? { machine: id, step: "probe", installing: true, cancellable: true }
+        ? {
+            machine: id,
+            step: "probe",
+            installing: true,
+            replace: request.replace,
+            cancellable: true,
+          }
         : { machine: id, step },
       result: Promise.resolve({ ok: true }),
       signal: stop ? AbortSignal.any([signal, stop.signal]) : signal,
@@ -414,8 +439,15 @@ export class Setup {
         if (this.#jobs.get(id) === current) this.#jobs.delete(id);
         if (stop && !signal.aborted && reply.ok && current.report?.current)
           this.#options.registry.added(id);
+        const result =
+          current.report && !signal.aborted ? { ...reply, report: current.report } : reply;
+        if (stop && !signal.aborted) {
+          if (reply.ok) this.#failedReplacements.delete(signal);
+          else if (request.replace && current.report?.system?.service !== false)
+            this.#failedReplacements.set(signal, result);
+        }
         this.changed(id);
-        return current.report && !signal.aborted ? { ...reply, report: current.report } : reply;
+        return result;
       });
     return current.result;
   }
@@ -428,6 +460,7 @@ export class Setup {
       waiting,
       ...(job.progress.installing && {
         installing: true,
+        replace: job.request.replace,
         cancellable: !!job.stop,
         report: job.report,
       }),
@@ -483,6 +516,7 @@ export class Setup {
     signal.throwIfAborted();
     checkUpdateProbe(job);
     job.report = info;
+    if (info.system?.service === false) this.#failedReplacements.delete(signal);
     if (info.system) this.#seen.set(signal, info.system);
     return info;
   }
@@ -663,7 +697,7 @@ export class Setup {
     const { kind } = job.request;
     const info = await this.#probe(job, kind);
     if (info.unsupported || info.missing || !info.version) return { ok: true };
-    if (info.current) {
+    if (info.current && !canRepair(info, job.target.connection.state, job.request.replace)) {
       await this.#options.registry.retry(job.target.id, kind);
       return { ok: true };
     }
@@ -804,7 +838,7 @@ export class Setup {
     if (update && !exception && !waitForIdle && updateActivity(connection) !== "idle")
       return fail(idleProblem(target));
     const info = checked ?? (await this.#probe(job, kind));
-    checkChange(info, connection.state, update);
+    checkChange(info, connection.state, update, request.replace);
     let install: string | undefined;
     let installIfStopped: string | undefined;
     if (info.system) {

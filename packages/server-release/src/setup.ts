@@ -64,7 +64,7 @@ report() {
 }
 `;
 
-export const probeScript =
+const probe =
   common +
   space +
   updateFiles +
@@ -115,6 +115,13 @@ for dir in "$program"/[0-9]*; do
   count=$((count+1))
   if [ "$count" -ge 8 ]; then break; fi
 done
+`;
+
+export const probeScript = probe + "exit 0";
+export const desktopProbeScript =
+  probe +
+  `d=$program/current
+if [ -L "$d" ] && { [ ! -f "$d/node" ] || [ ! -x "$d/node" ] || [ ! -f "$d/lib/main.js" ] || [ ! -r "$d/lib/main.js" ]; }; then echo incomplete=yes; fi
 exit 0`;
 
 export const lingerScript = common + `exec loginctl --no-ask-password enable-linger "$uid"`;
@@ -432,22 +439,29 @@ const copied = (from: string) => `mkdir "$stage" && ln -sT "$$" "$stage/.active"
 }
 `;
 
-const handOver = (stageScript: string, runScript: string, bundle?: string) => `newVersion=$version
-newBy=$by
-fail() { echo "$1" >&2; rm -rf -- "$made"; exit ${updateCodes.notTaken}; }
+const publication = `claimPublication() {
+  claim=$program/.handover-$1
+  ln -sT "$$" "$claim" || changed
+  trap 'rm -f -- "$claim"' EXIT
+  for other in "$program"/.handover-*; do
+    [ "$other" != "$claim" ] || continue
+    owner=$(readlink "$other") || continue
+    case "$owner" in ''|*[!0-9]*) continue ;; esac
+    [ ! -d "/proc/$owner" ] || changed
+  done
+}
+`;
+
+const handOver = (
+  stageScript: string,
+  runScript: string,
+  bundle?: string,
+) => `fail() { echo "$1" >&2; rm -rf -- "$made"; exit ${updateCodes.notTaken}; }
 made=
 safe "$program" || fail 'The program folder cannot be used.'
-if running; then found=$id; else found=none; fi
-if [ "$found" != "$replaces" ]; then echo CHANGED; exit ${updateCodes.changed}; fi
-if [ "$found" != none ] && ! ln -sT cancel "$job/verdict" 2>/dev/null &&
-  [ "$(readlink "$job/verdict")" = install ]; then echo CHANGED; exit ${updateCodes.changed}; fi
-old=
-if [ "$found" != none ]; then old=$job; fi
-version=$newVersion
-by=$newBy
-made=$program/.update-$run
-job=$made
-mkdir "$made" || fail 'The program folder cannot be used.'
+job=$program/.update-$run
+mkdir "$job" || fail 'The program folder cannot be used.'
+made=$job
 echo "$version $by" > "$job/job" && printf download > "$job/state" || fail 'The disk is full.'
 if [ "$now" = yes ]; then : > "$job/now"; fi
 for name in ${variables}; do
@@ -462,6 +476,20 @@ printf '%s' ${stageScript} > "$job/stage.sh" && {
 } > "$job/run.sh" || fail 'The disk is full.'
 case "$job" in *[\\"\\\\]*) fail 'The program folder has a name that systemd cannot use.' ;; esac
 ${bundle === undefined ? "" : copied(bundle)}path=$(printf '%s' "$job/run.sh" | sed 's/%/%%/g; s/[$]/$$/g')
+changed() {
+  rm -rf -- "$made"${bundle === undefined ? "" : ' "$stage"'}
+  echo CHANGED
+  exit ${updateCodes.changed}
+}
+${publication}claimPublication "$run"
+old=
+if running; then
+  [ "$id" = "$replaces" ] || changed
+  ln -sT cancel "$job/verdict" 2>/dev/null || [ "$(readlink "$job/verdict")" = cancel ] || changed
+  old=$job
+elif [ "$replaces" != none ]; then changed
+fi
+job=$made
 begin() {
   ln -sT ".update-$run" "$job/link" && mv -fT "$job/link" "$link" || return 1
   mkdir -p "$config/systemd/user" || return 1
@@ -492,15 +520,20 @@ ${bundle === undefined ? "" : '  rm -rf -- "$stage"\n'}  fail 'The service manag
 if [ -n "$old" ]; then rm -rf -- "$old" "$program/.stage-\${old##*/.update-}"; fi
 echo HANDED`;
 
-const known = (id: string) => {
+const known = (id: string, before = "") => {
   if (!/^[a-f0-9]{12}$/.test(id)) throw new SetupError("Invalid update.");
-  return `${common}${updateFiles}running && [ "$id" = '${id}' ] || { echo CHANGED; exit ${updateCodes.changed}; }
+  return `${common}${updateFiles}${before}running && [ "$id" = '${id}' ] || { echo CHANGED; exit ${updateCodes.changed}; }
 `;
 };
 
 /** Cancels the update `id`, or exits with `tooLate` when its install has begun. */
 export const cancelUpdateScript = (id: string) =>
-  known(id) +
+  known(
+    id,
+    `changed() { echo CHANGED; exit ${updateCodes.changed}; }
+${publication}claimPublication "cancel-$$"
+`,
+  ) +
   `ln -sT cancel "$job/verdict" 2>/dev/null
 [ "$(readlink "$job/verdict")" = cancel ] || exit ${updateCodes.tooLate}
 systemctl --user stop "$unit" 2>/dev/null

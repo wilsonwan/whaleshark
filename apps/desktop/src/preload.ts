@@ -206,6 +206,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
         "cancelUpdate",
         "updateStops",
         "cancelInstall",
+        "dismissInstall",
         "rollbackPreview",
         "rollback",
         "enableLinger",

@@ -35,6 +35,7 @@ export interface Facts extends Versions {
   free: number;
   /** Something there runs the server as a service, or did. */
   service: boolean;
+  incomplete?: boolean;
   /** The update that the computer has taken over and not finished. */
   update: RunningUpdate | null;
   result: UpdateResult | null;
@@ -117,6 +118,7 @@ export function parseProbe({ output, code }: Result): Facts {
         "free",
         "current",
         "service",
+        "incomplete",
         "update",
         "result",
       ].includes(key) ||
@@ -149,6 +151,7 @@ export function parseProbe({ output, code }: Result): Facts {
   if (
     (current !== "none" && !version(current)) ||
     (systemd !== "yes" && systemd !== "no") ||
+    (fields.has("incomplete") && (fields.get("incomplete") !== "yes" || current === "none")) ||
     (service !== "yes" && service !== "no") ||
     (linger !== "yes" && linger !== "no" && linger !== "unknown") ||
     (fetch !== "curl" && fetch !== "wget" && fetch !== "none") ||
@@ -175,6 +178,7 @@ export function parseProbe({ output, code }: Result): Facts {
     versions,
     free: Number(free),
     service: service === "yes",
+    ...(fields.has("incomplete") && { incomplete: true }),
     update: parseRunningUpdate(update),
     result: parseUpdateResult(result),
   };
@@ -272,7 +276,21 @@ export function tooOld(state: ConnectionState) {
   );
 }
 
-export function checkChange(info: Report, state: ConnectionState, update: boolean) {
+export function canRepair(info: Report, state: ConnectionState, replace = false) {
+  if (!info.system || info.current !== info.version) return false;
+  if (state.state === "unavailable") return replace || !!info.system.incomplete;
+  const stopped =
+    state.state === "not-running" ||
+    (state.state === "not-installed" && state.reason === "missing");
+  return stopped && (replace || !info.system.service || !!info.system.incomplete);
+}
+
+export function checkChange(
+  info: Report,
+  state: ConnectionState,
+  update: boolean,
+  replace = false,
+) {
   if (info.unsupported || info.missing || !info.version)
     throw new SetupError(info.unsupported ?? info.missing ?? noRelease);
   const running =
@@ -288,6 +306,6 @@ export function checkChange(info: Report, state: ConnectionState, update: boolea
         : "The server is newer than this app. Update this app.",
     );
   const older = tooOld(state) || (version(installed) && compare(installed, info.version) < 0);
-  if (update ? !older : !!installed || tooOld(state))
+  if (update ? !older : (!!installed && !canRepair(info, state, replace)) || tooOld(state))
     throw new SetupError("The installed server changed. Check again.");
 }

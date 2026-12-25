@@ -252,6 +252,7 @@ test("setup keeps the named machine, arguments and a removable progress listener
     "cancelUpdate",
     "updateStops",
     "cancelInstall",
+    "dismissInstall",
   ]) {
     const args = action === "update" ? [id, "now"] : [id];
     expect(await setup[action]!(...args)).toBe("answer");

@@ -331,6 +331,7 @@ export type Progress = {
   step: keyof typeof stepNames;
   /** Set for each step of an install on another computer. */
   installing?: boolean;
+  replace?: boolean;
   /** The install has not begun to change that computer. */
   cancellable?: boolean;
   /** What the check before an install found. */
@@ -354,6 +355,7 @@ export interface DesktopSetup {
   /** Whether an update would stop something there now. Undefined when nobody can tell. */
   updateStops(machine: string): Promise<boolean | undefined>;
   cancelInstall(machine: string): Promise<SetupReply>;
+  dismissInstall?(machine: string): Promise<SetupReply>;
   rollbackPreview(machine: string): Promise<SetupReply>;
   rollback(machine: string): Promise<SetupReply>;
   enableLinger(machine: string): Promise<SetupReply>;
@@ -380,7 +382,7 @@ function validProgress(value: unknown): value is Progress {
     /^(local|[a-f0-9]{12})$/.test(event.machine) &&
     typeof event.step === "string" &&
     Object.hasOwn(stepNames, event.step) &&
-    [event.installing, event.cancellable].every(
+    [event.installing, event.replace, event.cancellable].every(
       (flag) => flag === undefined || typeof flag === "boolean",
     ) &&
     (event.report === undefined || validReport(event.report))
@@ -415,7 +417,9 @@ function readSetup(value: unknown): DesktopSetup | undefined {
     args: unknown[],
   ): Promise<SetupReply & { busy?: boolean }> => {
     try {
-      const reply = record(await Reflect.apply(raw[action], raw, args));
+      const method = raw[action];
+      if (typeof method !== "function") return bad;
+      const reply = record(await Reflect.apply(method, raw, args));
       if (
         !reply ||
         typeof reply.ok !== "boolean" ||
@@ -449,6 +453,7 @@ function readSetup(value: unknown): DesktopSetup | undefined {
     cancelUpdate: (...args) => call("cancelUpdate", args),
     updateStops: async (...args) => (await call("updateStops", args)).busy,
     cancelInstall: (...args) => call("cancelInstall", args),
+    dismissInstall: (...args) => call("dismissInstall", args),
     rollbackPreview: (...args) => call("rollbackPreview", args),
     rollback: (...args) => call("rollback", args),
     enableLinger: (...args) => call("enableLinger", args),
