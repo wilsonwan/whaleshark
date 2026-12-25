@@ -1,5 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  constants,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 import {
   errorCode,
@@ -14,6 +23,7 @@ import { preparePrivateFolder } from "../backup.ts";
 import { isScreenshotId, type Screenshots } from "../devices/screenshots.ts";
 import type { GivenSecrets } from "../given-secrets.ts";
 import { MethodError } from "../method-error.ts";
+import type { Recordings, TakenRecording } from "../recordings/recordings.ts";
 import type { SessionStore } from "../session-store.ts";
 import { prepareIfPresent, pruneHourly, removeStored } from "../stored-files.ts";
 import { Timeline, type SessionClock } from "../timeline.ts";
@@ -25,8 +35,8 @@ const safeName = /^[\w-]+$/;
 const cut = (text: string, length: number) => Array.from(text).slice(0, length).join("");
 
 /**
- * With exactly one thing to show: a picture, one before and one after, or a page. A picture is the
- * path of a file, or the id of a screenshot.
+ * With exactly one thing to show: a picture, one before and one after, a page or a recording. A
+ * picture is the path of a file, or the id of a screenshot.
  */
 export interface ProofInput {
   title: string;
@@ -35,12 +45,19 @@ export interface ProofInput {
   before?: string | undefined;
   after?: string | undefined;
   page?: string | undefined;
+  recording?: string | undefined;
 }
 
 /** What the server keeps for the agent of a session until a proof shows it. */
 export interface ProofSources {
   screenshots?: Pick<Screenshots, "take"> | undefined;
+  recordings?: Pick<Recordings, "take" | "forget"> | undefined;
 }
+/** What the files of a proof hold: bytes, or the path of a file to copy. */
+type ProofFiles = Partial<Record<ProofPicture | "video", Buffer | string>>;
+
+const sizeOf = (file: Buffer | string) =>
+  typeof file === "string" ? statSync(file).size : file.length;
 
 export interface ProofsOptions {
   dataDir: string;
@@ -66,6 +83,15 @@ interface Kept {
 }
 
 type Named = Pick<Kept, "id" | "session">;
+
+function videoOf(taken: TakenRecording | undefined): [ProofShows, ProofFiles] {
+  if (!taken) throw new MethodError(errorCode.notFound, "This session has no such recording.");
+  const { file, poster, ...video } = taken;
+  return [
+    { kind: "video", ...video },
+    { video: file, ...(poster && { picture: poster }) },
+  ];
+}
 
 /** The proofs that agents show. Their files are copies, so that they stay as they were shown. */
 export class Proofs {
@@ -97,6 +123,29 @@ export class Proofs {
     }
   }
 
+  /** At most `length` bytes of the video of a proof, fewer only at its end. */
+  async readVideo(
+    session: string,
+    item: string,
+    offset: number,
+    length: number,
+  ): Promise<Uint8Array> {
+    const proof = { id: item, session };
+    const content = this.#itemOf(proof)?.content;
+    if (content?.state !== "ready" || content.shows.kind !== "video")
+      throw new MethodError(errorCode.notFound, "This video is not kept any more.");
+    if (offset >= content.shows.size)
+      throw new MethodError(errorCode.invalidParams, "The offset is after the end of the video.");
+    const bytes = new Uint8Array(Math.min(length, content.shows.size - offset));
+    const handle = await open(join(this.#folderOf(proof), "video"));
+    try {
+      const { bytesRead } = await handle.read(bytes, 0, bytes.length, offset);
+      return bytes.subarray(0, bytesRead);
+    } finally {
+      await handle.close();
+    }
+  }
+
   async show(
     session: string,
     input: ProofInput,
@@ -112,6 +161,7 @@ export class Proofs {
       const advice = cut(secrets.scrub(input.recommend), maxProofAdviceLength);
       this.#keep(proof, files);
       this.#add(proof, { title, advice, shows });
+      if (input.recording !== undefined) sources.recordings?.forget(session, input.recording);
       this.#options.log(`Showed proof ${proof.id} in session ${session}`);
       return { text: "Shown." };
     } catch (error) {
@@ -128,10 +178,11 @@ export class Proofs {
 
   async #read(
     session: string,
-    { picture, before, after, page }: ProofInput,
+    { picture, before, after, page, recording }: ProofInput,
     signal: AbortSignal,
-    { screenshots }: ProofSources,
-  ): Promise<[ProofShows, Partial<Record<ProofPicture, Buffer>>]> {
+    { screenshots, recordings }: ProofSources,
+  ): Promise<[ProofShows, ProofFiles]> {
+    if (recording !== undefined) return videoOf(recordings?.take(session, recording));
     const read = async (from: string) => {
       if (!isScreenshotId(from)) return this.#options.readPicture(session, from, signal);
       const taken = screenshots?.take(session, from);
@@ -165,10 +216,10 @@ export class Proofs {
     removeStored(path, () => this.#options.log("Cannot remove the files of a proof."));
   }
 
-  #keep(proof: Named, files: Partial<Record<ProofPicture, Buffer>>): void {
+  #keep(proof: Named, files: ProofFiles): void {
     const given = Object.entries(files);
     if (!given.length) return;
-    const size = given.reduce((sum, [, bytes]) => sum + bytes.length, 0);
+    const size = given.reduce((sum, [, bytes]) => sum + sizeOf(bytes), 0);
     if (size > this.#limit)
       throw new MethodError(errorCode.storageFull, "There is no room for this proof.");
     const { uid } = this.#options;
@@ -176,8 +227,14 @@ export class Proofs {
     preparePrivateFolder(this.#sessionFolder(proof.session), uid, "proofs folder of a session");
     const folder = this.#folderOf(proof);
     mkdirSync(folder, { mode: 0o700 });
-    for (const [name, bytes] of given)
-      writeFileSync(join(folder, name), bytes, { mode: 0o600, flag: "wx" });
+    for (const [name, file] of given)
+      if (typeof file === "string")
+        copyFileSync(
+          file,
+          join(folder, name),
+          constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL,
+        );
+      else writeFileSync(join(folder, name), file, { mode: 0o600, flag: "wx" });
   }
 
   /** The proofs that have files, the oldest first. */

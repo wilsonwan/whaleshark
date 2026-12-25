@@ -88,6 +88,7 @@ import { SharedProjects } from "./shared-projects.ts";
 import { projectRepositories } from "./project-repositories.ts";
 import { ProjectIcons } from "./project-icons.ts";
 import { clientProject, Projects } from "./projects.ts";
+import { Recordings } from "./recordings/recordings.ts";
 import { ProjectRemovals } from "./project-removal.ts";
 import { RawLog } from "./raw-log.ts";
 import { genAi } from "./record/genai.ts";
@@ -123,6 +124,7 @@ import { worktreeFolder, Worktrees } from "./worktrees.ts";
 import { windowsHomes } from "./wsl.ts";
 import { WorktreePresence, type PresenceFiles } from "./worktree-presence.ts";
 import { createBuildHandlers } from "./builds/handlers.ts";
+import { createProofHandlers } from "./proofs/handlers.ts";
 import { createDeviceHandlers } from "./devices/handlers.ts";
 import { AgentDevices } from "./devices/agent-devices.ts";
 import { Android } from "./devices/android.ts";
@@ -551,6 +553,7 @@ function serverHandlers(
     terminals: () => terminals,
     devices: () => agentDevices,
     screenshots: () => screenshots,
+    recordings: () => recordings,
     sessions: () => sessions,
     clock: sessionClock,
   });
@@ -570,7 +573,10 @@ function serverHandlers(
     answerScope: () => settings.values.agentAnswerScope,
     subagentSettings: () => settings.values,
     promptSuggestions: () => settings.values.promptSuggestions ?? true,
-    turnEnded: (session) => pullRequests.after(session, "turn"),
+    turnEnded: (session) => {
+      pullRequests.after(session, "turn");
+      recordings.turnEnded(session);
+    },
     signInSeen: (agent, seen) => checks.saw(agent, seen),
     tools: sessionTools,
     prepareTools: () => hub.prepareMcp(),
@@ -893,6 +899,14 @@ function serverHandlers(
     computer: () => parts.machine.shown.name,
   });
   parts.onStop(() => devices.stop());
+  const recordings = new Recordings({
+    dataDir: parts.dataDir,
+    uid: parts.uid,
+    devices: () => agentDevices,
+    clock: sessionClock,
+    log: parts.log,
+    fail: parts.fail,
+  });
   const cleanup = new WorktreeCleanup({
     clock: sessionClock,
     store: new SessionStore(parts.db),
@@ -981,6 +995,7 @@ function serverHandlers(
     projects,
     sessions,
     screenshots,
+    recordings,
     schedules: {
       visible: (project) => schedules.visible(project),
       delete: (id) => schedules.delete(id),
@@ -1061,6 +1076,7 @@ function serverHandlers(
   sessions.builds.start();
   sessions.proofs.start();
   screenshots.start();
+  recordings.open();
   sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
   sessions.goOnAfterRestart();
@@ -1078,6 +1094,7 @@ function serverHandlers(
     sessions.builds.stop();
     sessions.proofs.stop();
     screenshots.stop();
+    recordings.close();
     sessions.usage.stop();
     jobs.stop();
     terminals.stop();
@@ -1324,6 +1341,7 @@ function serverHandlers(
     ...createTerminalHandlers(terminals),
     ...createDeviceHandlers(devices, sessions.builds),
     ...createBuildHandlers(sessions.builds),
+    ...createProofHandlers(sessions.proofs),
     connected: (peer) => {
       phones.greeted(peer);
       shared.appConnected();

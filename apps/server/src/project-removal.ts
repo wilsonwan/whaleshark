@@ -10,6 +10,7 @@ import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import { deleteProjectRecords, isRemovedProject, projectSessionIds } from "./project-records.ts";
 import type { Projects } from "./projects.ts";
+import type { Recordings } from "./recordings/recordings.ts";
 import type { Schedules } from "./schedules/schedules.ts";
 import { inTransaction } from "./session-store.ts";
 import type { Screenshots } from "./devices/screenshots.ts";
@@ -34,6 +35,7 @@ export interface ProjectRemovalsOptions {
     | "proofs"
   >;
   screenshots: Pick<Screenshots, "removeSessions">;
+  recordings: Pick<Recordings, "removeSessions">;
   schedules: Pick<Schedules, "visible" | "delete">;
   terminals: Pick<Terminals, "list">;
   closeTerminals: (target: { session: string } | { project: string }) => Promise<void>;
@@ -143,6 +145,7 @@ export class ProjectRemovals {
       sessions.builds.removeSessions(deleted.sessions);
       sessions.proofs.removeSessions(deleted.sessions);
       this.#options.screenshots.removeSessions(deleted.sessions);
+      this.#options.recordings.removeSessions(deleted.sessions);
       try {
         this.#options.variables.remove(id);
       } catch {

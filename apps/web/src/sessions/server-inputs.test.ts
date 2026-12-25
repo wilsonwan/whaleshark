@@ -1,3 +1,4 @@
+import { maxDataBytes } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { connectedState, fakeServer, result, sessionEntity } from "../test/server";
 import { appFailures } from "./project-actions";
@@ -221,5 +222,40 @@ describe("the composer through the desktop interface", () => {
     };
     fake.reply(result({ items: [item], older: false }));
     expect(await timeline).toEqual({ items: [item], hasOlder: false });
+  });
+});
+
+describe("the video of a proof", () => {
+  test("is read part by part, each from the data frame before its reply", async () => {
+    const { fake, source } = setUp();
+    const size = maxDataBytes + 2;
+    const read = source.readVideo("s1", "i1", size, new AbortController().signal);
+    const { transfer } = fake.requests[0]!.params as { transfer: number };
+    const give = (bytes: Uint8Array<ArrayBuffer>, of = transfer) =>
+      fake.frame({ machine: "local", connection: 1, kind: "data", transfer: of, bytes });
+    expect(fake.requests[0]).toMatchObject({
+      method: "proofs.video",
+      params: { session: "s1", item: "i1", offset: 0, length: maxDataBytes },
+    });
+    give(new Uint8Array([9]), transfer + 1);
+    give(new Uint8Array(maxDataBytes).fill(1));
+    fake.reply(result({}));
+    await vi.waitFor(() => expect(fake.requests).toHaveLength(1));
+    expect(fake.requests[0]!.params).toMatchObject({ offset: maxDataBytes, length: 2 });
+    give(new Uint8Array([2, 3]));
+    fake.reply(result({}));
+    const outcome = await read;
+    expect(outcome.ok && Array.from(outcome.value.slice(-3))).toEqual([1, 2, 3]);
+  });
+
+  test("fails with its reason, and when a part never came", async () => {
+    const { fake, source } = setUp();
+    const { signal } = new AbortController();
+    const gone = source.readVideo("s1", "i1", 3, signal);
+    fake.reply({ outcome: "error", code: "not_found", message: "Not kept." });
+    expect(await gone).toEqual({ ok: false, failure: { code: "not_found", message: "Not kept." } });
+    const lost = source.readVideo("s1", "i1", 3, signal);
+    fake.reply(result({}));
+    expect(await lost).toMatchObject({ ok: false, failure: { code: "connection_lost" } });
   });
 });

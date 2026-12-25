@@ -2901,13 +2901,20 @@ A server that announces `proofs` gives its agents a tool with which they show wh
 
 `shows` has a `kind`:
 
-| `kind`       | What it is                                                                                              |
-| ------------ | ------------------------------------------------------------------------------------------------------- |
-| `picture`    | One picture, `picture`.                                                                                 |
-| `comparison` | A picture before the change, `before`, and one after it, `after`.                                       |
-| `prototype`  | A page to try. `page` is the id of an item of the kind `page` in the same session, see [Pages](#pages). |
+| `kind`       | What it is                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `picture`    | One picture, `picture`.                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `comparison` | A picture before the change, `before`, and one after it, `after`.                                                                                                                                                                                                                                                                                                                                                              |
+| `prototype`  | A page to try. `page` is the id of an item of the kind `page` in the same session, see [Pages](#pages).                                                                                                                                                                                                                                                                                                                        |
+| `video`      | An MP4 file with H.264 and no sound. `size`: its bytes, at most 64 MiB. `width` and `height`: those of its first picture; the picture may turn later. `duration`: in milliseconds, at most 3 minutes. The last picture stands until then, also where the file ends earlier. `sentences`: at most 60, in the order of their times, each with `at`, in milliseconds from the start, and `text`, one line of 1 to 300 characters. |
 
-[`images.read`](#pictures) gives the pictures. A client that does not announce `proofs` gets a `notice` with the title and the advice instead of the item.
+[`images.read`](#pictures) gives the pictures. For a `video`, `picture` is one of its end.
+
+`proofs.video` reads a part of the video of the item `item` of `session`, from `offset` and with `length` bytes, at most 1 MiB. Its bytes come in one data frame of `transfer`, before the reply, whose result is `{}`. There are fewer than `length` only at the end of the file. The server checks for every part that the item shows a video and is `ready`, else it answers `not_found`.
+
+The server keeps no sound. A client shows the last sentence whose time has come, and can read the sentences aloud. The picture then waits where a sentence takes longer than its time.
+
+A client that does not announce `proofs` gets a `notice` with the title and the advice instead of the item.
 
 A person's notes on a proof go to the agent as one ordinary message. Its text starts with a line such as `Notes on “Pairing a phone”`. Each note then has a line with its number and its place, such as `1. (on the button “Connect”, 25% from the left and 50% from the top)`, and what the person wrote below it. The attachments are pictures with the marks on them, in the same order, when the agent takes pictures. A client can read the notes back from the text to show them in short, and shows the text as it is when it cannot.
 

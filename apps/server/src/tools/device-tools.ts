@@ -32,7 +32,7 @@ const maxLinkLength = 2_000;
 const maxAppLength = 200;
 const maxPathLength = 4_096;
 
-const device = textInput(maxDeviceIdLength)
+export const deviceInput = textInput(maxDeviceIdLength)
   .optional()
   .describe("An id of device_list. Left out, the one that you use or the only emulator that runs.");
 const app = textInput(maxAppLength).describe("The package name, such as com.example.app.");
@@ -42,7 +42,7 @@ const json = (value: object, picture?: string): ToolOutcome => ({
   text: JSON.stringify(value),
   ...(picture && { picture }),
 });
-const failure = (code: ToolErrorCode, message: string): ToolOutcome => ({
+export const failure = (code: ToolErrorCode, message: string): ToolOutcome => ({
   error: `${code}: ${message}`,
   code,
 });
@@ -61,7 +61,7 @@ function roomProblem({ device: wanted, waitsFor }: NoRoom, call: ToolCall<unknow
   return `${wanted.name} was not started.${why} Try again later, or use what runs.`;
 }
 
-function problemOf(error: unknown, call: ToolCall<unknown>, name: string): ToolOutcome {
+export function problemOf(error: unknown, call: ToolCall<unknown>, name: string): ToolOutcome {
   if (error instanceof NoRoom) return failure(errorCode.sessionBusy, roomProblem(error, call));
   if (error instanceof DeviceBusy) {
     const { session } = error;
@@ -193,7 +193,7 @@ const read = lookingTool({
   title: "Read the screen of a device",
   description: `Read what is on the screen as a short list, one line for each item: its ref, kind, text, states, and the place of its middle from 0,0 at the top left to 1,1. Use a ref in device_act. Refs count for your newest reading only. Prefer this to device_screenshot: it costs less and gives refs. Takes about 2 seconds. When next is a number, give it as from for the rest. ${untrusted}`,
   input: z.strictObject({
-    device,
+    device: deviceInput,
     from: z.int().min(0).max(10_000).default(0).describe("The first item to show."),
   }),
   async run(devices, { session, input }, scrub) {
@@ -230,7 +230,7 @@ const screenshot = lookingTool({
   name: "device_screenshot",
   title: "Take a picture of a device",
   description: `Take a small picture of the screen, to see layout, colours and images. For texts and for what can be touched, device_read is cheaper. The server keeps it for a day at most: give its screenshot id to show_proof to show it to the person. ${untrusted}`,
-  input: z.strictObject({ device }),
+  input: z.strictObject({ device: deviceInput }),
   async run(devices, { session, input, screenshots }) {
     const { device: found, size, jpeg } = await devices.picture({ session, device: input.device });
     const kept = screenshots?.keep(session, jpeg);
@@ -246,7 +246,7 @@ const log = lookingTool({
   title: "Read the log of a device",
   description: `Read the last lines of the device's log (logcat), the newest at the end. Give app to see only that app, for example after a crash. ${untrusted}`,
   input: z.strictObject({
-    device,
+    device: deviceInput,
     app: app.optional(),
     lines: z.int().min(1).max(maxLogLines).default(100),
     problems: z.boolean().default(false).describe("Only warnings and errors."),
@@ -273,7 +273,7 @@ const start = actingTool({
   description:
     "Start an Android emulator of this computer that is off, and wait until it is ready. Takes 10 seconds to 3 minutes. As a rule only one runs at a time: this waits up to a minute for room, and then tells you what runs instead. Use the id that it returns. Stop it with device_stop when you no longer need it.",
   input: z.strictObject({
-    device: device.describe("An id of device_list. Left out, the only one."),
+    device: deviceInput.describe("An id of device_list. Left out, the only one."),
   }),
   ask: (name) => `Start ${name}?`,
   async run(devices, call) {
@@ -287,7 +287,7 @@ const stop = actingTool({
   title: "Stop an emulator",
   description:
     "Stop an emulator that an agent started with device_start. One that the person started goes on, and only they stop it.",
-  input: z.strictObject({ device }),
+  input: z.strictObject({ device: deviceInput }),
   ask: (name) => `Stop ${name}?`,
   async run(devices, call) {
     const { name } = await devices.stop(call);
@@ -301,7 +301,7 @@ const install = actingTool({
   description:
     "Install an .apk file of this computer on a device. An installed version of the app is replaced and keeps its data. Then open it with device_open.",
   input: z.strictObject({
-    device,
+    device: deviceInput,
     path: textInput(maxPathLength).describe("The file, from the session's folder or absolute."),
   }),
   ask: (name) => `Install this app on ${name}?`,
@@ -317,7 +317,7 @@ const openTool = actingTool({
   description:
     "Open an installed app by its package name, or a link, or a link in one app. Set fresh to end the app first, so that it starts anew. Returns once its first screen is up.",
   input: z.strictObject({
-    device,
+    device: deviceInput,
     app: app.optional(),
     link: textInput(maxLinkLength).optional(),
     fresh: z.boolean().default(false),
@@ -351,7 +351,7 @@ const offerBuild = defineTool({
 });
 
 const actInput = z.strictObject({
-  device,
+  device: deviceInput,
   action: z.enum(["tap", "long_press", "swipe", "type", "key", "rotate"]).meta({ maxLength: 10 }),
   ref: z.int().min(1).max(10_000).optional().describe("An item of your newest device_read."),
   x: share.optional().describe("From 0 at the left to 1. With y, in place of a ref."),

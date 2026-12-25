@@ -15,6 +15,7 @@ import type { FollowSlots } from "./follow-slots";
 import { FollowedItems, KeptTimelines } from "./kept-timelines";
 import { createMeasuring, endingOf } from "./measuring";
 import { noMachine } from "../desktop/server";
+import { reserveTransfer } from "../desktop";
 import { serverClones } from "./server-clones";
 import type {
   Cursor,
@@ -40,6 +41,7 @@ import {
   forgeSignInFeature,
   goingBackFeature,
   maxBranchHintCharacters,
+  maxDataBytes,
   maxArchivedPageSessions,
   maxArchivedQueryLength,
   maxGetSessions,
@@ -1808,6 +1810,29 @@ export function createServerSource(
       call("attachments.read", { id }, ({ data }) =>
         Uint8Array.from(atob(data), (char) => char.charCodeAt(0)),
       ),
+    readVideo: async (session, item, size, signal) => {
+      const whole = new Uint8Array(size);
+      let offset = 0;
+      const transfer = reserveTransfer(server);
+      const stop = server.onData?.((frame) => {
+        if (frame.kind !== "data" || frame.transfer !== transfer) return;
+        whole.set(frame.bytes.subarray(0, size - offset), offset);
+        offset += frame.bytes.length;
+      });
+      try {
+        while (offset < size && !signal.aborted) {
+          const length = Math.min(maxDataBytes, size - offset);
+          const from = offset;
+          const params = { session, item, offset, length, transfer };
+          const part = await call("proofs.video", params, () => undefined);
+          if (!part.ok) return part;
+          if (offset === from) return failed(appFailures.connection_lost, "connection_lost");
+        }
+        return ok(whole);
+      } finally {
+        stop?.();
+      }
+    },
     readPicture: async (session, { kind, item, id }) => {
       const source: Params<"images.read">["source"] =
         kind === "file"

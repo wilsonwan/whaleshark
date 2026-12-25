@@ -6,18 +6,22 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { errorCode } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
+import { GivenSecrets } from "../given-secrets.ts";
 import { deleteProjectRecords } from "../project-records.ts";
+import { Recordings } from "../recordings/recordings.ts";
 import { testPages } from "../test-sessions.ts";
 import { projectId, setup } from "../tools/test-secrets.ts";
 
 const hour = 60 * 60_000;
 const about = { title: "The empty list", recommend: "Take it: the list says what to do." };
+const sentences = [{ at: 500, text: "I press Connect." }];
 const picture = (size = 100) =>
   Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
@@ -41,6 +45,33 @@ async function open(proofBytes?: number) {
   });
   const { proofs } = h.sessions;
   const session = await h.started();
+  const recordings = new Recordings({
+    dataDir,
+    uid: process.getuid?.() ?? 1000,
+    devices: () => {
+      throw new Error("No device is recorded here");
+    },
+    clock: h.clock,
+    log: () => {},
+    fail: () => {},
+  });
+  /** Puts a recording where the server keeps them, and gives its id. */
+  const recorded = (video: Buffer, of = session) => {
+    const at = join(dataDir, "recordings", of);
+    mkdirSync(at, { recursive: true, mode: 0o700 });
+    const about = { width: 576, height: 1280, size: video.length, duration: 4_000, sentences };
+    for (const [ending, bytes] of [
+      ["mp4", video],
+      ["jpg", picture()],
+      ["json", JSON.stringify({ ...about, endedAt: h.clock.now() })],
+    ] as const)
+      writeFileSync(join(at, `film.${ending}`), bytes, { mode: 0o600 });
+    return "film";
+  };
+  const film = (recording: string, id = session) =>
+    proofs.show(id, { ...about, recording }, new GivenSecrets(), new AbortController().signal, {
+      recordings,
+    });
   const show = (input: object, id = session) => h.call(id, "show_proof", input).result;
   const cards = (id = session) => h.items(id).filter((item) => item.kind === "proof");
   const shown = async (input: object, id = session) => {
@@ -52,7 +83,20 @@ async function open(proofBytes?: number) {
     existsSync(folder)
       ? readdirSync(folder).flatMap((name) => readdirSync(join(folder, name)))
       : [];
-  return { ...h, proofs, session, files, show, shown, cards, folder, kept };
+  return {
+    ...h,
+    recordings,
+    recorded,
+    film,
+    proofs,
+    session,
+    files,
+    show,
+    shown,
+    cards,
+    folder,
+    kept,
+  };
 }
 
 test("a proof is a card with its advice, and its pictures stay as they were shown", async () => {
@@ -75,6 +119,29 @@ test("a proof is a card with its advice, and its pictures stay as they were show
   const folder = join(h.folder, h.session, id);
   expect(statSync(folder).mode & 0o777).toBe(0o700);
   expect(statSync(join(folder, "before")).mode & 0o777).toBe(0o600);
+});
+
+test("a recording becomes the video of a proof, which is read in parts", async () => {
+  const h = await open();
+  const video = Buffer.from("0123456789");
+  const id = h.recorded(video);
+  expect(await h.film(id, await h.started())).toEqual({
+    error: "not_found: This session has no such recording.",
+  });
+  expect(await h.film(id)).toEqual({ text: "Shown." });
+  const [card] = h.cards();
+  expect(card).toMatchObject({
+    shows: { kind: "video", width: 576, height: 1280, size: 10, duration: 4_000, sentences },
+  });
+  const read = async (offset: number, length: number, session = h.session) =>
+    Buffer.from(await h.proofs.readVideo(session, card!.id, offset, length)).toString();
+  expect(await read(0, 4)).toBe("0123");
+  expect(await read(8, 4)).toBe("89");
+  await expect(read(10, 1)).rejects.toMatchObject({ code: errorCode.invalidParams });
+  await expect(read(0, 4, await h.started())).rejects.toMatchObject({ code: errorCode.notFound });
+  expect(h.proofs.picture(h.session, card!.id, "picture")).toEqual(picture());
+  expect(statSync(join(h.folder, h.session, card!.id, "video")).mode & 0o777).toBe(0o600);
+  expect(h.recordings.take(h.session, id)).toBeUndefined();
 });
 
 test("a prototype is a page of the same session", async () => {
@@ -101,7 +168,7 @@ test("a proof shows exactly one thing, and nothing stays of one that fails", asy
     { picture: "a.png", title: "Two\nlines" },
   ])
     expect(await h.show({ ...about, ...input })).toEqual({
-      error: expect.stringContaining("exactly one of picture"),
+      error: expect.stringContaining("exactly one of recording"),
     });
   expect(await h.show({ ...about, before: "a.png", after: "gone.png" })).toEqual({
     error: "not_found: There is no such file.",

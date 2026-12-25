@@ -14,6 +14,7 @@ import { placeText, takenMessage } from "./notes";
 import { NoteBox } from "./NoteBox";
 import { PictureStage, type StageProps } from "./PictureStage";
 import { PrototypeStage } from "./PrototypeStage";
+import { VideoStage } from "./VideoStage";
 import { maxNotes, reviewOf, useReview, type Mark, type Note, type Review } from "./reviews";
 import { sendNotes } from "./send";
 
@@ -163,6 +164,16 @@ export function ProofReview({
                   onMark={(mark) => review.mark(mark)}
                   onElement={(note, element) => review.nameElement(note, element)}
                 />
+              ) : shows.kind === "video" ? (
+                <VideoStage
+                  {...stage}
+                  video={shows}
+                  chosen={chosen}
+                  moments={notes.flatMap(({ id, at }, index) =>
+                    at === undefined ? [] : [{ id, number: index + 1, at }],
+                  )}
+                  onLeave={close}
+                />
               ) : (
                 <PictureStage
                   {...stage}
@@ -187,7 +198,9 @@ export function ProofReview({
                 ? `One message takes at most ${maxNotes} notes.`
                 : shows.kind === "prototype"
                   ? "Try it. Choose Mark it to mark a place."
-                  : "Press on the picture to mark a place."}
+                  : shows.kind === "video"
+                    ? "Press on the picture to mark a place. The video stops there."
+                    : "Press on the picture to mark a place."}
             </p>
             <ol
               aria-label="Notes"

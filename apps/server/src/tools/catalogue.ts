@@ -7,6 +7,7 @@ import type { BuildInput } from "../builds/builds.ts";
 import type { ProofInput, ProofSources } from "../proofs/proofs.ts";
 import type { AgentDevices } from "../devices/agent-devices.ts";
 import type { Screenshots } from "../devices/screenshots.ts";
+import type { Recordings } from "../recordings/recordings.ts";
 import type { Terminals } from "../terminals/terminals.ts";
 import type { VisualChecks } from "../visual-checks.ts";
 import type { ForgeTools } from "./forge-tools.ts";
@@ -75,6 +76,7 @@ export interface ToolCall<Input> {
   terminals?: Terminals;
   devices?: AgentDevices;
   screenshots?: Screenshots;
+  recordings?: Recordings;
   conversation?: Conversation;
   forge?: ForgeTools;
   scrubGrant?: (text: string) => string;

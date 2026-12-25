@@ -3507,6 +3507,25 @@ const buildItem = {
 
 const proofItems = [
   {
+    ...envelope(786),
+    kind: "proof",
+    proof: "proof-1",
+    title: "Pairing a phone",
+    advice: "Take it: the phone is found without an address.",
+    shows: {
+      kind: "video",
+      width: 576,
+      height: 1280,
+      size: 2_400_000,
+      duration: 21_000,
+      sentences: [
+        { at: 0, text: "This is the list of devices." },
+        { at: 8_200, text: "Whaleshark finds the phone by itself, so I give no address." },
+      ],
+    },
+    state: "ready",
+  },
+  {
     ...envelope(787),
     kind: "proof",
     proof: "proof-2",
@@ -5849,6 +5868,12 @@ const deviceExamples = {
   "devices.cancelTools": { params: [{}], result: [{}] },
   "builds.read": {
     params: [{ build: buildItem.build, offset: 1048576, length: 262144, transfer: 2147483651 }],
+    result: [{}],
+  },
+  "proofs.video": {
+    params: [
+      { session: sessionId, item: "proof-1", offset: 0, length: 1048576, transfer: 2147483652 },
+    ],
     result: [{}],
   },
 };

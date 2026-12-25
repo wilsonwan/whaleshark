@@ -1,6 +1,7 @@
 import type { BrowserShares } from "../browser-shares.ts";
 import type { AgentDevices } from "../devices/agent-devices.ts";
 import type { Screenshots } from "../devices/screenshots.ts";
+import type { Recordings } from "../recordings/recordings.ts";
 import type { Terminals } from "../terminals/terminals.ts";
 import type { VisualChecks } from "../visual-checks.ts";
 import type { SessionClock } from "../timeline.ts";
@@ -78,6 +79,7 @@ export interface ToolCallsOptions {
   terminals?: () => Terminals;
   devices?: () => AgentDevices;
   screenshots?: () => Screenshots;
+  recordings?: () => Recordings;
   conversation?: () => Conversation;
   forge?: () => ForgeTools;
   clock: SessionClock;
@@ -166,6 +168,7 @@ export class ToolCalls {
             terminals: this.#options.terminals?.(),
             devices: this.#options.devices?.(),
             screenshots: this.#options.screenshots?.(),
+            recordings: this.#options.recordings?.(),
             conversation: this.#options.conversation?.(),
             forge: this.#options.forge?.(),
             scrubGrant: request.scrubGrant,
