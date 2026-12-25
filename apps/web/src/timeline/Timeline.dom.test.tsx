@@ -48,8 +48,7 @@ import { errorLimit } from "./CompactionLine";
 import { type EditCall, EditCards, FileActivity } from "./EditCards";
 import { TimelineEntry } from "./Items";
 import { ClockAhead } from "./Jobs";
-import { ReaderItems, useReader } from "./ReaderControls";
-import { Menu } from "../ui/Menu";
+import { writeSavedSetting } from "../saved-settings";
 import { RequestLine } from "./RequestLine";
 import { Timeline } from "./Timeline";
 import type {
@@ -753,28 +752,6 @@ describe("the reader", () => {
       if (original) Object.defineProperty(navigator, "clipboard", original);
       else Reflect.deleteProperty(navigator, "clipboard");
     }
-  });
-
-  test("the display preference persists for its session", async () => {
-    function Controls() {
-      return (
-        <Menu trigger={<button type="button">Menu</button>}>
-          <ReaderItems {...useReader("reader-spec")} />
-        </Menu>
-      );
-    }
-    const choice = async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Menu" }));
-      fireEvent.click(await screen.findByRole("menuitem", { name: "What to show" }));
-      return screen.findByRole("menuitemradio", { name: "Full" });
-    };
-    const view = render(<Controls />);
-    const full = await choice();
-    expect(full.getAttribute("aria-checked")).toBe("false");
-    fireEvent.click(full);
-    view.unmount();
-    render(<Controls />);
-    expect((await choice()).getAttribute("aria-checked")).toBe("true");
   });
 
   test("recognizes only direct checks and shows their exit result", () => {
@@ -1604,6 +1581,30 @@ describe("the timeline in the app", () => {
     [...region.querySelectorAll("time")].map((element) => element.textContent);
 
   describe("the conversation", () => {
+    test("saved display choices update the open session and follow to another session", async () => {
+      const thinking = {
+        id: "th",
+        kind: "thinking",
+        text: "Compare the totals",
+        time: T0,
+        streaming: false,
+      } as const;
+      const { source } = setUp({ sessions: [session("a"), session("b")], items: [thinking] });
+      source.write("b", thinking);
+      act(() => writeSavedSetting("reader.mode", "Full"));
+      const first = within(await open());
+      expect(first.getByText("Reasoning summary")).toBeTruthy();
+      expect(first.queryByText(thinking.text)).toBeNull();
+      act(() => writeSavedSetting("reader.expandReasoning", true));
+      expect(first.getByText(thinking.text)).toBeTruthy();
+      act(() => writeSavedSetting("reader.mode", "Minimal"));
+      expect(first.queryByText("Reasoning summary")).toBeNull();
+      const second = within(await open("b"));
+      expect(second.queryByText("Reasoning summary")).toBeNull();
+      act(() => writeSavedSetting("reader.mode", "Full"));
+      expect(second.getByText(thinking.text)).toBeTruthy();
+    });
+
     test("is a region named Conversation that is a tab stop, with an article per item, messages in Markdown, a mark for a change of model, and each turn end outcome", async () => {
       const { source } = setUp({
         items: [

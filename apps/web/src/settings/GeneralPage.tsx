@@ -1,3 +1,4 @@
+import { savedSettings } from "@whaleshark/protocol";
 import { useSavedSetting } from "../saved-settings";
 import { codeFontLabels, codeFonts, fontPresetLabels, fontPresets, modeLabels } from "../theme";
 import { Select } from "../ui/SearchSelect";
@@ -13,6 +14,15 @@ const modeOptions = (["light", "dark", "system"] as const).map((mode) => ({
   value: mode,
   label: modeLabels[mode],
 }));
+const readerOptions = savedSettings["reader.mode"].values.map((mode) => ({
+  value: mode,
+  label: mode,
+}));
+const readerDescriptions = {
+  Minimal: "Hide progress updates, tool calls and reasoning",
+  Balanced: "Group related steps to keep replies easy to scan",
+  Full: "Show progress updates and tool calls in detail",
+};
 const fontItems = fontPresets.map((font) => ({ value: font, label: fontPresetLabels[font] }));
 const codeFontItems = codeFonts.map((font) => ({ value: font, label: codeFontLabels[font] }));
 
@@ -64,6 +74,7 @@ export function GeneralPage() {
         <PixelSetting setting="messageTextSize" name="Message size" />
         <PixelSetting setting="codeTextSize" name="Code size" />
       </SettingsGroup>
+      <ConversationSettings />
       <SettingsGroup title="Sidebar">
         <SidebarEntriesSetting />
       </SettingsGroup>
@@ -76,6 +87,43 @@ export function GeneralPage() {
         ))}
       </SettingsGroup>
     </SettingsPageBody>
+  );
+}
+
+function ConversationSettings() {
+  const [mode, setMode] = useSavedSetting("reader.mode");
+  const [expand, setExpand] = useSavedSetting("reader.expandReasoning");
+  return (
+    <SettingsGroup title="Conversations" caption="Only in this app">
+      <SettingsRow
+        name="What to show"
+        description={readerDescriptions[mode]}
+        control={(id) => (
+          <SegmentedControl
+            aria-labelledby={id}
+            options={readerOptions}
+            value={mode}
+            onValueChange={setMode}
+          />
+        )}
+      />
+      <SettingsRow
+        name="Expand reasoning"
+        description={
+          mode === "Minimal"
+            ? "Reasoning is hidden in Minimal"
+            : "Open reasoning summaries by default"
+        }
+        control={(id) => (
+          <Switch
+            aria-labelledby={id}
+            disabled={mode === "Minimal"}
+            checked={expand}
+            onCheckedChange={setExpand}
+          />
+        )}
+      />
+    </SettingsGroup>
   );
 }
 

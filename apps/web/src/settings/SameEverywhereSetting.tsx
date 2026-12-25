@@ -7,7 +7,7 @@ export function SameEverywhereSetting() {
   return (
     <SettingsRow
       name="Same settings on all my devices"
-      description="Sizes, the microphone and notifications stay as they are on this device"
+      description="Conversation display, sizes, the microphone and notifications stay on this device"
       control={(id) => <Switch aria-labelledby={id} checked={on} onCheckedChange={setOn} />}
     />
   );

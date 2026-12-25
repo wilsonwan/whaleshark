@@ -81,6 +81,23 @@ test("a setting of the device has no stamp and is neither sent nor taken", async
   expect(sent(server)).toEqual([]);
 });
 
+test("conversation display stays in this app even when sharing settings", async () => {
+  const server = await connect([
+    setting("reader.mode", "Minimal"),
+    setting("reader.expandReasoning", true),
+  ]);
+  expect(readSavedSetting("sameEverywhere")).toBe(true);
+  expect(readSavedSetting("reader.mode")).toBe("Balanced");
+  expect(readSavedSetting("reader.expandReasoning")).toBe(false);
+  writeSavedSetting("reader.mode", "Full");
+  writeSavedSetting("reader.expandReasoning", true);
+  writeSavedSetting("theme", "dark");
+  await quiet();
+  expect(stored("reader.mode")).toEqual({ value: "Full" });
+  expect(stored("reader.expandReasoning")).toEqual({ value: true });
+  expect(sent(server)).toEqual([[["theme", "dark"]]]);
+});
+
 test("a computer named by an id of this device is not sent until it has one of its own", async () => {
   const server = await connect([]);
   writeSavedSetting("dictation.modelComputer", "0123456789ab");

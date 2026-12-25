@@ -1,9 +1,9 @@
+import type { SavedSettingValue } from "@whaleshark/protocol";
 import { startsTurn, type TimelineItem, type ToolCall, type UserMessage } from "./model";
 import type { EditCall } from "./EditCards";
 import type { ModelList } from "../new-session/models";
 
-export const modes = ["Minimal", "Balanced", "Full"] as const;
-export type Mode = (typeof modes)[number];
+export type Mode = SavedSettingValue<"reader.mode">;
 export type FileCall = ToolCall & { tool: Extract<ToolCall["tool"], { kind: "read" | "edit" }> };
 export type ReaderRow =
   | {

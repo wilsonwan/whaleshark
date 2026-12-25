@@ -27,6 +27,12 @@ export const settingsItems: readonly SettingsItem[] = [
   { page: "general", name: "Code size", terms: "text px" },
   {
     page: "general",
+    name: "What to show",
+    terms: "conversations session mode minimal balanced full progress tool calls",
+  },
+  { page: "general", name: "Expand reasoning", terms: "conversations session thinking summaries" },
+  {
+    page: "general",
     name: "At the top",
     terms: "sidebar entries at the top order hide forge bots automations",
   },

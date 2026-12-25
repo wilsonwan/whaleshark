@@ -231,6 +231,8 @@ object SettingNames {
             "interfaceSize",
             "messageTextSize",
             "codeTextSize",
+            "reader.mode",
+            "reader.expandReasoning",
             "sidebar.width",
             "tools.width",
             "changes.wrap",

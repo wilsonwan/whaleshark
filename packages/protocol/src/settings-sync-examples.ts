@@ -137,6 +137,8 @@ export const forEveryDeviceExamples: readonly {
   { name: "theme", value: "a value of a later version", everywhere: true },
   { name: "later.version", value: { any: ["thing"] }, everywhere: true },
   { name: "messageTextSize", value: 16, everywhere: false },
+  { name: "reader.mode", value: "Full", everywhere: false },
+  { name: "reader.expandReasoning", value: true, everywhere: false },
   { name: "notify.finished", value: "off", everywhere: false },
   { name: "dictation.modelComputer", value: server, everywhere: true },
   { name: "dictation.modelComputer", value: "session", everywhere: true },
