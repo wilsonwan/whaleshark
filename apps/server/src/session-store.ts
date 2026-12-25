@@ -505,14 +505,14 @@ export class SessionStore {
       "SELECT seq, id, rev, open, body FROM timeline_items WHERE session_id = ? AND id = ?",
     );
     this.#queue = db.prepare(
-      "SELECT id, kind, at, sender, ceiling, hops, schedule_id, job_id, watch_number FROM queue_entries WHERE session_id = ? ORDER BY position",
+      "SELECT id, kind, at, coalesce(sender, sender_away) AS sender, ceiling, hops, schedule_id, job_id, watch_number FROM queue_entries WHERE session_id = ? ORDER BY position",
     );
     this.#queueTexts = db.prepare(
-      "SELECT id, kind, text, at, sender, ceiling, hops, schedule_id, job_id, watch_number FROM queue_entries WHERE session_id = ? ORDER BY position",
+      "SELECT id, kind, text, at, coalesce(sender, sender_away) AS sender, ceiling, hops, schedule_id, job_id, watch_number FROM queue_entries WHERE session_id = ? ORDER BY position",
     );
     this.#entryText = db.prepare("SELECT text FROM queue_entries WHERE session_id = ? AND id = ?");
     this.#insertEntry = db.prepare(
-      "INSERT INTO queue_entries (session_id, id, position, kind, text, at, sender, ceiling, hops, schedule_id, job_id, watch_number) VALUES (?, ?, (SELECT coalesce(max(position), 0) + 1 FROM queue_entries WHERE session_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO queue_entries (session_id, id, position, kind, text, at, sender, sender_away, ceiling, hops, schedule_id, job_id, watch_number) VALUES (?, ?, (SELECT coalesce(max(position), 0) + 1 FROM queue_entries WHERE session_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     this.#placeEntry = db.prepare(
       "UPDATE queue_entries SET position = ?, kind = ? WHERE session_id = ? AND id = ?",
@@ -854,6 +854,8 @@ export class SessionStore {
   }
 
   #addEntry(sessionId: string, entry: QueuedEntry & { text: string }): void {
+    const sender = entry.origin?.session ?? null;
+    const isAway = sender !== null && readAwaySession(sender) !== undefined;
     this.#insertEntry.run(
       sessionId,
       entry.id,
@@ -861,7 +863,8 @@ export class SessionStore {
       entry.kind,
       entry.text,
       entry.at,
-      entry.origin?.session ?? null,
+      sender !== null && !isAway ? sender : null,
+      isAway ? sender : null,
       entry.origin?.ceiling ?? null,
       entry.origin?.hops ?? null,
       entry.schedule ?? null,
@@ -909,7 +912,7 @@ export class SessionStore {
   steerEntry(sessionId: string, id: string): void {
     this.db
       .prepare(
-        "UPDATE queue_entries SET kind = 'steer', sender = NULL, ceiling = NULL, hops = NULL WHERE session_id = ? AND id = ?",
+        "UPDATE queue_entries SET kind = 'steer', sender = NULL, sender_away = NULL, ceiling = NULL, hops = NULL WHERE session_id = ? AND id = ?",
       )
       .run(sessionId, id);
     this.#bumpQueue.run(sessionId);

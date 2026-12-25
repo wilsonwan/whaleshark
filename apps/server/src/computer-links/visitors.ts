@@ -164,6 +164,8 @@ export class Visitors {
       session: (id: string) => (id === visitor ? self() : own.session(id)),
       depth: (id: string) =>
         id === visitor ? (this.#claims.get(visitor)?.depth ?? 0) : own.depth(id),
+      checkMode: (caller: string, target: string) =>
+        target === visitor ? mode() : own.checkMode(caller, target),
       computers: undefined,
     } satisfies Conversation;
   }
@@ -309,14 +311,12 @@ const hasFiles = (input: unknown) =>
 function lastTurn(conversation: Conversation, id: string): { report?: string; error?: string } {
   const { items } = conversation.fetch(id, undefined);
   const newest = [...items].reverse();
-  const end = newest.findIndex((item) => item.kind === "turn-end");
-  const ended = newest[end];
-  if (ended?.kind !== "turn-end") return {};
-  const before = newest.slice(end + 1);
-  const start = before.findIndex((item) => item.kind === "turn-end");
-  const said = before.slice(0, start < 0 ? undefined : start).find((item) => item.kind === "agent");
+  const start = newest.findIndex((item) => item.kind === "user");
+  const turn = start < 0 ? newest : newest.slice(0, start);
+  const said = turn.find((item) => item.kind === "agent");
+  const ended = turn.find((item) => item.kind === "turn-end");
   return {
     ...(said?.kind === "agent" && { report: said.text }),
-    ...(ended.error !== undefined && { error: ended.error }),
+    ...(ended?.kind === "turn-end" && ended.error !== undefined && { error: ended.error }),
   };
 }

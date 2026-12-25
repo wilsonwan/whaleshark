@@ -1104,6 +1104,7 @@ export const migrations: readonly Migration[] = [
       db.exec(`
         ALTER TABLE sessions ADD COLUMN started_away TEXT;
         ALTER TABLE sessions ADD COLUMN started_away_depth INTEGER;
+        ALTER TABLE queue_entries ADD COLUMN sender_away TEXT;
         CREATE INDEX sessions_started_away ON sessions (started_away) WHERE started_away IS NOT NULL;
         CREATE TABLE away_sessions (
           id TEXT PRIMARY KEY,

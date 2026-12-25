@@ -5262,14 +5262,14 @@ export class Sessions implements ToolSessions {
   }
 
   /** Shows a run of work on another computer in the session that started it, or its next state. */
-  showAwayRun(starter: string, child: string, content: Subagent, run?: AwayRun) {
+  showAwayRun(starter: string, content: Subagent, run?: AwayRun) {
     const live = this.#get(starter);
     const now = this.#clock.now();
     const next = { ...live.record };
     let shown = run;
     live.timeline.commit(() => {
       if (run) live.timeline.finishChild(run, content, now);
-      else shown = live.timeline.startChild(child, content, now);
+      else shown = live.timeline.startChild(undefined, content, now);
       next.seq = live.timeline.seq;
       this.#store.updateSession(next);
     });

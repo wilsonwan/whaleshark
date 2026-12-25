@@ -613,7 +613,7 @@ export class AwayWork implements ToolComputers {
       }),
       on: { computer: row.computer, name: this.#nameOf(row.computer), session: row.session },
     };
-    return sessions().showAwayRun(row.starter, row.id, content, run);
+    return sessions().showAwayRun(row.starter, content, run);
   }
 }
 

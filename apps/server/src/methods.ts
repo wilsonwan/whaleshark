@@ -68,7 +68,7 @@ import { Hider } from "./guests/hide.ts";
 import { unitLauncher, type Launcher } from "./guests/launch.ts";
 import { AwayStore } from "./computer-links/away-store.ts";
 import { describe } from "./computer-links/describe.ts";
-import { ComputerLinks } from "./computer-links/index.ts";
+import { ComputerLinks, type LinkedWork } from "./computer-links/index.ts";
 import { Hub } from "./hub/index.ts";
 import { readServerId, type Machine } from "./machine.ts";
 import { createMcpHandlers } from "./mcp/handlers.ts";
@@ -227,6 +227,8 @@ export interface HandlerOptions {
   maxSessions: number;
   /** The production limit when absent. */
   maxQueued?: number;
+  /** What stands in for the links to other computers in a test. */
+  linkedWork?: (work: LinkedWork) => Pick<ComputerLinks, "computers" | "awaySessions">;
   /** The clock of the sessions. The system's unless a test gives a fake. */
   sessionClock?: SessionClock;
   idleCloseMs: number;
@@ -518,7 +520,7 @@ function serverHandlers(
   });
   const toolConversation = (): Conversation => ({
     ...sessions.conversation(),
-    computers: computerLinks.computers,
+    computers: linkedWork.computers,
     schedules,
     projects,
     agents: conversation()["agents.list"],
@@ -601,8 +603,8 @@ function serverHandlers(
     archivedCount: (count) => parts.machine.setArchivedSessions(count),
     shared: (id) => guests?.shared(id),
     away: {
-      caller: (id) => computerLinks.awaySessions.caller(id),
-      running: (starter) => computerLinks.awaySessions.running(starter),
+      caller: (id) => linkedWork.awaySessions.caller(id),
+      running: (starter) => linkedWork.awaySessions.running(starter),
     },
     archived: (id) => {
       browser.withdraw(id);
@@ -1130,6 +1132,30 @@ function serverHandlers(
       network: ownNetwork,
     }),
   );
+  const work: LinkedWork = {
+    store: new AwayStore(parts.db),
+    conversation: toolConversation,
+    sessions: () => sessions,
+    toolSessions: () => sessions,
+    project: async (id) => {
+      await shared.ready();
+      return projects.get(id);
+    },
+    projects: () => projects.inOrder(),
+    projectWith: (key) => shared.withKey(key),
+    repository: async (target) => (await git.status({ target })).repository,
+    hearsGuests: (session) => guests?.hearsGuests(session) ?? false,
+    describe: async () => {
+      await shared.ready();
+      const { agents } = await toolConversation().agents();
+      const working = sessions
+        .conversation()
+        .active()
+        .filter(({ data }) => data.state === "working");
+      return describe(projects.inOrder(), agents, working.length);
+    },
+    observe: (changed) => parts.directory.observeSessions({ changed, log: parts.log }),
+  };
   const computerLinks = new ComputerLinks({
     id: readServerId(parts.db),
     dataDir: parts.dataDir,
@@ -1140,31 +1166,9 @@ function serverHandlers(
     addresses: () => others.addresses(),
     displayName: () => settings.values.displayName,
     account: options.phones,
-    work: {
-      store: new AwayStore(parts.db),
-      conversation: toolConversation,
-      sessions: () => sessions,
-      toolSessions: () => sessions,
-      project: async (id) => {
-        await shared.ready();
-        return projects.get(id);
-      },
-      projects: () => projects.inOrder(),
-      projectWith: (key) => shared.withKey(key),
-      repository: async (target) => (await git.status({ target })).repository,
-      hearsGuests: (session) => guests?.hearsGuests(session) ?? false,
-      describe: async () => {
-        await shared.ready();
-        const { agents } = await toolConversation().agents();
-        const working = sessions
-          .conversation()
-          .active()
-          .filter(({ data }) => data.state === "working");
-        return describe(projects.inOrder(), agents, working.length);
-      },
-      observe: (changed) => parts.directory.observeSessions({ changed, log: parts.log }),
-    },
+    work,
   });
+  const linkedWork = options.linkedWork?.(work) ?? computerLinks;
   hub.useLinks(computerLinks);
   parts.onStop(() => computerLinks.stop());
   computerLinks.start();
