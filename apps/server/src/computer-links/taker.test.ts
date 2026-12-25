@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { linksSocketName, memberGreeting } from "../hub/program.ts";
 import { TestClock } from "../test-sessions.ts";
 import { maxLinesPerMinute, Taker } from "./taker.ts";
-import { maxLinkLineBytes, silentMs } from "./wire.ts";
+import { linkVersion, maxLinkLineBytes, silentMs } from "./wire.ts";
 
 const lineId = "a".repeat(32);
 let folder: string;
@@ -31,6 +31,8 @@ beforeEach(async () => {
     seen: () => {},
     addresses: async () => addresses,
     ended: (computer) => left.push(computer),
+    run: async () => ({ text: "{}" }),
+    all: () => ({ news: [], isWhole: true }),
   });
   await taker.open(true);
 });
@@ -68,6 +70,14 @@ test("a line that nobody knows is closed without a word", async () => {
 test("a later version of the other computer gets the version that both know", async () => {
   const lamp = await call();
   lamp.say('{"link":9,"new":true}\n{"do":"here"}\n');
+  await expect
+    .poll(lamp.got)
+    .toBe(`{"is":"open","link":${linkVersion}}\n{"is":"told","count":0}\n{"is":"here"}\n`);
+});
+
+test("an earlier version of the other computer hears nothing that it does not know", async () => {
+  const lamp = await call();
+  lamp.say('{"link":1}\n{"do":"here"}\n');
   await expect.poll(lamp.got).toBe(`${open}{"is":"here"}\n`);
 });
 

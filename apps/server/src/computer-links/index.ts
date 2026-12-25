@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   errorCode,
   maxHubMembers,
+  readAwaySession,
   type ComputerLinks as LinksState,
   type ForwardRequest,
   type ParsedParams,
@@ -36,10 +37,15 @@ import {
 import { linkTakeCommand } from "../phones/program.ts";
 import type { SessionClock } from "../timeline.ts";
 import { runsInWsl } from "../wsl.ts";
+import type { AwayWork as SessionsAway } from "../sessions.ts";
+import type { ToolComputers } from "../tools/session-tools.ts";
+import type { ToolSessions } from "../tools/catalogue.ts";
+import { AwayWork, type AwayWorkOptions, type LinkedComputer } from "./away-work.ts";
 import { HubWay } from "./hub-way.ts";
 import { PeerLine } from "./peer-line.ts";
 import { LinkStore, type From, type To } from "./store.ts";
 import { Taker } from "./taker.ts";
+import { Visitors, type VisitorsOptions } from "./visitors.ts";
 import { inWindows, otherHome, peerProblem } from "./words.ts";
 
 type LinkHandlers = Pick<Handlers, Extract<keyof Handlers, `computerLinks.${string}`>>;
@@ -60,6 +66,16 @@ export interface HubForLinks {
   connect: (computer: string, request: ForwardRequest) => void;
 }
 
+/** What the links need of the sessions. */
+export type LinkedWork = Omit<AwayWorkOptions, "clock" | "log" | "linked"> &
+  Omit<
+    VisitorsOptions,
+    "clock" | "log" | "conversation" | "most" | "isLinked" | "send" | "sessions"
+  > & {
+    toolSessions: () => ToolSessions;
+    observe: (changed: Visitors["changed"]) => void;
+  };
+
 export interface ComputerLinksOptions {
   id: string;
   dataDir: string;
@@ -71,6 +87,7 @@ export interface ComputerLinksOptions {
   /** Where this computer can be reached now. */
   addresses: () => Promise<Address[]>;
   leadsElsewhere?: ((address: Address) => boolean) | undefined;
+  work: LinkedWork;
   account: Account | undefined;
   inWsl?: boolean | undefined;
   network?: (() => string) | undefined;
@@ -90,6 +107,8 @@ export class ComputerLinks {
   readonly #closed: string | undefined;
   readonly #taker: Taker;
   readonly #hubWay: HubWay;
+  readonly #visitors: Visitors;
+  readonly #away: AwayWork;
   readonly #lines = new Map<string, PeerLine>();
   readonly #followers = new Set<(state: LinksState) => void>();
   readonly #stop = new AbortController();
@@ -112,7 +131,19 @@ export class ComputerLinks {
       connect: () => (hub.isHub ? hub.connect : undefined),
       start,
     });
+    this.#visitors = new Visitors({
+      ...options.work,
+      sessions: options.work.toolSessions,
+      clock,
+      log,
+      most: () => this.#store.kept.most,
+      isLinked: (computer) => this.#mayUseThis(computer),
+      send: (computer, news) => this.#taker.tell(computer, news),
+    });
+    this.#away = new AwayWork({ ...options.work, clock, log, linked: () => this.#linked() });
     this.#taker = new Taker({
+      run: (computer, asked, signal) => this.#visitors.run(computer, asked, signal),
+      all: (computer) => this.#visitors.all(computer),
       dataDir,
       clock,
       log,
@@ -123,7 +154,32 @@ export class ComputerLinks {
     });
   }
 
+  /** What the session tools of the agents here may use. */
+  get computers(): ToolComputers {
+    return this.#away;
+  }
+
+  /** What sessions of other computers may do with the ones here. */
+  readonly awaySessions: SessionsAway = {
+    caller: (id) =>
+      readAwaySession(id)?.role === "from" ? this.#visitors.caller(id) : this.#away.caller(id),
+    running: (starter) => this.#away.running(starter),
+  };
+
+  #mayUseThis(computer: string): boolean {
+    const { takes, from, hub } = this.#store.kept;
+    return takes && hub === this.#options.hub.id && from.some((one) => one.computer === computer);
+  }
+
+  #linked(): LinkedComputer[] {
+    return this.#store.kept.to.map(({ computer, name }) => {
+      const line = this.#lines.get(computer);
+      return { computer, name, line, message: peerProblem(line?.state ?? "new", name) };
+    });
+  }
+
   start(): void {
+    this.#options.work.observe((previous, current) => this.#visitors.changed(previous, current));
     this.#matchLines();
     this.hubChanged();
     for (const to of this.#store.kept.to) this.#connect(to);
@@ -134,6 +190,7 @@ export class ComputerLinks {
     this.#stop.abort();
     for (const line of this.#lines.values()) line.stop();
     this.#lines.clear();
+    this.#away.stop();
     await this.#taker.open(false);
   }
 
@@ -160,8 +217,9 @@ export class ComputerLinks {
   }
 
   #state(): LinksState {
-    const { uses, takes, to, from, out } = this.#store.kept;
+    const { uses, takes, most, to, from, out } = this.#store.kept;
     return {
+      ...(most && { most }),
       hub: this.#options.hub.id,
       uses,
       takes,
@@ -212,7 +270,7 @@ export class ComputerLinks {
       throw new MethodError(errorCode.notAllowed, "This computer takes no work from others.");
   }
 
-  #switch({ hub, uses, takes }: ParsedParams<"computerLinks.switch">): void {
+  #switch({ hub, uses, takes, most }: ParsedParams<"computerLinks.switch">): void {
     if (uses === false) this.#dropTo(() => true);
     if (takes === false) this.#dropFrom(() => true);
     if (uses || takes) this.#checkHub(hub);
@@ -222,6 +280,7 @@ export class ComputerLinks {
       hub: this.#options.hub.id,
       ...(uses !== undefined && { uses }),
       ...(takes !== undefined && { takes }),
+      ...(most !== undefined && { most: most ?? undefined }),
     });
     void this.#taker.open(this.#store.kept.takes);
     this.#changed();
@@ -316,7 +375,11 @@ export class ComputerLinks {
       },
       hubWay: this.#hubWay,
       network,
-      changed: () => this.#changed(),
+      changed: () => {
+        this.#away.lineChanged(computer, this.#lines.get(computer)?.state === "open");
+        this.#changed();
+      },
+      said: (message) => this.#away.said(computer, message),
       ended: () => this.#dropTo((to) => to.computer === computer),
       start,
       random,
@@ -363,6 +426,7 @@ export class ComputerLinks {
       this.#options.log(`Ended the use of the computer ${computer}`);
     }
     this.#store.change({ to: this.#store.kept.to.filter((to) => !gone.includes(to)) });
+    for (const { computer } of gone) this.#away.unlinked(computer);
     this.#changed();
   }
 

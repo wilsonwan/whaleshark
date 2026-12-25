@@ -19,7 +19,8 @@ your own computers.
   your computers, it sees which device reaches which computer, when and how much, and never what.
 - If you [let your computers work for each other](hub.md#let-your-computers-work-for-each-other), they
   speak with each other over SSH, directly or through the hub, which cannot read it. Your app gives each
-  the public key of the other. The private halves stay where they were made.
+  the public key of the other. The private halves stay where they were made. The agents of a computer that
+  may use another one can read its sessions and the names of its projects. What they write goes to it.
 - If you let [a guest](guests.md) watch a session, what that session says goes to their browser. Nobody
   can until you make a link. With **Anyone with the link** it goes through servers of Tailscale, which
   cannot read it.

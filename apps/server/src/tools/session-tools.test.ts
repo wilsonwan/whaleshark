@@ -17,6 +17,7 @@ const catalogue = catalogueOf(firstTools());
 test("all session tools load through find_tools and have strict bounded schemas", () => {
   expect(sessionTools.map((tool) => tool.name)).toEqual([
     "agent_list",
+    "computer_list",
     "project_list",
     "session_start",
     "session_list",

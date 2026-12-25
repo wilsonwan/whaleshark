@@ -243,6 +243,7 @@ export const attributes = {
   ]),
   "db.collection.name": one([
     "attachments",
+    "away_sessions",
     "background_work",
     "favorite_models",
     "forge_seen",

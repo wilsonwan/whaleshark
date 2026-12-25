@@ -1097,6 +1097,30 @@ export const migrations: readonly Migration[] = [
       db.exec("ALTER TABLE sessions ADD COLUMN kept INTEGER NOT NULL DEFAULT 0;");
     },
   },
+  {
+    number: 56,
+    name: "keep the sessions that work for another computer or on one",
+    run(db) {
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN started_away TEXT;
+        ALTER TABLE sessions ADD COLUMN started_away_depth INTEGER;
+        ALTER TABLE sessions ADD COLUMN guided_away INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE queue_entries ADD COLUMN sender_away TEXT;
+        CREATE INDEX sessions_started_away ON sessions (started_away) WHERE started_away IS NOT NULL;
+        CREATE TABLE away_sessions (
+          id TEXT PRIMARY KEY,
+          starter TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+          computer TEXT NOT NULL,
+          session TEXT NOT NULL,
+          is_child INTEGER NOT NULL,
+          created INTEGER NOT NULL,
+          is_working INTEGER NOT NULL,
+          news TEXT NOT NULL,
+          run TEXT
+        ) STRICT;
+        CREATE INDEX away_sessions_starter ON away_sessions (starter, created DESC);`);
+    },
+  },
 ];
 
 /**

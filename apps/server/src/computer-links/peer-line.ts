@@ -15,6 +15,7 @@ import {
   linkVersion,
   maxLinkLineBytes,
   readSaid,
+  toolsVersion,
   written,
   type Asked,
   type Said,
@@ -54,11 +55,16 @@ export interface PeerLineOptions {
   hubWay: Pick<HubWay, "open">;
   network: () => string;
   changed: () => void;
+  said: (message: Extract<Said, { is: "news" | "told" }>) => void;
   /** Its person ended the link there. */
   ended: () => void;
   start?: typeof startSsh | undefined;
   random?: (() => number) | undefined;
 }
+
+/** `lost` when the line broke, so that nobody knows whether the other computer did it. */
+export type PeerAnswer = { text: string } | { error: string } | { lost: "away" | "broke" | "late" };
+type Question = Pick<Extract<Asked, { do: "ask" }>, "tool" | "claim" | "input">;
 
 /** The connection of this computer to one whose work its agents may ask for. */
 export class PeerLine {
@@ -72,6 +78,9 @@ export class PeerLine {
   #watch: unknown;
   #looked: { at: number; network: string };
   #saidHereAt = 0;
+  readonly #calls = new Map<number, (answer: PeerAnswer) => void>();
+  #lastCall = 0;
+  #version = 0;
   #isStopped = false;
 
   constructor(options: PeerLineOptions) {
@@ -83,6 +92,35 @@ export class PeerLine {
 
   get state(): PeerState {
     return this.#state;
+  }
+
+  /** Whether the computer there is too old to run tools for this one. */
+  get isOld(): boolean {
+    return this.#state === "open" && this.#version < toolsVersion;
+  }
+
+  ask(question: Question, limitMs: number, signal?: AbortSignal): Promise<PeerAnswer> {
+    if (!this.#child || this.isOld) return Promise.resolve({ lost: "away" });
+    const id = ++this.#lastCall;
+    const { clock } = this.#options;
+    return new Promise((resolve) => {
+      const done = (answer: PeerAnswer) => {
+        if (!this.#calls.delete(id)) return;
+        clock.clearTimeout(late);
+        signal?.removeEventListener("abort", cancel);
+        resolve(answer);
+      };
+      const drop = () => {
+        this.#send({ do: "cancel", id });
+        done({ lost: "late" });
+      };
+      const cancel = () => drop();
+      const late = clock.setTimeout(drop, limitMs);
+      this.#calls.set(id, done);
+      signal?.addEventListener("abort", cancel, { once: true });
+      this.#send({ do: "ask", id, ...question });
+      if (signal?.aborted) cancel();
+    });
   }
 
   /** Tries again now, for example because there is another way to the hub. */
@@ -106,6 +144,7 @@ export class PeerLine {
       this.#child.stdin.end();
       this.#child = undefined;
       this.#running = undefined;
+      this.#loseCalls();
       clock.setTimeout(() => leaving.abort(), goodbyeMs);
     } else this.#cut();
   }
@@ -118,6 +157,11 @@ export class PeerLine {
     this.#running?.abort();
     this.#running = undefined;
     this.#child = undefined;
+    this.#loseCalls();
+  }
+
+  #loseCalls(): void {
+    for (const lose of this.#calls.values()) lose({ lost: "broke" });
   }
 
   #say(state: PeerState): void {
@@ -218,8 +262,12 @@ export class PeerLine {
           clock.clearTimeout(late);
           openedAt = clock.now();
           this.#child = child;
+          this.#version = said.link;
           this.#say("open");
         } else if (said.is === "at") this.#options.way.told?.(said.addresses);
+        else if (said.is === "answer") this.#calls.get(said.id)?.({ text: said.text });
+        else if (said.is === "refusal") this.#calls.get(said.id)?.({ error: said.error });
+        else if (said.is === "news" || said.is === "told") this.#options.said(said);
       };
       const opened = (child: ChildProcessWithoutNullStreams, rest: Buffer) => {
         const reader = new LineReader(maxLinkLineBytes);

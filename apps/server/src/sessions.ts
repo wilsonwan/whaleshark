@@ -56,6 +56,7 @@ import {
   maxPlanSteps,
   promptSuggestionSchema,
   trustWhyText,
+  readAwaySession,
 } from "@whaleshark/protocol";
 import type {
   ReportedContent,
@@ -381,6 +382,7 @@ export interface SessionsOptions {
   archivedCount?: (count: number) => void;
   /** How guests may watch a session now, or undefined when none may. */
   shared?: (id: string) => { links: number; watching: number } | undefined;
+  away?: AwayWork;
   archived?: (id: string) => void;
   agentChanged?: (id: string) => void;
   modeChanged?: (id: string) => void;
@@ -389,6 +391,20 @@ export interface SessionsOptions {
   /** Closes the terminals of a session. It never rejects. */
   closeTerminals?: (sessionId: string, removal?: boolean) => Promise<void>;
   presence?: Pick<WorktreePresence, "present">;
+}
+
+/** A session on another computer, as this server lets it act here. */
+export interface AwayCaller {
+  mode: PermissionMode;
+  hops: number;
+  depth: number;
+}
+
+export interface AwayWork {
+  /** Undefined when nothing from that computer may act here. */
+  caller(id: string): AwayCaller | undefined;
+  /** How many subagents of a session work on other computers now. */
+  running(starter: string): number;
 }
 
 interface TurnStart {
@@ -685,6 +701,7 @@ export class Sessions implements ToolSessions {
   #depth(record: SessionRecord) {
     let depth = 0;
     while (record.startedBy && depth < 8) {
+      if (readAwaySession(record.startedBy)) return depth + 1 + (record.awayDepth ?? 0);
       record = this.#get(record.startedBy).record;
       depth++;
     }
@@ -697,7 +714,7 @@ export class Sessions implements ToolSessions {
 
   #place(parent: string, child?: string, own?: ChildStart) {
     const limit = this.#limit("subagentsRunning");
-    let count = 0;
+    let count = this.#options.away?.running(parent) ?? 0;
     for (const live of this.#sessions.values()) {
       if (live.record.parent === parent && live.record.id !== child && (live.turn || live.hold))
         count++;
@@ -763,9 +780,40 @@ export class Sessions implements ToolSessions {
     return live.record.mode;
   }
 
+  #awayCaller(id: string): AwayCaller | undefined {
+    if (!readAwaySession(id)) return undefined;
+    const caller = this.#options.away?.caller(id);
+    if (caller) return caller;
+    throw new ActionError(errorCode.notAllowed, "That computer may not use this one any more");
+  }
+
+  /** Whether another computer has a say in what the session does now. */
+  #isGuidedFromAway(id: string): boolean {
+    let live = this.#find(id);
+    for (let depth = 0; live && depth <= 8; depth++) {
+      const { startedBy } = live.record;
+      if (live.record.guidedFromAway || (startedBy && readAwaySession(startedBy))) return true;
+      live = startedBy ? this.#find(startedBy) : undefined;
+    }
+    return false;
+  }
+
+  #guides(origin: string | undefined): boolean {
+    if (origin === undefined) return false;
+    const away = readAwaySession(origin);
+    return away ? away.role === "from" : this.#isGuidedFromAway(origin);
+  }
+
+  /** Only a message of the person ends it. */
+  #staysGuided({ record }: Live, input: TurnInput): boolean {
+    if (input.kind !== "message") return !!record.guidedFromAway;
+    if (input.origin) return !!record.guidedFromAway || this.#guides(input.origin.session);
+    return !!input.automatic && !!record.guidedFromAway;
+  }
+
   #ceiling(caller: string, mode: PermissionMode, original?: PermissionMode) {
     this.#refuseClaim(caller);
-    const current = this.#mode(this.#get(caller));
+    const current = this.#awayCaller(caller)?.mode ?? this.#mode(this.#get(caller));
     const ceiling = original && higher(current, original) ? original : current;
     if (higher(mode, ceiling))
       throw new ActionError(
@@ -777,7 +825,7 @@ export class Sessions implements ToolSessions {
 
   #message(caller: string, mode: PermissionMode, original?: PermissionMode) {
     const ceiling = this.#ceiling(caller, mode, original);
-    const hops = this.#get(caller).hops + 1;
+    const hops = (this.#awayCaller(caller) ?? this.#get(caller)).hops + 1;
     if (hops > 8)
       throw new SessionLimitError(
         errorCode.limitReached,
@@ -787,7 +835,7 @@ export class Sessions implements ToolSessions {
   }
 
   #forwarded(caller: string, text: string, limit: number) {
-    const clean = this.#get(caller).secrets.scrub(text);
+    const clean = readAwaySession(caller) ? text : this.#get(caller).secrets.scrub(text);
     if (characters(clean) > limit)
       throw new ActionError(
         "invalid_input",
@@ -803,6 +851,10 @@ export class Sessions implements ToolSessions {
       adapter: (agent: string) => this.adapter(agent),
       starts: this.#starts,
       depth: (id: string) => this.#depth(this.#get(id).record),
+      hops: (id: string) => this.#get(id).hops,
+      isHere: (id: string) => this.#store.session(id) !== undefined,
+      isGuidedFromAway: (id: string) => this.#isGuidedFromAway(id),
+      isFromForge: (id: string) => this.#store.hasForgeItem(id),
       listWorktrees: (project: string, before?: ArchivedPlace) =>
         this.#store.listWorktrees(project, before),
       requestMove: (
@@ -1153,6 +1205,7 @@ export class Sessions implements ToolSessions {
       id: randomUUID(),
       project: params.project,
       startedBy: source?.session ?? null,
+      ...(source && { awayDepth: this.#awayCaller(source.session)?.depth }),
       schedule: schedule?.id,
       parent: source?.childStart?.parent ?? null,
       agent: params.agent,
@@ -3639,7 +3692,7 @@ export class Sessions implements ToolSessions {
   #refuseClaim(id: string) {
     if (!this.#claims.size) return;
     let at: string | null | undefined = id;
-    for (let depth = 0; at && depth <= 8; depth++) {
+    for (let depth = 0; at && depth <= 8 && !readAwaySession(at); depth++) {
       if (this.#claims.has(at)) throw changeInProgress();
       at = this.#get(at).record.parent;
     }
@@ -4636,7 +4689,7 @@ export class Sessions implements ToolSessions {
       const parent = this.#get(next.parent);
       const title = this.#childTitle(live, parent);
       const line = `Subagent "${title}" (${next.id}) is waiting for an answer to question ${open.id}. Use subagent_read to see it and session_answer to answer it.`;
-      this.#push(live, parent, { text: line, notice: line });
+      this.#push(live.record.id, parent, { text: line, notice: line });
     }
     this.#options.log(`Opened the ${request.kind} ${request.id} in session ${live.record.id}`);
   }
@@ -5153,7 +5206,7 @@ export class Sessions implements ToolSessions {
       else if (live.hold === undefined) this.#startIdle(live);
     }
     turn.stop?.resolve();
-    if (parent && delivery) this.#push(live, parent, delivery);
+    if (parent && delivery) this.#push(live.record.id, parent, delivery);
     if (turn.move && !this.#closed) {
       if (outcome.kind === "done" && !this.#stopping.has(next.id))
         this.#moveAfterTurn(live, turn.move).catch(this.#escalate);
@@ -5207,13 +5260,34 @@ export class Sessions implements ToolSessions {
     };
   }
 
+  /** Wakes the session that started work on another computer. */
+  reportFromAway(child: string, starter: string, report: { text: string; notice: string }): void {
+    this.#push(child, this.#get(starter), report);
+  }
+
+  /** Shows a run of work on another computer in the session that started it, or its next state. */
+  showAwayRun(starter: string, content: Subagent, run?: AwayRun) {
+    const live = this.#get(starter);
+    const now = this.#clock.now();
+    const next = { ...live.record };
+    let shown = run;
+    live.timeline.commit(() => {
+      if (run) live.timeline.finishChild(run, content, now);
+      else shown = live.timeline.startChild(undefined, content, now);
+      next.seq = live.timeline.seq;
+      this.#store.updateSession(next);
+    });
+    live.record = next;
+    this.#put(live);
+    return shown;
+  }
+
   #push(
-    live: Live,
+    child: string,
     parent: Live,
     { text, notice, id }: { text: string; notice: string; id?: string },
   ) {
     const session = parent.record.id;
-    const child = live.record.id;
     const version = parent.stopVersion;
     const followUp = !!parent.turn;
     if (this.#closed || this.#stopping.has(session)) return;
@@ -5294,6 +5368,7 @@ export class Sessions implements ToolSessions {
       ...from,
       state: openRequests(live).length ? "needs-you" : "working",
       limit: undefined,
+      guidedFromAway: this.#staysGuided(live, input),
     };
     this.#cancelIdle(live);
     const parent = next.parent ? this.#get(next.parent) : undefined;
@@ -5444,11 +5519,12 @@ export class Sessions implements ToolSessions {
           turn.firstTitle = { title: from.title, message: prefix(input.text, 2000) };
       }
     }
-    if (input.kind === "message" && (!input.automatic || input.origin))
+    if (input.kind === "message" && (!input.automatic || input.origin)) {
       live.hops =
         input.automatic === "schedule" && input.origin?.session === live.record.id
           ? Math.max(live.hops, input.origin.hops)
           : (input.origin?.hops ?? 0);
+    }
     live.turn = turn;
     live.suggestion = undefined;
     live.usageTurn = { seq: firstSeq, at: null, record: turn.record };
@@ -5606,6 +5682,10 @@ export class Sessions implements ToolSessions {
     const entry = live.queue.find((queued) => queued.id === id);
     if (entry?.kind !== "steer" || !this.#canDeliver(live, entry)) return;
     live.hops = Math.max(live.hops, entry.origin?.hops ?? 0);
+    if (!live.record.guidedFromAway && this.#guides(entry.origin?.session)) {
+      live.record = { ...live.record, guidedFromAway: true };
+      this.#store.updateSession(live.record);
+    }
     this.#options.attachments.hold(turn, ids(attachments));
     try {
       const prompt = entry.origin ? text : this.#withNote(live, turn, id, text);
@@ -6678,6 +6758,12 @@ export class ActionError extends MethodError {}
 export class SessionLimitError extends ActionError {}
 
 type SentMessage = { delivery: "started" } | { delivery: "queued" | "steered"; entry: string };
+
+export interface AwayRun {
+  id: string;
+  seq: number;
+  time: number;
+}
 
 interface ChildStart {
   parent: string;

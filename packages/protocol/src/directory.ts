@@ -6,7 +6,10 @@ import { titleApiSchema } from "./title-api.ts";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
 import { maxModeIdLength, projectTrustReadSchema } from "./permissions.ts";
+import { maxMachineNameLength, serverIdSchema } from "./server-id.ts";
 import { itemIdSchema, requestIdSchema } from "./timeline.ts";
+
+export { maxMachineNameLength, serverIdSchema };
 
 export { agentIdSchema, maxAgentIdLength } from "./agent-identity.ts";
 
@@ -14,8 +17,6 @@ export { agentIdSchema, maxAgentIdLength } from "./agent-identity.ts";
 export const maxEntityIdLength = 200;
 /** The longest directory epoch, in characters. */
 export const maxEpochLength = 100;
-/** The longest machine name, in characters. */
-export const maxMachineNameLength = 255;
 export const maxDisplayNameLength = 64;
 export const maxMachineIconLength = 32;
 
@@ -471,11 +472,6 @@ export const sessionWorktreeSchema = z.object({
   branch: worktreeBranchSchema,
   state: worktreeStateSchema,
 });
-
-/** A random id a server keeps for life: a lowercase UUID. Two copies of one data folder share it. */
-export const serverIdSchema = z
-  .string()
-  .regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/, "expected a lowercase UUID");
 
 /** Kinds are lowercase ASCII words. */
 export const entityKinds = {

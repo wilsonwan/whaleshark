@@ -162,6 +162,12 @@ export class SharedProjects {
     });
   }
 
+  /** The project here that is the same as one on another computer, by the key that both have. */
+  async withKey(key: string): Promise<StoredProject | undefined> {
+    await this.ready();
+    return this.#options.projects.inOrder().find(({ shared }) => shared?.key === key);
+  }
+
   withFolder(name: string): StoredProject | undefined {
     return this.#options.projects
       .inOrder()
