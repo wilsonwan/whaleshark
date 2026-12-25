@@ -1,22 +1,25 @@
 import type { ProofPicture, ProofShows } from "@whaleshark/protocol";
-import { MousePointerClick } from "lucide-react";
+import { MousePointerClick, Play } from "lucide-react";
 import { useContext, useState } from "react";
 import { PicturesSession, useNear, usePicture } from "../pictures";
 import { useSourceState } from "../sessions";
 import type { ProofItem } from "../timeline";
 import { Revealed } from "../ui/Revealed";
+import { momentText } from "./notes";
 import { ProofReview } from "./ProofReview";
 
 const names: Record<ProofShows["kind"], string> = {
   picture: "Picture",
   comparison: "Before and after",
   prototype: "Prototype",
+  video: "Video",
 };
 
 const picturesOf: Record<ProofShows["kind"], readonly ProofPicture[]> = {
   picture: ["picture"],
   comparison: ["before", "after"],
   prototype: [],
+  video: ["picture"],
 };
 
 function Preview({
@@ -68,10 +71,15 @@ export function ProofCard({ item }: { item: ProofItem }) {
         onClick={() => setOpen(true)}
         className="flex w-full max-w-120 items-center gap-3.5 rounded-card bg-fill p-3.5 text-left transition-colors hover:bg-fill-strong"
       >
-        <span className="flex w-28 shrink-0 gap-1">
+        <span className="relative flex w-28 shrink-0 gap-1">
           {pictures.map((picture) => (
             <Preview key={picture} session={session.id} item={item.id} picture={picture} />
           ))}
+          {shows.kind === "video" && (
+            <span className="absolute inset-0 m-auto flex size-9 items-center justify-center rounded-full bg-primary text-sheet">
+              <Play aria-hidden className="size-4 fill-current" />
+            </span>
+          )}
           {!pictures.length && (
             <span className="flex h-28 flex-1 items-center justify-center rounded-mark bg-fill-strong text-muted [&_svg]:size-6 [&_svg]:stroke-[1.75]">
               <MousePointerClick aria-hidden />
@@ -85,7 +93,10 @@ export function ProofCard({ item }: { item: ProofItem }) {
           <span className="wrap-anywhere">
             <Revealed text={advice} />
           </span>
-          <span className="text-small text-muted">{names[shows.kind]}</span>
+          <span className="text-small text-muted">
+            {names[shows.kind]}
+            {shows.kind === "video" && ` · ${momentText(shows.duration)}`}
+          </span>
         </span>
       </button>
       {isOpen && <ProofReview item={item} session={session} close={() => setOpen(false)} />}

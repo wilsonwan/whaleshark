@@ -308,7 +308,7 @@ describe("find_tools", () => {
 
   test("names the catalogue's areas in its description", () => {
     expect(catalogueOf(testTools()).entries.get("find_tools")?.description).toContain(
-      "The catalogue has tools for: secrets, messages, browser, terminals, devices, sessions, schedules, projects, subagents, settings, forge, tests.",
+      "The catalogue has tools for: secrets, messages, browser, terminals, devices, proof, sessions, schedules, projects, subagents, settings, forge, tests.",
     );
     expect(catalogueOf(testTools()).entries.get("find_tools")?.description).toContain(
       `Returns up to ${maxMatches} matches`,

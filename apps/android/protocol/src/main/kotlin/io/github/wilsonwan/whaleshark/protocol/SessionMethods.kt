@@ -309,6 +309,7 @@ object SessionMethods {
                 DeviceMethods.giveBack,
                 BuildMethods.open,
                 BuildMethods.read,
+                ProofMethods.video,
                 DeviceMethods.start,
                 DeviceMethods.stop,
                 DeviceMethods.create,

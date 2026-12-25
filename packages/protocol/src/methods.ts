@@ -5,6 +5,7 @@ import { gitHubRepositoryMethods } from "./github-repositories.ts";
 import { imageMethods } from "./images.ts";
 import { portMethods } from "./ports.ts";
 import { buildMethods } from "./build-files.ts";
+import { proofMethods } from "./proof-video.ts";
 import { deviceToolsMethods } from "./device-tools.ts";
 import { deviceEvents, deviceMethods } from "./devices.ts";
 import { diagnosticsMethods } from "./diagnostics.ts";
@@ -300,6 +301,7 @@ export const methods = {
   ...guestMethods,
   ...deviceMethods,
   ...buildMethods,
+  ...proofMethods,
   ...deviceToolsMethods,
   /** Lists the agents the server offers, and whether each can start a session now. */
   "agents.list": { params: agentsListParamsSchema, result: agentsListResultSchema },

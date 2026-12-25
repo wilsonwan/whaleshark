@@ -12,6 +12,8 @@ vi.mock("./marked-picture", () => ({
   ),
 }));
 
+vi.mock("./frame", () => ({ frameOf: () => "data:image/jpeg;base64,AAAA" }));
+
 beforeEach(() => {
   localStorage.clear();
   resetToolTabs();
@@ -33,6 +35,20 @@ const item = {
   advice: "Take it: the phone is found by itself.",
   shows: { kind: "picture" },
   state: "ready",
+};
+const video = {
+  ...item,
+  shows: {
+    kind: "video",
+    width: 100,
+    height: 200,
+    size: 3,
+    duration: 18_400,
+    sentences: [
+      { at: 0, text: "The phone looks for the computer." },
+      { at: 11_000, text: "Here are the digits." },
+    ],
+  },
 };
 const comparison = { ...item, shows: { kind: "comparison" } };
 
@@ -159,6 +175,43 @@ test("all notes go out as one message, each with its picture, and stay when that
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await at.open();
   expect(rows()).toEqual([]);
+});
+
+test("a mark on a video stops it, and its note goes back to that moment", async () => {
+  URL.createObjectURL = () => "blob:video";
+  URL.revokeObjectURL = () => {};
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockReturnValue();
+  const at = await start(video);
+  expect(card().textContent).toContain("Video · 0:18");
+  await at.open();
+  const [asked] = at.requests("proofs.video");
+  const { transfer } = asked!.params as { transfer: number };
+  await act(async () => {
+    at.fake.frame({
+      machine: "local",
+      connection: 1,
+      kind: "data",
+      transfer,
+      bytes: new Uint8Array(3),
+    });
+    at.fake.replyTo("proofs.video", result({}));
+    await flush();
+  });
+  const time = await review().findByRole("slider", { name: "Time" });
+  expect(review().getByText("The phone looks for the computer.")).toBeTruthy();
+  fireEvent.change(time, { target: { value: "11000" } });
+  expect(review().getByText("Here are the digits.")).toBeTruthy();
+  await at.user.click(review().getByRole("button", { name: "Play" }));
+  await at.mark(50, 50);
+  expect(review().getByRole("button", { name: "Play" })).toBeTruthy();
+  await at.user.type(box(), "Bigger digits{Enter}");
+  expect(rows()).toEqual(["Bigger digits1 · at 0:11"]);
+  fireEvent.change(time, { target: { value: "2000" } });
+  expect(review().queryByRole("button", { name: "Note 1" })).toBeNull();
+  await at.user.click(review().getByRole("button", { name: "Go to note 1, at 0:11" }));
+  expect(Math.floor(Number((time as HTMLInputElement).value) / 1000)).toBe(11);
+  expect((box() as HTMLTextAreaElement).value).toBe("Bigger digits");
 });
 
 test("a proof that is not kept any more says so and opens nothing", async () => {

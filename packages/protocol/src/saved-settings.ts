@@ -259,6 +259,8 @@ export const savedSettings = {
     numberFrom({ min: minReadAloudSpeed, max: maxReadAloudSpeed, whole: false }, 1),
   ),
   "readAloud.skipCode": everywhere(yesNo(true)),
+  /** Whether the videos of proofs are read aloud. */
+  "proofs.aloud": onDevice(yesNo(true)),
 
   /** The computer that collects the notices of the others, by the id of its server. */
   "hub.computer": everywhere(computer(null)),

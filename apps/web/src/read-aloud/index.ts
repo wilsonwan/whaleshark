@@ -19,6 +19,7 @@ export {
 } from "./choice";
 export { ReadAloudProvider, ReadingSession, usePlayerState, useReadAloud } from "./context";
 export { deviceSpeech, useDeviceVoices, voiceFor } from "./device";
+export { createNarrator } from "./narrator";
 export { ReadingFollower } from "./follow";
 export { createPlayer, type Player, type ReadTarget, webAudioOutput } from "./player";
 export {

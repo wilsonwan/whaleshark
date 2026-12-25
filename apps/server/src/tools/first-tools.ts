@@ -7,6 +7,7 @@ import { browserRead } from "./browser-read.ts";
 import { askForSecret } from "./ask-for-secret.ts";
 import { checkPage } from "./check-page.ts";
 import { deviceTools } from "./device-tools.ts";
+import { recordTools } from "./record-tools.ts";
 import { readPage } from "./read-page.ts";
 import { defineTool, textInput, type ToolEntry } from "./catalogue.ts";
 import { forgeWriteTools } from "./forge-write-tools.ts";
@@ -105,6 +106,7 @@ export function firstTools(): ToolEntry[] {
     browserAct,
     ...terminalTools,
     ...deviceTools,
+    ...recordTools,
     ...sessionTools,
     ...scheduleTools,
     ...missionTools,

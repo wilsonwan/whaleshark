@@ -677,6 +677,14 @@ class SessionExamplesTest {
                     p.num("length").toInt(),
                     p.num("transfer"),
                 )
+            "proofs.video" ->
+                readProofVideo(
+                    session(),
+                    p.str("item"),
+                    p.num("offset"),
+                    p.num("length").toInt(),
+                    p.num("transfer"),
+                )
             "devices.start" -> startEmulator(p.str("device"))
             "devices.stop" -> stopEmulator(p.str("device"))
             "devices.create" -> createEmulator(emulatorSettings())
@@ -1182,6 +1190,7 @@ class SessionExamplesTest {
                 "devices.giveBack",
                 "devices.openBuild",
                 "builds.read",
+                "proofs.video",
                 "devices.start",
                 "devices.stop",
                 "devices.create",

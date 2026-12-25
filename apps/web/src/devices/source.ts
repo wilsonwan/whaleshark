@@ -1,8 +1,6 @@
 import {
   encodeDeviceAnswer,
   encodeDeviceInput,
-  maxTransfer,
-  maxUploadTransfer,
   type DeviceAnswer,
   type DeviceEnding,
   type DeviceInput,
@@ -16,7 +14,7 @@ import {
   type PhonePairing,
   type Result,
 } from "@whaleshark/protocol";
-import type { DesktopServer } from "../desktop";
+import { reserveTransfer, type DesktopServer } from "../desktop";
 import { shareWatch } from "./shared-watch";
 import { appFailures, failed, ok, type Outcome } from "../sessions";
 
@@ -67,15 +65,6 @@ export interface DevicePort {
 
 /** The devices behind one connection. */
 export type DeviceSource = (connection: number) => DevicePort;
-
-/** Terminals count up from `maxUploadTransfer`, and devices count down from the largest number. */
-const numbers = new WeakMap<DesktopServer, number>();
-function reserve(server: DesktopServer): number {
-  const transfer = (numbers.get(server) ?? maxTransfer + 1) - 1;
-  if (transfer <= maxUploadTransfer) throw new Error("No more transfers in this window.");
-  numbers.set(server, transfer);
-  return transfer;
-}
 
 export function createDeviceServerSource(server: DesktopServer): DeviceSource {
   const watches = new Map<number, DevicePort["watch"]>();
@@ -131,7 +120,7 @@ export function createDeviceServerSource(server: DesktopServer): DeviceSource {
       connect: (address) => call("devices.connect", { address }),
       setAtOnce: (count) => call("devices.setAtOnce", { count }),
       show(device, quality, receive) {
-        const transfer = reserve(server);
+        const transfer = reserveTransfer(server);
         const stopData = server.onData?.((frame) => {
           if (frame.kind === "invalid") receive(null);
           else if (frame.connection === connection && frame.transfer === transfer)

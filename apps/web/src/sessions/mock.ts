@@ -1954,6 +1954,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     uploadRecording: uploads.uploadRecording,
     readRecording: uploads.readRecording,
     readPicture: uploads.readPicture,
+    readVideo: uploads.readVideo,
     send,
     queue: readQueue,
     unqueue,

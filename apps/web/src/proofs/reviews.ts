@@ -42,7 +42,8 @@ export class Review {
     if (this.#notes.length >= maxNotes) return undefined;
     const note = { ...mark, id: ++this.#last, words: new Draft() };
     note.words.subscribe(() => this.#announce());
-    this.#notes = [...this.#notes, note];
+    const moment = ({ at = 0 }: Mark) => at;
+    this.#notes = [...this.#notes, note].sort((a, b) => moment(a) - moment(b));
     this.#chosen = note;
     this.#announce();
     return note;
