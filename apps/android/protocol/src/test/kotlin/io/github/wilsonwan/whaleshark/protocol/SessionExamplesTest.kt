@@ -396,8 +396,8 @@ class SessionExamplesTest {
                 if ("session" in it) FileTarget.Session(it.str("session"))
                 else FileTarget.Project(it.str("project"))
             }
-        fun emulatorSettings() =
-            p.obj("settings").let {
+        fun emulatorSettings(key: String = "settings") =
+            p.obj(key).let {
                 EmulatorSettings(
                     EmulatorSize.valueOf(it.str("size").uppercase()),
                     it.str("version"),
@@ -693,6 +693,14 @@ class SessionExamplesTest {
             "devices.setAtOnce" -> setEmulatorsAtOnce(p.num("count").toInt())
             "devices.pair" -> pairPhone(p.str("code"), p["address"]?.jsonPrimitive?.content)
             "devices.connect" -> connectPhone(p.str("address"))
+            "devices.moreVersions" -> listMoreVersions()
+            "devices.toolsOffer" -> offerDeviceTools(p["version"]?.jsonPrimitive?.content)
+            "devices.installTools" ->
+                installDeviceTools(
+                    p.str("offer"),
+                    if ("emulator" in p) emulatorSettings("emulator") else null,
+                )
+            "devices.cancelTools" -> cancelDeviceTools()
             "files.list",
             "files.read",
             "files.search",
@@ -1199,6 +1207,10 @@ class SessionExamplesTest {
                 "devices.setAtOnce",
                 "devices.pair",
                 "devices.connect",
+                "devices.moreVersions",
+                "devices.toolsOffer",
+                "devices.installTools",
+                "devices.cancelTools",
             ) + McpMethods.all.map { it.name }
         assertEquals(expected, SessionMethods.readers.keys)
         val plansOfSchedules = setOf(SessionMethods.createSchedule, SessionMethods.updateSchedule)
@@ -1341,6 +1353,16 @@ class SessionExamplesTest {
                         }
                     }
                     is StandingNotifications -> compareFields(raw, result)
+                    is ToolsOffer ->
+                        assertEquals(
+                            ToolsOffer(
+                                raw.str("offer"),
+                                raw.num("download"),
+                                raw.num("disk"),
+                                raw.str("terms"),
+                            ),
+                            result,
+                        )
                     is TimelinePage -> {
                         compareItems(raw, result.items)
                         assertEquals(raw.flag("older"), result.older)
@@ -1469,6 +1491,10 @@ class SessionExamplesTest {
                                 raw["settings"],
                                 JsonArray(result.map { (it as SavedSetting).json() }),
                             )
+                            continue
+                        }
+                        if (method == DeviceSetupMethods.moreVersions) {
+                            compareFields(raw["versions"], result)
                             continue
                         }
                         if (method == SavedSettings.put) {

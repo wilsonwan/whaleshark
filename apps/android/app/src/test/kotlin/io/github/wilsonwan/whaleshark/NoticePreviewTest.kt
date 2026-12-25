@@ -219,6 +219,14 @@ class NoticePreviewTest {
     }
 
     @Test
+    fun toolsWithTermsAreOnlyAcceptedInTheApp() {
+        val preview = details(376).noticePreview()
+        assertEquals("Install the Android tools on office?", preview.short)
+        assertTrue(preview.expanded.endsWith("about 14 GB on the disk."))
+        assertTrue(preview.buttons.isEmpty())
+    }
+
+    @Test
     fun aYesThatAllowsMoreThanTheCommandIsNotGivenInANotice() {
         val request = details(373) as RequestDetails.Approval
         assertEquals("Runs outside the sandbox", request.more)
