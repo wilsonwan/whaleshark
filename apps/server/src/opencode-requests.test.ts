@@ -205,8 +205,10 @@ test("only relative local edits are allowed, with user and project denials last"
   expect(effect(rules, "edit", "src/a")).toBe("allow");
   expect(effect(rules, "edit", "private/key")).toBe("deny");
   expect(effect(rules, "shell", "pwd")).toBe("ask");
+  expect(effect(rules, "subagent", "general")).toBe("deny");
   expect(permissions("ask", config, "/home/test")).toEqual([
     { action: "*", resource: "*", effect: "ask" },
+    { action: "subagent", resource: "*", effect: "deny" },
     ...rules.slice(-3),
   ]);
   expect(permissions("full-access", config, "/home/test")).toEqual([

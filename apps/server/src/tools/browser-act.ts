@@ -16,6 +16,7 @@ export const browserAct = defineTool({
   core: false,
   needsTurn: true,
   askFirst: true,
+  asksPerson: true,
   input: browserActInput,
   invalidInput: "invalid_params: Give a document, an action and only the fields for that action.",
   async run(call) {

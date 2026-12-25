@@ -66,6 +66,7 @@ function write<Input extends object>(
     area: "forge",
     core: false,
     askFirst: true,
+    asksPerson: name === "pull_request_merge",
     needsTurn: name === "pull_request_merge",
     input,
     invalidInput,

@@ -8,7 +8,15 @@ import {
 import type { AdapterEvent } from "./adapter.ts";
 import { maxEarlyNotifications, maxOpenItems } from "./codex-mapping-limits.ts";
 import type { TextCleaner } from "./clean-text.ts";
-import { codexPrompt, codexResult, validId, type Edit } from "./codex-prompts.ts";
+import {
+  codexPrompt,
+  codexResult,
+  elicitationAccepted,
+  elicitationCancelled,
+  mcpToolCall,
+  validId,
+  type Edit,
+} from "./codex-prompts.ts";
 import {
   editApproval,
   elicitation,
@@ -26,17 +34,6 @@ export const threadIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const maxBytes = maxItemBytes * maxOpenRequests;
 const overflow = "Codex sent more request data than Whaleshark can keep.";
 const collision = "Codex used the same request identifier for different requests.";
-const cancel = { action: "cancel", content: null, _meta: null };
-const accept = { action: "accept", content: null, _meta: null };
-
-function askedTool({ serverName, _meta }: Fields): string | undefined {
-  return serverName === "whaleshark" &&
-    isFields(_meta) &&
-    _meta.codex_approval_kind === "mcp_tool_call" &&
-    typeof _meta.tool_name === "string"
-    ? _meta.tool_name
-    : undefined;
-}
 
 interface Sink {
   clean: TextCleaner;
@@ -101,7 +98,7 @@ export class CodexRequests {
     for (const [id, call] of this.#pending) {
       if (call.state === "early") {
         this.#remove(id, call);
-        this.#send(id, call.method === elicitation ? cancel : undefined);
+        this.#send(id, call.method === elicitation ? elicitationCancelled : undefined);
       }
     }
     this.withdrawAll();
@@ -289,7 +286,7 @@ export class CodexRequests {
           !this.#children.has(params.threadId) &&
           this.#turn !== undefined)
       ) {
-        this.#send(id, method === elicitation ? cancel : undefined);
+        this.#send(id, method === elicitation ? elicitationCancelled : undefined);
         return true;
       }
       const bytes = Buffer.byteLength(json);
@@ -323,24 +320,16 @@ export class CodexRequests {
     const child = thread !== this.#thread;
     const current = validId(params.turnId) && this.active(thread, params.turnId);
     if (method === elicitation) {
-      this.#remove(id, call);
-      const tool = askedTool(params);
-      if (current && tool !== undefined && this.#sink.asksPerson?.(tool)) {
-        this.#send(id, accept);
-        return;
+      const asked = mcpToolCall(params);
+      if (!current) {
+        this.#remove(id, call);
+        return this.#cancelElicitation(id);
       }
-      this.#send(id, cancel);
-      this.#sink.log("Whaleshark cannot show an MCP elicitation from Codex.");
-      if (current) {
-        const server =
-          typeof params.serverName === "string"
-            ? this.#sink.clean.line(params.serverName, maxToolNameLength)
-            : "an MCP server";
-        this.#notice(`Whaleshark cannot show the request from ${server}.`);
+      if (asked?.server === "whaleshark" && this.#sink.asksPerson?.(asked.tool)) {
+        this.#remove(id, call);
+        return this.#send(id, elicitationAccepted);
       }
-      return;
-    }
-    if (!current || !validId(params.itemId)) {
+    } else if (!current || !validId(params.itemId)) {
       this.#remove(id, call);
       return this.#send(id);
     }
@@ -349,6 +338,14 @@ export class CodexRequests {
     const prompt = secret ? undefined : codexPrompt(method, params, child, this.#sink.clean, edit);
     if (!prompt || "unsupported" in prompt) {
       this.#remove(id, call);
+      if (method === elicitation) {
+        this.#cancelElicitation(id);
+        const server =
+          typeof params.serverName === "string"
+            ? this.#sink.clean.line(params.serverName, maxToolNameLength)
+            : "an MCP server";
+        return this.#notice(`Whaleshark cannot show the request from ${server}.`);
+      }
       this.#send(id);
       return this.#notice(
         secret
@@ -375,6 +372,11 @@ export class CodexRequests {
       details: prompt.details,
       ...prompt.context,
     });
+  }
+
+  #cancelElicitation(id: RpcId) {
+    this.#send(id, elicitationCancelled);
+    this.#sink.log("Whaleshark cannot show an MCP elicitation from Codex.");
   }
 
   answer(key: string, answer: Answer) {

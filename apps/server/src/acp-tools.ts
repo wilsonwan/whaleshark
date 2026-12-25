@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { McpServer } from "@agentclientprotocol/sdk";
-import { maxMcpServers } from "@whaleshark/protocol";
-import type { AdapterTools } from "./adapter.ts";
+import { maxMcpServers, type PermissionMode } from "@whaleshark/protocol";
+import { letsThrough, type AdapterTools } from "./adapter.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 
 const baseName = "whaleshark";
@@ -81,14 +81,16 @@ export class AcpTools {
     }));
   }
 
-  allows(call: Readonly<Record<string, unknown>>) {
-    if (!this.#grant || !this.#hooks.mcpTool) return false;
+  allows(call: Readonly<Record<string, unknown>>, mode: PermissionMode) {
+    const grant = this.#grant;
+    if (!grant || !this.#hooks.mcpTool) return false;
     try {
       const origin = this.#hooks.mcpTool(call);
       return (
         origin?.server === this.#name &&
         /^[a-z][a-z0-9_]{0,39}$/u.test(origin.tool) &&
-        this.#grant.preAllowed.includes(origin.tool)
+        (grant.preAllowed.includes(origin.tool) ||
+          (letsThrough(mode) && !!grant.asksPerson?.includes(origin.tool)))
       );
     } catch {
       return false;

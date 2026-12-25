@@ -33,6 +33,7 @@ function setup(hooks = toolsHooks) {
       token: randomBytes(32).toString("base64url"),
       servers: [],
       preAllowed: ["show_message", "x".repeat(40), "x".repeat(41), "bad-name"],
+      asksPerson: ["schedule_create"],
     },
     vi.fn(),
   );
@@ -47,7 +48,7 @@ function setup(hooks = toolsHooks) {
     drop: vi.fn(),
     overflow: vi.fn(),
     verified: () => true,
-    preAllowed: (fields: Readonly<Record<string, unknown>>) => tools.allows(fields),
+    preAllowed: (fields: Readonly<Record<string, unknown>>) => tools.allows(fields, "ask"),
   };
   const mapping = new AcpMapping(hooks, sink);
   mapping.setSession("session");
@@ -106,8 +107,19 @@ test("Antigravity sees the full list and only its own server's allowed calls pas
     other.requests.end();
     expect(await pending).toEqual(cancelled);
   }
-  expect(run.tools.allows({ ...action, args: { ...args, ToolName: "another" } })).toBe(false);
-  expect(run.tools.allows({ ...action, name: "run_command" })).toBe(false);
+  expect(run.tools.allows({ ...action, args: { ...args, ToolName: "another" } }, "ask")).toBe(
+    false,
+  );
+  expect(run.tools.allows({ ...action, name: "run_command" }, "ask")).toBe(false);
+});
+
+test("a tool that asks the person itself goes without a second request, except in auto", () => {
+  const { tools } = setup();
+  const asks = { ...call, _meta: source("schedule_create") };
+  expect(tools.allows(asks, "ask")).toBe(true);
+  expect(tools.allows(asks, "accept-edits")).toBe(true);
+  expect(tools.allows(asks, "auto")).toBe(false);
+  expect(tools.allows({ ...asks, _meta: source("schedule_create", "relay") }, "ask")).toBe(false);
 });
 
 test("only one decision for the current verified action can be made in advance", async () => {
@@ -242,8 +254,8 @@ test("advance permission compares every location of the reported action", async 
 test("the live grant matches complete case-sensitive names only", () => {
   const { tools } = setup();
   for (const name of ["show", "show_message_more", "SHOW_MESSAGE", "Show_Message"])
-    expect(tools.allows({ ...call, _meta: source(name) })).toBe(false);
-  expect(tools.allows(call)).toBe(true);
+    expect(tools.allows({ ...call, _meta: source(name) }, "ask")).toBe(false);
+  expect(tools.allows(call, "ask")).toBe(true);
 });
 
 test("opening and full-access decisions never consult pre-allowance", async () => {

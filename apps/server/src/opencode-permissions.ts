@@ -21,7 +21,11 @@ export function permissions(
   actions: readonly string[] = [],
 ): Rule[] {
   if (mode === "full-access") return [{ action: "*", resource: "*", effect: "allow" }];
-  const rules: Rule[] = [{ action: "*", resource: "*", effect: "ask" }];
+  const rules: Rule[] = [
+    { action: "*", resource: "*", effect: "ask" },
+    // A subagent works in a session of its own, and its requests do not reach this one.
+    { action: "subagent", resource: "*", effect: "deny" },
+  ];
   if (mode === "accept-edits") {
     // OpenCode reports local edits relative to the session directory. Its * also matches slashes.
     rules.push({ action: "edit", resource: "*", effect: "allow" });

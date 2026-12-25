@@ -12,6 +12,7 @@ import type { RequestContext } from "./request-words.ts";
 import {
   commandApproval,
   editApproval,
+  elicitation,
   permissionsApproval,
   userInput,
   isFields,
@@ -19,7 +20,33 @@ import {
 } from "./codex-rpc.ts";
 
 export type Edit = Extract<ApprovalSubject, { kind: "edit" }>;
-type Reply = { questions: string[] } | { choices: string[]; deny?: "cancel"; grant?: Fields };
+type Reply =
+  | { questions: string[] }
+  | { choices: string[]; deny?: "cancel"; grant?: Fields; elicited?: true };
+
+export const elicitationAccepted = { action: "accept", content: null, _meta: null };
+export const elicitationCancelled = { action: "cancel", content: null, _meta: null };
+
+/** The call of an MCP tool that an elicitation asks to allow. Undefined for any other elicitation. */
+export function mcpToolCall({ serverName, _meta }: Fields) {
+  if (
+    typeof serverName !== "string" ||
+    !isFields(_meta) ||
+    _meta.codex_approval_kind !== "mcp_tool_call" ||
+    typeof _meta.tool_name !== "string"
+  )
+    return;
+  return { server: serverName, tool: _meta.tool_name, input: _meta.tool_params };
+}
+
+function asksForNothingElse({ mode, requestedSchema }: Fields) {
+  return (
+    mode === "form" &&
+    isFields(requestedSchema) &&
+    isFields(requestedSchema.properties) &&
+    Object.keys(requestedSchema.properties).length === 0
+  );
+}
 
 export function validId(id: unknown): id is string {
   return typeof id === "string" && id.length > 0 && id.length <= 256;
@@ -208,6 +235,7 @@ export function codexPrompt(
     let decisions = ["accept", "decline"];
     let deny: "cancel" | undefined;
     let grant: Fields | undefined;
+    let elicited: true | undefined;
     const more: string[] = [];
     if (params.environmentId != null) more.push("runs in another environment");
     if (method === commandApproval) {
@@ -275,6 +303,15 @@ export function codexPrompt(
         name: "permissions",
         input: visibleJson(params.permissions, clean),
       };
+    } else if (method === elicitation) {
+      const call = mcpToolCall(params);
+      if (!call?.server.trim() || !call.tool.trim()) return;
+      if (!isFields(call.input) || !asksForNothingElse(params)) return;
+      const server = scopeText(call.server, clean);
+      const tool = scopeText(call.tool, clean);
+      title = `Use ${tool} from ${server}?`;
+      subject = { kind: "tool", name: `${server}.${tool}`, input: visibleJson(call.input, clean) };
+      elicited = true;
     } else return;
     const offered = choices
       .filter((c) => decisions.includes(c.id === "deny" && deny ? deny : c.decision))
@@ -295,7 +332,12 @@ export function codexPrompt(
         subject,
         choices: offered,
       },
-      { choices: offered.map((c) => c.id), ...(deny && { deny }), ...(grant && { grant }) },
+      {
+        choices: offered.map((c) => c.id),
+        ...(deny && { deny }),
+        ...(grant && { grant }),
+        ...(elicited && { elicited }),
+      },
     );
     if (!prompt) return;
     const folder = typeof params.cwd === "string" ? params.cwd : undefined;
@@ -325,6 +367,7 @@ export function codexResult(reply: Reply, answer: Answer): Fields | undefined {
     };
   }
   if (answer.kind !== "approval" || !reply.choices.includes(answer.choice)) return;
+  if (reply.elicited) return answer.choice === "deny" ? elicitationCancelled : elicitationAccepted;
   if (reply.grant)
     return {
       permissions: answer.choice === "deny" ? {} : reply.grant,
