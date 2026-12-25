@@ -77,6 +77,7 @@ class SessionExamplesTest {
             is ItemContent.Subagent -> compareFields(raw, c)
             is ItemContent.Page -> compareFields(raw, c)
             is ItemContent.Build -> compareFields(raw, c)
+            is ItemContent.Proof -> compareFields(raw, c)
             is ItemContent.Notice ->
                 assertEquals(ItemContent.Notice(raw.str("text"), "startsTurn" in raw), c)
             is ItemContent.User -> {
@@ -728,6 +729,12 @@ class SessionExamplesTest {
                         "sent" -> ImageSource.Sent(of, source.str("item"), source.str("attachment"))
                         "reply" -> ImageSource.Reply(of, source.str("item"), source.str("address"))
                         "file" -> ImageSource.File(of, source.str("path"), source.str("version"))
+                        "proof" ->
+                            ImageSource.Proof(
+                                of,
+                                source.str("item"),
+                                ProofPicture.entries.single { it.wire == source.str("picture") },
+                            )
                         else ->
                             ImageSource.Change(
                                 of,
