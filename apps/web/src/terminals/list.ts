@@ -34,6 +34,7 @@ export function terminalList(session: string, selection: Selection) {
   let createAfterList: "empty" | "always" | undefined;
   let error: Failure | undefined;
   let startFailure: Failure | undefined;
+  let choseWhileStarting = false;
   let notice: Failure | undefined;
   let confirmation: Terminal | undefined;
   let announcement = { id: 0, text: "" };
@@ -49,7 +50,11 @@ export function terminalList(session: string, selection: Selection) {
       selection.id = next[Math.min(index, next.length - 1)]?.id;
     if (confirmation && !next.some((t) => sameTerminal(t, confirmation!) && t.state === "running"))
       confirmation = undefined;
-    if (records.some((t) => !next.some((n) => sameTerminal(n, t)))) startFailure = undefined;
+    if (
+      startFailure?.code === "too_many_terminals" &&
+      records.some((t) => !next.some((n) => sameTerminal(n, t)))
+    )
+      startFailure = undefined;
     for (const record of next) {
       const old = records.find((t) => t.id === record.id);
       if (!old || old.state === record.state) continue;
@@ -138,6 +143,7 @@ export function terminalList(session: string, selection: Selection) {
     }
     const active = port;
     starting = true;
+    choseWhileStarting = false;
     changes.clear();
     uncertain = false;
     startFailure = undefined;
@@ -203,6 +209,7 @@ export function terminalList(session: string, selection: Selection) {
         starting,
         error,
         startFailure,
+        choseWhileStarting,
         confirmation,
         notice,
         announcement,
@@ -228,6 +235,7 @@ export function terminalList(session: string, selection: Selection) {
     select(id: string) {
       selection.id = id;
       notice = startFailure = undefined;
+      choseWhileStarting = starting;
       changed();
     },
     cancel(this: void) {

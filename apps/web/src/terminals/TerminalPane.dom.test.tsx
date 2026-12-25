@@ -1,7 +1,7 @@
 import { writeSavedSetting } from "../saved-settings/store";
 import { FitAddon } from "@xterm/addon-fit";
 import { connectedState, fakeServer, result } from "../test/server";
-import type { ConnectionStatus } from "../sessions";
+import { failed, type ConnectionStatus } from "../sessions";
 import { record } from "./test-data";
 import { tooMuchPaste } from "./input";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -11,6 +11,7 @@ import { openSession } from "../test/git";
 import { renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
 import { createMockTerminalSource } from "./mock-source";
+import type { TerminalPort } from "./source";
 import { getLayout, layoutStorageKey } from "../layout/layout";
 import { commandById, runCommand } from "../commands/registry";
 import { getOverlays } from "../shell/overlays";
@@ -192,6 +193,45 @@ test("a refused start is no longer said after another terminal is chosen, which 
   await user.click(within(screen.getByRole("dialog")).getByText("Close"));
   await waitFor(() => expect(screen.queryByRole("tab", { name: "Terminal 2" })).toBeNull());
   expect(screen.queryByText("Close one first")).toBeNull();
+  terminals.fail("create", { message: "No shell", code: "terminals_unavailable" });
+  await user.click(button("New terminal"));
+  await user.click(button("Close Terminal 1"));
+  await user.click(within(screen.getByRole("dialog")).getByText("Close"));
+  await waitFor(() => expect(screen.queryByRole("tab", { name: "Terminal 1" })).toBeNull());
+  expect(screen.getByText("No shell")).toBeTruthy();
+});
+test("a terminal chosen while a start is on its way gets the keyboard, also when the start is refused", async () => {
+  const source = createMockSource({ projects: [project("p1")], sessions: [session("s1")] });
+  const terminals = createMockTerminalSource(source);
+  let refuse: (() => void) | undefined;
+  let holds = false;
+  const { user } = renderApp({
+    source,
+    terminals: (...place) => {
+      const port: TerminalPort = terminals(...place);
+      return {
+        ...port,
+        create: (size) =>
+          holds
+            ? new Promise((done) => {
+                refuse = () => done(failed("Close one first", "too_many_terminals"));
+              })
+            : port.create(size),
+      };
+    },
+  });
+  await openSession("s1");
+  await user.click(toggle());
+  await ready();
+  await user.click(button("New terminal"));
+  await ready("Terminal 2");
+  holds = true;
+  await user.click(button("New terminal"));
+  await user.click(tab("Terminal 1"));
+  await ready();
+  await act(async () => refuse?.());
+  expect(screen.getByText("Close one first")).toBeTruthy();
+  await waitFor(() => expect(document.activeElement).toBe(input()));
 });
 test("terminals whose names do not fit are chosen from a menu, and get the keyboard", async () => {
   const { user } = await start();
