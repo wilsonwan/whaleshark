@@ -64,6 +64,7 @@ export class FilesStore {
   results?: Outcome<FilesSearchResult>;
   /** The files whose name matches. Those of the text before stay until the new ones are known. */
   found?: Outcome<FilesFindResult>;
+  #findPending = false;
   #searchId = 0;
   #searchAt = 0;
   #delay?: ReturnType<typeof setTimeout>;
@@ -96,7 +97,7 @@ export class FilesStore {
   attach() {
     this.#attached = true;
     this.refresh();
-    if (!this.results) this.#scheduleSearch();
+    if (!this.results || this.#findPending) this.#scheduleSearch();
     window.addEventListener("focus", this.refresh);
     return () => {
       window.removeEventListener("focus", this.refresh);
@@ -268,29 +269,36 @@ export class FilesStore {
     this.query = query;
     this.options = options;
     this.results = undefined;
-    if (!validFindQuery(query) || !validQuery(query)) this.found = undefined;
+    this.#findPending = validQuery(query) && validFindQuery(query);
+    if (!this.#findPending) this.found = undefined;
     this.#publish();
     this.#searchAt = Date.now() + 300;
     this.#scheduleSearch();
   }
   #scheduleSearch() {
     if (this.#attached && validQuery(this.query))
-      this.#delay = setTimeout(this.search, Math.max(0, this.#searchAt - Date.now()));
+      this.#delay = setTimeout(this.#resumeSearch, Math.max(0, this.#searchAt - Date.now()));
   }
   search = () => {
     clearTimeout(this.#delay);
     if (!this.#attached || !validQuery(this.query)) return;
-    const id = ++this.#searchId;
     this.results = undefined;
+    this.#findPending = validFindQuery(this.query);
     this.#publish();
-    void this.source.search(this.session, this.query, this.options).then((result) => {
-      if (this.#searchId !== id) return;
-      this.results = result;
-      this.#publish();
-    });
-    if (validFindQuery(this.query))
+    this.#resumeSearch();
+  };
+  #resumeSearch = () => {
+    const id = ++this.#searchId;
+    if (!this.results)
+      void this.source.search(this.session, this.query, this.options).then((result) => {
+        if (this.#searchId !== id) return;
+        this.results = result;
+        this.#publish();
+      });
+    if (this.#findPending)
       void this.source.find(this.session, this.query).then((found) => {
         if (this.#searchId !== id) return;
+        this.#findPending = false;
         this.found = found;
         this.#publish();
       });
