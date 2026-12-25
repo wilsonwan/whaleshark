@@ -266,7 +266,7 @@ internal class MachineSessions(
         scope.launch {
             combine(selected, link.directory.snapshot, link.state, ::Triple).collect {
                 (id, snapshot, state) ->
-                drafts.forge.retire(link)
+                drafts.forge.follow(link, machineId)
                 watching.observe()
                 links.observe()
                 automations.observe()
