@@ -45,10 +45,8 @@ import {
   type Schedule,
   type Session,
   maxSessionPoints,
-  type SessionContext,
   type SessionHold,
   type SessionLine,
-  type SessionState,
   type Subagent,
   type WorktreeState,
   type TitleWriter,
@@ -59,13 +57,11 @@ import {
   readAwaySession,
 } from "@whaleshark/protocol";
 import type {
-  ReportedContent,
   AdapterAttachment,
   AdapterEvent,
   AdapterSession,
   AgentAdapter,
   BackgroundWork,
-  ConversationPoint,
   TitleOptions,
   ModelSwitch,
 } from "./adapter.ts";
@@ -94,7 +90,7 @@ import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
 import { Builds, type BuildInput, type BuildsOptions } from "./builds/builds.ts";
 import { Proofs, type ProofInput, type ProofSources, type ProofsOptions } from "./proofs/proofs.ts";
-import { goBackNote, Pages, type PageStorage, type GoBack } from "./pages/pages.ts";
+import { goBackNote, Pages, type PageStorage } from "./pages/pages.ts";
 import type { PageInput } from "./tools/show-page.ts";
 import { cleanIssue, cleanPull } from "./link-text.ts";
 import { TextCleaner } from "./clean-text.ts";
@@ -139,7 +135,7 @@ import {
   type SessionClock,
 } from "./timeline.ts";
 import { filesOnly } from "./files-only.ts";
-import { filesLine, requestFiles, type RequestFiles } from "./files-together.ts";
+import { filesLine, requestFiles } from "./files-together.ts";
 import { askWords, type RequestContext } from "./request-words.ts";
 import { placedBefore, RemovedEntries } from "./removed-entries.ts";
 import { LineFeed, RestingLines } from "./session-line.ts";
@@ -153,7 +149,7 @@ import {
 import { headAfter, headBefore, type Turns } from "./going-back/heads.ts";
 import type { FolderFiles, Plan } from "./going-back/folder-files.ts";
 import { PointsError } from "./going-back/file-points.ts";
-import { PointStore, type Head, type TurnPoint, type WentBack } from "./going-back/store.ts";
+import { PointStore, type TurnPoint, type WentBack } from "./going-back/store.ts";
 import {
   type CutMessage,
   type CutOff,
@@ -185,12 +181,11 @@ import {
   continueText,
   continueTime,
   dropReason,
-  limitWait,
   planContinue,
   resolveReset,
   type LimitSettings,
 } from "./usage/continuations.ts";
-import { UsageHistory, type UsageTurn } from "./usage/history.ts";
+import { UsageHistory } from "./usage/history.ts";
 import { cancelledText, needsTurnText, stoppingText, turnStoppedText } from "./tools/calls.ts";
 import { releasing } from "./tools/releasing.ts";
 import {
@@ -205,6 +200,45 @@ import {
 import { isOpen, type Checkout, type LinkKey, type LinkKind } from "./link-state.ts";
 import { type LinkMode, type NewIssueLink, type NewPullLink } from "./link-store.ts";
 import { WorktreePresence, worktreeMissing, worktreeRemoved } from "./worktree-presence.ts";
+import { session, turnRuns } from "./session-entity.ts";
+import {
+  type Live,
+  jobDelivery,
+  type JobDelivery,
+  watchDelivery,
+  type WatchDelivery,
+  cutting,
+  type Cut,
+  worksOrRuns,
+  scopesOf,
+  worked,
+  type Turn,
+  type SwitchKind,
+  type Switch,
+  type GivenInput,
+  type WrittenRequest,
+  type RestingScope,
+  openRequests,
+  type RequestScope,
+  worksOn,
+  type TurnInput,
+  causeOf,
+} from "./live-session.ts";
+import {
+  modeNotOffered,
+  changeInProgress,
+  modelTarget,
+  describe,
+  errorKind,
+  trustChangedReason,
+  busySubagents,
+  switchFailed,
+  diagnostic,
+  lateSwitch,
+  unavailablePullRequestText,
+} from "./session-errors.ts";
+import { type TurnOutcome, settlement, failureCode } from "./turn-outcome.ts";
+import { itemEvents, cutByStop, besideTheTurn, mayChangeFiles } from "./reported-events.ts";
 
 /** The most sessions that are not archived the production server holds. */
 export const maxSessions = 2000;
@@ -227,57 +261,6 @@ export const maxQueued = 1000;
 
 /** How long a stopped turn has to end before the server closes its agent. */
 export const stopTimeoutMs = 5000;
-
-type FailureCode =
-  | "agent_exited"
-  | "agent_failed"
-  | "agent_not_started"
-  | "conversation_gone"
-  | "signed_out"
-  | "untrusted_project"
-  | "usage_limit";
-
-export type TurnOutcome =
-  | { kind: "done" }
-  /** It failed, as the adapter reported, or the agent could not start or ended during it. */
-  | {
-      kind: "failed";
-      error: string;
-      limit?: { resetsAt: number | null };
-      signedOut?: { words: string | null };
-      untrusted?: true;
-      why?: string;
-      /** What failed, for the record. */
-      code?: FailureCode;
-    }
-  /** The user stopped it. */
-  | { kind: "stopped" }
-  /** The agent ended it after an interrupt the user did not ask for. */
-  | { kind: "interrupted" };
-
-export function settlement(outcome: TurnOutcome): { turnEnd?: ItemContent; state: SessionState } {
-  switch (outcome.kind) {
-    case "done":
-      return { state: "done" };
-    case "failed":
-      return {
-        turnEnd: {
-          kind: "turn-end",
-          outcome: "failed",
-          error: outcome.error,
-          ...(outcome.limit && { limit: outcome.limit }),
-          ...(outcome.signedOut && { signedOut: outcome.signedOut }),
-          ...(outcome.untrusted && { untrusted: outcome.untrusted }),
-          ...(outcome.why && { why: outcome.why }),
-        },
-        state: "error",
-      };
-    case "stopped":
-      return { turnEnd: { kind: "turn-end", outcome: "stopped" }, state: "stopped" };
-    case "interrupted":
-      return { turnEnd: { kind: "turn-end", outcome: "interrupted" }, state: "stopped" };
-  }
-}
 
 export const idleCloseMs = 15 * 60_000;
 
@@ -418,248 +401,8 @@ interface ModeChange {
   depth: number;
 }
 
-/** What the server gives an agent as a turn. */
-type GivenInput =
-  | {
-      kind: "message";
-      automatic?: "limit-reset" | "schedule" | "job-ended" | "watch" | "restart";
-      watch?: WatchDelivery;
-      automaticId?: string;
-      accepted?: () => void;
-      origin?: QueuedEntry["origin"];
-      report?: string;
-      key?: string;
-      text: string;
-      attachments: readonly StoredAttachment[];
-    }
-  | { kind: "compact" };
-
-/** `own` is a turn that the agent began by itself. */
-type TurnInput = GivenInput | { kind: "own"; after?: BackgroundWork };
-
-type SwitchKind = "mode" | "model";
-
-/** Where the conversation ends, and what its agent goes on from. */
-interface Cut {
-  from: number;
-  head: Head;
-  /** Whether nothing is left in the conversation. */
-  start: boolean;
-  files?: WentBack["files"];
-}
-
-const cutting = Symbol("cutting");
-
-interface Switch {
-  kind: SwitchKind;
-  value: string;
-  target: string;
-  run(adapter: AdapterSession): Promise<ModelSwitch>;
-  store(): void;
-  refused(text: string): MethodError;
-}
-
-interface Turn {
-  browserActions?: AbortController;
-  move?: () => Promise<Result<"sessions.moveToWorktree">>;
-  handover?: number;
-  /** The last point the agent gave in this turn. */
-  point?: ConversationPoint;
-  /** The files may be newer than what the agent knows after its conversation went back. */
-  filesNewer: boolean;
-  /** What a restart cut off, for an agent that is told with the message of someone else. */
-  cutOff?: { text: string; attachments: StoredAttachment[] };
-  /** The go-backs the agent was told of in this turn, by the queued message that told it or `start`. */
-  told: Map<string, GoBack[]>;
-  run?: { id: string; seq: number; time: number };
-  firstSeq: number;
-  compact: boolean;
-  firstChildTurn: boolean;
-  firstTitle?: { title: string; message?: string };
-  stop?: { done: Promise<void>; resolve: () => void; timer: unknown };
-  requests: Map<string, OpenRequest>;
-  requestKeys: Set<string>;
-  /** When it started, moved on by the time it waited for the person. */
-  workingSince: number;
-  askedAt?: number;
-  startedIn?: AdapterSession;
-  /** What an agent of an earlier turn was given and has not reacted to yet. */
-  untaken?: GivenInput;
-  /** What the person wants done instead of what they denied, when their no ends the turn. */
-  instead?: string;
-  /** The agent began it by itself. */
-  own: boolean;
-  suggestion?: string;
-  step: StepText;
-  record: TurnRecord;
-}
-
-function worksOn(turn: Turn, now: number) {
-  if (turn.requests.size > 0 || turn.askedAt === undefined) return;
-  turn.workingSince += now - turn.askedAt;
-  turn.askedAt = undefined;
-}
-
-/** How long the turn worked by now, without the time it waited for the person. */
-const worked = ({ workingSince, askedAt = Infinity }: Turn, now: number) =>
-  Math.max(0, Math.min(now, askedAt) - workingSince);
-
-/** A step that the person's stop cut off, whatever the agent makes of its end. */
-function cutByStop(event: AdapterEvent): AdapterEvent {
-  if (event.type !== "item-added" && event.type !== "item-changed") return event;
-  const parsed = itemContentSchema.safeParse(event.content);
-  if (!parsed.success || parsed.data.kind !== "tool") return event;
-  const { status, tool } = parsed.data;
-  const failed =
-    status === "failed" || (status === "done" && tool.kind === "command" && tool.exitCode);
-  return failed ? { ...event, content: { ...event.content, status: "cancelled" } } : event;
-}
-
-const scopesOf = (live: Live): RequestScope[] =>
-  [live.replacement ?? live.turn, live.beside].filter((scope) => scope !== undefined);
-
-const openRequests = (live: Live): OpenRequest[] =>
-  scopesOf(live).flatMap(({ requests }) => [...requests.values()]);
-
-const worksOrRuns = (live: Live) =>
-  live.turn !== undefined || live.hold !== undefined || live.background.running.length > 0;
-
-function changeInProgress() {
-  return new MethodError(errorCode.sessionBusy, "Another change to this session is in progress.");
-}
-
-function busySubagents() {
-  return new MethodError(
-    errorCode.sessionBusy,
-    "Wait for subagents to finish, or stop them, before switching.",
-  );
-}
-
-function switchFailed() {
-  return new MethodError(
-    errorCode.agentUnavailable,
-    "Whaleshark could not switch the agent. Try again.",
-  );
-}
-
-const trustChangedReason = "the trust of its project changed";
-
-/** The error of a turn cut by a mode switch that finished after the server gave up on it. */
-export const lateSwitchText =
-  "The agent switched its mode after the server gave up waiting for it, so the agent was closed. Send the message again.";
-
-/** The error of a turn cut by a model switch that finished after the server gave up on it. */
-export const lateModelSwitchText =
-  "The agent switched its model after the server gave up waiting for it, so the agent was closed. Send the message again.";
-
-const lateSwitch: Record<SwitchKind, { reason: string; text: string }> = {
-  mode: { reason: "its mode switch finished after the server gave up on it", text: lateSwitchText },
-  model: {
-    reason: "its model switch finished after the server gave up on it",
-    text: lateModelSwitchText,
-  },
-};
-
-function modelTarget(model: string | null, thinkingLevel: string | null): string {
-  if (model === null) return "the agent's default model";
-  return thinkingLevel === null
-    ? `the model ${model}`
-    : `the model ${model} at the thinking level ${thinkingLevel}`;
-}
-
 export const defaultModeNotOffered =
   "The agent does not offer your default permission level, or a stricter one. Choose a level for this session or automation, or change the default in Settings.";
-
-function modeNotOffered(agent: string, mode: PermissionMode): string {
-  return `The agent ${quote(agent, 64)} does not offer the mode ${mode}`;
-}
-
-interface WrittenRequest {
-  id: string;
-  seq: number;
-  at: number;
-  line: string;
-  files?: RequestFiles;
-  next: SessionRecord;
-}
-
-type RequestScope = Pick<Turn, "requests" | "requestKeys" | "stop"> & { record?: TurnRecord };
-
-/** Requests that need no turn, and the state the session has without them while none runs. */
-type RestingScope = RequestScope & { state: SessionRecord["state"] };
-
-type RecordedUsageTurn = UsageTurn & { record: TurnRecord };
-
-interface Live {
-  /** The message on its way that takes the place of an earlier one. */
-  replacing?: { key?: string; done: Promise<Record<string, never>> };
-  record: SessionRecord;
-  timeline: Timeline;
-  feed: TimelineFeed;
-  adapter?: AdapterSession;
-  opening?: Promise<AdapterSession | undefined>;
-  generation: number;
-  /** The process of the agent that was opened last. */
-  agentProcess?: number;
-  turn?: Turn;
-  replacement?: RestingScope;
-  /** What asks from the background. */
-  beside?: RestingScope;
-  background: SessionBackground;
-  /** Runs until what ended in the background is no longer written down. */
-  forgetTimer?: unknown;
-  /** How much of what runs in the background is written down. */
-  keptBackground?: number;
-  /** When a turn last ended that the agent did not begin by itself. */
-  restedAt?: number;
-  /** The agent began the turn that ended last by itself. */
-  restsAfterOwnTurn: boolean;
-  usageTurn?: RecordedUsageTurn;
-  pendingResult?: RecordedUsageTurn;
-  drops: number;
-  referenceReported: boolean;
-  idleTimer?: unknown;
-  hops: number;
-  stopVersion: number;
-  switching: Set<SwitchKind>;
-  stoppingSubagents: Map<string, () => void>;
-  /** Whether the last look into its folder found nothing that needs trust. */
-  needsNoTrust?: boolean;
-  /** Why the agent closes when its turn ends, if it does. */
-  closeAfterTurn: string | undefined;
-  takesOnlyItems: boolean;
-  queue: QueuedEntry[];
-  removed: RemovedEntries;
-  unwrittenContext?: { figure: SessionContext; timer: unknown };
-  hold?: SessionHold & { timer: unknown; adapterGeneration: number };
-  secrets: GivenSecrets;
-  pageCalls: Map<unknown, number>;
-  suggestion?: string;
-  line: LineFeed;
-  /** The line of the state its last turn ended in, once read. */
-  restingLine?: { state: SessionState; line: SessionLine | null };
-}
-
-const itemEvents: ReadonlySet<AdapterEvent["type"]> = new Set([
-  "item-added",
-  "item-changed",
-  "text-appended",
-]);
-
-/** What an agent may still report about itself or an earlier turn after it was given a new one. */
-function besideTheTurn(event: AdapterEvent): boolean {
-  switch (event.type) {
-    case "commands":
-    case "context":
-    case "limits":
-    case "prompt-suggestion":
-      return true;
-    case "usage":
-      return event.late === true || event.totalsOnly === true;
-    default:
-      return false;
-  }
-}
 
 /**
  * Every change to a session is one transaction, and the directory changes after it committed.
@@ -667,20 +410,6 @@ function besideTheTurn(event: AdapterEvent): boolean {
  * before the directory changes, so a client that follows both sees a turn's last items before
  * the state that ends it.
  */
-function unavailablePullRequestText() {
-  return new MethodError(
-    errorCode.unsupported,
-    "This agent cannot write a pull request title and description.",
-  );
-}
-
-const readingTools: readonly unknown[] = ["read", "search", "fetch"];
-
-const mayChangeFiles = ({ kind, tool }: ReportedContent): boolean =>
-  kind === "subagent" ||
-  (kind === "tool" &&
-    !(typeof tool === "object" && tool && "kind" in tool && readingTools.includes(tool.kind)));
-
 export class Sessions implements ToolSessions {
   readonly pages: Pages;
   readonly builds: Builds;
@@ -6716,42 +6445,7 @@ export class Sessions implements ToolSessions {
   }
 }
 
-const watchDelivery = Symbol("watch");
-export interface WatchDelivery {
-  number: string;
-  check: () => void;
-  accepted: (entry?: string, turn?: number) => void;
-}
-const jobDelivery = Symbol("job-ended");
-interface JobDelivery {
-  message: () => string;
-  id: string;
-  accepted: () => void;
-  check: () => void;
-}
-
 export const sender = Symbol("sending session");
-
-function failureCode(outcome: Extract<TurnOutcome, { kind: "failed" }>): FailureCode {
-  if (outcome.limit) return "usage_limit";
-  if (outcome.signedOut) return "signed_out";
-  return outcome.code ?? "agent_failed";
-}
-
-const automaticCauses = {
-  "limit-reset": "limit_reset",
-  schedule: "schedule",
-  "job-ended": "job",
-  watch: "watch",
-  restart: "restart",
-} as const;
-
-function causeOf(input: TurnInput) {
-  if (input.kind === "compact") return "compact";
-  if (input.kind === "own") return "background";
-  if (input.automatic) return automaticCauses[input.automatic];
-  return input.origin || input.report !== undefined ? "session" : "message";
-}
 
 export class ActionError extends MethodError {}
 
@@ -6826,71 +6520,12 @@ function queueKind(delivery: Delivery): QueueKind | undefined {
   }
 }
 
-function session(
-  record: SessionRecord,
-  oldest: OpenRequest | undefined,
-  queued: number,
-  hold?: SessionHold,
-  suggestion?: string,
-  line: SessionLine | null = null,
-): Session {
-  return {
-    id: record.id,
-    data: {
-      project: record.project,
-      agent: record.agent,
-      ...(record.earlierAgents && { earlierAgents: [...record.earlierAgents] }),
-      title: record.title,
-      startedBy: record.startedBy ?? null,
-      ...(record.schedule && { schedule: record.schedule }),
-      ...(record.kept && { kept: true }),
-      ...((record.parent || !record.pullRequest) && { parent: record.parent ?? null }),
-      state: hold !== undefined && !turnRuns(record.state) ? "working" : record.state,
-      created: record.created,
-      lastActivity: record.lastActivity,
-      mode: record.mode,
-      model: record.model,
-      thinkingLevel: record.thinkingLevel,
-      ...(record.agent === "claudecode" && record.fast && { fast: true }),
-      ...(record.ultracode && { ultracode: true }),
-      context: record.context,
-      ...(record.plan && { plan: [...record.plan] }),
-      ...(suggestion !== undefined &&
-        oldest === undefined &&
-        hold === undefined &&
-        !turnRuns(record.state) && { suggestion }),
-      request:
-        oldest === undefined
-          ? null
-          : { id: oldest.id, kind: oldest.kind, at: oldest.at, seq: oldest.seq },
-      line,
-      queue: { count: queued, version: record.queueVersion },
-      hold: hold === undefined ? null : { reason: hold.reason, until: hold.until },
-      unread: record.unread !== null,
-      pinnedAt: record.archivedAt === null ? record.pinnedAt : null,
-      snoozedUntil: record.snoozedUntil,
-      ...((limitWait(record) || !record.pullRequest) && { limitWait: limitWait(record) }),
-      ...((record.archivedAt !== null || !record.pullRequest) && { archivedAt: record.archivedAt }),
-      pullRequest: record.pullRequest,
-      ...(record.links && { links: record.links }),
-      worktree:
-        record.worktree === null
-          ? null
-          : { branch: record.worktree.branch, state: record.worktree.state },
-    },
-  };
-}
-
 function higher(mode: PermissionMode, ceiling: PermissionMode) {
   return permissionModes.indexOf(mode) > permissionModes.indexOf(ceiling);
 }
 
 function oneLine(text: string, max: number) {
   return cutString(text.replace(/[\p{Cc}\u2028\u2029]/gu, " "), max);
-}
-
-function turnRuns(state: SessionState): boolean {
-  return state === "working" || state === "needs-you";
 }
 
 function afterActivity(unread: Unread, seq: number): Unread {
@@ -6942,26 +6577,4 @@ function closeStored(
   return data.kind === "compaction"
     ? { item: closedItem, compaction: data.trigger }
     : { item: closedItem };
-}
-
-function errorKind(error: unknown): string {
-  for (const kind of [
-    TypeError,
-    RangeError,
-    ReferenceError,
-    SyntaxError,
-    URIError,
-    EvalError,
-    Error,
-  ])
-    if (error instanceof kind) return kind.name;
-  return typeof error;
-}
-
-function diagnostic(text: string): string {
-  return text.includes(handoverOpening) ? "The agent could not complete the request." : text;
-}
-
-function describe(error: unknown): string {
-  return diagnostic(error instanceof Error ? error.message : String(error));
 }

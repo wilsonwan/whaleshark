@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { describe, expect, test } from "vite-plus/test";
-import { modeSwitchMs, lateModelSwitchText } from "./sessions.ts";
+import { lateModelSwitchText } from "./session-errors.ts";
+import { modeSwitchMs } from "./sessions.ts";
 import {
   setup,
   projectId,
