@@ -65,7 +65,8 @@ class ForgeTypingTest private constructor(private val between: Between) :
     fun aFilterKeepsTheLettersTypedWhileThePageIsBehind() = runTest {
         compose.runOnUiThread {
             compose.activity.setContent {
-                WhalesharkTheme { ForgeFilters(ForgeTab.RUNS, ForgeFilter(), null, {}) {} }
+                val draft = remember { ForgeSheet.Filters(ForgeTab.RUNS, ForgeFilter()) }
+                WhalesharkTheme { ForgeFilters(draft, null, {}) {} }
             }
         }
         awaitTag("filter-fields")

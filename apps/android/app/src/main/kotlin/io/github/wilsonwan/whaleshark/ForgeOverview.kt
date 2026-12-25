@@ -86,9 +86,14 @@ internal data class ForgePlace(
 }
 
 /** A sheet that opens over the Forge list. */
-internal enum class ForgeSheet {
-    CREATE,
-    FILTER,
+internal sealed interface ForgeSheet {
+    data object Create : ForgeSheet
+
+    class Filters(val tab: ForgeTab, val initial: ForgeFilter) : ForgeSheet {
+        val filter = mutableStateOf(initial)
+        val number = mutableStateOf(initial.pullRequest?.toString().orEmpty())
+        val labelSlots = mutableStateOf<List<String?>>(initial.labels.orEmpty())
+    }
 }
 
 /** A row of the list for all projects, with where it comes from and the group it sits in. */
@@ -147,7 +152,12 @@ internal class ForgeOverview(
 
     fun filter(tab: ForgeTab = this.tab) = filters[tab] ?: ForgeFilter()
 
+    fun openFilters() {
+        sheet = ForgeSheet.Filters(tab, filter().copy(query = null))
+    }
+
     fun select(next: ForgeTab) {
+        if (next != tab && sheet is ForgeSheet.Filters) sheet = null
         tab = next
         prefs?.edit { putString("tab", next.name) }
     }
@@ -300,10 +310,13 @@ internal class ForgeOverview(
                                     val earlier =
                                         if (cursor == null) emptyList() else old?.rows.orEmpty()
                                     val keys = earlier.map { it.key }.toSet()
+                                    val rows = earlier + page.items.filter { it.key !in keys }
                                     ForgeRead(
                                             page.repository,
-                                            earlier + page.items.filter { it.key !in keys },
-                                            requested,
+                                            rows,
+                                            if (filter.review == "requested-from-me")
+                                                rows.mapTo(mutableSetOf()) { it.key }
+                                            else requested,
                                             login,
                                             now(),
                                             null,

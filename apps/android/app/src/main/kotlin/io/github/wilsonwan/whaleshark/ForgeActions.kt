@@ -321,6 +321,14 @@ private class FormInput(val store: ForgeStore, val form: ForgeForm, val visit: L
     }
 }
 
+internal fun forgeTextError(text: String, limit: Int, lines: Boolean = false): String? =
+    when {
+        text.codePointCount(0, text.length) > limit -> "The edit exceeds $limit characters."
+        '\u0000' in text -> "Remove NUL characters."
+        !lines && text.any { it in "\r\n\u0085\u2028\u2029" } -> "Use one line."
+        else -> null
+    }
+
 @Composable
 private fun WriteField(
     input: FormInput,
@@ -345,14 +353,7 @@ private fun WriteField(
         readOnly = input.readOnly(tag),
         inputTransformation = {
             val text = asCharSequence().toString()
-            val error =
-                when {
-                    text.codePointCount(0, text.length) > limit ->
-                        "The edit exceeds $limit characters."
-                    '\u0000' in text -> "Remove NUL characters."
-                    !lines && text.any { it in "\r\n\u0085\u2028\u2029" } -> "Use one line."
-                    else -> null
-                }
+            val error = forgeTextError(text, limit, lines)
             if (error != null) revertAllChanges()
             input.apply {
                 if (error == null) change(text).copy(refusals = refusals - tag)

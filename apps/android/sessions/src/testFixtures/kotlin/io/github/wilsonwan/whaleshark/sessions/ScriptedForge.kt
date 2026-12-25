@@ -313,7 +313,8 @@ class ScriptedForge {
         val review =
             (params["filter"] as? JsonObject)?.get("review")?.let { it as? JsonPrimitive }?.content
         val scripted =
-            if (method == "pullRequests" && review == "requested-from-me") null
+            if (method == "pullRequests" && review == "requested-from-me")
+                scripts["requested-from-me"]?.removeFirstOrNull()
             else scripts[method]?.removeFirstOrNull()
         scripted?.let {
             if (method == "pullRequest")

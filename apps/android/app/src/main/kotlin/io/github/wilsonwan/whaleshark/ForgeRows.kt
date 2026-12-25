@@ -59,19 +59,21 @@ internal fun ForgePull.mergeCaveats(asked: Boolean = false) =
     )
 
 /** What a pull request is. An open one has a colour only when it is ready to merge. */
-internal fun ForgePull.pullState(asked: Boolean = false) =
+internal fun ForgePull.pullState(asked: Boolean) = pullBadge(ready(asked))
+
+private fun ForgePull.pullBadge(ready: Boolean) =
     ForgeState(
         pullIcon(state),
         when (state) {
             "merged" -> "Merged"
             "closed" -> "Closed"
             "draft" -> "Draft"
-            else -> if (ready(asked)) "Ready to merge" else "Open"
+            else -> if (ready) "Ready to merge" else "Open"
         },
         when (state) {
             "merged" -> ColorTokens.githubMerged
             "closed" -> ColorTokens.githubClosed
-            else -> ColorTokens.githubOpen.takeIf { ready(asked) }
+            else -> ColorTokens.githubOpen.takeIf { ready }
         },
     )
 
@@ -91,7 +93,7 @@ internal fun ForgePull.forgeState(asked: Boolean = false): ForgeState =
             ForgeState(LineIcons.clock, "Checks running", ColorTokens.statusWorking)
         review == "approved" ->
             ForgeState(LineIcons.circleCheck, "Approved", ColorTokens.statusDone)
-        else -> pullState()
+        else -> pullState(asked)
     }
 
 internal fun ForgeRun.forgeState(): ForgeState = taskState(status, result)
@@ -216,8 +218,7 @@ internal fun ForgeItem(
     }
 }
 
-private fun ForgePull.badges(): List<ForgeState> = buildList {
-    add(pullState())
+private fun ForgePull.extraBadges(): List<ForgeState> = buildList {
     when (checks.summary) {
         "passed" -> add(ForgeState(LineIcons.circleCheck, "Checks passed", ColorTokens.statusDone))
         "failed" -> add(ForgeState(LineIcons.circleAlert, "Checks failed", ColorTokens.statusError))
@@ -245,14 +246,6 @@ private fun ForgePull.badges(): List<ForgeState> = buildList {
         }
     if (autoMerge) add(ForgeState(LineIcons.zap, "Merges automatically", null))
 }
-
-private fun ForgeRow.badges(): List<ForgeState> =
-    when (this) {
-        is ForgePull -> badges()
-        is ForgeIssue -> listOf(issueState(state, stateReason))
-        is ForgeDetail -> listOf(issueState(state, stateReason))
-        is ForgeRun -> listOf(forgeState())
-    }
 
 private fun ForgeRow.details(): String =
     when (this) {
@@ -286,7 +279,7 @@ private val ForgeRow.labelNames
 @Composable
 internal fun ForgeHeader(row: ForgeRow, now: Long, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    val kind = row.kind()
+    val kind = if (row is ForgePull) row.pullBadge(ready = false) else row.kind()
     Column(modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(
@@ -328,7 +321,8 @@ internal fun ForgeHeader(row: ForgeRow, now: Long, modifier: Modifier = Modifier
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            for (badge in row.badges()) Badge(badge)
+            Badge(kind)
+            if (row is ForgePull) for (badge in row.extraBadges()) Badge(badge)
             for (name in row.labelNames) Badge(
                 ForgeState(LineIcons.circle, name.forgePlain(), null)
             )

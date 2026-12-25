@@ -1467,6 +1467,15 @@ class ForgeStore(
         ) { page ->
             val remaining = 3000 - (old?.items?.size ?: 0) - (old?.unreadable ?: 0).toInt()
             val items = old?.items.orEmpty() + page.items.take(remaining)
+            val paths = mutableSetOf<String>()
+            if (items.any { !paths.add(it.path) }) {
+                if (cursor != null || !refresh) files(refresh = true)
+                else
+                    problem(Part.FILES, "The file list has repeated paths.") {
+                        files(refresh = true)
+                    }
+                return@read
+            }
             val skipped =
                 (old?.unreadable ?: 0) +
                     minOf(page.unreadable, (remaining - page.items.size).coerceAtLeast(0).toLong())
