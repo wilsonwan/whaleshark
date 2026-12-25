@@ -405,8 +405,8 @@ class ForgeStore(
         )
             return
         val key = FormKey(form.place, ForgeOperation.REVIEW)
-        val review = work.drafts.value[key] ?: ForgeForm(key, commit = form.commit)
         work.matchReviews(form.place)
+        val review = work.drafts.value[key] ?: ForgeForm(key, commit = form.commit)
         val other = work.pendingReview
         val warning =
             when {
