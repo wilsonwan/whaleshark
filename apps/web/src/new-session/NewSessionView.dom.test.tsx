@@ -12,6 +12,7 @@ import {
   type Session,
   appFailures,
   rememberIssue,
+  useIssueLink,
   type StartOutcome,
   failed,
   ok,
@@ -41,7 +42,6 @@ import { draftFor, resetDrafts, uploaded } from "../composer/drafts";
 import { createWorkspace } from "../machines/workspace";
 import { sampleBases } from "../sessions/mock-worktrees";
 import { machinesConnected } from "../test/connections";
-import { useIssueLink } from "../sessions/issue-link";
 import { chooseTarget, startNewSession } from "./start";
 import { newSessionKey, remember, resetNewSession } from "./memory";
 

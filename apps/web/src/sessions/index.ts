@@ -52,7 +52,7 @@ export { arrivedAt, openSessionAt, useShownPlace } from "./shown-place";
 export { HeaderTitle } from "./HeaderTitle";
 export { entryNamed, entryOf, type JoinedProject, joinProjects, projectOn } from "./joined";
 export { defaultMachine } from "./default-machine";
-export { linkIssue, rememberIssue } from "./issue-link";
+export { linkIssue, rememberIssue, useIssueLink } from "./issue-link";
 export { type LinkedItem, linkedItemIcons, useLinkedItems } from "./linked-items";
 export type { ArchivePart } from "./merged-archive";
 export {

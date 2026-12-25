@@ -25,6 +25,8 @@ export interface RecordedChanges {
   omitted: number;
 }
 
+export const holdsTurnStart = (items: readonly TimelineItem[]) => items.some(startsTurn);
+
 function lastTurnStart(items: readonly TimelineItem[]) {
   for (let index = items.length - 1; index >= 0; index--) {
     if (startsTurn(items[index]!)) return index;

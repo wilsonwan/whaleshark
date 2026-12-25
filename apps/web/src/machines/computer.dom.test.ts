@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { draftFor } from "../composer/drafts";
+import { draftFor } from "../composer";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { fakeMachines, forgeId, anvilId, localSummary, sshSummary } from "../test/machines";
 import { computerOf, connectionTo, oncePerComputer } from "./computer";

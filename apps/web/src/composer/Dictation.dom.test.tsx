@@ -3,16 +3,21 @@ import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { browserMicrophone, type Microphone } from "../dictation/microphone";
-import { createMockDictationSource } from "../dictation/mock-source";
-import { encodeWav } from "../dictation/wav";
-import { createMachinesStore } from "../machines/store";
+import { encodeWav } from "../dictation";
+import { createMachinesStore } from "../machines";
 import { fakeMachines, sshSummary } from "../test/machines";
 import { createWorkspace } from "../machines/workspace";
 import { createMockSource } from "../sessions/mock";
 import { failed, ok, type Outcome } from "../sessions";
 import { openSettings } from "../shell/overlays";
 import { createAgentSource, deferred, openSession } from "../test/agents";
-import { fakeDesktopWindow, goBack, renderApp, showView } from "../test/app";
+import {
+  createMockDictationSource,
+  fakeDesktopWindow,
+  goBack,
+  renderApp,
+  showView,
+} from "../test/app";
 import { machinesConnected } from "../test/connections";
 import { project, session } from "../test/sessions";
 import { userItem } from "../test/timeline";

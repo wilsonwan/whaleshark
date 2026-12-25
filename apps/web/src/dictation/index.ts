@@ -33,6 +33,7 @@ export {
 } from "./place";
 export { createSoundFeed, useUnheard } from "./sound";
 export { TryDictation } from "./TryDictation";
+export { encodeWav } from "./wav";
 export { registerDictation, toggleDictation } from "./shortcut";
 export {
   type CloudSettings,
