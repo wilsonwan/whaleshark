@@ -1,6 +1,10 @@
 import { readdir, readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { maxDeviceNameLength, maxDeviceVersionLength } from "@whaleshark/protocol";
+import {
+  maxDeviceNameLength,
+  maxDeviceVersionLength,
+  type EmulatorSettings,
+} from "@whaleshark/protocol";
 import { clean, type Environment } from "./android-tools.ts";
 
 const mebibyte = 1024 ** 2;
@@ -17,6 +21,10 @@ export interface Avd {
   version?: string;
   /** The bytes of memory that it needs while it runs. */
   memory: number;
+  /** The folder that holds it and maybe others. */
+  folder: string;
+  /** Only when this server made it. */
+  settings?: EmulatorSettings;
 }
 
 export function avdFolder(env: Environment, home: string): string {
@@ -62,6 +70,7 @@ async function readAvd(folder: string, name: string): Promise<Avd | undefined> {
     title: titleOf(config.get("avd.ini.displayname") || name),
     ...(version && { version: clean(version, maxDeviceVersionLength) }),
     memory: readMemory(config.get("hw.ramSize")),
+    folder,
   };
 }
 

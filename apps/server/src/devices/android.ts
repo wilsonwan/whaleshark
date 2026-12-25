@@ -59,6 +59,8 @@ export interface AndroidOptions {
   /** The file of scrcpy's server. Without it a screen is shown as single images. */
   videoProgram?: string;
   notes: DeviceNotes;
+  /** Holds the emulators that this server makes. */
+  ownAvds: string;
   computer?: EmulatorComputer;
 }
 
@@ -311,16 +313,23 @@ function describe(
         name,
         title: avd?.title ?? titleOf(name),
         version: details?.version ?? avd?.version,
+        settings: avd?.settings,
         isReady: state === "device" && details?.hasStarted === true,
       };
     }),
     ...own
       .filter(({ serial }) => !seen.has(serial))
-      .map(({ serial, avd }) => ({ ...avd, serial, version: avd.version, isReady: false })),
+      .map(({ serial, avd }) => ({
+        ...avd,
+        serial,
+        version: avd.version,
+        settings: avd.settings,
+        isReady: false,
+      })),
   ];
   const kind = { kind: "emulator", platform: "android" } as const;
   return [
-    ...running.map(({ serial, title, version, isReady }): Device => {
+    ...running.map(({ serial, title, version, settings, isReady }): Device => {
       const isStopping = emulators.isStopping(serial);
       return {
         id: serial,
@@ -329,6 +338,7 @@ function describe(
         ...(version && { version }),
         state: isStopping ? "off" : isReady ? "ready" : "starting",
         ...(isStopping && { isStopping }),
+        ...(settings && { settings }),
       };
     }),
     ...avds
@@ -339,6 +349,7 @@ function describe(
         ...kind,
         ...(avd.version && { version: avd.version }),
         state: "off",
+        ...(avd.settings && { settings: avd.settings }),
         ...(failures.has(avd.name) && { failure: failures.get(avd.name) }),
       })),
   ].sort((a, b) => byName.compare(a.name, b.name) || byName.compare(a.id, b.id));

@@ -46,7 +46,7 @@ export function useEmulator(
   };
 }
 
-export function StopQuestion({ user }: { user: DeviceUser }) {
+export function TestingOnIt({ user }: { user: DeviceUser }) {
   return (
     <span className="text-appr-badge-fg">
       {user.isOwn ? (
@@ -58,7 +58,7 @@ export function StopQuestion({ user }: { user: DeviceUser }) {
           “<TitleText title={user.title} />”
         </>
       )}{" "}
-      is testing on it. Stop it?
+      is testing on it.
     </span>
   );
 }

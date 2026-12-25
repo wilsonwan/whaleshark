@@ -3,12 +3,13 @@ import { maxEmulatorsAtOnce } from "@whaleshark/protocol";
 import { z } from "zod";
 import { readJsonFile, writeJsonFile } from "../dictation/json-file.ts";
 
-export const graphicsWays = ["host", "swangle"] as const;
-export type GraphicsWay = (typeof graphicsWays)[number];
-
 const notesSchema = z.object({
   atOnce: z.int().min(1).max(maxEmulatorsAtOnce).default(1).catch(1),
-  graphics: z.enum(graphicsWays).optional().catch(undefined),
+  /** The last crash of the fast way to draw, in milliseconds since 1970. */
+  hostCrash: z
+    .object({ pausedUntil: z.number(), triedAt: z.number().optional() })
+    .optional()
+    .catch(undefined),
 });
 export type Notes = z.output<typeof notesSchema>;
 

@@ -2578,6 +2578,9 @@ A server that announces `devices` shows the screens of the devices of its comput
 | `devices.start`     | `device`: its id.                                                                         | `device`: its id from now on.                                         |
 | `devices.stop`      | `device`: its id.                                                                         | An empty object, once it is off.                                      |
 | `devices.setAtOnce` | `count`: 1 to 3.                                                                          | An empty object.                                                      |
+| `devices.create`    | `settings`: see below.                                                                    | `device`: the id of the new emulator, which is off.                   |
+| `devices.change`    | `device`: its id. `settings`: all of them.                                                | `device`: its id from now on.                                         |
+| `devices.delete`    | `device`: its id.                                                                         | An empty object, once it is deleted.                                  |
 
 | Event             | Data                                                                                                                       |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -2628,6 +2631,14 @@ A server that announces `device-start` also lists the emulators that are off, an
 An emulator that is off has another id than while it runs. `devices.start` answers with the new one as soon as the program runs, long before the device is `ready`. When there is no room, because as many run as may or because memory is short, the answer has the old id, and the device waits. `waitsFor` is then the device that has to stop first. Those that wait start in the order of the calls. `devices.stop` ends a wait too. `failure` is `start` when the last start did not succeed, and `run` when the emulator ended by itself after that. `isStopping` says that an emulator still shuts down.
 
 The server ends an emulator by itself only when an agent started it: after 30 minutes in which no agent used it and no connection showed it, or earlier when another one waits for its place. It ends all that it started when it stops itself. A start or stop that cannot be is `failed`, with a message for people.
+
+### Emulators of the server's own
+
+A server that announces `device-make` also makes emulators. `emulators.versions` has the versions of Android whose system images are in the SDK of the computer, the newest first. It may be empty.
+
+`settings` are `size` (`small`, `phone`, `foldable` or `tablet`), `version` (one of `emulators.versions`) and maybe `memory`, which is 2, 4 or 6 GB. Without `memory`, the server takes what fits the computer. A device that has `settings` was made by the server. Only such a device can be changed and deleted, and any other is `failed`. The server gives it its name.
+
+`devices.change` stops an emulator that runs and starts it again, so it answers with the id that `devices.start` would. Another version of Android removes the apps and data on it. `devices.delete` stops it first.
 
 ### Agents and the person
 

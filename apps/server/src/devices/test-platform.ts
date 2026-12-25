@@ -1,6 +1,6 @@
 import { tmpdir } from "node:os";
 import type { Readable } from "node:stream";
-import type { Device, DeviceInput } from "@whaleshark/protocol";
+import type { Device, DeviceInput, EmulatorSettings } from "@whaleshark/protocol";
 import { DeviceNotes } from "./device-notes.ts";
 import type {
   DeviceAction,
@@ -96,6 +96,38 @@ export class FakeEmulators implements PlatformEmulators {
       id,
       (row) => this.#off.get(id) ?? { ...row, id: `avd:${row.name}`, state: "off" },
     );
+  }
+
+  readonly crashed = new Set<string>();
+
+  hasCrashed(device: string): Promise<boolean> {
+    return Promise.resolve(this.crashed.has(device));
+  }
+
+  offIdOf(device: string): string | undefined {
+    return this.#off.get(device)?.id;
+  }
+
+  create(settings: EmulatorSettings): Promise<string> {
+    const { devices } = this.#platform;
+    const id = `avd:Whaleshark_${devices.length}`;
+    const { version } = settings;
+    this.#platform.devices = [...devices, { ...tablet, id, name: "Own", version, settings }];
+    this.#platform.tell();
+    return Promise.resolve(id);
+  }
+
+  change(device: string, settings: EmulatorSettings): Promise<void> {
+    this.asked.push(`change ${device}`);
+    this.#replace(device, (row) => ({ ...row, version: settings.version, settings }));
+    return Promise.resolve();
+  }
+
+  delete(device: string): Promise<void> {
+    this.asked.push(`delete ${device}`);
+    this.#platform.devices = this.#platform.devices.filter(({ id }) => id !== device);
+    this.#platform.tell();
+    return Promise.resolve();
   }
 
   stop(device: string): Promise<void> {

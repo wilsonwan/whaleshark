@@ -24,9 +24,9 @@ test("the emulators of a computer are read from their files", async () => {
   writeFileSync(join(folder, "-gpu host.ini"), "");
   const found = await readAvds(folder);
   expect(found.sort((a, b) => a.name.localeCompare(b.name))).toEqual([
-    { name: "Big", title: "Big", version: "17", memory: 8 * gigabyte },
-    { name: "Pixel_9", title: "Pixel 9 for tests", version: "16", memory: 6 * gigabyte },
-    { name: "Small_phone", title: "Small phone", version: "11", memory: 4 * gigabyte },
+    { name: "Big", title: "Big", version: "17", memory: 8 * gigabyte, folder },
+    { name: "Pixel_9", title: "Pixel 9 for tests", version: "16", memory: 6 * gigabyte, folder },
+    { name: "Small_phone", title: "Small phone", version: "11", memory: 4 * gigabyte, folder },
   ]);
   expect(await readAvds(join(folder, "none"))).toEqual([]);
 });
