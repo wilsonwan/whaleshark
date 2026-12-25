@@ -143,7 +143,15 @@ class AutomationDraftTest {
     @Test
     fun theNextTimesNeedACompleteTime() {
         val words = TimeWords(zone, true)
-        fun next(draft: AutomationDraft) = nextWords(checkNotNull(draft.time), words, now)
+        fun next(draft: AutomationDraft, original: Schedule? = null) =
+            AutomationValues(draft, original, zone.id).nextWords(words, now)
+        val hourly = saved.copy(nextDueAt = now + 10 * minute)
+        assertEquals("Next: today, 08:10", next(every(60), hourly))
+        assertEquals("Next: today, 08:30", next(every(30), hourly))
+        assertEquals(
+            "Next: today, 09:00",
+            next(every(60).copy(enabled = true), hourly.copy(enabled = false)),
+        )
         assertEquals("Next: today, 09:00", next(every(60)))
         assertEquals("Next: today, 09:30", next(daily("09:30", "10:00")))
         assertEquals("Next: tomorrow, 07:00", next(daily("07:00")))

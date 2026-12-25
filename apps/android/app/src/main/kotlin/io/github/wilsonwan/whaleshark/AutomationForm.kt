@@ -263,7 +263,7 @@ internal fun AutomationForm(
             ) {
                 edit { copy(enabled = it) }
             }
-            if (values.enabled) nextWords(values.time, words, now)?.let { NextLine(it) }
+            if (values.enabled) values.nextWords(words, now)?.let { NextLine(it) }
         }
     }
     if (discarding)
