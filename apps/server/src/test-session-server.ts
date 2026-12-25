@@ -75,6 +75,9 @@ export function useSessionServers(scope: "each" | "all" = "each"): void {
   }
 }
 
+/** The hold of a session whose turn a restart cut off, until it goes on. */
+export const goesOn = { reason: "Goes on after a restart" };
+
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const needsFakePacing = () =>

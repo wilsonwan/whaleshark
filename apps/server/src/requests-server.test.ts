@@ -301,6 +301,7 @@ describe("on one server", () => {
     expect(
       await refusal(answer(later, session, request?.request as string, allowOnce)),
     ).toMatchObject({ code: "request_closed" });
+    expect(await turn(later, session, "silent")).toBe("done");
     expect(await turn(later, session, "recall")).toBe("done");
     const reference = `fake-${createHash("sha256").update(session).digest("hex")}`;
     expect(known(await timeline(later, session)).at(-1)).toMatchObject({

@@ -1083,6 +1083,13 @@ export const migrations: readonly Migration[] = [
         ) STRICT;`);
     },
   },
+  {
+    number: 54,
+    name: "keep the turn that a restart cut off",
+    run(db) {
+      db.exec("ALTER TABLE background_work ADD COLUMN turn TEXT;");
+    },
+  },
 ];
 
 /**
