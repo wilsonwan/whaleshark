@@ -30,6 +30,7 @@ import java.time.Duration
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -254,9 +255,8 @@ private class Noted(context: Context) : View(context) {
 @RunWith(RobolectricTestRunner::class)
 @Config(application = ScriptedApp::class)
 class AppLockWindowsTest {
-    private val activity by lazy {
-        Robolectric.buildActivity(MainActivity::class.java).setup().get()
-    }
+    private val owner = Robolectric.buildActivity(MainActivity::class.java)
+    private val activity by lazy { owner.setup().get() }
     private val kinds = 7
 
     /** Frames come at the pace of a screen, so that each window draws in the order of a phone. */
@@ -265,6 +265,8 @@ class AppLockWindowsTest {
         ShadowChoreographer.setPaused(true)
         ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
     }
+
+    @After fun end() = owner.close()
 
     private fun frames() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
 

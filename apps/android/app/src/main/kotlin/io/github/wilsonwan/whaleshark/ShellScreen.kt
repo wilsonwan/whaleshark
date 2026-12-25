@@ -149,6 +149,7 @@ internal fun ShellScreen(shell: Shell) {
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var fromAutomation by rememberSaveable { mutableStateOf(false) }
     var failedRun by rememberSaveable { mutableStateOf(false) }
+    val missions = rememberMissionPlace()
     val homeView = rememberHomeView()
     val sheet = rememberSideSheet()
     val watch = activity?.watch
@@ -250,6 +251,20 @@ internal fun ShellScreen(shell: Shell) {
                     session == id &&
                     bare()
             }
+        }
+    }
+    fun openMission(machine: Machine, id: String, page: String? = null) {
+        val chat = machine.sessions?.shownDirectory()?.chatOf(id)
+        if (chat != null) {
+            openSession(machine, chat)
+            over = page
+        } else {
+            session = null
+            over = null
+            pages = emptyList()
+            composing = false
+            place = Place.MISSIONS
+            missions.waiting = "${machine.entry.id}/$id"
         }
     }
     fun openPlace(machine: Machine, row: SessionRow, to: SessionView) {
@@ -374,6 +389,13 @@ internal fun ShellScreen(shell: Shell) {
             connect(saved.entry)
         }
     }
+    fun leaveMissionSession(machine: Machine, of: MissionOf, left: String) {
+        if (of.part != null || of.session != left) openMission(machine, of.mission, OVERVIEW)
+        else {
+            session = null
+            go(Place.MISSIONS)
+        }
+    }
     val archived = machines?.find { it.sessions?.archives?.showing == true }
     val page = pages.lastOrNull()
     val visited = subjectMachine?.sessions?.takeIf { it.links.visiting }
@@ -390,14 +412,21 @@ internal fun ShellScreen(shell: Shell) {
             place == Place.FORGE && subjectMachine?.sessions?.forge?.back() == true -> Unit
             place == Place.AUTOMATIONS && editing != null -> leaveForm()
             place == Place.AUTOMATIONS && automation != null -> automation = null
+            place == Place.MISSIONS && missions.back() -> Unit
             place != Place.SESSIONS -> {
                 visited?.links?.visiting = false
                 place = Place.SESSIONS
             }
+            over == CHANGE_PROJECT -> over = OVERVIEW
             over != null -> over = null
             session != null -> {
-                session = null
-                if (fromAutomation) go(Place.AUTOMATIONS)
+                val left = session.orEmpty()
+                val of = source?.shownDirectory()?.missionOf(left)
+                if (of != null) leaveMissionSession(currentMachine, of, left)
+                else {
+                    session = null
+                    if (fromAutomation) go(Place.AUTOMATIONS)
+                }
             }
             else -> archived?.sessions?.archives?.close()
         }
@@ -481,8 +510,13 @@ internal fun ShellScreen(shell: Shell) {
                         }
                     LaunchedEffect(left) {
                         if (left == null || session != left.row.id) return@LaunchedEffect
-                        session = null
-                        if (fromAutomation) go(Place.AUTOMATIONS)
+                        val on = machine
+                        val of = left.row.owner as? MissionOf
+                        if (of != null && on != null) leaveMissionSession(on, of, left.row.id)
+                        else {
+                            session = null
+                            if (fromAutomation) go(Place.AUTOMATIONS)
+                        }
                     }
                     val held = opened ?: sessionPages.lastOrNull()
                     if (sessions != null && held != null) {
@@ -596,6 +630,7 @@ internal fun ShellScreen(shell: Shell) {
                                     leaveForm()
                                     automation = null
                                 }
+                                Place.MISSIONS -> missions.close()
                                 else -> Unit
                             }
                         go(next)
@@ -612,6 +647,9 @@ internal fun ShellScreen(shell: Shell) {
                             ?.runOf(id)
                             ?.takeUnless { it.kept }
                     }
+                    val ofMission = opened?.let { id ->
+                        sources.find { it.id == selected }?.directory?.missionOf(id)
+                    }
                     fun frameAt(at: Place) =
                         Frame(
                             at,
@@ -620,10 +658,12 @@ internal fun ShellScreen(shell: Shell) {
                             sources.any { it.trouble != null },
                             when {
                                 wide && pages.firstOrNull() == SETTINGS_LIST -> null
+                                at == Place.SESSIONS && ofMission != null -> Place.MISSIONS
                                 at == Place.SESSIONS && openRun != null -> Place.AUTOMATIONS
                                 else -> at
                             },
                             runs,
+                            sources.sumOf { it.directory.missionsWaiting() },
                             ::tab,
                         )
                     val frame = frameAt(place)
@@ -951,6 +991,19 @@ internal fun ShellScreen(shell: Shell) {
                                 }
                             }
                         }
+                    val missionActions =
+                        MissionActions(
+                            refreshAll,
+                            back,
+                            { on, id -> machineOf(on)?.let { openMission(it, id) } },
+                            { on, id -> machineOf(on)?.let { openSession(it, id) } },
+                        )
+                    OpenWhenStarted(
+                        missions,
+                        sources,
+                        place == Place.MISSIONS && pages.isEmpty(),
+                        missionActions.open,
+                    )
                     creating?.let { start ->
                         CreateWithAgent(start, sources, { creating = null }) { id ->
                             editing?.formKey()?.let { left ->
@@ -1026,6 +1079,7 @@ internal fun ShellScreen(shell: Shell) {
                                 opened
                                     ?.takeIf { wide || !composing }
                                     ?.let { "session/$selected/$it" },
+                                OVERVIEW.takeIf { over == CHANGE_PROJECT },
                                 over.takeIf { !deviceBeside },
                             ) +
                             listOfNotNull(
@@ -1037,6 +1091,7 @@ internal fun ShellScreen(shell: Shell) {
                                     ?.takeIf { !wide && place == Place.AUTOMATIONS }
                                     ?.let { "$IN_FORM$it" },
                             ) +
+                            missions.routes.takeIf { !wide && place == Place.MISSIONS }.orEmpty() +
                             if (beside) emptyList()
                             else
                                 pages.mapIndexed { index, it ->
@@ -1235,7 +1290,26 @@ internal fun ShellScreen(shell: Shell) {
                                             CompositionLocalProvider(
                                                 LocalFloatingPlace provides floating
                                             ) {
-                                                ListGround { home(frame) }
+                                                ListGround {
+                                                    if (ofMission == null) home(frame)
+                                                    else
+                                                        MissionsScreen(
+                                                            frameAt(Place.MISSIONS),
+                                                            sources,
+                                                            "$selected/${ofMission.mission}",
+                                                            missionActions.refresh,
+                                                            { row ->
+                                                                missionActions.open(
+                                                                    row.source.id,
+                                                                    row.id,
+                                                                )
+                                                            },
+                                                        ) {
+                                                            missions.makes = true
+                                                            session = null
+                                                            go(Place.MISSIONS)
+                                                        }
+                                                }
                                             }
                                         }
                                     else if (wide && inSettings)
@@ -1280,6 +1354,7 @@ internal fun ShellScreen(shell: Shell) {
                                                         base.sheet,
                                                         base.attention,
                                                         run = base.run,
+                                                        waiting = base.waiting,
                                                         go = base.go,
                                                     )
                                                 val currentStack = latestStack.value
@@ -1408,6 +1483,22 @@ internal fun ShellScreen(shell: Shell) {
                                                                         IN_AUTOMATIONS
                                                                     )
                                                                 }
+                                                            )
+                                                        route == "${Place.MISSIONS}" ->
+                                                            MissionsPlace(
+                                                                routeFrame,
+                                                                missions,
+                                                                sources,
+                                                                missionActions,
+                                                                side,
+                                                            )
+                                                        isMissionRoute(route) ->
+                                                            MissionRoute(
+                                                                route,
+                                                                wide,
+                                                                missions,
+                                                                sources,
+                                                                missionActions,
                                                             )
                                                         route == "${Place.BOTS}" ->
                                                             BotsPage(
@@ -1548,6 +1639,23 @@ internal fun ShellScreen(shell: Shell) {
                                                                                 beside = false,
                                                                                 back,
                                                                             )
+                                                                    route == OVERVIEW ||
+                                                                        route == CHANGE_PROJECT ->
+                                                                        if (opened != null)
+                                                                            OverChat(
+                                                                                route,
+                                                                                current.source(),
+                                                                                opened,
+                                                                                back,
+                                                                                {
+                                                                                    openSession(
+                                                                                        current,
+                                                                                        it,
+                                                                                    )
+                                                                                },
+                                                                            ) {
+                                                                                over = it
+                                                                            }
                                                                     conversation != null ->
                                                                         ConversationPane(
                                                                             current,

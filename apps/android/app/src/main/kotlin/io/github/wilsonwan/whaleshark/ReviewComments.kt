@@ -4,9 +4,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
-import io.github.wilsonwan.whaleshark.protocol.WorktreeState
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.launch
 
@@ -175,26 +173,20 @@ internal class ReviewComments(
         val comments = waiting
         if (sending || comments.isEmpty()) return
         val text = commentsMessage(comments)
-        val connection = machine.connection
-        val row =
-            machine.link.directory.snapshot.value.session(session)?.data as? EntityData.Session
-        val action = row?.sendAction(connection?.let { machine.agents.agent(it, row.agent) })
+        val way = machine.messageWay(session, "comments")
         failure =
             when {
-                connection == null || row == null -> "Not connected to ${machine.name}."
-                row.archivedAt != null -> "This session is archived."
-                row.worktree == WorktreeState.MISSING -> "The worktree is missing."
-                action == null -> "The agent is busy. Send the comments when it is done."
+                way is MessageWay.Closed -> way.why
                 text.codePointCount(0, text.length) > ProtocolLimits.MAX_MESSAGE_LENGTH ->
                     "The comments are too long for one message. Remove some of them."
                 else -> null
             }
-        if (failure != null || connection == null || action == null) return
+        if (failure != null || way !is MessageWay.Open) return
         sending = true
         machine.scope.launch {
             val result =
                 try {
-                    machine.actions.write(connection) { send(session, text, action.delivery) }
+                    machine.actions.write(way.connection) { send(session, text, way.delivery) }
                 } finally {
                     sending = false
                 }

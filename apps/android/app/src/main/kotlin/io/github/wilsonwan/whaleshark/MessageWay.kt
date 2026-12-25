@@ -1,0 +1,34 @@
+package io.github.wilsonwan.whaleshark
+
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.Agent
+import io.github.wilsonwan.whaleshark.protocol.Delivery
+import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.WorktreeState
+
+/** How a message from outside the message box goes to the agent now. */
+internal sealed interface MessageWay {
+    class Open(
+        val connection: Connected,
+        /** Null while the agents of the computer are not known. */
+        val agent: Agent?,
+        val delivery: Delivery?,
+    ) : MessageWay
+
+    class Closed(val why: String) : MessageWay
+}
+
+/** The way that the message box would send [what] to the [session] now. */
+internal fun MachineSessions.messageWay(session: String, what: String): MessageWay {
+    val connection = connection
+    val row = link.directory.snapshot.value.session(session)?.data as? EntityData.Session
+    if (connection == null || row == null) return MessageWay.Closed("Not connected to $name.")
+    val agent = agents.agent(connection, row.agent)
+    val action = row.sendAction(agent)
+    return when {
+        row.archivedAt != null -> MessageWay.Closed("This session is archived.")
+        row.worktree == WorktreeState.MISSING -> MessageWay.Closed("The worktree is missing.")
+        action == null -> MessageWay.Closed("The agent is busy. Send the $what when it is done.")
+        else -> MessageWay.Open(connection, agent, action.delivery)
+    }
+}

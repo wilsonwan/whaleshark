@@ -1,0 +1,75 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+
+/** The page over the chat with a coordinator that says how its project goes. */
+internal const val OVERVIEW = "overview"
+
+/** The project whose coordinator [row] is. */
+internal fun DirectorySnapshot.coordinatedBy(row: SessionRow?): EntityData.Mission? =
+    (row?.owner as? MissionOf)
+        ?.takeIf { it.part == null && it.session == row.id }
+        ?.let { mission(it.mission) }
+
+internal fun overviewAction(mission: EntityData.Mission, open: () -> Unit) =
+    HeaderAction(OVERVIEW) { shape -> OverviewButton(mission, shape, open) }
+
+@Composable
+private fun OverviewButton(mission: EntityData.Mission, shape: Shape, open: () -> Unit) {
+    val waits = mission.needsYou.takeIf { it > 0 && mission.archivedAt == null }
+    HeaderSurface(
+        open,
+        Modifier.heightIn(min = touchTarget),
+        Modifier.testTag("project-overview").semantics {
+            contentDescription =
+                listOfNotNull("Overview", waits?.let { "$it for you" }).joinToString()
+        },
+        enabled = true,
+        shape,
+        fillColor(),
+        MaterialTheme.colorScheme.onSurface,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp),
+            Arrangement.spacedBy(6.dp),
+            Alignment.CenterVertically,
+        ) {
+            Text("Overview", maxLines = 1, style = MaterialTheme.typography.labelLarge)
+            if (waits != null) CountOf(waits)
+        }
+    }
+}
+
+/** How many things wait for the person. */
+@Composable
+internal fun CountOf(count: Long) =
+    Text(
+        "$count",
+        color = LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg],
+        maxLines = 1,
+        style = MaterialTheme.typography.labelLarge,
+    )
+
+/** What stands under the title of a session of a project. */
+internal fun DirectorySnapshot.missionLine(owner: MissionOf, session: String): String {
+    val mission = mission(owner.mission) ?: return OF_PROJECT
+    if (owner.part != null || owner.session != session) return mission.name
+    return mission.end ?: progressWords(mission.done, mission.total)
+}

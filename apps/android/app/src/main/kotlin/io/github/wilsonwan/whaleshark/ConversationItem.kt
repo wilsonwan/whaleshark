@@ -62,7 +62,15 @@ internal fun ConversationItem(
             val zone = remember { ZoneId.systemDefault() }
             return DayLine(item.day(zone), zone)
         }
-        RowPart.ITEM -> Unit
+        RowPart.NEWS -> return NewsLine(row) { open(row.key) }
+        RowPart.EARLIER ->
+            return QuietLine(row.words, FOLDED_DAYS, hidden = false) { open(row.key) }
+        RowPart.ITEM ->
+            (item.content as? ItemContent.User)
+                ?.takeIf { it.news != null }
+                ?.let {
+                    return NewsText(it.text)
+                }
     }
     Column(
         Modifier.fillMaxWidth()
@@ -74,6 +82,7 @@ internal fun ConversationItem(
             is ItemContent.User -> UserText(content, item.id, subagents.sessionTitle)
             is ItemContent.Page -> VisualItem(content, visuals, keep)
             is ItemContent.Build -> BuildCard(content, item.time)
+            is ItemContent.Proof -> ProofCard(content, item.id)
             is ItemContent.Agent ->
                 Answer(checkNotNull(row.markdown), cache, speech, lastAnswer, onParsed)
             is ItemContent.Notice ->
@@ -206,11 +215,14 @@ internal fun UserText(
             ?: message.from?.let {
                 revealHidden("From ${sessionTitle(it) ?: "another session"}").text
             }
+    val notes =
+        remember(message.text, author) { if (author == null) notesIn(message.text) else null }
     val (quotes, text) =
         remember(message.text, watch == null, author == null) {
             when {
                 watch != null -> SentText(emptyList(), revealHidden(message.text.forgePlain()).text)
                 author != null -> SentText(emptyList(), revealHidden(message.text).text)
+                notes != null -> SentText(emptyList(), "")
                 else -> message.text.sentText()
             }
         }
@@ -254,9 +266,11 @@ internal fun UserText(
                         .clearAndSetSemantics {},
                     style = MaterialTheme.typography.labelLarge,
                 )
+            if (notes != null) SentNoteLines(notes)
             if (pictures != null && id != null && sent.isNotEmpty()) {
+                if (notes != null) Spacer(Modifier.height(12.dp))
                 SentPictures(pictures, id, sent)
-                if (message.text.isNotEmpty() || files.isNotEmpty()) Spacer(Modifier.height(8.dp))
+                if (text.isNotEmpty() || files.isNotEmpty()) Spacer(Modifier.height(8.dp))
             }
             for ((index, file) in files.withIndex()) {
                 Box(
@@ -270,7 +284,8 @@ internal fun UserText(
             quotes.forEachIndexed { index, quote ->
                 SentQuote(quote, index, expanded) { quoteOverflow = true }
             }
-            if (text.isNotEmpty() || (message.attachments.isEmpty() && quotes.isEmpty()))
+            val bare = message.attachments.isEmpty() && quotes.isEmpty() && notes == null
+            if (text.isNotEmpty() || bare)
                 Text(
                     text,
                     Modifier.semantics { contentDescription = label },

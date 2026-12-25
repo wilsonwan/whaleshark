@@ -114,7 +114,8 @@ internal class Visual(val id: String, title: String) {
     }
 }
 
-internal class FullVisual(val visual: Visual) {
+/** The review of a proof shows it by itself when it is [reviewed]. */
+internal class FullVisual(val visual: Visual, val reviewed: Boolean = false) {
     /** Whether it is on its way back to its place. */
     var closing by mutableStateOf(false)
 }
@@ -461,10 +462,10 @@ internal class Visuals(val machine: MachineSessions, val store: TimelineStore) {
         rankSoon()
     }
 
-    fun open(visual: Visual) {
+    fun open(visual: Visual, reviewed: Boolean = false) {
         val before = full?.visual
         if (before === visual) return
-        full = FullVisual(visual)
+        full = FullVisual(visual, reviewed)
         before?.let { move(it, false) }
         if (before == null) store.setViewingPage(true)
         visual.seen = ++clock

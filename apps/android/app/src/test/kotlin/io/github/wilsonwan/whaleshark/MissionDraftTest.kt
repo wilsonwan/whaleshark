@@ -1,0 +1,72 @@
+package io.github.wilsonwan.whaleshark
+
+import io.github.wilsonwan.whaleshark.protocol.Agent
+import io.github.wilsonwan.whaleshark.protocol.AgentState
+import io.github.wilsonwan.whaleshark.protocol.MissionAgent
+import io.github.wilsonwan.whaleshark.protocol.MissionLimits
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MissionDraftTest {
+    private val fake = MissionAgent("fake")
+
+    private fun draft() =
+        MissionDraft().apply {
+            title = " New shop "
+            goal = "People can order."
+            folders = listOf("p")
+        }
+
+    private fun MissionDraft.field(agent: (String) -> Agent? = { READY }) =
+        missionProblem(plan(fake, fake), before, agent)?.field
+
+    private companion object {
+        val READY = agent(AgentState.READY)
+
+        fun agent(state: AgentState, tools: Boolean? = null) =
+            Agent("fake", "Fake", state, null, null, emptyList(), false, tools = tools)
+    }
+
+    @Test
+    fun theFirstThingThatIsMissingIsNamed() {
+        assertNull(draft().field())
+        assertEquals("New shop", draft().plan(fake, fake).title)
+        assertEquals(4, draft().plan(fake, fake).maxSessions)
+        assertEquals(MissionField.TITLE, draft().apply { title = " " }.field())
+        assertEquals(MissionField.GOAL, draft().apply { goal = "" }.field())
+        assertEquals(MissionField.FOLDERS, draft().apply { folders = emptyList() }.field())
+        assertEquals(MissionField.ICON, draft().apply { icon = "a".repeat(99) }.field())
+        assertEquals(
+            MissionField.RULES,
+            draft().apply { rules = "a".repeat(MissionLimits.RULES + 1) }.field(),
+        )
+    }
+
+    @Test
+    fun anAgentHasToBeAbleToDoTheWork() {
+        assertEquals(MissionField.COORDINATOR, draft().field { null })
+        assertEquals(
+            MissionField.COORDINATOR,
+            draft().field { agent(AgentState.READY, tools = false) },
+        )
+        val worker = draft().apply { worker = MissionAgent("other") }
+        assertEquals(MissionField.WORKER, worker.field { id -> READY.takeIf { id == "fake" } })
+        assertTrue(MissionField.WORKER.folded)
+        assertFalse(MissionField.FOLDERS.folded)
+    }
+
+    @Test
+    fun aChangeKeepsAnAgentThatIsGone() {
+        val before = draft().plan(fake, fake)
+        val change = MissionDraft(before)
+        assertFalse(change.changed)
+        change.goal = "People can order and pay."
+        assertTrue(change.changed)
+        assertNull(change.field { null })
+        change.worker = MissionAgent("other")
+        assertEquals(MissionField.WORKER, change.field { null })
+    }
+}

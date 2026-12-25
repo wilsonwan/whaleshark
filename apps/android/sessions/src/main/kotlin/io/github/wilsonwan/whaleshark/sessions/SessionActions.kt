@@ -186,6 +186,12 @@ class SessionActions(
             client.call(call, writeOn = connection)
         }
 
+    suspend fun <T> missions(connection: Connected, call: SessionCall<T>) =
+        withContext(dispatcher) {
+            require(call.method.name.startsWith("missions."))
+            client.call(call, writeOn = connection)
+        }
+
     suspend fun <T> links(connection: Connected, call: SessionCall<T>) =
         withContext(dispatcher) {
             require(call.method.name in setOf("links.list", "links.refresh", "links.get"))
@@ -204,6 +210,7 @@ class SessionActions(
     val terminals = TerminalCalls(client, dispatcher)
     val devices = DeviceCalls(client, dispatcher, terminals::transfer)
     val builds = BuildCalls(client, dispatcher, terminals::transfer)
+    val proofs = ProofCalls(client, dispatcher, terminals::transfer)
     val sideChats = SideChatCalls(client, dispatcher)
     val goingBack = GoingBackCalls(client, dispatcher)
     private val timelines = Timelines(client, owner, dispatcher, random, log)

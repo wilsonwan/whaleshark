@@ -9,6 +9,8 @@ import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNativeHardwareRenderer
 
 private const val SENTENCE =
     "You are not signed in to Fixture. Sign in to Fixture, then send the message again."
@@ -26,6 +28,7 @@ private fun end(seq: Int = 2, words: String? = OWN_WORDS, signedOut: Boolean = t
         if (signedOut) putJsonObject("signedOut") { put("words", words) }
     }
 
+@Config(shadows = [ShadowNativeHardwareRenderer::class])
 class SignedOutEndTest : ConversationFixture() {
     private val file = buildJsonObject {
         put("id", "file-1")

@@ -186,6 +186,8 @@ open class WhalesharkApp : Application() {
     private val comments = KeptComments(scope, this)
     internal val toBring = ProjectsToBring(scope, this)
     private val seen = KeptSeen(scope, this)
+    private val proofSound = ProofSound(scope, this)
+    private lateinit var proofVideos: ProofVideos
     internal val added = AddedConnections(scope, this)
     internal val answers
         get() = drafts.answers
@@ -225,6 +227,8 @@ open class WhalesharkApp : Application() {
                 sessions.closing = { updates.install?.closing == true || builds.closing }
                 sessions.drawing = { drawing.busy }
                 sessions.installs = builds
+                sessions.proofVideos = proofVideos
+                sessions.proofSound = proofSound
                 sessions.visualNotes = visualNotes
                 sessions.drawSvg = { svg, room -> drawing.draw(svg, room) }
                 sessions.fetchFirst = { phone.fetchBeforeWorktree }
@@ -234,7 +238,9 @@ open class WhalesharkApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        captures = scope.async(Dispatchers.IO) { prepareCaptures(cacheDir) }
+        captures = scope.async(Dispatchers.IO) { emptyFolder(cacheDir, "captures") }
+        val videos = scope.async(Dispatchers.IO) { emptyFolder(cacheDir, "proof-videos") }
+        proofVideos = ProofVideos { videos.await() }
         shared = sharedSettings(scope, this)
         phone = PhoneSettings(scope, this, shared = shared)
         scope.launch { recentModels.load() }
@@ -242,6 +248,7 @@ open class WhalesharkApp : Application() {
         scope.launch { comments.load() }
         scope.launch { toBring.load() }
         scope.launch { seen.load() }
+        scope.launch { proofSound.load() }
         reading = ReadingSettings(scope, this, shared = shared)
         voice = VoiceSettings(scope, this, shared = shared)
         readAloudSettings = ReadAloudSettings(scope, this, shared = shared)

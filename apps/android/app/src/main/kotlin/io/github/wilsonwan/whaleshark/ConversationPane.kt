@@ -57,6 +57,7 @@ internal fun OpeningSession(
 ) {
     val directory = machine.shownDirectory()
     val row = directory.session(id)?.let(directory::sessionRow)
+    val mission = directory.coordinatedBy(row)
     val state = machine.state()
     val connected = state is MachineState.Connected
     Surface(
@@ -67,14 +68,21 @@ internal fun OpeningSession(
             val inert = {}
             CompositionLocalProvider(LocalStaticHeader provides true) {
                 Page(
-                    row?.title ?: "Session",
+                    mission?.name ?: row?.title ?: "Session",
                     back = inert.takeIf { showBack },
                     leading = listToggle,
-                    actions = listOfNotNull(row?.linked?.let { linkedAction(it, inert) }),
+                    actions =
+                        listOfNotNull(
+                            mission?.let { overviewAction(it, inert) },
+                            row?.linked?.let { linkedAction(it, inert) },
+                        ),
                     menu =
                         if (row == null) emptyList()
                         else listOf(MenuEntry("Details", LineIcons.info, act = inert)),
-                    detail = row?.let { { Place(row, place, machine.sessions) } },
+                    detail =
+                        row?.let {
+                            { Place(row, place, machine.sessions, machine.shownDirectory()) }
+                        },
                 ) {
                     if (connected) LoadingConversation(row?.waitingRequest?.kind)
                 }
@@ -142,6 +150,15 @@ internal fun ConversationDetails(
         }
         return
     }
+    val proofs = sessions?.proofs
+    RetainedEffect(proofs, id) {
+        onRetire { if (proofs?.shown?.session == id) proofs.close() }
+    }
+    val review = proofs?.shown?.takeIf { it.session == id }
+    if (review != null) {
+        key(review) { ProofScreen(review) }
+        return
+    }
     holder.SaveableStateProvider(id) {
         val row = directory.session(id)?.let(directory::sessionRow)
         val ahead = sessions?.connection?.clockAhead ?: 0
@@ -149,7 +166,7 @@ internal fun ConversationDetails(
         CompositionLocalProvider(
             LocalSessionFolder provides rememberSessionFolder(id, row, sessions, over),
             LocalServerNow provides now,
-            LocalBuildDesk provides rememberBuildDesk(id, sessions, over),
+            LocalCardDesk provides rememberCardDesk(id, sessions, over),
         ) {
             WithSideChat(id, row, sessions, connected) {
                 ConversationBody(
@@ -169,7 +186,10 @@ internal fun ConversationDetails(
         }
     }
     val visuals = sessions?.visuals?.takeIf { it.store.session == id }
-    visuals?.full?.let { full -> key(full) { VisualScreen(visuals, full) } }
+    visuals
+        ?.full
+        ?.takeIf { !it.reviewed }
+        ?.let { full -> key(full) { VisualScreen(visuals, full) } }
 }
 
 /** Goes to where the conversation was being read when Android ended the app. */
@@ -305,11 +325,12 @@ private fun ConversationBody(
                 }
             }
     }
+    val mission = directory.coordinatedBy(row)
     val desk = LocalHub.current?.desk
     val at = sessions?.let { SessionAt(it.machineId, id) }
     val guests = guestsOf(at)
     Page(
-        row?.title ?: "Session",
+        mission?.name ?: row?.title ?: "Session",
         back?.let {
             {
                 val input = sessions?.composer?.input
@@ -320,6 +341,7 @@ private fun ConversationBody(
         if (row == null) listOfNotNull(nextRequest?.entry) else emptyList(),
         actions =
             listOfNotNull(
+                mission?.let { overviewAction(it) { openPage?.invoke(OVERVIEW) } },
                 guests.ifEmpty { null }?.let { guestAction(it) { desk?.listing = at } },
                 row?.linked?.takeIf { links != null }?.let { linkedAction(it, ::openLinks) },
                 row?.let {
@@ -339,7 +361,7 @@ private fun ConversationBody(
         detail =
             row?.let {
                 {
-                    Place(row, machine.takeIf { several }, sessions)
+                    Place(row, machine.takeIf { several }, sessions, directory)
                 }
             },
         bottom = box,
@@ -477,16 +499,16 @@ private fun ConversationBody(
 }
 
 @Composable
-private fun rememberBuildDesk(
+private fun rememberCardDesk(
     id: String,
     sessions: MachineSessions?,
     openPage: ((String) -> Unit)?,
-): BuildDesk? {
+): CardDesk? {
     val toPage by rememberUpdatedState(openPage)
     val opensPages = openPage != null
     return remember(id, sessions, opensPages) {
         sessions?.let {
-            BuildDesk(
+            CardDesk(
                 it,
                 id,
                 { page: String ->
@@ -580,8 +602,14 @@ private val TimelineSnapshot.openRequests
     }
 
 @Composable
-private fun Place(row: SessionRow, machine: String?, sessions: MachineSessions?) {
+private fun Place(
+    row: SessionRow,
+    machine: String?,
+    sessions: MachineSessions?,
+    directory: DirectorySnapshot,
+) {
     val run = row.owner as? RunOf
+    val mission = (row.owner as? MissionOf)?.let { directory.missionLine(it, row.id) }
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.semantics(mergeDescendants = true) { stateDescription = row.status.words },
@@ -596,7 +624,11 @@ private fun Place(row: SessionRow, machine: String?, sessions: MachineSessions?)
                 tint = colors.onSurfaceVariant,
             )
         Text(
-            listOfNotNull(run?.let { automationName(it, sessions) }, machine, row.project)
+            listOfNotNull(
+                    run?.let { automationName(it, sessions) } ?: mission,
+                    machine,
+                    row.project,
+                )
                 .joinToString(" · "),
             color = colors.onSurfaceVariant,
             maxLines = 1,

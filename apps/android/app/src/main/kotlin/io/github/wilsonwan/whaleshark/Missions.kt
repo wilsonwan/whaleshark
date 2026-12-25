@@ -1,0 +1,177 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.EntityKey
+import io.github.wilsonwan.whaleshark.protocol.MISSIONS
+import io.github.wilsonwan.whaleshark.protocol.Mission
+import io.github.wilsonwan.whaleshark.protocol.MissionDetail
+import io.github.wilsonwan.whaleshark.protocol.MissionPlan
+import io.github.wilsonwan.whaleshark.protocol.MissionText
+import io.github.wilsonwan.whaleshark.protocol.Missions
+import io.github.wilsonwan.whaleshark.protocol.SessionCall
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import kotlinx.coroutines.launch
+
+internal const val MISSIONS_UPDATE = "The server on this connection is too old for projects."
+private const val MISSION_LOST = "The connection was lost. Check before you try again."
+private const val TEXT_CONFLICT = "It was changed in the meantime. Close it to see the new text."
+
+private fun SessionResult.Failure.missionMessage() =
+    when {
+        replyLost -> MISSION_LOST
+        code == "conflict" -> TEXT_CONFLICT
+        else -> message
+    }
+
+/** One project as last read, and what the person does to it. One thing is done at a time. */
+internal class MissionDesk(private val machine: MachineSessions, val id: String) {
+    var detail by mutableStateOf<MissionDetail?>(null)
+        private set
+
+    /** Why the project could not be read. */
+    var failure by mutableStateOf<String?>(null)
+        private set
+
+    /** Why the last thing the person did had no effect. */
+    var problem by mutableStateOf<String?>(null)
+        private set
+
+    var busy by mutableStateOf(false)
+        private set
+
+    private val texts = mutableStateMapOf<String, MissionText>()
+    private var source: Pair<Connected, Long>? = null
+    private var reading = false
+
+    fun observe(sequence: Long?, connection: Connected) {
+        if (sequence == null || reading) return
+        val current = connection to sequence
+        if (source == current) return
+        source = current
+        read(connection)
+    }
+
+    fun retry() {
+        val connection = machine.connection ?: return
+        if (!reading) read(connection)
+    }
+
+    private fun read(connection: Connected) {
+        reading = true
+        failure = null
+        machine.scope.launch {
+            when (val result = machine.actions.missions(connection, Missions.get(id))) {
+                is SessionResult.Success -> detail = result.value
+                is SessionResult.Failure ->
+                    if (machine.connection === connection) failure = result.missionMessage()
+            }
+            reading = false
+            machine.missions.observe()
+        }
+    }
+
+    fun <T> act(call: SessionCall<T>, done: (T) -> Unit = {}) {
+        val connection = machine.connection
+        if (connection == null || busy) return
+        busy = true
+        problem = null
+        machine.scope.launch {
+            when (val result = machine.actions.missions(connection, call)) {
+                is SessionResult.Success -> done(result.value)
+                is SessionResult.Failure -> problem = result.missionMessage()
+            }
+            busy = false
+        }
+    }
+
+    fun dismissProblem() {
+        problem = null
+    }
+
+    /** Marks the decisions as seen. The marks stay when that fails, and the next visit tries. */
+    fun seen() {
+        val connection = machine.connection ?: return
+        val read = detail ?: return
+        val newest = read.decisions.filter { it.differs }.maxOfOrNull { it.at } ?: return
+        if (newest > read.mission.seenAt)
+            machine.scope.launch { machine.actions.missions(connection, Missions.seen(id, newest)) }
+    }
+
+    /** The file of the memory as it is now, or null until it was read. */
+    fun text(name: String): MissionText? {
+        val updatedAt = detail?.files?.find { it.name == name }?.updatedAt
+        return texts[name]?.takeIf { it.updatedAt == updatedAt }
+    }
+
+    /** Reads what [text] does not have. */
+    suspend fun readText(name: String) {
+        val connection = machine.connection ?: return
+        if (detail?.files?.any { it.name == name } != true || text(name) != null) return
+        when (val result = machine.actions.missions(connection, Missions.readFile(id, name))) {
+            is SessionResult.Success -> texts[name] = result.value
+            is SessionResult.Failure ->
+                if (machine.connection === connection) problem = result.missionMessage()
+        }
+    }
+}
+
+/** The projects of one connection as last read, which are gone when the app ends. */
+internal class MissionBook(private val machine: MachineSessions) {
+    private val desks = mutableMapOf<String, MissionDesk>()
+    private val viewers = mutableMapOf<String, Int>()
+
+    /** Whether the server is too old for projects. */
+    var old by mutableStateOf(false)
+        private set
+
+    /** Whether a new project is on its way to the server. */
+    var starting by mutableStateOf(false)
+        private set
+
+    var startProblem by mutableStateOf<String?>(null)
+        private set
+
+    fun desk(id: String) = desks.getOrPut(id) { MissionDesk(machine, id) }
+
+    /** Keeps the project [id] read until the returned function is called. */
+    fun open(id: String): () -> Unit {
+        viewers.merge(id, 1, Int::plus)
+        observe()
+        return {
+            viewers.compute(id) { _, count -> count?.minus(1)?.takeIf { it > 0 } }
+        }
+    }
+
+    fun observe() {
+        val snapshot = machine.link.directory.snapshot.value
+        val connection = machine.connection ?: return
+        old = MISSIONS !in connection.features
+        if (!old)
+            for (id in viewers.keys.toList()) desk(id).observe(snapshot.sequence(id), connection)
+    }
+
+    private fun DirectorySnapshot.sequence(id: String) = entities[EntityKey("mission", id)]?.seq
+
+    fun start(plan: MissionPlan, started: (Mission) -> Unit) {
+        val connection = machine.connection
+        if (connection == null || starting) return
+        starting = true
+        startProblem = null
+        machine.scope.launch {
+            when (val result = machine.actions.missions(connection, Missions.create(plan))) {
+                is SessionResult.Success -> started(result.value)
+                is SessionResult.Failure -> startProblem = result.missionMessage()
+            }
+            starting = false
+        }
+    }
+
+    fun forgetStart() {
+        startProblem = null
+    }
+}

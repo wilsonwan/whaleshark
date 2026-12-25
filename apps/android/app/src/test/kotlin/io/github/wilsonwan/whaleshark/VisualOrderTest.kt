@@ -15,10 +15,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = Application::class)
 class VisualOrderTest {
     private val html = ByteArray(ProtocolLimits.MAX_PAGE_HTML_BYTES) { it.toByte() }

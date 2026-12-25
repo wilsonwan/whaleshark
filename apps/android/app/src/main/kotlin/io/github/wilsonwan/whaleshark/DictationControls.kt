@@ -53,7 +53,7 @@ internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Un
     val attempt = controller.current(owner)
     val access = key(owner) { rememberMicrophoneAccess() }
     val activity = LocalActivity.current as? MainActivity
-    fun covered() = (activity?.covers ?: 0) > 0 || owner.machine.visuals?.full != null
+    fun covered() = (activity?.covers ?: 0) > 0 || owner.machine.visuals?.full?.reviewed == false
     fun visible() =
         !covered() &&
             lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&

@@ -34,7 +34,7 @@ private val ConversationRow.message
 
 /** The places of the messages the person typed: not those of another session or of Whaleshark. */
 internal fun List<ConversationRow>.ownMessages(): List<Int> = indices.filter { place ->
-    this[place].message?.let { it.from == null && it.automatic == null } == true
+    this[place].message?.let { it.from == null && it.automatic == null && it.news == null } == true
 }
 
 /**

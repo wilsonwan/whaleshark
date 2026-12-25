@@ -6,14 +6,25 @@ import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 
 /** What a session belongs to instead of the lists of the person's sessions. */
-internal sealed interface SessionOwner
+internal sealed interface SessionOwner {
+    /** What a search calls a session that stands in no list. */
+    val label
+        get() =
+            when (this) {
+                is RunOf -> OF_AUTOMATION
+                is MissionOf -> OF_PROJECT
+            }
+}
+
+internal const val OF_AUTOMATION = "Automation"
+internal const val OF_PROJECT = "Project"
 
 /**
  * Null for one of the person's own sessions, and every list of them starts from those. A subagent
  * belongs where its eldest parent does.
  */
 internal fun DirectorySnapshot.ownerOf(id: String): SessionOwner? =
-    runOf(id)?.takeUnless { it.kept }
+    missionOf(id) ?: runOf(id)?.takeUnless { it.kept }
 
 private const val MAX_COMPUTERS = 8
 

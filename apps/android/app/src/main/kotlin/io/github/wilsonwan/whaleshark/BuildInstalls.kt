@@ -4,16 +4,9 @@ import android.content.Intent
 import android.content.SharedPreferences
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.core.content.edit
-import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
-import io.github.wilsonwan.whaleshark.protocol.MAX_BUILD_PART_BYTES
-import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
-import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
 import java.io.IOException
 import java.io.OutputStream
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -21,29 +14,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private const val FIRST_PART = 128 * 1024
-private const val SMALLEST_PART = 16 * 1024
-private val quickPart = 300.milliseconds
-private val slowPart = 1.seconds
-private val pause = 1.seconds
-private const val MOST_TRIES = 5
-
-/**
- * How much to ask for after a part of [length] bytes that [took] so long. A message of the
- * conversation waits for the part before it, so a part stays short.
- */
-internal fun nextPart(length: Int, took: Duration): Int =
-    when {
-        took < quickPart -> minOf(length * 2, MAX_BUILD_PART_BYTES)
-        took > slowPart -> maxOf(length / 2, SMALLEST_PART)
-        else -> length
-    }
 
 internal sealed interface BuildStage {
     /** Without a connection it is not [moving], and goes on by itself. */
@@ -220,29 +193,20 @@ internal class BuildInstalls(
         build: ItemContent.Build,
         output: OutputStream,
     ) {
-        var received = 0L
-        var length = FIRST_PART
-        var tries = 0
-        while (received < build.size) {
-            stages[build.build] =
-                BuildStage.Downloading(received, moving = machine.connection != null)
-            val connection = machine.link.state.filterIsInstance<Connected>().first()
-            val began = clock.markNow()
-            when (
-                val part = machine.actions.builds.read(connection, build.build, received, length)
+        val problem =
+            machine.readParts(
+                build.size,
+                clock = clock,
+                read = { connection, offset, length ->
+                    machine.actions.builds.read(connection, build.build, offset, length)
+                },
+                progress = { received, moving ->
+                    stages[build.build] = BuildStage.Downloading(received, moving)
+                },
             ) {
-                is Failure -> {
-                    if (part.code != null || ++tries == MOST_TRIES) throw BuildFailure(part.message)
-                    delay(pause)
-                }
-                is Success -> {
-                    tries = 0
-                    storing { output.write(part.value) }
-                    received += part.value.size
-                    length = nextPart(length, began.elapsedNow())
-                }
+                storing { output.write(it) }
             }
-        }
+        if (problem != null) throw BuildFailure(problem)
     }
 
     private suspend fun install(session: Int, build: ItemContent.Build) {

@@ -25,7 +25,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
 
 internal val exampleItems by lazy {
     val source =
@@ -39,7 +38,6 @@ internal fun example(seq: Int) =
     exampleItems.first { it.jsonObject.getValue("seq").jsonPrimitive.int == seq }.jsonObject
 
 @RunWith(RobolectricTestRunner::class)
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(
     application = ScriptedApp::class,
     qualifiers = "w400dp-h900dp",
@@ -252,10 +250,12 @@ class ConversationTest {
                 781 to "Failed\nYou are not signed in to Pi.",
                 782 to "Failed\nCodex cannot run in a folder that is not trusted yet.",
                 783 to "The agent was stopped, most likely because office ran out of memory.",
-                786 to "This item needs a newer version of the app.",
-                787 to "This item needs a newer version of the app.",
-                788 to "This item needs a newer version of the app.",
-                789 to "This item needs a newer version of the app.",
+                786 to
+                    "Pairing a phone. Take it: the phone is found without an address. " +
+                        "Video, 21 seconds",
+                787 to "The empty list. Take it. Before and after",
+                788 to "The settings page. Take the second one. Prototype",
+                789 to "The new icon · Not kept any more. Ask the agent to show it again.",
                 80 to "You: Continue where you stopped.",
                 81 to "Subagent: general-purpose, Lamp, Running",
                 82 to "Subagent: Check the build",

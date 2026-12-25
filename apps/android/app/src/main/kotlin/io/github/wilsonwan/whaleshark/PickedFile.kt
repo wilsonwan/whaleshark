@@ -13,8 +13,8 @@ import java.io.InputStream
 
 class CaptureProvider : FileProvider()
 
-internal fun prepareCaptures(cache: File): File =
-    cache.resolve("captures").apply {
+internal fun emptyFolder(cache: File, name: String): File =
+    cache.resolve(name).apply {
         mkdirs()
         listFiles()?.forEach { it.deleteRecursively() }
     }

@@ -212,8 +212,11 @@ internal class ComposerState(
                 ?.takeIf { it.archivedAt == null }
                 ?.let { DictationPlace(it.project, it.agent) }
 
+    /** Whether the overview of its project shows its request, while another session is open. */
+    var onOverview = false
+
     fun live(connection: Connected): EntityData.Session? =
-        if (shown && machine.connection === connection) session() else null
+        if ((shown || onOverview) && machine.connection === connection) session() else null
 
     /** The session's suggested next prompt, while the box is empty and the session waits. */
     fun prediction(session: EntityData.Session): String? {

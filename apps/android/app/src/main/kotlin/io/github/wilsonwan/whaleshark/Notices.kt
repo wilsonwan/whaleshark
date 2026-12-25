@@ -723,6 +723,7 @@ internal class Notices(
             val summary = current.sessionData(key.id)?.request
             if (
                 summary == null ||
+                    summary.id != child.notice.request?.id ||
                     summary.kind !in setOf("approval", "question", "trust", "secret") ||
                     current.cursor?.epoch != child.epoch ||
                     !child.notice.matches(current)

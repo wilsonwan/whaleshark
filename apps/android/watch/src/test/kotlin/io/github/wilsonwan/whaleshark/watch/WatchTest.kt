@@ -309,4 +309,29 @@ class WatchTest {
         subscribe(listOf(next))
         assertEquals(listOf("new", "next"), seen)
     }
+
+    @Test
+    fun whatACoordinatorAsksStaysUntilNothingOfItsProjectWaits() {
+        val ask = SessionNotice("n", "s", "needs-you", NoticeRequest("a".repeat(22), "question"), 1)
+        val coordinator = done.copy(unread = false, mission = SessionMission("m"))
+        val mission = EntityData.Mission("First release", "", false, "s", 1, 2, 1, 0, 1, 1, null)
+        fun waits(row: EntityData.Session, of: EntityData.Mission? = mission) =
+            ask.matches(
+                DirectorySnapshot(
+                    Cursor("e", 1),
+                    buildMap {
+                        put(EntityKey("session", "s"), Entity("s", 1, row))
+                        if (of != null) put(EntityKey("mission", "m"), Entity("m", 1, of))
+                    },
+                )
+            )
+        assertTrue(waits(coordinator))
+        assertTrue(waits(coordinator.copy(state = SessionState.WORKING)))
+        assertFalse(waits(coordinator, mission.copy(needsYou = 0)))
+        assertFalse(waits(coordinator, mission.copy(archivedAt = 1)))
+        assertFalse(waits(coordinator, null))
+        assertFalse(waits(coordinator.copy(archivedAt = 1)))
+        assertFalse(waits(coordinator.copy(mission = SessionMission("m", "part"))))
+        assertFalse(waits(done))
+    }
 }

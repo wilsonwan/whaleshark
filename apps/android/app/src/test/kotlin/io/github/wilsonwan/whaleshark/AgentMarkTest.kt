@@ -28,11 +28,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowNativeHardwareRenderer
 
 @RunWith(RobolectricTestRunner::class)
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(qualifiers = "w480dp-h480dp-mdpi")
+@Config(
+    qualifiers = "w480dp-h480dp-mdpi",
+    shadows = [ShadowNativeHardwareRenderer::class],
+)
 class AgentMarkTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 

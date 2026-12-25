@@ -16,10 +16,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowNativeHardwareRenderer
 
 @RunWith(RobolectricTestRunner::class)
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(shadows = [ShadowNativeHardwareRenderer::class])
 class MachinesScreenTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 

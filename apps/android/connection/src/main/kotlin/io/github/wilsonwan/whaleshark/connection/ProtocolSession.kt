@@ -40,11 +40,13 @@ import io.github.wilsonwan.whaleshark.protocol.KEEP_RUNS
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
+import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.OtherServerException
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_PLACES
+import io.github.wilsonwan.whaleshark.protocol.PROOFS
 import io.github.wilsonwan.whaleshark.protocol.PageRead
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.PortStreams
@@ -141,6 +143,7 @@ internal class ProtocolSession(
             PORT_STREAMS,
             SCHEDULES,
             AUTOMATION_NOTICES,
+            MISSIONS,
             Guests.FEATURE,
             GUEST_NOTICES,
             Guests.LOANS,
@@ -175,6 +178,7 @@ internal class ProtocolSession(
             DEVICE_USE,
             BUILDS,
             BUILD_FILES,
+            PROOFS,
             DEVICE_START,
             DEVICE_MAKE,
             DEVICE_PHONES,
