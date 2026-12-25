@@ -74,6 +74,7 @@ describe("compatibility", () => {
       "project-choices",
       "going-back",
       "keep-runs",
+      "missions",
     ]);
   });
 

@@ -81,6 +81,7 @@ import { SideChats } from "./side-chats/side-chats.ts";
 import { SideChatStore } from "./side-chats/store.ts";
 import { sideChatTools } from "./side-chats/tools.ts";
 import { MethodError } from "./method-error.ts";
+import { Missions } from "./missions/missions.ts";
 import { notificationHandlers } from "./notifications/handlers.ts";
 import { ProjectBringer } from "./bring-project.ts";
 import { SharedProjects } from "./shared-projects.ts";
@@ -522,6 +523,7 @@ function serverHandlers(
     ...sessions.conversation(),
     computers: linkedWork.computers,
     schedules,
+    missions,
     projects,
     agents: conversation()["agents.list"],
     models: conversation()["agents.models"],
@@ -606,6 +608,8 @@ function serverHandlers(
       caller: (id) => linkedWork.awaySessions.caller(id),
       running: (starter) => linkedWork.awaySessions.running(starter),
     },
+    mission: (id, parent) => missions.of(id, parent),
+    brief: (id) => missions.brief(id),
     archived: (id) => {
       browser.withdraw(id);
       forwards.cancel(id);
@@ -941,6 +945,7 @@ function serverHandlers(
     return sessions.start(params);
   }
   function send(params: ParsedParams<"sessions.send">) {
+    if (missions.toldInstead(params)) return {};
     const deliver = () => sessions.send(params).pending ?? {};
     const validate = scheduled(params)?.validateFolder;
     return sessions.inWorktree(
@@ -949,6 +954,21 @@ function serverHandlers(
       params,
     );
   }
+  const missions: Missions = new Missions({
+    db: parts.db,
+    directory: parts.directory,
+    sessions,
+    items: new SessionStore(parts.db),
+    clock: sessionClock,
+    log: parts.log,
+    fail: parts.fail,
+    project: (id) => projects.get(id),
+    check: checkStart,
+    start,
+    send,
+    notify: (session, notice) => notifications.about(session, notice),
+    answered: (session, request) => notifications.answered(session, request),
+  });
   const screenshots = new Screenshots({
     dataDir: parts.dataDir,
     uid: parts.uid,
@@ -1044,6 +1064,7 @@ function serverHandlers(
   sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
   sessions.goOnAfterRestart();
+  missions.start();
   parts.onStop(async () => {
     awake?.stop();
     browser.close();
@@ -1060,7 +1081,7 @@ function serverHandlers(
     sessions.usage.stop();
     jobs.stop();
     terminals.stop();
-    await Promise.all([readers, sessions.close(), chats.close(), logs.close()]);
+    await Promise.all([readers, sessions.close(), missions.close(), chats.close(), logs.close()]);
     rawLog.close();
   });
   const setups = new AgentSetups({
@@ -1339,7 +1360,10 @@ function serverHandlers(
       refuseTurnedOff(params.agent);
       return sessions.switchAgent(params, checks);
     },
-    "sessions.setMode": (params) => sessions.setMode(params),
+    "sessions.setMode": (params) => {
+      missions.checkMode(params);
+      return sessions.setMode(params);
+    },
     "sessions.setModel": (params) => sessions.setModel(params),
     "sessions.compact": (params) =>
       sessions.inWorktree(params.session, () => sessions.compact(params).pending ?? {}),
@@ -1365,7 +1389,10 @@ function serverHandlers(
     "sessions.keep": (params) => sessions.keep(params),
     "sessions.snooze": (params) => sessions.snooze(params),
     "sessions.goOn": (params) => sessions.goOn(params),
-    "sessions.archive": (params) => sessions.archive(params),
+    "sessions.archive": async (params) => {
+      missions.checkArchive(params);
+      return sessions.archive(params);
+    },
     "sessions.markRead": (params) => sessions.markRead(params),
     "sessions.markUnread": (params) => sessions.markUnread(params),
     "sessions.archived": (params) => sessions.archivedPage(params),
@@ -1575,6 +1602,15 @@ function serverHandlers(
       }
     },
     ...pullWrites,
+    "missions.create": (params) => missions.create(params),
+    "missions.update": (params) => missions.update(params),
+    "missions.get": (params) => missions.get(params),
+    "missions.archive": (params) => missions.archive(params),
+    "missions.answer": (params) => missions.answer(params),
+    "missions.keepDecision": (params) => missions.keepDecision(params),
+    "missions.seen": (params) => missions.seen(params),
+    "missions.readFile": (params) => missions.readFile(params),
+    "missions.writeFile": (params) => missions.changeFile(params),
     "schedules.create": (params) => schedules.create(params),
     "schedules.update": (params) => schedules.update(params),
     "schedules.get": ({ id }) => schedules.get(id),

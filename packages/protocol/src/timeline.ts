@@ -505,6 +505,15 @@ export type Subagent = z.output<typeof subagentSchema>;
 export const maxHandoverLength = 60_000;
 const switchAgent = z.object({ id: agentIdSchema, name: agentText });
 
+/** Gathers what happened since the coordinator's last wake-up into one line of the chat. */
+export const missionNewsSchema = z.object({
+  /** How many sessions ended a turn, failed, waited or wrote. */
+  reported: safeCount(),
+  merged: safeCount(),
+  decided: safeCount(),
+});
+export type MissionNews = z.output<typeof missionNewsSchema>;
+
 export const itemContentSchema = z.discriminatedUnion("kind", [
   z
     .object({
@@ -516,6 +525,8 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
         .string()
         .regex(/^[A-Za-z0-9_-]{1,64}$/)
         .optional(),
+      /** Present when the server wrote it to wake the coordinator of a mission. */
+      news: missionNewsSchema.optional(),
       text: z.string(),
       /** Present only when the message has at least one. */
       attachments: messageAttachmentsSchema.optional(),

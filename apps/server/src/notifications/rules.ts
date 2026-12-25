@@ -13,7 +13,7 @@ export function notificationFor(
   own = false,
 ) {
   const before = previous?.data;
-  const { state, unread, archivedAt, request, snoozedUntil } = current.data;
+  const { state, unread, archivedAt, request, snoozedUntil, mission } = current.data;
   if (!unread || archivedAt != null) return standing ? "end" : undefined;
 
   if (
@@ -24,12 +24,14 @@ export function notificationFor(
     if (
       state === "needs-you" &&
       request &&
-      (before.state !== "needs-you" || before.request?.id !== request.id)
+      (before.state !== "needs-you" || before.request?.id !== request.id) &&
+      !(mission?.part && request.kind === "question")
     ) {
       return { cause: "needs-you", request: { id: request.id, kind: request.kind } } as const;
     }
     if (
       current.data.parent == null &&
+      (!mission || (!mission.part && state === "error" && !current.data.limitWait)) &&
       (before.state === "working" || before.state === "needs-you")
     ) {
       if (state === "done" && own && standing?.cause === "finished") return;

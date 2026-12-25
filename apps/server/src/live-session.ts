@@ -1,3 +1,4 @@
+import type { NewsDelivery } from "./missions/link.ts";
 import type {
   Result,
   SessionContext,
@@ -27,7 +28,8 @@ import type { UsageTurn } from "./usage/history.ts";
 export type GivenInput =
   | {
       kind: "message";
-      automatic?: "limit-reset" | "schedule" | "job-ended" | "watch" | "restart";
+      automatic?: "limit-reset" | "schedule" | "job-ended" | "watch" | "restart" | "mission";
+      news?: NewsDelivery["news"];
       watch?: WatchDelivery;
       automaticId?: string;
       accepted?: () => void;
@@ -206,6 +208,7 @@ const automaticCauses = {
   "job-ended": "job",
   watch: "watch",
   restart: "restart",
+  mission: "session",
 } as const;
 
 export function causeOf(input: TurnInput) {

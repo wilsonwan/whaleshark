@@ -1,0 +1,240 @@
+import { z } from "zod";
+import { agentIdSchema } from "./agent-identity.ts";
+import {
+  entityIdSchema,
+  missionIdSchema,
+  modelIdSchema,
+  pullRequestSummarySchema,
+  thinkingLevelIdSchema,
+} from "./directory.ts";
+import { boundedText, safeCount } from "./messages.ts";
+import { permissionModeSchema } from "./permissions.ts";
+import { itemIdSchema } from "./timeline.ts";
+
+/**
+ * A mission is what the apps call a project: a stream of work that a coordinator splits into parts
+ * and gives to sessions. The protocol says `project` for a folder, so this has a name of its own.
+ */
+export const missionsFeature = "missions";
+
+export const missionLimits = {
+  title: 100,
+  icon: 32,
+  goal: 4000,
+  rules: 8000,
+  folders: 20,
+  sessions: 16,
+  parts: 200,
+  partTitle: 200,
+  detail: 4000,
+  note: 100,
+  decision: 500,
+  decisions: 500,
+  ask: 500,
+  asks: 50,
+  choices: 3,
+  choice: 60,
+  answer: 4000,
+  report: 4000,
+  reached: 4000,
+  files: 20,
+  file: 20_000,
+  /** The memory's index goes to every session at its start, so it is kept short. */
+  index: 6000,
+} as const;
+
+export const defaultMissionSessions = 4;
+/** The file of the memory that every session starts with. */
+export const missionIndexFile = "index.md";
+
+export const defaultMissionRules = [
+  "Decide by yourself and write the decision down.",
+  "Ask before a release, before anything that costs money, and before anything about my accounts.",
+  "Merge when the checks pass.",
+  "Show me what can be seen.",
+]
+  .map((rule) => `- ${rule}`)
+  .join("\n");
+
+const oneLine = (max: number) => boundedText(max).refine((text) => !/\p{Cc}/u.test(text));
+const freeText = (max: number) => z.string().refine((text) => Array.from(text).length <= max);
+
+/** The agent and model of the coordinator, or of the sessions it starts. */
+export const missionAgentSchema = z
+  .object({
+    agent: agentIdSchema,
+    /** Null for the agent's default model. */
+    model: modelIdSchema.nullable(),
+    /** Null for the model's default level. */
+    thinkingLevel: thinkingLevelIdSchema.nullable(),
+  })
+  .refine(({ model, thinkingLevel }) => model !== null || thinkingLevel === null);
+export type MissionAgent = z.output<typeof missionAgentSchema>;
+
+const definition = z.object({
+  title: oneLine(missionLimits.title),
+  /** An emoji, or empty for none. */
+  icon: freeText(missionLimits.icon),
+  goal: boundedText(missionLimits.goal).refine((text) => /\S/u.test(text)),
+  /** A mission without an end is never reached. */
+  endless: z.boolean(),
+  /** The ids of its projects. The coordinator works in the first. */
+  folders: z.array(entityIdSchema).min(1).max(missionLimits.folders),
+  coordinator: missionAgentSchema,
+  worker: missionAgentSchema,
+  /** The most sessions of parts that run at once. */
+  maxSessions: z.int().min(1).max(missionLimits.sessions),
+  /** What the person wrote about how the coordinator works. Only a person changes it. */
+  rules: freeText(missionLimits.rules),
+});
+
+/** `working` or `reached`. A later server may send another: read it as `working`. */
+export const missionStateSchema = z.string().regex(/^[a-z-]{1,32}$/);
+
+export const missionSchema = definition.extend({
+  id: missionIdSchema,
+  folders: z.array(entityIdSchema).max(missionLimits.folders),
+  state: missionStateSchema,
+  /** How the coordinator checked that the goal is reached, and what could come next. */
+  reached: z
+    .object({
+      at: safeCount(),
+      how: boundedText(missionLimits.reached),
+      next: z.array(boundedText(missionLimits.ask)).max(missionLimits.choices),
+    })
+    .nullable(),
+  /** The session of the coordinator, whose timeline is the chat. Null until it has a new one. */
+  session: entityIdSchema.nullable(),
+  /** The decisions made after this were not seen yet. */
+  seenAt: safeCount(),
+  createdAt: safeCount(),
+  updatedAt: safeCount(),
+  archivedAt: safeCount().nullable(),
+});
+export type Mission = z.output<typeof missionSchema>;
+
+export const missionPartStates = ["next", "working", "checking", "done"] as const;
+export type MissionPartState = (typeof missionPartStates)[number];
+
+export const missionPartSchema = z.object({
+  id: missionIdSchema,
+  title: oneLine(missionLimits.partTitle),
+  detail: freeText(missionLimits.detail),
+  /** One of `missionPartStates`. A later server may send another: read it as `next`. */
+  state: z.string().regex(/^[a-z-]{1,32}$/),
+  /** How it stands, in a few words of the coordinator. Empty for none. */
+  note: freeText(missionLimits.note),
+  /** The session that works on it, or did last. */
+  session: entityIdSchema.nullable(),
+  pullRequests: z.array(pullRequestSummarySchema.pick({ number: true, state: true })).max(50),
+  updatedAt: safeCount(),
+});
+export type MissionPart = z.output<typeof missionPartSchema>;
+
+export const missionDecisionSchema = z.object({
+  id: missionIdSchema,
+  what: boundedText(missionLimits.decision),
+  /** What was not chosen. Empty when there was nothing else. */
+  instead: freeText(missionLimits.decision),
+  /** How to undo it. Empty when nothing was said. */
+  undo: freeText(missionLimits.decision),
+  /** The person may well see it differently, and has not said yet that it can stay. */
+  differs: z.boolean(),
+  part: missionIdSchema.nullable(),
+  at: safeCount(),
+});
+export type MissionDecision = z.output<typeof missionDecisionSchema>;
+
+/** Something that the coordinator wants from the person, for as long as it is open. */
+export const missionAskSchema = z.object({
+  id: missionIdSchema,
+  /** `question`, or `look` for a result to look at. Read another as `question`. */
+  kind: z.string().regex(/^[a-z-]{1,32}$/),
+  text: boundedText(missionLimits.ask),
+  choices: z.array(oneLine(missionLimits.choice)).max(missionLimits.choices),
+  /** Whether work stands still until the person answers. */
+  blocks: z.boolean(),
+  part: missionIdSchema.nullable(),
+  /** Where to look: a session of the mission, and an item of its timeline. */
+  session: entityIdSchema.nullable(),
+  item: itemIdSchema.nullable(),
+  at: safeCount(),
+});
+export type MissionAsk = z.output<typeof missionAskSchema>;
+
+export const missionFileNameSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,59}\.md$/);
+export const missionFileSchema = z.object({
+  name: missionFileNameSchema,
+  updatedAt: safeCount(),
+});
+
+const one = z.object({ id: missionIdSchema });
+const result = z.object({ mission: missionSchema });
+
+export const missionMethods = {
+  /**
+   * Makes a mission and its coordinator, which begins at once. Left out, it has an end,
+   * `defaultMissionSessions` and `defaultMissionRules`.
+   */
+  "missions.create": {
+    params: definition.extend({
+      endless: definition.shape.endless.optional(),
+      maxSessions: definition.shape.maxSessions.optional(),
+      rules: definition.shape.rules.optional(),
+      /** The permission mode of the coordinator, and the most that its sessions may have. */
+      mode: permissionModeSchema.optional(),
+    }),
+    result,
+  },
+  /** The agent, model and permission mode of the coordinator are changed on its session. */
+  "missions.update": {
+    params: definition
+      .omit({ coordinator: true })
+      .partial()
+      .extend(one.shape)
+      .refine((value) => Object.keys(value).length > 1),
+    result,
+  },
+  "missions.get": {
+    params: one,
+    result: z.object({
+      mission: missionSchema,
+      parts: z.array(missionPartSchema).max(missionLimits.parts),
+      /** The newest first. */
+      decisions: z.array(missionDecisionSchema).max(missionLimits.decisions),
+      asks: z.array(missionAskSchema).max(missionLimits.asks),
+      files: z.array(missionFileSchema).max(missionLimits.files),
+    }),
+  },
+  /** Stops its sessions and puts it away with them, or brings it back. Nothing is deleted. */
+  "missions.archive": { params: one.extend({ archived: z.boolean() }), result },
+  /** Closes something the coordinator asked, and tells it the answer. Without a text it only closes. */
+  "missions.answer": {
+    params: one.extend({
+      ask: missionIdSchema,
+      text: boundedText(missionLimits.answer).optional(),
+    }),
+    result: z.object({}),
+  },
+  /** Says that a decision can stay as it is. */
+  "missions.keepDecision": {
+    params: one.extend({ decision: missionIdSchema }),
+    result: z.object({}),
+  },
+  /** Marks the decisions made up to `at` as seen. */
+  "missions.seen": { params: one.extend({ at: safeCount() }), result: z.object({}) },
+  "missions.readFile": {
+    params: one.extend({ name: missionFileNameSchema }),
+    result: missionFileSchema.extend({ text: freeText(missionLimits.file) }),
+  },
+  /** Writes a file of the memory, or removes it with a null text. */
+  "missions.writeFile": {
+    params: one.extend({
+      name: missionFileNameSchema,
+      text: freeText(missionLimits.file).nullable(),
+      /** The `updatedAt` the change was made from, null for a new file. Fails with `conflict` when it is another. */
+      ifUpdatedAt: safeCount().nullable().optional(),
+    }),
+    result: z.object({}),
+  },
+};

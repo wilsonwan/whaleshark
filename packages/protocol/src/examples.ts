@@ -1787,6 +1787,202 @@ const scheduleExamples = {
     ],
   },
 };
+const missionId = "Qm3vT8sKp0XyZ1aB2cD3eQ";
+const missionPartId = "b7Rk2Wn5Lq9Ht4Yp1Vs6Mw";
+const missionKey = { id: missionId };
+const missionWorker = { agent: "claudecode", model: null, thinkingLevel: null };
+const missionDefinition = {
+  title: "The new shop",
+  icon: "🛒",
+  goal: "People can order in the new shop, and the old one is off.",
+  endless: false,
+  folders: [apiId, webId],
+  coordinator: { agent: "claudecode", model: "opus", thinkingLevel: "high" },
+  worker: missionWorker,
+  maxSessions: 4,
+  rules: "- Ask before a release.",
+};
+const mission = {
+  ...missionDefinition,
+  ...missionKey,
+  state: "working",
+  reached: null,
+  session: sessionId,
+  seenAt: 1766048400000,
+  createdAt: 1766048400000,
+  updatedAt: 1766048460000,
+  archivedAt: null,
+};
+const missionDecision = {
+  id: "Zx8Cv7Bn6Ma5Sd4Fg3Hj2K",
+  what: "Orders are kept for ten years",
+  instead: "Deleting them after two years",
+  undo: "Change the number in the settings of the shop",
+  differs: true,
+  part: missionPartId,
+  at: 1766048430000,
+};
+const missionAsk = {
+  id: "Pl0Ok9Ij8Uh7Yg6Tf5Rd4E",
+  kind: "question",
+  text: "May the old shop go off on Monday?",
+  choices: ["Yes", "Wait a week"],
+  blocks: true,
+  part: null,
+  session: null,
+  item: null,
+  at: 1766048440000,
+};
+const missionLook = {
+  ...missionAsk,
+  id: "Wa1Sx2Dc3Fv4Gb5Hn6Jm7K",
+  kind: "look",
+  text: "The new basket",
+  choices: [],
+  blocks: false,
+  part: missionPartId,
+  session: otherSessionId,
+  item: "m1",
+};
+const missionExamples = {
+  "missions.create": {
+    params: [
+      { ...missionDefinition, mode: "auto" },
+      {
+        title: "Tidy up",
+        icon: "",
+        goal: "Keep the code tidy.",
+        endless: true,
+        folders: [apiId],
+        coordinator: missionWorker,
+        worker: missionWorker,
+      },
+    ],
+    result: [{ mission }],
+  },
+  "missions.update": {
+    params: [
+      { ...missionKey, rules: "- Decide by yourself." },
+      { ...missionKey, title: "Shop", icon: "", folders: [apiId], maxSessions: 2 },
+      { ...missionKey, goal: "The shop is quick.", endless: true, worker: missionWorker },
+    ],
+    result: [{ mission: { ...mission, title: "Shop", maxSessions: 2 } }],
+  },
+  "missions.get": {
+    params: [missionKey],
+    result: [
+      {
+        mission,
+        parts: [
+          {
+            id: missionPartId,
+            title: "Basket",
+            detail: "People can put things in and take them out.",
+            state: "checking",
+            note: "checks run",
+            session: otherSessionId,
+            pullRequests: [{ number: 12, state: "open" }],
+            updatedAt: 1766048450000,
+          },
+        ],
+        decisions: [missionDecision],
+        asks: [missionAsk, missionLook],
+        files: [{ name: "index.md", updatedAt: 1766048450000 }],
+      },
+      {
+        mission: {
+          ...mission,
+          state: "reached",
+          reached: {
+            at: 1766048460000,
+            how: "Ordered something in the new shop.",
+            next: ["Pictures of the products"],
+          },
+          session: null,
+          archivedAt: 1766048470000,
+        },
+        parts: [],
+        decisions: [],
+        asks: [],
+        files: [],
+      },
+    ],
+  },
+  "missions.archive": {
+    params: [
+      { ...missionKey, archived: true },
+      { ...missionKey, archived: false },
+    ],
+    result: [{ mission: { ...mission, archivedAt: 1766048470000 } }, { mission }],
+  },
+  "missions.answer": {
+    params: [
+      { ...missionKey, ask: missionAsk.id, text: "Yes" },
+      { ...missionKey, ask: missionLook.id },
+    ],
+    result: [{}],
+  },
+  "missions.keepDecision": {
+    params: [{ ...missionKey, decision: missionDecision.id }],
+    result: [{}],
+  },
+  "missions.seen": { params: [{ ...missionKey, at: 1766048430000 }], result: [{}] },
+  "missions.readFile": {
+    params: [{ ...missionKey, name: "index.md" }],
+    result: [{ name: "index.md", updatedAt: 1766048450000, text: "The shop uses the API." }],
+  },
+  "missions.writeFile": {
+    params: [
+      { ...missionKey, name: "shop.md", text: "Notes", ifUpdatedAt: null },
+      { ...missionKey, name: "shop.md", text: null, ifUpdatedAt: 1766048450000 },
+    ],
+    result: [{}],
+  },
+};
+const missionDirectory = [
+  {
+    epoch,
+    previous: 38,
+    seq: 39,
+    entities: [
+      {
+        kind: "mission",
+        id: missionId,
+        seq: 39,
+        data: {
+          title: mission.title,
+          icon: mission.icon,
+          state: "working",
+          session: sessionId,
+          done: 3,
+          total: 7,
+          needsYou: 1,
+          newDecisions: 2,
+          createdAt: mission.createdAt,
+          updatedAt: mission.updatedAt,
+          archivedAt: null,
+        },
+      },
+    ],
+  },
+  {
+    epoch,
+    previous: 39,
+    seq: 40,
+    entities: [
+      {
+        kind: "session",
+        id: otherSessionId,
+        seq: 40,
+        data: {
+          ...sessionData("working"),
+          startedBy: sessionId,
+          mission: { id: missionId, part: missionPartId },
+        },
+      },
+    ],
+  },
+];
 const scheduleDirectory = [
   {
     epoch,
@@ -4116,6 +4312,20 @@ const timelineChanged = [
         text: 'The job "Build" in terminal t-job ended with exit code 0 after 1s. Output unavailable.',
         automatic: "job-ended",
         automaticId: "t-job",
+      },
+    ],
+  },
+  {
+    session: otherSessionId,
+    epoch,
+    previous: 2,
+    seq: 3,
+    items: [
+      {
+        ...envelope(3),
+        kind: "user",
+        text: "News from Whaleshark about the sessions of your project.",
+        news: { reported: 3, merged: 2, decided: 1 },
       },
     ],
   },
@@ -6713,6 +6923,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(scheduleExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 3200 + index * 10, examples.params),
     ),
+    ...Object.entries(missionExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 32000 + index * 10, examples.params),
+    ),
     ...requests("settings.update", 3280, [agentAccess]),
     ...Object.entries(favoritesExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 8300 + index * 10, examples.params),
@@ -7002,6 +7215,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       replies(3200 + index * 10, examples.result),
     ),
     refusal(3260, "busy", "A run is starting"),
+    ...Object.values(missionExamples).flatMap((examples, index) =>
+      replies(32000 + index * 10, examples.result),
+    ),
     ...replies(3280, settingsUpdate.result),
     ...Object.values(favoritesExamples).flatMap((examples, index) =>
       replies(8300 + index * 10, examples.result),
@@ -7069,7 +7285,11 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...terminalsResync.map((data) => ({ type: "event", name: "terminals.resync", data })),
     ...childDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
     { type: "event", name: "directory.changed", data: forwardChange },
-    ...scheduleDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
+    ...[...scheduleDirectory, ...missionDirectory].map((data) => ({
+      type: "event",
+      name: "directory.changed",
+      data,
+    })),
     { type: "event", name: "directory.changed", data: accessChange },
   ],
   bye: [
@@ -8040,6 +8260,7 @@ export const methodExamples: Record<
   "sessions.switchAgent": sessionsSwitchAgent,
   ...pullWriteExamples,
   ...scheduleExamples,
+  ...missionExamples,
 };
 
 export const eventExamples: Record<EventName, readonly unknown[]> = {
@@ -8049,6 +8270,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
     ...childDirectory,
     forwardChange,
     ...scheduleDirectory,
+    ...missionDirectory,
     accessChange,
   ],
   "notifications.sent": notificationsSent,
