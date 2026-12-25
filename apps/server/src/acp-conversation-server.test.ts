@@ -74,7 +74,7 @@ test("Copilot reports live commands, context and corrected model names and lists
     (await client.client.call("agents.list", {})).agents.find((row) => row.id === agent);
   const before = await declaration();
   expect(before).toMatchObject({
-    tools: false,
+    tools: true,
     capabilities: {
       commands: true,
       compact: true,

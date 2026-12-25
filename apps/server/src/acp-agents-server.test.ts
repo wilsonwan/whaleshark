@@ -94,7 +94,7 @@ function listing(
               },
       },
     }),
-    tools: hooks === antigravity,
+    tools: hooks === antigravity || hooks === grok || hooks === copilot,
     canWriteTitles: false,
     permissionModes: [
       ...(hooks === antigravity

@@ -130,9 +130,26 @@ test("a mode change waits for the turn, replaces the process and rejects another
 
 test("full access chosen after starting in auto survives a restart", async () => {
   const { server, client, session } = await setup();
+  const grant = async (connection: ProtocolClient) => {
+    expect(await turn(connection, session, "mcp-servers")).toBe("done");
+    const report = JSON.parse(lastAgentText(known(await timeline(connection, session)))) as {
+      digest: string;
+    };
+    expect(report).toMatchObject({
+      count: 1,
+      names: [expect.stringMatching(/^whaleshark[0-9a-f]{20}$/u)],
+    });
+    expect(await turn(connection, session, "mcp-message")).toBe("done");
+    expect(known(await timeline(connection, session))).toContainEqual(
+      expect.objectContaining({ kind: "notice", text: "ACP message" }),
+    );
+    return report.digest;
+  };
   expect(await turn(client, session, "mode")).toBe("done");
+  const first = await grant(client);
   const reference = storedReference(session);
   await client.client.call("sessions.setMode", { session, mode: "full-access" });
+  const second = await grant(client);
   expect(await turn(client, session, "env")).toBe("done");
   expect(new Set(agentPids(server, session)).size).toBe(2);
   client.close();
@@ -142,6 +159,7 @@ test("full access chosen after starting in auto survives a restart", async () =>
   expect(await turn(next, session, "env")).toBe("done");
   expect(lastAgentText(known(await timeline(next, session)))).toContain("--always-approve");
   expect((await entityData(next, "session", session)).mode).toBe("full-access");
+  expect(new Set([first, second, await grant(next)]).size).toBe(3);
   expect(storedReference(session)).toBe(reference);
   expect(rawEntries(session).join("")).toContain('"permissionMode":"default","source":"load"');
   const from = next.events.length;

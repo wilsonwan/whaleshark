@@ -151,6 +151,25 @@ test("coordination needs project tools and compatible permissions, regardless of
   expect(unable(worker, false)).toBeUndefined();
 });
 
+test.each(["grok", "copilot"])(
+  "%s explains when the coordinator gets project tools",
+  async (id) => {
+    const source = createMockSource(
+      { projects: [project("p1")], sessions: [] },
+      { agents: [{ ...agentWith(id, {}), tools: true }] },
+    );
+    const { user } = renderApp({ source });
+    await user.click(sidebar().getByRole("button", { name: "Projects" }));
+    await user.click(await screen.findByRole("button", { name: "New project" }));
+    await user.click(await screen.findByRole("button", { name: "Models, limits and rules" }));
+    expect(
+      await screen.findByText(
+        "Project tools are available once the agent confirms its permissions.",
+      ),
+    ).toBeTruthy();
+  },
+);
+
 test("a new project needs a title, a goal and a folder, and starts at once", async () => {
   const source = createMockSource({
     projects: [project("p1", "whale"), project("p2", "website")],

@@ -52,11 +52,18 @@ export class AcpTools {
     return this.#grant && this.#hooks.tools ? (this.#hooks.toolArgs ?? []) : [];
   }
 
-  servers(http: boolean): McpServer[] {
+  activate(verified: boolean) {
+    if (this.#grant?.activate && (!verified || !this.#grant.activate())) this.release(true);
+  }
+
+  servers(http: boolean, pending = false): McpServer[] {
     const grant = this.#grant;
     if (!grant) return [];
     const relays =
-      http && this.#hooks.tools && /^[a-zA-Z0-9_-]{43}$/u.test(grant.token)
+      http &&
+      (!pending || grant.activate) &&
+      this.#hooks.tools &&
+      /^[a-zA-Z0-9_-]{43}$/u.test(grant.token)
         ? selection(this.#hooks, grant, this.#name)
         : undefined;
     if (!relays) {

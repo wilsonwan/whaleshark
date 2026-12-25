@@ -49,6 +49,9 @@ function signedIn(reply: unknown): AcpSignIn {
 
 export const grok: AcpHooks = {
   id: "grok",
+  tools: true,
+  uniqueServerName: true,
+  listToolsOnce: true,
   initializeSignedIn: signedIn,
   readLimits: grokPlan,
   models: true,

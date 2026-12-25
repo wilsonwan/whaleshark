@@ -47,6 +47,9 @@ export function copilotPolicy(options: readonly unknown[]): boolean {
 
 export const copilot: AcpHooks = {
   id: "copilot",
+  tools: true,
+  uniqueServerName: true,
+  listToolsOnce: true,
   models: true,
   sessionModelDefaults: true,
   headlessSignedIn: copilotSignedIn,

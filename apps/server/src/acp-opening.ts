@@ -159,6 +159,7 @@ export function launchSession(
   create: (options: AdapterOpenOptions) => Launch,
 ): AdapterSession {
   let reference = open.reference;
+  let tools = open.tools;
   let mode = open.mode;
   let closing = false;
   let switching: Promise<ModeSwitch> | undefined;
@@ -168,6 +169,7 @@ export function launchSession(
   const launch = () =>
     create({
       ...open,
+      tools,
       mode,
       reference,
       report(event) {
@@ -190,6 +192,7 @@ export function launchSession(
     await current.close();
     if (closing) return failed;
     mode = next;
+    tools = open.renewTools?.();
     current = launch();
     const error = await current.prepare();
     if (closing) return failed;

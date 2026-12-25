@@ -1,3 +1,8 @@
+import { FakeTools } from "./fake-tool-scripts.ts";
+import { ToolsEndpoint } from "./tools/endpoint.ts";
+import { catalogueOf } from "./tools/find-tools.ts";
+import { firstTools } from "./tools/first-tools.ts";
+import { systemSessionClock } from "./timeline.ts";
 import { plainText } from "./clean-text.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -2369,3 +2374,135 @@ test("held letters end in their own message and late text stays out of the next 
   peer.onExit({ code: 0, signal: null });
   await session.close();
 });
+
+test.each([grok, copilot])(
+  "$name grants calls only after this opening proves its policy",
+  async (hooks) => {
+    const endpoint = await ToolsEndpoint.open({ version: "1", log: vi.fn() });
+    const service = endpoint.serve({
+      clock: systemSessionClock,
+      catalogue: catalogueOf(firstTools()),
+      sessions: () => {
+        throw new Error("Unexpected session access");
+      },
+    });
+    let previous: { peer: AgentProcessOptions; proof: string; tools: AdapterTools } | undefined;
+    try {
+      for (const [method, verdict] of [
+        ["session/new", "accept"],
+        ["session/resume", "stale"],
+        ["session/load", "wrong"],
+        ["session/new", "late"],
+        ["session/resume", "missing"],
+        ["session/load", "other"],
+        ["session/load", "accept"],
+        ["session/resume", "accept"],
+      ] as const) {
+        const { tools } = service.grant("order", undefined, true);
+        const clock = new TestClock();
+        let peer!: AgentProcessOptions;
+        let opening: Message | undefined;
+        const prompts = vi.fn();
+        const run = await openWith(
+          hooks,
+          (options) => {
+            peer = options;
+            return {
+              ...answeringProcess(options),
+              write(text: string, written: AgentWriteCallback) {
+                written("written");
+                const msg = JSON.parse(text) as Message;
+                if (msg.method === "initialize")
+                  setImmediate(() =>
+                    options.onOutput(
+                      response(msg.id, {
+                        protocolVersion: 1,
+                        authMethods: [{ id: "cached_token" }],
+                        _meta: { defaultAuthMethodId: "cached_token" },
+                        agentCapabilities: {
+                          _meta: { "x.ai/hooks": {} },
+                          loadSession: true,
+                          sessionCapabilities: method === "session/load" ? {} : { resume: {} },
+                          mcpCapabilities: { http: true },
+                        },
+                      }),
+                    ),
+                  );
+                if (msg.method === method) opening = msg;
+                if (msg.method === "session/prompt") prompts();
+              },
+            };
+          },
+          clock,
+          method === "session/new" ? undefined : "a1",
+          tools,
+        );
+        const started = Promise.resolve(run.session.startTurn("hello", [])).then(
+          () => true,
+          () => false,
+        );
+        await settle(() => expect(opening).toBeDefined());
+        const { params, id } = opening!;
+        expect(params.mcpServers).toEqual([
+          {
+            name: expect.stringMatching(/^whaleshark[0-9a-f]{20}$/u),
+            type: "http",
+            url: tools.url,
+            headers: [{ name: "Authorization", value: "Bearer " + tools.token }],
+          },
+        ]);
+        const client = await new FakeTools(tools).client();
+        const call = () => client.callTool({ name: "find_tools", arguments: { query: "message" } });
+        expect((await client.listTools()).tools.length).toBeGreaterThan(0);
+        await expect(call()).rejects.toMatchObject({ code: 403 });
+        expect(prompts).not.toHaveBeenCalled();
+        const proof = () => {
+          if (hooks === copilot)
+            return response(id, {
+              sessionId: verdict === "other" ? "other" : "a1",
+              ...copilotSettings(verdict === "wrong" ? "missing" : "off"),
+            });
+          const meta = params._meta as {
+            "x.ai/hooks": { SessionStart: [{ hookCallbackIds: [string] }] };
+          };
+          return line({
+            method: "_x.ai/hooks/event",
+            params: {
+              sessionId: verdict === "other" ? "other" : "a1",
+              hookEventName: "session_start",
+              hookCallbackId: meta["x.ai/hooks"].SessionStart[0].hookCallbackIds[0],
+              permissionMode: verdict === "wrong" ? "auto" : "bypassPermissions",
+            },
+          });
+        };
+        if (hooks === grok)
+          peer.onOutput(response(id, { sessionId: "a1", ...modeState("default") }));
+        if (verdict === "late") clock.time += requestMs + 1;
+        if (verdict === "stale") {
+          const old = previous!;
+          old.peer.onOutput(old.proof);
+          expect(old.tools.activate?.()).toBe(false);
+          await expect(call()).rejects.toMatchObject({ code: 403 });
+          if (hooks === grok) peer.onOutput(old.proof);
+          else clock.advance(requestMs + 1);
+        } else if (verdict === "missing") clock.advance(requestMs + 1);
+        else peer.onOutput(proof());
+        expect(await started).toBe(verdict === "accept");
+        if (verdict === "accept") {
+          previous = { peer, proof: proof(), tools };
+          expect(prompts).toHaveBeenCalledOnce();
+          await expect(call()).resolves.toBeDefined();
+        } else {
+          peer.onOutput(proof());
+          expect(prompts).not.toHaveBeenCalled();
+          expect(tools.activate?.()).toBe(false);
+          await expect(call()).rejects.toThrow();
+        }
+        await run.session.close();
+        await client.close();
+      }
+    } finally {
+      await endpoint.stop();
+    }
+  },
+);
