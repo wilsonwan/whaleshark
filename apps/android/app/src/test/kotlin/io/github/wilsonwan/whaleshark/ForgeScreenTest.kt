@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.forge.ForgeOperation
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
@@ -766,6 +767,42 @@ class ForgeScreenTest : ShellFixture() {
         tap("place-FORGE")
         flush()
         loaded("forge-title")
+    }
+
+    @Test
+    @Config(qualifiers = "w420dp-h1000dp")
+    fun theChangesOfAFileKeepClearOfTheEdge() = runTest {
+        browser()
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        flush()
+        detailTag("pull-Files")
+        flush()
+        detailTag("file-0")
+        flush()
+        awaitTag("forge-diff")
+        clearOfTheEdge("lib/a")
+    }
+
+    @Test
+    @Config(qualifiers = "w420dp-h1000dp")
+    fun theLogOfAJobKeepsClearOfTheEdge() = runTest {
+        browser()
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("forge-title")
+        detailTag("status-checks")
+        detailTag("check-0")
+        flush()
+        detailTag("log-2001")
+        flush()
+        awaitTag("log-lines")
+        clearOfTheEdge("Log for job 2001")
+    }
+
+    private fun clearOfTheEdge(title: String) {
+        val bounds = compose.onNode(hasText(title, substring = true)).getUnclippedBoundsInRoot()
+        assertTrue("$title starts at ${bounds.left}", bounds.left >= 16.dp)
     }
 
     @Test
