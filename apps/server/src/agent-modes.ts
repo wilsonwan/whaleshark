@@ -85,8 +85,3 @@ export function chooseMode(
     .filter((mode) => offered.includes(mode) && ladderIndex(mode) <= index)
     .at(-1);
 }
-
-/** The least permissive offered mode, or undefined when nothing is offered. */
-export function leastPermissive(offered: readonly PermissionMode[]): PermissionMode | undefined {
-  return permissionModes.find((mode) => offered.includes(mode));
-}

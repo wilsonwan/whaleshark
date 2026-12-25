@@ -83,7 +83,7 @@ import type { AgentModels } from "./agent-models.ts";
 import type { SessionAttachments } from "./attachments/attachments.ts";
 import { publicAttachment, type StoredAttachment } from "./attachments/store.ts";
 import { SessionCommands } from "./agent-commands.ts";
-import { chooseMode, leastPermissive, type AgentModes } from "./agent-modes.ts";
+import { chooseMode, type AgentModes } from "./agent-modes.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { scrubbedError, type AgentVariableValues } from "./variables.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
@@ -365,6 +365,7 @@ export interface SessionsOptions {
   /** How guests may watch a session now, or undefined when none may. */
   shared?: (id: string) => { links: number; watching: number } | undefined;
   away?: AwayWork;
+  workerCeiling?: (id: string) => PermissionMode | undefined;
   /** The mission of a session, or of the parent it is a subagent of. */
   mission?: (id: string, parent: string | null | undefined) => Session["data"]["mission"];
   /** What an agent reads before the first message of its conversation. */
@@ -1134,7 +1135,8 @@ export class Sessions implements ToolSessions {
       if (this.#claims.has(id)) throw changeInProgress();
       const child = this.#get(id);
       const current = this.#mode(child);
-      const limit = ceilings.get(child.record.parent!)!;
+      const parent = ceilings.get(child.record.parent!)!;
+      const limit = higher(current, parent) ? parent : current;
       const mode = this.#allowedMode(child, limit);
       ceilings.set(id, mode ?? limit);
       if (mode !== current) changes.push({ id, mode, limit, depth: this.#depth(child.record) });
@@ -1238,12 +1240,10 @@ export class Sessions implements ToolSessions {
   }
 
   #allowedMode(live: Live, ceiling: PermissionMode) {
-    const offered = this.#options.modes
-      .offered(live.record.agent)
-      .map((o) => o.mode)
-      .filter((mode) => !higher(mode, ceiling));
-    const { mode } = live.record;
-    return chooseMode(offered, higher(mode, ceiling) ? ceiling : mode) ?? leastPermissive(offered);
+    return chooseMode(
+      this.#options.modes.offered(live.record.agent).map((offer) => offer.mode),
+      ceiling,
+    );
   }
 
   #noChildMode(live: Live) {
@@ -1255,20 +1255,34 @@ export class Sessions implements ToolSessions {
     );
   }
 
+  #turnCeiling(live: Live) {
+    const parent = this.#parentMode(live);
+    const project = this.#options.workerCeiling?.(live.record.id);
+    const limit = parent && (!project || higher(project, parent)) ? parent : project;
+    if (!limit) return undefined;
+    return higher(live.record.mode, limit) ? limit : live.record.mode;
+  }
+
   #deliveryMode(live: Live) {
     this.#refuseClaim(live.record.id);
     const current = this.#mode(live);
-    if (live.turn || !live.record.parent) return current;
-    const limit = this.#parentMode(live)!;
+    if (live.turn) return current;
+    const limit = this.#turnCeiling(live);
+    if (!limit) return current;
     return this.#allowedMode(live, limit) ?? limit;
   }
 
-  #prepareChild(live: Live, retry: () => TurnStart | void) {
-    const ceiling = this.#parentMode(live);
+  #prepareTurnMode(live: Live, retry: () => TurnStart | void) {
+    const ceiling = this.#turnCeiling(live);
     if (!ceiling) return;
     this.#mode(live);
     const mode = this.#allowedMode(live, ceiling);
     if (!mode) {
+      if (!live.record.parent)
+        throw new ActionError(
+          errorCode.notAllowed,
+          "The agent offers no mode at or below the coordinator’s",
+        );
       this.#noChildMode(live);
       throw new ActionError(
         errorCode.notAllowed,
@@ -1404,7 +1418,7 @@ export class Sessions implements ToolSessions {
         "The session is archived, so it cannot compact its conversation",
       );
     }
-    const pending = this.#prepareChild(live, () => this.compact(params));
+    const pending = this.#prepareTurnMode(live, () => this.compact(params));
     if (pending) return { pending };
     this.#startTurn(live, adapter, { kind: "compact" }, { lastActivity: this.#clock.now() });
     return {};
@@ -1460,8 +1474,8 @@ export class Sessions implements ToolSessions {
       throw new ActionError(errorCode.sessionBusy, "The session is being stopped");
     if (source?.push !== undefined && live.record.archivedAt !== null)
       throw new MethodError(errorCode.sessionArchived, "The session is archived");
-    if (!live.turn && !waiting && live.record.parent) {
-      const pending = this.#prepareChild(live, () => this.send(params));
+    if (!live.turn && !waiting) {
+      const pending = this.#prepareTurnMode(live, () => this.send(params));
       if (pending) return { pending };
     }
     const origin =
@@ -1732,8 +1746,8 @@ export class Sessions implements ToolSessions {
     const { turn } = live;
     if (!turn && this.#stopping.has(params.session))
       throw new MethodError(errorCode.sessionBusy, "The session is being stopped");
-    if (!turn && live.record.parent) {
-      const pending = this.#prepareChild(live, () => this.sendQueued(params));
+    if (!turn) {
+      const pending = this.#prepareTurnMode(live, () => this.sendQueued(params));
       if (pending) return { pending };
     }
     this.#refuseWorktree(live);
@@ -1887,7 +1901,10 @@ export class Sessions implements ToolSessions {
    * Archives a session that runs no turn, clearing its snooze in the same transaction, and closes its agent and then its terminals; or unarchives it. The directory changes, the
    * session's then the machine's, before the terminals close.
    */
-  async archive(params: ParsedParams<"sessions.archive">): Promise<Result<"sessions.archive">> {
+  async archive(
+    params: ParsedParams<"sessions.archive">,
+    inArchiveTransaction?: () => void,
+  ): Promise<Result<"sessions.archive">> {
     this.#refuseClaim(params.session);
     const root = this.#get(params.session);
     const source = activeSender(params);
@@ -1922,6 +1939,7 @@ export class Sessions implements ToolSessions {
       : { archivedAt: null, archiveGroup: null };
     const publish = inTransaction(this.#options.db, () => {
       for (const live of affected) this.#store.updateSession({ ...live.record, ...change });
+      inArchiveTransaction?.();
       if (archived) for (const live of affected) clearWatches(this.#options.db, live.record.id);
       if (archived) for (const live of affected) this.#options.archiveJobs?.(live.record.id);
       if (archived) return this.#schedules?.archive(affected.map((live) => live.record.id));
@@ -3194,37 +3212,48 @@ export class Sessions implements ToolSessions {
         await claim.done;
         continue;
       }
-      const retry = await this.inWorktree(id, () => {
+      const retry = await this.inWorktree(id, async () => {
         if (this.#closed) return;
         if (this.#claims.has(id)) return true;
         const live = this.#get(id);
         const now = this.#clock.now();
         if (live.record.continueAt !== at || now < at) return;
         const adapter = this.#adapters.get(live.record.agent);
-        const reason =
+        let reason: string | undefined =
           dropReason(live.record, now) ??
           (this.#hasNoAwayMode(live) ? "its agent does not offer its permission mode" : undefined);
-        if (reason || !adapter) {
-          const text =
-            "Whaleshark did not continue this session because " +
-            (reason ?? "the agent is unavailable") +
-            ".";
-          const next = { ...live.record, continueAt: null };
-          live.timeline.commit(() => {
-            live.timeline.addNow(randomUUID(), { kind: "notice", text }, now);
-            next.seq = live.timeline.seq;
-            this.#store.updateSession(next);
-          });
-          live.record = next;
-          this.#put(live);
-          return;
+        if (!reason && adapter) {
+          try {
+            const pending = this.#prepareTurnMode(live, () => {});
+            if (pending) {
+              await pending;
+              return true;
+            }
+            this.#startTurn(
+              live,
+              adapter,
+              { kind: "message", text: continueText, automatic: "limit-reset", attachments: [] },
+              { lastActivity: now, snoozedUntil: null },
+            );
+            return;
+          } catch (error) {
+            if (!(error instanceof MethodError)) throw error;
+            if (live.record.continueAt !== at) return;
+            reason = "the session could not start a turn. " + error.message;
+          }
         }
-        this.#startTurn(
-          live,
-          adapter,
-          { kind: "message", text: continueText, automatic: "limit-reset", attachments: [] },
-          { lastActivity: now, snoozedUntil: null },
-        );
+        const text =
+          "Whaleshark did not continue this session because " +
+          (reason ?? "the agent is unavailable") +
+          ".";
+        const next = { ...live.record, continueAt: null };
+        live.timeline.commit(() => {
+          live.timeline.addNow(randomUUID(), { kind: "notice", text }, now);
+          next.seq = live.timeline.seq;
+          this.#store.updateSession(next);
+        });
+        live.record = next;
+        this.#put(live);
       });
       if (!retry) return;
     }
@@ -5228,6 +5257,16 @@ export class Sessions implements ToolSessions {
       const { agent, mode } = live.record;
       throw new ActionError(errorCode.notAllowed, modeNotOffered(agent, mode));
     }
+    const ceiling = this.#options.workerCeiling?.(live.record.id);
+    if (
+      ceiling &&
+      (higher(live.record.mode, ceiling) ||
+        !this.#options.modes.offers(live.record.agent, live.record.mode))
+    )
+      throw new ActionError(
+        errorCode.notAllowed,
+        "The worker’s permission mode is no longer available for this project",
+      );
     let firstSeq = live.timeline.seq + 1;
     if (this.#stopping.has(live.record.id))
       throw new MethodError(errorCode.sessionBusy, "The session is being stopped");
@@ -5486,7 +5525,7 @@ export class Sessions implements ToolSessions {
     };
     try {
       this.#refuseClaim(live.record.id);
-      const pending = this.#prepareChild(live, () => {
+      const pending = this.#prepareTurnMode(live, () => {
         if (!live.turn && live.record.archivedAt === null) this.#drain(live);
       });
       if (pending) pending.catch(deferred).catch(this.#escalate);
