@@ -8,6 +8,7 @@ import {
   Mail,
 } from "lucide-react";
 import { createContext, useContext, useEffect, useState } from "react";
+import * as icons from "simple-icons";
 import { useNear } from "../ui/use-near";
 
 type ReadIcon = (host: string) => Promise<string | null>;
@@ -93,19 +94,31 @@ function GitHubIcon({ path }: { path: string }) {
   return <GitHubMark aria-hidden className={inlineIcon} />;
 }
 
+const marks = [
+  ["wikipedia.org", icons.siWikipedia],
+  ["stackoverflow.com", icons.siStackoverflow],
+  ["npmjs.com", icons.siNpm],
+] as const;
+
 export function CitationIcon({ href, streaming }: { href: string; streaming: boolean }) {
   const read = useContext(CitationIcons);
   if (!read) return null;
   const url = new URL(href);
   if (url.protocol === "mailto:") return <Mail aria-hidden className={inlineIcon} />;
-  if (
-    (url.hostname === "github.com" || url.hostname === "www.github.com") &&
-    !url.port &&
-    !url.username &&
-    !url.password
-  ) {
+  const { hostname } = url;
+  if (url.port || url.username || url.password) return <Globe aria-hidden className={inlineIcon} />;
+  if (hostname === "github.com" || hostname === "www.github.com") {
     return <GitHubIcon path={url.pathname} />;
   }
-  const host = streaming || url.port || url.username || url.password ? "" : url.hostname;
+  for (const [domain, mark] of marks) {
+    if (hostname === domain || hostname.endsWith("." + domain)) {
+      return (
+        <svg aria-hidden className={inlineIcon} viewBox="0 0 24 24" fill="currentColor">
+          <path d={mark.path} />
+        </svg>
+      );
+    }
+  }
+  const host = streaming ? "" : hostname;
   return <Website key={host} host={host} read={read} />;
 }

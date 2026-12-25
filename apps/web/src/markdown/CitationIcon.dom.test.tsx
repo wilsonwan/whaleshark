@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { siNpm, siStackoverflow, siWikipedia } from "simple-icons";
 import { expect, test, vi } from "vite-plus/test";
 import { cachedIcons, CitationIcons } from "./CitationIcon";
 import { Markdown } from "./Markdown";
@@ -85,4 +86,55 @@ test("GitHub links use the destination kind, including labelled links and deep l
   expect(links[4]!.querySelector("span[aria-hidden]")?.getAttribute("style")).toContain("mask");
   expect(links[5]!.querySelector(".lucide-globe")).not.toBeNull();
   expect(read.mock.calls).toEqual([["github.com.example"]]);
+});
+
+test("bundled citation marks need no lookup, even while streaming", async () => {
+  const read = vi.fn(async () => null);
+  const sites = [
+    ["wikipedia.org", siWikipedia],
+    ["ja.wikipedia.org", siWikipedia],
+    ["zh-min-nan.m.wikipedia.org", siWikipedia],
+    ["stackoverflow.com", siStackoverflow],
+    ["es.stackoverflow.com", siStackoverflow],
+    ["npmjs.com", siNpm],
+    ["www.npmjs.com", siNpm],
+  ] as const;
+  const text = sites.map(([host]) => `[Source](https://${host}/article)`).join(" ");
+  const draw = (streaming: boolean) => (
+    <CitationIcons.Provider value={read}>
+      <Markdown text={text} streaming={streaming} />
+    </CitationIcons.Provider>
+  );
+  const view = render(draw(true));
+  const paths = () =>
+    screen
+      .getAllByRole("link")
+      .map((link) => link.querySelector("svg[aria-hidden] path")?.getAttribute("d"));
+  const expected = sites.map(([, mark]) => mark.path);
+  expect(paths()).toEqual(expected);
+  await act(async () => view.rerender(draw(false)));
+  expect(paths()).toEqual(expected);
+  expect(read).not.toHaveBeenCalled();
+});
+
+test("lookalikes, credentials and custom ports do not get a bundled mark", async () => {
+  const read = vi.fn(async () => null);
+  const lookalikes = ["wikipedia.org.example.com", "notstackoverflow.com", "notnpmjs.com"];
+  const hosts = [
+    ...lookalikes,
+    "user@en.wikipedia.org",
+    ":pass@stackoverflow.com",
+    "www.npmjs.com:8080",
+  ];
+  await act(async () => {
+    render(
+      <CitationIcons.Provider value={read}>
+        <Markdown text={hosts.map((host) => `[Source](https://${host}/)`).join(" ")} />
+      </CitationIcons.Provider>,
+    );
+  });
+  const links = screen.getAllByRole("link");
+  expect(links).toHaveLength(hosts.length);
+  for (const link of links) expect(link.querySelector(".lucide-globe")).not.toBeNull();
+  expect(read.mock.calls).toEqual(lookalikes.map((host) => [host]));
 });
