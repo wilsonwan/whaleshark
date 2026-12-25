@@ -828,6 +828,7 @@ class SessionExamplesTest {
             "sessions.stopBackground" -> stopBackground(session(), p.str("id"))
             "sessions.setMode" -> setMode(session(), mode())
             "sessions.switchAgent" -> switchAgent(session(), p.str("agent"))
+            "git.commits" -> gitCommits(p.obj("target").str("session"), p.num("offset").toInt())
             "git.baseFiles" -> gitBranchChanges(p.obj("target").str("session"))
             "git.stage" -> gitStage(target(), paths())
             "git.unstage" -> gitUnstage(target(), paths())
@@ -859,6 +860,7 @@ class SessionExamplesTest {
                         p.str("path"),
                         GitSide.entries.single { it.wire == p.str("side") },
                         p["oldPath"]?.jsonPrimitive?.content,
+                        p["commit"]?.jsonPrimitive?.content,
                     )
             }
             "usage.report" ->
@@ -1167,6 +1169,7 @@ class SessionExamplesTest {
                 "git.status",
                 "git.diff",
                 "git.baseFiles",
+                "git.commits",
                 "git.stage",
                 "git.unstage",
                 "git.commit",
@@ -1272,6 +1275,7 @@ class SessionExamplesTest {
                         compareTerminal(raw.obj("terminal"), result.terminal)
                         assertEquals(raw.num("snapshotBytes"), result.snapshotSize.toLong())
                     }
+                    is BranchCommits -> compareFields(raw, result)
                     is GitBranchChanges -> {
                         assertEquals(raw["base"]?.jsonPrimitive?.contentOrNull, result.base)
                         assertEquals(

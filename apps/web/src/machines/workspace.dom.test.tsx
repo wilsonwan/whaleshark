@@ -290,7 +290,19 @@ test("Git, pull requests, Files, folders, uploads, fresh agents and setup use th
   expect(await files.list("local/" + raw)).toEqual(failed(missingMachine));
   expect(await git.status("local/" + raw)).toEqual(failed(missingMachine));
   void git.status(key);
-  void git.baseFiles(key);
+  const commit = "a".repeat(40);
+  void git.commits(key, 50);
+  void git.baseFiles(key, commit);
+  void git.diff(key, { side: "commit", commit, path: "note" });
+  expect(b.requests.find((r) => r.method === "git.commits")?.params).toEqual({
+    target: { session: raw },
+    offset: 50,
+  });
+  for (const method of ["git.baseFiles", "git.diff"])
+    expect(b.requests.find((r) => r.method === method)?.params).toMatchObject({
+      target: { session: raw },
+      commit,
+    });
   void git.account();
   void git.getPullRequest(key);
   void files.list(key);

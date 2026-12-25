@@ -1802,6 +1802,14 @@ An entry:
 - Ignored files are never listed.
 - **No event.** The server sends no status event, runs no file watcher and polls nothing. A client asks again when it needs the status: when its view opens, after a write, when a session's turn ends, and when the user asks to refresh.
 
+### `git.commits`
+
+With `git-commits`, `git.commits` takes `target` and a zero-based `offset`. It returns the default branch
+`base` (null if unknown), up to 50 `commits` reachable from HEAD but absent from that branch, newest
+first, and `more`. Each has a full `id`, first line `subject` and commit time `at` in milliseconds.
+Pass the id as `commit` to `git.baseFiles` for the paths (`base` then names this commit), and with
+`side: "commit"` to `git.diff` or a change in `images.read`. They compare with the first parent.
+
 ### `git.diff`
 
 | Param     | Meaning                                                                                                                            |
@@ -1809,13 +1817,15 @@ An entry:
 | `target`  | The working folder, as above.                                                                                                      |
 | `path`    | The file's path, by the rules in [Paths](#paths).                                                                                  |
 | `oldPath` | For a staged rename or copy only: the path it came from, by the same rules. On the `unstaged` side it fails with `invalid_params`. |
-| `side`    | `staged` or `unstaged`.                                                                                                            |
+| `side`    | `staged`, `unstaged`, `base` or `commit`.                                                                                          |
 
 | `side`                            | Compares                                                                   |
 | --------------------------------- | -------------------------------------------------------------------------- |
 | `staged`                          | The index against the HEAD, or against nothing on a branch with no commit. |
 | `unstaged`                        | The working folder against the index.                                      |
 | `unstaged`, for an untracked file | The file against nothing.                                                  |
+| `base`                            | The working folder against where the branch left the default branch.       |
+| `commit`                          | The named commit against its first parent, or nothing for a root commit.   |
 
 The result has:
 

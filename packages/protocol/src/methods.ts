@@ -113,6 +113,8 @@ import {
   gitCommitResultSchema,
   gitDiffParamsSchema,
   gitDiffResultSchema,
+  gitCommitsParamsSchema,
+  gitCommitsResultSchema,
   gitBaseFilesParamsSchema,
   gitBaseFilesResultSchema,
   gitPathsParamsSchema,
@@ -443,9 +445,8 @@ export const methods = {
     result: timelineUnsubscribeResultSchema,
   },
   "git.status": { params: gitStatusParamsSchema, result: gitStatusResultSchema },
-  /** Reads the staged or unstaged diff of one file of a working folder. */
   "git.diff": { params: gitDiffParamsSchema, result: gitDiffResultSchema },
-  /** Lists the files that differ between a working folder and where its branch left the default branch. */
+  "git.commits": { params: gitCommitsParamsSchema, result: gitCommitsResultSchema },
   "git.baseFiles": { params: gitBaseFilesParamsSchema, result: gitBaseFilesResultSchema },
   /** Stages paths of a working folder's repository, or every change in it. */
   "git.stage": { params: gitPathsParamsSchema, result: gitWriteResultSchema },

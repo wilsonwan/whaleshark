@@ -33,13 +33,15 @@ export interface GitStatus {
   repository: GitRepository | null;
 }
 
-export type DiffSide = "staged" | "unstaged" | "base";
+export type DiffSide = "staged" | "unstaged" | "base" | "commit";
+export type BranchCommits = Result<"git.commits">;
 
 export interface DiffRequest {
   path: string;
   /** For a staged rename or copy only. */
   oldPath?: string;
   side: DiffSide;
+  commit?: string;
   ignoreWhitespace?: boolean;
   /** More files to diff the same way; the answer's `more` holds them in order, possibly cut short. */
   more?: readonly DiffFile[];
@@ -96,7 +98,8 @@ export interface GitSource {
   subscribeConnection: (listener: () => void) => () => void;
   status: (session: string) => Promise<Outcome<GitStatus>>;
   diff: (session: string, request: DiffRequest) => Promise<Outcome<GitDiff>>;
-  baseFiles: (session: string) => Promise<Outcome<BaseFiles>>;
+  commits: (session: string, offset: number) => Promise<Outcome<BranchCommits>>;
+  baseFiles: (session: string, commit?: string) => Promise<Outcome<BaseFiles>>;
   stage: (session: string, change: PathsChange) => Promise<Outcome<WriteResult>>;
   unstage: (session: string, change: PathsChange) => Promise<Outcome<WriteResult>>;
   /** Written by the model that writes titles. The same changes get the same text again. */

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { mebibyte } from "./attachment-limits.ts";
 import { attachmentIdSchema, imageMediaTypes } from "./attachments.ts";
 import { fileVersionSchema } from "./files.ts";
-import { gitDiffSides, gitPathSchema } from "./git.ts";
+import { gitCommitIdSchema, gitDiffSides, gitPathSchema } from "./git.ts";
 import { entityIdSchema } from "./directory.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
@@ -51,13 +51,16 @@ export const imageSourceSchema = z.discriminatedUnion("kind", [
    * One end of a file that differs on this `side`, as `git.diff` compares it. `path` is from the
    * repository's top-level folder; before a staged rename, it is the path the file came from.
    */
-  z.object({
-    kind: z.literal("change"),
-    session: entityIdSchema,
-    path: gitPathSchema,
-    side: z.enum(gitDiffSides),
-    end: z.enum(["before", "after"]),
-  }),
+  z
+    .object({
+      kind: z.literal("change"),
+      session: entityIdSchema,
+      path: gitPathSchema,
+      side: z.enum(gitDiffSides),
+      commit: gitCommitIdSchema.optional(),
+      end: z.enum(["before", "after"]),
+    })
+    .refine((p) => (p.side === "commit") === (p.commit !== undefined)),
   /** A picture of the item `item` of the kind `proof`. */
   z.object({
     kind: z.literal("proof"),

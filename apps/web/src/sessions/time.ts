@@ -2,6 +2,8 @@
   Times are local, and clock times use the 24-hour clock.
 */
 
+export const dateTimeText = (time: number) => new Date(time).toLocaleString("en-GB");
+
 const minute = 60_000;
 const hour = 60 * minute;
 const day = 24 * hour;

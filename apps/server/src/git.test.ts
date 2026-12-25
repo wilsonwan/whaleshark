@@ -1558,6 +1558,84 @@ test("a mode change survives without line edits", async () => {
 });
 
 describe("changes against the base branch", () => {
+  test("a large message body leaves the first line and neighbouring commits readable", async () => {
+    const { work } = remoteWithClone();
+    const { reader, project } = open(work);
+    git(env, work, "commit", "--allow-empty", "-qm", "Earlier");
+    const message = join(root, "message");
+    writeFileSync(message, "First line\nsecond line\n\n" + "body".repeat(300000));
+    git(env, work, "commit", "--allow-empty", "-qF", message);
+    git(env, work, "commit", "--allow-empty", "-qm", "Later");
+    const page = await reader.commits({ target: { project }, offset: 0 });
+    expect(page.commits.map((item) => item.subject)).toEqual(["Later", "First line", "Earlier"]);
+  });
+
+  test("lists only branch commits, newest first, fifty at a time", async () => {
+    const { work } = remoteWithClone();
+    const { reader, project } = open(work);
+    const page = (offset: number) => reader.commits({ target: { project }, offset });
+    expect(await page(0)).toEqual({ base: "origin/main", commits: [], more: false });
+    const dated = { ...env, GIT_COMMITTER_DATE: "1700000000 +0000" };
+    for (let n = 1; n <= 51; n++)
+      git(dated, work, "commit", "--allow-empty", "-qm", `Step ${n}\nsecond line`);
+    const first = await page(0);
+    methods["git.commits"].result.parse(first);
+    expect(first.more).toBe(true);
+    expect(first.commits).toHaveLength(50);
+    expect(first.commits[0]).toEqual({
+      id: git(env, work, "rev-parse", "HEAD").trim(),
+      subject: "Step 51",
+      at: 1700000000000,
+    });
+    expect(await page(50)).toMatchObject({ commits: [{ subject: "Step 1" }], more: false });
+  });
+  test("a batch reads the original addition and deletion even if the paths have traded places on disk", async () => {
+    const { work } = remoteWithClone();
+    const { reader, project } = open(work);
+    const target = { project };
+    git(env, work, "rm", "-q", "a.txt");
+    write(work, "new.txt", "new\n");
+    commitAll(env, work, "Replace file");
+    const commit = git(env, work, "rev-parse", "HEAD").trim();
+    rmSync(join(work, "new.txt"));
+    write(work, "a.txt", "untracked\n");
+    expect((await reader.baseFiles({ target, commit })).files).toEqual([
+      { path: "a.txt", change: "deleted" },
+      { path: "new.txt", change: "added" },
+    ]);
+    const result = await reader.diff({
+      target,
+      side: "commit",
+      commit,
+      path: "a.txt",
+      more: [{ path: "new.txt" }],
+    });
+    expect(result.diff.hunks?.[0]?.lines).toEqual([removed("one")]);
+    expect(result.more).toMatchObject([{ diff: { hunks: [{ lines: [added("new")] }] } }]);
+  });
+
+  test("reads the merge against its first parent, independently of later commits and disk", async () => {
+    const { work } = remoteWithClone();
+    const { reader, project } = open(work);
+    const target = { project };
+    git(env, work, "checkout", "-qb", "topic");
+    write(work, "topic", "first parent\n");
+    commitAll(env, work, "topic");
+    git(env, work, "checkout", "-qb", "other", "origin/main");
+    write(work, "other", "merged\n");
+    commitAll(env, work, "other");
+    git(env, work, "checkout", "-q", "topic");
+    git(env, work, "merge", "-q", "--no-edit", "other");
+    const commit = git(env, work, "rev-parse", "HEAD").trim();
+    write(work, "other", "later\n");
+    commitAll(env, work, "later");
+    write(work, "extra", "disk\n");
+    expect((await reader.baseFiles({ target, commit })).files).toEqual([
+      { path: "other", change: "added" },
+    ]);
+    const diff = await reader.diff({ target, commit, side: "commit", path: "other" });
+    expect(diff.diff.hunks?.[0]?.lines).toEqual([added("merged")]);
+  });
   test("an origin/HEAD that names a missing branch falls back to origin/main, and no shared history is said plainly", async () => {
     const { work } = remoteWithClone();
     const harness = open(work);
@@ -1578,6 +1656,9 @@ describe("changes against the base branch", () => {
     write(repo, "a.txt", "one\n");
     commitAll(env, repo);
     const harness = open();
+    expect(
+      await harness.reader.commits({ target: { project: harness.project }, offset: 0 }),
+    ).toEqual({ base: null, commits: [], more: false });
     expect(await harness.reader.baseFiles({ target: { project: harness.project } })).toEqual({
       base: null,
       files: [],

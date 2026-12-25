@@ -305,6 +305,26 @@ class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
     }
 
     @Test
+    fun aCommentOnACommitWaitsWhenTheWorkingTreeReturns() = runTest {
+        openList(machineWithCommits())
+        openFromMenu("session-changes")
+        openMenuOf("changes-page")
+        press("changes-commits")
+        compose.onNodeWithText("Latest").performClick()
+        val words = "Line 1, added: saved"
+        awaitLine(words)
+        compose.onNodeWithContentDescription(words).performClick()
+        settle()
+        tag("comment-field").performTextInput("Check this.")
+        settle()
+        endAndReturn()
+        awaitLine("Line 1, added: working")
+        tag("comment-field").assertDoesNotExist()
+        tag("comment-1").assertTextContains("Check this.")
+        tag("comments-send").assertTextEquals("Send 1 comment")
+    }
+
+    @Test
     fun theChangesAreWhereTheyWereReadWithTheCommentBeingWritten() = runTest {
         changes(lines = 60)
         val words = "Line 40, added: b.kt 40"

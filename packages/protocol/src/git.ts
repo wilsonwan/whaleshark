@@ -154,7 +154,7 @@ export const gitStatusResultSchema = z.object({
 });
 
 /** `base` compares the working folder with where its branch left the default branch. */
-export const gitDiffSides = ["staged", "unstaged", "base"] as const;
+export const gitDiffSides = ["staged", "unstaged", "base", "commit"] as const;
 
 export const maxGitDiffMore = 31;
 
@@ -171,6 +171,7 @@ export const gitDiffParamsSchema = z
     /** For a staged rename or copy only: the path it came from. */
     oldPath: gitPathSchema.optional(),
     side: z.enum(gitDiffSides),
+    commit: gitCommitIdSchema.optional(),
     /** Leaves out changes that only add or remove whitespace. */
     ignoreWhitespace: z.boolean().optional(),
     /**
@@ -179,6 +180,7 @@ export const gitDiffParamsSchema = z
      */
     more: z.array(gitDiffFileSchema).max(maxGitDiffMore).optional(),
   })
+  .refine((p) => (p.side === "commit") === (p.commit !== undefined))
   .refine(
     (params) =>
       params.side === "staged" ||
@@ -189,7 +191,20 @@ export const gitDiffParamsSchema = z
 
 export const maxGitBaseFiles = 500;
 
-export const gitBaseFilesParamsSchema = z.object({ target: gitTargetSchema });
+export const maxGitCommits = 50;
+export const gitCommitsParamsSchema = z.object({ target: gitTargetSchema, offset: safeCount() });
+export const gitCommitsResultSchema = z.object({
+  base: boundedText(maxPathLength).nullable(),
+  commits: z
+    .array(z.object({ id: gitCommitIdSchema, subject: z.string().max(1024), at: safeCount() }))
+    .max(maxGitCommits),
+  more: z.boolean(),
+});
+
+export const gitBaseFilesParamsSchema = z.object({
+  target: gitTargetSchema,
+  commit: gitCommitIdSchema.optional(),
+});
 
 export const gitBaseFilesResultSchema = z.object({
   /** The branch compared with, such as `origin/main`. Null when the repository names no default branch. */

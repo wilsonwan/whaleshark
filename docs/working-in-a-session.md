@@ -182,6 +182,10 @@ session**, **Not committed** or **Against base branch**. On the phone, choose
 **Changes** in the menu of a session: all changed files are on one page, and tapping the name of a
 file folds it. A changed picture shows before and after.
 
+Choose **Commits** to see the commits since the base branch, 50 at a time, with new commits
+appearing at the top as the agent works. Pick one to see what it changed, compared with its first
+parent for a merge.
+
 In a changed line, the words that changed stand out. When you have read a file, mark it as **Seen**: it
 folds, and it opens again by itself when it changes. These marks stay on the device you set them on.
 

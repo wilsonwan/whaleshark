@@ -56,6 +56,7 @@ internal fun FilesRoute(
     val shown = remember { mutableStateOf<Pair<SessionFiles, SessionChanges>?>(null) }
     fun left() =
         shown.value?.let { (files, changes) ->
+            if (changes.history) return@let null
             FilesLeft(
                 changes.showing,
                 changes.work.publishing,

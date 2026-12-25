@@ -140,6 +140,8 @@ export interface GitCommand {
   startedAt: number;
   /** How long the call has, from `startedAt`, waiting, reading the version and running Git. */
   timeLimitMs: number;
+  /** Filters each chunk before the output limit applies. */
+  filterStdout?: (chunk: Buffer) => Buffer;
   /** The most bytes of standard output kept. */
   maxStdout: number;
   /**
@@ -447,8 +449,10 @@ function runGit(
     const chunks: Buffer[] = [];
     let kept = 0;
     const stderr = new Tail(maxStderrBytes);
-    child.stdout?.on("data", (chunk: Buffer) => {
+    child.stdout?.on("data", (data: Buffer) => {
       if (ending !== undefined) return;
+      const chunk = command.filterStdout?.(data) ?? data;
+      if (!chunk.length) return;
       const room = command.maxStdout - kept;
       if (chunk.length <= room) {
         chunks.push(chunk);
