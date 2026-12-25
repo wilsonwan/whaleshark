@@ -17,9 +17,12 @@ async function settle() {
   for (let index = 0; index < 20; index++) await Promise.resolve();
 }
 
-function setup({ running = false, heard = ["Run the tests"] } = {}) {
+function setup({
+  running = false,
+  heard = ["Run the tests"],
+}: { running?: boolean; heard?: (string | Promise<string>)[] } = {}) {
   const log: string[] = [];
-  let feed: ((pcm: Int16Array) => void) | undefined;
+  let feed: ((pcm: Int16Array, capturedAtMs?: number) => void) | undefined;
   let opened = 0;
   let closed = 0;
   const texts = [...heard];
@@ -96,6 +99,7 @@ function setup({ running = false, heard = ["Run the tests"] } = {}) {
     answers,
     transcribed,
     speak,
+    chunk: (pcm: Int16Array, capturedAtMs: number) => feed?.(pcm, capturedAtMs),
     saying,
     ears: () => ({ opened, closed, open: !!feed }),
     phase: () => conversation.state().phase,
@@ -325,6 +329,32 @@ describe("a voice conversation", () => {
     expect(t.ears()).toMatchObject({ open: true, opened: 2 });
   });
 
+  test.each(["mute", "pause"] as const)(
+    "%s cancels writing without holding the next answer",
+    async (action) => {
+      let finish!: (text: string) => void;
+      const pending = new Promise<string>((resolve) => (finish = resolve));
+      const t = setup({ running: true, heard: [pending, "Next"] });
+      await settle();
+      await t.speak(t.saying());
+      expect(t.phase()).toBe("writing");
+      t.conversation[action]();
+      if (action === "mute") t.conversation.unmute();
+      else t.conversation.resume();
+      await settle();
+      expect(t.log).toContain("cancelled");
+      expect(t.phase()).toBe("working");
+      await t.speak(t.saying());
+      expect(t.log).toContain("send Next");
+      finish("Cancelled");
+      await settle();
+      expect(t.log).not.toContain("send Cancelled");
+      expect(t.phase()).toBe("working");
+      t.conversation.turnEnded({ answer: { text: "Done.", item: "a1" }, outcome: "done" });
+      expect(t.said).toMatchObject([{ text: "Done.", item: "a1" }]);
+    },
+  );
+
   test("pause holds the answer until it resumes", async () => {
     const t = setup();
     await settle();
@@ -351,6 +381,94 @@ describe("a voice conversation", () => {
     t.conversation.resume();
     await settle();
     expect(t.said[0]!.text).toBe("It asks to run git status. Allow it? Say yes or no.");
+  });
+
+  test("resume reads the current request before accepting a reply, ahead of a held answer", async () => {
+    const t = setup({ running: true, heard: ["yes"] });
+    await settle();
+    t.conversation.pause();
+    t.conversation.turnEnded({ answer: { text: "Held.", item: "a1" }, outcome: "done" });
+    t.conversation.turnStarted();
+    t.conversation.requestOpened(
+      approvalRequest("r1", { subject: { kind: "command", command: "git status" } }),
+    );
+    expect(t.said).toEqual([]);
+    t.conversation.resume();
+    await settle();
+    expect(t.said[0]!.text).toBe("It asks to run git status. Allow it? Say yes or no.");
+    await t.speak(t.saying());
+    expect(t.answers).toEqual([]);
+    t.said[0]!.finish("done");
+    await settle();
+    await t.speak(t.saying());
+    expect(t.answers).toEqual([{ request: "r1", answer: { kind: "approval", choice: "once" } }]);
+  });
+
+  test("a short reply immediately after a resumed question is heard", async () => {
+    const t = setup({ running: true, heard: ["yes"] });
+    await settle();
+    t.conversation.pause();
+    t.conversation.requestOpened(
+      approvalRequest("r1", { subject: { kind: "command", command: "ls" } }),
+    );
+    t.conversation.resume();
+    await settle();
+    await t.speak(joined(hush(600), voice(600), hush(200)));
+    t.said[0]!.finish("done");
+    await settle();
+    await t.speak(joined(voice(200), hush(1200)));
+    expect(t.answers).toEqual([{ request: "r1", answer: { kind: "approval", choice: "once" } }]);
+  });
+
+  test("resuming the last part of a question keeps the microphone calibrated", async () => {
+    const t = setup({ running: true, heard: ["yes"] });
+    await settle();
+    await t.speak(hush(600));
+    t.conversation.requestOpened(
+      approvalRequest("r1", { subject: { kind: "command", command: "ls" } }),
+    );
+    t.conversation.pause();
+    t.conversation.resume();
+    await settle();
+    await t.speak(hush(200));
+    t.said[0]!.finish("done");
+    await settle();
+    await t.speak(joined(voice(200), hush(1200)));
+    expect(t.answers).toEqual([{ request: "r1", answer: { kind: "approval", choice: "once" } }]);
+  });
+
+  test("a chunk spanning the end of a question counts only the reply after it", async () => {
+    const t = setup({ running: true, heard: ["yes"] });
+    await settle();
+    await t.speak(hush(600));
+    t.conversation.requestOpened(
+      approvalRequest("r1", { subject: { kind: "command", command: "ls" } }),
+    );
+    const before = performance.now();
+    t.said[0]!.finish("done");
+    await settle();
+    t.chunk(joined(voice(180), hush(20)), before - 180);
+    await t.speak(hush(1200));
+    expect(t.transcribed).toEqual([]);
+    expect(t.answers).toEqual([]);
+    await t.speak(joined(voice(200), hush(1200)));
+    expect(t.answers).toEqual([{ request: "r1", answer: { kind: "approval", choice: "once" } }]);
+  });
+
+  test("a request that could not be read needs an answer on screen", async () => {
+    const t = setup({ running: true, heard: ["yes"] });
+    await settle();
+    t.conversation.requestOpened(
+      approvalRequest("r1", { subject: { kind: "command", command: "ls" } }),
+    );
+    t.said[0]!.finish({ failure: "Voice unavailable." });
+    await settle();
+    await t.speak(t.saying());
+    expect(t.answers).toEqual([]);
+    expect(t.ears().open).toBe(false);
+    expect(t.conversation.state().note).toBe(clickNote);
+    t.conversation.requestClosed("r1");
+    expect(t.conversation.state().note).toBeNull();
   });
 
   test("end stops everything", async () => {

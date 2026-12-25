@@ -80,6 +80,7 @@ describe("client connection", () => {
           "project-icons",
           "favicons",
           "dictation-engines",
+          "voice-replies",
           "audio-attachments",
           "favorites",
           "read-aloud",

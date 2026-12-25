@@ -123,9 +123,9 @@ export function setup(options: SetupOptions = {}) {
   };
 }
 
-export function connect(handlers: Handlers) {
+export function connect(handlers: Handlers, features: string[] = []) {
   const connection = setupConnection({ handlers });
-  connection.hello();
+  connection.hello(features);
   let nextId = 1;
   const call = (method: string, params: unknown = {}) => {
     const id = nextId++;

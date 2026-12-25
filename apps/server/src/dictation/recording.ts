@@ -62,6 +62,7 @@ type DictationEventName =
   | "dictation.ended";
 
 export interface RecordingOptions {
+  voiceReply?: boolean;
   id: string;
   model: string;
   hold: Promise<DictationHold>;
@@ -316,7 +317,7 @@ export class Recording {
     }
     phase.flushed = true;
     const rest = this.#queue.take(frameSamples);
-    this.#add(this.#cutter.finish(rest));
+    this.#add(this.#cutter.finish(rest, this.#options.voiceReply));
     return true;
   }
 

@@ -118,6 +118,25 @@ test("pieces play in order, a few made ahead, and the block heard is marked", as
   expect(output.close).toHaveBeenCalled();
 });
 
+test("a speed selected during startup reaches the first piece request", async () => {
+  const { source, asked, start } = fakeSource();
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => (release = resolve));
+  source.start = async (params) => {
+    const reply = start(params);
+    await pending;
+    return reply;
+  };
+  const { player } = setup(source);
+  player.play({ target, units, from: "local", voice: null, speed: 1 });
+  expect(start.mock.calls[0]![0].speed).toBe(1);
+  player.setSpeed(1.5);
+  release();
+  await flush();
+  expect(asked[0]).toEqual({ reading: "r1", speed: 1.5 });
+  expect(asked[1]).toEqual({ reading: "r1" });
+});
+
 test("after a long pause, a reading the server ended goes on from the next sentence", async () => {
   const { source, asked, start } = fakeSource();
   let expired = false;

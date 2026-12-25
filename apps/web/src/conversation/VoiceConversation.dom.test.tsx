@@ -382,6 +382,19 @@ describe("the ports", () => {
     expect(audio).not.toHaveBeenCalled();
   });
 
+  test("a cancelled finish settles without another server event", async () => {
+    const { source, cancel } = dictation();
+    cancel.mockResolvedValue({ ok: true, value: undefined });
+    const transcription = dictationTranscriber(source, "Workstation", () => ({})).begin();
+    transcription.audio(new Int16Array(4));
+    const done = vi.fn();
+    void transcription.finish().then(done);
+    await settle();
+    transcription.cancel();
+    await settle();
+    expect(done).toHaveBeenCalledWith("");
+  });
+
   test("the transcriber fails when the computer that writes the words goes away before they came", async () => {
     const { source } = dictation();
     let status = source.state();
@@ -446,12 +459,12 @@ describe("the ports", () => {
   });
 
   test("the mouth tells done, stopped and a failure apart", async () => {
-    function player({ fail = false } = {}) {
+    function player(error?: string) {
       const ends: (() => void)[] = [];
       const synthesis = {
         getVoices: () => [{ voiceURI: "v1", default: true, localService: true }],
         speak(utterance: Utterance) {
-          if (fail) utterance.onerror?.({ error: "synthesis-failed" });
+          if (error) utterance.onerror?.({ error });
           else ends.push(() => utterance.onend?.());
         },
         cancel: () => {
@@ -466,11 +479,12 @@ describe("the ports", () => {
         speech: () => synthesis,
       });
       return {
+        made,
         mouth: playerMouth(made, "s1", () => ({ from: deviceVoice, voice: null, speed: 1 })),
         ends,
       };
     }
-    const { mouth, ends } = player();
+    const { made, mouth, ends } = player();
     const done = mouth.say([{ text: "All green.", leaf: 0 }], "a1");
     await settle();
     ends.shift()!();
@@ -479,7 +493,12 @@ describe("the ports", () => {
     await settle();
     mouth.stop();
     expect(await stopped).toBe("stopped");
-    expect(await player({ fail: true }).mouth.say([{ text: "Hello.", leaf: 0 }])).toEqual({
+    const interrupted = mouth.say([{ text: "Allow it?", leaf: 0 }]);
+    await settle();
+    made.stop();
+    expect(await interrupted).toBe("stopped");
+    expect(await player("interrupted").mouth.say([{ text: "Allow it?", leaf: 0 }])).toBe("stopped");
+    expect(await player("synthesis-failed").mouth.say([{ text: "Hello.", leaf: 0 }])).toEqual({
       failure: "This device could not say it.",
     });
   });

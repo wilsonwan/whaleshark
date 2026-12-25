@@ -1,5 +1,6 @@
-import { pcmChunks } from "./pcm";
+import { pcmChunks, sampleRateHz } from "./pcm";
 
+declare const currentTime: number;
 declare const sampleRate: number;
 declare class AudioWorkletProcessor {
   readonly port: MessagePort;
@@ -7,9 +8,12 @@ declare class AudioWorkletProcessor {
 declare function registerProcessor(name: string, processor: typeof AudioWorkletProcessor): void;
 
 class Recorder extends AudioWorkletProcessor {
-  private readonly pcm = pcmChunks(sampleRate, (chunk) =>
-    this.port.postMessage(chunk, [chunk.buffer]),
-  );
+  private start: number | undefined;
+  private readonly pcm = pcmChunks(sampleRate, (pcm) => {
+    const start = this.start!;
+    this.start = start + pcm.length / sampleRateHz;
+    this.port.postMessage({ pcm, start }, [pcm.buffer]);
+  });
   private stopped = false;
 
   constructor() {
@@ -23,7 +27,10 @@ class Recorder extends AudioWorkletProcessor {
 
   process(inputs: Float32Array[][]) {
     if (this.stopped) return false;
-    this.pcm.write(inputs[0]!);
+    if (inputs[0]?.[0]?.length) {
+      this.start ??= currentTime;
+      this.pcm.write(inputs[0]);
+    }
     return true;
   }
 }

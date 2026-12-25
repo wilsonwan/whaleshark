@@ -62,6 +62,7 @@ export const messageKeysFeature = "message-keys";
 export const changedVariablesFeature = "changed-variables";
 export const changedSettingsFeature = "changed-settings";
 export const replaceVariableFeature = "replace-variable";
+export const voiceRepliesFeature = "voice-replies";
 export const queueActionsFeature = "queue-actions";
 
 /**
@@ -74,6 +75,7 @@ export const supportedFeatures: readonly string[] = [
   "project-icons",
   faviconFeature,
   "dictation-engines",
+  voiceRepliesFeature,
   "audio-attachments",
   "favorites",
   "read-aloud",
@@ -144,6 +146,7 @@ export const androidAppName = "whaleshark-android";
 /**
  * The feature flags a server announces. `dictation`: it transcribes speech, with the
  * `dictation.*` methods. `project-icons`: it answers `projects.icon`.
+ * `voice-replies`: `dictation.begin` takes `voiceReply` for short spoken answers.
  * `dictation-engines`: `dictation.begin` takes `engine` and `terms`. `audio-attachments`: it stores
  * recordings, attachments of the kind `audio`, and answers `attachments.read`; without the flag in
  * use, it shows a recording to the client as a `file`. `favorites`: it keeps
@@ -245,6 +248,7 @@ export const serverFeatures: readonly string[] = [
   "project-icons",
   faviconFeature,
   "dictation-engines",
+  voiceRepliesFeature,
   "audio-attachments",
   "favorites",
   "read-aloud",

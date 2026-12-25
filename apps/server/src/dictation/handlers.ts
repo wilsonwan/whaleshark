@@ -3,7 +3,7 @@ import type { Sessions } from "../sessions.ts";
 import { vocabulary } from "./correction.ts";
 import type { SavedSettings } from "../saved-settings/index.ts";
 import { WordLists } from "./word-lists.ts";
-import { errorCode, maxDictationEndMessageLength } from "@whaleshark/protocol";
+import { errorCode, maxDictationEndMessageLength, voiceRepliesFeature } from "@whaleshark/protocol";
 import { randomUUID } from "node:crypto";
 import { MethodError } from "../method-error.ts";
 import type { Call, Handlers, ServerParts } from "../methods.ts";
@@ -142,7 +142,7 @@ export function createDictationHandlers(
         return {};
       },
       "dictation.recommend": ({ languages }) => ({ model: dictation.recommend(languages) }),
-      "dictation.begin": ({ project, agent, engine, terms }, call) => {
+      "dictation.begin": ({ project, agent, engine, terms, voiceReply }, call) => {
         if (current !== undefined) {
           throw new MethodError(
             errorCode.dictationBusy,
@@ -162,6 +162,7 @@ export function createDictationHandlers(
         const recording = new Recording({
           id,
           model: next.offer.id,
+          voiceReply: !!voiceReply && !!call.features?.includes(voiceRepliesFeature),
           words,
           ...(dictation.cleanUp && entries.length
             ? { cleanUp: { entries, writer: () => sessions?.dictationWriter(agent, project) } }
