@@ -52,6 +52,13 @@ export function newsText(news: readonly News[], about: (session: string) => stri
 export const beginText =
   "The person started this project. Read the goal and the rules, split the work into parts, and start the first sessions.";
 
+export const projectUpdate = (goal: string, rules: string) =>
+  [
+    "Use this goal and these rules in place of the previous ones.",
+    fence("goal, written by the person", goal),
+    fence("rules, written by the person", rules),
+  ].join("\n\n");
+
 interface Around {
   mission: StoredMission;
   folders: readonly { id: string; name: string; path: string }[];

@@ -643,7 +643,9 @@ function serverHandlers(
     },
     workerCeiling: (id) => missions.workerCeiling(id),
     mission: (id, parent) => missions.of(id, parent),
-    brief: (id) => missions.brief(id),
+    beforePullChange: (id) => missions.beforePullChange(id),
+    brief: (id, isNew) => missions.brief(id, isNew),
+    forgetBrief: (id) => missions.forgetBrief(id),
     archived: (id) => {
       browser.withdraw(id);
       forwards.cancel(id);

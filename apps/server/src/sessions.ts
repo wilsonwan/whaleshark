@@ -82,7 +82,7 @@ import { isStorageError } from "./database.ts";
 import type { AgentModels } from "./agent-models.ts";
 import type { SessionAttachments } from "./attachments/attachments.ts";
 import { publicAttachment, type StoredAttachment } from "./attachments/store.ts";
-import { SessionCommands } from "./agent-commands.ts";
+import { commandFor, SessionCommands } from "./agent-commands.ts";
 import { chooseMode, type AgentModes } from "./agent-modes.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { scrubbedError, type AgentVariableValues } from "./variables.ts";
@@ -368,8 +368,9 @@ export interface SessionsOptions {
   workerCeiling?: (id: string) => PermissionMode | undefined;
   /** The mission of a session, or of the parent it is a subagent of. */
   mission?: (id: string, parent: string | null | undefined) => Session["data"]["mission"];
-  /** What an agent reads before the first message of its conversation. */
-  brief?: (id: string) => string | undefined;
+  beforePullChange?: (session: string) => (() => void) | undefined;
+  brief?: (id: string, isNew: boolean) => string | undefined;
+  forgetBrief?: (id: string) => void;
   archived?: (id: string) => void;
   agentChanged?: (id: string) => void;
   modeChanged?: (id: string) => void;
@@ -2766,6 +2767,7 @@ export class Sessions implements ToolSessions {
 
   /** What was shown of the turns that left. */
   #forgetShown(live: Live): void {
+    this.#options.forgetBrief?.(live.record.id);
     if (live.unwrittenContext) this.#clock.clearTimeout(live.unwrittenContext.timer);
     live.unwrittenContext = undefined;
     live.suggestion = undefined;
@@ -4144,7 +4146,9 @@ export class Sessions implements ToolSessions {
         if (turn.filesNewer && !input.text.startsWith("/"))
           prompt = filesNewerNote + "\n\n" + prompt;
         if (turn.cutOff) prompt = turn.cutOff.text + "\n\n" + prompt;
-        const brief = isNew ? this.#options.brief?.(id) : undefined;
+        const list = !isNew && prompt.startsWith("/") ? this.#commands.get(id) : undefined;
+        const deferBrief = list && (!list.known || commandFor(prompt, list.commands));
+        const brief = deferBrief ? undefined : this.#options.brief?.(id, isNew);
         if (brief !== undefined) prompt = brief + "\n\n" + prompt;
         const attachments = [...(turn.cutOff?.attachments ?? []), ...input.attachments];
         const taker = opened;
@@ -4187,6 +4191,7 @@ export class Sessions implements ToolSessions {
     this.#options.log(
       `The agent of session ${live.record.id} ended before it took its turn, so a new agent gets it`,
     );
+    this.#options.forgetBrief?.(live.record.id);
     turn.startedIn = undefined;
     turn.told.clear();
     this.#begin(live, turn, this.adapter(live.record.agent), input).catch(this.#escalate);
@@ -4952,6 +4957,7 @@ export class Sessions implements ToolSessions {
   #settle(live: Live, outcome: TurnOutcome): void {
     const turn = live.turn;
     if (turn === undefined) return;
+    if (outcome.kind !== "done") this.#options.forgetBrief?.(live.record.id);
     if (outcome.kind === "failed")
       outcome = this.#recognised(live, { ...outcome, error: diagnostic(outcome.error) });
     if (outcome.kind === "done" && !turn.compact)
@@ -5902,10 +5908,12 @@ export class Sessions implements ToolSessions {
   /** Stores a pull request with what its watch saw, in one change. */
   saveWatched(session: string, link: NewPullLink, id: number, watch: Watch) {
     const { secrets } = this.#get(session);
+    const changed = this.#options.beforePullChange?.(session);
     inTransaction(this.#options.db, () => {
       this.#store.links.savePull(session, cleanPull(link, secrets), "update");
       saveWatch(this.#options.db, id, watch);
     });
+    changed?.();
     this.publishLinks(session);
   }
   saveLinks(
@@ -5917,6 +5925,7 @@ export class Sessions implements ToolSessions {
     const { db } = this.#options;
     const { links } = this.#store;
     const { pulls = [], issues = [] } = changes;
+    const changed = pulls.length ? this.#options.beforePullChange?.(session) : undefined;
     const saved: number[] = [];
     const ended: number[] = [];
     inTransaction(db, () => {
@@ -5936,6 +5945,7 @@ export class Sessions implements ToolSessions {
       }
       for (const issue of issues) links.saveIssue(session, cleanIssue(issue, secrets), mode);
     });
+    changed?.();
     this.onPullsSaved?.(session, saved, ended);
     this.publishLinks(session);
   }
@@ -5943,7 +5953,9 @@ export class Sessions implements ToolSessions {
     this.#get(session);
     const { links } = this.#store;
     const id = kind === "pullRequest" ? links.pull(session, key)?.id : undefined;
+    const changed = id !== undefined ? this.#options.beforePullChange?.(session) : undefined;
     const removed = inTransaction(this.#options.db, () => links.remove(session, kind, key));
+    changed?.();
     if (id !== undefined) this.onPullRemoved?.(id);
     this.publishLinks(session);
     return removed;

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import {
   defaultMissionRules,
   defaultMissionSessions,
@@ -33,7 +34,14 @@ import {
   type StoredMission,
   type StoredPart,
 } from "./store.ts";
-import { beginText, coordinatorBrief, maxReportLength, newsText, partBrief } from "./words.ts";
+import {
+  beginText,
+  coordinatorBrief,
+  maxReportLength,
+  newsText,
+  partBrief,
+  projectUpdate,
+} from "./words.ts";
 
 /** News that comes within this time of each other is told together. */
 export const quietMs = 5000;
@@ -92,6 +100,7 @@ export class Missions {
   #options: Options;
   #store: MissionStore;
   #members = new Map<string, Member>();
+  #briefs = new WeakMap<Member, Pick<StoredMission, "goal" | "rules">>();
   #timers = new Map<string, unknown>();
   #archiving = new Set<string>();
   #busy = new Set<string>();
@@ -610,6 +619,12 @@ export class Missions {
         errorCode.notAllowed,
         "This project has no end, so it is never reached",
       );
+    const coordinator = this.#coordinator(id);
+    if (!coordinator || this.#briefs.get(coordinator)?.goal !== mission.goal)
+      throw new ActionError(
+        errorCode.notAllowed,
+        "The goal changed. Check the new goal on your next turn.",
+      );
     const parts = this.#store.parts(id);
     const open = parts.filter(({ state }) => state !== "done");
     if (!parts.length || open.length)
@@ -643,11 +658,24 @@ export class Missions {
     this.#touch(id);
   }
 
-  /** What an agent reads before the first message of its conversation, or undefined for none. */
-  brief(session: string): string | undefined {
+  brief(session: string, isNew: boolean) {
     const member = this.#members.get(session);
     const mission = member && this.#store.find(member.mission);
     if (!mission) return undefined;
+    const previous = this.#briefs.get(member);
+    const { goal, rules } = mission;
+    if (!isNew && previous?.goal === goal && previous.rules === rules) return undefined;
+    const text = isNew ? this.#firstBrief(member, mission) : projectUpdate(goal, rules);
+    this.#briefs.set(member, { goal, rules });
+    return this.#options.sessions.hideGiven(text);
+  }
+
+  forgetBrief(session: string): void {
+    const member = this.#members.get(session);
+    if (member) this.#briefs.delete(member);
+  }
+
+  #firstBrief({ session, part }: Member, mission: StoredMission) {
     const parts = this.#store.parts(mission.id);
     const around = {
       mission,
@@ -658,18 +686,13 @@ export class Missions {
         .map(({ name }) => name)
         .filter((name) => name !== missionIndexFile),
     };
-    if (member.part !== null)
-      return this.#options.sessions.hideGiven(
-        partBrief({ ...around, part: parts.find(({ id }) => id === member.part) }),
-      );
-    return this.#options.sessions.hideGiven(
-      coordinatorBrief({
-        ...around,
-        parts,
-        asks: this.#store.asks(mission.id),
-        items: this.#newest(session),
-      }),
-    );
+    if (part !== null) return partBrief({ ...around, part: parts.find(({ id }) => id === part) });
+    return coordinatorBrief({
+      ...around,
+      parts,
+      asks: this.#store.asks(mission.id),
+      items: this.#newest(session),
+    });
   }
 
   *#newest(session: string): Generator<TimelineItem> {
@@ -686,8 +709,28 @@ export class Missions {
     }
   }
 
-  #folders({ folders }: Pick<StoredMission, "folders">) {
-    return folders.flatMap((id) => this.#options.project(id) ?? []);
+  #folders({ id, folders }: Pick<StoredMission, "id" | "folders">) {
+    const coordinator = this.#coordinator(id);
+    const first = coordinator && this.#options.sessions.scheduleTarget(coordinator.session).project;
+    const ordered = first ? new Set([first, ...folders]) : folders;
+    return [...ordered]
+      .flatMap((folder) => this.#options.project(folder) ?? [])
+      .slice(0, missionLimits.folders);
+  }
+
+  #pulls(session: string) {
+    return this.#options.sessions.links
+      .pulls(session)
+      .map(({ pullRequest: { number, state } }) => ({ number, state }));
+  }
+
+  beforePullChange(session: string) {
+    const member = this.#members.get(session);
+    if (member?.part == null) return undefined;
+    const before = this.#pulls(session);
+    return () => {
+      if (!isDeepStrictEqual(before, this.#pulls(session))) this.#touch(member.mission);
+    };
   }
 
   #touch(id: string): void {
@@ -844,6 +887,11 @@ export class Missions {
       [missionLink]: {
         created: (id: string) => {
           created();
+          if (this.#folders(this.#store.get(mission.id))[0]?.id !== folder.id)
+            throw new MethodError(
+              errorCode.conflict,
+              "The first folder changed while the coordinator was starting.",
+            );
           this.#join(id, mission.id, null);
         },
       },
@@ -916,7 +964,7 @@ export class Missions {
     const data = entity?.data;
     return {
       ...mission,
-      folders: this.#folders(this.#store.get(id)).map((folder) => folder.id),
+      folders: this.#folders(mission).map((folder) => folder.id),
       session,
       ...(data && {
         coordinator: {
@@ -937,10 +985,26 @@ export class Missions {
       if (mission.mode) await this.#checkWorker(folder.id, worker, mission.mode);
       else await this.#options.check({ project: folder.id, ...chosen(worker) });
     }
-    const next = { ...this.#store.get(id), ...changes };
-    if (next.endless) Object.assign(next, { state: "working", reached: null });
-    this.#store.save(next);
     const coordinator = this.#coordinator(id);
+    if (
+      changes.folders &&
+      coordinator &&
+      changes.folders[0] !== this.#options.sessions.scheduleTarget(coordinator.session).project
+    )
+      throw new MethodError(errorCode.notAllowed, "Keep the coordinator’s folder first.");
+    const current = this.#store.get(id);
+    if (
+      changes.folders?.length === missionLimits.folders &&
+      isDeepStrictEqual(
+        changes.folders,
+        this.#folders(current).map((folder) => folder.id),
+      )
+    )
+      delete changes.folders;
+    const next = { ...current, ...changes };
+    if (next.endless || next.goal !== current.goal)
+      Object.assign(next, { state: "working", reached: null });
+    this.#store.save(next);
     if (changes.title !== undefined && coordinator)
       this.#options.sessions.rename({ session: coordinator.session, title: changes.title });
     this.#touch(id);
@@ -949,7 +1013,6 @@ export class Missions {
   }
 
   get({ id }: ParsedParams<"missions.get">): Result<"missions.get"> {
-    const { links } = this.#options.sessions;
     const members = this.#membersOf(id);
     return {
       mission: this.#read(id),
@@ -957,9 +1020,8 @@ export class Missions {
         ...part,
         pullRequests: members
           .filter((member) => member.part === part.id)
-          .flatMap(({ session }) => links.pulls(session))
-          .slice(-50)
-          .map(({ pullRequest: { number, state } }) => ({ number, state })),
+          .flatMap(({ session }) => this.#pulls(session))
+          .slice(-50),
       })),
       decisions: this.#store.decisions(id),
       asks: this.#store.asks(id),
