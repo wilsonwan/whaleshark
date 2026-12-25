@@ -3,9 +3,12 @@ package io.github.wilsonwan.whaleshark.forge
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.MachineLink
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
+import kotlinx.serialization.json.JsonObject
 
 enum class ForgeOperation(
     val label: String,
@@ -104,6 +107,10 @@ data class ForgeForm(
     internal val protectedWrites: Set<List<Byte>> = emptySet(),
     internal val draftId: Long = 0,
 ) {
+    /** Whether the person wrote or chose something here, and did not only open the form. */
+    internal val touched
+        get() = revision != draftId || lines.isNotEmpty()
+
     val needsDraft
         get() = action.draft && !(place.tab == ForgeTab.PULLS && action == ForgeOperation.CLOSE)
 
@@ -144,6 +151,8 @@ data class ForgeForm(
                 }
 
     fun problem(issue: ForgeDetail?): String? {
+        if (sent)
+            return "This change may have happened. Check the issues before starting a new draft."
         for ((field, error) in refusals) {
             if (
                 action == ForgeOperation.CLOSE &&
@@ -255,7 +264,11 @@ internal constructor(
 class ForgeWork {
     private val entries = MutableStateFlow<Map<FormKey, ForgeForm>>(emptyMap())
     val drafts = entries.asStateFlow()
-    internal val recent = mutableSetOf<Pair<FormKey, kotlinx.serialization.json.JsonObject>>()
+
+    /** The forms whose project no connection shows now, in the shape of [kept]. */
+    private val away = MutableStateFlow<List<JsonObject>>(emptyList())
+    private val names = mutableMapOf<MachineLink, String>()
+    internal val recent = mutableSetOf<Pair<FormKey, JsonObject>>()
 
     internal fun reversed(key: FormKey): Boolean {
         if (key.place.tab != ForgeTab.PULLS) return false
@@ -325,16 +338,56 @@ class ForgeWork {
         sending.value -= place
     }
 
+    /** Tells of each change of what [kept] gives. */
+    val changes: Flow<Unit> = combine(entries, away, sending) { _, _, _ -> }
+
+    /** Every form with something in it, to keep on the phone and give to [load] again. */
+    fun kept() = away.value + entries.value.values.mapNotNull(::putAway)
+
+    private fun putAway(form: ForgeForm) =
+        names[form.place.machine]
+            ?.takeIf { form.touched }
+            ?.let { form.kept(it, form.sent || form.place in sending.value) }
+
+    fun load(kept: List<JsonObject>) {
+        away.value = kept.filter { it.machine != null } + away.value
+        names.keys.toList().forEach { retire(it) }
+    }
+
+    /** Brings the forms of [name] to [machine], its connection from now on. */
+    fun follow(machine: MachineLink, name: String) {
+        names[machine] = name
+        retire(machine)
+    }
+
+    fun removeMachine(name: String) {
+        away.value = away.value.filterNot { it.machine == name }
+    }
+
+    /** Moves the forms of [machine] to the current epoch, and drops those of projects that left. */
     fun retire(machine: MachineLink, removed: Boolean = false) {
-        entries.value =
-            entries.value.filterKeys {
-                it.place.machine !== machine || !removed && it.place.current()
-            }
+        val epoch = if (removed) null else machine.directory.snapshot.value.cursor?.epoch
+        val (its, others) = entries.value.entries.partition { it.key.place.machine === machine }
+        val old = its.map { it.value }.filterNot { !removed && it.place.current() }
+        away.value += old.mapNotNull(::putAway)
+        val staying = (others + its).map { it.toPair() }.toMap() - old.map { it.key }.toSet()
+        entries.value = if (epoch == null) staying else returning(machine, epoch) + staying
         mergeMethods.keys.removeAll { it.machine === machine && (removed || !it.current()) }
         if (removed) {
             sending.value = sending.value.filterNot { it.machine === machine }.toSet()
             cooling.value -= machine
+            names -= machine
         }
+    }
+
+    private fun returning(machine: MachineLink, epoch: String): Map<FormKey, ForgeForm> {
+        val name = names[machine]
+        val (its, others) = away.value.partition { it.machine == name }
+        if (its.isEmpty()) return emptyMap()
+        away.value = others
+        return its.mapNotNull { it.form(machine, epoch) }
+            .filter { it.place.current() }
+            .associate { it.key to it.copy(draftId = ++version, revision = ++version) }
     }
 }
 

@@ -371,6 +371,7 @@ internal class Drafts(
         answers.removeMachine(id)
         work.removeMachine(id)
         automations.removeMachine(id)
+        forge.removeMachine(id)
         outbox.removeMachine(id)
         asides.keys.filter { it.machine == id }.forEach(::dropAside)
         entries
