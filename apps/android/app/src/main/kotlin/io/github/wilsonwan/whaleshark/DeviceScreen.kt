@@ -2,14 +2,10 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -26,16 +22,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -43,7 +37,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_INPUT
 import io.github.wilsonwan.whaleshark.protocol.Device
+import io.github.wilsonwan.whaleshark.protocol.DeviceConnection
 import io.github.wilsonwan.whaleshark.protocol.DevicePlatform
 import io.github.wilsonwan.whaleshark.protocol.DeviceState
 import io.github.wilsonwan.whaleshark.protocol.DeviceUse
@@ -77,6 +73,15 @@ private val Device.system
             )
             .joinToString(" ")
 
+/** The system with how a real phone is connected. */
+private val Device.place
+    get() =
+        when (connection) {
+            null -> system
+            DeviceConnection.CABLE -> "$system by cable"
+            DeviceConnection.WIFI -> "$system over Wi-Fi"
+        }
+
 /** What keeps the screen of a device from being seen, or null when nothing does. */
 private val Device.obstacle
     get() =
@@ -84,8 +89,8 @@ private val Device.obstacle
             DeviceState.READY -> null
             DeviceState.STARTING -> "Starting"
             DeviceState.OFF -> "Off"
-            DeviceState.UNAUTHORIZED -> "Has to allow this computer"
-            DeviceState.OFFLINE -> "Does not answer"
+            DeviceState.UNAUTHORIZED -> "Say yes on the phone to “Allow USB debugging?”"
+            DeviceState.OFFLINE -> "Not reachable"
         }
 
 /** Keeps the list of devices up to date while a session is on the screen. */
@@ -201,16 +206,23 @@ private fun DeviceListPage(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp)
             ) {
                 for (device in devices) key(device.id) {
+                    val needsYes = device.state == DeviceState.UNAUTHORIZED
                     NavRow(
                         device.name.marked(),
                         "device-${device.id}",
                         detail =
-                            listOfNotNull(
-                                    device.system,
-                                    device.obstacle,
-                                    device.use?.let { userOf(it).inList },
-                                )
-                                .joinToString(" · "),
+                            if (needsYes) device.obstacle
+                            else
+                                listOfNotNull(
+                                        device.place,
+                                        device.obstacle,
+                                        device.use?.let { userOf(it).inList },
+                                    )
+                                    .joinToString(" · "),
+                        detailColor =
+                            if (needsYes)
+                                LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg]
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
                         enabled = device in ready,
                         leading = {
                             Icon(
@@ -252,15 +264,50 @@ private fun DevicePage(
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { shown.follow(connection) }
         }
     val works = connection != null && session?.state == SessionState.WORKING
-    val awake = if (active && ready && works) Modifier.keepScreenOn() else Modifier
+    val takes =
+        ready &&
+            connection != null &&
+            DEVICE_INPUT in connection.features &&
+            shown.failure == null &&
+            shown.still == null &&
+            shown.size != null
+    LaunchedEffect(takes) { if (!takes) sessions.devices.letGo(id) }
+    val use = device?.use
+    val held = takes && sessions.devices.taken == id
+    val newest by rememberUpdatedState(connection)
+    val typing = remember(shown) { DeviceTyping(shown::act) }
+    val hold =
+        if (!takes) null
+        else
+            remember(shown, held, use != null) {
+                DeviceHold(
+                    held,
+                    hasAgent = use != null,
+                    take = { sessions.devices.take(id) },
+                    giveBack = { sessions.devices.giveBack(id, newest) },
+                    typing,
+                )
+            }
+    BackHandler(active && held) { sessions.devices.giveBack(id, newest) }
+    val awake = if (active && ready && (works || held)) Modifier.keepScreenOn() else Modifier
     val size = shown.size
     val sideways = size != null && size.width > size.height
     val window = LocalWindowInfo.current.containerDpSize
     val phoneSideways = window.isPhone && window.width > window.height
+    val isAsleep = device?.isAsleep == true
     val fills = sideways && window.isPhone || size != null && phoneSideways
     if (active && ready && fills && shown.failure == null) {
         OverWindow(alone = true) {
-            DeviceOverWindow(shown, name, turned = !phoneSideways, awake, back)
+            DeviceOverWindow(
+                shown,
+                name,
+                turned = !phoneSideways,
+                isAsleep,
+                hold,
+                { WordsInControl(use, use?.let { userOf(it) }, Color.White, lines = 3) },
+                awake,
+                back,
+            )
         }
         return
     }
@@ -270,13 +317,13 @@ private fun DevicePage(
             sessions.devices.list == null -> null
             device == null || device.state == DeviceState.OFF -> "$name does not run any more."
             device.state == DeviceState.STARTING -> "$name is starting."
-            device.state == DeviceState.UNAUTHORIZED -> "Allow $computer on the screen of $name."
+            device.state == DeviceState.UNAUTHORIZED ->
+                "Say yes on $name to “Allow USB debugging?”."
             device.state == DeviceState.OFFLINE -> "$name does not answer."
             else -> null
         }
-    val use = device?.use
     val doing = if (works && !beside) doingNow(sessions, sessionId) ?: "Working" else null
-    val bottom: (@Composable RowScope.() -> Unit)? =
+    val note: (@Composable RowScope.() -> Unit)? =
         when {
             obstacle != null -> null
             connection == null -> ({ Text("Not connected to $computer.") })
@@ -286,7 +333,6 @@ private fun DevicePage(
             else -> null
         }
     val look = LocalLookColors.current
-    val sheet = look.sheet
     CompositionLocalProvider(LocalLookColors provides look.copy(sheet = look.stage)) {
         Page(
             name,
@@ -304,41 +350,33 @@ private fun DevicePage(
                     }
                 ),
             leading = closing(beside, back),
-            detail = { Detail(device?.let { "${it.system} on $computer" } ?: computer) },
+            detail = {
+                if (held) WordsInControl(use, use?.let { userOf(it) })
+                else Detail(device?.let { "${it.system} on $computer" } ?: computer)
+            },
             bottom =
-                bottom?.let {
-                    {
+                if (obstacle != null || note == null && hold == null) null
+                else
+                    ({
                         CompositionLocalProvider(LocalLookColors provides look) {
-                            Row(
-                                Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                                    .fillMaxWidth()
-                                    .background(sheet, CircleShape)
-                                    .border(1.dp, look.boxLine, CircleShape)
-                                    .heightIn(min = 52.dp)
-                                    .padding(horizontal = 18.dp, vertical = 6.dp)
-                                    .testTag("device-note")
-                                    .semantics { liveRegion = LiveRegionMode.Polite },
-                                Arrangement.spacedBy(10.dp),
-                                Alignment.CenterVertically,
-                            ) {
-                                it()
-                            }
+                            DeviceBar(note, hold, beside)
                         }
-                    }
-                },
+                    }),
         ) {
             if (obstacle != null) Quiet(LineIcons.smartphone, obstacle, Modifier.weight(1f))
             else
                 DeviceInFrame(
                     shown,
                     name,
+                    isAsleep,
+                    typing::act.takeIf { held },
                     Modifier.weight(1f)
                         .fillMaxWidth()
                         .padding(
                             start = 14.dp,
                             top = 12.dp,
                             end = 14.dp,
-                            bottom = if (bottom == null) 14.dp else 4.dp,
+                            bottom = if (note == null && hold == null) 14.dp else 4.dp,
                         ),
                 )
         }

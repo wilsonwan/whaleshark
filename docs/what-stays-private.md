@@ -29,6 +29,8 @@ your own computers.
   further.
 - The screen of an emulator goes to your app while you look at it, and to an agent that you let work
   when it reads the screen, takes a picture or reads the log. Whaleshark's record holds nothing of it.
+  What you type on an emulator with your phone goes only to that emulator, and the app asks the keyboard
+  of the phone not to learn from it.
 - **Read aloud** with the phone's own voice stays on the phone, unless you choose a voice marked
   **Online**.
 

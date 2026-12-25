@@ -80,9 +80,16 @@ data class DeviceUse(val session: String, val act: DeviceAct?, val person: Perso
  */
 data class PersonOnDevice(val goesOnIn: Int?)
 
+/** How a real phone is connected. */
+enum class DeviceConnection {
+    CABLE,
+    WIFI,
+}
+
 /**
  * [version] is that of its system, where it is known. An app that runs on the device itself finds
- * it by its [mark].
+ * it by its [mark]. Only a real phone has a [connection], and [isAsleep] while its screen is off,
+ * which the next input turns on.
  */
 data class Device(
     val id: String,
@@ -93,6 +100,8 @@ data class Device(
     val state: DeviceState,
     val use: DeviceUse?,
     val mark: String? = null,
+    val connection: DeviceConnection? = null,
+    val isAsleep: Boolean = false,
 )
 
 /** The [devices] are in the order to show them. */
@@ -125,8 +134,12 @@ private fun readPerson(f: Fields) =
         }
     )
 
+/** The text at [key], or null where there is something else. */
+private fun Fields.textOrNull(key: String) =
+    (json[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
 private fun readUse(f: Fields): DeviceUse {
-    val act = (f.json["act"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+    val act = f.textOrNull("act")
     return DeviceUse(
         f.string("session"),
         DeviceAct.entries.find { it.name.lowercase() == act },
@@ -134,8 +147,9 @@ private fun readUse(f: Fields): DeviceUse {
     )
 }
 
-private fun readDevice(f: Fields) =
-    Device(
+private fun readDevice(f: Fields): Device {
+    val connection = f.textOrNull("connection")
+    return Device(
         f.text("id", MAX_DEVICE_ID_LENGTH),
         f.text("name", MAX_DEVICE_NAME_LENGTH),
         f.wire("kind"),
@@ -143,8 +157,11 @@ private fun readDevice(f: Fields) =
         f.optional("version") { value, path -> readText(value, path, MAX_DEVICE_VERSION_LENGTH) },
         f.wire("state"),
         f.optional("use") { value, path -> readUse(Fields(readObject(value, path), path)) },
-        (f.json["mark"] as? JsonPrimitive)?.takeIf { it.isString }?.content,
+        f.textOrNull("mark"),
+        DeviceConnection.entries.find { it.name.lowercase() == connection },
+        f.json["isAsleep"] == JsonPrimitive(true),
     )
+}
 
 private fun readDevices(f: Fields) =
     DeviceList(f.wire("tools"), f.list("devices", max = MAX_DEVICES, read = ::readDevice))
@@ -154,6 +171,7 @@ object DeviceMethods {
     val unwatch = SessionMethod("devices.unwatch") { Unit }
     val attach = SessionMethod("devices.attach") { Unit }
     val detach = SessionMethod("devices.detach") { Unit }
+    val giveBack = SessionMethod("devices.giveBack") { Unit }
 }
 
 internal val deviceReaders =

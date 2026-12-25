@@ -306,14 +306,18 @@ On the desktop:
 5. Choose **Open in a window of its own** to put the device beside other programs. It stays there
    when you go to another session. **Back beside the conversation** brings it back.
 
-In the phone app, you can look at a device that runs for now, but not touch or start one. The phone that
-you hold is not in its list.
+In the phone app, you can see and use a device that runs, but not start one yet. The phone that you hold
+is not in its list.
 
 1. Open the menu of the session and choose **Device**, or press the small phone next to what the agent
    does. It shows the device that the agent of the session uses. If none is in use and several run,
    you choose one from the list.
 2. On an unfolded phone, the conversation stays beside it. When the device is held sideways, it fills
    the whole screen of a phone. Press the screen to see the way back.
+3. Press **Take control** to use the device with your fingers. A blue line around it shows that you
+   control it. Under it are **Back on the device**, **Home on the device**, **Turn the device** and the
+   keyboard of the phone.
+4. Press **Give back** when you are done, or go back once. An agent then goes on.
 
 The list has the emulators that Android Studio or its tools made on that computer, and those that you
 made here. Whaleshark never changes or removes one of Android Studio. Emulators start without a window on that computer. One runs at a time, as each needs
@@ -350,7 +354,7 @@ A phone that `adb` already reaches is there too. A phone opens only when you cho
 
 Whaleshark leaves your phone as it was:
 
-- Looking at it does not turn its screen on. Click the screen for that. A locked phone stays locked
+- Looking at it does not turn its screen on. Click the screen for that, or touch it. A locked phone stays locked
   until you unlock it, there or here.
 - **Turn the device** ends when nobody uses the phone from here any more. It then turns as before.
 - Letters that the keyboard of the phone does not have go through its clipboard, which gets back the
@@ -368,7 +372,7 @@ reads the screen and the log, and looks at pictures of it. In the modes **Ask fo
 An agent uses your own phone only when it names it, so say so when you want that.
 
 The line under the device says what the agent does there. You always come first: when you touch the
-device, the agent waits. On the desktop, press **Give back** to let it go on. It also goes on by itself 30 seconds
+device, the agent waits. Press **Give back** to let it go on. It also goes on by itself 30 seconds
 after your last touch. It still sees the screen meanwhile.
 
 ## Worktrees

@@ -248,6 +248,7 @@ class MachineSshTest {
                     "terminal-read",
                     "queue-actions",
                     "devices",
+                    "device-input",
                     "device-use",
                     "message-keys",
                     "skills",

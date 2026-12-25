@@ -305,6 +305,7 @@ object SessionMethods {
                 DeviceMethods.unwatch,
                 DeviceMethods.attach,
                 DeviceMethods.detach,
+                DeviceMethods.giveBack,
                 PullWrites.lineComment,
                 PullWrites.reply,
                 PullWrites.review,

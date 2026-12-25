@@ -19,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -328,14 +327,6 @@ internal fun HomePane(
                 }
         }
     }
-}
-
-@Composable
-private fun typing(): Boolean {
-    val density = LocalDensity.current
-    val keyboard = WindowInsets.ime
-    val open by remember(density, keyboard) { derivedStateOf { keyboard.getBottom(density) > 0 } }
-    return open
 }
 
 /** The list holds on to its first visible row, which would hide one that comes above it. */

@@ -1021,6 +1021,7 @@ internal fun ShellScreen(shell: Shell) {
                     fun placed(route: String) =
                         !wide &&
                             showsPlaces(route, fullScreenSessions) &&
+                            !(route == DEVICE && source?.devices?.isTakenBy(session) == true) &&
                             !(gettingStarted && route == "home") &&
                             !(composing && (route == "home" || route.startsWith("archive/")))
                     @Composable

@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -32,24 +34,32 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -64,6 +74,8 @@ import kotlinx.coroutines.delay
 
 private val bezel = 8.dp
 private val corner = 26.dp
+private val haloGap = 4.dp
+private val haloLine = 5.dp
 private val edgeColor = Color.White.copy(alpha = 0.3f)
 private val dimText = Color.White.copy(alpha = 0.7f)
 private const val SLOW = 700L
@@ -99,26 +111,52 @@ private fun Modifier.ring() = drawWithContent {
     drawPath(ring, Color.Black)
 }
 
+/** A line around what is inside, with a gap and outside of its bounds. */
+private fun Modifier.halo(color: Color) = drawBehind {
+    val out = (haloGap + haloLine / 2).toPx()
+    drawRoundRect(
+        color,
+        Offset(-out, -out),
+        Size(size.width + 2 * out, size.height + 2 * out),
+        CornerRadius(corner.toPx() + out),
+        Stroke(haloLine.toPx()),
+    )
+}
+
 /** The screen of a device in a dark frame, as large as fits. */
 @Composable
-internal fun DeviceInFrame(shown: ShownDevice, name: String, modifier: Modifier) {
+internal fun DeviceInFrame(
+    shown: ShownDevice,
+    name: String,
+    isAsleep: Boolean,
+    act: ((ByteArray) -> Unit)?,
+    modifier: Modifier,
+) {
     val outer = RoundedCornerShape(corner)
+    val held = MaterialTheme.colorScheme.primary
     Box(modifier, contentAlignment = Alignment.Center) {
         Box(
             Modifier.fits(shown.size ?: usualSize, bezel)
+                .then(if (act != null) Modifier.halo(held) else Modifier)
                 .shadow(10.dp, outer, clip = false)
                 .border(1.dp, edgeColor, outer)
                 .ring()
                 .padding(bezel)
         ) {
-            DevicePicture(shown, name, turned = false)
+            DevicePicture(shown, name, turned = false, isAsleep, act)
         }
     }
 }
 
-/** The picture of a device, a quarter clockwise with [turned]. */
+/** The picture of a device, a quarter clockwise with [turned]. With [act] it takes touches. */
 @Composable
-private fun DevicePicture(shown: ShownDevice, name: String, turned: Boolean) {
+private fun DevicePicture(
+    shown: ShownDevice,
+    name: String,
+    turned: Boolean,
+    isAsleep: Boolean,
+    act: ((ByteArray) -> Unit)?,
+) {
     var slow by remember(shown) { mutableStateOf(false) }
     LaunchedEffect(shown, shown.showing) {
         slow = false
@@ -127,9 +165,10 @@ private fun DevicePicture(shown: ShownDevice, name: String, turned: Boolean) {
         slow = true
     }
     Box(
-        Modifier.fillMaxSize().testTag("device-screen").semantics {
-            contentDescription = "Screen of $name"
-        },
+        Modifier.fillMaxSize()
+            .testTag("device-screen")
+            .semantics { contentDescription = "Screen of $name" }
+            .then(if (act == null) Modifier else Modifier.touchesDevice(turned, act)),
         contentAlignment = Alignment.Center,
     ) {
         val pixels = shown.size?.let { IntSize(it.width, it.height) } ?: IntSize.Zero
@@ -155,7 +194,7 @@ private fun DevicePicture(shown: ShownDevice, name: String, turned: Boolean) {
                 )
             !shown.showing ->
                 Box(Modifier.fillMaxSize().background(Color.Black), Alignment.Center) {
-                    if (slow)
+                    if (slow && !isAsleep)
                         Text(
                             "Waiting for the picture…",
                             color = dimText,
@@ -163,6 +202,17 @@ private fun DevicePicture(shown: ShownDevice, name: String, turned: Boolean) {
                         )
                 }
         }
+        if (isAsleep)
+            Box(if (turned) Modifier.quarterTurned() else Modifier, Alignment.Center) {
+                Text(
+                    if (act == null) "The screen is off."
+                    else "The screen is off. Touch it to turn it on.",
+                    Modifier.padding(24.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    color = dimText,
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
     }
 }
 
@@ -184,10 +234,14 @@ internal fun DeviceOverWindow(
     shown: ShownDevice,
     name: String,
     turned: Boolean,
+    isAsleep: Boolean,
+    hold: DeviceHold?,
+    status: @Composable () -> Unit,
     modifier: Modifier,
     back: () -> Unit,
 ) {
-    BackHandler(onBack = back)
+    val held = hold?.takeIf { it.isHeld }
+    BackHandler(onBack = held?.giveBack ?: back)
     HideSystemBars()
     val size = shown.size ?: return
     var bar by remember { mutableStateOf(true) }
@@ -197,8 +251,9 @@ internal fun DeviceOverWindow(
             containsText = true,
             containsControls = true,
         ) ?: BAR_STAYS
-    LaunchedEffect(bar, stays) {
-        if (!bar) return@LaunchedEffect
+    LaunchedEffect(bar, stays, held != null) {
+        if (held != null) bar = true
+        if (!bar || held != null) return@LaunchedEffect
         delay(stays)
         bar = false
     }
@@ -206,44 +261,71 @@ internal fun DeviceOverWindow(
         modifier
             .fillMaxSize()
             .background(Color.Black)
+            .then(if (turned) Modifier else Modifier.imePadding())
             .testTag("device-over-window")
             .semantics { paneTitle = name }
-            .clickable(
-                interactionSource = null,
-                indication = null,
-                onClickLabel = if (bar) "Hide the name" else "Show the name",
-                role = Role.Button,
-            ) {
-                bar = !bar
-            },
+            .then(
+                if (held != null) Modifier
+                else
+                    Modifier.clickable(
+                        interactionSource = null,
+                        indication = null,
+                        onClickLabel = if (bar) "Hide the name" else "Show the name",
+                        role = Role.Button,
+                    ) {
+                        bar = !bar
+                    }
+            ),
         contentAlignment = Alignment.Center,
     ) {
+        val strip = if (held == null) 0.dp else stripWidth()
         Box(
-            Modifier.fits(
-                if (turned) DeviceImage.Size(size.height, size.width) else size,
-                around = 0.dp,
-            )
+            Modifier.fillMaxSize()
+                .padding(
+                    end = if (turned) 0.dp else strip,
+                    bottom = if (turned) strip else 0.dp,
+                ),
+            Alignment.Center,
         ) {
-            DevicePicture(shown, name, turned)
+            Box(
+                Modifier.fits(
+                    if (turned) DeviceImage.Size(size.height, size.width) else size,
+                    around = 0.dp,
+                )
+            ) {
+                DevicePicture(shown, name, turned, isAsleep, held?.typing?.let { it::act })
+            }
         }
         Box(if (turned) Modifier.quarterTurned() else Modifier.fillMaxSize()) {
-            AnimatedVisibility(bar, enter = fadeIn(), exit = fadeOut()) {
+            if (held != null)
+                DeviceStrip(
+                    held,
+                    status,
+                    hasKeyboard = !turned,
+                    Modifier.align(Alignment.CenterEnd),
+                )
+            AnimatedVisibility(bar && held == null, enter = fadeIn(), exit = fadeOut()) {
                 Row(
-                    Modifier.padding(cutout(turned)).padding(12.dp),
+                    Modifier.fillMaxWidth().padding(cutout(turned)).padding(12.dp),
                     Arrangement.spacedBy(12.dp),
                     Alignment.CenterVertically,
                 ) {
                     RoundAction(LineIcons.arrowLeft, "Back", "leave-device", onClick = back)
-                    Text(
-                        name,
-                        Modifier.background(
-                                Color.Black.copy(alpha = 0.6f),
-                                MaterialTheme.shapes.small,
-                            )
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleMedium,
-                    )
+                    Box(Modifier.weight(1f)) {
+                        Text(
+                            name,
+                            Modifier.background(
+                                    Color.Black.copy(alpha = 0.6f),
+                                    MaterialTheme.shapes.small,
+                                )
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                    if (hold != null) TakeControl(hold)
                 }
             }
         }
