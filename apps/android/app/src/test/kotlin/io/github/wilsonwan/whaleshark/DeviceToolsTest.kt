@@ -33,7 +33,8 @@ private const val TERMS = "1. Introduction\n\n1.1 These are the terms."
 private const val SIZES = "This happens once: 2.9 GB to download, about 14 GB on the disk."
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class DeviceToolsTest : ShellFixture() {
+@Config(shadows = [ConversationClock::class])
+class DeviceToolsTest : ShellFixture(ConversationClock.rule()) {
     private lateinit var fake: FakeMachine
     private val devices
         get() = fake.devices
