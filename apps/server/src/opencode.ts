@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { plainText } from "./clean-text.ts";
-import { commandFor, openCodeCommands, openCodeInput } from "./opencode-input.ts";
+import { commandFor } from "./agent-commands.ts";
+import { openCodeCommands, openCodeInput } from "./opencode-input.ts";
 import {
   listOpenCodeModels,
   listOpenCodeProviders,

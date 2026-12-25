@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, onTestFinished, test } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { missionLimits, type ParsedParams, type Result } from "@whaleshark/protocol";
 import type { AdapterEvent } from "../adapter.ts";
 import { migrations } from "../migrations.ts";
@@ -28,6 +28,7 @@ const methodNames = {
   "sessions.setMode": 1,
   "sessions.archive": 1,
   "sessions.send": 1,
+  "sessions.goBack": 1,
 } as const;
 
 const settle = async () => {
@@ -137,6 +138,59 @@ const approval = {
   ],
 };
 
+test("the coordinator keeps its first folder when the project is edited", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h, { folders: [project, "other"] });
+  await h.end(chief);
+  const change = await h.request("missions.update", { id, folders: ["other"] });
+  expect(change.error?.code).toBe("not_allowed");
+  expect((await h.ask("missions.get", { id })).mission.folders).toEqual([project, "other"]);
+  expect(h.data(chief).project).toBe(project);
+  expect(h.agentOf(chief).options.folder).toBe("/srv/api");
+  await h.ask("missions.update", { id, folders: [project] });
+});
+
+test("an older project shows the coordinator's folder first when edited", async () => {
+  const h = setup();
+  const { id } = await begin(h);
+  const store = new MissionStore(h.db);
+  store.save({ ...store.get(id), folders: ["other"] });
+  const { mission } = await h.ask("missions.get", { id });
+  expect(mission.folders).toEqual([project, "other"]);
+  const saved = await h.ask("missions.update", { id, folders: mission.folders, title: "Shop" });
+  expect(saved.mission.title).toBe("Shop");
+});
+
+test("a full folder list keeps the folder outside the editor when only the title changes", async () => {
+  const h = setup({ projects: missionLimits.folders });
+  const { id } = await begin(h);
+  const folders = Array.from({ length: missionLimits.folders }, (_, index) => String(index));
+  const store = new MissionStore(h.db);
+  store.save({ ...store.get(id), folders });
+  const { mission } = await h.ask("missions.get", { id });
+  expect(mission.folders).toEqual([project, ...folders.slice(0, -1)]);
+  await h.ask("missions.update", { id, folders: mission.folders, title: "Shop" });
+  expect(store.get(id).folders).toContain(folders.at(-1));
+});
+
+test("a replacement coordinator starts in the first folder after a concurrent edit", async () => {
+  const db = memoryDatabase();
+  onTestFinished(() => db.close());
+  const add = db.prepare("INSERT INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)");
+  add.run(project, "API", "/srv/api", "trusted");
+  add.run("other", "Other", "/srv/other", "trusted");
+  const before = setup({ db });
+  const { id, chief } = await begin(before, { folders: [project, "other"] });
+  await before.end(chief);
+  db.prepare("DELETE FROM mission_sessions WHERE session=?").run(chief);
+  const after = setup({ db });
+  after.clock.advance(quietMs);
+  await after.ask("missions.update", { id, folders: ["other"] });
+  await after.wake(5 * 60_000);
+  const { mission } = await after.ask("missions.get", { id });
+  expect(after.data(mission.session!).project).toBe("other");
+});
+
 test("a whole project: split, start, report, decide, wake, and the goal is reached", async () => {
   const h = setup();
   const { id, chief } = await begin(h);
@@ -229,6 +283,37 @@ test("a whole project: split, start, report, decide, wake, and the goal is reach
     reached: null,
   });
   expect(h.failed).toEqual([]);
+});
+
+test("only a change of goal clears the result of a finished project", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const [part] = await addParts(h, chief, "One");
+  await h.result("mission_part", { parts: [{ part, state: "done" }] }, chief);
+  await h.result("mission_reached", { how: "One order", next: ["Pictures"] }, chief);
+  await h.end(chief);
+  const renamed = await h.ask("missions.update", { id, title: "Shop" });
+  expect(renamed.mission).toMatchObject({
+    state: "reached",
+    reached: { how: "One order", next: ["Pictures"] },
+  });
+  const changed = await h.ask("missions.update", { id, goal: "Ten orders" });
+  expect(changed.mission).toMatchObject({ state: "working", reached: null });
+});
+
+test("the coordinator cannot finish an old goal after an edit", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const [part] = await addParts(h, chief, "One");
+  await h.result("mission_part", { parts: [{ part, state: "done" }] }, chief);
+  await h.ask("missions.update", { id, goal: "Ten orders" });
+  expect(await h.call("mission_reached", { how: "One order" }, chief)).toMatchObject({
+    error: expect.stringMatching(/^not_allowed:/),
+  });
+  await h.end(chief);
+  await h.ask("sessions.send", { session: chief, text: "Check again" });
+  expect(h.agentOf(chief).turns.at(-1)).toContain("Ten orders");
+  await h.result("mission_reached", { how: "Ten orders" }, chief);
 });
 
 test("the server holds the limit, whichever way the coordinator starts a session", async () => {
@@ -355,15 +440,17 @@ test("the card of finished work reaches the coordinator with its item, to ask th
 
 test("news waits while the coordinator works, and never longer than a minute for a pause", async () => {
   const h = setup();
-  const { chief } = await begin(h);
+  const { id, chief } = await begin(h);
   const [part] = await addParts(h, chief, "One");
   const session = await launchPart(h, chief, part!);
+  await h.ask("missions.update", { id, rules: "Wait for approval." });
   await h.result("mission_tell", { text: "0" }, session);
   await h.wake(longestQuietMs * 2);
   expect(h.agentOf(chief).turns).toHaveLength(1);
   await h.end(chief);
   await h.wake(1);
   expect(h.agentOf(chief).turns).toHaveLength(2);
+  expect(h.agentOf(chief).turns.at(-1)).toContain("Wait for approval.");
   await h.end(chief);
   for (let second = 0; second < 58; second += 4) {
     await h.result("mission_tell", { text: String(second) }, session);
@@ -749,6 +836,99 @@ test("the coordinator reads the project in pages and cannot change the rules", a
     memory: ["shop.md"],
     sessions: { running: 0, most: 4 },
   });
+  const [part] = await addParts(h, chief, "Basket");
+  const worker = await launchPart(h, chief, part!);
+  await h.end(worker);
+  const adapter = h.agentOf(chief);
+  await h.end(chief);
+  const replacement = "Ask before merging.";
+  await h.ask("missions.update", { id, rules: replacement });
+  await h.ask("sessions.send", { session: chief, text: "Continue" });
+  expect(adapter.turns.at(-1)).toContain(replacement);
+  await h.ask("sessions.send", { session: worker, text: "Continue" });
+  expect(h.agentOf(worker).turns.at(-1)).toContain(replacement);
+  await h.end(chief);
+  await h.ask("sessions.send", { session: chief, text: "Go on" });
+  expect(adapter.turns.at(-1)).toBe("Go on");
+});
+
+for (const untaken of [true, false]) {
+  test(`a refused turn keeps the new rules for the ${untaken ? "retry" : "next message"}`, async () => {
+    const h = setup();
+    const { id, chief } = await begin(h);
+    h.report(chief, { type: "reference", reference: "chief" });
+    await h.end(chief);
+    await h.ask("missions.update", { id, rules: "Wait for approval." });
+    await h.ask("sessions.send", { session: chief, text: "Continue" });
+    h.report(chief, {
+      type: "turn-ended",
+      outcome: "failed",
+      error: "Refused",
+      ...(untaken && { untaken }),
+    });
+    if (untaken) h.report(chief, { type: "exited", code: 1, signal: null });
+    else await h.ask("sessions.send", { session: chief, text: "Again" });
+    await settle();
+    expect(h.agentOf(chief).turns.at(-1)).toContain("Wait for approval.");
+  });
+}
+
+test("going back before a new goal restores the current instructions on the next turn", async () => {
+  const h = setup();
+  Object.assign(h.agent.adapter, { copies: true });
+  const { id, chief } = await begin(h);
+  h.report(chief, { type: "reference", reference: "chief" });
+  await h.end(chief);
+  await h.ask("missions.update", { id, goal: "Ten orders", rules: "Wait for approval." });
+  await h.ask("sessions.send", { session: chief, text: "Check the orders" });
+  h.report(chief, { type: "point", point: { before: "check" } });
+  await h.end(chief);
+  await h.ask("sessions.goBack", {
+    session: chief,
+    item: h.chat(chief).at(-1)!.id,
+    keepFiles: true,
+  });
+  await h.ask("sessions.send", { session: chief, text: "Try again" });
+  const reopened = h.agentOf(chief);
+  expect(reopened.options.copyOf).toEqual({ reference: "chief", upTo: { before: "check" } });
+  expect(reopened.turns[0]).toContain("Ten orders");
+  expect(reopened.turns[0]).toContain("Wait for approval.");
+});
+
+test("a resumed coordinator keeps a slash command intact before its commands arrive", async () => {
+  const before = setup();
+  const { id, chief } = await begin(before);
+  before.report(chief, { type: "reference", reference: "chief" });
+  await before.end(chief);
+  await before.ask("missions.update", { id, rules: "Wait for approval." });
+
+  const after = setup({ db: before.db });
+  after.agent.adapter.capabilities.commands = true;
+  expect(after.sessions.commands({ session: chief }).known).toBe(false);
+  await after.ask("sessions.send", { session: chief, text: "/review" });
+  const resumed = after.agentOf(chief);
+  expect(resumed.options.reference).toBe("chief");
+  expect(resumed.turns[0]).toBe("/review");
+  await after.end(chief);
+  await after.ask("sessions.send", { session: chief, text: "Continue" });
+  expect(resumed.turns[1]).toContain("Wait for approval.");
+});
+
+test("a slash command leaves the new rules for the next message", async () => {
+  const h = setup();
+  h.agent.adapter.capabilities.commands = true;
+  const { id, chief } = await begin(h);
+  h.report(chief, {
+    type: "commands",
+    commands: [{ name: "review", description: null, hint: null }],
+  });
+  await h.end(chief);
+  await h.ask("missions.update", { id, rules: "Wait for approval." });
+  await h.ask("sessions.send", { session: chief, text: "/review one two" });
+  expect(h.agentOf(chief).turns.at(-1)).toBe("/review one two");
+  await h.end(chief);
+  await h.ask("sessions.send", { session: chief, text: "/srv/api needs its tests fixed" });
+  expect(h.agentOf(chief).turns.at(-1)).toContain("Wait for approval.");
 });
 
 test("archiving puts the sessions away with the project, and bringing it back brings them back", async () => {
@@ -883,11 +1063,20 @@ test("a pull request, and what waits, stands in the short state of the project",
   const h = setup();
   const { id, chief } = await begin(h);
   h.peer.request(901, "directory.subscribe", {});
+  await vi.waitFor(() =>
+    expect(h.peer.sent).toContainEqual(
+      expect.objectContaining({ type: "reply", id: 901, result: expect.anything() }),
+    ),
+  );
   const short = () =>
     h.peer.sent
       .flatMap((message) =>
         message.type === "event" && message.name === "directory.changed"
-          ? (message.data as { entities: { kind: string; id: string; data: object }[] }).entities
+          ? (
+              message.data as {
+                entities: { kind: string; id: string; data: { updatedAt: number } }[];
+              }
+            ).entities
           : [],
       )
       .findLast((entity) => entity.kind === "mission" && entity.id === id)?.data;
@@ -925,13 +1114,28 @@ test("a pull request, and what waits, stands in the short state of the project",
       },
       "named",
     );
+  const before = (await h.ask("missions.get", { id })).mission.updatedAt;
   pull("open");
+  const opened = await h.ask("missions.get", { id });
+  expect(opened.parts[0]?.pullRequests).toEqual([{ number: 7, state: "open" }]);
+  expect(opened.mission.updatedAt).toBeGreaterThan(before);
+  expect(short()?.updatedAt).toBe(opened.mission.updatedAt);
+  const linked = opened.mission.updatedAt;
   pull("merged");
+  expect(short()?.updatedAt).toBeGreaterThan(linked);
   await h.wake();
   expect(h.chat(chief).at(-1)).toMatchObject({ news: { reported: 1, merged: 1, decided: 0 } });
   expect((await h.ask("missions.get", { id })).parts[0]?.pullRequests).toEqual([
     { number: 7, state: "merged" },
   ]);
+  const merged = short()!.updatedAt;
+  h.sessions.removeLink(session, "pullRequest", {
+    forge: "github",
+    repository: { host: "github.com", owner: "acme", name: "widget" },
+    number: 7,
+  });
+  expect(short()?.updatedAt).toBeGreaterThan(merged);
+  expect((await h.ask("missions.get", { id })).parts[0]?.pullRequests).toEqual([]);
   h.report(session, { type: "request", key: "a", details: approval });
   await h.result("mission_part", { parts: [{ part: one, state: "done" }] }, chief);
   const { decision } = await h.result<{ decision: string }>(

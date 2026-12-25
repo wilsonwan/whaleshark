@@ -8,6 +8,12 @@ import {
 } from "@whaleshark/protocol";
 import { cutString } from "./item-size.ts";
 
+export function commandFor(text: string, commands?: AgentCommand[]) {
+  const match = /^\/([^\s]+)(?:\s+|$)/u.exec(text);
+  if (match && commands?.some((command) => command.name === match[1]))
+    return { name: match[1], text: text.slice(match[0].length) };
+}
+
 export const maxCommandSessions = 200;
 
 export const commandsNotAListReason = "a list of commands that is not an array";

@@ -10,7 +10,6 @@ import {
   maxMessageAttachmentBytes,
   maxCommandDescriptionLength,
   maxCommandHintLength,
-  type AgentCommand,
 } from "@whaleshark/protocol";
 import { fitsPrompt } from "./handover.ts";
 import type { AdapterAttachment } from "./adapter.ts";
@@ -44,12 +43,6 @@ export function openCodeCommands(
     drop,
   );
   return rows.length && !commands?.length ? undefined : commands;
-}
-
-export function commandFor(text: string, commands?: AgentCommand[]) {
-  const match = /^\/([^\s]+)(?:\s+|$)/u.exec(text);
-  if (match && commands?.some((command) => command.name === match[1]))
-    return { name: match[1], text: text.slice(match[0].length) };
 }
 
 const unreadable = "OpenCode could not read a message attachment.";
