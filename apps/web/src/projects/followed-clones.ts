@@ -1,6 +1,6 @@
 import { repositoryAddress } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
-import { newMachine, selectTarget, writingNewSession } from "../new-session";
+import { chooseTarget, newMachine, selectTarget, writingNewSession } from "../new-session";
 import type { Clone, CloneInput, Outcome, SessionSource } from "../sessions";
 import { closeAddProject, getOverlays } from "../shell";
 import { openSession } from "./open-session";
@@ -80,7 +80,7 @@ export function goToProject(project: string, source: SessionSource) {
   const { addProject } = getOverlays();
   if (addProject !== "start" && addProject !== "ready")
     return openSession(project, source.machineId);
-  selectTarget(source.machineId ?? newMachine(), project);
+  chooseTarget(source.machineId ?? newMachine(), project);
   closeAddProject();
 }
 

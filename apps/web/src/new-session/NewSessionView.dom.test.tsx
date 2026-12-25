@@ -1,6 +1,6 @@
 import { maxMessageLength, messageKeysFeature } from "@whaleshark/protocol";
 import { openSettings } from "../shell/overlays";
-import { act, screen, waitFor, within, fireEvent } from "@testing-library/react";
+import { act, renderHook, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
 import {
@@ -11,6 +11,8 @@ import {
   type Project,
   type Session,
   appFailures,
+  rememberIssue,
+  type StartOutcome,
   failed,
   ok,
   type Outcome,
@@ -39,9 +41,61 @@ import { draftFor, resetDrafts, uploaded } from "../composer/drafts";
 import { createWorkspace } from "../machines/workspace";
 import { sampleBases } from "../sessions/mock-worktrees";
 import { machinesConnected } from "../test/connections";
-import { newSessionKey, remember } from "./memory";
+import { useIssueLink } from "../sessions/issue-link";
+import { chooseTarget, startNewSession } from "./start";
+import { newSessionKey, remember, resetNewSession } from "./memory";
 
 beforeEach(useFastClock);
+
+async function switchBeforeReply(outcome: StartOutcome) {
+  resetNewSession();
+  const source = createMockSource({ projects: [project("p1")], sessions: [] });
+  const start = vi.spyOn(source, "startSession").mockResolvedValue(outcome);
+  const recover = vi.fn();
+  const draft = draftFor(newSessionKey, "local");
+  draft.update({ text: "Build", issue: { project: "p1", number: 42 } });
+  const pending = startNewSession(
+    { ...source, forMachine: () => source },
+    { project: "p1", agent: "a", text: "Build", mode: null, model: null, thinkingLevel: null },
+    recover,
+  );
+  chooseTarget("lamp");
+  await pending;
+  return { draft, recover, key: start.mock.calls[0]![0].key };
+}
+
+test("after switching computers a lost reply goes to recovery with the original key", async () => {
+  const { draft, recover, key } = await switchBeforeReply({
+    outcome: "not-sent",
+    session: "new",
+    failure: { message: appFailures.timeout },
+  });
+  expect(recover).toHaveBeenCalledWith(
+    { machine: "local", session: "new" },
+    expect.objectContaining({ key, text: "Build", project: "p1" }),
+    expect.anything(),
+  );
+  expect(draft.read().text).toBe("");
+});
+
+test("after switching computers the session keeps its skipped files", async () => {
+  const copied = {
+    files: 1,
+    bytes: 4,
+    limit: null,
+    skippedCount: 1,
+    skipped: [{ path: "extra", reason: "unfamiliar" }],
+  };
+  await switchBeforeReply({ outcome: "started", session: "new", copied });
+  expect(draftFor("new", "local").read().copied).toEqual(copied);
+});
+
+test("after switching computers the session keeps its issue link", async () => {
+  rememberIssue("p1", { number: 42, state: "open", stateReason: null });
+  await switchBeforeReply({ outcome: "started", session: "new" });
+  const { result } = renderHook(() => useIssueLink(session("new")));
+  expect(result.current).toEqual({ number: 42, state: "open" });
+});
 
 const allModes = permissionModes.map((mode) => ({ mode, enforcedBy: "agent" as const }));
 
