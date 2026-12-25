@@ -78,6 +78,7 @@ export function parsePatch(output: Buffer, cut: boolean): PatchLines {
 }
 
 export interface DiffSummary {
+  mode?: { before: string; after: string };
   /**
    * The raw records in order: each one's status letter, such as `M`, `R` or `U`, and its paths,
    * the source first for `R` and `C`, as Git's bytes read as Latin-1.
@@ -94,6 +95,10 @@ export function parseSummary(output: Buffer): DiffSummary {
   for (let index = 0; index < fields.length; index++) {
     const field = fields[index] as string;
     if (field.startsWith(":")) {
+      const modes = /^:([0-7]{6}) ([0-7]{6}) /.exec(field);
+      if (modes && modes[1] !== modes[2] && modes[1] !== "000000" && modes[2] !== "000000") {
+        summary.mode = { before: modes[1]!, after: modes[2]! };
+      }
       const letter = field.slice(field.lastIndexOf(" ") + 1, field.lastIndexOf(" ") + 2);
       const count = letter === "R" || letter === "C" ? 2 : 1;
       summary.records.push({ letter, paths: fields.slice(index + 1, index + 1 + count) });

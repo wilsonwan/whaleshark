@@ -1,4 +1,5 @@
-import { lstat, readlink } from "node:fs/promises";
+import { lstat, mkdtemp, readlink, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   errorCode,
@@ -120,18 +121,14 @@ export class GitReader {
         ...(params.more ?? []),
       ];
       const folders = hiddenFolders(folder, repository.root);
-      const listed =
-        params.side === "staged"
-          ? undefined
-          : await this.#listed(
-              this.#gitIn(run, repository.root, {
-                files: files.map((file) => file.path),
-                folders,
-              }),
-              files.map((file) => file.path),
-            );
+      const paths = files.map((file) => file.path);
+      const hidden = { files: paths, folders };
+      const git = this.#gitIn(run, repository.root, hidden);
+      const listed = params.side === "staged" ? undefined : await this.#listed(git, paths);
+      const base =
+        params.side === "base" ? await this.#base(run, repository.root, hidden) : undefined;
       const one = (file: DiffFile) =>
-        this.#diffFile(run, repository.root, folders, params, file, listed?.get(file.path));
+        this.#diffFile(run, repository.root, folders, params, file, listed?.get(file.path), base);
       const first = await one(files[0]!);
       if (params.more === undefined) return first;
       const more: GitDiffMore[] = [];
@@ -167,21 +164,37 @@ export class GitReader {
     params: ParsedParams<"git.diff">,
     file: DiffFile,
     listing: Listing | undefined,
+    base: Base | null | undefined,
   ): Promise<GitDiffAnswer> {
     const hidden: Hidden = {
       files: file.oldPath === undefined ? [file.path] : [file.path, file.oldPath],
       folders,
     };
     const git = this.#gitIn(run, root, hidden);
-    const paths = file.oldPath === undefined ? [file.path] : [file.oldPath, file.path];
     const spaces = params.ignoreWhitespace ? ["--ignore-all-space"] : [];
     if (listing === "missing" && params.side !== "base") {
       throw new MethodError(errorCode.notFound, "The working folder holds no such file.");
     }
     if (listing === "untracked") {
+      if (base) {
+        const { stdout: entries } = await git(
+          ["ls-tree", "-z", base.commit, "--", file.path],
+          maxSmallOutputBytes,
+          "fail",
+        );
+        if (entries.length && entries.toString("ascii", 7, 11) === "blob") {
+          if ((await untrackedFile(join(root, file.path))).kind === "too-large")
+            return result({ path: file.path, change: "modified" }, { shown: "too-large" }, null);
+          return withBaseIndex(run, root, hidden, entries, (indexed) =>
+            this.#trackedDiff(this.#gitIn(indexed, root, hidden), file, false, [
+              ...diffCommand,
+              ...spaces,
+            ]),
+          );
+        }
+      }
       return this.#untrackedDiff(git, join(root, file.path), file.path, spaces);
     }
-    const base = params.side === "base" ? await this.#base(run, root, hidden) : undefined;
     if (base === null)
       throw new MethodError(errorCode.notFound, "The repository names no default branch.");
     const command = [
@@ -190,6 +203,16 @@ export class GitReader {
       ...(base ? [base.commit] : []),
       ...spaces,
     ];
+    return this.#trackedDiff(git, file, params.side === "staged", command);
+  }
+
+  async #trackedDiff(
+    git: GitRun,
+    file: DiffFile,
+    staged: boolean,
+    command: readonly string[],
+  ): Promise<GitDiffAnswer> {
+    const paths = file.oldPath === undefined ? [file.path] : [file.oldPath, file.path];
     const summary = parseSummary(
       (
         await git(
@@ -199,7 +222,7 @@ export class GitReader {
         )
       ).stdout,
     );
-    if (params.side === "staged") await this.#checkStagedFile(git, summary, file);
+    if (staged) await this.#checkStagedFile(git, summary, file);
     const patch = await git([...command, ...patchOptions, "--", ...paths], maxPatchBytes, "cut");
     const change = changeKind(summary.records.map((record) => record.letter));
     return result(
@@ -210,6 +233,7 @@ export class GitReader {
       },
       parsePatch(patch.stdout, patch.cut),
       summary.counts,
+      summary.mode,
     );
   }
 
@@ -341,14 +365,14 @@ export class GitReader {
         });
         checkExit(untracked, hidden);
         if (untracked.cut) more = true;
+        const tracked = new Map(files.map((file) => [file.path, file]));
         for (const record of splitRecords(untracked.stdout)) {
           const path = decodeLine(record);
           if (path === undefined || !isGitPath(path)) continue;
-          if (files.length === maxGitBaseFiles) {
-            more = true;
-            break;
-          }
-          files.push({ path, change: "added" });
+          const file = tracked.get(path);
+          if (file?.change === "deleted") file.change = "modified";
+          else if (files.length === maxGitBaseFiles) more = true;
+          else files.push({ path, change: "added" });
         }
         files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
       }
@@ -524,6 +548,39 @@ type GitRun = (
   overflow: "cut" | "fail",
 ) => Promise<GitOutput>;
 
+async function withBaseIndex<T>(
+  run: Run,
+  root: string,
+  hidden: Hidden,
+  entries: Buffer,
+  work: (indexed: Run) => Promise<T>,
+) {
+  const temp = await mkdtemp(join(tmpdir(), "whaleshark-base-"));
+  try {
+    const indexFile = join(temp, "index");
+    const indexed: Run = (command) => run({ ...command, indexFile, localOnly: true });
+    const output = await indexed({
+      cwd: root,
+      args: [
+        "-c",
+        "core.hooksPath=" + temp,
+        "-c",
+        "core.splitIndex=false",
+        "update-index",
+        "-z",
+        "--index-info",
+      ],
+      input: entries,
+      maxStdout: maxSmallOutputBytes,
+      overflow: "fail",
+    });
+    checkExit(output, hidden);
+    return await work(indexed);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+}
+
 function latin1(text: string): string {
   return Buffer.from(text).toString("latin1");
 }
@@ -542,11 +599,13 @@ function result(
   change: Pick<FileChange, "change" | "path" | "oldPath">,
   lines: PatchLines,
   counts: { added: number; removed: number } | null | undefined,
+  mode?: DiffSummary["mode"],
 ): Result<"git.diff"> {
   const shown = counts === null && lines.shown === true ? "binary" : lines.shown;
   const lineCounts =
     shown === "binary" || counts === null ? null : (counts ?? { added: 0, removed: 0 });
   return {
+    ...(mode && { mode }),
     diff:
       shown === true && lines.shown === true
         ? { ...change, binary: false, hunks: lines.hunks, linesOmitted: 0 }

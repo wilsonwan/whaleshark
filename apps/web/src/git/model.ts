@@ -344,7 +344,8 @@ export const fetchedText = "Fetched.";
 
 export const committedText = (commit: string) => `Committed ${shortId(commit)}.`;
 
-export type DiffContent =
+export type DiffContent = { mode?: string } & (
+  | { kind: "mode"; mode: string }
   | { kind: "lines"; hunks: readonly Hunk[]; added: number; removed: number; linesOmitted: number }
   | {
       kind: "hidden";
@@ -354,14 +355,23 @@ export type DiffContent =
     }
   | { kind: "renamed"; oldPath: string }
   | { kind: "empty"; change: "added" | "deleted" }
-  | { kind: "no-change" };
+  | { kind: "no-change" }
+);
+
+function modeText({ before, after }: NonNullable<GitDiff["mode"]>) {
+  if (before === "100644" && after === "100755") return "This file can now be run.";
+  if (before === "100755" && after === "100644") return "This file can no longer be run.";
+  return `Mode changed from ${before} to ${after}.`;
+}
 
 export function diffContent(result: GitDiff): DiffContent {
   const { diff, shown, added, removed } = result;
-  if (shown !== true) return { kind: "hidden", reason: shown, added, removed };
+  const mode = result.mode && modeText(result.mode);
+  if (shown !== true) return { mode, kind: "hidden", reason: shown, added, removed };
   const hunks = diff.hunks ?? [];
   if (hunks.length === 0) {
-    if (diff.oldPath !== undefined) return { kind: "renamed", oldPath: diff.oldPath };
+    if (diff.oldPath !== undefined) return { mode, kind: "renamed", oldPath: diff.oldPath };
+    if (mode) return { kind: "mode", mode };
     if (diff.change === "added" || diff.change === "deleted") {
       return { kind: "empty", change: diff.change };
     }
@@ -369,6 +379,7 @@ export function diffContent(result: GitDiff): DiffContent {
   }
   return {
     kind: "lines",
+    mode,
     hunks,
     added: added ?? 0,
     removed: removed ?? 0,
