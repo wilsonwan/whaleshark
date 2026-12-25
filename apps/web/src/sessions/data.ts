@@ -169,6 +169,8 @@ export const noArchived: ArchivedList = {
 export interface SourceMachine {
   mcp?: Directory;
   id: string;
+  /** The id its server gave itself. Absent until it was connected once. */
+  serverId?: string;
   name: string;
   /** The last icon its server gave. */
   icon?: MachineIcon;

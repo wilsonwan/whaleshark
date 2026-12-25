@@ -19,6 +19,7 @@ import { noticeField } from "../notifications";
 import { ready } from "./ready";
 import { bind, routed } from "./routing";
 import { createServerSource } from "./server-source";
+import { startersAcross } from "./across";
 import { splitId, translated } from "./whole-id";
 
 const absent: ConnectionStatus = {
@@ -55,6 +56,7 @@ export function mergedSource(
     createServerSource(store.desktop.server(id), true, slots, id),
 ) {
   const slots = new FollowSlots();
+  const withStarter = startersAcross();
   const parts = new Map<string, Part>();
   function translatedDirectory(part: Part, raw: Directory) {
     if (part.directory?.raw !== raw) {
@@ -108,7 +110,8 @@ export function mergedSource(
     cancel();
     if (closed) return;
     const before = state;
-    const machines: SourceMachine[] = rows.map(({ id, name, icon, active, kind, state }) => {
+    const machines: SourceMachine[] = rows.map((row) => {
+      const { id, serverId, name, icon, active, kind, state } = row;
       const part = parts.get(id);
       const data = part?.source.getState();
       const connection = part?.source.getConnection() ?? {
@@ -120,6 +123,7 @@ export function mergedSource(
       };
       const machine: SourceMachine = {
         id,
+        ...(serverId !== undefined && { serverId }),
         name,
         ...(icon && { icon }),
         kind,
@@ -157,7 +161,7 @@ export function mergedSource(
         oldProjects.delete(project.id);
       }
       for (const row of data.sessions) {
-        const session = part.translate.session(row);
+        const session = withStarter(part.translate.session(row), rows);
         sessions.push(session);
         if (oldSessions.get(session.id) !== session) changedSessions.push(session);
         oldSessions.delete(session.id);
@@ -288,7 +292,7 @@ export function mergedSource(
         now = true;
         if (!filter || filter === row.id) reset = true;
       }
-      if (row.name !== replacement?.name) now = true;
+      if (row.name !== replacement?.name || row.serverId !== replacement.serverId) now = true;
     }
     rows = next;
     filter = selected;

@@ -4,13 +4,15 @@ import { useOpenPort } from "../browser";
 import {
   families,
   openSession,
+  ready,
+  sessionOn,
   useConnection,
   useSource,
   useSourceState,
   type Outcome,
   type Session,
 } from "../sessions";
-import { showTask } from "../subagents";
+import { openTask, showTask } from "../subagents";
 import { StopSubagent, type SubagentItem, useFeed, useSubagentStop } from "../timeline";
 import { cx } from "../ui/classes";
 import { Popover } from "../ui/Popover";
@@ -153,6 +155,12 @@ function BackgroundList({
   function stopOf(row: BackgroundRow) {
     if (!online) return;
     if (row.kind === "session") return () => source.stop(row.session.id);
+    if (row.kind === "task" && row.item.on) {
+      const { machine, session: there } = sessionOn(source.getState(), row.item.on);
+      return there && machine && ready(machine.connection)
+        ? () => source.stop(there.id)
+        : undefined;
+    }
     if (row.kind === "task") return stopTask?.enabled ? () => stopTask.stop(row.item) : undefined;
     return row.entry.canStop ? () => source.stopBackground(session.id, row.entry.id) : undefined;
   }
@@ -163,6 +171,7 @@ function BackgroundList({
     return () => {
       onLeave();
       if (row.kind === "session") openSession(source, row.session);
+      else if (row.kind === "task") openTask(source, row.item);
       else if (item) showTask(item);
     };
   }
