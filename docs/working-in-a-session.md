@@ -353,6 +353,10 @@ A download that was interrupted goes on where it stopped. When the computer alre
 tools, only what is missing is offered, under **New emulator** in the list. A computer that cannot run
 emulators gets only the small program that reaches phones.
 
+For an emulator with another version of Android, press **New emulator** and open the list beside
+**Android**. It also shows the versions that Google has and how much each is to download. Choose one and
+press **Accept and install**. The emulator is in the list once the download is done.
+
 Everything goes into the folder `~/.whaleshark/android` on that computer. Whaleshark never changes an
 Android Studio that is there, and uses its tools first. To remove the tools again, delete the emulators
 that you made here, and then that folder.

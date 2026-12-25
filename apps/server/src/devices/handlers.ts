@@ -20,6 +20,7 @@ export type DeviceHandlers = Pick<
   | "devices.pair"
   | "devices.connect"
   | "devices.openBuild"
+  | "devices.moreVersions"
   | "devices.toolsOffer"
   | "devices.installTools"
   | "devices.cancelTools"
@@ -92,9 +93,12 @@ export function createDeviceHandlers(
     "devices.openBuild": async ({ build, device }) => ({
       device: await answered(devices.opens.open(builds.find(build), device)),
     }),
-    "devices.toolsOffer": () => answered(async () => devices.setup.offer()),
-    "devices.installTools": async ({ offer }) => {
-      await answered(async () => devices.setup.install(offer));
+    "devices.moreVersions": async () => ({
+      versions: await answered(async () => devices.setup.moreVersions()),
+    }),
+    "devices.toolsOffer": ({ version }) => answered(async () => devices.setup.offer(version)),
+    "devices.installTools": async ({ offer, emulator }) => {
+      await answered(async () => devices.setup.install(offer, emulator));
       return {};
     },
     "devices.cancelTools": async () => {

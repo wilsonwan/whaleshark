@@ -10,6 +10,7 @@ import {
   type DeviceQuality,
   type DeviceToolsOffer,
   type EmulatorSettings,
+  type MoreVersion,
   type MethodName,
   type Params,
   type PhonePairing,
@@ -55,10 +56,12 @@ export interface DevicePort {
   connect(address: string): Promise<Outcome<unknown>>;
   /** Installs and opens a build, on the device that fits best without `device`. */
   openBuild(build: string, device?: string): Promise<Outcome<{ device: string }>>;
-  /** What an installation of the tools that the computer lacks is now. */
-  offerTools(): Promise<Outcome<DeviceToolsOffer>>;
-  /** Accepts the terms of the offer and begins. */
-  installTools(offer: string): Promise<Outcome<unknown>>;
+  /** The versions of Android that the computer could get for new emulators. */
+  moreVersions(): Promise<Outcome<{ versions: MoreVersion[] }>>;
+  /** What an installation of such a version is now, or of the tools that the computer lacks. */
+  offerTools(version?: string): Promise<Outcome<DeviceToolsOffer>>;
+  /** Accepts the terms of the offer and begins. At the end the server makes `emulator`. */
+  installTools(offer: string, emulator?: EmulatorSettings): Promise<Outcome<unknown>>;
   cancelTools(): Promise<Outcome<unknown>>;
 }
 
@@ -120,8 +123,10 @@ export function createDeviceServerSource(server: DesktopServer): DeviceSource {
       delete: (device) => call("devices.delete", { device }),
       pair: (code, address) => call("devices.pair", { code, ...(address && { address }) }),
       openBuild: (build, device) => call("devices.openBuild", { build, ...(device && { device }) }),
-      offerTools: () => call("devices.toolsOffer", {}),
-      installTools: (offer) => call("devices.installTools", { offer }),
+      moreVersions: () => call("devices.moreVersions", {}),
+      offerTools: (version) => call("devices.toolsOffer", { ...(version && { version }) }),
+      installTools: (offer, emulator) =>
+        call("devices.installTools", { offer, ...(emulator && { emulator }) }),
       cancelTools: () => call("devices.cancelTools", {}),
       connect: (address) => call("devices.connect", { address }),
       setAtOnce: (count) => call("devices.setAtOnce", { count }),

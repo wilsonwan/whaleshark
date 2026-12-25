@@ -97,6 +97,11 @@ export async function startGoogle(): Promise<LocalServer & { list(isThere: boole
       revision: [8, 0, 0],
       archives: [{ file: "system.zip", bytes: archives.system }],
     },
+    {
+      path: "system-images;android-35;google_apis;x86_64",
+      revision: [9, 0, 0],
+      archives: [{ file: "older.zip", bytes: archives.system }],
+    },
   ]);
   const serve = (path: string, bytes: Buffer) =>
     server.route(path, (request, response) => serveContent(bytes, request, response));
@@ -104,6 +109,7 @@ export async function startGoogle(): Promise<LocalServer & { list(isThere: boole
   serve(`${base}adb-linux.zip`, archives.adb);
   serve(`${base}emulator-linux.zip`, archives.emulator);
   serve(`${systems}system.zip`, archives.system);
+  serve(`${systems}older.zip`, archives.system);
   const list = (isThere: boolean) =>
     server.route(`${base}repository2-3.xml`, (request, response) =>
       isThere

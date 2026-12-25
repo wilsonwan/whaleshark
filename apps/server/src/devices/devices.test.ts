@@ -304,16 +304,26 @@ test("tools are offered, installed and cancelled through the handlers", async ()
   const asked: string[] = [];
   const offer = { offer: "offer-1", download: 10, disk: 20, terms: "Terms" };
   platform.setup = {
-    offer: async () => offer,
-    install: async (name) => {
-      asked.push(name);
+    moreVersions: async () => [{ version: "15", download: 10 }],
+    offer: async (version) => ({ ...offer, ...(version && { terms: version }) }),
+    install: async (name, emulator) => {
+      asked.push(name, ...(emulator ? [emulator.version] : []));
       if (name !== offer.offer) throw new DeviceRefused("Look at it once more.");
     },
     cancel: async () => void asked.push("cancel"),
     close: async () => void asked.push("close"),
   };
   expect(await client.call("devices.toolsOffer")).toMatchObject({ result: offer });
-  await client.call("devices.installTools", { offer: "offer-1" });
+  expect(await client.call("devices.moreVersions")).toMatchObject({
+    result: { versions: [{ version: "15" }] },
+  });
+  expect(await client.call("devices.toolsOffer", { version: "15" })).toMatchObject({
+    result: { terms: "15" },
+  });
+  await client.call("devices.installTools", {
+    offer: "offer-1",
+    emulator: { size: "phone", version: "15" },
+  });
   expect(await client.call("devices.installTools", { offer: "offer-0" })).toMatchObject({
     error: { message: "Look at it once more." },
   });
@@ -324,7 +334,7 @@ test("tools are offered, installed and cancelled through the handlers", async ()
     { tools: "missing", devices: [], setup: { for: "emulators" } },
   ]);
   await devices.stop();
-  expect(asked).toEqual(["offer-1", "offer-0", "cancel", "close"]);
+  expect(asked).toEqual(["offer-1", "15", "offer-0", "cancel", "close"]);
 });
 
 test("a phone is paired and connected through the handlers, and a refusal says why", async () => {

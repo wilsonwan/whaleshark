@@ -30,6 +30,7 @@ export const hasTools = (host: Host) => hostOf(host) !== undefined;
 
 /** `adb` reaches devices, `emulator` runs emulators, and `system` is the Android on them. */
 export type ToolPart = "adb" | "emulator" | "system";
+const packages = { adb: "platform-tools", emulator: "emulator" };
 
 export interface ToolPackage extends Sha1File {
   /** Where its files belong in the folder of an SDK. */
@@ -133,12 +134,25 @@ export class AndroidCatalogue {
     );
   }
 
-  /** The newest of each part for a computer. Throws `NoCatalogue` when one is missing. */
-  tools(parts: readonly ToolPart[], host: Host): Tools {
+  /** The versions of Android for emulators on a computer, the newest first, with their bytes. */
+  versions(host: Host): { version: string; download: number }[] {
+    const abi = hostOf(host)?.abi;
+    const versions = new Map<string, number>();
+    if (abi)
+      for (const { version, archives } of this.#systems(abi))
+        if (archives[0] && !versions.has(version)) versions.set(version, archives[0].file.bytes);
+    return [...versions].map(([version, download]) => ({ version, download }));
+  }
+
+  /**
+   * The newest of each part for a computer, with `version` that of the Android on emulators. Throws
+   * `NoCatalogue` when one is missing.
+   */
+  tools(parts: readonly ToolPart[], host: Host, version?: string): Tools {
     const own = hostOf(host);
     if (!own) throw new NoCatalogue("Google has no tools for this kind of computer");
     const chosen = parts.map((part) => {
-      const { path, archives, licence } = this.#newest(part, own.abi);
+      const { path, archives, licence } = this.#newest(part, own.abi, version);
       const archive = archives.find(
         ({ os, arch }) =>
           (os === undefined || os === own.os) && (arch === undefined || arch === own.arch),
@@ -154,23 +168,29 @@ export class AndroidCatalogue {
     };
   }
 
-  #newest(part: ToolPart, abi: string): Listed {
-    const path =
+  #newest(part: ToolPart, abi: string, version: string | undefined): Listed {
+    const found =
       part === "system"
-        ? new RegExp(`^system-images;android-(\\d+)(?:\\.(\\d+))?;google_apis;${abi}$`)
-        : part === "adb"
-          ? /^platform-tools$/
-          : /^emulator$/;
-    const found = this.#packages
+        ? this.#systems(abi).find((each) => version === undefined || each.version === version)
+        : this.#packages
+            .filter(({ path }) => path === packages[part])
+            .sort((a, b) => newestFirst(a.revision, b.revision))[0];
+    if (!found) throw new NoCatalogue(`Google's lists lack ${part} ${version ?? ""}`);
+    return found;
+  }
+
+  /** The newest first. */
+  #systems(abi: string): (Listed & { version: string })[] {
+    const path = new RegExp(`^system-images;android-(\\d+)(?:\\.(\\d+))?;google_apis;${abi}$`);
+    return this.#packages
       .flatMap((each) => {
-        const match = path.exec(each.path);
-        if (!match || (part === "system" && !versionOf(Number(match[1])))) return [];
-        const system = match.slice(1).map((number) => Number(number ?? 0));
-        return { each, order: [...system, ...each.revision] };
+        const [, level, minor] = path.exec(each.path) ?? [];
+        const version = versionOf(Number(level ?? 0));
+        if (!version) return [];
+        const order = [Number(level), Number(minor ?? 0), ...each.revision];
+        return [{ ...each, version, order }];
       })
       .sort((a, b) => newestFirst(a.order, b.order));
-    if (!found[0]) throw new NoCatalogue(`Google's lists lack ${part}`);
-    return found[0].each;
   }
 }
 

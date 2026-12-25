@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { maxToolsTerms, type DeviceSetup, type DeviceToolsOffer } from "@whaleshark/protocol";
+import {
+  maxEmulatorVersions,
+  maxToolsTerms,
+  type DeviceSetup,
+  type DeviceToolsOffer,
+  type EmulatorSettings,
+  type MoreVersion,
+} from "@whaleshark/protocol";
 import type { DownloadSource } from "../dictation/download-source.ts";
 import { DownloadCancelled, DownloadError, Downloader } from "../dictation/downloads.ts";
 import { ModelFiles } from "../dictation/model-files.ts";
@@ -46,8 +53,10 @@ export interface AndroidSetupOptions {
   freeDisk(folder: string): Promise<number>;
   /** What is missing here for real phones, and for emulators when the computer can run them. */
   missing(): Promise<ToolPart[]>;
-  /** Everything of an offer is there now. */
-  installed(isForEmulators: boolean): Promise<void>;
+  /** The versions of Android that are here for new emulators. */
+  versions(): readonly string[];
+  /** Everything of an offer is there now, also for the emulator that it was for. */
+  installed(isForEmulators: boolean, emulator?: EmulatorSettings): Promise<void>;
 }
 
 export const ownSdk = (folder: string) => join(folder, "sdk");
@@ -107,7 +116,7 @@ export class AndroidSetup implements PlatformSetup {
   readonly #unpacking: string;
   #catalogue: { read: Promise<AndroidCatalogue>; until: number } | undefined;
   #run: { state: DeviceSetup; end: AbortController; ended: Promise<void> } | undefined;
-  #problem: string | undefined;
+  #failed: { version?: string; problem: string } | undefined;
   #changed: () => void = () => {};
   readonly #closing = new AbortController();
 
@@ -129,12 +138,25 @@ export class AndroidSetup implements PlatformSetup {
 
   state(missing: readonly ToolPart[]): DeviceSetup | undefined {
     if (this.#run) return this.#run.state;
+    if (this.#failed?.version) return { for: "emulators", ...this.#failed };
     if (!missing.length || !hasTools(this.#host)) return undefined;
-    return { for: kindOf(missing), ...(this.#problem && { problem: this.#problem }) };
+    return { for: kindOf(missing), ...this.#failed };
   }
 
-  async offer(): Promise<DeviceToolsOffer> {
-    const { parts, tools } = await this.#wanted();
+  /** Whether there may be versions of Android to install besides those that are here. */
+  get hasMoreVersions(): boolean {
+    return hasTools(this.#host);
+  }
+
+  async moreVersions(): Promise<MoreVersion[]> {
+    await this.#options.missing();
+    const all = await this.#asked((catalogue) => catalogue.versions(this.#host));
+    const here = this.#options.versions();
+    return all.filter(({ version }) => !here.includes(version)).slice(0, maxEmulatorVersions);
+  }
+
+  async offer(version?: string): Promise<DeviceToolsOffer> {
+    const { parts, tools } = await this.#wanted(version);
     const download = sizeOf(tools.packages);
     const isForEmulators = kindOf(parts) === "emulators";
     return {
@@ -145,20 +167,28 @@ export class AndroidSetup implements PlatformSetup {
     };
   }
 
-  async install(offer: string): Promise<void> {
-    if (this.#run) return;
-    const { parts, tools } = await this.#wanted();
+  async install(offer: string, emulator?: EmulatorSettings): Promise<void> {
+    const version = emulator?.version;
+    if (this.#run) {
+      if (this.#run.state.version === version) return;
+      throw new DeviceRefused("Something else is being installed. Try it again after that.");
+    }
+    const { parts, tools } = await this.#wanted(version);
     if (nameOf(tools) !== offer)
       throw new DeviceRefused("Google offers something else now. Look at it once more.");
     await this.#checkDisk(tools.packages, kindOf(parts) === "emulators");
     if (this.#run) return;
-    this.#problem = undefined;
+    this.#failed = undefined;
     const end = new AbortController();
     const total = sizeOf(tools.packages);
-    const state: DeviceSetup = { for: kindOf(parts), progress: { received: 0, total } };
+    const state: DeviceSetup = {
+      for: kindOf(parts),
+      ...(version && { version }),
+      progress: { received: 0, total },
+    };
     const run = { state, end, ended: Promise.resolve() };
     this.#run = run;
-    run.ended = this.#install(tools.packages, end.signal);
+    run.ended = this.#install(tools.packages, emulator, end.signal);
     this.#changed();
   }
 
@@ -177,15 +207,24 @@ export class AndroidSetup implements PlatformSetup {
     await this.#run?.ended;
   }
 
-  async #wanted(): Promise<{ parts: ToolPart[]; tools: Tools }> {
+  async #wanted(version?: string): Promise<{ parts: ToolPart[]; tools: Tools }> {
     const parts = await this.#options.missing();
+    const isHere = version === undefined || this.#options.versions().includes(version);
+    if (!isHere && !parts.includes("system")) parts.push("system");
     if (!parts.length) throw new DeviceRefused("The Android tools are there already.");
+    const tools = await this.#asked((catalogue) => {
+      const found = catalogue.tools(parts, this.#host, version);
+      if (found.terms.length > maxToolsTerms) throw new Error("Google's terms are too long");
+      return found;
+    });
+    return { parts, tools };
+  }
+
+  async #asked<Answer>(ask: (catalogue: AndroidCatalogue) => Answer): Promise<Answer> {
     if (!hasTools(this.#host))
       throw new DeviceRefused("Google has no Android tools for this kind of computer.");
     try {
-      const tools = (await this.#read()).tools(parts, this.#host);
-      if (tools.terms.length > maxToolsTerms) throw new Error("Google's terms are too long");
-      return { parts, tools };
+      return ask(await this.#read());
     } catch (error) {
       this.#catalogue = undefined;
       this.#options.log(`Could not read Google's lists of tools: ${(error as Error).message}`);
@@ -221,7 +260,11 @@ export class AndroidSetup implements PlatformSetup {
     this.#changed();
   }
 
-  async #install(packages: readonly ToolPackage[], signal: AbortSignal): Promise<void> {
+  async #install(
+    packages: readonly ToolPackage[],
+    emulator: EmulatorSettings | undefined,
+    signal: AbortSignal,
+  ): Promise<void> {
     const { log } = this.#options;
     const isForEmulators = this.#run?.state.for === "emulators";
     try {
@@ -229,7 +272,7 @@ export class AndroidSetup implements PlatformSetup {
       this.#progress({ received: sizeOf(packages), secondsLeft: undefined, isUnpacking: true });
       for (const each of packages) await this.#unpack(folder.path(each), each, signal);
       await rm(this.#downloads, { recursive: true, force: true });
-      await this.#options.installed(isForEmulators);
+      await this.#options.installed(isForEmulators, emulator);
       log("Installed the Android tools");
     } catch (error) {
       if (signal.reason instanceof DownloadCancelled) {
@@ -237,7 +280,10 @@ export class AndroidSetup implements PlatformSetup {
         await rm(this.#downloads, { recursive: true, force: true });
       } else if (!signal.aborted) {
         log(`The installation of the Android tools failed: ${(error as Error).message}`);
-        this.#problem = wordsFor(error);
+        this.#failed = {
+          ...(emulator && { version: emulator.version }),
+          problem: wordsFor(error),
+        };
       }
     } finally {
       await rm(this.#unpacking, { recursive: true, force: true }).catch(() => {});

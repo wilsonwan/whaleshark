@@ -2619,8 +2619,9 @@ A server that announces `devices` shows the screens of the devices of its comput
 | `devices.delete`       | `device`: its id.                                                                         | An empty object, once it is deleted.                                                        |
 | `devices.pair`         | `code`: 6 digits. Maybe `address`.                                                        | `state`: see [Pairing with a phone](#pairing-with-a-phone).                                 |
 | `devices.connect`      | `address`.                                                                                | An empty object, once it is connected.                                                      |
-| `devices.toolsOffer`   | None.                                                                                     | `offer`, `download`, `disk` and `terms`: see [Installing the tools](#installing-the-tools). |
-| `devices.installTools` | `offer`: its name.                                                                        | An empty object, once it has begun.                                                         |
+| `devices.moreVersions` | None.                                                                                     | `versions`: see [Installing the tools](#installing-the-tools).                              |
+| `devices.toolsOffer`   | Maybe `version`: one of `devices.moreVersions`.                                           | `offer`, `download`, `disk` and `terms`: see [Installing the tools](#installing-the-tools). |
+| `devices.installTools` | `offer`: its name. Maybe `emulator`: its settings.                                        | An empty object, once it has begun.                                                         |
 | `devices.cancelTools`  | None.                                                                                     | An empty object, once nothing is being installed.                                           |
 | `devices.openBuild`    | `build`: its id. Maybe `device`: its id.                                                  | `device`: its id from now on. See [Builds to try](#builds-to-try).                          |
 
@@ -2717,6 +2718,7 @@ A server that announces `device-tools` installs the tools that its computer lack
 | Field of `setup` | Meaning                                                                                                                                                                                |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `for`            | `emulators` when the installation has what emulators need, and `phones` when it is only what reaches real phones, as on a computer that cannot run emulators.                          |
+| `version`        | The version of Android, when the installation is for one emulator with it.                                                                                                             |
 | `progress`       | Only while it is being installed. `received` and `total` are the bytes of the download, and `secondsLeft` is about how long it still takes. `isUnpacking` says that all is downloaded. |
 | `problem`        | Why the last installation failed, for people.                                                                                                                                          |
 
@@ -2725,6 +2727,8 @@ A server that announces `device-tools` installs the tools that its computer lack
 `devices.toolsOffer` asks the maker for the newest version. It answers with the bytes to download, about how many it all takes on the disk, and the `terms` of the maker word for word. The client shows the size and gives access to the terms before the person accepts. `devices.installTools` with the `offer` that was shown accepts them for the person. When the maker has another version or other terms by then, it is `failed`, and the client asks for the offer again.
 
 The installation goes on without a client. The server tries again by itself for some minutes when the connection is lost. An installation that failed, or that a stop of the server ended, goes on where it was with the next `devices.installTools`. `devices.cancelTools` removes what was downloaded. After an installation for `emulators`, the server makes one emulator when the computer has none.
+
+With `hasMoreVersions` in `emulators`, the server can also install other versions of Android. `devices.moreVersions` asks the maker which ones there are, each with its `version` and the bytes to `download`. `devices.toolsOffer` with such a `version` offers it, and `devices.installTools` then takes the settings of the `emulator` with that version, which the server makes at the end. It stays off. `setup` has the `version` meanwhile, and also after it failed until the next installation.
 
 ### Builds to try
 
