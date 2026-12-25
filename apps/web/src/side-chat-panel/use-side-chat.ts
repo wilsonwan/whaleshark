@@ -10,6 +10,7 @@ const freshCopyMs = 10_000;
 
 interface State {
   chat?: SideChat;
+  stale?: boolean;
   failure?: string;
   /** The chat that the present one took the place of, while it can be brought back. */
   replaced?: string;
@@ -28,21 +29,33 @@ export function useSideChat(session: string) {
     latest.current = state;
   }, [state]);
 
-  const take = useCallback(async (asked: Promise<Outcome<SideChat>>, replaced?: string) => {
-    const call = ++calls.current;
-    taking.current = true;
-    const outcome = await asked;
-    if (call !== calls.current) return outcome;
-    taking.current = false;
-    setState((before) =>
-      outcome.ok
-        ? { chat: outcome.value, ...(replaced && { replaced }) }
-        : { ...before, failure: outcome.failure.message },
-    );
-    return outcome;
-  }, []);
+  const nextCall = useCallback(() => ++calls.current, []);
+  useEffect(() => {
+    return () => {
+      nextCall();
+    };
+  }, [nextCall]);
+
+  const take = useCallback(
+    async (asked: Promise<Outcome<SideChat>>, replaced?: string) => {
+      const call = nextCall();
+      taking.current = true;
+      const outcome = await asked;
+      if (call !== calls.current) return outcome;
+      taking.current = false;
+      if (outcome.ok) openedAt.current = Date.now();
+      setState((before) => {
+        if (!outcome.ok) return { ...before, failure: outcome.failure.message };
+        const chat = outcome.value;
+        if (chat.empty && chat.id === before.chat?.id) return { chat, replaced: before.replaced };
+        return { chat, replaced };
+      });
+      return outcome;
+    },
+    [nextCall],
+  );
   const open = useCallback(() => {
-    openedAt.current = Date.now();
+    setState((now) => ({ ...now, stale: true }));
     return take(source.openSideChat(session));
   }, [source, session, take]);
 
@@ -59,7 +72,8 @@ export function useSideChat(session: string) {
   useEffect(() => {
     if (id === undefined) return;
     return source.watchSideChat(id, (chat) => {
-      if (!taking.current) setState((now) => (now.chat?.id === id ? { ...now, chat } : now));
+      if (taking.current && chat.deleted) return;
+      setState((now) => (now.chat?.id === id ? { ...now, chat } : now));
     });
   }, [source, id]);
 
@@ -83,17 +97,22 @@ export function useSideChat(session: string) {
     restore: (chat: string) => take(source.restoreSideChat(chat)),
     /** Has the agent read what the session said since, before a first question. */
     freshen() {
-      if (online && state.chat?.empty !== false && Date.now() - openedAt.current > freshCopyMs)
+      if (!online || taking.current) return;
+      if (
+        state.stale ||
+        (state.chat?.empty !== false && Date.now() - openedAt.current > freshCopyMs)
+      )
         void open();
     },
+    whileCurrent(send: () => void) {
+      const call = calls.current;
+      return () => {
+        if (call === calls.current && latest.current.chat === state.chat) send();
+      };
+    },
     async ask(text: string) {
-      let chat = id;
-      if (chat === undefined) {
-        const opened = await open();
-        if (!opened.ok) return false;
-        chat = opened.value.id;
-      }
-      const asked = fail(await source.askSideChat(chat, text));
+      if (id === undefined) return false;
+      const asked = fail(await source.askSideChat(id, text));
       if (asked) setState(({ replaced: _, ...now }) => now);
       return asked;
     },

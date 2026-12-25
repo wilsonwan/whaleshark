@@ -116,7 +116,13 @@ export function mockSideChats(
       const chat = chats.get(id);
       if (!chat) return Promise.resolve(gone());
       const newer = current(chat.session);
-      if (newer && newer !== chat) remove(newer);
+      if (newer && newer !== chat) {
+        if (!newer.empty)
+          return Promise.resolve(
+            failed("The newer side chat already has a question.", errorCode.conflict),
+          );
+        remove(newer);
+      }
       return Promise.resolve(ok(change(chat, { deleted: false })));
     },
     watchSideChat(id, listener) {
