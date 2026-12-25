@@ -43,7 +43,7 @@ describe("regions", () => {
       desktop: { window: { ...fakeDesktopWindow().window, restart }, app: { version: "1.2.3" } },
     });
     await user.click(button("Help", region("Sidebar")!));
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
       "Getting started",
       "Keyboard shortcutsCtrl+/",
       "What's new",

@@ -3,6 +3,7 @@ import { act, render, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { connectedState, fakeServer, result } from "../test/server";
+import { restoreRealTimers } from "../test/timers";
 import {
   followSettings,
   JoinedNotice,
@@ -21,7 +22,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now, shouldAdvanceTime: true });
 });
 afterEach(() => {
-  vi.useRealTimers();
+  restoreRealTimers();
 });
 
 const stamp = (at: number): SettingStamp => ({ at, count: 0, by: "aaaaaaaaaaaa-bbbbbbbb" });
