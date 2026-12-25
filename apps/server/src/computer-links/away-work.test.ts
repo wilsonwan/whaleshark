@@ -322,6 +322,19 @@ test("a computer that is away says so, and the end is heard when it is back", as
   expect(h.lamp.sessions.queue({ session: h.lamp.caller }).entries).toEqual(queued);
 });
 
+test("a subagent that ended and was archived while its computer was away counts as ended", async () => {
+  const h = world();
+  const session = await h.start();
+  h.breaks();
+  await h.finish(session);
+  await h.desk.sessions.archive({ session, archived: true });
+  h.comesBack();
+  await tick();
+  expect(h.told().at(-1)!.text).toContain("is no longer among the sessions there");
+  expect(h.run()).toMatchObject({ status: "stopped" });
+  expect(h.away.running(h.lamp.caller)).toBe(0);
+});
+
 test("a start whose answer is lost says that nobody knows, and a link that ended ends the wait", async () => {
   const h = world();
   h.link.isAnswerLost = true;
@@ -442,13 +455,28 @@ const repository = (change: Partial<GitRepository> = {}) =>
   }) as GitRepository;
 
 test("work begins at the pushed branch, and what is not pushed is said", () => {
-  expect(pushedBase(repository(), {})).toEqual({ base: "feature/one", missing: undefined });
+  expect(pushedBase(repository(), {}, "origin")).toEqual({
+    base: "feature/one",
+    missing: undefined,
+  });
   const upstream = { name: "origin/main", gone: false as const, ahead: 1, behind: 0 };
   const changed = { ...counts, unstaged: 2, untracked: 1 };
-  expect(pushedBase(repository({ upstream, counts: changed }), {}).missing).toContain(
+  expect(pushedBase(repository({ upstream, counts: changed }), {}, "origin").missing).toContain(
     "1 commit not pushed and 3 changes not committed",
   );
-  expect(() => pushedBase(repository({ upstream: null }), {})).toThrow(/feature is not pushed/);
-  expect(pushedBase(repository({ upstream: null }), { baseBranch: "main" }).base).toBe("main");
-  expect(pushedBase(repository({ upstream: null }), { worktree: false }).base).toBeUndefined();
+  const unpushed = repository({ upstream: null });
+  expect(() => pushedBase(unpushed, {}, "origin")).toThrow(/feature is not pushed/);
+  expect(pushedBase(unpushed, { baseBranch: "main" }, "origin").base).toBe("main");
+  expect(pushedBase(unpushed, { worktree: false }, "origin").base).toBeUndefined();
+});
+
+test("a branch that is pushed only to another remote than that of the project is refused", () => {
+  const upstream = { name: "fork/main", gone: false as const, ahead: 0, behind: 0 };
+  const forked = repository({ branch: "main", upstream });
+  expect(() => pushedBase(forked, {}, "origin")).toThrow(/main is not pushed to origin/);
+  expect(() => pushedBase(forked, {}, undefined)).toThrow(/which remote/);
+  expect(pushedBase(forked, {}, "fork").base).toBe("main");
+  expect(pushedBase(forked, { baseBranch: "main" }, "origin").base).toBe("main");
+  const nested = { ...upstream, name: "team/fork/one" };
+  expect(pushedBase(repository({ upstream: nested }), {}, "team/fork").base).toBe("one");
 });

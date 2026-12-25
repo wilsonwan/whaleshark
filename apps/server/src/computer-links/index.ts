@@ -435,7 +435,7 @@ export class ComputerLinks {
       hubWay: this.#hubWay,
       network,
       changed: () => {
-        this.#away.lineChanged(computer, this.#lines.get(computer)?.state === "open");
+        this.#away.lineChanged(computer, line.state === "open", line.hasMoved);
         this.#changed();
       },
       said: (message) => this.#away.said(computer, message),

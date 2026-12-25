@@ -139,9 +139,9 @@ export function twoComputers({
   });
 
   /** As when a line breaks, and as when the computer is back and tells where everything stands. */
-  function breaks() {
+  function breaks(hasMoved = false) {
     link.isOpen = false;
-    away.lineChanged(deskId, false);
+    away.lineChanged(deskId, false, hasMoved);
   }
   function comesBack() {
     link.isOpen = true;

@@ -86,6 +86,7 @@ import { Missions } from "./missions/missions.ts";
 import { notificationHandlers } from "./notifications/handlers.ts";
 import { ProjectBringer } from "./bring-project.ts";
 import { SharedProjects } from "./shared-projects.ts";
+import { readRemoteName } from "./project-origins.ts";
 import { projectRepositories } from "./project-repositories.ts";
 import { ProjectIcons } from "./project-icons.ts";
 import { clientProject, Projects } from "./projects.ts";
@@ -1184,6 +1185,7 @@ function serverHandlers(
     projects: () => projects.inOrder(),
     projectWith: (key) => shared.withKey(key),
     repository: async (target) => (await git.status({ target })).repository,
+    remote: (project) => readRemoteName(project, { runGit, clock: sessionClock }),
     hearsGuests: (session) => guests?.hearsGuests(session) ?? false,
     describe: async () => {
       await shared.ready();

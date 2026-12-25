@@ -97,6 +97,8 @@ export interface AwayWorkOptions {
   project: (id: string) => Promise<StoredProject | undefined>;
   projects: () => StoredProject[];
   repository: (target: { session: string } | { project: string }) => Promise<GitRepository | null>;
+  /** The name of the remote that tells which project it is on every computer. */
+  remote: (project: StoredProject) => Promise<string | undefined>;
   /** Whether a guest may write to a session. */
   hearsGuests: (session: string) => boolean;
 }
@@ -262,9 +264,10 @@ export class AwayWork implements ToolComputers {
         this.#end(row, "is no longer among the sessions there: it was archived or removed");
   }
 
-  /** The line to a computer opened or broke. */
-  lineChanged(computer: string, isOpen: boolean): void {
+  /** The line to a computer opened or broke. `hasMoved` when this computer may be why it broke. */
+  lineChanged(computer: string, isOpen: boolean, hasMoved = false): void {
     const { clock, store } = this.#options;
+    this.#heard.delete(computer);
     const broken = this.#breaks.get(computer);
     if (isOpen) {
       this.#open.add(computer);
@@ -273,7 +276,7 @@ export class AwayWork implements ToolComputers {
       this.#breaks.delete(computer);
       return;
     }
-    if (this.#open.delete(computer)) this.sharing.wentAway(computer);
+    if (this.#open.delete(computer) && !hasMoved) this.sharing.wentAway(computer);
     if (broken) return;
     const mark = { timer: undefined as unknown, isSaid: false };
     this.#breaks.set(computer, mark);
@@ -520,7 +523,7 @@ export class AwayWork implements ToolComputers {
   }
 
   async #prepare(caller: string, input: StartInput) {
-    const { conversation, project: read, repository } = this.#options;
+    const { conversation, project: read, repository, remote } = this.#options;
     const server = conversation();
     const own = server.session(caller).data.project;
     const id = input.project ?? own;
@@ -528,7 +531,11 @@ export class AwayWork implements ToolComputers {
     const project = await read(id);
     if (!project) throw new ActionError(errorCode.notFound, "No project has that id");
     const target = id === own ? { session: caller } : { project: id };
-    return awayStart(server, caller, input, { project, repository: await repository(target) });
+    return awayStart(server, caller, input, {
+      project,
+      repository: await repository(target),
+      remote: await remote(project),
+    });
   }
 
   async #start(

@@ -112,3 +112,14 @@ test("a computer that is often away comes last", async () => {
   h.comesBack();
   expect((await h.start("session_start")).computer).toBe("this one");
 });
+
+test("a computer does not count as away when this one slept or changed its network", async () => {
+  const h = world();
+  h.link.lampIs = { cpuPercent: 90 };
+  for (let time = 0; time < oftenAway; time++) {
+    h.comesBack();
+    h.breaks(true);
+  }
+  h.comesBack();
+  expect((await h.start("session_start")).computer).toBe("Desk");
+});

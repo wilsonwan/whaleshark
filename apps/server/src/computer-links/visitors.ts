@@ -66,6 +66,8 @@ export interface VisitorsOptions {
   /** Whether the agents of a computer may use this one now. */
   isLinked: (computer: string) => boolean;
   projectWith: (key: string) => Promise<StoredProject | undefined>;
+  /** The name of the remote that tells which project it is on every computer. */
+  remote: (project: StoredProject) => Promise<string | undefined>;
   /** What another computer may know of this one. */
   describe: () => Promise<Described>;
   send: (computer: string, news: News) => void;
@@ -189,6 +191,7 @@ export class Visitors {
         error:
           "not_found: The project is not on that computer. Ask the user to add it there. It is not cloned by itself.",
       };
+    const remote = (await this.#options.remote(project)) ?? "origin";
     const own = this.#conversation(visitor, project, rest.agent);
     const conversation: Conversation = {
       ...own,
@@ -199,7 +202,7 @@ export class Visitors {
             base !== undefined && {
               worktree: {
                 ...params.worktree,
-                base: { kind: "remote", remote: "origin", branch: base, fetch: true },
+                base: { kind: "remote", remote, branch: base, fetch: true },
               },
             }),
         }),
