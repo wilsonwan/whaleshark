@@ -158,6 +158,31 @@ test("an image of a reply is found in the session's folder, however its address 
   }
 });
 
+test.each(["![Map](\nart/map.png)", "> ![Map](\n> art/map.png)", "- > ![Map](\n  > art/map.png)"])(
+  "reads a picture with its address on the next line in %s",
+  async (text) => {
+    write(folder, "art/map.png", png("map"));
+    const reply = await replied(text);
+    expect(bytesOf(await page({ kind: "reply", ...reply, address: "art/map.png" }))).toEqual(
+      png("map"),
+    );
+  },
+);
+
+test("a picture address continues at the same quote depth", () => {
+  expect(namesAddress("1. > ![Map](\n   > art/map.png)", "art/map.png")).toBe(true);
+  expect(namesAddress("- ![Map](\n  > art/map.png)", "art/map.png")).toBe(false);
+  expect(namesAddress(">> ![Map](\n> > <art/map.png>)", "art/map.png")).toBe(true);
+  expect(namesAddress("![Map](\n> art/map.png)", "art/map.png")).toBe(false);
+  expect(namesAddress("> ![Map](\n>> art/map.png)", "art/map.png")).toBe(false);
+});
+
+test("angle brackets give the full picture address including spaces", () => {
+  const text = "![Map](\n<map.png backup.png>)";
+  expect(namesAddress(text, "map.png backup.png")).toBe(true);
+  expect(namesAddress(text, "map.png")).toBe(false);
+});
+
 test("a reply gives no file that it does not name, that lies outside the folder or that a link leads out to", async () => {
   write(folder, "seen.png", png("seen"));
   write(root, "beside.png", png("beside"));
@@ -211,6 +236,10 @@ test("an SVG of a reply is given to a client that asks for one, and only when it
 });
 
 test("an address counts only where the Markdown gives it to an image or a link", () => {
+  expect(namesAddress(`![Map](${" ".repeat(32)}<art/map.png>)`, "art/map.png")).toBe(true);
+  expect(namesAddress("![Map](\r\n\tart/map.png)", "art/map.png")).toBe(true);
+  expect(namesAddress("![Map](\nart/map.png)", "map.png")).toBe(false);
+  expect(namesAddress("![Map](\n\nart/map.png)", "art/map.png")).toBe(false);
   expect(namesAddress("see ![a](x.png)", "x.png")).toBe(true);
   expect(namesAddress('![a](<x y.png> "title")', "x y.png")).toBe(true);
   expect(namesAddress("![a][b]\n\n[b]: x.png", "x.png")).toBe(true);

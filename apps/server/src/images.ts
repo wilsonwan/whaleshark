@@ -64,15 +64,25 @@ function pageEnd(offset: number, size: number): number {
   return Math.min(size, offset + maxImagePageBytes);
 }
 
-const imageLinkStart = /(\]\(|\]:)[ \t]*<?$/;
+const imageLinkStart = /\](?:\(|:)[ \t]*(?:(?:\r\n?|\n)[ \t]*((?:>[ \t]*)*))?<?/g;
 const imageLinkEnd = /^(?:[>)\s]|$)/;
+
+function quoteDepth(text: string, at: number): number {
+  while (at > 0 && text[at - 1] !== "\n" && text[at - 1] !== "\r") at--;
+  const prefix = /^(?:[ \t>]|(?:[-+*]|\d{1,9}[.)])[ \t])*/.exec(text.slice(at))![0];
+  return prefix.split(">").length - 1;
+}
 
 /** Whether the Markdown `text` gives `address` to a link or an image. */
 export function namesAddress(text: string, address: string): boolean {
-  for (let at = text.indexOf(address); at !== -1; at = text.indexOf(address, at + 1)) {
+  for (const start of text.matchAll(imageLinkStart)) {
+    const at = start.index + start[0].length;
+    if (!text.startsWith(address, at)) continue;
+    const markers = start[1];
+    if (markers && quoteDepth(text, start.index) !== markers.split(">").length - 1) continue;
     const end = at + address.length;
-    const before = text.slice(Math.max(0, at - 16), at);
-    if (imageLinkStart.test(before) && imageLinkEnd.test(text.slice(end, end + 1))) return true;
+    if (start[0].endsWith("<") ? text[end] === ">" : imageLinkEnd.test(text.slice(end, end + 1)))
+      return true;
   }
   return false;
 }
