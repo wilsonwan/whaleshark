@@ -21,6 +21,7 @@ export function recordHandlers(
 ): Pick<Handlers, RecordMethod> {
   const apps = new AppEntries(record);
   const reports = new RecordReports(dataDir);
+  let reading: AbortSignal | undefined;
   let last: Promise<unknown> = Promise.resolve();
   return {
     "record.add": (params, { client }) => {
@@ -28,20 +29,30 @@ export function recordHandlers(
       return {};
     },
     "record.export": ({ hours }) => {
+      if (!record.isOn) throw noRecord();
+      const period = record.period;
       const exported = last.then(async () => {
         await record.flushed();
-        return exportRecord(dataDir, hours);
+        if (period.aborted) throw noRecord();
+        const result = await exportRecord(dataDir, hours);
+        if (period.aborted) throw noRecord();
+        return result;
       });
       last = exported.catch(() => {});
       return exported;
     },
     "record.report": async ({ range, zone }) => {
-      if (!record.isOn) {
-        reports.forget();
-        throw noRecord();
-      }
+      if (!record.isOn) throw noRecord();
+      const period = record.period;
       await record.flushed();
-      return reports.report({ range, zone: isZone(zone) ? zone : "UTC" });
+      if (period.aborted) throw noRecord();
+      if (reading !== period) {
+        reading = period;
+        period.addEventListener("abort", () => reports.forget(), { once: true });
+      }
+      const report = await reports.report({ range, zone: isZone(zone) ? zone : "UTC" });
+      if (period.aborted) throw noRecord();
+      return report;
     },
     "record.receiver": () => receiver.state(),
     "record.setReceiver": async (params) => {

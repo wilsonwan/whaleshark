@@ -2,13 +2,16 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent } from "../adapter.ts";
 import { gitRunner } from "../git-run.ts";
 import { systemSessionClock } from "../timeline.ts";
 import { runMigrations } from "../migrate.ts";
 import { migrations } from "../migrations.ts";
 import { hubChanged } from "./hub.ts";
+import { recordHandlers } from "./handlers.ts";
+import * as reader from "./reader.ts";
+import { RecordReceiver } from "./receiver.ts";
 import { record } from "./index.ts";
 import { MeasuredDatabase } from "./statements.ts";
 import { readEvents, readSpans, recordText } from "./test-reading.ts";
@@ -197,4 +200,46 @@ test("Git that was called off did not fail", async () => {
   await expect(run({ ...command, signal: stop.signal })).rejects.toThrow("zebrafish");
   await record.close();
   expect(readSpans(folder()).filter((span) => span.failed)).toEqual([]);
+});
+
+test("a deleted turn still runs without recording later steps, tools, waits or usage", async () => {
+  const turn = begin();
+  record.keep(false);
+  await record.flushed();
+  record.keep(true);
+  expect(
+    await turn.step("open_agent", async () => {
+      await delay(20);
+      return 42;
+    }),
+  ).toBe(42);
+  tool(turn, "item-added", "a", { kind: "subagent", status: "done" });
+  turn.asks("one", "approval");
+  turn.end("done");
+  turn.used({ type: "usage", model: null, ...usage });
+  await record.flushed();
+  expect(recordText(folder())).not.toContain(session);
+});
+
+test("deleting the record while it is being exported discards the answer", async () => {
+  const receiver = new RecordReceiver({
+    record,
+    dataDir,
+    log: () => {},
+    clock: systemSessionClock,
+  });
+  const handlers = recordHandlers(dataDir, receiver);
+  const read = vi.spyOn(reader, "askRecord").mockImplementationOnce(async () => {
+    record.keep(false);
+    await record.flushed();
+    record.keep(true);
+    return { text: "deleted" };
+  });
+  try {
+    await expect(handlers["record.export"]({ hours: 24 }, {} as never)).rejects.toMatchObject({
+      code: "not_found",
+    });
+  } finally {
+    read.mockRestore();
+  }
 });

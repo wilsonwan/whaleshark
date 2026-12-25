@@ -353,6 +353,20 @@ test("a server that was killed leaves a turn that the next start closes as cut o
   expect(instances.size).toBe(2);
 });
 
+test("switching the record back on forgets the last report", async () => {
+  const server = await start();
+  const client = await connect();
+  const session = await startSession(client, "fake", await projectAt(client, folder));
+  await turn(client, session, "fail");
+  const report = () => client.client.call("record.report", { range: "week", zone: "UTC" });
+  expect((await report()).turns).toMatchObject([{ session }]);
+  await client.client.call("settings.update", { keepRecord: false });
+  await vi.waitFor(() => expect(() => statSync(recordFolder())).toThrow());
+  await client.client.call("settings.update", { keepRecord: true });
+  expect((await report()).turns).toEqual([]);
+  await stop(server);
+});
+
 test("switching the record off removes it, and it stays off", async () => {
   const server = await start();
   const client = await connect();
