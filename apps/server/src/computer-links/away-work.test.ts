@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { GitRepository } from "@whaleshark/protocol";
 import { expect, onTestFinished, test } from "vite-plus/test";
+import { goOnAfterMs } from "../cut-off.ts";
 import { fakeAuthor, fakeModel, questions } from "../fake-scripts.ts";
 import { stopTimeoutMs } from "../sessions.ts";
 import { tick } from "../tools/test-secrets.ts";
@@ -173,6 +174,79 @@ test("a link is not passed on to a session that another computer started", async
   const { lamp } = twoComputers({ lamp: { db: h.lamp.db } });
   expect(await lamp.call("session_start", there, own)).toEqual(refusal("third one"));
   expect(await lamp.call("computer_list", {}, own)).toEqual(refusal("third one"));
+});
+
+/** The same computer after a restart of its server, now one whose agents may use another. */
+const restarted = (db: ReturnType<typeof twoComputers>["desk"]["db"]) =>
+  twoComputers({ lamp: { db } });
+
+test("a session that another computer wrote to cannot pass the work on, also after a restart, until a person writes", async () => {
+  const h = world();
+  const session = h.desk.caller;
+  await h.lamp.result("session_list", { computer: "Desk" });
+  await h.lamp.result("session_send", { session, text: "Pass this on" });
+  await tick();
+  expect(h.desk.data(session).state).toBe("working");
+  const { lamp } = restarted(h.desk.db);
+  expect(await lamp.call("session_start", there, session)).toEqual(refusal("third one"));
+  lamp.sessions.goOnAfterRestart();
+  lamp.clock.advance(goOnAfterMs);
+  await tick();
+  expect(lamp.data(session).state).toBe("working");
+  expect(await lamp.call("session_start", there, session)).toEqual(refusal("third one"));
+
+  lamp.agent.report({ type: "turn-ended", outcome: "done" });
+  await tick();
+  expect(await lamp.call("session_start", there, session)).toEqual(refusal("third one"));
+  lamp.sessions.send({ session, text: "Now use the other computer" });
+  await tick();
+  expect(await lamp.call("session_start", there, session)).toHaveProperty("text");
+});
+
+test.each([
+  ["as it was", "ask", true],
+  ["with a higher permission mode since", "full-access", false],
+] as const)(
+  "a queued message of another computer keeps its bounds after a restart, for a session %s",
+  async (_name, mode, isDelivered) => {
+    const h = world({ lamp: { mode: "ask" }, desk: { mode: "ask" } });
+    const session = h.desk.caller;
+    h.desk.sessions.send({ session, text: "Work" });
+    await tick();
+    await h.lamp.result("session_list", { computer: "Desk" });
+    await h.lamp.result("session_send", { session, text: "Pass this on" });
+    h.desk.db.prepare("UPDATE sessions SET mode = ? WHERE id = ?").run(mode, session);
+
+    const { desk } = twoComputers({ desk: { db: h.desk.db } });
+    desk.sessions.goOnAfterRestart();
+    desk.clock.advance(goOnAfterMs);
+    await tick();
+    desk.agent.report({ type: "turn-ended", outcome: "done" });
+    await tick();
+    const texts = desk.sessions
+      .fetch({ session })
+      .items.flatMap((item) => (item.kind === "user" ? [item.text] : []));
+    expect(texts.some((text) => text.includes("Pass this on"))).toBe(isDelivered);
+    const { lamp } = restarted(h.desk.db);
+    expect(await lamp.call("session_start", there, session)).toEqual(
+      isDelivered ? refusal("third one") : { text: expect.any(String) },
+    );
+  },
+);
+
+test("the report of a subagent on another computer does not free a session that a third one wrote to", async () => {
+  const h = world();
+  const session = await h.start();
+  h.lamp.db.prepare("UPDATE sessions SET guided_away = 1 WHERE id = ?").run(h.lamp.caller);
+  const { lamp, away } = restarted(h.lamp.db);
+  const { news } = h.visitors.all(lampId);
+  const done = { ...news[0]!, state: "done" as const, at: news[0]!.at + 1, report: "Built" };
+  away.said(deskId, { is: "news", news: done });
+  await tick();
+  expect(session).toBe(done.session);
+  expect(lamp.data(lamp.caller).state).toBe("idle");
+  expect(lamp.data(h.lamp.caller).state).toBe("working");
+  expect(await lamp.call("session_start", there, h.lamp.caller)).toEqual(refusal("third one"));
 });
 
 test("a session that others can write to stays on its computer", async () => {

@@ -620,8 +620,6 @@ interface Live {
   referenceReported: boolean;
   idleTimer?: unknown;
   hops: number;
-  /** Since a session on another computer wrote to it, until a person writes. */
-  guidedFromAway: boolean;
   stopVersion: number;
   switching: Set<SwitchKind>;
   stoppingSubagents: Map<string, () => void>;
@@ -794,7 +792,7 @@ export class Sessions implements ToolSessions {
     let live = this.#find(id);
     for (let depth = 0; live && depth <= 8; depth++) {
       const { startedBy } = live.record;
-      if (live.guidedFromAway || (startedBy && readAwaySession(startedBy))) return true;
+      if (live.record.guidedFromAway || (startedBy && readAwaySession(startedBy))) return true;
       live = startedBy ? this.#find(startedBy) : undefined;
     }
     return false;
@@ -804,6 +802,13 @@ export class Sessions implements ToolSessions {
     if (origin === undefined) return false;
     const away = readAwaySession(origin);
     return away ? away.role === "from" : this.#isGuidedFromAway(origin);
+  }
+
+  /** Only a message of the person ends it. */
+  #staysGuided({ record }: Live, input: TurnInput): boolean {
+    if (input.kind !== "message") return !!record.guidedFromAway;
+    if (input.origin) return !!record.guidedFromAway || this.#guides(input.origin.session);
+    return !!input.automatic && !!record.guidedFromAway;
   }
 
   #ceiling(caller: string, mode: PermissionMode, original?: PermissionMode) {
@@ -3142,7 +3147,6 @@ export class Sessions implements ToolSessions {
       drops: 0,
       referenceReported: false,
       hops: 0,
-      guidedFromAway: false,
       stopVersion: 0,
       switching: new Set(),
       stoppingSubagents: new Map(),
@@ -5364,6 +5368,7 @@ export class Sessions implements ToolSessions {
       ...from,
       state: openRequests(live).length ? "needs-you" : "working",
       limit: undefined,
+      guidedFromAway: this.#staysGuided(live, input),
     };
     this.#cancelIdle(live);
     const parent = next.parent ? this.#get(next.parent) : undefined;
@@ -5515,7 +5520,6 @@ export class Sessions implements ToolSessions {
       }
     }
     if (input.kind === "message" && (!input.automatic || input.origin)) {
-      live.guidedFromAway = this.#guides(input.origin?.session);
       live.hops =
         input.automatic === "schedule" && input.origin?.session === live.record.id
           ? Math.max(live.hops, input.origin.hops)
@@ -5678,7 +5682,10 @@ export class Sessions implements ToolSessions {
     const entry = live.queue.find((queued) => queued.id === id);
     if (entry?.kind !== "steer" || !this.#canDeliver(live, entry)) return;
     live.hops = Math.max(live.hops, entry.origin?.hops ?? 0);
-    live.guidedFromAway ||= this.#guides(entry.origin?.session);
+    if (!live.record.guidedFromAway && this.#guides(entry.origin?.session)) {
+      live.record = { ...live.record, guidedFromAway: true };
+      this.#store.updateSession(live.record);
+    }
     this.#options.attachments.hold(turn, ids(attachments));
     try {
       const prompt = entry.origin ? text : this.#withNote(live, turn, id, text);

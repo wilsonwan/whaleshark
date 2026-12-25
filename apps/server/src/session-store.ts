@@ -40,6 +40,8 @@ export interface SessionRecord {
   startedBy?: string | null;
   /** How deep the session on the other computer is that started this one. */
   awayDepth?: number;
+  /** Another computer has a say in what it does now. Until a person writes to it again. */
+  guidedFromAway?: boolean;
   parent?: string | null;
   archiveGroup?: string | null;
   id: string;
@@ -249,6 +251,7 @@ const sessionAndWorktreeColumns = `${sessionColumns
     "started_by",
     "started_away",
     "started_away_depth",
+    "guided_away",
     "parent_id",
     "archive_group",
     "pending_handover",
@@ -308,6 +311,7 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
         : typeof row.started_away === "string"
           ? row.started_away
           : null,
+    ...(row.guided_away === 1 && { guidedFromAway: true }),
     ...(row.started_away_depth !== null && { awayDepth: Number(row.started_away_depth) }),
     title: String(row.title),
     state: String(row.state) as SessionState,
@@ -459,7 +463,7 @@ export class SessionStore {
       "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level, started_by, started_away, started_away_depth, parent_id, schedule_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     this.#updateSession = db.prepare(
-      "UPDATE sessions SET state = ?, last_activity = ?, seq = ?, title = ?, title_by_user = ?, unread_by = ?, unread_seq = ?, pinned_at = ?, snoozed_until = ?, archived_at = ?, archive_group = ?, continue_at = ?, continue_count = ?, kept = ? WHERE id = ?",
+      "UPDATE sessions SET state = ?, last_activity = ?, seq = ?, title = ?, title_by_user = ?, unread_by = ?, unread_seq = ?, pinned_at = ?, snoozed_until = ?, archived_at = ?, archive_group = ?, continue_at = ?, continue_count = ?, kept = ?, guided_away = ? WHERE id = ?",
     );
     this.#session = db.prepare(
       `SELECT ${sessionAndWorktreeColumns} FROM ${sessionsAndWorktrees} WHERE s.id = ?`,
@@ -710,6 +714,7 @@ export class SessionStore {
       session.continueAt,
       session.continueCount,
       Number(session.kept ?? false),
+      Number(session.guidedFromAway ?? false),
       session.id,
     );
   }
