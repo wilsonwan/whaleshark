@@ -260,6 +260,19 @@ test("a real phone is recorded only by its id, and is looked after meanwhile", a
   expect(h.platform.phones.asked).not.toContain(`keep on ${phone.id}`);
 });
 
+test("a recording left at the end of a turn expires with its poster and result", async () => {
+  const h = setup();
+  h.recordings.open();
+  await h.begin();
+  await h.pass(500);
+  h.recordings.turnEnded("one");
+  await settled();
+  expect(h.kept()).toHaveLength(3);
+  for (let passed = 0; passed < 25; passed++) await h.pass(hour);
+  expect(h.kept()).toEqual([]);
+  await expect(h.recordings.stop("one", signal)).rejects.toThrow("No recording runs");
+});
+
 test("only the newest are kept, for a day, and nothing that was cut off", async () => {
   const h = setup();
   const ids: string[] = [];

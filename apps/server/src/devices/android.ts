@@ -219,12 +219,14 @@ export class Android implements DevicePlatform {
     const size = needsSize
       ? readSize(await this.#say(device, sizeCommand))
       : { width: 1, height: 1 };
-    await this.#say(device, actionCommand(action, size), actMs);
-    if (action.type !== "text" || canBeTyped(action.text)) return;
+    const input = async () => {
+      await this.#say(device, actionCommand(action, size), actMs);
+    };
+    if (action.type !== "text" || canBeTyped(action.text)) return input();
     const { videoProgram } = this.#options;
     if (!videoProgram)
       throw new DeviceRefused("Only short text with plain letters can be typed on this computer.");
-    await scrcpyPaste(this.#reached(), videoProgram, this.#serialOf(device), action.text);
+    await scrcpyPaste(this.#reached(), videoProgram, this.#serialOf(device), action.text, input);
   }
 
   async install(device: string, file: Readable, size: number, signal: AbortSignal): Promise<void> {

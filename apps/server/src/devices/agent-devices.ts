@@ -204,12 +204,15 @@ export class AgentDevices {
       const { platform, uses } = this.#options.devices;
       const aim = wanted.ref === undefined ? undefined : this.#aim(call, device.id, wanted.ref);
       const action = actionOn(aim?.item, wanted);
+      const present = uses.guard(device.id);
       const wasAsked = await call.approve(device, aim?.item);
+      present();
       return this.#run(call, device.id, acts[wanted.type], async () => {
         const last = this.#readings.get(keyOf(call.session, device.id));
         const found = aim && (await this.#find(device.id, aim, wasAsked));
         const wasTouched = last !== undefined && last.touches !== uses.touches(device.id);
         call.check();
+        if (aim) this.#refuseTouched(device.id, aim.reading);
         await platform.act(device.id, found ? actionOn(found, wanted) : action);
         return { wasTouched };
       });
@@ -260,7 +263,9 @@ export class AgentDevices {
         throw new DeviceRefused(
           "No agent started this device, so only the person stops it. Leave it as it is.",
         );
+      const present = this.#options.devices.uses.guard(device.id);
       await call.approve(device);
+      present();
       return this.#run(call, device.id, "stop", async () => {
         call.check();
         await starts.stop(device.id, call.session);
@@ -320,7 +325,9 @@ export class AgentDevices {
 
   #use<T>(call: ActingCall, act: DeviceAct, work: (device: Device) => Promise<T>): Promise<T> {
     return this.#with(call, async (device) => {
+      const present = this.#options.devices.uses.guard(device.id);
       await call.approve(device);
+      present();
       return this.#run(call, device.id, act, () => work(device));
     });
   }

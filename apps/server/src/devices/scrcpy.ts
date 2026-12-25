@@ -96,24 +96,29 @@ export async function scrcpyPaste(
   program: string,
   serial: string,
   text: string,
+  prepareField: () => Promise<void>,
 ): Promise<void> {
   const run = newRun();
-  await adb.push(serial, readFileSync(program), pathFor(run));
-  const own = { video: false, power_on: false };
-  const process = await adb.device(serial, `exec:${commandWith(run, own)}`);
-  process.resume();
+  const bytes = readFileSync(program);
+  let process: Socket | undefined;
   let control: Socket | undefined;
   try {
-    const socket = await connectTo(adb, serial, run, () => process.destroyed);
+    await adb.push(serial, bytes, pathFor(run));
+    const own = { video: false, power_on: false };
+    const server = await adb.device(serial, `exec:${commandWith(run, own)}`);
+    process = server;
+    server.resume();
+    const socket = await connectTo(adb, serial, run, () => server.destroyed);
     control = socket;
     const line = new ControlLine((bytes) => socket.write(bytes));
     socket.on("data", (bytes: Buffer) => line.receive(bytes));
+    await prepareField();
     const isPasted = await line.paste(text);
     await line.close();
     if (!isPasted) throw new AdbRefused("The device did not take the text");
   } finally {
     control?.destroy();
-    process.destroy();
+    process?.destroy();
     await adb.run(serial, `rm -f ${pathFor(run)}`);
   }
 }

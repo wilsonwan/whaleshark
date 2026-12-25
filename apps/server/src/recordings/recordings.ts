@@ -564,7 +564,7 @@ export class Recordings {
       .filter(({ name }) => extname(name) === endings.about)
       .flatMap(({ session, id }) => this.#read(session, id) ?? [])
       .sort((a, b) => b.endedAt - a.endedAt);
-    const spared = new Set([...this.#running.values()].map(({ id }) => id));
+    const spared = new Set<string>();
     const counts = new Map<string, number>();
     let bytes = 0;
     for (const { session, id, size, endedAt } of newest) {
@@ -573,6 +573,10 @@ export class Recordings {
       bytes += size;
       if (count <= maxPerSession && bytes <= storedBytes && clock.now() - endedAt < keepMs)
         spared.add(id);
+    }
+    for (const [session, { id, state }] of this.#running) {
+      if (state === "open" || state === "closing") spared.add(id);
+      else if (state === "written" && !spared.has(id)) this.#running.delete(session);
     }
     for (const { session, name, id } of files)
       if (!spared.has(id)) this.#remove(join(this.#folderOf(session), name));
