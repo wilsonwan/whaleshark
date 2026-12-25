@@ -101,12 +101,60 @@ test("This session shows both edited files, which fold one by one or all at once
   expect(within(panel).getAllByRole("button", { expanded: false })).toHaveLength(2);
 });
 
+test("Last turn stops at an agent turn notice on the newest page", async () => {
+  const { source, git } = startLong();
+  const older = vi.fn(() => Promise.reject(new Error("lost")));
+  source.fetchTimeline = (_id, before) =>
+    before !== undefined
+      ? older()
+      : Promise.resolve({
+          hasOlder: true,
+          items: [
+            { ...userItem(399), kind: "notice", text: "Command finished", startsTurn: true },
+            toolItem(400, { kind: "edit", changes: [change("src/latest.ts", "latest")] }),
+          ],
+        });
+  const { user } = renderApp({ source, git });
+  const panel = await showChanges();
+  older.mockClear();
+  await chooseRange(user, panel, "Last turn");
+  await within(panel).findByRole("region", { name: "src/latest.ts" });
+  expect(older).not.toHaveBeenCalled();
+});
+
 test("Last turn shows only the last edit", async () => {
   const { user } = start();
   const panel = await showChanges();
   await chooseRange(user, panel, "Last turn");
   await within(panel).findByRole("region", { name: "src/second.ts" });
   expect(files(panel)).toEqual(["src/second.ts"]);
+});
+
+test("Git and Changes show a mode change with no line edits", async () => {
+  const { user, git } = start();
+  const path = "build.sh";
+  replaceRepository(git, "s1", {
+    files: [{ path, head: "one\n", index: "one\n", worktree: "two\n" }],
+  });
+  git.diff = async () => ({
+    ok: true,
+    value: {
+      diff: { path, change: "modified", binary: false, hunks: [], linesOmitted: 0 },
+      mode: { before: "100644", after: "100755" },
+      shown: true,
+      added: 0,
+      removed: 0,
+    },
+  });
+  const message = "This file can now be run.";
+  const panel = await showChanges();
+  await chooseRange(user, panel, "Not committed");
+  await within(panel).findByText(message);
+  expect(within(panel).queryByText("No changes here now.")).toBeNull();
+  await showTab("git");
+  await user.click(await screen.findByRole("button", { name: "build.sh, modified" }));
+  await screen.findByText(message);
+  expect(screen.queryByText(/has no changes here now/)).toBeNull();
 });
 
 test("Against base branch asks for the diffs again without whitespace", async () => {
@@ -423,6 +471,55 @@ describe("seen files", () => {
     await user.click(seen(panel, "src/first.ts"));
     expect(isOpen(panel, "src/first.ts")).toBe(true);
     expect(seen(panel, "src/first.ts").getAttribute("aria-pressed")).toBe("false");
+  });
+
+  test("a Seen text edit reopens when a binary replacement changes mode", async () => {
+    const { user, git } = start();
+    const path = "build.sh";
+    replaceRepository(git, "s1", {
+      files: [{ path, head: "one\n", index: "one\n", worktree: "two\n" }],
+    });
+    const panel = await showChanges();
+    await chooseRange(user, panel, "Not committed");
+    await user.click(await within(panel).findByRole("button", { name: "Seen" }));
+    expect(isOpen(panel, path)).toBe(false);
+    git.diff = async () => ({
+      ok: true,
+      value: {
+        diff: { path, change: "modified", binary: true, linesOmitted: 0 },
+        mode: { before: "100644", after: "100755" },
+        shown: "binary",
+        added: null,
+        removed: null,
+      },
+    });
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(within(panel).queryByRole("button", { name: "Seen" })).toBeNull());
+    expect(isOpen(panel, path)).toBe(true);
+    expect(within(panel).getByText("This file can now be run.")).toBeTruthy();
+    expect(within(panel).queryByRole("img", { name: "Seen" })).toBeNull();
+  });
+
+  test("a Seen mark made ignoring whitespace does not hide a later edit on restart", async () => {
+    const path = "src/app.ts";
+    async function openChanges(worktree: string) {
+      const { user, git, unmount } = start();
+      replaceRepository(git, "s1", { files: [{ path, head: "one\n", index: "one\n", worktree }] });
+      const panel = await showChanges();
+      await chooseRange(user, panel, "Not committed");
+      await within(panel).findByRole("button", { name: "Seen" });
+      return { user, panel, unmount };
+    }
+    const first = await openChanges("two\n");
+    await first.user.click(within(first.panel).getByRole("button", { name: "Ignore whitespace" }));
+    await first.user.click(await within(first.panel).findByRole("button", { name: "Seen" }));
+    expect(isOpen(first.panel, path)).toBe(false);
+    first.unmount();
+    resetSeenFiles();
+    const { panel } = await openChanges("three\n");
+    expect(seen(panel, path).getAttribute("aria-pressed")).toBe("false");
+    expect(isOpen(panel, path)).toBe(true);
+    expect(within(panel).getByRole("region", { name: path }).textContent).toContain("three");
   });
 
   test("a file that changed again is not seen any more", async () => {

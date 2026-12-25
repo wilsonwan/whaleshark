@@ -322,6 +322,23 @@ describe("diffContent", () => {
     }
   });
 
+  test("a mode change is shown with and without line edits", () => {
+    const file = modified(true);
+    const mode = { before: "100644", after: "100755" };
+    expect(diffContent({ ...file, mode })).toMatchObject({
+      kind: "lines",
+      mode: "This file can now be run.",
+    });
+    file.diff.hunks = [];
+    expect(diffContent({ ...file, mode })).toEqual({
+      kind: "mode",
+      mode: "This file can now be run.",
+    });
+    expect(diffContent({ ...file, mode: { before: "100755", after: "100644" } }).mode).toBe(
+      "This file can no longer be run.",
+    );
+  });
+
   test("a change with no hunks is no change, unless it is a rename", () => {
     const none = modified(true, { added: 0, removed: 0 });
     none.diff.hunks = [];

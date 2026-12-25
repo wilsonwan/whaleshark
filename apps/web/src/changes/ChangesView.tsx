@@ -39,6 +39,7 @@ import {
 import { shownHunks } from "../requests/model";
 import { useSavedSetting } from "../saved-settings";
 import { agentRunning, type Outcome, type Session } from "../sessions";
+import { startsTurn } from "../timeline/model";
 import { pathInside, useSessionFolder } from "../timeline/session-folder";
 import { useEarlier, useFeed } from "../timeline/use-feed";
 import { Button } from "../ui/Button";
@@ -64,7 +65,7 @@ interface Shown {
   added: number | null;
   removed: number | null;
   /** Names what the file shows. Absent while that is not known. */
-  stamp?: () => string;
+  stamp?: (() => string) | null;
   body: ReactNode;
 }
 
@@ -83,6 +84,12 @@ interface Look {
 }
 
 const markKey = ({ range }: Pick<Look, "range">, key: string) => `${range}\n${key}`;
+
+function markView({ range, ignoreWhitespace }: Look) {
+  return (range === "uncommitted" || range === "base") && ignoreWhitespace
+    ? "no whitespace "
+    : "all ";
+}
 
 function Counts({ added, removed }: { added: number | null; removed: number | null }) {
   return (
@@ -118,12 +125,14 @@ function FileSection({
   look: Look;
   element: RefObject<HTMLElement | null>;
 }) {
-  const { seen, ignoreWhitespace } = look;
+  const { seen } = look;
   const key = markKey(look, file.key);
   const mark = useMark(seen, key);
-  const view = ignoreWhitespace ? "no whitespace " : "all ";
-  const isOutdated = !!mark?.startsWith(view) && !!file.stamp && mark !== view + file.stamp();
-  const isSeen = mark !== undefined && !isOutdated;
+  const view = markView(look);
+  const markedInView = !!mark?.startsWith(view);
+  const isOutdated =
+    markedInView && (file.stamp === null || (!!file.stamp && mark !== view + file.stamp()));
+  const isSeen = markedInView && !isOutdated;
   useEffect(() => {
     if (isOutdated) seen.forget(key);
   }, [isOutdated, seen, key]);
@@ -196,7 +205,7 @@ function Scroller({ children }: { children: ReactNode }) {
 const sectionId = (key: string) => "changes-" + encodeURIComponent(key);
 
 function ListedFile({ file, look }: { file: Shown; look: Look }) {
-  const isSeen = useMark(look.seen, markKey(look, file.key)) !== undefined;
+  const isSeen = useMark(look.seen, markKey(look, file.key))?.startsWith(markView(look));
   return (
     <button
       type="button"
@@ -363,9 +372,7 @@ function Recorded({
   const { timeline, loadingOlder } = view;
   const { edits, retry: retryEdits } = useEarlierEdits(session.id, feed, view, range === "session");
   const wanted =
-    range === "session"
-      ? edits.kind === "unsupported"
-      : !timeline.items.some((item) => item.kind === "user");
+    range === "session" ? edits.kind === "unsupported" : !timeline.items.some(startsTurn);
   const load = range === "session" ? loadAll : loadOlder;
   const { failed, retry } = useEarlier(timeline, loadingOlder, wanted, load);
   if (failed || edits.kind === "failed")
@@ -514,26 +521,40 @@ function contentOf(
   look: DiffLook,
 ): Pick<Shown, "added" | "removed" | "stamp" | "body"> {
   const content = diffContent(result);
+  const mode = content.mode ? (
+    <p className="px-3 py-1 text-small text-muted">{content.mode}</p>
+  ) : null;
+  const suffix = content.mode ? " " + content.mode : "";
   switch (content.kind) {
+    case "mode":
+      return { added: null, removed: null, stamp: () => content.mode, body: mode };
     case "lines":
       return {
         added: content.added,
         removed: content.removed,
-        stamp: () => stampOf(content.hunks, content.linesOmitted),
+        stamp: () => stampOf(content.hunks, content.linesOmitted) + suffix,
         body: (
-          <LinesOfFile
-            path={path}
-            hunks={content.hunks}
-            linesOmitted={content.linesOmitted}
-            look={look}
-          />
+          <>
+            {mode}
+            <LinesOfFile
+              path={path}
+              hunks={content.hunks}
+              linesOmitted={content.linesOmitted}
+              look={look}
+            />
+          </>
         ),
       };
     case "hidden":
       return {
         added: content.added,
         removed: content.removed,
-        body: <p className="px-3 py-1 text-small text-muted">{hiddenDiffText[content.reason]}</p>,
+        body: (
+          <>
+            {mode}
+            <p className="px-3 py-1 text-small text-muted">{hiddenDiffText[content.reason]}</p>
+          </>
+        ),
       };
     case "empty":
       return {
@@ -550,11 +571,14 @@ function contentOf(
       return {
         added: null,
         removed: null,
-        stamp: () => `renamed ${content.oldPath}`,
+        stamp: () => "renamed " + content.oldPath + suffix,
         body: (
-          <p className="px-3 py-1 text-small text-muted">
-            Renamed from <PathText text={content.oldPath} />, with no changes to its lines.
-          </p>
+          <>
+            {mode}
+            <p className="px-3 py-1 text-small text-muted">
+              Renamed from <PathText text={content.oldPath} />, with no changes to its lines.
+            </p>
+          </>
         ),
       };
     case "no-change":
@@ -623,7 +647,7 @@ function DiffSection({
     note,
     added: shown?.added ?? null,
     removed: shown?.removed ?? null,
-    stamp: shown?.stamp,
+    stamp: shown ? (shown.stamp ?? null) : undefined,
     body:
       read.kind === "reading" ? (
         <Status>Reading the diff…</Status>

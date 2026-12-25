@@ -44,6 +44,9 @@ export function GitDiff({ store, snapshot }: { store: GitStore; snapshot: GitSna
             <PathText text={splitPath(chosen.path).name} /> has no changes here now.
           </p>
         ) : null}
+        {diff.kind === "shown" && diff.content.mode ? (
+          <p className="px-3 py-2 text-muted">{diff.content.mode}</p>
+        ) : null}
         {diff.kind === "shown" && diff.content.kind === "lines" ? (
           <DiffView
             path={plainText(chosen.path)}

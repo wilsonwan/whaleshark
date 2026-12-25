@@ -207,6 +207,9 @@ export const gitDiffHiddenReasons = ["binary", "too-large", "not-utf8"] as const
 const gitDiffFileResultSchema = z
   .object({
     diff: fileChangeSchema,
+    mode: z
+      .object({ before: z.string().regex(/^[0-7]{6}$/), after: z.string().regex(/^[0-7]{6}$/) })
+      .optional(),
     shown: z.union([z.literal(true), z.enum(gitDiffHiddenReasons)]),
     /** Null for a binary file, and for an untracked file too large to give to Git. */
     added: safeCount().nullable(),
