@@ -54,6 +54,9 @@ test("the card shows the whole session, and the row's description says the same"
     "a",
   );
   over("Work");
+  act(() => {
+    vi.advanceTimersByTime(400);
+  });
   expect(card()).toBeNull();
   await opened();
   const shown = within(card()!);
