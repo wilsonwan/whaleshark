@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import io.github.wilsonwan.whaleshark.watch.sessionData
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -217,6 +218,50 @@ class WordSearchTest : ConversationFixture() {
         fake.searchComplete = false
         type("icons")
         compose.onNodeWithText("Older conversations on office are still being read").assertExists()
+    }
+
+    @Test
+    fun aSavedPlacePastTheEndCanStillUseTheLastRow() = runTest {
+        open(120)
+        await(hasText("message 120"))
+        val store = sessions.timeline.value!!
+        assertTrue(store.loadPlace(121) { store.snapshot.value })
+    }
+
+    @Test fun aSkippedPageStillShowsTheDestination() = runTest { skippedPage(60) }
+
+    @Test fun aSkippedPageReloadsAnEvictedDestination() = runTest { skippedPage(51) }
+
+    private suspend fun TestScope.skippedPage(seq: Long) {
+        val machine = open(1050)
+        await(hasText("message 1050"))
+        val store = sessions.timeline.value!!
+        var displayed by mutableStateOf(store.snapshot.value)
+        val loaded = async { store.loadPlace(seq) { displayed } }
+        testScheduler.runCurrent()
+        assertEquals(51L, store.snapshot.value.pageBoundary)
+        assertFalse(loaded.isCompleted)
+        machine.publish("s", row(1051))
+        testScheduler.runCurrent()
+        assertEquals(52L, store.snapshot.value.pageBoundary)
+        displayed = store.snapshot.value
+        settle()
+        displayed = store.snapshot.value
+        settle()
+        assertTrue(loaded.isCompleted)
+        assertTrue(loaded.await())
+        assertTrue(displayed.items.any { it.seq == seq })
+    }
+
+    @Test
+    fun anOpenedPlaceBetweenAnEarlyEditAndTheLatestPageShowsTheMessage() = runTest {
+        val machine = open(120)
+        settle()
+        machine.publish("s", row(3, 121))
+        settle()
+        sessions.place = SessionPlace("s", "u40", 40)
+        repeat(12) { settle() }
+        text("message 40").assertIsDisplayed()
     }
 
     @Test

@@ -65,6 +65,9 @@ data class TimelineSnapshot(
     val appended: Long = 0,
     val cursor: Cursor? = null,
     val pages: Map<String, PageRevision> = emptyMap(),
+    /** First sequence in the loaded pages, excluding isolated edits to earlier items. */
+    val pageBoundary: Long? = null,
+    val historyGeneration: Long = 0,
 ) {
     val failure
         get() = problem?.message
@@ -207,7 +210,6 @@ internal constructor(
     private var opening: AppWork? = null
     private var subscribed = false
     private var awaitingReply = false
-    private var pageBoundary: Long? = null
     private val held = mutableListOf<TimelineChange>()
     private var heldBytes = 0
     private var overflow = false
@@ -370,10 +372,15 @@ internal constructor(
         if (resetHistory) {
             page?.cancel()
             page = null
-            pageBoundary = reply.items.firstOrNull()?.seq
         }
         growing = GrowingItems(reply.items)
-        val base = if (resetHistory) TimelineSnapshot(older = reply.older) else mutable.value
+        val base =
+            if (resetHistory)
+                TimelineSnapshot(
+                    older = reply.older,
+                    historyGeneration = mutable.value.historyGeneration + 1,
+                )
+            else mutable.value
         merge(reply.items, Cursor(reply.epoch, reply.seq), base)
     }
 
@@ -443,8 +450,8 @@ internal constructor(
         }
         val items = Collections.unmodifiableList(ArrayList(sorted.subList(start, end)))
         val first = items.firstOrNull()?.seq
-        val boundary = pageBoundary
-        pageBoundary =
+        val boundary = previous.pageBoundary
+        val pageBoundary =
             when {
                 olderPage != null -> incoming.firstOrNull()?.seq
                 boundary == null -> first
@@ -466,6 +473,7 @@ internal constructor(
         mutable.value =
             previous.copy(
                 items = items,
+                pageBoundary = pageBoundary,
                 pages = Collections.unmodifiableMap(pages),
                 cursor = cursor,
                 older = start > 0 || (olderPage ?: previous.older),
@@ -480,7 +488,7 @@ internal constructor(
     suspend fun loadOlder(): Unit =
         withContext(owner.dispatcher) {
             val state = mutable.value
-            val boundary = pageBoundary ?: return@withContext
+            val boundary = state.pageBoundary ?: return@withContext
             if (!state.older || page != null || !state.current && mode != Mode.DETACHED)
                 return@withContext
             val source = client.online ?: return@withContext
@@ -522,12 +530,12 @@ internal constructor(
             val state = snapshot.first {
                 !it.loadingOlder && it.cursor != null && (it.current || it.detached)
             }
-            val first = state.items.firstOrNull()?.seq ?: return false
-            if (first <= seq) return true
+            val boundary = state.pageBoundary ?: return false
+            if (boundary <= seq) return true
             if (!state.older) return false
             loadOlder()
             val next = snapshot.first { !it.loadingOlder }
-            if (next.problem != null || next.items.firstOrNull()?.seq == first) return false
+            if (next.problem != null || next.pageBoundary == boundary) return false
         }
     }
 

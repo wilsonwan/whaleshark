@@ -65,6 +65,22 @@ class TimelineStoreTest {
     }
 
     @Test
+    fun loadToFetchesMissingHistoryAfterAnEarlierItemChanges() = runTest {
+        val machine = fake(rows = (1..120).map { row(it) })
+        val store = testActions(machine).open("s")
+        settle()
+        assertEquals(71L, store.view.items.first().seq)
+        machine.publish("s", row(3, 121))
+        settle()
+        assertEquals(3L, store.view.items.first().seq)
+        val reached = async { store.loadTo(40) }
+        settle()
+        assertTrue(reached.await())
+        assertEquals(listOf(71L), machine.calls("timeline.fetch").map { it.number("before") })
+        assertTrue(store.view.items.any { it.seq == 40L })
+    }
+
+    @Test
     fun loadsOlderPagesUntilAnItemIsThere() = runTest {
         val machine = fake(rows = (1..200).map { row(it) })
         val store = testActions(machine).open("s")

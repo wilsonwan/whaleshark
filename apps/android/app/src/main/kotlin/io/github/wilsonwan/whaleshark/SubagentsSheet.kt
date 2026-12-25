@@ -295,7 +295,7 @@ private fun ColumnScope.SubagentRows(
                         "look-back",
                         enabled = connection != null && !book.looking,
                     ) {
-                        if (connection != null) book.lookBack(connection, shown.timeline)
+                        if (connection != null) book.lookBack(connection, shown)
                     }
                 }
             }

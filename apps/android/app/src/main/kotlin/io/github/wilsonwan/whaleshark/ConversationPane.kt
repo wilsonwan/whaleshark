@@ -255,10 +255,9 @@ private fun ConversationBody(
             connection != null &&
             (request == null ||
                 !request.closed && request.failure == null && request.details(connection) == null)
-    val book = sessions?.let { remember(it, id, epoch) { SubagentBook(it, id) } }
-    val subagents =
-        if (sessions == null || book == null) null
-        else subagentsShown(directory, id, sessions, book, connection, agent?.stopSubagent == true)
+    val subagents = sessions?.let {
+        subagentsShown(directory, id, it, connection, agent?.stopSubagent == true)
+    }
     val doors = LocalProjectDoors.current
     var subagentsView by remember { mutableStateOf<SubagentsView?>(null) }
     val background =
@@ -551,7 +550,6 @@ private fun subagentsShown(
     directory: DirectorySnapshot,
     id: String,
     sessions: MachineSessions,
-    book: SubagentBook,
     connection: MachineState.Connected?,
     stopsTasks: Boolean,
 ): SubagentsShown {
@@ -559,11 +557,16 @@ private fun subagentsShown(
     val timeline =
         remember(store) {
                 store?.snapshot?.distinctUntilChanged { old, new ->
-                    old.older == new.older && old.subagents == new.subagents
+                    old.older == new.older &&
+                        old.pageBoundary == new.pageBoundary &&
+                        old.historyGeneration == new.historyGeneration &&
+                        old.subagents == new.subagents
                 } ?: flowOf(TimelineSnapshot())
             }
             .collectAsState(store?.snapshot?.value ?: TimelineSnapshot())
             .value
+    val book =
+        remember(sessions, id, store, timeline.historyGeneration) { SubagentBook(sessions, id) }
     val children = remember(directory, id) { directory.subagents(id) }
     val runs = rememberRuns(timeline, book)
     val places = remember(runs) { runs.mapNotNullTo(LinkedHashSet()) { it.content.on } }
