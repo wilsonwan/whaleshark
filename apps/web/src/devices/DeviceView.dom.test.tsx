@@ -413,3 +413,94 @@ test("the agent of another session is named, under the device and in the list", 
   expect(rows[0]!.textContent).toContain("Android 17 · “Check the dark colours” uses it");
   expect(rows[1]!.textContent).toContain("Android 16 · the agent uses it");
 });
+
+test("emulators start, wait and stop from the list", async () => {
+  const at = await start(["devices", "device-use", "device-start"]);
+  await openTab(at.user);
+  const emulators = { atOnce: 1, memory: 32 * 1024 ** 3 };
+  const off: Device = { ...tablet, id: "avd:Tablet", state: "off" };
+  const show = (...devices: Device[]) => at.changed({ tools: "ready", devices, emulators });
+  const button = (name: string) => screen.getByRole("button", { name });
+  const asked = (method: string) => at.requests(method).map(({ params }) => params);
+  const answer = (method: "devices.start" | "devices.stop", value: object) =>
+    act(async () => {
+      at.fake.replyTo(method, result(value));
+      await flush();
+    });
+  const says = (words: string) =>
+    expect(screen.getByRole("list", { name: "Devices" }).textContent).toContain(words);
+  await at.list({ tools: "ready", devices: [off], emulators });
+  says("Android 16 · Off");
+  screen.getByText("This computer has 32 GB of memory. Each one needs 4 to 5 GB.");
+  await at.user.click(button("Start Pixel Tablet"));
+  expect(asked("devices.start")).toEqual([{ device: off.id }]);
+  await answer("devices.start", { device: tablet.id });
+  await show({ ...tablet, state: "starting" });
+  says("Starting");
+  await show(pixel, { ...tablet, state: "starting" });
+  screen.getByRole("list", { name: "Devices" });
+  await show(pixel, tablet);
+  screen.getByRole("img", { name: "Screen of Pixel Tablet" });
+  await at.user.click(button("Pixel Tablet, Android 16. Show all devices"));
+
+  await show({ ...pixel, use: { session: "s1", act: "tap" } }, { ...off, failure: "start" });
+  says("Did not start");
+  await at.user.click(button("Stop Pixel 9"));
+  says("The agent is testing on it. Stop it?");
+  await at.user.click(button("Keep Pixel 9"));
+  expect(asked("devices.stop")).toEqual([]);
+  await at.user.click(button("Stop Pixel 9"));
+  await at.user.click(button("Stop Pixel 9"));
+  expect(asked("devices.stop")).toEqual([{ device: pixel.id }]);
+  await answer("devices.stop", {});
+
+  await show({ ...pixel, use: { session: "s1" } }, { ...off, waitsFor: pixel.id });
+  says("is done with Pixel 9");
+  await show(pixel, { ...off, waitsFor: pixel.id });
+  says("Waits until Pixel 9 stops");
+  await at.user.click(button("Cancel Pixel Tablet"));
+  expect(asked("devices.stop").at(-1)).toEqual({ device: off.id });
+  await answer("devices.stop", {});
+  await at.user.click(button("2"));
+  expect(asked("devices.setAtOnce")).toEqual([{ count: 2 }]);
+  await show({ ...pixel, state: "off", isStopping: true });
+  says("Stopping");
+  expect(screen.queryByRole("button", { name: /^(Start|Stop) / })).toBeNull();
+});
+
+test("a start that is refused says why", async () => {
+  const at = await start(["devices", "device-start"]);
+  await openTab(at.user);
+  const devices: Device[] = [{ ...pixel, id: "avd:Pixel_9", state: "off" }];
+  await at.list({ tools: "ready", devices, emulators: { atOnce: 1, memory: 0 } });
+  await at.user.click(screen.getByRole("button", { name: "Start Pixel 9" }));
+  await act(async () => {
+    at.fake.replyTo("devices.start", {
+      outcome: "error",
+      connection: 1,
+      code: "failed",
+      message: "This computer has too little free memory.",
+    } as never);
+    await flush();
+  });
+  expect(screen.getByRole("alert").textContent).toBe("This computer has too little free memory.");
+});
+
+test("a computer that cannot run emulators says what helps", async () => {
+  const at = await start(["devices", "device-start"]);
+  await openTab(at.user);
+  const devices: Device[] = [{ ...pixel, id: "avd:Pixel_9", state: "off" }];
+  const emulators = { atOnce: 1, memory: 0 };
+  await at.list({ tools: "ready", devices, emulators: { ...emulators, problem: "kvm-closed" } });
+  screen.getByText("This computer cannot run emulators yet");
+  screen.getByText("sudo usermod -aG kvm $USER");
+  expect(screen.queryByRole("button", { name: "Start Pixel 9" })).toBeNull();
+  await at.changed({
+    tools: "ready",
+    devices: [],
+    emulators: { ...emulators, problem: "kvm-missing" },
+  });
+  screen.getByText("This computer cannot run emulators");
+  await at.changed({ tools: "ready", devices: [], emulators });
+  screen.getByText("There is no emulator on this computer yet");
+});

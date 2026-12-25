@@ -15,6 +15,8 @@ const does: Record<DeviceAct, string> = {
   install: "installs an app",
   open: "opens an app",
   log: "reads the log",
+  start: "starts the device",
+  stop: "stops the device",
 };
 
 function sentence({ act, person }: DeviceUse): string {

@@ -7,6 +7,8 @@ import { boundedText } from "./messages.ts";
 export const devicesFeature = "devices";
 /** The server says in `Device.use` which agent acts on a device, and takes `devices.giveBack`. */
 export const deviceUseFeature = "device-use";
+/** The server starts and stops emulators, and says so in `DeviceList.emulators`. */
+export const deviceStartFeature = "device-start";
 
 /** The most devices a list holds. */
 export const maxDevices = 64;
@@ -29,6 +31,12 @@ export const deviceToolsStates = ["ready", "missing", "failed"] as const;
 export const deviceQualities = ["high", "low", "still"] as const;
 /** `gone`: the device stopped or was unplugged. `failed`: its picture cannot be had. */
 export const deviceEndings = ["gone", "failed"] as const;
+/**
+ * `kvm-missing`: the computer does not let programs run emulators at all. `kvm-closed`: Linux keeps
+ * `/dev/kvm` from the user. `unsupported`: there is no emulator for this kind of computer.
+ */
+export const emulatorProblems = ["kvm-missing", "kvm-closed", "unsupported"] as const;
+export const maxEmulatorsAtOnce = 3;
 
 /** What an agent does with a device. */
 export const deviceActs = [
@@ -42,6 +50,8 @@ export const deviceActs = [
   "install",
   "open",
   "log",
+  "start",
+  "stop",
 ] as const;
 /** For how many seconds at the end the server counts down until the agent goes on. */
 export const maxDeviceCountdown = 10;
@@ -73,17 +83,43 @@ export const deviceSchema = z.object({
   version: boundedText(maxDeviceVersionLength).optional(),
   state: z.enum(deviceStates),
   use: deviceUseSchema.optional(),
+  /**
+   * Only on an emulator that is off and starts as soon as there is room: the device that it waits
+   * for to stop.
+   */
+  waitsFor: deviceIdSchema.optional(),
+  /**
+   * Only on an emulator that is off: the last time it did not `start`, or ended by itself while it
+   * did `run`.
+   */
+  failure: z.enum(["start", "run"]).optional().catch(undefined),
+  /** Only on an emulator that is off: it still shuts down, and cannot start until it has. */
+  isStopping: z.literal(true).optional(),
+});
+
+export const emulatorsSchema = z.object({
+  /** How many may run at once. */
+  atOnce: z.int().min(1).max(maxEmulatorsAtOnce),
+  /** The bytes of memory of the computer. */
+  memory: z.int().min(0),
+  /** Why none can start. Absent when they can. */
+  problem: z.enum(emulatorProblems).optional().catch(undefined),
+  /** The computer has no graphics card for them, so they are slow. */
+  isSlow: z.literal(true).optional(),
 });
 
 export const deviceListSchema = z.object({
   tools: z.enum(deviceToolsStates),
   /** In the order to show them. */
   devices: z.array(deviceSchema).max(maxDevices),
+  /** Absent when the computer has no program that runs emulators. */
+  emulators: emulatorsSchema.optional(),
 });
 
 export type DeviceAct = (typeof deviceActs)[number];
 export type DeviceUse = z.output<typeof deviceUseSchema>;
 export type Device = z.output<typeof deviceSchema>;
+export type EmulatorProblem = (typeof emulatorProblems)[number];
 export type DeviceList = z.output<typeof deviceListSchema>;
 export type DeviceQuality = (typeof deviceQualities)[number];
 export type DeviceEnding = (typeof deviceEndings)[number];
@@ -108,6 +144,20 @@ export const deviceMethods = {
   },
   /** Lets the agent go on that waits because a person used the device. */
   "devices.giveBack": { params: z.object({ device: deviceIdSchema }), result: z.object({}) },
+  /**
+   * Starts an emulator that is off, or lets it wait until there is room. `device` in the result is
+   * its id from now on.
+   */
+  "devices.start": {
+    params: z.object({ device: deviceIdSchema }),
+    result: z.object({ device: deviceIdSchema }),
+  },
+  /** Stops an emulator, whoever started it, or ends its wait. */
+  "devices.stop": { params: z.object({ device: deviceIdSchema }), result: z.object({}) },
+  "devices.setAtOnce": {
+    params: z.object({ count: z.int().min(1).max(maxEmulatorsAtOnce) }),
+    result: z.object({}),
+  },
   "devices.detach": { params: z.object({ transfer: transferSchema }), result: z.object({}) },
 };
 

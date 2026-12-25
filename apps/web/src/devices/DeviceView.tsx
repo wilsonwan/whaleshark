@@ -100,13 +100,14 @@ function Devices({
     );
   const list = outcome.value;
   const ready = list.devices.filter(({ state }) => state === "ready");
+  const isOnItsWay = list.devices.some(({ id, state }) => id === choice && state !== "ready");
   const device =
     ready.find(({ id }) => id === choice) ??
-    (choice !== wholeList && ready.length === 1 ? ready[0] : undefined);
+    (choice !== wholeList && !isOnItsWay && ready.length === 1 ? ready[0] : undefined);
   if (!device)
     return (
       <Words {...place}>
-        <DeviceRows list={list} session={session} computer={computer} choose={choose} />
+        <DeviceRows port={port} list={list} session={session} computer={computer} choose={choose} />
       </Words>
     );
   return (

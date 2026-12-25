@@ -35,6 +35,11 @@ export interface DevicePort {
   ): ShownScreen;
   /** Lets the agent go on that waits because the person used the device. */
   giveBack(device: string): void;
+  /** Starts an emulator, or lets it wait. `device` in the answer is its id from then on. */
+  start(device: string): Promise<Outcome<{ device: string }>>;
+  /** Stops an emulator, or ends its wait. */
+  stop(device: string): Promise<Outcome<unknown>>;
+  setAtOnce(count: number): Promise<Outcome<unknown>>;
 }
 
 /** The devices behind one connection. */
@@ -84,6 +89,9 @@ export function createDeviceServerSource(server: DesktopServer): DeviceSource {
       giveBack(device) {
         void call("devices.giveBack", { device });
       },
+      start: (device) => call("devices.start", { device }),
+      stop: (device) => call("devices.stop", { device }),
+      setAtOnce: (count) => call("devices.setAtOnce", { count }),
       show(device, quality, receive) {
         const transfer = reserve(server);
         const stopData = server.onData?.((frame) => {
