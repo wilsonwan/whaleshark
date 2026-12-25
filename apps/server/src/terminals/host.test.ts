@@ -7,18 +7,12 @@ import { join } from "node:path";
 import headless from "@xterm/headless";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { maxTerminalSnapshotBytes } from "@whaleshark/protocol";
+import { endProcessesWith, processesWith } from "../test-processes.ts";
 import { TestClock } from "../test-sessions.ts";
 import { idleExitMs, TerminalHost } from "./host.ts";
 import { terminalsSocketName, type HostTerminal, type ReadResult } from "./host-protocol.ts";
 import { writeTestShell } from "./test-shell.ts";
-import {
-  HostClient,
-  isAlive,
-  killProcessesWith,
-  processesWith,
-  startHost,
-  until,
-} from "./test-terminals.ts";
+import { HostClient, isAlive, startHost, until } from "./test-terminals.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -52,8 +46,7 @@ afterEach(async () => {
     });
   }
   host = undefined;
-  killProcessesWith(root);
-  await until(() => processesWith(root).length === 0, "every process of the test to end");
+  await endProcessesWith(root);
   rmSync(root, { recursive: true, force: true });
 });
 

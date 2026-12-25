@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import {
@@ -14,37 +14,6 @@ import {
 import { hostEntryPath } from "./launch.ts";
 
 const testHostEntryPath = fileURLToPath(new URL("./test-host-entry.ts", import.meta.url));
-
-/**
- * The pids of the processes whose environment or command line holds `marker`, such as a test's
- * temporary folder.
- */
-export function processesWith(marker: string): number[] {
-  const pids: number[] = [];
-  for (const entry of readdirSync("/proc")) {
-    if (!/^\d+$/.test(entry) || Number(entry) === process.pid) continue;
-    try {
-      const environ = readFileSync(`/proc/${entry}/environ`, "latin1");
-      const command = readFileSync(`/proc/${entry}/cmdline`, "latin1");
-      if (environ.includes(marker) || command.includes(marker)) pids.push(Number(entry));
-    } catch {
-      continue;
-    }
-  }
-  return pids;
-}
-
-export function killProcessesWith(marker: string): number {
-  const pids = processesWith(marker);
-  for (const pid of pids) {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      continue;
-    }
-  }
-  return pids.length;
-}
 
 export async function until<T>(
   check: () => T | undefined | false,

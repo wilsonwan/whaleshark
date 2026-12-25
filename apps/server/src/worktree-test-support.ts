@@ -64,17 +64,3 @@ export function watchedClock() {
   };
   return { clock, watched, waiting: () => waiting.size };
 }
-
-export function killListed(pids: string): void {
-  for (const name of readdirSync(pids)) {
-    const pid = Number(readFileSync(join(pids, name), "utf8"));
-    if (!Number.isInteger(pid) || pid <= 1) continue;
-    for (const target of [-pid, pid]) {
-      try {
-        process.kill(target, "SIGKILL");
-      } catch {
-        continue;
-      }
-    }
-  }
-}
