@@ -36,6 +36,12 @@ function RunTime({ at }: { at: number }) {
 
 const sentence = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);
 
+function outputLabel(output: string, cut?: boolean) {
+  if (cut) return "Output (shortened)";
+  // The 2 KiB preview can end up to three bytes early at a UTF-8 character boundary.
+  return new TextEncoder().encode(output).length >= 2048 - 3 ? "Output (preview)" : "Output";
+}
+
 function scriptText({ checkMs, checkExit }: ScheduleRun) {
   return [
     checkMs !== undefined && `took ${checkMs} ms`,
@@ -132,7 +138,7 @@ function RunRow({ run }: { run: ScheduleRun }) {
         {script && <p className="text-muted">Script {script}</p>}
         {run.output !== undefined && (
           <>
-            <p className="text-muted">Output{run.outputCut ? " (shortened)" : ""}</p>
+            <p className="text-muted">{outputLabel(run.output, run.outputCut)}</p>
             <pre className="max-h-80 overflow-auto rounded-row bg-fill px-3 py-2 font-code text-code whitespace-pre-wrap">
               <Revealed text={run.output} controls />
             </pre>

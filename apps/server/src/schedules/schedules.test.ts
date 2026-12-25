@@ -276,6 +276,37 @@ test("a one-time run cut off by a restart runs once more", async () => {
   expect(last.read(id)).toMatchObject({ enabled: true, nextDueAt: null, disabledReason: null });
 });
 
+test("a late retry is missed at claim time while a move is still held", async () => {
+  const { clock, db, create, sessions, start, script, home, environment } = checks();
+  const session = start();
+  const id = await create(
+    { ...self(session), trigger: once(clock.now() + minute), script: script("printf work") },
+    session,
+  );
+  clock.advance(minute);
+  await sessions.close();
+  clock.jump(11 * hour);
+  const next = setup(db, clock, { home, environment, dataDir: join(home, "data") });
+  const release = next.sessions.claimMove(session);
+  try {
+    const retryAt = clock.now();
+    clock.jump(2 * hour);
+    clock.advance(0);
+    expect(next.rows(id)).toMatchObject([
+      { outcome: "missed", dueAt: retryAt, reason: "more than 12 hours late" },
+      { outcome: "interrupted" },
+    ]);
+    expect(next.read(id)).toMatchObject({
+      enabled: false,
+      nextDueAt: null,
+      disabledReason: "it did not run, its time was more than 12 hours ago",
+    });
+  } finally {
+    release();
+    await next.sessions.close();
+  }
+});
+
 test("a one-time run cut off by two restarts shows as off", async () => {
   const { clock, db, create, sessions } = setup();
   const id = await create({ ...task, trigger: once(clock.now() + minute) });
@@ -1183,6 +1214,18 @@ test("the person's shell gets one script, no input, the shared environment and t
     expect(logs.join("\n")).not.toContain(hidden);
 });
 
+test("a 2048-byte preview leaves all 3000 bytes intact for delivery", async () => {
+  const { create, script, run, items } = checks();
+  const output = "a".repeat(3000);
+  const id = await create({ ...task, script: script("printf " + output) });
+  const result = await run(id);
+  expect(result).toMatchObject({ outcome: "started", output: output.slice(0, 2048) });
+  expect(items(result.session!)[0]).toMatchObject({
+    text: expect.stringContaining("\n" + output + "\n"),
+  });
+  expect(result.outputCut).toBe(false);
+});
+
 test("the server fallback still runs an empty positive check", async () => {
   const { create, script, home, run, items } = checks(true);
   vi.stubEnv("INVOCATION_ID", "service");
@@ -1654,6 +1697,76 @@ test("a move holds a check and runs the claimed script after release", async () 
   expect(await finished(id)).toMatchObject({ outcome: "no-work", checkExit: 1 });
   expect(readFileSync(join(folder, "marker"), "utf8")).toBe("ran");
   expect(db.prepare("SELECT run FROM worktree_move_deliveries").all()).toEqual([]);
+});
+
+test("a one-time check held by a move misses its start after 13 hours offline", async () => {
+  const { sessions, create, start, script, clock, db, folder, home, environment, rows } = checks();
+  const session = start();
+  const id = await create(
+    {
+      ...self(session),
+      trigger: once(clock.now() + minute),
+      script: script("printf ran > marker; printf work"),
+    },
+    session,
+  );
+  sessions.claimMove(session);
+  clock.advance(minute);
+  await tick();
+  expect(rows(id)).toMatchObject([{ outcome: "starting" }]);
+  await sessions.close();
+  clock.jump(13 * hour);
+  const next = setup(db, clock, { home, environment, dataDir: join(home, "data") });
+  try {
+    await waitFor(() => expect(next.latest(id).endedAt).not.toBeNull());
+    expect(next.rows(id)).toMatchObject([{ outcome: "missed", reason: "more than 12 hours late" }]);
+    expect(existsSync(join(folder, "marker"))).toBe(false);
+    expect(next.items(session)).toEqual([]);
+    expect(next.read(id)).toMatchObject({
+      enabled: false,
+      nextDueAt: null,
+      disabledReason: "it did not run, its time was more than 12 hours ago",
+    });
+    expect(db.prepare("SELECT run FROM worktree_move_deliveries").all()).toEqual([]);
+  } finally {
+    await next.sessions.close();
+  }
+});
+
+test("a move holding a retry still counts the time since the original one-time run", async () => {
+  const { sessions, create, start, script, clock, db, folder, home, environment } = checks();
+  const session = start();
+  const id = await create(
+    {
+      ...self(session),
+      trigger: once(clock.now() + minute),
+      script: script("printf ran > marker; printf work"),
+    },
+    session,
+  );
+  clock.advance(minute);
+  await sessions.close();
+  clock.jump(11 * hour);
+  const next = setup(db, clock, { home, environment, dataDir: join(home, "data") });
+  try {
+    const release = next.sessions.claimMove(session);
+    clock.advance(0);
+    expect(next.rows(id)).toMatchObject([
+      { outcome: "starting", dueAt: clock.now() },
+      { outcome: "interrupted" },
+    ]);
+    clock.advance(2 * hour);
+    release();
+    await waitFor(() => expect(next.latest(id).endedAt).not.toBeNull());
+    expect(next.latest(id).outcome).toBe("missed");
+    expect(next.read(id).disabledReason).toBe(
+      "it did not run, its time was more than 12 hours ago",
+    );
+    expect(existsSync(join(folder, "marker"))).toBe(false);
+    expect(next.items(session)).toEqual([]);
+  } finally {
+    await next.sessions.close();
+  }
 });
 
 test("a move after a positive check delivers its original report once on restart", async () => {
