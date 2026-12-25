@@ -59,7 +59,7 @@ export function WorkSettings({
       {switches.uses.isOn ? (
         <SettingsRow
           name="Share the work"
-          description="An agent may leave it open where new work goes. The computer with the most room then gets it."
+          description="New work goes to the computer with the most room, unless you or an agent name one."
           control={(id) => (
             <Switch
               aria-labelledby={`${heading} ${id}`}

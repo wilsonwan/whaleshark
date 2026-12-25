@@ -9,7 +9,8 @@ import { hubAddressesLine, hubTakeLine } from "./program.ts";
 export const takenText = () =>
   hubAddressesLine([{ address: "127.0.0.1", port: sshd.port }]) + hubTakeLine("taken");
 
-export const startHub = () => start("phones", { [sshPortVariable]: String(sshd.port) });
+export const startHub = (setup: Parameters<typeof start>[0] = "phones") =>
+  start(setup, { [sshPortVariable]: String(sshd.port) });
 
 export async function serverId(app: ProtocolClient): Promise<string> {
   const { entities } = await app.client.call("directory.subscribe", {});

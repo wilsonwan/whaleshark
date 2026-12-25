@@ -199,17 +199,24 @@ What an agent can do on a linked computer:
 ### Let a computer choose where work goes
 
 When you do not name a computer, new work starts at home. Switch on **Share the work** below a computer
-to change that for its agents. An agent there may then leave the computer open, and the server gives the
-work to the computer with the most room, which can also be the one at home. This is off at first. When you
-name a computer, the work goes there, whatever the settings below say.
+to change that. An agent there may then leave the computer open, and the server gives the work to the
+computer with the most room, which can also be the one at home. This is off at first. When you name a
+computer, the work goes there, whatever the settings below say.
 
-- **A computer is left out** when it cannot be reached, does not have the project, or the agent is not
+In the desktop app, a new session then begins with **Automatic** as its computer. The app asks a computer
+that shares its work, and starts the session on the chosen one itself. So it chooses only among computers
+that the app is connected to and that have the folder. Pick a computer in the same list to decide
+yourself. A message with files, a worktree from a branch that is only on this computer, and work on an
+issue or a pull request stay on the computer that you see them on.
+
+- **A computer is left out** when it cannot be reached, does not have the folder, or the agent is not
   signed in there or is at its limit.
 - **Among the others, room counts**: how busy the processors were in the last minute, how much memory is
   free, how long work waited for the computer when it runs Linux, and how many agents work there. Work that
   was just given to a computer counts as well, so that several starts do not all go to the same one.
 - **A computer that is often away**, such as a laptop that you close, comes last.
-- **When all are full**, the work waits in line, and the agent hears that it waits.
+- **When all are full**, the work waits in line, and the agent hears that it waits. A new session of yours
+  waits while you stay on its page, which shows its place. **Stop waiting** keeps your text.
 
 Each computer that takes work, or shares its own, has these settings:
 

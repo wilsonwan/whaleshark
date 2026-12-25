@@ -1,3 +1,4 @@
+import { Shuffle } from "lucide-react";
 import { ConnectionNotice, directorySummary, machineSummary, type Summary } from "../connection";
 import { ready, useSource, useSourceState } from "../sessions";
 import { Button } from "../ui/Button";
@@ -67,13 +68,18 @@ export function PageMachine({ onChoose }: { onChoose: (id: string) => void }) {
   );
 }
 
+const automaticValue = "automatic";
+
 export function MachineChoice({
   compact = false,
   disabled,
+  automatic,
   onChoose,
 }: {
   compact?: boolean;
   disabled?: boolean;
+  /** Offers to leave the choice open, for the computer with the most room. */
+  automatic?: { isOn: boolean; onChoose: () => void } | undefined;
   onChoose: (id: string) => void;
 }) {
   const source = useSource();
@@ -88,13 +94,20 @@ export function MachineChoice({
     <div className="flex flex-col gap-2">
       <Select
         aria-label="Connection"
-        icon={compact && <ConnectionIcon machine={selected?.value ?? null} />}
-        className={selected?.disabled ? "opacity-45" : undefined}
-        value={selected?.value ?? null}
+        icon={
+          compact &&
+          (automatic?.isOn ? <Shuffle /> : <ConnectionIcon machine={selected?.value ?? null} />)
+        }
+        className={selected?.disabled && !automatic?.isOn ? "opacity-45" : undefined}
+        value={automatic?.isOn ? automaticValue : (selected?.value ?? null)}
         placeholder="Choose a connection"
         disabled={disabled}
-        items={options}
-        onValueChange={onChoose}
+        items={
+          automatic
+            ? [{ value: automaticValue, label: "Automatic", icon: <Shuffle /> }, ...options]
+            : options
+        }
+        onValueChange={(id) => (id === automaticValue ? automatic?.onChoose() : onChoose(id))}
       />
       {!compact && <MachineRecovery />}
     </div>

@@ -44,6 +44,7 @@ import { agentsBySize, type Described } from "./describe.ts";
 import { AwayWork, type AwayWorkOptions, type LinkedComputer } from "./away-work.ts";
 import { HubWay } from "./hub-way.ts";
 import { PeerLine } from "./peer-line.ts";
+import { NowhereError } from "./sharing.ts";
 import { LinkStore, type From, type To } from "./store.ts";
 import { Taker } from "./taker.ts";
 import { Visitors, type VisitorsOptions } from "./visitors.ts";
@@ -51,10 +52,15 @@ import { inWindows, otherHome, peerProblem } from "./words.ts";
 
 type LinkHandlers = Pick<Handlers, Extract<keyof Handlers, `computerLinks.${string}`>>;
 type Admitted = Result<"computerLinks.admit">;
+type Chosen = Result<"computerLinks.choose">;
 
 type Address = WayToHub["addresses"][number];
 
 const keyMs = 60_000;
+/** How long a person's app waits for one answer about room. It asks again. */
+export const personMs = 8000;
+/** The app starts the session itself. Until then it counts as an agent on the chosen computer. */
+const beginsWithinMs = 30_000;
 /** The most addresses to keep of what a computer tells. Those of joining stay beside them. */
 const maxTold = 4;
 
@@ -310,6 +316,33 @@ export class ComputerLinks {
     });
     void this.#taker.open(this.#store.kept.takes);
     this.#changed();
+  }
+
+  async #choose(params: ParsedParams<"computerLinks.choose">): Promise<Chosen> {
+    const { hub, ticket, project: id, agent, among } = params;
+    this.#checkHub(hub);
+    if (!this.#store.kept.shares)
+      throw new MethodError(errorCode.notAllowed, "This computer does not share its work.");
+    const { work, clock } = this.#options;
+    const project = await work.project(id);
+    if (!project) throw new MethodError(errorCode.notFound, "No project has that id.");
+    const wanted = { project: project.shared?.key, agent, among };
+    const { sharing } = this.#away;
+    try {
+      const turn = await sharing.find(`person:${ticket}`, wanted, personMs, this.#stop.signal);
+      if (!turn)
+        throw new MethodError(
+          errorCode.limitReached,
+          "Too much work waits for a computer already.",
+        );
+      if ("place" in turn) return { state: "waiting", place: turn.place };
+      const { computer, settled } = turn.found;
+      clock.setTimeout(settled, beginsWithinMs);
+      return { state: "chosen", computer };
+    } catch (error) {
+      if (error instanceof NowhereError) return { state: "none", message: error.message };
+      throw error;
+    }
   }
 
   // The computer whose agents ask.
@@ -617,6 +650,7 @@ export class ComputerLinks {
       this.#changed();
       return {};
     },
+    "computerLinks.choose": (params) => this.#choose(params),
     "computerLinks.allow": ({ computer }) => {
       const { out } = this.#store.kept;
       if (out.includes(computer))

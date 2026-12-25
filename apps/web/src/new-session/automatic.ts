@@ -1,0 +1,103 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type LinkedComputers, useLinked } from "../hub";
+import {
+  entryOf,
+  newKey,
+  projectOn,
+  ready,
+  splitId,
+  type SessionSource,
+  type SourceState,
+  type StartRequest,
+} from "../sessions";
+
+export interface Seat {
+  source: SessionSource;
+  request: StartRequest;
+}
+
+type Machine = SourceState["machines"][number];
+
+const noSubscription = () => () => {};
+const nothing = () => undefined;
+
+/** The connected computers that have the project of a new session, by the ids of their servers. */
+function seatsOf(state: SourceState | undefined, project: string | null) {
+  const entry = project === null ? undefined : entryOf(state?.projects ?? [], project);
+  const seats = new Map<string, { machine: Machine; project: string }>();
+  for (const machine of state?.machines ?? []) {
+    const there = entry && projectOn(entry, machine.id);
+    if (there && machine.serverId !== undefined && machine.active && ready(machine.connection))
+      seats.set(machine.serverId, { machine, project: there.id });
+  }
+  return seats;
+}
+
+/** What only the computer has that the message is written on. */
+const staysHome = ({ attachments, worktree, ultracode }: StartRequest) =>
+  !!attachments?.length || !!ultracode || (!!worktree && worktree.base.kind !== "remote");
+
+/**
+ * Leaves it to the computers where a new session starts. Undefined while none of those that have the
+ * project shares its work.
+ */
+export function useAutomatic(
+  source: SessionSource,
+  state: SourceState | undefined,
+  project: string | null,
+) {
+  const linked = useLinked();
+  const picture = useSyncExternalStore<ReturnType<LinkedComputers["picture"]> | undefined>(
+    linked?.subscribe ?? noSubscription,
+    linked?.picture ?? nothing,
+  );
+  const [place, setPlace] = useState<number | null>(null);
+  const [isSeeking, setSeeking] = useState(false);
+  const search = useRef<symbol>(undefined);
+  const stop = () => {
+    search.current = undefined;
+    setPlace(null);
+    setSeeking(false);
+  };
+  useEffect(() => () => void (search.current = undefined), []);
+
+  const { forMachine } = source;
+  const seats = seatsOf(state, project);
+  const shares = (computer: string) => !!picture?.states.get(computer)?.shares;
+  const own = [...seats].find(([, { machine }]) => machine.id === source.machineId)?.[0];
+  const asked = own !== undefined && shares(own) ? own : [...seats.keys()].find(shares);
+  if (!linked || !forMachine || asked === undefined) return undefined;
+
+  /** Undefined when the person stopped it, and a text when no computer can take it. */
+  async function find(request: StartRequest): Promise<Seat | string | undefined> {
+    if (staysHome(request)) return { source, request };
+    const mine = Symbol("search");
+    search.current = mine;
+    setSeeking(true);
+    const wanted = {
+      ticket: newKey(),
+      project: splitId(seats.get(asked!)!.project)!.id,
+      agent: request.agent,
+      among: [...seats.keys()],
+    };
+    for (;;) {
+      const answer = await linked!.choose(asked!, wanted);
+      if (search.current !== mine) return undefined;
+      if (answer?.state === "waiting") {
+        setPlace(answer.place);
+        continue;
+      }
+      stop();
+      if (!answer) return "The connection ended before a computer was chosen.";
+      if (answer.state === "none") return answer.message;
+      const seat = seats.get(answer.computer);
+      if (!seat) return "The chosen computer is not connected.";
+      return {
+        source: forMachine!(seat.machine.id),
+        request: { ...request, project: seat.project },
+      };
+    }
+  }
+
+  return { find, stop, isSeeking, place };
+}
