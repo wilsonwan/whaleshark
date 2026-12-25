@@ -3,7 +3,8 @@ import type { OfferedMode, PermissionMode } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
 import { isStorageError } from "./database.ts";
-import { modeSwitchMs, lateSwitchText } from "./sessions.ts";
+import { lateSwitchText } from "./session-errors.ts";
+import { modeSwitchMs } from "./sessions.ts";
 import {
   setup,
   projectId,
