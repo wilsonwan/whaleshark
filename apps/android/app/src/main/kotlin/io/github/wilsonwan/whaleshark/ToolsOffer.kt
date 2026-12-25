@@ -260,7 +260,7 @@ internal val ItemContent.ToolRun.installsTools
 @Composable
 internal fun ToolsAsked(details: RequestDetails.Approval, request: PendingRequest) {
     details.reason?.let { Explained(it) }
-    val machine = LocalBuildDesk.current?.machine
+    val machine = LocalCardDesk.current?.machine
     val connection = machine?.connection
     val offered = machine?.let { rememberOffer(it, connection) }
     val offer = offered?.offer

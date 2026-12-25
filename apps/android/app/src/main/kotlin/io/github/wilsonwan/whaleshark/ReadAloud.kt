@@ -87,25 +87,31 @@ internal class ReadAloud(
             if (listens) throw ReadingFailed(DICTATING)
             val parts = text()
             if (parts.isEmpty()) throw ReadingFailed(NOTHING_TO_READ)
-            val choice = settings.choice
-            if (choice.with == ReadWith.DEVICE) {
-                val voice = phoneVoice()
-                return@read Prepared(parts, voice, hold(null))
-            }
-            val session = all.find { it.entry.id == target.machine }
-            val machine = choice.machine(all, session)
-            val sessions = machine?.sessions ?: throw ReadingFailed(NOT_HERE)
-            val connected = machine.connected()
-            when {
-                connected == null -> throw ReadingFailed("${machine.name} is not connected.")
-                READ_ALOUD !in connected.features -> throw ReadingFailed(CANNOT_READ)
-            }
-            val voice = readyVoice(choice, state(sessions, connected))
-            if (voice == null) {
+            val ready = voice(target.machine)
+            if (ready == null) {
                 chooseVoice()
                 null
-            } else Prepared(parts, ServerVoice(sessions, voice), hold(machine.connection))
+            } else Prepared(parts, ready.voice, hold(ready.from))
         }
+    }
+
+    /**
+     * The voice that the person chose, for a text of the [computer] with this id. Null when that
+     * voice is not ready to read. Throws [ReadingFailed].
+     */
+    suspend fun voice(computer: String): ReadyVoice? {
+        val choice = settings.choice
+        if (choice.with == ReadWith.DEVICE) return ReadyVoice(phoneVoice(), null)
+        val session = all.find { it.entry.id == computer }
+        val machine = choice.machine(all, session)
+        val sessions = machine?.sessions ?: throw ReadingFailed(NOT_HERE)
+        val connected = machine.connected()
+        when {
+            connected == null -> throw ReadingFailed("${machine.name} is not connected.")
+            READ_ALOUD !in connected.features -> throw ReadingFailed(CANNOT_READ)
+        }
+        val voice = readyVoice(choice, state(sessions, connected)) ?: return null
+        return ReadyVoice(ServerVoice(sessions, voice), machine.connection)
     }
 
     private suspend fun state(sessions: MachineSessions, on: MachineState.Connected) =
@@ -114,6 +120,9 @@ internal class ReadAloud(
             is SessionResult.Failure -> throw ReadingFailed(reply.message.dictationMessage())
         }
 }
+
+/** A voice to read with, and the connection that it needs. */
+internal class ReadyVoice(val voice: Voice, val from: MachineConnection?)
 
 /** The voice chosen, or null while it cannot read. */
 internal fun readyVoice(choice: ReadAloudChoice, state: ReadAloudState): ReadingVoice? =

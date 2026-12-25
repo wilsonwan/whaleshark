@@ -10,7 +10,10 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
-/** With a [request], the words are what to do instead of it, and are never kept on the phone. */
+/**
+ * With a [request], the words are what to do instead of it or about a proof, and are never kept on
+ * the phone.
+ */
 internal data class DraftKey(val machine: String, val session: String?, val request: String? = null)
 
 internal class Draft(

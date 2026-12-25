@@ -142,6 +142,15 @@ internal fun ConversationDetails(
         }
         return
     }
+    val proofs = sessions?.proofs
+    RetainedEffect(proofs, id) {
+        onRetire { if (proofs?.shown?.session == id) proofs.close() }
+    }
+    val review = proofs?.shown?.takeIf { it.session == id }
+    if (review != null) {
+        key(review) { ProofScreen(review) }
+        return
+    }
     holder.SaveableStateProvider(id) {
         val row = directory.session(id)?.let(directory::sessionRow)
         val ahead = sessions?.connection?.clockAhead ?: 0
@@ -149,7 +158,7 @@ internal fun ConversationDetails(
         CompositionLocalProvider(
             LocalSessionFolder provides rememberSessionFolder(id, row, sessions, over),
             LocalServerNow provides now,
-            LocalBuildDesk provides rememberBuildDesk(id, sessions, over),
+            LocalCardDesk provides rememberCardDesk(id, sessions, over),
         ) {
             WithSideChat(id, row, sessions, connected) {
                 ConversationBody(
@@ -169,7 +178,10 @@ internal fun ConversationDetails(
         }
     }
     val visuals = sessions?.visuals?.takeIf { it.store.session == id }
-    visuals?.full?.let { full -> key(full) { VisualScreen(visuals, full) } }
+    visuals
+        ?.full
+        ?.takeIf { !it.reviewed }
+        ?.let { full -> key(full) { VisualScreen(visuals, full) } }
 }
 
 /** Goes to where the conversation was being read when Android ended the app. */
@@ -477,16 +489,16 @@ private fun ConversationBody(
 }
 
 @Composable
-private fun rememberBuildDesk(
+private fun rememberCardDesk(
     id: String,
     sessions: MachineSessions?,
     openPage: ((String) -> Unit)?,
-): BuildDesk? {
+): CardDesk? {
     val toPage by rememberUpdatedState(openPage)
     val opensPages = openPage != null
     return remember(id, sessions, opensPages) {
         sessions?.let {
-            BuildDesk(
+            CardDesk(
                 it,
                 id,
                 { page: String ->

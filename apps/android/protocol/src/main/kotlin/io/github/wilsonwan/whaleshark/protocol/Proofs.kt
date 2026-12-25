@@ -3,6 +3,9 @@ package io.github.wilsonwan.whaleshark.protocol
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+/** Feature of servers whose agents show what they built. */
+const val PROOFS = "proofs"
+
 /** The most bytes that [readProofVideo] takes at once. */
 const val MAX_PROOF_PART_BYTES = 1024 * 1024
 /** In bytes. */

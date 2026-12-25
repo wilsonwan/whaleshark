@@ -151,47 +151,69 @@ internal fun ReachLine(
 private val besideField = Modifier.heightIn(min = 56.dp).widthIn(min = touchTarget)
 
 @Composable
-internal fun InsteadField(box: InsteadBox, connection: Connected, enabled: Boolean) {
+internal fun InsteadField(box: InsteadBox, connection: Connected, enabled: Boolean) =
+    DictatedField(
+        box,
+        connection,
+        "instead",
+        "What to do instead",
+        "Or say what to do instead",
+        enabled = enabled,
+        problem = box.problem,
+    ) {
+        Icon(
+            LineIcons.cornerDownRight,
+            contentDescription = null,
+            Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+/** A field for words that the person types or says, with what to know about them under it. */
+@Composable
+internal fun DictatedField(
+    box: Dictated,
+    connection: Connected?,
+    tag: String,
+    label: String,
+    hint: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    problem: String? = null,
+    leading: @Composable () -> Unit,
+) {
     val input = box.input
     val recording = box.dictating
     DisposableEffect(input) { onDispose { input.focus(false) } }
     Column {
         Row(Modifier.padding(start = 4.dp, end = 6.dp), verticalAlignment = Alignment.Bottom) {
             Box(besideField, Alignment.Center) {
-                if (recording) CancelDictation(box)
-                else
-                    Icon(
-                        LineIcons.cornerDownRight,
-                        contentDescription = null,
-                        Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                if (recording) CancelDictation(box) else leading()
             }
             Column(Modifier.weight(1f)) {
                 CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
                     TextField(
                         input.value,
                         input::type,
-                        Modifier.fillMaxWidth()
+                        modifier
+                            .fillMaxWidth()
                             .offset(x = (-14).dp)
-                            .testTag("instead")
-                            .semantics { contentDescription = "What to do instead" }
+                            .testTag(tag)
+                            .semantics { contentDescription = label }
                             .onFocusChanged { input.focus(it.isFocused) },
                         enabled,
                         readOnly = recording,
-                        placeholder = {
-                            Text(if (recording) box.listening() else "Or say what to do instead")
-                        },
+                        placeholder = { Text(if (recording) box.listening() else hint) },
                         maxLines = 5,
                         colors = clearField(),
                     )
                 }
                 if (recording) RecordingLevel(box)
             }
-            if ("dictation" in connection.features)
+            if (connection != null && "dictation" in connection.features)
                 Box(besideField, Alignment.Center) { Dictate(box, connection) }
         }
-        val notes = listOfNotNull(box.problem, box.failure)
+        val notes = listOfNotNull(problem, box.failure)
         Column(Modifier.padding(horizontal = 18.dp)) {
             notes.forEach { MessageLine(it) }
             DictationNotes(box)

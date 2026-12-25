@@ -203,7 +203,7 @@ class PickedFileTest {
         assertThrows(IllegalArgumentException::class.java) {
             FileProvider.getUriForFile(app, authority, outside)
         }
-        prepareCaptures(app.cacheDir)
+        emptyFolder(app.cacheDir, "captures")
         assertFalse(previous.exists())
         assertTrue(outside.exists())
     }
