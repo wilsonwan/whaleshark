@@ -1093,6 +1093,7 @@ function serverHandlers(
   });
   parts.machine.follow(() => others.shownChanged());
   parts.onStop(async () => others.stop());
+  hub.tellAddresses(() => others.addresses());
   others.onChanged(
     hub.serveReach({
       sshServer: (signal) => others.sshServer(signal),

@@ -326,7 +326,11 @@ export const hubMethods = {
       member: z.string().regex(/^[0-9a-f]{32}$/),
       notices: z.array(z.unknown()).max(maxHubBatch),
     }),
-    result: z.object({ state: z.enum(["taken", "gone"]) }),
+    result: z.object({
+      state: z.enum(["taken", "gone"]),
+      /** Where the hub can be reached now, unless it does not know. */
+      addresses: addresses.optional(),
+    }),
   },
   /**
    * Gives the notices after a position, or all in another `epoch`, and starts sending later ones as

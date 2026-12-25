@@ -109,6 +109,11 @@ terminal. To do that, change the rules.
 A computer remembers at which address it last reached the hub and tries that one first. A laptop that
 joined at home goes on through Tailscale when you leave, and the other way round.
 
+You need not keep these addresses up to date. Each time a computer hands something to the hub, the hub
+says where it can be reached now, on your network and in Tailscale, and the computer keeps that. It
+uses such an address only when the hub shows one of the host keys there that it had when the computer
+joined.
+
 ## Reach a computer through the hub
 
 Your laptop or phone is away from home, and a computer there has no address that it can reach. When

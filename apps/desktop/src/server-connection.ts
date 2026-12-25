@@ -30,7 +30,7 @@ import {
   type VisualCheckResult,
 } from "@whaleshark/protocol";
 import type { DrawVisual } from "./page-drawing";
-import type { LearnedWay } from "./ssh/ways";
+import type { LearnedWay } from "../../../packages/ways/src/ways";
 import {
   connectFailureState,
   describeState,

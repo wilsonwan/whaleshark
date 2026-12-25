@@ -152,14 +152,13 @@ export class ReachHere {
   }
 
   /** Ends the line or the try that `signal` belongs to, and tries again after a pause. */
-  #over(signal: AbortSignal, state: ReachState): void {
+  #over(signal: AbortSignal, state: ReachState, mayPass = false): void {
     if (signal.aborted) return;
     this.#cut();
     this.#failures++;
     this.#say(state);
-    const pause = lasting.includes(state)
-      ? restMs
-      : pausesMs[Math.min(this.#failures, pausesMs.length) - 1]!;
+    const rests = lasting.includes(state) && !mayPass;
+    const pause = rests ? restMs : pausesMs[Math.min(this.#failures, pausesMs.length) - 1]!;
     const { random = Math.random } = this.#options;
     this.#wait(pause * (0.75 + random() / 2));
   }
@@ -221,13 +220,13 @@ export class ReachHere {
     const server = await this.#find(signal);
     if (signal.aborted) return;
     if (!server) return this.#over(signal, "no-ssh");
-    const state = await atEachAddress(
+    const { state, mayPass } = await atEachAddress(
       way,
       (address, connectSeconds) =>
         this.#open({ way, address, word: hubReachWord }, { signal, connectSeconds }),
       signal,
     );
-    this.#over(signal, state);
+    this.#over(signal, state, mayPass);
   }
 
   /** Resolves with why the line did not open, or after it was open with how it ended. */

@@ -8,6 +8,7 @@ import { exitCode } from "../exit.ts";
 import { resolveDataDir, socketPathFor } from "../paths.ts";
 import { firstObject } from "../phones/pair-command.ts";
 import {
+  hubAddressesLine,
   hubSockets,
   hubTakeLine,
   maxHubTakeBytes,
@@ -50,7 +51,9 @@ async function runTake(member: string, dataDir: string): Promise<void> {
   client.open();
   try {
     await client.ready;
-    done((await client.call("hub.take", { member, notices: input.notices })).state);
+    const { state, addresses } = await client.call("hub.take", { member, notices: input.notices });
+    if (addresses) process.stdout.write(hubAddressesLine(addresses));
+    done(state);
   } catch (error) {
     process.stderr.write(
       errorLine(`hub-take: ${error instanceof Error ? error.message : "failed"}`),

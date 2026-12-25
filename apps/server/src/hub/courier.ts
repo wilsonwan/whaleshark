@@ -4,7 +4,7 @@ import { delimiter, isAbsolute, join } from "node:path";
 import type { HubNotice, ParsedParams } from "@whaleshark/protocol";
 import { isSystemError } from "../exit.ts";
 import { lineCommand } from "./line-command.ts";
-import { hubTakeLine, readHubTakeLine, type HubTakeState } from "./program.ts";
+import { hubTakeLine, readHubAddresses, readHubTakeLine, type HubTakeState } from "./program.ts";
 import { SshErrors, type SshFailure } from "./ssh-errors.ts";
 
 /** How a computer reaches its hub, and the host keys it accepts there. */
@@ -19,6 +19,8 @@ export interface WayToHub extends Pick<Way, "user" | "addresses"> {
   folder: string;
   /** Hears at which address the hub was. */
   worked?: ((address: Address) => void) | undefined;
+  /** Hears where the hub says it can be reached now. */
+  told?: ((addresses: Address[]) => void) | undefined;
 }
 
 const runMs = 60_000;
@@ -159,6 +161,8 @@ function run(
     };
     const ended: Talk["ended"] = (failure, code) => {
       const state = readHubTakeLine(output);
+      const addresses = state === "taken" ? readHubAddresses(output) : undefined;
+      if (addresses) way.told?.(addresses);
       if (state) resolve(state === "invalid" ? "failed" : state);
       else resolve(code === 255 || code === null ? failure : "failed");
     };
@@ -225,6 +229,13 @@ const telling: readonly string[] = [
   "unreachable",
 ] satisfies NoLine[];
 
+/** How the tries at the addresses of the hub ended. */
+export interface Tried<S extends string> {
+  state: S | "unreachable";
+  /** Nothing answered at another address, where the hub may be when it is back. */
+  mayPass: boolean;
+}
+
 /**
  * Tries the addresses of the hub in turn until one gives an answer, or a line that was open ends.
  * None of them holds up the others for long.
@@ -233,20 +244,20 @@ export async function atEachAddress<S extends string>(
   { addresses }: Pick<Way, "addresses">,
   attempt: (address: Address, connectSeconds: number) => Promise<{ state: S; wasOpen?: boolean }>,
   signal: AbortSignal,
-): Promise<S | "unreachable"> {
+): Promise<Tried<S>> {
   let failure: S | "unreachable" = "unreachable";
   let left = addresses;
   for (const seconds of addresses.length > 1 ? [quickSeconds, patientSeconds] : [patientSeconds]) {
     const silent: Address[] = [];
     for (const address of left) {
       const { state, wasOpen } = await attempt(address, seconds);
-      if (signal.aborted || wasOpen || !telling.includes(state)) return state;
+      if (signal.aborted || wasOpen || !telling.includes(state)) return { state, mayPass: false };
       if (state === "unreachable") silent.push(address);
       if (telling.indexOf(state) < telling.indexOf(failure)) failure = state;
     }
     left = silent;
   }
-  return failure;
+  return { state: failure, mayPass: left.length > 0 };
 }
 
 /** Hands notices to the hub at the first address that answers with one of its keys. */
@@ -256,7 +267,7 @@ export async function deliver(
   signal: AbortSignal,
 ): Promise<Delivery> {
   const input = `${JSON.stringify({ notices })}\n`;
-  const delivery = await atEachAddress(
+  const { state: delivery } = await atEachAddress(
     way,
     async (address, connectSeconds) => {
       const state = await run(way, address, input, { signal, connectSeconds });

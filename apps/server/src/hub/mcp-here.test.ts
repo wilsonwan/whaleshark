@@ -89,6 +89,7 @@ let changes: number;
 let logs: string[];
 let startFailure: Error | undefined;
 let greet: (ssh: Ssh) => void;
+let addresses: { address: string; port: number }[];
 const clients: Client[] = [];
 
 const makeHere = () =>
@@ -97,7 +98,7 @@ const makeHere = () =>
     clock,
     log: (line) => logs.push(line),
     list,
-    way: () => ({ folder: root, user: "sam", addresses: [{ address: "192.0.2.1", port: 22 }] }),
+    way: () => ({ folder: root, user: "sam", addresses }),
     changed: () => {
       changes++;
     },
@@ -154,6 +155,7 @@ beforeEach(async () => {
   logs = [];
   startFailure = undefined;
   greet = (ssh) => ssh.open(tickets, wiki);
+  addresses = [{ address: "192.0.2.1", port: 22 }];
   here = makeHere();
   here.use(hubId, false);
   endpoint = await ToolsEndpoint.open({ version: "1", clock, log: () => {} });
@@ -343,6 +345,28 @@ test("a computer that was removed from the hub forgets its servers", async () =>
   expect(started).toHaveLength(tries + 1);
   await expect.poll(() => clock.pending).toBe(0);
   expect(notices).toEqual([]);
+});
+
+test("another computer at one address of the hub is no refusal while the other address is silent", async () => {
+  addresses = ["10.98.7.1", "100.99.98.97"].map((address) => ({ address, port: 22 }));
+  const strangers = new Set([1]);
+  greet = (ssh) => {
+    if (strangers.has(started.indexOf(ssh) + 1))
+      ssh.stderr.write("Host key verification failed.\n");
+    setImmediate(() => ssh.emit("close", 255));
+  };
+  const triesAfterSession = async () => {
+    await session();
+    await expect.poll(() => clock.pending).toBe(0);
+    return started.length;
+  };
+  expect(await triesAfterSession()).toBe(3);
+  expect(here.state).toMatchObject({ state: "other-key" });
+  for (let at = 4; at <= 7; at++) strangers.add(at);
+  expect(await triesAfterSession()).toBe(5);
+  expect(await triesAfterSession()).toBe(5);
+  clock.advance(restMs);
+  expect(await triesAfterSession()).toBe(7);
 });
 
 test("a computer, a project or an agent leaves a server out, also in a session that runs", async () => {

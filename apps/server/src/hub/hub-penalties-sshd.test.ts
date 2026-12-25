@@ -10,7 +10,7 @@ import {
 } from "../phones/test-phones-sshd.ts";
 import { withoutPenalties } from "../phones/test-sshd.ts";
 import { connect } from "../test-session-server.ts";
-import { chooseItself, startHub } from "./test-hub-sshd.ts";
+import { chooseItself, startHub, takenText } from "./test-hub-sshd.ts";
 
 const nothing = `${JSON.stringify({ notices: [] })}\n`;
 const idOf = (index: number) => `${String(index).padStart(8, "0")}-0000-4000-8000-000000000000`;
@@ -37,9 +37,7 @@ describe.skipIf(skips)("an SSH server with its default penalties", { timeout: 90
     const taken = await Promise.all(
       computers.map(({ member }) => member.run("hub-take", { input: nothing })),
     );
-    expect(taken.map(({ stdout }) => stdout)).toEqual(
-      computers.map(() => "WHALESHARK-HUB 1 taken\n"),
-    );
+    expect(taken.map(({ stdout }) => stdout)).toEqual(computers.map(takenText));
   });
 
   test("a code for a phone can be asked for again and again, also by a hub", async () => {

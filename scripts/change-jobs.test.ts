@@ -217,6 +217,7 @@ test.each([
 
 test.each([
   "apps/desktop/src/wsl/transport.ts",
+  "packages/ways/src/ways.ts",
   "apps/desktop/src/setup/actions.ts",
   "apps/desktop/src/ssh/carrier.ts",
   "apps/desktop/src/update/requests.ts",

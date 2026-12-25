@@ -12,9 +12,8 @@ import {
 import { connect, dataDir, home, root } from "../test-session-server.ts";
 import { maxHubTakeBytes } from "./program.ts";
 import { link, received, registerOtherHooks, startOther } from "./test-hub-other.ts";
-import { admit, chooseHub, serverId, startHub } from "./test-hub-sshd.ts";
+import { admit, chooseHub, serverId, startHub, takenText } from "./test-hub-sshd.ts";
 
-const taken = "WHALESHARK-HUB 1 taken\n";
 const gone = "WHALESHARK-HUB 1 gone\n";
 const invalid = "WHALESHARK-HUB 1 invalid\n";
 const computerId = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
@@ -97,7 +96,7 @@ describe.skipIf(withoutSshd)("the hub over a real SSH server", { timeout: 90_000
     );
 
     const claimed = notice("n1", { computer: await serverId(app), title: "$(touch made); `id`" });
-    expect((await lamp.run("hub-take", { input: input(claimed) })).stdout).toBe(taken);
+    expect((await lamp.run("hub-take", { input: input(claimed) })).stdout).toBe(takenText());
     await expect.poll(() => received(app).length).toBe(1);
     expect(received(app)).toMatchObject([
       { computer: computerId, notice: { id: "n1", title: "$(touch made); `id`" } },
@@ -114,7 +113,7 @@ describe.skipIf(withoutSshd)("the hub over a real SSH server", { timeout: 90_000
     await admit(app, computerId, encoded(lamp));
     await admit(app, "1a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", encoded(stays));
     const args = await lamp.open(join(root, "lamp.sock"));
-    expect((await lamp.run("x", { args, input: input(notice("n1")) })).stdout).toBe(taken);
+    expect((await lamp.run("x", { args, input: input(notice("n1")) })).stdout).toBe(takenText());
 
     const waiting = lamp.spawn(args, "x");
     let printed = "";
@@ -124,7 +123,7 @@ describe.skipIf(withoutSshd)("the hub over a real SSH server", { timeout: 90_000
     await expect.poll(() => printed, { timeout: 15_000 }).toBe(gone);
     expect((await lamp.run("x", { args, input: input(notice("n3")) })).stdout).toBe(gone);
     expect((await lamp.run("x")).stderr).toMatch(/Permission denied/);
-    expect((await stays.run("x", { input: input(notice("n4")) })).stdout).toBe(taken);
+    expect((await stays.run("x", { input: input(notice("n4")) })).stdout).toBe(takenText());
     await expect.poll(() => received(app).map((one) => one.notice.id)).toEqual(["n1", "n4"]);
   });
 

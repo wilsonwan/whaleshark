@@ -3,6 +3,11 @@ import { holder, sshd } from "../phones/test-phones-sshd.ts";
 import { sshPortVariable, type KeyHolder } from "../phones/test-sshd.ts";
 import { start } from "../test-session-server.ts";
 import type { ProtocolClient } from "../test-support.ts";
+import { hubAddressesLine, hubTakeLine } from "./program.ts";
+
+/** What the program of a computer's key prints when the hub took its notices. */
+export const takenText = () =>
+  hubAddressesLine([{ address: "127.0.0.1", port: sshd.port }]) + hubTakeLine("taken");
 
 export const startHub = () => start("phones", { [sshPortVariable]: String(sshd.port) });
 

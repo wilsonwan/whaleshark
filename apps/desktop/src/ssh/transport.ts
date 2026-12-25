@@ -3,7 +3,7 @@ import type { AttemptKind } from "../server-connection";
 import type { FailureOutcome } from "../server-state";
 import type { Askpass } from "./command";
 import type { SignIn } from "./askpass-server";
-import type { PlacedWay } from "./ways";
+import type { PlacedWay } from "../../../../packages/ways/src/ways";
 
 /** What a command is for: talking to the server, or a setup script on standard input. */
 export type Purpose = "attach" | "setup";

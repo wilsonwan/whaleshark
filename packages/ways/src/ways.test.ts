@@ -55,17 +55,17 @@ describe("the ways that are kept", () => {
   test("follow the computer to another network", () => {
     const before = [way("100.101.1.5"), way("192.168.1.5")];
     const told = [way("100.101.1.5"), way("10.0.0.5", 2222)];
-    expect(keptWays(told, before, all)).toEqual(told);
+    expect(keptWays(told, before, all, 8)).toEqual(told);
   });
 
   test("stay while the server tells none of their kind", () => {
     const before = [way("100.101.1.5"), way("192.168.1.5")];
-    expect(keptWays([way("10.0.0.5")], before, all)).toEqual([way("10.0.0.5"), before[0]]);
-    expect(keptWays([], before, all)).toEqual(before);
+    expect(keptWays([way("10.0.0.5")], before, all, 8)).toEqual([way("10.0.0.5"), before[0]]);
+    expect(keptWays([], before, all, 8)).toEqual(before);
   });
 
   test("hold nothing that is not accepted, now or from before", () => {
     const accepts = ({ address }: { address: string }) => address.startsWith("10.");
-    expect(keptWays([way("127.0.0.1")], [way("192.168.1.5")], accepts)).toEqual([]);
+    expect(keptWays([way("127.0.0.1")], [way("192.168.1.5")], accepts, 8)).toEqual([]);
   });
 });

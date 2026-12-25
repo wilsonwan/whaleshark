@@ -3,7 +3,7 @@ import { isIP, Socket } from "node:net";
 import type { OpenSshCheck } from "./openssh";
 import type { MachineEntry } from "./entry";
 import { parseConfigView, readConfig, type TailnetDeps } from "./tailnet";
-import { wayKind, type LearnedWay } from "./ways";
+import { wayKind, type LearnedWay } from "../../../../packages/ways/src/ways";
 
 export const checkSteps = ["ssh", "address", "port"] as const;
 export type CheckStep = (typeof checkSteps)[number];

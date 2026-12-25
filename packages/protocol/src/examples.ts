@@ -806,7 +806,11 @@ const hubExamples = {
       { member: phoneId, notices: hubNotices },
       { member: phoneId, notices: [] },
     ],
-    result: [{ state: "taken" }, { state: "gone" }],
+    result: [
+      { state: "taken", addresses: [{ address: "192.168.1.20", port: 22 }] },
+      { state: "taken" },
+      { state: "gone" },
+    ],
   },
   "hub.mcpAdd": {
     params: [
