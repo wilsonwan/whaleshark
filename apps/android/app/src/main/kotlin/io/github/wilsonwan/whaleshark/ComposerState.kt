@@ -371,9 +371,15 @@ internal class ComposerState(
 
     /** Takes a sent [message] to the box, to send it again in its old place. */
     fun editSent(item: String, message: ItemContent.User) {
-        if (replacing != null) stopEditing()
+        if (replacing == item) {
+            wantsFocus = true
+            return
+        }
+        if (dictating || machine.drafts.protected(key)) return
+        if (replacing != null) machine.drafts.finishReplacement(key)
         val draft = message.asDraft()
-        if (!canEdit || !machine.drafts.beginEdit(key, item, draft, sent = true)) return
+        if (!canEdit || !machine.drafts.beginEdit(key, item, draft, sent = true, original = draft))
+            return
         failure = null
         input.moveCaret(draft.text.length)
         wantsFocus = true

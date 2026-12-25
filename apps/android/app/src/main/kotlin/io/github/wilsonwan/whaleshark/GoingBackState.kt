@@ -56,7 +56,6 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
     var copied by mutableStateOf<String?>(null)
         private set
 
-    private var words: Draft? = null
     private var unanswered: Job? = null
 
     suspend fun load(connection: Connected) {
@@ -164,37 +163,34 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
     /** Whether the answer to a newer step is awaited, which may decide what the box holds. */
     private fun newerStep() = busy || machine.drafts.outbox[key].any { it.replaces != null }
 
-    private fun takeLater(item: String, message: ItemContent.User, failure: SessionResult.Failure) {
+    private fun takeLater(item: String, failure: SessionResult.Failure, take: () -> Unit) {
         val box = machine.composer?.takeIf { it.id == session }
         stopWaiting()
         unanswered =
             machine.scope.launch {
-                val listed = listedWithout(item) ?: return@launch
+                listedWithout(item) ?: return@launch
                 snapshotFlow { machine.drafts.protected(key) || newerStep() }.first { !it }
-                val edited = machine.drafts.replaces(key)
-                if (edited != null && edited !in listed) machine.drafts.endEdit(key)
-                take(message)
+                take()
                 if (box?.failure == failure.displayMessage()) box.failure = null
             }
     }
 
-    private fun take(message: ItemContent.User) {
-        words?.let { machine.drafts.takeBack(key, it) }
-        words = message.asDraft().also { machine.drafts.giveBack(key, it) }
-        if (machine.drafts.replaces(key) == null) moveCaret()
-    }
-
     /** Takes the message and all after it out of the conversation, and its words to the box. */
     fun goBack(item: String, message: ItemContent.User) {
+        val removed = points.keys.dropWhile { it != item }
+        fun take() {
+            machine.drafts.takeBack(key)
+            if (machine.drafts.replaces(key) in removed) machine.drafts.finishReplacement(key)
+            machine.drafts.giveBack(key, message.asDraft(), undoable = true)
+            moveCaret()
+        }
         change(
             undoes = false,
             null,
             { on, answer -> machine.actions.goingBack.goBack(on, session, item, answer) },
-            { takeLater(item, message, it) },
-        ) {
-            if (machine.drafts.replaces(key) != null) machine.drafts.dropEdit(key)
-            take(message)
-        }
+            { takeLater(item, it, ::take) },
+            ::take,
+        )
     }
 
     fun undo() {
@@ -203,15 +199,13 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
             null,
             { on, answer -> machine.actions.goingBack.undo(on, session, answer) },
         ) {
-            words?.let { machine.drafts.takeBack(key, it) }
-            words = null
-            moveCaret()
+            machine.drafts.takeBack(key)
         }
     }
 
     private fun moveCaret() {
         val box = machine.composer?.takeIf { it.id == session } ?: return
-        box.input.moveCaret(box.draft.text.length)
+        if (box.replacing == null) box.input.moveCaret(box.draft.text.length)
     }
 
     /** Makes a session that goes on from the answer to the message, and shows it. */

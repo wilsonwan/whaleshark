@@ -22,15 +22,16 @@ internal class Draft(
     attachments: List<Attachment> = emptyList(),
     val chips: List<UploadChip> = attachments.map(::UploadChip),
     val excerpts: List<Excerpt> = emptyList(),
+    val returned: Draft? = null,
 ) {
     val attachments
         get() = chips.mapNotNull { it.ready }
 
     fun withChips(next: List<UploadChip>) =
-        Draft(text, attempted, chips = next, excerpts = excerpts)
+        Draft(text, attempted, chips = next, excerpts = excerpts, returned = returned)
 
     fun withExcerpts(next: List<Excerpt>) =
-        Draft(text, attempted, chips = chips, excerpts = next.distinct())
+        Draft(text, attempted, chips = chips, excerpts = next.distinct(), returned = returned)
 
     /** What goes to the agent. */
     val message
@@ -44,9 +45,22 @@ internal class Draft(
 
     fun edit(value: String, limit: Int, puttingBack: Boolean = false): Draft {
         val count = value.codePointCount(0, value.length)
-        if (count <= limit) return Draft(value, chips = chips, excerpts = excerpts)
+        val kept = returned?.takeIf {
+            when {
+                it.text.isEmpty() || value == text -> true
+                text.startsWith(value) -> false
+                else -> value.endsWith("\n\n${it.text}")
+            }
+        }
+        if (count <= limit) return Draft(value, chips = chips, excerpts = excerpts, returned = kept)
         val keep = puttingBack || text.codePointCount(0, text.length) > limit
-        return Draft(if (keep) value else text, count, chips = chips, excerpts = excerpts)
+        return Draft(
+            if (keep) value else text,
+            count,
+            chips = chips,
+            excerpts = excerpts,
+            returned = if (keep) kept else returned,
+        )
     }
 
     fun warning(subject: String, limit: Int) = attempted?.let {
@@ -81,18 +95,22 @@ internal class Draft(
             else -> null
         }
 
-    operator fun plus(other: Draft) =
-        Draft(
+    fun append(other: Draft, undoable: Boolean = false): Draft {
+        val kept = attachments.map { it.id }
+        val added = other.chips.filterNot { it.ready?.id in kept }
+        return Draft(
             listOf(text.trimEnd(), other.text).filter { it.isNotEmpty() }.joinToString("\n\n"),
-            chips = chips + other.chips,
+            chips = chips + added,
             excerpts = (excerpts + other.excerpts).distinct(),
+            returned = if (undoable) other.withChips(added) else other.returned,
         )
+    }
 
     fun saved() = SavedText(text, chips.mapNotNull { it.saved }, excerpts)
 }
 
 /** An earlier message that the box changes: one that was [sent], or one that waits in the queue. */
-private data class Edited(val id: String, val sent: Boolean)
+private data class Edited(val id: String, val sent: Boolean, val original: Draft? = null)
 
 /** The words and files of a sent message, to send them again. */
 internal fun ItemContent.User.asDraft() =
@@ -147,7 +165,13 @@ internal class Drafts(
      */
     fun canEdit(key: DraftKey) = key !in edits && !protected(key)
 
-    fun beginEdit(key: DraftKey, id: String, draft: Draft, sent: Boolean = false): Boolean {
+    fun beginEdit(
+        key: DraftKey,
+        id: String,
+        draft: Draft,
+        sent: Boolean = false,
+        original: Draft? = null,
+    ): Boolean {
         val aside = this[key]
         entries -= key
         this[key] = draft
@@ -156,7 +180,7 @@ internal class Drafts(
             return false
         }
         if (!aside.empty) asides += key to aside
-        edits += key to Edited(id, sent)
+        edits += key to Edited(id, sent, original)
         return true
     }
 
@@ -165,7 +189,7 @@ internal class Drafts(
         edits -= key
         val aside = asides[key] ?: return
         asides -= key
-        this[key] = this[key] + aside
+        this[key] = this[key].append(aside)
     }
 
     /** Ends the change of an earlier message, and forgets the changed words. */
@@ -174,24 +198,41 @@ internal class Drafts(
         endEdit(key)
     }
 
+    fun finishReplacement(key: DraftKey) {
+        val original = edits[key]?.original
+        val now = this[key]
+        if (
+            original != null &&
+                now.text == original.text &&
+                now.chips == original.chips &&
+                now.excerpts == original.excerpts
+        )
+            dropEdit(key)
+        else endEdit(key)
+    }
+
+    private fun ordinary(key: DraftKey) = if (key in edits) asides[key] ?: empty else this[key]
+
+    private fun setOrdinary(key: DraftKey, draft: Draft) {
+        if (key !in edits) this[key] = draft
+        else if (draft.empty) asides -= key else asides += key to draft
+    }
+
     /** Adds [draft] to what the person writes, and not to an earlier message they change. */
-    fun giveBack(key: DraftKey, draft: Draft) {
-        if (key in edits) asides += key to (asides[key] ?: empty) + draft
-        else this[key] = this[key] + draft
+    fun giveBack(key: DraftKey, draft: Draft, undoable: Boolean = false) {
+        setOrdinary(key, ordinary(key).append(draft, undoable))
     }
 
     /** Takes out again what [giveBack] added, unless the person changed its words. */
-    fun takeBack(key: DraftKey, draft: Draft) {
-        val now = this[key]
-        val end = "\n\n${draft.text}"
+    fun takeBack(key: DraftKey) {
+        val now = ordinary(key)
+        val added = now.returned ?: return
         val rest =
-            when {
-                draft.text.isEmpty() -> now.text
-                now.text == draft.text -> ""
-                now.text.endsWith(end) -> now.text.removeSuffix(end)
-                else -> return
-            }
-        this[key] = Draft(rest, chips = now.chips - draft.chips.toSet(), excerpts = now.excerpts)
+            if (added.text.isEmpty()) now.text
+            else now.text.removeSuffix(added.text).removeSuffix("\n\n")
+        val remaining =
+            Draft(rest, chips = now.chips - added.chips.toSet(), excerpts = now.excerpts)
+        setOrdinary(key, remaining)
     }
 
     suspend fun load() {
