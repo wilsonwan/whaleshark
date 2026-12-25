@@ -263,8 +263,10 @@ open class WhalesharkApp : Application() {
                 { noBackupFilesDir },
                 ::createSessions,
                 ::createServerPanel,
+                drafts.outbox,
                 { machine ->
                     drafts.removeMachine(machine)
+                    scope.launch { drafts.outbox.save() }
                     recentModels.forget(machine)
                     keptChoices.forget(machine)
                     comments.forget(machine)
@@ -374,6 +376,7 @@ internal class Shell(
     folder: () -> File,
     private val createSessions: (MachineConnection, MutableStateFlow<String?>) -> MachineSessions,
     private val createServerPanel: (MachineConnection, MachineSetup) -> ServerPanel,
+    private val outbox: Outbox,
     private val removeDrafts: (String) -> Unit,
     private val renameComputer: (from: String, to: String) -> Unit,
     private val added: AddedConnections,
@@ -419,19 +422,21 @@ internal class Shell(
         get() = machines.value.orEmpty().map { it.entry }
 
     suspend fun load() = changes.withLock {
-        val saved =
+        val loaded =
             withContext(Dispatchers.IO) {
                 try {
-                    file.read()
+                    file.readIfPresent()
                 } catch (_: Exception) {
                     Saved(emptyList(), true)
                 }
             }
+        val saved = loaded ?: Saved(emptyList())
         if (saved.damaged) message.value = DAMAGED
         added.load()
         seen = withContext(Dispatchers.IO) { identities.read() }
+        val ids = saved.entries.map { it.id }
+        if (loaded != null && !saved.damaged) outbox.keepOnly(ids.toSet())
         withContext(Dispatchers.IO) {
-            val ids = saved.entries.map { it.id }
             lists.keepOnly(ids)
             for (id in ids) lists.read(id)?.let { firstLists[id] = it }
         }

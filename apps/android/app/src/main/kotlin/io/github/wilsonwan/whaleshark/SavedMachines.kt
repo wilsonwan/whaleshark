@@ -34,9 +34,11 @@ internal class SavedMachines(
 
     private fun machinesFile() = folder().resolve("machines.json")
 
-    fun read(): Saved {
+    fun read() = readIfPresent() ?: Saved(emptyList())
+
+    fun readIfPresent(): Saved? {
         val file = machinesFile()
-        if (!file.exists()) return Saved(emptyList())
+        if (!file.exists()) return null
         try {
             val bytes = file.inputStream().use { it.readNBytes(limit + 1) }
             require(bytes.size <= limit)

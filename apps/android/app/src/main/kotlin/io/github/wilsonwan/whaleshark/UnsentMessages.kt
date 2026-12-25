@@ -58,61 +58,86 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         key: String = UUID.randomUUID().toString(),
         state: UnsentState = UnsentState.WAITING,
         replaces: String? = null,
+        sentWithKey: Boolean = false,
+        queued: () -> Unit = {},
     ) {
         val place = place(session)
-        if (reachable() == null || outbox[place].isNotEmpty()) waited += key
-        val at = maxOf(System.currentTimeMillis(), (outbox[place].lastOrNull()?.at ?: 0) + 1)
+        val offline = reachable() == null
+        val lastRemovedAt = machine.heldFor(session)?.lastRemovedAt ?: 0L
+        val last = maxOf(lastRemovedAt, outbox[place].lastOrNull()?.at ?: 0)
+        val at = maxOf(System.currentTimeMillis(), last + 1)
         val archived = row.archivedAt != null
-        change(place) {
-            it +
-                UnsentMessage(
-                    key,
-                    at,
-                    content,
-                    delivery,
-                    state,
-                    row.project,
-                    archived,
-                    replaces = replaces,
-                )
+        val message =
+            UnsentMessage(
+                key,
+                at,
+                content,
+                delivery,
+                state,
+                row.project,
+                archived,
+                replaces = replaces,
+                sentWithKey = sentWithKey,
+            )
+        if (!offline || state != UnsentState.WAITING) {
+            if (offline || lastRemovedAt > 0 || outbox[place].isNotEmpty()) waited += key
+            queued()
+            change(place) { it + message }
+            return
+        }
+        store(place, { it + message }) {
+            waited += key
+            queued()
         }
     }
 
-    /**
-     * Puts a changed message in the place of the old one. It is another message to the server.
-     * Returns false when the old one no longer waits.
-     */
-    fun replace(session: String, message: String, content: SavedText): Boolean {
-        if (outbox[place(session)].none { it.key == message && it.state.waits }) return false
-        change(place(session)) { all ->
-            all.map {
-                if (it.key != message) it
-                else
-                    it.copy(
-                        key = UUID.randomUUID().toString(),
-                        content = content,
-                        state = UnsentState.WAITING,
-                        hidden = false,
-                    )
+    private fun store(
+        place: DraftKey,
+        change: (List<UnsentMessage>) -> List<UnsentMessage>,
+        queued: () -> Unit,
+    ) {
+        machine.drafts.beginSend(place)
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                if (outbox.store(place, change)) queued()
+                else machine.drafts.warnings[place] = SAVE_FAILED_MESSAGE
+            } finally {
+                machine.drafts.finishSend(place)
             }
+            send(place)
         }
+    }
+
+    fun replace(session: String, message: String, content: SavedText, queued: () -> Unit): Boolean {
+        val place = place(session)
+        val old = outbox[place].find { it.key == message && it.state.waits } ?: return false
+        val next =
+            old.copy(
+                key = UUID.randomUUID().toString(),
+                content = content,
+                state = UnsentState.WAITING,
+                hidden = false,
+                before = null,
+                sentWithKey = false,
+            )
+        fun replaceOld(all: List<UnsentMessage>) = all.map { if (it == old) next else it }
+        store(place, ::replaceOld, queued)
         return true
     }
 
     /** Sends a message again that did not show up on the server. */
     fun again(session: String, message: String) =
         change(place(session)) { all ->
-            all.map { if (it.key == message) it.copy(state = UnsentState.WAITING) else it }
+            all.map {
+                if (it.key == message) it.copy(state = UnsentState.WAITING, before = null) else it
+            }
         }
 
     fun remove(session: String, message: String) =
         change(place(session)) { all -> all.filter { it.key != message } }
 
-    fun putBack(session: String, message: UnsentMessage, after: List<String>) =
-        change(place(session)) { all ->
-            val at = all.indexOfFirst { it.key in after }.takeIf { it >= 0 } ?: all.size
-            all.take(at) + message + all.drop(at)
-        }
+    fun putBack(session: String, message: UnsentMessage) =
+        change(place(session)) { all -> (all + message).sortedBy { it.at } }
 
     private fun change(place: DraftKey, change: (List<UnsentMessage>) -> List<UnsentMessage>) {
         outbox.change(place, change)
@@ -140,15 +165,18 @@ internal class UnsentMessages(private val machine: MachineSessions) {
     private suspend fun sendNext(place: DraftKey): Boolean {
         val connection = reachable() ?: return false
         val message = outbox[place].find { it.state != UnsentState.UNSURE } ?: return false
+        val session = checkNotNull(place.session)
+        if (machine.heldFor(session)?.removedBefore(message) == true) return false
         if (machine.drafts.edits(place) == message.key) {
-            if (machine.selected.value == place.session) return false
+            if (machine.drafts.sending(place) || machine.selected.value == place.session)
+                return false
             endUnchanged(place, message)
         }
         val directory = machine.link.directory.snapshot.value
-        val row = directory.session(checkNotNull(place.session))?.data as? EntityData.Session
+        val row = directory.session(session)?.data as? EntityData.Session
         val tried = message.state == UnsentState.TRIED
         val keys = MESSAGE_KEYS in connection.features
-        if (tried && (message.hidden || row == null || !keys))
+        if (tried && (message.hidden || row == null || !keys || !message.sentWithKey))
             return lookFor(place, message, connection, listed = row != null)
         if (message.hidden) return giveBack(place, message, HIDDEN_IN_DRAFT)
         if (row != null && (row.archivedAt == null || message.archived))
@@ -167,10 +195,30 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         drafts.endEdit(place)
     }
 
-    private fun mark(place: DraftKey, message: UnsentMessage, state: UnsentState) =
-        outbox.change(place) { all ->
-            all.map { if (it.key == message.key) it.copy(state = state) else it }
+    private fun update(place: DraftKey, message: UnsentMessage) =
+        outbox.change(place) { all -> all.map { if (it.key == message.key) message else it } }
+
+    private fun matchesBeforeSend(
+        session: String,
+        connection: Connected,
+        row: EntityData.Session,
+        text: String,
+    ): Set<String>? {
+        if (MESSAGE_KEYS in connection.features) return null
+        val store = machine.timeline.value?.takeIf { it.session == session } ?: return null
+        val view = store.snapshot.value.takeIf { it.current && !it.detached } ?: return null
+        val queue =
+            if ((row.queue?.count ?: 0) == 0L) emptyList()
+            else {
+                val owner = machine.composer?.takeIf { it.id == session } ?: return null
+                (machine.queue.current(owner, connection) as? Success)?.value ?: return null
+            }
+        return buildSet {
+            for (item in view.items) if ((item.content as? ItemContent.User)?.text == text)
+                add(item.id)
+            for (entry in queue) if (entry.text == text) add(entry.id)
         }
+    }
 
     private suspend fun hand(
         place: DraftKey,
@@ -182,11 +230,21 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         val late = waited && message.replaces == null
         val delivery = if (late) message.delivery.now(row) else message.delivery
         if (late && row.running && row.queue == null) return false
-        mark(place, message, UnsentState.TRIED)
-        outbox.save()
-        var sent = message.copy(delivery = delivery)
+        val before = matchesBeforeSend(checkNotNull(place.session), connection, row, message.text)
+        val keyed = MESSAGE_KEYS in connection.features
+        val tried = message.copy(state = UnsentState.TRIED, before = before, sentWithKey = keyed)
+        update(place, tried)
+        val warnings = machine.drafts.warnings
+        if (place !in outbox.save()) {
+            if (warnings[place] == SAVE_FAILED_MESSAGE) warnings.remove(place)
+        } else if (!keyed) {
+            update(place, message)
+            warnings[place] = SAVE_FAILED_MESSAGE
+            return false
+        }
+        var sent = tried.copy(delivery = delivery)
         suspend fun write(chosen: Delivery?): SessionResult<Unit>? {
-            sent = message.copy(delivery = chosen)
+            sent = tried.copy(delivery = chosen)
             return machine.actions.write(connection) {
                 send(
                     checkNotNull(place.session),
@@ -212,7 +270,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
             result is Failure && (result.code != null || same) ->
                 refused(place, sent, connection, result)
             else -> {
-                mark(place, message, message.state)
+                update(place, message)
                 outbox.save()
                 if (same) delay(PAUSE)
             }
@@ -280,7 +338,8 @@ internal class UnsentMessages(private val machine: MachineSessions) {
             found -> took(place, message)
             message.hidden -> giveBack(place, message, HIDDEN_IN_DRAFT)
             else -> {
-                mark(place, message, if (listed) UnsentState.UNSURE else UnsentState.WAITING)
+                val state = if (listed) UnsentState.UNSURE else UnsentState.WAITING
+                update(place, message.copy(state = state, before = null))
                 outbox.save()
             }
         }
@@ -295,14 +354,20 @@ internal class UnsentMessages(private val machine: MachineSessions) {
     ): Boolean? {
         val queue = machine.actions.queue(connection, session)
         if (queue is Failure) return false.takeIf { queue.code == ErrorCodes.NOT_FOUND }
-        if ((queue as Success).value.any { message.isAs(it.id, it.text, it.at) }) return true
+        val entries = (queue as Success).value
+        if (entries.any { it.id == message.key }) return true
         val page = machine.actions.timelinePage(connection, session, before = null)
-        return (page as? Success)?.value?.items?.any { message.isIn(it) }
+        val items = (page as? Success)?.value?.items ?: return null
+        if (items.any { it.id == message.key && it.content is ItemContent.User }) return true
+        if (message.before == null || message.sentWithKey) return false
+        return entries.count(message::isIn) + items.count(message::isIn) == 1
     }
 }
 
 internal fun UnsentMessage.isIn(item: TimelineItem) =
-    (item.content as? ItemContent.User)?.let { isAs(item.id, it.text, item.time) } == true
+    (item.content as? ItemContent.User)?.let {
+        it.from == null && isAs(item.id, it.text, item.time, it.attachments)
+    } == true
 
 private fun Delivery?.now(row: EntityData.Session) =
     when {
@@ -317,6 +382,8 @@ private fun Delivery?.whileRunning() =
 private fun SessionResult<Unit>?.waits() =
     this is Failure && (code == ErrorCodes.SESSION_BUSY || code == ErrorCodes.UNSUPPORTED)
 
+private const val SAVE_FAILED_MESSAGE =
+    "The phone could not save this message. Free up space and try again."
 private const val ARCHIVED = "This session was archived, so the message was not sent."
 private const val REMOVED = "The session of this message is gone, so the message was not sent."
 
