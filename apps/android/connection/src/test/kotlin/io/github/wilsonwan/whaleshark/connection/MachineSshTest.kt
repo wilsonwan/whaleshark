@@ -250,6 +250,8 @@ class MachineSshTest {
                     "devices",
                     "device-input",
                     "device-use",
+                    "builds",
+                    "build-files",
                     "message-keys",
                     "skills",
                 ),

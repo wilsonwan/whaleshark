@@ -82,6 +82,8 @@ class ProtocolSessionTest {
                     "devices",
                     "device-input",
                     "device-use",
+                    "builds",
+                    "build-files",
                     "message-keys",
                     "skills",
                 ),

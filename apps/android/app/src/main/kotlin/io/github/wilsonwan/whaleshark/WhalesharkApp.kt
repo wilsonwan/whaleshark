@@ -95,6 +95,10 @@ open class WhalesharkApp : Application() {
     internal open fun createUpdates(scope: CoroutineScope) =
         Updates(this, scope, buildVersion, installer = { createInstall(scope, buildVersion) })
 
+    internal val builds by lazy {
+        BuildInstalls(scope, BuildInstaller(this)) { getSharedPreferences("builds", MODE_PRIVATE) }
+    }
+
     internal val releaseNotes by lazy { createReleaseNotes() }
 
     internal open fun createReleaseNotes() = ReleaseNotes(BuildConfig.VERSION_NAME)
@@ -211,6 +215,7 @@ open class WhalesharkApp : Application() {
                 sessions.mcp.signIn.leaveBrowser = { comeToFront() }
                 sessions.closing = { updates.install?.closing == true }
                 sessions.drawing = { drawing.busy }
+                sessions.installs = builds
                 sessions.visualNotes = visualNotes
                 sessions.drawSvg = { svg, room -> drawing.draw(svg, room) }
                 sessions.fetchFirst = { phone.fetchBeforeWorktree }

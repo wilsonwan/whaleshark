@@ -73,7 +73,7 @@ internal class PhoneInstaller(
     override fun allowed() = packages.canRequestPackageInstalls()
 
     override fun clean(): Boolean {
-        val sessions = installer.mySessions
+        val sessions = installer.mySessions.filterNot { it.isBuild(context.packageName) }
         sessions.forEach { abandon(it.sessionId) }
         val files = folder.listFiles().orEmpty()
         files.forEach { it.delete() }

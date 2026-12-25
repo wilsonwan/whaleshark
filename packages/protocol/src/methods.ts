@@ -4,6 +4,7 @@ import { forgeSignInEvents, forgeSignInMethods } from "./forge-sign-in.ts";
 import { gitHubRepositoryMethods } from "./github-repositories.ts";
 import { imageMethods } from "./images.ts";
 import { portMethods } from "./ports.ts";
+import { buildMethods } from "./build-files.ts";
 import { deviceEvents, deviceMethods } from "./devices.ts";
 import { diagnosticsMethods } from "./diagnostics.ts";
 import { recordMethods } from "./record.ts";
@@ -292,6 +293,7 @@ export const methods = {
   ...hubMethods,
   ...guestMethods,
   ...deviceMethods,
+  ...buildMethods,
   /** Lists the agents the server offers, and whether each can start a session now. */
   "agents.list": { params: agentsListParamsSchema, result: agentsListResultSchema },
   "agents.models": { params: agentsModelsParamsSchema, result: agentsModelsResultSchema },

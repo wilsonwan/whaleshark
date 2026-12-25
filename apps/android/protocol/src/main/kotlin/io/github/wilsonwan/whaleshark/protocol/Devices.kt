@@ -89,7 +89,8 @@ enum class DeviceConnection {
 /**
  * [version] is that of its system, where it is known. An app that runs on the device itself finds
  * it by its [mark]. Only a real phone has a [connection], and [isAsleep] while its screen is off,
- * which the next input turns on.
+ * which the next input turns on. An emulator that is off and [waitsFor] another device starts once
+ * that stops.
  */
 data class Device(
     val id: String,
@@ -102,6 +103,8 @@ data class Device(
     val mark: String? = null,
     val connection: DeviceConnection? = null,
     val isAsleep: Boolean = false,
+    val opened: OpenedBuild? = null,
+    val waitsFor: String? = null,
 )
 
 /** The [devices] are in the order to show them. */
@@ -160,6 +163,10 @@ private fun readDevice(f: Fields): Device {
         f.textOrNull("mark"),
         DeviceConnection.entries.find { it.name.lowercase() == connection },
         f.json["isAsleep"] == JsonPrimitive(true),
+        f.optional("build") { value, path ->
+            readOpenedBuild(Fields(readObject(value, path), path))
+        },
+        f.textOrNull("waitsFor"),
     )
 }
 

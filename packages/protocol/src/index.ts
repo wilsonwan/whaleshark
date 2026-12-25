@@ -2,6 +2,7 @@ export * from "./access.ts";
 export * from "./access-examples.ts";
 export * from "./agents.ts";
 export * from "./agent-variables.ts";
+export * from "./build-files.ts";
 export * from "./builds.ts";
 export * from "./client-methods.ts";
 export * from "./agent-setup.ts";

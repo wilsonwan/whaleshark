@@ -148,6 +148,7 @@ internal fun ConversationDetails(
         CompositionLocalProvider(
             LocalSessionFolder provides rememberSessionFolder(id, row, sessions, over),
             LocalServerNow provides now,
+            LocalBuildDesk provides rememberBuildDesk(id, sessions, over),
         ) {
             WithSideChat(id, row, sessions, connected) {
                 ConversationBody(
@@ -466,6 +467,29 @@ private fun ConversationBody(
                 },
             device?.open,
         )
+    }
+}
+
+@Composable
+private fun rememberBuildDesk(
+    id: String,
+    sessions: MachineSessions?,
+    openPage: ((String) -> Unit)?,
+): BuildDesk? {
+    val toPage by rememberUpdatedState(openPage)
+    val opensPages = openPage != null
+    return remember(id, sessions, opensPages) {
+        sessions?.let {
+            BuildDesk(
+                it,
+                id,
+                { page: String ->
+                    toPage?.invoke(page)
+                    Unit
+                }
+                    .takeIf { opensPages },
+            )
+        }
     }
 }
 

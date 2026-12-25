@@ -306,6 +306,8 @@ object SessionMethods {
                 DeviceMethods.attach,
                 DeviceMethods.detach,
                 DeviceMethods.giveBack,
+                BuildMethods.open,
+                BuildMethods.read,
                 PullWrites.lineComment,
                 PullWrites.reply,
                 PullWrites.review,

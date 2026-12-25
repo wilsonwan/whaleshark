@@ -89,7 +89,7 @@ describe("opening an app", () => {
 test("why an app was not installed is said in words", () => {
   checkInstalled("Success\n");
   expect(() => checkInstalled("Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures]")).toThrow(
-    "another signature",
+    /data may go\.$/,
   );
   expect(() => checkInstalled("Failure [INSTALL_FAILED_NEW_THING: x]")).toThrow(
     "The device did not install the app. (INSTALL_FAILED_NEW_THING)",

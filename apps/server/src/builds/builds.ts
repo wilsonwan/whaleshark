@@ -103,6 +103,21 @@ export class Builds {
     return { ...kept, app: item.app, file: this.#fileOf(kept) };
   }
 
+  /** Fewer than `length` bytes come only at the end of the file. */
+  async read(id: string, offset: number, length: number): Promise<Uint8Array> {
+    const { file, size } = this.find(id);
+    if (offset >= size)
+      throw new MethodError(errorCode.invalidParams, "The offset is after the end of the build.");
+    const bytes = new Uint8Array(Math.min(length, size - offset));
+    const handle = await open(file);
+    try {
+      const { bytesRead } = await handle.read(bytes, 0, bytes.length, offset);
+      return bytes.subarray(0, bytesRead);
+    } finally {
+      await handle.close();
+    }
+  }
+
   async offer(
     session: string,
     input: BuildInput,

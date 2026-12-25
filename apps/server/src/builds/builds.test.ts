@@ -1,11 +1,13 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, onTestFinished, test } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { deleteProjectRecords } from "../project-records.ts";
 import { testPages } from "../test-sessions.ts";
+import { setupConnection, setupHandlers } from "../test-connection.ts";
 import { projectId, setup, tick } from "../tools/test-secrets.ts";
 import type { BuildsOptions } from "./builds.ts";
+import { createBuildHandlers } from "./handlers.ts";
 import { otherArchive, testApk } from "./test-apk.ts";
 
 const hour = 60 * 60_000;
@@ -138,4 +140,44 @@ test("files without a build go each hour, and those of a project with it", async
   expect(h.kept()).toEqual([`${build}.apk`]);
   h.builds.removeSessions(deleteProjectRecords(h.db, projectId, h.clock.now()).sessions);
   expect(h.kept()).toEqual([]);
+});
+
+test("a client reads the file part by part, each before its reply, until the build is gone", async () => {
+  const h = await open();
+  const build = await h.offered();
+  const client = setupConnection({
+    handlers: { ...setupHandlers(), ...createBuildHandlers(h.builds) },
+  });
+  client.hello();
+  let id = 0;
+  const read = async (offset: number, length: number) => {
+    const own = ++id;
+    client.request(own, "builds.read", { build, offset, length, transfer: own });
+    return vi.waitFor(() => {
+      const reply = client.sent.find((each) => each.type === "reply" && each.id === own);
+      if (!reply) throw new Error("No reply yet");
+      return {
+        reply,
+        bytes: client.data.filter(({ transfer }) => transfer === own).map(({ bytes }) => bytes),
+      };
+    });
+  };
+  const whole = testApk();
+  const first = await read(0, 100);
+  const rest = await read(100, 1024 * 1024);
+  expect(first.reply).toMatchObject({ result: {} });
+  expect(Buffer.concat([...first.bytes, ...rest.bytes]).equals(whole)).toBe(true);
+  expect([first.bytes.length, rest.bytes.length]).toEqual([1, 1]);
+  expect(await read(whole.length, 100)).toMatchObject({
+    reply: { error: { code: "invalid_params" } },
+    bytes: [],
+  });
+  expect(await read(0, 1024 * 1024 + 1)).toMatchObject({
+    reply: { error: { code: "invalid_params" } },
+  });
+  await h.offered();
+  expect(await read(0, 100)).toMatchObject({
+    reply: { error: { code: "not_found", message: "This build is not kept any more." } },
+    bytes: [],
+  });
 });

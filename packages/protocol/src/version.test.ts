@@ -62,6 +62,7 @@ describe("compatibility", () => {
       "device-phones",
       "device-pair",
       "builds",
+      "build-files",
       "file-names",
       "go-on",
       "project-places",
