@@ -114,8 +114,8 @@ internal fun SessionItem(
         else null
     }
     val sides =
-        remember(row.session, section) {
-            swipeSides(row.session.choices(section), row.session.running)
+        remember(row.session, row.run, section) {
+            swipeSides(row.choices(section), row.session.running)
         }
     fun act(action: RowAction, finished: (Boolean) -> Unit) {
         val on = target()
@@ -199,6 +199,7 @@ internal fun SessionItem(
                         Sentence(
                             row,
                             listOfNotNull(
+                                OF_AUTOMATION.takeIf { row.owner is RunOf },
                                 source.name.takeIf { showConnection && !away },
                                 row.project.takeIf { showProject },
                             ),
@@ -326,7 +327,7 @@ private fun EndMark(mark: RowMark, time: String, still: Boolean, modifier: Modif
 private val rowPulse = pulse(1100, FastOutSlowInEasing)
 
 @Composable
-private fun Dot(color: Color, modifier: Modifier) {
+internal fun Dot(color: Color, modifier: Modifier) {
     Box(modifier.size(14.dp).padding(2.5.dp).background(color, CircleShape))
 }
 

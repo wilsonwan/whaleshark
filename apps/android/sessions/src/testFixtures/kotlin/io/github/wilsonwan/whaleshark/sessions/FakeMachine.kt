@@ -1461,6 +1461,8 @@ class FakeMachine(
                 if (params["title"] != data(id)["title"])
                     update(id) { put("title", params.getValue("title")) }
             }
+            "sessions.keep" ->
+                update(id) { put("kept", params.getValue("kept").jsonPrimitive.boolean) }
             "sessions.pin",
             "sessions.snooze" -> {
                 if (data(id)["archivedAt"]?.let { it != JsonNull } == true)

@@ -26,10 +26,9 @@ internal fun EntityData.Session.section(now: Long) =
 
 internal fun DirectorySnapshot.projectList(project: String?): ProjectList {
     val counts =
-        entities.values
-            .mapNotNull { it.data as? EntityData.Session }
-            .filter { it.archivedAt == null }
-            .groupingBy { it.project }
+        sessions()
+            .filter { it.session.archivedAt == null }
+            .groupingBy { it.session.project }
             .eachCount()
     val all = ProjectChoice(null, "All projects", counts.values.sum())
     val projects =

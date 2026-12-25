@@ -93,6 +93,9 @@ private fun EntityData.Session.sentence() =
         else -> hold?.let { "In the background: ${it.reason}" }
     }
 
+/** What a row of a search says of a session that stands in no list. */
+internal const val OF_AUTOMATION = "Automation"
+
 /** The one mark at the end of a row. */
 internal enum class RowMark {
     NEEDS_YOU,
@@ -109,6 +112,8 @@ internal data class SessionRow(
     val revision: Long = 0,
     /** How many of its subagents run in sessions of their own. */
     val subagents: Int = 0,
+    val run: RunOf? = null,
+    val owner: SessionOwner? = null,
 ) {
     val title =
         with(session.title) {
@@ -145,7 +150,13 @@ internal data class SessionRow(
         watch: String? = session.pullRequest?.watch?.state,
         withProject: Boolean = true,
     ) =
-        listOfNotNull(isolatedTitle, project.takeIf { withProject }, agent, status.words)
+        listOfNotNull(
+                isolatedTitle,
+                OF_AUTOMATION.takeIf { owner is RunOf },
+                project.takeIf { withProject },
+                agent,
+                status.words,
+            )
             .joinToString() +
             (session.line?.let { ", ${revealHidden(it.text).text}" } ?: "") +
             (session.runningBelow()?.let { ", $it" } ?: "") +
@@ -183,12 +194,16 @@ internal fun DirectorySnapshot.sessionRow(entity: Entity): SessionRow? {
         project?.name?.oneLine() ?: "Unknown project",
         project?.path,
         if (session.archivedAt == null && session.pullRequest != null) entity.seq else 0,
+        run = runOf(entity.id),
+        owner = ownerOf(entity.id),
     )
 }
 
-internal fun DirectorySnapshot.sessions() =
+/** The person's own sessions, which every list of them starts from, or [all] of them. */
+internal fun DirectorySnapshot.sessions(all: Boolean = false) =
     entities.values
         .mapNotNull(::sessionRow)
+        .filter { all || it.owner == null }
         .sortedWith(compareByDescending<SessionRow> { it.session.lastActivity }.thenBy { it.id })
 
 internal fun ago(at: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): String {

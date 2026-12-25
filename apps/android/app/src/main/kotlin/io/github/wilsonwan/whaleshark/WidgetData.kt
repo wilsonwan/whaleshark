@@ -88,7 +88,7 @@ internal fun mergeSessions(
 
 /** The sessions a widget may show with one choice or another. */
 internal fun DirectorySnapshot.widgetSessions(machine: String, now: Long): List<WidgetSession> =
-    entities.values.mapNotNull(::sessionRow).mapNotNull { row ->
+    sessions().mapNotNull { row ->
         val session = row.session
         if (session.archivedAt != null || (session.snoozedUntil ?: 0) > now) return@mapNotNull null
         val asks = session.state == SessionState.NEEDS_YOU

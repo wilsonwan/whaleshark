@@ -4,6 +4,8 @@ import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+const val KEEP_RUNS = "keep-runs"
+
 fun fitsTitleInput(input: String) =
     input.length <= 2 * Limits.MAX_TITLE_INPUT_LENGTH &&
         input.codePointCount(0, input.length) <= Limits.MAX_TITLE_INPUT_LENGTH

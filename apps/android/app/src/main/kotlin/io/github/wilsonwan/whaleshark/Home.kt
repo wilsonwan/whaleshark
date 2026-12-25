@@ -155,11 +155,12 @@ internal fun HomePane(
     val focus = LocalFocusManager.current
     val several = sources.size > 1
     val shown = sources.filter(filter::shows)
+    val searching = !view.search.isNullOrBlank()
     val rows = shown.flatMap { source ->
         key(source.id) {
-            remember(source.directory, filter.project) {
+            remember(source.directory, filter.project, searching) {
                 source.directory
-                    .sessions()
+                    .sessions(all = searching)
                     .filter {
                         filter.project == null ||
                             it.session.project == filter.project.places[source.id]
