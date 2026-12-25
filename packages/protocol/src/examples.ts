@@ -3122,6 +3122,21 @@ const readApproval = {
   choices: [{ ...allowOnce, reach: "once" }, deny],
 };
 
+const toolsApproval = {
+  kind: "approval",
+  title: "Install the Android tools on office?",
+  asks: "Install the Android tools on office?",
+  more: "This accepts Google’s terms: https://developer.android.com/studio/terms",
+  reason:
+    "To run apps, office needs Google’s emulator. This happens once: 2.9 GB to download, about 14 GB on the disk.",
+  subject: { kind: "tool", name: "device_install_tools", input: null },
+  installs: "device-tools",
+  choices: [
+    { id: "accept", label: "Accept and install", allows: true },
+    { id: "later", label: "Not now", allows: false },
+  ],
+};
+
 const editsApproval = { ...editApproval, asks: "Edit 2 files?", edits: true };
 
 const toolApproval = {
@@ -3515,6 +3530,13 @@ export const itemExamples: readonly unknown[] = [
     kind: "request",
     request: "c8d2e6f0-5a7c-4d9e-8f1a-6b8c0d2e4f5a",
     details: editsApproval,
+    outcome: "open",
+  },
+  {
+    ...envelope(376),
+    kind: "request",
+    request: "d9e3f7a1-6b8d-4e0f-9a2b-7c9d1e3f5a6b",
+    details: toolsApproval,
     outcome: "open",
   },
   {

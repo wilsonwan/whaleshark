@@ -1,6 +1,7 @@
 import type { Device, DeviceList } from "@whaleshark/protocol";
 import type { SessionClock } from "../timeline.ts";
 import type { ActingCall } from "./agent-devices.ts";
+import { lackingIn, missingTools } from "./agent-setup.ts";
 import type { Devices } from "./devices.ts";
 import { DeviceRefused } from "./platform.ts";
 
@@ -43,7 +44,9 @@ async function within<T>(
   }
 }
 
-function chooseStart({ tools, devices, emulators }: DeviceList, wanted?: string): Device {
+function chooseStart(list: DeviceList, wanted?: string): Device {
+  const { tools, devices, emulators } = list;
+  if (lackingIn(list)?.for === "emulators") throw new DeviceRefused(missingTools);
   if (tools !== "ready" || !emulators)
     throw new DeviceRefused("This computer has no Android emulators.");
   if (emulators.problem)

@@ -85,6 +85,22 @@ export const deviceToolsMethods = {
   },
   "devices.cancelTools": { params: z.object({}), result: z.object({}) },
 };
+/** The tool with which an agent asks the person to install what the computer lacks. */
+export const installDeviceToolsName = "device_install_tools";
+
+/** Two sizes in the unit of the larger one, such as `0.9 of 2.9 GB`, or one such as `10 MB`. */
+export function inSize(bytes: number, of?: number): string {
+  const isLarge = (of ?? bytes) >= 1e9;
+  const inUnit = (size: number) => {
+    const number = size / (isLarge ? 1e9 : 1e6);
+    return isLarge && number < 9.95 ? number.toFixed(1) : String(Math.round(number));
+  };
+  return `${inUnit(bytes)}${of === undefined ? "" : ` of ${inUnit(of)}`} ${isLarge ? "GB" : "MB"}`;
+}
+
+/** Where Google shows the terms of its Android tools to everyone. */
+export const androidTermsAddress = "https://developer.android.com/studio/terms";
+
 export type MoreVersion = z.output<
   (typeof deviceToolsMethods)["devices.moreVersions"]["result"]
 >["versions"][number];

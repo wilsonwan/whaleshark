@@ -1,9 +1,8 @@
 import { useRef, useState } from "react";
-import type { MoreVersion } from "@whaleshark/protocol";
+import { inSize, type MoreVersion } from "@whaleshark/protocol";
 import type { Outcome } from "../sessions";
 import { Select } from "../ui/Select";
 import type { DevicePort } from "./source";
-import { inSize } from "./words";
 
 /** The versions of Android for a new emulator. Those to download are asked for once it opens. */
 export function AndroidVersion({

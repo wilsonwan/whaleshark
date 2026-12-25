@@ -3,6 +3,7 @@ import { open } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import type { Device, DeviceAct, DeviceKey, DeviceList, DevicePlace } from "@whaleshark/protocol";
 import type { SessionClock } from "../timeline.ts";
+import { installTools, lackingIn, missingTools, type SetupCall } from "./agent-setup.ts";
 import { startDevice } from "./agent-starts.ts";
 import { DeviceBusy } from "./device-use.ts";
 import type { Devices } from "./devices.ts";
@@ -71,6 +72,8 @@ export interface AgentDevicesOptions {
   clock: SessionClock;
   /** Where the agent of a session works. */
   folder(session: string): Promise<string>;
+  /** The name of this computer for the person. */
+  computer(): string;
 }
 
 const acts: Record<AgentAction["type"], DeviceAct> = {
@@ -141,6 +144,14 @@ export class AgentDevices {
 
   list(): Promise<DeviceList> {
     return this.#options.devices.list();
+  }
+
+  get computer(): string {
+    return this.#options.computer();
+  }
+
+  installTools(call: SetupCall): Promise<boolean> {
+    return installTools(this.#options.devices, call);
   }
 
   read(call: AgentCall): Promise<{ device: Device; screen: DeviceScreen }> {
@@ -346,9 +357,12 @@ export class AgentDevices {
 
 const keyOf = (session: string, device: string) => `${session} ${device}`;
 
-function choose({ tools, devices }: DeviceList, session: string, wanted?: string): Device {
+function choose(list: DeviceList, session: string, wanted?: string): Device {
+  const { tools, devices } = list;
   if (tools === "missing")
-    throw new DeviceRefused("This computer has no Android tools, so it has no devices.");
+    throw new DeviceRefused(
+      lackingIn(list) ? missingTools : "This computer has no Android tools, so it has no devices.",
+    );
   const named = devices.find(({ id }) => id === wanted);
   if (wanted !== undefined && !named)
     throw new DeviceRefused("No device has that id. See device_list.");

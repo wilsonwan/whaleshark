@@ -1,4 +1,5 @@
 import {
+  installDeviceToolsName,
   maxSessionLineLength,
   plainCommandWords,
   type Approval,
@@ -192,6 +193,7 @@ function changesText(
 
 function toolText(verb: string, name: string, scrub: Scrub): string {
   const [, server, tool] = /^mcp__(.+?)__(.+)$/su.exec(name) ?? [];
+  if (name.endsWith(installDeviceToolsName)) return "Installing the Android tools";
   return named(verb, server && tool ? `${tool} from ${server}` : name, `${verb} a tool`, scrub);
 }
 

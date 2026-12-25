@@ -1,3 +1,4 @@
+export { AgentToolsProgress, AgentToolsTerms } from "./AgentTools";
 export { BuildCard } from "./BuildCard";
 export { DevicesSession } from "./chosen";
 export { DeviceProvider } from "./context";

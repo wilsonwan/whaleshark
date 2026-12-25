@@ -15,16 +15,6 @@ export const systemOf = ({ platform, version }: Device) =>
 export const placeOf = (device: Device) =>
   [systemOf(device), device.connection && ways[device.connection]].filter(Boolean).join(" ");
 
-/** Two sizes in the unit of the larger one, such as `0.9 of 2.9 GB`, or one such as `10 MB`. */
-export function inSize(bytes: number, of?: number): string {
-  const isLarge = (of ?? bytes) >= 1e9;
-  const inUnit = (size: number) => {
-    const number = size / (isLarge ? 1e9 : 1e6);
-    return isLarge && number < 9.95 ? number.toFixed(1) : String(Math.round(number));
-  };
-  return `${inUnit(bytes)}${of === undefined ? "" : ` of ${inUnit(of)}`} ${isLarge ? "GB" : "MB"}`;
-}
-
 export const timeLeft = (seconds: number) =>
   seconds < 5400
     ? `${Math.max(1, Math.round(seconds / 60))} min left`
