@@ -197,7 +197,11 @@ export function testComputer(index: number, name: string, isLocal = false) {
       asked.push({ method, params });
       const answer = answers[method];
       if (!answer) return { outcome: "error", code: "internal", message: `No ${method}` };
-      return { outcome: "result", connection: on, result: answer(params as never) as never };
+      return {
+        outcome: "result",
+        connection: on,
+        result: (await Promise.resolve(answer(params as never))) as never,
+      };
     },
     upload: async () => ({ outcome: "failure", reason: "not_connected" }),
     retry() {},

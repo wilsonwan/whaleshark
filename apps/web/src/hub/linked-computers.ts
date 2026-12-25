@@ -613,6 +613,19 @@ export function createLinkedComputers({ hub, machines, storage }: LinkedComputer
       look();
     },
 
+    /**
+     * Asks a computer that shares its work where a new session has the most room. Undefined when
+     * the connection ended.
+     */
+    async choose(computer: string, wanted: Omit<Params<"computerLinks.choose">, "hub">) {
+      const one = openLinks().get(computer);
+      const hub = one?.state.hub;
+      if (!one || !hub) return undefined;
+      const reply = await ask(one, "computerLinks.choose", { hub, ...wanted });
+      if ("result" in reply) return reply.result;
+      return reply.problem && { state: "none" as const, message: reply.problem.message };
+    },
+
     /** The person agrees here to what another device switched on. It changes nothing there. */
     confirm(computer: string, switches: readonly LinkSwitch[]) {
       const one = openLinks().get(computer);

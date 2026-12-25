@@ -937,6 +937,16 @@ const computerLinksExamples = {
     result: [{}],
   },
   "computerLinks.allow": { params: [{ computer: lampId }], result: [{}] },
+  "computerLinks.choose": {
+    params: [
+      { hub: kilnId, ticket: "0d5f7a1c", project: "p1", agent: "codex", among: [kilnId, lampId] },
+    ],
+    result: [
+      { state: "chosen", computer: lampId },
+      { state: "waiting", place: 2 },
+      { state: "none", message: "Kiln does not have the folder" },
+    ],
+  },
 };
 const hubArrivals = [{ epoch: hubEpoch, notices: hubKept }];
 const phonePairings = [

@@ -32,7 +32,7 @@ const chosen = (...candidates: Candidate[]) => choose(candidates, wanted);
 
 test.each([
   ["cannot be reached", null, "Attic cannot be reached now"],
-  ["has not the project", { projects: [] }, "Attic does not have the project"],
+  ["has not the project", { projects: [] }, "Attic does not have the folder"],
   ["has not the agent", { agents: [] }, "codex is not ready on Attic"],
   [
     "is not signed in",

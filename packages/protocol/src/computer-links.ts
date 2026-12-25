@@ -6,7 +6,8 @@ import {
   pinnedKeysSchema,
   plainNameSchema,
 } from "./computers.ts";
-import { maxMachineNameLength, serverIdSchema } from "./directory.ts";
+import { agentIdSchema } from "./agent-identity.ts";
+import { entityIdSchema, maxMachineNameLength, serverIdSchema } from "./directory.ts";
 import { maxHubMembers, maxHubWaitMs } from "./hub.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { permissionModeSchema } from "./permissions.ts";
@@ -139,6 +140,30 @@ export const computerLinksMethods = {
   "computerLinks.end": {
     params: z.object({ computer: serverIdSchema, out: z.boolean().optional() }),
     result: z.object({}),
+  },
+  /**
+   * Chooses the computer with the most room for a new session of a person, on a server that shares
+   * the work. It answers within a few seconds: `waiting` when all are full, and a call with the same
+   * ticket then keeps the place in line.
+   */
+  "computerLinks.choose": {
+    params: z.object({
+      hub: serverIdSchema,
+      ticket: z.string().regex(/^[A-Za-z0-9-]{8,64}$/),
+      /** A project of this server, which the others know by what it has in common. */
+      project: entityIdSchema,
+      agent: agentIdSchema,
+      /** Where the client can start it. Others are left out. */
+      among: z
+        .array(serverIdSchema)
+        .min(1)
+        .max(maxHubMembers + 1),
+    }),
+    result: z.discriminatedUnion("state", [
+      z.object({ state: z.literal("chosen"), computer: serverIdSchema }),
+      z.object({ state: z.literal("waiting"), place: z.int().min(1).max(1000) }),
+      z.object({ state: z.literal("none"), message: boundedText(2000) }),
+    ]),
   },
   "computerLinks.allow": { params: z.object({ computer: serverIdSchema }), result: z.object({}) },
 };

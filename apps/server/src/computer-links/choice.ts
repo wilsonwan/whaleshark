@@ -16,6 +16,8 @@ export interface Wanted {
   /** Undefined when only this computer has the project, or the work that the session begins at. */
   project: string | undefined;
   agent: string;
+  /** The only computers that count. All of them when absent. */
+  among?: readonly string[];
 }
 
 export type Choice =
@@ -39,7 +41,7 @@ function outBecause({ name, isHere, described }: Candidate, wanted: Wanted): str
   if (!isHere && !projects.some(({ key }) => key === wanted.project))
     return wanted.project === undefined
       ? `${name} cannot get this work`
-      : `${name} does not have the project`;
+      : `${name} does not have the folder`;
   const agent = agents.find(({ id }) => id === wanted.agent);
   if (!agent?.isReady) return `${wanted.agent} is not ready on ${name}`;
   if (agent.isAtLimit) return `${wanted.agent} is at its limit on ${name}`;

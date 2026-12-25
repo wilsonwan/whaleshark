@@ -72,11 +72,11 @@ export class Sharing {
     const askedAt = ++this.#moment;
     const own = here();
     const places = [
-      { ...own, isHere: true, asked: describeHere() },
-      ...linked().map((one) => ({ ...one, isHere: false, asked: describe(one.computer) })),
-    ];
+      { ...own, isHere: true, asks: describeHere },
+      ...linked().map((one) => ({ ...one, isHere: false, asks: () => describe(one.computer) })),
+    ].filter(({ computer }) => wanted.among?.includes(computer) ?? true);
     const candidates = await Promise.all(
-      places.map(async ({ asked, ...one }) => ({ ...one, described: await asked })),
+      places.map(async ({ asks, ...one }) => ({ ...one, described: await asks() })),
     );
     const choice = choose(
       candidates.map((one): Candidate => ({

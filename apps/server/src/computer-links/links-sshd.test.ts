@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 import { hubLeadWord } from "../hub/program.ts";
@@ -38,6 +38,35 @@ describe.skipIf(withoutSshd)("Linked computers", { timeout: 90_000 }, () => {
     expect(await state()).toMatchObject({ ...set, atOnce: { ...atOnce, chosen: 3 } });
     await press({ app }, hub, { atOnce: null });
     expect(await state()).toMatchObject({ ...set, atOnce });
+  });
+
+  test("a person's app hears where a new session has room, only on a computer that shares", async () => {
+    await startHub("phones-agents");
+    const app = await connect();
+    await chooseItself(app);
+    const hub = await serverId(app);
+    const path = join(root, "atlas");
+    mkdirSync(path);
+    const { project } = await app.client.call("projects.add", { path });
+    const choose = (change: object = {}) =>
+      app.client.call("computerLinks.choose", {
+        hub,
+        ticket: "0d5f7a1c",
+        project: project.id,
+        agent: "fake",
+        among: [hub],
+        ...change,
+      });
+    await expect(choose()).rejects.toThrow("does not share");
+    await press({ app }, hub, { shares: true });
+    expect(await choose()).toEqual({ state: "chosen", computer: hub });
+    expect(await choose({ agent: "nobody" })).toMatchObject({ state: "none" });
+    await expect(choose({ project: "gone" })).rejects.toThrow("No project");
+    await press({ app }, hub, { turn: "never" });
+    expect(await choose()).toMatchObject({
+      state: "none",
+      message: expect.stringContaining("never chosen by itself"),
+    });
   });
 
   test("nothing is linked before both switches are on, and off ends it on both sides", async () => {
