@@ -14,6 +14,9 @@ on all your computers, so that you set one up only once.
 A hub can also lead your devices to a computer that they cannot reach directly. That is off until you
 [switch it on](#reach-a-computer-through-the-hub).
 
+The hub also makes the links with which [someone can watch a session](guests.md) in a browser. That is
+off too, until you switch it on.
+
 You do not need a hub. Without one, everything works as before.
 
 ## Which computer to choose

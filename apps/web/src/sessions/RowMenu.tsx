@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { contextLevel, contextPercent } from "../agent-line";
+import { ShareItem } from "../guests";
 import { showToolsTab, toolTabIcons, type ToolTab } from "../shell";
 import { openTerminals } from "../terminals";
 import { cx } from "../ui/classes";
@@ -161,6 +162,7 @@ export function RowMenuItems({
       ) : null}
       <MenuSeparator />
       {children}
+      <ShareItem session={session} invoker={invoker} />
       <WorktreeItems session={session} invoker={invoker} />
       <MenuItem
         icon={<Info />}

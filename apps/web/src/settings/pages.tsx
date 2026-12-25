@@ -23,6 +23,7 @@ import type { ReactNode } from "react";
 import { AgentsPage } from "../agents";
 import type { DesktopPlatform } from "../desktop";
 import { DiagnosticsPage } from "../diagnostics";
+import { GuestSettings } from "../guests";
 import { HubPage } from "../hub";
 import { LicencesPage, OwnLicencePage } from "../licences";
 import { McpPage } from "../mcp";
@@ -169,7 +170,7 @@ const categories: readonly Category[] = [
         title: "Hub",
         terms: "phone notifications notices always on server collect sleep background",
         holdsAll: true,
-        render: () => <HubPage />,
+        render: () => <HubPage guests={<GuestSettings />} />,
       },
       {
         id: "windows",

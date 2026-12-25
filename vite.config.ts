@@ -33,6 +33,7 @@ const storedButNoSetting = [
   "apps/web/src/changes/comments.ts",
   "apps/web/src/changes/seen.ts",
   "apps/web/src/composer/draft-store.ts",
+  "apps/web/src/guests/names.ts",
   "apps/web/src/hub/choice.ts",
   "apps/web/src/layout/layout.ts",
   "apps/web/src/new-session/favorites.ts",

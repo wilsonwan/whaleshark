@@ -4,6 +4,7 @@ import { PicturesSession } from "../pictures";
 import { ReadingSession, ReadingFollower } from "../read-aloud";
 import { useCapabilities } from "../new-session";
 import { useModelList } from "../new-session/models";
+import { GuestEye } from "../guests";
 import { MessageActionsContext, useMessageActions, WentBack } from "../going-back";
 import { canHaveSideChat } from "../side-chat";
 import { askInSideChat, machineOf, useAsk, type Excerpt } from "../composer";
@@ -690,6 +691,7 @@ export function Timeline({
           now={now}
           onOpen={goTo}
         />
+        <GuestEye session={session} />
       </PageHeader>
       {pulls.length > 0 && <PullsReader session={session} onRead={setLinks} />}
       <WayButtons
