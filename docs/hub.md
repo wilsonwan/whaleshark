@@ -14,6 +14,9 @@ on all your computers, so that you set one up only once.
 A hub can also lead your devices to a computer that they cannot reach directly. That is off until you
 [switch it on](#reach-a-computer-through-the-hub).
 
+It can also bring your computers together, so that
+[one may work on another](#let-your-computers-work-for-each-other). That is off as well.
+
 The hub also makes the links with which [someone can watch a session](guests.md) in a browser. That is
 off too, until you switch it on.
 
@@ -147,6 +150,36 @@ Switch it off, remove a computer, or turn off the hub, and the connections throu
 switch it on again for a computer, your app must be able to reach that computer directly once. So when
 the app is connected through the hub at that moment, it asks first and names the computers.
 
+## Let your computers work for each other
+
+You can link your computers, so that one may start work on another and follow it. For now this makes
+the link only. The tools with which an agent uses it are not there yet.
+
+Open **Settings**, then **Hub**. Each computer has two switches under **Work on other computers**. Both
+are off until you switch them on:
+
+- **Its agents may use my other computers**: work may go out from this computer.
+- **Takes work from my other computers**: work may come in to this computer.
+
+A link goes one way, from a computer with the first switch on to one with the second switch on. For both
+ways, switch on both on both computers. A link is not passed on: when the laptop may use the desktop,
+and the desktop may use the server, the laptop may not use the server through the desktop.
+
+- **You switch it on in an app.** The app must be connected to both computers once, because it gives each
+  the key of the other. It says so while it waits for one of them.
+- **Another of your devices asks first.** It makes no link for a switch that was not pressed in it before
+  you press **Use it in this app** there.
+- **Switching off works at once** on each computer that is connected, and ends what is open. A computer
+  that is away hears of it when it is next connected. The other side has closed its door by then, so
+  nothing goes through in the meantime.
+- **The computers find each other by themselves**: on the same network, through Tailscale, or through the
+  hub. The way through the hub needs **Reach my computers through the hub**.
+- **A computer that takes work** needs an SSH server, and cannot be the Linux of a Windows computer for
+  now.
+
+Choose with care which computers may use the others. An agent on a computer whose first switch is on
+can reach further than that computer. This counts most for the hub itself.
+
 ## What the hub can see and do
 
 - The hub sees the titles and short texts of the notices, and which computer sent them.
@@ -157,9 +190,18 @@ the app is connected through the hub at that moment, it asks first and names the
 - When MCP servers run on it, the hub also sees what the agents on your computers send to these servers,
   and what the servers return. It keeps their keys and sign-ins. It keeps nothing of the calls, only
   which computer last used which server, and when.
-- A computer that has joined can do three things on the hub, and only in its own name: hand over notices,
-  use the MCP servers that you allow it, and let the hub lead your devices to it. It cannot open the
+- A computer that has joined can do four things on the hub, and only in its own name: hand over notices,
+  use the MCP servers that you allow it, let the hub lead your devices to it, and be led to another
+  computer that has joined. It cannot open the
   hub, read the notices of others, change the list of servers or read their keys.
+- When you [link your computers](#let-your-computers-work-for-each-other), the hub can lead one to
+  another. It sees which computer reaches which, when, and how much goes through, and not what that is.
+  Each of the two computers knows the key of the other from your app and not from the hub. So the hub
+  cannot take the place of one of them, and cannot start, read or change anything there. That is
+  different when you let the agents of the hub itself use your other computers: whoever controls the hub
+  can then do the same.
+- To lead them, the hub lets a computer that has joined knock at the SSH server of another one that has
+  **Reach my computers through the hub** on. It gets no further than the sign-in there without a key.
 
 So someone who takes over your hub can read these notices, hold them back, or invent some. They can also
 read and change what goes to and from the MCP servers there, and use the keys of these servers. The hub
@@ -170,7 +212,9 @@ comes from the computer where the session runs. When a notice surprises you, ope
 shows what the computer itself says.
 
 Each computer makes a key of its own for this and never sends the private half. The hub keeps the
-public half in `~/.ssh/authorized_keys`, on a line that allows nothing but these three things.
+public half in `~/.ssh/authorized_keys`, on a line that allows nothing but these four things. A
+computer that takes work keeps one such line for each computer that may use it. That line runs one
+program of Whaleshark and nothing else: no terminal, no files and no other connections.
 [Tailscale SSH](#when-the-hub-uses-tailscale-ssh) does not read this file and goes by the rules of your
 tailnet.
 

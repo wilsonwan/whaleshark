@@ -4,11 +4,11 @@ const keyType = "ssh-ed25519";
 export const publicKeyBytes = 32;
 
 export interface OwnLine {
-  kind: "pair" | "phone" | "hub";
+  kind: "pair" | "phone" | "hub" | "link";
   id: string;
   /** The key as `authorized_keys` holds it. */
   key: string;
-  /** What the key of a computer that joined this hub runs. */
+  /** What the key of another computer runs here. */
   command?: string;
 }
 
@@ -16,8 +16,8 @@ const key = "(AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43})";
 const pairLine = new RegExp(
   `^restrict,expiry-time="\\d{14}Z?",command="([^"]*)" ${keyType} ${key} whaleshark-pair-([0-9a-f]{12})-([0-9a-f]{32})$`,
 );
-const hubLine = new RegExp(
-  `^restrict,command="([^"]*)" ${keyType} ${key} whaleshark-hub-([0-9a-f]{12})-([0-9a-f]{32})$`,
+const computerLine = new RegExp(
+  `^restrict,command="([^"]*)" ${keyType} ${key} whaleshark-(hub|link)-([0-9a-f]{12})-([0-9a-f]{32})$`,
 );
 const phoneLine = new RegExp(`^restrict,.* ${keyType} ${key} whaleshark-phone-([0-9a-f]{32})$`);
 
@@ -77,15 +77,19 @@ export function pairLineText(input: {
   return line;
 }
 
-/** The key of a computer that joined this hub: it can run `command` and nothing else. */
-export function hubLineText(input: {
+/**
+ * The key of another computer, which joined this hub or may give work to this one. It can run
+ * `command` and nothing else.
+ */
+export function computerLineText(input: {
+  kind: "hub" | "link";
   id: string;
   instance: string;
   publicKey: Uint8Array;
   command: string;
 }): string {
-  const { id, instance, publicKey, command } = input;
-  const line = `restrict,command="${command}" ${keyType} ${encodedKey(publicKey)} whaleshark-hub-${instance}-${id}`;
+  const { kind, id, instance, publicKey, command } = input;
+  const line = `restrict,command="${command}" ${keyType} ${encodedKey(publicKey)} whaleshark-${kind}-${instance}-${id}`;
   if (!parseOwnLine(line, instance)) throw new Error("The line for authorized_keys is not valid");
   return line;
 }
@@ -102,11 +106,11 @@ export function parseOwnLine(line: string, instance: string): OwnLine | undefine
       ? { kind: "phone", id: id!, key: encoded! }
       : undefined;
   }
-  const hub = hubLine.exec(line);
-  if (hub) {
-    const [, command, encoded, owner, id] = hub;
-    return owner === instance && command!.includes(` hub-take ${id}`)
-      ? { kind: "hub", id: id!, key: encoded!, command: command! }
+  const computer = computerLine.exec(line);
+  if (computer) {
+    const [, command, encoded, name, owner, id] = computer;
+    return owner === instance && command!.includes(` ${name}-take ${id}`)
+      ? { kind: name === "hub" ? "hub" : "link", id: id!, key: encoded!, command: command! }
       : undefined;
   }
   const [, command, encoded, owner, id] = pairLine.exec(line) ?? [];

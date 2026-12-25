@@ -42,11 +42,20 @@ export const reachSocketName = "reach.sock";
 export const hubGuestsWord = "hub-guests";
 export const guestsSocketName = "guests.sock";
 
+/** What a computer asks the program for to be led to the SSH server of a linked computer. */
+export const hubLeadWord = "hub-lead";
+export const leadSocketName = "lead.sock";
+/** The most computers that the hub leads one computer to at once. */
+export const maxLeads = 8;
+/** The socket in the data folder of a computer that takes work from linked ones. */
+export const linksSocketName = "links.sock";
+
 /** The words that lead to a socket of the server. */
 export const hubSockets: ReadonlyMap<string | undefined, string> = new Map([
   [hubMcpWord, hubSocketName],
   [hubReachWord, reachSocketName],
   [hubGuestsWord, guestsSocketName],
+  [hubLeadWord, leadSocketName],
 ]);
 
 const memberPrefix = "WHALESHARK-MEMBER 1 ";

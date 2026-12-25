@@ -1,11 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { hostname, userInfo } from "node:os";
+import { hostname } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import {
   errorCode,
   hubNoticeSchema,
-  listedUserSchema,
-  maxComputerAddresses,
   maxHubMembers,
   type HubMember,
   type HubState,
@@ -19,12 +17,12 @@ import type { GuestNotice } from "../guests/own-copy.ts";
 import { MethodError } from "../method-error.ts";
 import { AuthorizedKeys, KeysFileError } from "../phones/authorized-keys.ts";
 import { computerName } from "../phones/code.ts";
-import { encodedKey, hubLineText, instanceOf, type OwnLine } from "../phones/key-lines.ts";
+import { encodedKey, computerLineText, instanceOf, type OwnLine } from "../phones/key-lines.ts";
 import type { PhonesOptions } from "../phones/phones.ts";
 import { hubTakeCommand } from "../phones/program.ts";
-import { systemSsh } from "../phones/ssh.ts";
 import type { SessionClock } from "../timeline.ts";
-import { admitProblem, type AdmitProblem } from "./admit-problems.ts";
+import type { AdmitProblem } from "./admit-problems.ts";
+import { findOwnSsh, noAddress } from "./own-ssh.ts";
 import { HubNotices } from "./notices.ts";
 
 /** A person sees them on a page, so more than this many are no use. */
@@ -304,23 +302,11 @@ export class Keeper {
       return { message: `Another computer of this hub uses the key of ${name}.` };
 
     const { signal } = this.#stop;
-    const ssh = account.ssh ?? systemSsh;
-    const user = account.user ?? userInfo().username;
-    const problem = admitProblem(computerName(hostname(), displayName()), user, account.home);
-    if (!listedUserSchema.safeParse(user).success) return problem("user");
-    const server = await ssh.find(undefined, signal);
-    if (!server) return problem("no-ssh");
-    if (server === "blocked") return problem("blocked");
-    if (!server.software.startsWith("OpenSSH_")) return problem("not-openssh");
-    const own = await ssh.scan(server, signal);
-    if (own === "missing") return problem("no-keyscan");
-    if (!own.length) return problem("blocked");
-    const reachable = await ssh.reachable(server.port, signal);
-    if (!reachable.length) return problem("no-address");
-    const addresses = [...reachable]
-      .sort((a, b) => Number(b.tailnet) - Number(a.tailnet))
-      .slice(0, maxComputerAddresses)
-      .map(({ address, port }) => ({ address, port }));
+    const hubName = computerName(hostname(), displayName());
+    const found = await findOwnSsh(account, hubName, signal);
+    if ("message" in found) return found;
+    const { user, addresses, accepts } = found;
+    if (!addresses.length) return noAddress(account, hubName);
 
     this.#checkStill(computer);
     const known = members.find((member) => member.computer === computer);
@@ -331,7 +317,8 @@ export class Keeper {
     }
     const id = randomBytes(16).toString("hex");
     const publicKey = Buffer.from(key, "base64");
-    const line = hubLineText({
+    const line = computerLineText({
+      kind: "hub",
       id,
       instance: this.#instance,
       publicKey,
@@ -344,8 +331,8 @@ export class Keeper {
     });
     let isIn = false;
     try {
-      const taken = await ssh.accepts(server, own, user, line, signal);
-      if (taken === "no-keys" || taken === "refused" || taken === "blocked") return problem(taken);
+      const refused = await accepts(line);
+      if (refused) return refused;
       this.#checkStill(computer);
       const now = clock.now();
       db.prepare(
@@ -389,7 +376,7 @@ export class Keeper {
         if (line.command === command) continue;
         this.#keys.change({
           remove: (one) => one.kind === "hub" && one.id === id,
-          add: hubLineText({ id, instance: this.#instance, publicKey, command }),
+          add: computerLineText({ kind: "hub", id, instance: this.#instance, publicKey, command }),
         });
       }
       if (lines.size)

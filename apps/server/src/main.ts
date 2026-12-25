@@ -11,6 +11,9 @@ if (command === "attach") {
 } else if (command === "hub-take") {
   const { runHubTakeCommand } = await import("./hub/take-command.ts");
   await runHubTakeCommand(args);
+} else if (command === "link-take") {
+  const { runLinkTakeCommand } = await import("./hub/take-command.ts");
+  await runLinkTakeCommand(args);
 } else if (command === "hold") {
   const { runHold } = await import("./hold.ts");
   await runHold(args);

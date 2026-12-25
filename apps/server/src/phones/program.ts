@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { findRunningBundle } from "../bundle/install.ts";
 import { nodeFileName } from "../bundle/manifest.ts";
 import { exitCode } from "../exit.ts";
-import { hubTakeLine } from "../hub/program.ts";
+import { hubTakeLine, maxLeads } from "../hub/program.ts";
 import { defaultDataDir } from "../paths.ts";
 import { programDir } from "../service.ts";
 
@@ -56,8 +56,13 @@ function start(name: string, { node, entry, dataDir }: PhoneProgram, id: string)
   return `exec ${word(node)} ${word(entry)} ${name} ${id}${option}`;
 }
 
-/** How many programs one computer that joined the hub can run there at once. */
-export const maxHubPrograms = 4;
+/**
+ * How many programs one computer that joined the hub can run there at once: four of its own, and
+ * one for each linked computer that the hub leads it to.
+ */
+export const maxHubPrograms = 4 + maxLeads;
+/** Its line, and one that has not noticed yet that it ended. */
+const maxLinkPrograms = 3;
 
 /**
  * Prints the process group of each process that has `id` among its arguments. The SSH server
@@ -73,13 +78,22 @@ export const pairCommand = (program: PhoneProgram, id: string) =>
   `sh -c '${start("pair", program, id)}'`;
 
 /** Free of double quotes, because earlier versions do not know a line with one as their own. */
-export function hubTakeCommand(
-  program: PhoneProgram,
-  id: string,
-  platform: NodeJS.Platform = process.platform,
+function limited(
+  name: string,
+  max: number,
+  { program, id, platform }: { program: PhoneProgram; id: string; platform: NodeJS.Platform },
 ): string {
   const count = `n=$(${groupsWith(id, platform)} | sort -u | wc -l)`;
   const refuse = `{ echo ${hubTakeLine("busy").trim()}; exit ${exitCode.failed}; }`;
-  const run = start("hub-take", program, id);
-  return `sh -c '${count}; [ $n -ge 1 ] && [ $n -le ${maxHubPrograms} ] || ${refuse}; ${run}'`;
+  return `sh -c '${count}; [ $n -ge 1 ] && [ $n -le ${max} ] || ${refuse}; ${start(name, program, id)}'`;
 }
+
+export const hubTakeCommand = (
+  program: PhoneProgram,
+  id: string,
+  platform: NodeJS.Platform = process.platform,
+): string => limited("hub-take", maxHubPrograms, { program, id, platform });
+
+/** What the key of a computer runs that may give work to this one. */
+export const linkTakeCommand = (program: PhoneProgram, id: string): string =>
+  limited("link-take", maxLinkPrograms, { program, id, platform: process.platform });

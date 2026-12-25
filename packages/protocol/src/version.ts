@@ -8,6 +8,7 @@ import {
   guestsOutsideFeature,
 } from "./guests.ts";
 import { changeNoticesFeature } from "./notifications.ts";
+import { computerLinksFeature } from "./computer-links.ts";
 import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
 import { imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
@@ -84,6 +85,7 @@ export const supportedFeatures: readonly string[] = [
   gitHubRepositoriesFeature,
   hubFeature,
   hubMcpFeature,
+  computerLinksFeature,
   recordFeature,
   diagnosticsFeature,
   recordReceiverFeature,
@@ -245,6 +247,7 @@ export const serverFeatures: readonly string[] = [
   gitHubRepositoriesFeature,
   hubFeature,
   hubMcpFeature,
+  computerLinksFeature,
   hubReachFeature,
   imageReadFeature,
   sessionPortsFeature,
