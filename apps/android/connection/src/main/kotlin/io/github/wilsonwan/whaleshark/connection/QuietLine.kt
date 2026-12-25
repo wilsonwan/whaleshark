@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark.connection
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelChildren
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** An open connection that sends only what it is told to. */
@@ -72,30 +74,64 @@ class QuietLine(private val parts: ConnectionParts, private val features: List<S
                     parts.appVersion,
                     parts.limits.copy(keepAlive = NoKeepAlive),
                 )
-            var last: AttachResult.Failure? = null
-            for (address in entry.addresses.sortedByDescending { it == lastGood }) {
-                when (val result = attacher.attachTo(entry, address, person = false)) {
-                    is AttachResult.Attached -> {
-                        lastGood = address
-                        return@coroutineScope converse(entry.name, result, work)
-                    }
-                    is AttachResult.Unreachable -> last = last ?: result
-                    is AttachResult.Failure -> {
-                        val reason = (result as? AttachResult.NeedsPerson)?.reason
-                        if (reason !is NeedsPersonReason.HostKeyChanged)
-                            return@coroutineScope QuietEnd.Refused(result)
-                        if (last !is AttachResult.NeedsPerson) last = result
-                    }
-                }
-            }
-            QuietEnd.Refused(checkNotNull(last))
+            hold(entry, attacher, work)
         }
 
+    private suspend fun hold(
+        entry: MachineEntry,
+        attacher: Attacher,
+        work: suspend (QuietConnection) -> Unit,
+    ): QuietEnd {
+        val kept = withContext(Dispatchers.IO) { parts.learnedWays?.of(entry.id) } ?: Learned()
+        val learned = kept.copy(last = lastGood ?: kept.last)
+        val refused = mutableSetOf<Address>()
+        while (true) {
+            val routes = parts.routes(entry, learned, Road(parts.client), refused)
+            val tried =
+                race(routes, person = false) { route, _ ->
+                    attacher.attachVerified(
+                        entry,
+                        route.address,
+                        person = false,
+                        road = route.road,
+                    )
+                }
+            val (address, road) = tried.last().route.let { it.address to it.road }
+            val attached =
+                tried.last().result as? AttachResult.Attached
+                    ?: return QuietEnd.Refused(tried.failure())
+            val expected = learned.server.takeIf { road.isLearned }
+            val end = converse(entry.name, attached, expected, work)
+            if (end != null) {
+                lastGood = address
+                return end
+            }
+            refused += address
+        }
+    }
+
+    private fun List<Tried>.failure(): AttachResult.Failure {
+        last()
+            .takeIf { it.hasAnswered }
+            ?.let {
+                return it.result as AttachResult.Failure
+            }
+        val given = filter { !it.route.road.isLearned }.map { it.result as AttachResult.Failure }
+        return given.find { it !is AttachResult.Unreachable && !it.isChangedKey() }
+            ?: given.find { it.isChangedKey() }
+            ?: given.first()
+    }
+
+    private fun AttachResult.Failure.isChangedKey() =
+        (this as? AttachResult.NeedsPerson)?.reason is NeedsPersonReason.HostKeyChanged
+
+    /** Null when another server than the [expected] one answered. */
     private suspend fun converse(
         name: String,
         attached: AttachResult.Attached,
+        expected: String?,
         work: suspend (QuietConnection) -> Unit,
-    ): QuietEnd {
+    ): QuietEnd? {
         val carrier = attached.carrier
         val session = ProtocolSession(carrier, { name }, parts.appVersion, features = features)
         val arrivals = MutableSharedFlow<Event>()
@@ -103,11 +139,12 @@ class QuietLine(private val parts: ConnectionParts, private val features: List<S
             return coroutineScope {
                 launch { session.watchCarrier() }
                 launch { session.read(arrivals) }
-                val open = withTimeoutOrNull(attached.timeLeft) { session.start(null) }
+                val open = withTimeoutOrNull(attached.timeLeft) { session.start(null, expected) }
                 if (open == null)
                     session.end(SessionEnd.Ended(parts.limits.unansweredMessage(name)))
                 val end =
-                    if (open == null) session.awaitEnd().quiet()
+                    if (open == null)
+                        session.awaitEnd().takeUnless { it is SessionEnd.OtherServer }?.quiet()
                     else converse(Open(session, arrivals, open.features), session, work)
                 coroutineContext.cancelChildren()
                 end

@@ -81,6 +81,8 @@ data class AttachLimits(
     val connect: Duration = 15.seconds,
     /** The part of [connect] that is left to the address when the hub leads there. */
     val connectBeforeHub: Duration = 4.seconds,
+    /** As [connect], for an address that the server told. The computer may have left it since. */
+    val connectLearned: Duration = 8.seconds,
     val hostKeyAnswer: Duration = 2.minutes,
     val backgroundSignIn: Duration = 30.seconds,
     /**

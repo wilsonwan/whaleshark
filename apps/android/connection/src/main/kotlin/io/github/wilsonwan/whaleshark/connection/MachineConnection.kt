@@ -5,20 +5,24 @@ import io.github.wilsonwan.whaleshark.protocol.AppRecord
 import io.github.wilsonwan.whaleshark.protocol.AppStep
 import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
+import io.github.wilsonwan.whaleshark.protocol.Computers
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hub
+import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.PortStream
 import io.github.wilsonwan.whaleshark.protocol.PortStreams
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import java.io.IOException
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -46,6 +50,12 @@ import kotlinx.serialization.json.JsonObject
 
 private val NOT_INSTALLED_CHECK = 5.minutes
 private val LASTING_CONNECTION = 60.seconds
+
+/** How long a connection over a local network has to show that it survived a change of network. */
+private val LEFT_NETWORK_LIMIT = 1_500.milliseconds
+
+/** The wait before all ways are tried again when another computer answered at an address. */
+private val OTHER_WAYS_CHECK = 30.seconds
 
 /** A server that was just installed or replaced may take this long to answer. */
 internal val START_LIMIT = 60.seconds
@@ -80,8 +90,10 @@ class ConnectionParts(
     /** Draws what the server wants checked. Without it the app offers no such checks. */
     val visuals: VisualDrawing? = null,
     val hubWays: HubWays = HubWays(),
-    /** Says why nothing takes a TCP connection at an address, or null when something does. */
-    val knock: suspend (Address) -> UnreachableKind? = ::knockAt,
+    /** Without it, only the addresses of the entries are used. */
+    val learnedWays: LearnedWays? = null,
+    /** Whether an address that a server told may be used now. */
+    val acceptsWay: (Address) -> Boolean = ::leadsElsewhere,
 )
 
 /**
@@ -169,6 +181,8 @@ internal constructor(
             Outcome
 
         class Ended(val end: SessionEnd, val lasted: Boolean, val target: VerifiedTarget?) : Outcome
+
+        data object OtherServer : Outcome
     }
 
     private class Connected(
@@ -184,7 +198,15 @@ internal constructor(
     private val mutableOutput = MutableSharedFlow<TerminalOutput>()
     private val backOff = BackOff(parts.random)
     private var nextConnection = 0L
-    @Volatile private var lastGood: Address? = null
+    @Volatile private var learned = Learned()
+    /** Learned addresses at which another server answered. */
+    private val refused = mutableSetOf<Address>()
+    /** The address in use, but not while the hub leads there. */
+    @Volatile private var inUse: Address? = null
+    private val mutableWays = MutableStateFlow(waysTo(learned))
+
+    /** The addresses of the entry, then those that the server told. */
+    val ways: StateFlow<List<Way>> = mutableWays.asStateFlow()
     private var reader: Job? = null
     private var startLimit: Job? = null
     @Volatile private var session: ProtocolSession? = null
@@ -239,13 +261,17 @@ internal constructor(
             val changed = mutableListOf<NeedsPersonReason.HostKeyChanged>()
             var last: AttachResult.Failure? = null
             var before: Road? = null
-            for ((address, road) in setupRoutes(required?.address)) {
+            var isDecided = false
+            for (route in setupRoutes(required)) {
+                val (address, road) = route.address to route.road
                 ensureActive()
-                if (changed.isNotEmpty() && road !== before) break
+                if (changed.isNotEmpty() && road.throughHub != before?.throughHub) break
                 before = road
+                if (isDecided && !road.isLearned) continue
                 when (val login = attacher.signIn(named, address, person, required?.key, road)) {
                     is Login.Ready -> {
-                        val target = VerifiedTarget(identity, entry, address, login.key)
+                        val target =
+                            VerifiedTarget(identity, entry, address, login.key, login.pinnedAt)
                         val setup =
                             SetupConnection(
                                 login.connection,
@@ -265,6 +291,7 @@ internal constructor(
                     }
                     is Login.Refused -> {
                         val failure = login.failure
+                        if (road.isLearned && required == null) continue
                         if (
                             failure !is AttachResult.Unreachable || !road.throughHub || last == null
                         )
@@ -281,7 +308,7 @@ internal constructor(
                                 continue
                             }
                         }
-                        if (failure !is AttachResult.Unreachable) break
+                        if (failure !is AttachResult.Unreachable) isDecided = true
                     }
                 }
             }
@@ -465,8 +492,32 @@ internal constructor(
             }
         }
 
+    private fun waysTo(learned: Learned) =
+        entry.addresses.map { Way(it, wayKind(it.host)) } +
+            learned.addresses.map { Way(it, wayKind(it.host), isLearned = true) }
+
+    /** Another file than the last one written holds nothing new, so a failure is no problem. */
+    private suspend fun learn(next: Learned) {
+        if (next == learned) return
+        learned = next
+        mutableWays.value = waysTo(next)
+        val kept = parts.learnedWays ?: return
+        withContext(fileDispatcher) {
+            try {
+                kept.keep(entry.id, next)
+            } catch (_: IOException) {}
+        }
+    }
+
+    private suspend fun readLearned() {
+        val kept = parts.learnedWays ?: return
+        learned = withContext(fileDispatcher) { kept.of(entry.id) }
+        mutableWays.value = waysTo(learned)
+    }
+
     private suspend fun own() {
         try {
+            readLearned()
             var step: Step = Step.Rest(MachineState.Idle)
             while (true) {
                 step =
@@ -513,7 +564,10 @@ internal constructor(
                         Command.Close -> idle().takeUnless { rest.waitsForPerson }
                         Command.NetworkChanged -> {
                             isHubInDoubt = false
-                            if (rest.waitsForNetwork) freshAttempt() else null
+                            val mayGoOn =
+                                rest.waitsForNetwork ||
+                                    rest.state is MachineState.NeedsPerson && hasSeveralWays()
+                            if (mayGoOn) freshAttempt() else null
                         }
                         Command.Foreground -> {
                             foreground = rest.waitsForNetwork
@@ -551,9 +605,9 @@ internal constructor(
             next = select {
                 if (session == null) {
                     connected.onAwait {
-                        if (!it.state.throughHub) lastGood = it.address
+                        inUse = it.address.takeUnless { _ -> it.state.throughHub }
                         session = it.session
-                        if (networkChanged) it.session.check()
+                        if (networkChanged) checkAfterMove(it.session)
                         networkChanged = false
                         expectStart(Command.StartExpected(false))
                         publish(it.state.copy(connectionNumber = nextConnection++), it.target)
@@ -576,7 +630,7 @@ internal constructor(
                         Command.Close -> stopFor(idle())
                         Command.NetworkChanged -> {
                             isHubInDoubt = false
-                            session?.check()
+                            session?.let(::checkAfterMove)
                             networkChanged = true
                             backOff.reset()
                             if (person || session != null) null else stopFor(freshAttempt())
@@ -597,6 +651,14 @@ internal constructor(
         pause.cancel()
         next
     }
+
+    /** An address of the network that the phone was in soon shows that it leads nowhere now. */
+    private fun checkAfterMove(session: ProtocolSession) {
+        val isLeft = inUse?.let { wayKind(it.host) } == WayKind.Local
+        if (isLeft && hasSeveralWays()) session.check(LEFT_NETWORK_LIMIT) else session.check()
+    }
+
+    private fun hasSeveralWays() = ways.value.size > 1
 
     /** In the background, with the shortest wait after it. */
     private fun freshAttempt(): Step {
@@ -625,10 +687,19 @@ internal constructor(
                 startLimit?.isActive == true && !retryAtOnce
             }
         return when (outcome) {
+            Outcome.OtherServer -> Step.Attempt(person = false)
             is Outcome.Refused ->
                 when (val failure = outcome.failure) {
-                    is AttachResult.NeedsPerson ->
-                        Step.Rest(MachineState.NeedsPerson(failure.reason), waitsForPerson = true)
+                    is AttachResult.NeedsPerson -> {
+                        val mayLeadThereLater =
+                            failure.reason is NeedsPersonReason.HostKeyChanged &&
+                                learned.addresses.isNotEmpty()
+                        Step.Rest(
+                            MachineState.NeedsPerson(failure.reason),
+                            if (mayLeadThereLater) OTHER_WAYS_CHECK else Duration.INFINITE,
+                            waitsForPerson = true,
+                        )
+                    }
                     is AttachResult.NotInstalled ->
                         Step.Rest(
                             MachineState.NotInstalled(
@@ -652,7 +723,8 @@ internal constructor(
                             waitsForPerson = true,
                             target = outcome.target,
                         )
-                    is SessionEnd.PingUnanswered -> Step.Attempt(person = false)
+                    is SessionEnd.PingUnanswered,
+                    is SessionEnd.OtherServer -> Step.Attempt(person = false)
                     is SessionEnd.Ended ->
                         awaitStart() ?: retry { MachineState.Reconnecting(it, end.message) }
                 }
@@ -679,7 +751,26 @@ internal constructor(
         return told
     }
 
-    private fun addresses() = (listOfNotNull(lastGood) + entry.addresses).distinct()
+    /** The addresses of the entry, the one that led there last in front. */
+    private fun given() = entry.addresses.sortedByDescending { it == learned.last }
+
+    private fun routes(road: Road) = parts.routes(entry, learned, road, refused)
+
+    private suspend fun attach(route: Route, person: Boolean, connecting: Connecting?) =
+        attachOtherwise?.invoke(route.address, person)
+            ?: attacher.attachVerified(
+                named,
+                route.address,
+                person,
+                { name },
+                route.road,
+                connecting,
+            )
+
+    private fun Tried.target() =
+        attachment.key?.let {
+            VerifiedTarget(identity, entry, route.address, it, attachment.pinnedAt ?: route.address)
+        }
 
     private suspend fun tryAddresses(
         person: Boolean,
@@ -689,34 +780,79 @@ internal constructor(
     ): Outcome {
         isThroughHub = false
         connecting.enter(AppStep.REACH)
-        val all = addresses()
-        val unreachable = mutableMapOf<Address, UnreachableKind>()
         val road = directRoad()
-        for (address in if (road.awaitHub == null) all else answering(all, unreachable)) {
-            val attachment =
-                attachOtherwise?.invoke(address, person)
-                    ?: attacher.attachVerified(named, address, person, { name }, road, connecting)
-            val target = attachment.key?.let { VerifiedTarget(identity, entry, address, it) }
-            when (val result = attachment.result) {
-                is AttachResult.Attached ->
-                    return converse(
-                        result,
-                        address,
-                        target,
-                        changed.toList(),
-                        connected,
-                        false,
-                        connecting,
-                    )
-                is AttachResult.Unreachable -> unreachable[address] = result.kind
-                is AttachResult.Failure -> {
-                    val reason = (result as? AttachResult.NeedsPerson)?.reason
-                    if (reason !is NeedsPersonReason.HostKeyChanged)
-                        return Outcome.Refused(result, target)
-                    changed.add(reason)
+        while (true) {
+            val routes = routes(road)
+            val asksAtOnce = person && routes.size == 1
+            val tried =
+                race(routes, person) { route, isFirst ->
+                    attach(route, asksAtOnce, connecting.takeIf { isFirst })
                 }
+            changed.clear()
+            tried.filter { !it.route.road.isLearned }.mapNotNullTo(changed) { it.changedKey() }
+            val last = tried.last()
+            val attached = last.result as? AttachResult.Attached
+            if (attached != null) {
+                val outcome = converse(attached, last, changed.toList(), connected, connecting)
+                if (outcome != Outcome.OtherServer) return outcome
+                refused += last.route.address
+                continue
+            }
+            if (last.hasAnswered) {
+                if (last.route.road.isLearned) changed.clear()
+                return last.refused()
+            }
+            if (person && !asksAtOnce)
+                askThePerson(tried, changed, connected, connecting)?.let {
+                    return it
+                }
+            return withoutAnswer(tried, person, changed, connected, connecting)
+        }
+    }
+
+    private fun Tried.refused() = Outcome.Refused(result as AttachResult.Failure, target())
+
+    private fun Tried.changedKey() =
+        (result as? AttachResult.NeedsPerson)?.reason as? NeedsPersonReason.HostKeyChanged
+
+    /** Null when no address of the entry needs the person. */
+    private suspend fun askThePerson(
+        tried: List<Tried>,
+        changed: MutableList<NeedsPersonReason.HostKeyChanged>,
+        connected: CompletableDeferred<Connected>,
+        connecting: Connecting,
+    ): Outcome? {
+        val waiting = tried.filter { it.question != null }
+        for (route in waiting.map { it.route }.sortedBy { entry.addresses.indexOf(it.address) }) {
+            val asked = Tried(route, attach(route, person = true, connecting))
+            when (val result = asked.result) {
+                is AttachResult.Attached ->
+                    return converse(result, asked, changed.toList(), connected, connecting)
+                is AttachResult.Unreachable -> {}
+                is AttachResult.Failure ->
+                    asked.changedKey()?.let(changed::add) ?: return asked.refused()
             }
         }
+        return null
+    }
+
+    /** Says why no address led there, unless the hub does. */
+    private suspend fun withoutAnswer(
+        tried: List<Tried>,
+        person: Boolean,
+        changed: List<NeedsPersonReason.HostKeyChanged>,
+        connected: CompletableDeferred<Connected>,
+        connecting: Connecting,
+    ): Outcome {
+        val atGiven =
+            given().mapNotNull { address ->
+                tried.find { !it.route.road.isLearned && it.route.address == address }
+            }
+        atGiven
+            .find { it.result !is AttachResult.Unreachable && it.changedKey() == null }
+            ?.let {
+                return it.refused()
+            }
         if (changed.isEmpty()) {
             lead.need(lead.mayLead)
             isHubMissed = !lead.leads
@@ -725,8 +861,11 @@ internal constructor(
                     return it
                 }
         }
+        val last = given().last()
+        val kind = atGiven.map { it.result }.filterIsInstance<AttachResult.Unreachable>()
         return Outcome.Refused(
-            AttachResult.Unreachable(all.last(), unreachable[all.last()] ?: UnreachableKind.TimeOut)
+            kind.find { it.address == last }
+                ?: AttachResult.Unreachable(last, UnreachableKind.TimeOut)
         )
     }
 
@@ -734,50 +873,11 @@ internal constructor(
     private fun directRoad() =
         Road(parts.client, awaitHub = (lead::awaitLead).takeIf { lead.mayLead && !isHubInDoubt })
 
-    /**
-     * The addresses of [all] with the one that answers first in front. Those that cannot be reached
-     * go to [unreachable] instead. None when all the others had their time before the hub.
-     */
-    private suspend fun answering(
-        all: List<Address>,
-        unreachable: MutableMap<Address, UnreachableKind>,
-    ): List<Address> {
-        if (all.size == 1) return all
-        return coroutineScope {
-            val knocks = all.associateWithTo(linkedMapOf()) { async { parts.knock(it) } }
-            val hub = launch {
-                delay(parts.limits.connectBeforeHub)
-                lead.awaitLead()
-            }
-            val limit = launch { delay(parts.limits.connect) }
-            var found: List<Address>? = null
-            while (found == null && knocks.isNotEmpty()) {
-                select {
-                    for ((address, knock) in knocks) knock.onAwait { problem ->
-                        knocks -= address
-                        if (problem == null) found = listOf(address) + knocks.keys
-                        else {
-                            unreachable[address] = problem
-                            note(
-                                address,
-                                AttachResult.Unreachable(address, problem).classification(),
-                            )
-                        }
-                    }
-                    hub.onJoin { found = emptyList() }
-                    limit.onJoin { found = emptyList() }
-                }
-            }
-            coroutineContext.cancelChildren()
-            found.orEmpty()
-        }
-    }
-
     /** The addresses whose host key is known, one for each key. */
     private suspend fun pinned(): List<Address> =
         withContext(fileDispatcher) {
             try {
-                addresses()
+                given()
                     .mapNotNull { address ->
                         parts.knownHosts.find(entry.id, address)?.let { address to it }
                     }
@@ -799,28 +899,21 @@ internal constructor(
         isThroughHub = true
         for (address in pinned()) {
             isHubInDoubt = true
-            val attachment =
-                attacher.attachVerified(named, address, person, { name }, road, connecting)
-            val target = attachment.key?.let { VerifiedTarget(identity, entry, address, it) }
-            val result = attachment.result
+            val tried =
+                Tried(
+                    Route(address, road),
+                    attacher.attachVerified(named, address, person, { name }, road, connecting),
+                )
+            val result = tried.result
             if (result is AttachResult.Unreachable) break
             isHubInDoubt = false
             connecting.throughHub = true
             when (result) {
                 is AttachResult.Attached ->
-                    return converse(
-                        result,
-                        address,
-                        target,
-                        emptyList(),
-                        connected,
-                        true,
-                        connecting,
-                    )
+                    return converse(result, tried, emptyList(), connected, connecting)
                 is AttachResult.Failure -> {
                     val reason = (result as? AttachResult.NeedsPerson)?.reason
-                    if (reason !is NeedsPersonReason.HostKeyChanged)
-                        return Outcome.Refused(result, target)
+                    if (reason !is NeedsPersonReason.HostKeyChanged) return tried.refused()
                     if (refused == null) refused = Outcome.Refused(result)
                 }
             }
@@ -829,12 +922,22 @@ internal constructor(
     }
 
     /** The ways of a setup command, with the one of the last attempt first. */
-    private suspend fun setupRoutes(required: Address?): List<Pair<Address, Road>> {
+    private suspend fun setupRoutes(required: VerifiedTarget?): List<Route> {
         val road = directRoad()
-        val direct = (required?.let(::listOf) ?: addresses()).map { it to road }
+        val direct =
+            if (required == null) routes(road)
+            else {
+                val isLearned = required.pinnedAt != required.address
+                listOf(
+                    Route(
+                        required.address,
+                        if (isLearned) Road(road.client, isLearned = true) else road,
+                    )
+                )
+            }
         if (!lead.leads) return direct
         val hub = Road(lead.client, throughHub = true)
-        val led = (required?.let(::listOf) ?: pinned()).map { it to hub }
+        val led = (required?.let { listOf(it.pinnedAt) } ?: pinned()).map { Route(it, hub) }
         return if (isThroughHub) led + direct else direct + led
     }
 
@@ -843,13 +946,15 @@ internal constructor(
 
     private suspend fun converse(
         attached: AttachResult.Attached,
-        address: Address,
-        target: VerifiedTarget?,
+        tried: Tried,
         changed: List<NeedsPersonReason.HostKeyChanged>,
         connected: CompletableDeferred<Connected>,
-        throughHub: Boolean,
         connecting: Connecting,
     ): Outcome {
+        val address = tried.route.address
+        val road = tried.route.road
+        val target = tried.target()
+        if (road.isLearned) attacher.forgetSignIn()
         connecting.enter(AppStep.HELLO)
         val carrier = attached.carrier
         val session = ProtocolSession(carrier, { name }, parts.appVersion, visuals = parts.visuals)
@@ -863,7 +968,13 @@ internal constructor(
                 var answered = false
                 val open =
                     withTimeoutOrNull(attached.timeLeft) {
-                        session.start(directory, connecting::stepDone).also { answered = true }
+                        session
+                            .start(
+                                directory,
+                                learned.server.takeIf { road.isLearned },
+                                connecting::stepDone,
+                            )
+                            .also { answered = true }
                     }
                 val outcome =
                     if (open == null) {
@@ -879,11 +990,15 @@ internal constructor(
                         )
                         when (end) {
                             is SessionEnd.Incompatible -> Outcome.Ended(end, lasted = false, target)
+                            is SessionEnd.OtherServer -> Outcome.OtherServer
                             else -> Outcome.Refused(AttachResult.Failed(end.message))
                         }
                     } else {
                         val lasting = launch { delay(LASTING_CONNECTION) }
                         launch { session.answerChecks() }
+                        if (!road.isLearned && !road.throughHub) refused.clear()
+                        ledThere(address, road.throughHub)
+                        if (Computers.FEATURE in open.features) launch { followWays(session) }
                         launch { session.answerVisualChecks() }
                         if (parts.phoneName != null && Phones.NAMES in open.features)
                             launch { session.introduce(parts.phoneName, publicKey()) }
@@ -898,7 +1013,7 @@ internal constructor(
                                     open.serverHello.app,
                                     open.features,
                                     changed,
-                                    throughHub = throughHub,
+                                    throughHub = road.throughHub,
                                     clockAhead =
                                         open.serverHello.now?.let { it - parts.now() } ?: 0,
                                 ),
@@ -917,6 +1032,43 @@ internal constructor(
             carrier.close()
             withContext(NonCancellable) { carrier.awaitEnd() }
         }
+    }
+
+    /** Forgets what another server told before. */
+    private suspend fun ledThere(address: Address, throughHub: Boolean) {
+        val server = directory.snapshot.value.server
+        val before = if (learned.server == server) learned else Learned(server)
+        learn(before.copy(last = if (throughHub) learned.last else address))
+    }
+
+    /** Keeps the addresses that the server tells of its own computer. */
+    private suspend fun followWays(session: ProtocolSession) = coroutineScope {
+        val server = directory.snapshot.value.server
+        if (parts.learnedWays == null || server == null) return@coroutineScope
+        val told = Channel<ListedComputer>(Channel.CONFLATED)
+        var hasChanged = false
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            events.collect { event ->
+                if (event.name != Computers.CHANGED) return@collect
+                hasChanged = true
+                Computers.changed(event)?.computer?.let(told::trySend)
+            }
+        }
+        session.describe()?.takeIf { !hasChanged }?.let(told::trySend)
+        for (computer in told) if (computer.id == server) learn(learned.withTold(computer))
+    }
+
+    private fun Learned.withTold(computer: ListedComputer): Learned {
+        val told =
+            computer.addresses.mapNotNull { one ->
+                try {
+                    Address(one.address, one.port)
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+            }
+        val usable = told.filter { parts.acceptsWay(it) && entry.addresses.none(it::same) }
+        return copy(addresses = keptWays(usable, addresses))
     }
 
     private suspend fun handOver(session: ProtocolSession) {
@@ -942,5 +1094,6 @@ private fun SessionEnd.classification() =
     when (this) {
         is SessionEnd.Incompatible -> "the server speaks another version of the protocol"
         is SessionEnd.PingUnanswered -> "a ping got no reply"
+        is SessionEnd.OtherServer -> "another server answered"
         is SessionEnd.Ended -> "the protocol ended"
     }

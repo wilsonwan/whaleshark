@@ -7,6 +7,7 @@ import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.FrameDecoder
 import io.github.wilsonwan.whaleshark.protocol.Hello
+import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.Message
 import io.github.wilsonwan.whaleshark.protocol.PREAMBLE
 import io.github.wilsonwan.whaleshark.protocol.ParsedMessage
@@ -21,9 +22,11 @@ import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -94,6 +97,22 @@ object DirectoryExamples {
         )
 }
 
+private fun JsonObject.ofServer(id: String?): JsonObject {
+    if (id == null) return this
+    val entities =
+        getValue("entities")
+            .jsonArray
+            .map { it.jsonObject }
+            .map { entity ->
+                if (entity.getValue("kind").jsonPrimitive.content != "machine") entity
+                else {
+                    val data = entity.getValue("data").jsonObject.with("serverId", id)
+                    JsonObject(entity + ("data" to data))
+                }
+            }
+    return JsonObject(this + ("entities" to JsonArray(entities)))
+}
+
 fun JsonObject.with(name: String, value: String) = JsonObject(this + (name to JsonPrimitive(value)))
 
 fun event(name: String, number: Int = 0) =
@@ -108,6 +127,12 @@ class ScriptedServer {
 
     @Volatile var epoch = DirectoryExamples.epoch
 
+    /** The id by which the directory tells whose it is. */
+    @Volatile var id: String? = null
+
+    /** What it tells of its own computer. Without it the server knows no such question. */
+    @Volatile var computer: ListedComputer? = null
+
     val received = CopyOnWriteArrayList<Message>()
     val links = Channel<Link>(Channel.UNLIMITED)
 
@@ -117,10 +142,15 @@ class ScriptedServer {
     fun answerFromExamples(request: Request): Reply =
         when (request.method) {
             "ping" -> Reply.Success(request.id, JsonObject(emptyMap()))
-            "directory.subscribe" -> Reply.Success(request.id, directoryFrom(request))
+            "directory.subscribe" -> Reply.Success(request.id, directoryFrom(request).ofServer(id))
+            "computers.subscribe" if computer != null -> Reply.Success(request.id, description())
             else ->
                 Reply.Failure(request.id, ReplyError(ErrorCodes.UNKNOWN_METHOD, "No such method"))
         }
+
+    private fun description() = buildJsonObject { put("computer", checkNotNull(computer).json()) }
+
+    fun computerChanged() = Event("computers.changed", description())
 
     private fun directoryFrom(request: Request): JsonObject {
         val cursor = request.params.jsonObject["cursor"]?.jsonObject

@@ -129,6 +129,16 @@ To use GitHub, open **Forge**, press **Sign in**, then **Get a code**. **Copy** 
 GitHub** and enter it there. Then come back to Whaleshark. If the computer has no GitHub tool yet,
 Whaleshark downloads it there first.
 
+## At home and elsewhere
+
+You add a computer once. While the phone is connected, it learns every address of the computer on your
+network and in Tailscale, and it uses the one that works. At home that can be the local address,
+elsewhere the one of Tailscale. The page of the connection shows the addresses and which one is in use.
+
+The phone uses such an address only when the computer there shows a host key that you accepted before.
+It never asks for a password there. So [let this phone in](#2-sign-in-if-you-typed-the-address) on the
+computer, or use Tailscale SSH.
+
 ## Add a project
 
 Press **Add a project** in **Settings**, **Projects**, or in the project choice of a new session. One
