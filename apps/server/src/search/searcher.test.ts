@@ -123,6 +123,40 @@ test("finds an exact 64-letter word before another word in a phrase", () => {
   expect(places(`${prefix}-end`)).toEqual(["a:1"]);
 });
 
+test("checks the whole quoted word after five newer identifiers share its index key", () => {
+  const prefix = "a".repeat(64);
+  session("a");
+  write("a", user(prefix + "É"));
+  for (const suffix of "abcdf") write("a", user(prefix + suffix));
+  expect(places(`"${prefix}e"`)).toEqual(["a:1"]);
+  expect(places(`"${prefix}"`)).toEqual([]);
+});
+
+test("checks a quoted 64-letter word alongside a longer unquoted prefix", () => {
+  const prefix = "x".repeat(64);
+  session("a");
+  write("a", user(`${prefix}alphaMore ${prefix}`));
+  for (let i = 0; i < 5; i++) write("a", user(`${prefix}alpha ${prefix}extra`));
+  expect(places(`"${prefix}"`)).toEqual(["a:1"]);
+  expect(places(`"${prefix}" ${prefix}alpha`)).toEqual(["a:1"]);
+  expect(places(`"${prefix}" ${prefix}beta`)).toEqual([]);
+});
+
+test("finds a phrase and a word in the same message using the existing index", () => {
+  session("a");
+  write("a", user("Timeout: connection lost"));
+  write("a", agent("Connection lost"));
+  write("a", user("Timeout"));
+  write("a", agent("Lost connection after timeout"));
+  write("a", user("Connection was lost after timeout"));
+  write("a", agent("Connection drop after timeout"));
+  for (let i = 0; i < 6; i++) write("a", agent("Connection dropped after timeout"));
+  expect(places("connection drop timeout")).toEqual(["a:12"]);
+  expect(places('"connection lost" timeout')).toEqual(["a:1"]);
+  expect(places('timeout "" “connection lost')).toEqual(["a:1"]);
+  expect(places('"connection drop" timeout')).toEqual(["a:6"]);
+});
+
 test("reads what people and agents wrote, and nothing else", () => {
   session("a");
   write("a", {

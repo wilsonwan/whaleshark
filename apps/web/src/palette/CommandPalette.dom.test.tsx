@@ -15,6 +15,7 @@ import { machinesConnected } from "../test/connections";
 import { agent, connectedState, liveSource, machine, onLocal, result } from "../test/server";
 import { minute, project, session } from "../test/sessions";
 import { getAppearance } from "../theme";
+import { FoundLine } from "./inside";
 import { useKeptHighlight } from "./kept-highlight";
 import { projectGroups } from "./steps";
 import { byUse, noteCommand, noteSession, openedSessions } from "./recent";
@@ -382,6 +383,20 @@ describe("archived sessions from the server in the palette", () => {
 
 describe("words inside conversations", () => {
   const written = (text: string, id = "m1") => ({ id, kind: "user", text, time: T0 }) as const;
+
+  test("shows both marks with an ellipsis between distant matches", () => {
+    const line = [
+      { text: "timeout", found: true },
+      { text: " … ", found: false },
+      { text: "connection lost", found: true },
+    ];
+    const { container } = render(<FoundLine line={line} />);
+    expect(container.textContent).toBe("timeout … connection lost");
+    expect(Array.from(container.querySelectorAll("mark"), (mark) => mark.textContent)).toEqual([
+      "timeout",
+      "connection lost",
+    ]);
+  });
 
   test("show in a group after the sessions with the words marked, and Enter opens the conversation there", async () => {
     const { user, source } = start([

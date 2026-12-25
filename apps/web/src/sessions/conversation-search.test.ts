@@ -41,7 +41,8 @@ test("each computer answers for itself, one that is slow holds up nothing, and a
   const slow = await computer("bravo");
   const old = await computer("coral", []);
   const answers: InsideAnswer[] = [];
-  const stop = searchParts([slow.part, fast.part, old.part])(" words ", (from) =>
+  const query = '"connection lost" “timed out”';
+  const stop = searchParts([slow.part, fast.part, old.part])(` ${query} `, (from) =>
     answers.push(from),
   );
   expect(answers.map(({ name, state }) => [name, state])).toEqual([
@@ -49,9 +50,11 @@ test("each computer answers for itself, one that is slow holds up nothing, and a
     ["alpha", "searching"],
   ]);
   expect(old.server.requests.some(({ method }) => method === "sessions.search")).toBe(false);
-  expect(fast.server.requests.find(({ method }) => method === "sessions.search")?.params).toEqual({
-    query: "words",
-  });
+  for (const { server } of [fast, slow]) {
+    expect(server.requests.find(({ method }) => method === "sessions.search")?.params).toEqual({
+      query,
+    });
+  }
   fast.found(10);
   await settle();
   expect(answers.at(-1)).toMatchObject({

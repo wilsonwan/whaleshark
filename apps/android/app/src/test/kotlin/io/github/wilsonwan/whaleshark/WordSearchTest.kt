@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.*
 import org.junit.Test
@@ -166,6 +167,19 @@ class WordSearchTest : ConversationFixture() {
     }
 
     private fun JsonObject.word() = getValue("query").toString().trim('"')
+
+    @Test
+    fun sendsQuotesUnchangedToEachComputer() = runTest {
+        val office = fake()
+        val attic = fake()
+        show("office" to office, "attic" to attic)
+        val words = "\"connection lost\" “timed out”"
+        type(words)
+        for (computer in listOf(office, attic)) {
+            val query = computer.params("sessions.search").single().getValue("query")
+            assertEquals(words, query.jsonPrimitive.content)
+        }
+    }
 
     @Test
     fun aSlowComputerHoldsUpNoOtherAndIsNamed() = runTest {
