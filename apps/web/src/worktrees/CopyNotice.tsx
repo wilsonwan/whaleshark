@@ -5,7 +5,7 @@ import { Button } from "../ui/Button";
 
 const reasons = new Map([
   ["link", "symbolic link"],
-  ["outside", "outside the project"],
+  ["outside", "outside the folder"],
   ["exists", "already exists"],
   ["not_ignored", "not ignored"],
   ["unreadable", "unreadable"],

@@ -8,7 +8,7 @@ import { Revealed } from "../ui/Revealed";
 import { momentText } from "./notes";
 import { ProofReview } from "./ProofReview";
 
-const names: Record<ProofShows["kind"], string> = {
+export const proofKinds: Record<ProofShows["kind"], string> = {
   picture: "Picture",
   comparison: "Before and after",
   prototype: "Prototype",
@@ -94,7 +94,7 @@ export function ProofCard({ item }: { item: ProofItem }) {
             <Revealed text={advice} />
           </span>
           <span className="text-small text-muted">
-            {names[shows.kind]}
+            {proofKinds[shows.kind]}
             {shows.kind === "video" && ` · ${momentText(shows.duration)}`}
           </span>
         </span>

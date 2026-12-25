@@ -163,7 +163,7 @@ describe("the menu of the page", () => {
   test("renames the project in its place", async () => {
     const { user, menu, saved } = await start();
     await menu("Rename");
-    const field = screen.getByRole("textbox", { name: "Project name" });
+    const field = screen.getByRole("textbox", { name: "Folder name" });
     await user.clear(field);
     await user.type(field, "Shop{Enter}");
     await waitFor(() => expect(saved().name).toBe("Shop"));
@@ -194,14 +194,14 @@ describe("the menu of the page", () => {
   test("says what to do when the project has no picture", async () => {
     const { menu } = await start();
     await menu("Change icon…");
-    expect(await screen.findByText(/There is no picture in the project/)).toBeTruthy();
+    expect(await screen.findByText(/There is no picture in the folder/)).toBeTruthy();
   });
 
   test("removing the project leaves its page", async () => {
     const { user, menu } = await start();
-    await menu("Remove project…");
+    await menu("Remove folder…");
     const dialog = within(await screen.findByRole("dialog"));
-    const remove = dialog.getByRole<HTMLButtonElement>("button", { name: "Remove project" });
+    const remove = dialog.getByRole<HTMLButtonElement>("button", { name: "Remove folder" });
     await waitFor(() => expect(remove.disabled).toBe(false));
     await user.click(remove);
     await waitFor(() => expect(currentView(getHistory()).kind).toBe("new"));

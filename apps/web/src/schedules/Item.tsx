@@ -119,7 +119,7 @@ function Facts({ value, machine }: { value: Detail; machine: string }) {
   return (
     <>
       {project && name && (
-        <DetailSection title="Project">
+        <DetailSection title="Folder">
           <span className={line}>
             <ProjectIcon project={project} name={name} />
             <span className="min-w-0 truncate">

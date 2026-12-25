@@ -38,6 +38,7 @@ import { AgentSwitchLine } from "./AgentSwitchLine";
 import { AskContext, sourceOf } from "./selection";
 import { SignedOutEnd } from "./SignedOutEnd";
 import { UntrustedEnd } from "./UntrustedEnd";
+import { NewsLine, NewsText } from "./NewsLine";
 import { CompactionLine } from "./CompactionLine";
 import { FileActivity } from "./EditCards";
 import { fullTime, messageTime } from "./time";
@@ -285,7 +286,11 @@ export const TimelineEntry = memo(function TimelineEntry({
   let content: ReactNode;
   switch (item.kind) {
     case "user":
-      content = <UserMessageView item={item} now={now} />;
+      content = item.news ? (
+        <NewsLine news={item.news}>{() => <NewsText text={item.text} />}</NewsLine>
+      ) : (
+        <UserMessageView item={item} now={now} />
+      );
       break;
     case "agent":
       content = <AgentMessageView item={item} now={now} closing={closing} />;

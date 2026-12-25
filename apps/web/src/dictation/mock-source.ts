@@ -308,7 +308,7 @@ export function createMockDictationSource({
           /^sample-[a-z]+(?:-[a-z]+)*$/.test(params.agent);
         const agent = sampleAgent ? undefined : params.agent;
         if (!dictationBeginParamsSchema.safeParse({ ...params, agent }).success)
-          return failed("Invalid project or agent", errorCode.invalidParams);
+          return failed("Invalid folder or agent", errorCode.invalidParams);
         if (machine.dictating) return failed("Already in use", errorCode.dictationBusy);
         const provider = (engines && params.engine) || (machine.cloud?.provider ?? "local");
         const model = find(machine.model);

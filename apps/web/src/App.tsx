@@ -87,7 +87,7 @@ function useDropMissing(source: SessionSource, forge: ForgeNavigation) {
       const shown = view.kind === "session" ? view.id : undefined;
       const removedProject = removedProjectOf(before, change, shown);
       if (shown !== undefined && !ids.has(shown) && removedProject)
-        setNotice(`The project ${removedProject} was removed`);
+        setNotice(`The folder ${removedProject} was removed from Whaleshark`);
       else if (source.forMachine && view.kind === "session" && !ids.has(view.id)) {
         const id = splitId(view.id)?.machine;
         const machine = before?.machines.find((m) => m.id === id);
@@ -188,7 +188,7 @@ function AppContent({
   const target = defaultMachine(state?.filter, state?.machines);
   const newTarget = useNewMachine();
   const open =
-    view.kind === "schedules" || (view.kind === "forge" && view.machine)
+    view.kind === "schedules" || view.kind === "mission" || (view.kind === "forge" && view.machine)
       ? view.machine
       : (view.kind === "session" && splitId(view.id)?.machine) || newTarget;
   const sessionSource = source.forMachine?.(open) ?? source;

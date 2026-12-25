@@ -71,10 +71,13 @@ export function ProofReview({
   item,
   session,
   close,
+  onSent,
 }: {
   item: ProofItem;
   session: Session;
   close: () => void;
+  /** Called once the person took it, or sent notes on it. */
+  onSent?: (hasNotes: boolean) => void;
 }) {
   const source = useSource();
   const connection = useConnection();
@@ -102,7 +105,8 @@ export function ProofReview({
     setFailure(null);
     setSending(true);
     const delivery = agentRunning(session) ? (steer ? "steer" : "queue") : "start";
-    const problem = review.written().length
+    const isNoted = review.written().length > 0;
+    const problem = isNoted
       ? await sendNotes(
           source,
           { session: session.id, title, review },
@@ -115,6 +119,7 @@ export function ProofReview({
     if (problem !== null) return setFailure(problem);
     review.clear();
     close();
+    onSent?.(isNoted);
   }
   function send() {
     const spoken = review.notes().find((note) => activeRecording(note.words));

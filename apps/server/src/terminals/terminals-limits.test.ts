@@ -47,7 +47,7 @@ describe("the limits of terminals", () => {
     );
     expect(await refusal(createTerminal(client, { project: first }))).toEqual({
       code: errorCode.tooManyTerminals,
-      message: `This project already has ${maxTerminalsPerTarget} terminals, its most. Close one first.`,
+      message: `This folder already has ${maxTerminalsPerTarget} terminals, its most. Close one first.`,
     });
 
     for (const project of projects.slice(1)) {

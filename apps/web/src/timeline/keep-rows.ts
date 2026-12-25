@@ -20,6 +20,7 @@ function sameRow(a: TimelineRow, b: TimelineRow): boolean {
       b.steps,
       (one, other) => one === other || sameRow(one, other),
     );
+  if (a.kind === "news" && b.kind === "news") return sameList(a.rows, b.rows, sameRow);
   return a.kind === "request" && b.kind === "request" && a.seq === b.seq && a.item === b.item;
 }
 
@@ -34,6 +35,8 @@ export function rowKey(row: TimelineRow): string {
       return "changes:" + row.edits[0]!.id;
     case "work":
       return "work:" + rowKey(row.steps[0]!);
+    case "news":
+      return "news:" + rowKey(row.rows[0]!);
     case "request":
       return "request:" + row.seq;
     case "pulls":

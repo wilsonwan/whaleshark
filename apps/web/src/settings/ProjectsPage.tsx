@@ -56,7 +56,7 @@ function AddProjectButton() {
       icon={<FolderPlus />}
       onClick={() => openAddProject("projects", ownScope(chosen, machines))}
     >
-      Add project…
+      Add folder…
     </Button>
   );
 }
@@ -115,14 +115,14 @@ export function ProjectsPage() {
       ) : (
         <Clones />
       )}
-      <SettingsGroup title="New projects">
+      <SettingsGroup title="New folders">
         <ProjectsFolder />
         <DefaultProjectTrust />
       </SettingsGroup>
       <div ref={group}>
-        <SettingsGroup title="Projects" actions={<AddProjectButton />}>
+        <SettingsGroup title="Folders" actions={<AddProjectButton />}>
           {projects.length === 0 && (
-            <p className="px-3.5 py-1.5 text-small text-muted">No projects</p>
+            <p className="px-3.5 py-1.5 text-small text-muted">No folders</p>
           )}
           {entries?.map((entry) => (
             <JoinedRow
@@ -147,7 +147,7 @@ export function ProjectsPage() {
           ))}
           {projects.length > 0 && (
             <p className="px-3.5 py-1.5 text-small text-muted">
-              Agents run what a trusted project brings along: its own settings, hooks and MCP
+              Agents run what a trusted folder brings along: its own settings, hooks and MCP
               servers.
             </p>
           )}
@@ -243,18 +243,18 @@ function JoinedRow({
             </Button>
           }
         >
-          <MenuItem onClick={() => showProject(entry.id)}>Open project</MenuItem>
+          <MenuItem onClick={() => showProject(entry.id)}>Open folder</MenuItem>
           <MenuItem disabled={renaming} onClick={startRename}>
             Rename
           </MenuItem>
           {isJoinedByName && (
-            <MenuItem onClick={() => void setApart(true)}>These are different projects</MenuItem>
+            <MenuItem onClick={() => void setApart(true)}>These are different folders</MenuItem>
           )}
           {entry.apart && !isAlone && (
-            <MenuItem onClick={() => void setApart(false)}>These are the same project</MenuItem>
+            <MenuItem onClick={() => void setApart(false)}>These are the same folder</MenuItem>
           )}
           <MenuSeparator />
-          <MenuItem onClick={() => setRemoving(true)}>Remove project…</MenuItem>
+          <MenuItem onClick={() => setRemoving(true)}>Remove folder…</MenuItem>
         </Menu>
       </div>
       {failure !== null && (
@@ -426,7 +426,7 @@ function ProjectRow({
           >
             {!ofEntry && (
               <>
-                <MenuItem onClick={() => showProject(project.id)}>Open project</MenuItem>
+                <MenuItem onClick={() => showProject(project.id)}>Open folder</MenuItem>
                 <MenuItem disabled={renaming} onClick={startRename}>
                   Rename
                 </MenuItem>
@@ -451,7 +451,7 @@ function ProjectRow({
             </MenuCheckboxItem>
             <MenuSeparator />
             <MenuItem onClick={() => setRemoving(true)}>
-              {ofEntry ? "Remove here…" : "Remove project…"}
+              {ofEntry ? "Remove here…" : "Remove folder…"}
             </MenuItem>
           </Menu>
         </div>

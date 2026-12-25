@@ -96,7 +96,7 @@ describe("projects", () => {
     projects.add("/b/api");
     expect(refusal(() => projects.add("/a/api"))).toEqual({
       code: "already_added",
-      message: "/a/api is already the project api",
+      message: "/a/api is already added, as api",
     });
     expect(projects.size).toBe(2);
   });
@@ -131,7 +131,7 @@ describe("projects", () => {
     expect(logs).toHaveLength(2);
     expect(refusal(() => projects.rename("nobody", "x"))).toEqual({
       code: "not_found",
-      message: 'No project has the id "nobody"',
+      message: 'No folder has the id "nobody"',
     });
   });
 
@@ -250,7 +250,7 @@ describe("a project's trust", () => {
     const { projects } = setup();
     expect(refusal(() => projects.setTrust("nobody", "trusted"))).toEqual({
       code: "not_found",
-      message: 'No project has the id "nobody"',
+      message: 'No folder has the id "nobody"',
     });
   });
 
@@ -382,7 +382,7 @@ describe("the handlers", () => {
       expect(client.sent).toContainEqual({
         type: "reply",
         id: 1,
-        error: { code: "not_found", message: 'No project has the id "nobody"' },
+        error: { code: "not_found", message: 'No folder has the id "nobody"' },
       }),
     );
     expect(client.logs).toEqual([]);

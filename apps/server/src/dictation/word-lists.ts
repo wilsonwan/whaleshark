@@ -108,7 +108,7 @@ export class WordLists {
     if (project === null) return this.#personal();
     const { db } = this.#parts;
     if (!db.prepare("SELECT 1 FROM projects WHERE id = ? AND removed_at IS NULL").get(project))
-      throw new MethodError(errorCode.notFound, "The project does not exist");
+      throw new MethodError(errorCode.notFound, "The folder does not exist");
     return db
       .prepare(
         "SELECT id, term, heard_as, updated FROM word_list_terms WHERE project_id = ? ORDER BY updated DESC, rowid DESC",

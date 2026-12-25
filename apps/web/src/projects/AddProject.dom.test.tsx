@@ -22,7 +22,7 @@ import { fakeSignIn, signInFrom } from "../test/sign-in";
 import { restoreRealTimers } from "../test/timers";
 import { lookupDelayMs } from "./repository-lookup";
 
-const dialog = () => screen.getByRole("dialog", { name: "Add project" });
+const dialog = () => screen.getByRole("dialog", { name: "Add folder" });
 const form = () => within(dialog());
 const field = () => form().getByLabelText<HTMLInputElement>("A folder, or owner/name on GitHub");
 const type = (value: string) => fireEvent.change(field(), { target: { value } });
@@ -269,7 +269,7 @@ describe("a repository", () => {
     );
     type("ada/engine");
     await wait(lookupDelayMs);
-    await click(row("Open ada/engine, Already a project · Public"));
+    await click(row("Open ada/engine, Already added · Public"));
     expect(start).not.toHaveBeenCalled();
     expect(getMemory().project).toBe("p1");
     expect(currentView(getHistory())).toEqual({ kind: "new" });
@@ -353,20 +353,20 @@ test("the arrow keys go from the field through the rows and back", async () => {
 test("the focus starts in the field, and closing leads back to the button that opened it", async () => {
   const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
   const sidebar = within(screen.getByRole("complementary", { name: "Sidebar" }));
-  await user.click(sidebar.getByRole("button", { name: "Add project" }));
+  await user.click(sidebar.getByRole("button", { name: "Add folder" }));
   await waitFor(() => expect(document.activeElement).toBe(field()));
   await user.keyboard("{Escape}");
   await waitFor(() =>
-    expect(document.activeElement).toBe(sidebar.getByRole("button", { name: "Add project" })),
+    expect(document.activeElement).toBe(sidebar.getByRole("button", { name: "Add folder" })),
   );
   act(() => openSettings("projects"));
-  const projects = await screen.findByRole("dialog", { name: "Projects" });
-  await user.click(within(projects).getByRole("button", { name: "Add project…" }));
-  await screen.findByRole("dialog", { name: "Add project" });
+  const projects = await screen.findByRole("dialog", { name: "Folders" });
+  await user.click(within(projects).getByRole("button", { name: "Add folder…" }));
+  await screen.findByRole("dialog", { name: "Add folder" });
   await user.keyboard("{Escape}");
-  await screen.findByRole("dialog", { name: "Projects" });
+  await screen.findByRole("dialog", { name: "Folders" });
   await waitFor(() =>
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add project…" })),
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add folder…" })),
   );
 });
 
@@ -377,7 +377,7 @@ test("the commands for github and for clone lead to it", async () => {
   for (const words of ["github", "clone"]) {
     await user.keyboard("{Control>}k{/Control}");
     await user.keyboard(words);
-    await user.click(await screen.findByRole("option", { name: /Add project/ }));
+    await user.click(await screen.findByRole("option", { name: /Add repository from GitHub/ }));
     expect(field()).toBeTruthy();
     act(closeAddProject);
   }
@@ -387,8 +387,8 @@ test("the project choice of New session leads to it", async () => {
   const { user } = renderApp({
     source: createMockSource({ projects: [project("p1", "alpha", "/alpha")], sessions: [] }),
   });
-  await user.click(screen.getByRole("combobox", { name: "Project" }));
-  await user.click(await screen.findByRole("option", { name: "Add a project…" }));
+  await user.click(screen.getByRole("combobox", { name: "Folder" }));
+  await user.click(await screen.findByRole("option", { name: "Add a folder…" }));
   expect(field()).toBeTruthy();
   expect(getMemory().project).not.toBe("add");
 });

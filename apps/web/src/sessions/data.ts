@@ -467,6 +467,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Null while the server cannot sign in to GitHub, as when it is older or not connected. */
   forgeSignIn: (...args: T) => ForgeSignInSource | null;
   schedules?: import("../schedules/source").Schedules;
+  missions?: import("./mission-store").Missions;
   /** Absent from a source whose favorite models stay in the browser. */
   favorites?: import("../new-session/favorites").Favorites;
   changeMcp?: Dispatch;
@@ -870,9 +871,9 @@ export function useConnection(): ConnectionStatus {
   );
 }
 
-/** A project's name, or "Unknown project" when the source does not list it. */
+/** A project's name, or "Unknown folder" when the source does not list it. */
 export function projectName(state: SourceState | undefined, id: string): string {
-  return state?.projects.find((project) => project.id === id)?.name ?? "Unknown project";
+  return state?.projects.find((project) => project.id === id)?.name ?? "Unknown folder";
 }
 
 export function useClones() {

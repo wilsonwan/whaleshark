@@ -1,0 +1,179 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { currentView, getHistory, renderApp, showView } from "../test/app";
+import { createMockSource, project, session, useFakeClock } from "../test/sessions";
+import { showSession } from "../sessions";
+import { restoreRealTimers } from "../test/timers";
+import { friendsSource, missionId } from "../test/missions";
+
+beforeEach(() => useFakeClock());
+afterEach(restoreRealTimers);
+
+const title = "First release for friends";
+const sidebar = () => within(screen.getByRole("navigation", { name: "Projects" }));
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const view = () => currentView(getHistory());
+
+async function open(options: Parameters<typeof renderApp>[0] = {}) {
+  const source = friendsSource();
+  const app = renderApp({ source, ...options });
+  await app.user.click(sidebar().getByRole("button", { name: title }));
+  return { ...app, source };
+}
+const tab = async ({ user }: Awaited<ReturnType<typeof open>>, name: RegExp) =>
+  user.click(await screen.findByRole("tab", { name }));
+
+test("the sessions of a project are only inside it, and it says when it needs the person", async () => {
+  const { user } = renderApp({ source: friendsSource() });
+  const entry = sidebar().getByRole("button", { name: title });
+  expect(entry.getAttribute("aria-description")).toBe("Needs you");
+  expect(screen.getByText("Tidy the settings page")).toBeTruthy();
+  for (const hidden of ["Pairing a phone", "Windows installer", "Laptop between two networks"])
+    expect(screen.queryByText(hidden)).toBeNull();
+  await user.click(entry);
+  expect(view()).toEqual({ kind: "mission", machine: "local", id: missionId });
+  expect(await screen.findByText("14 of 19 parts done")).toBeTruthy();
+  expect(await screen.findByText("Laptop between two networks")).toBeTruthy();
+});
+
+test("the chat holds what was said, and folds reports and the days before", async () => {
+  const { user } = await open();
+  expect(await screen.findByText(/^Joining works now/)).toBeTruthy();
+  expect(screen.queryByText("Start with the hub.")).toBeNull();
+  await user.click(button("Yesterday and before · 2 messages"));
+  expect(await screen.findByText("Start with the hub.")).toBeTruthy();
+  expect(screen.queryByText(/200 computers joined/)).toBeNull();
+  await user.click(button("3 sessions reported · 2 parts merged · 1 decision"));
+  expect(await screen.findByText(/200 computers joined/)).toBeTruthy();
+});
+
+test("a permission of any session is answered beside the chat", async () => {
+  const { user, source } = await open();
+  await user.click(await screen.findByRole("button", { name: "Allow" }));
+  await waitFor(() =>
+    expect(source.getState()?.sessions.find(({ id }) => id === "windows")?.state).not.toBe(
+      "needs-you",
+    ),
+  );
+});
+
+test("finished work opens in the review that its session has", async () => {
+  const { user, source } = await open();
+  expect(await screen.findByText(/^Before and after · Pairing a phone · waiting/)).toBeTruthy();
+  await user.click(button("Look"));
+  const review = within(await screen.findByRole("dialog", { name: "Pairing a phone" }));
+  await user.click(review.getByRole("button", { name: "Take it" }));
+  await waitFor(() => expect(screen.queryByText(/^Look at/)).toBeNull());
+  expect((await source.fetchTimeline("pairing")).items.at(-1)).toMatchObject({ kind: "user" });
+});
+
+test("a result can be waved through, and then nothing asks for it any more", async () => {
+  const { user } = await open();
+  await user.click(await screen.findByRole("button", { name: "Looks good" }));
+  await waitFor(() => expect(screen.queryByText(/^Look at/)).toBeNull());
+});
+
+test("a part opens its session, and Back leads to the project", async () => {
+  const { user } = await open();
+  await user.click(await screen.findByRole("button", { name: /^Laptop between two networks/ }));
+  expect(view()).toEqual({ kind: "session", id: "laptop" });
+  expect(sidebar().getByRole("button", { name: title }).getAttribute("aria-current")).toBe("page");
+  await user.click(button("Go back"));
+  expect(view()).toEqual({ kind: "mission", machine: "local", id: missionId });
+});
+
+test("a decision that the person sees differently begins a message to the coordinator", async () => {
+  const app = await open();
+  await tab(app, /^Decisions, 1 new/);
+  const differing = within(
+    await screen.findByRole("region", { name: "You may see these differently" }),
+  );
+  expect(differing.getByText("A code to join works for one hour")).toBeTruthy();
+  expect(screen.queryByText("The button says “Join”")).toBeNull();
+  await app.user.click(button("2 small decisions"));
+  expect(screen.getByText("The button says “Join”")).toBeTruthy();
+  await app.user.click(differing.getByRole("button", { name: "Change" }));
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toBe(
+    "About your decision “A code to join works for one hour”: ",
+  );
+  await app.user.click(differing.getByRole("button", { name: "Keep" }));
+  expect(await screen.findByRole("button", { name: "3 small decisions" })).toBeTruthy();
+});
+
+test("the rules and the memory can be read and changed", async () => {
+  const app = await open();
+  const { user, source } = app;
+  await tab(app, /^Rules/);
+  expect(await screen.findByText("Ask before a release.")).toBeTruthy();
+  expect(await screen.findByText("The hub is the first thing to finish.")).toBeTruthy();
+  await user.click(button("Change Rules"));
+  const field = screen.getByRole("textbox", { name: "Rules" });
+  await user.clear(field);
+  await user.type(field, "Ask before everything.");
+  await user.click(button("Save"));
+  expect(await screen.findByText("Ask before everything.")).toBeTruthy();
+  const { mission } = await source.missions!.call("missions.get", { id: missionId });
+  expect(mission.rules).toBe("Ask before everything.");
+});
+
+test("a project is archived without a question, and comes back", async () => {
+  const { user } = await open();
+  await user.click(await screen.findByRole("button", { name: "Project menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Archive the project" }));
+  await waitFor(() => expect(sidebar().queryByRole("button", { name: title })).toBeNull());
+  expect(await screen.findByText("This project is archived.")).toBeTruthy();
+  await user.click(button("Bring back"));
+  await waitFor(() => expect(sidebar().getByRole("button", { name: title })).toBeTruthy());
+});
+
+test("on a narrow window the overview is behind a button that counts what needs the person", async () => {
+  const { user } = await open({ width: 760 });
+  await user.click(await screen.findByRole("button", { name: /^Overview.*2/ }));
+  expect(await screen.findByText("14 of 19 parts done")).toBeTruthy();
+  await user.click(button("Chat"));
+  expect(screen.getByText(/^Joining works now/)).toBeTruthy();
+});
+
+test("a new project needs a title, a goal and a folder, and starts at once", async () => {
+  const source = createMockSource({
+    projects: [project("p1", "whale"), project("p2", "website")],
+    sessions: [session("mine")],
+  });
+  const { user } = renderApp({ source });
+  await user.click(sidebar().getByRole("button", { name: "Projects" }));
+  await user.click(await screen.findByRole("button", { name: "New project" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(dialog.getByRole("textbox", { name: "Title" })),
+  );
+  await user.click(dialog.getByRole("button", { name: "Start" }));
+  for (const problem of [
+    "Give it a title.",
+    "Say what the goal is.",
+    "Choose a folder to work in.",
+  ])
+    expect(dialog.getByText(problem)).toBeTruthy();
+  await user.type(dialog.getByRole("textbox", { name: "Title" }), "The new shop");
+  await user.type(dialog.getByRole("textbox", { name: "Goal" }), "People can order.");
+  await user.click(dialog.getByRole("combobox", { name: "Add a folder" }));
+  await user.click(await screen.findByRole("option", { name: /website/ }));
+  await user.click(dialog.getByRole("button", { name: "Start" }));
+  await waitFor(() => expect(view().kind).toBe("mission"));
+  const [row] = source.missions!.snapshot().rows.values();
+  const { mission } = await source.missions!.call("missions.get", { id: row!.id });
+  expect(mission).toMatchObject({
+    title: "The new shop",
+    goal: "People can order.",
+    folders: ["p2"],
+    maxSessions: 4,
+    endless: false,
+  });
+  expect(mission.rules).toContain("Ask before a release");
+});
+
+test("the coordinator's own session shows as its project", async () => {
+  const { source } = await open();
+  act(() => showView({ kind: "session", id: "mine" }));
+  act(() => showSession(source, "chat"));
+  expect(view()).toEqual({ kind: "mission", machine: "local", id: missionId });
+});

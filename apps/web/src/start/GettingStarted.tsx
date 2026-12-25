@@ -214,7 +214,7 @@ function Sheet({
   const blocked = last
     ? canStart
       ? null
-      : "Start needs an agent that is ready and a project."
+      : "Start needs an agent that is ready and a folder."
     : step === "computer" && !running
       ? "Continue needs a server that runs."
       : step === "agents" && !agents.chosen
@@ -320,8 +320,8 @@ function Sheet({
         };
       case "project":
         return {
-          title: projects.length > 0 ? "Add a project" : "Add your first project",
-          sentence: "A folder that agents work in. You can add more later.",
+          title: projects.length > 0 ? "Add a folder" : "Add your first folder",
+          sentence: "Agents work in it. You can add more later.",
           content: (
             <ProjectStep
               projects={projects}

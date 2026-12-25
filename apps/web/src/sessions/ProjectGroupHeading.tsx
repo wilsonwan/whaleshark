@@ -57,10 +57,10 @@ export function ProjectGroupHeading({
             }
           >
             <MenuItem onClick={() => openProjectSettings(project.id, source)}>
-              Project settings
+              Folder settings
             </MenuItem>
             <MenuSeparator />
-            <MenuItem onClick={() => setRemoving(true)}>Remove project…</MenuItem>
+            <MenuItem onClick={() => setRemoving(true)}>Remove folder…</MenuItem>
           </Menu>
           {removing && <RemoveJoinedDialog entry={entry} onClose={() => setRemoving(false)} />}
         </>

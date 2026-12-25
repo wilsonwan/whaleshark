@@ -1188,3 +1188,42 @@ test("a change is not told while all notifications are off, and a click goes now
   await act(gathered);
   expect(part.show).toHaveBeenCalledOnce();
 });
+
+test("a project counts what waits for the person, and a click on its notice opens the project", async () => {
+  const missionId = "A".repeat(22);
+  const mission = (needsYou: number, seq: number): Entity => ({
+    kind: "mission",
+    id: missionId,
+    seq,
+    data: {
+      title: "The new shop",
+      icon: "",
+      state: "working",
+      session: id,
+      done: 0,
+      total: 2,
+      needsYou,
+      newDecisions: 0,
+      createdAt: 1,
+      updatedAt: seq,
+      archivedAt: null,
+    },
+  });
+  const chat = sessionEntity(id, 1, { ...done, mission: { id: missionId } });
+  const part = sessionEntity("part", 1, { ...needs, mission: { id: missionId, part: "p" } });
+  const { fake, part: shown, click } = await page();
+  await act(async () => {
+    fake.changed(1, "e", 1, 2, [mission(3, 2), { ...chat, seq: 2 }, { ...part, seq: 2 }]);
+    await settle();
+  });
+  expect(shown.setBadge).toHaveBeenLastCalledWith(3);
+  send(fake, { ...waiting, request: { id: "ask", kind: "question" } });
+  expect(shown.show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ key }));
+  await act(async () => {
+    fake.changed(1, "e", 2, 3, [mission(1, 3)]);
+    await settle();
+  });
+  expect(shown.setBadge).toHaveBeenLastCalledWith(1);
+  act(() => click(key));
+  expect(currentView(getHistory())).toEqual({ kind: "mission", machine: "local", id: missionId });
+});

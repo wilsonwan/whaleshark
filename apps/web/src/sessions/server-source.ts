@@ -1,6 +1,7 @@
 import { createForgeServerSource } from "../forge/server-source";
 import { createProjectIcons } from "../projects/icon-store";
 import { browserKey, createFavorites } from "../new-session/favorites";
+import { createMissions } from "./mission-store";
 import { createSchedules } from "../schedules/source";
 import {
   signIn,
@@ -180,6 +181,7 @@ function sessionOf(
     ...(data.limitWait && { limitWait: data.limitWait }),
     ...(data.schedule && { schedule: data.schedule }),
     ...(data.kept && { kept: data.kept }),
+    ...(data.mission && { mission: data.mission }),
     ...(data.startedBy !== undefined && { startedBy: data.startedBy }),
     agent: data.agent,
     agentName,
@@ -443,6 +445,7 @@ export function createServerSource(
     (params) => ask("record.add", params),
   );
   const schedules = createSchedules(ask);
+  const missions = createMissions(ask);
   const icons = createProjectIcons((params) => ask("projects.icon", params));
   const favorites = createFavorites(ask, browserKey(owner));
   const notifications = receiveNotifications(
@@ -472,6 +475,7 @@ export function createServerSource(
   function notifyConnection() {
     const next = currentStatus();
     schedules.sync(next);
+    missions.sync(next);
     icons.sync(next);
     favorites.sync(next);
     if (JSON.stringify(next) === JSON.stringify(status)) return;
@@ -548,6 +552,7 @@ export function createServerSource(
     | "removedSessions"
   > {
     schedules.apply(entities);
+    missions.apply(entities);
     favorites.apply(entities);
     const previousMcp = mcp;
     const changedProjects: Project[] = [];
@@ -710,7 +715,7 @@ export function createServerSource(
 
   /** The server counts the sessions of runs too, so the number is known only once all are here. */
   function archivedOwn(onServer: number | null) {
-    if (!schedules.snapshot().rows.size) return onServer;
+    if (!schedules.snapshot().rows.size && !missions.snapshot().rows.size) return onServer;
     if (end !== null) return null;
     return ownSessions([...sessions.values()]).filter((row) => row.archivedAt !== null).length;
   }
@@ -1027,6 +1032,7 @@ export function createServerSource(
 
   function reset(entities: readonly Entity[]) {
     schedules.apply([], true);
+    missions.apply([], true);
     favorites.apply(entities, true);
     const given = new Set(
       entities.flatMap((entity) => (entity.kind === "session" ? entity.id : [])),
@@ -1651,7 +1657,7 @@ export function createServerSource(
         ...created,
         failure: {
           message:
-            "The server started the session without a worktree. Your message was not sent into the project folder.",
+            "The server started the session without a worktree, in the folder itself. Your message was not sent.",
         },
       };
     }
@@ -1699,7 +1705,7 @@ export function createServerSource(
       )
         return lost();
       if (reply.outcome === "error") {
-        if (reply.code === "not_found") return failed("This project is no longer available.");
+        if (reply.code === "not_found") return failed("This folder is no longer available.");
         if (reply.code === "unknown_method")
           return failed("The server on this connection is too old for this.", "unknown_method");
         return failed("Request refused. The entries may be too large.");
@@ -1717,14 +1723,17 @@ export function createServerSource(
       return cursor;
     },
     schedules,
+    missions,
     favorites,
     close() {
       schedules.apply([], true);
+      missions.apply([], true);
       closed = true;
       connection = undefined;
       live = false;
       status = currentStatus();
       schedules.sync(status);
+      missions.sync(status);
       icons.close();
       favorites.sync(status);
       for (const lose of unanswered) lose();

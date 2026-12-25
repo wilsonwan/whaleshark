@@ -67,7 +67,7 @@ export function CloneNotice() {
     return <p role="status">Disconnected. Clone information may be out of date.</p>;
   if (!current) return <p role="status">Refreshing clone information…</p>;
   if (connection.source === "server" && !connection.live)
-    return <p role="status">Waiting for the project list…</p>;
+    return <p role="status">Waiting for the folder list…</p>;
   return null;
 }
 

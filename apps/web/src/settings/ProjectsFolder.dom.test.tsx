@@ -12,12 +12,12 @@ test("the folder for new projects can be changed and put back", async () => {
   const source = createMockSource({ projects: [], sessions: [], folders: tree() });
   const { user } = renderApp({ source });
   act(() => openSettings("projects"));
-  const page = within(await screen.findByRole("dialog", { name: "Projects" }));
+  const page = within(await screen.findByRole("dialog", { name: "Folders" }));
   const says = (path: string) => page.findByText(`New folders and clones go into ${path}`);
   expect(await says("~/projects")).toBeTruthy();
   expect(page.queryByRole("button", { name: "Use default" })).toBeNull();
   await user.click(page.getByRole("button", { name: "Change…" }));
-  const browser = within(await screen.findByRole("dialog", { name: "Folder for new projects" }));
+  const browser = within(await screen.findByRole("dialog", { name: "Place for new folders" }));
   fireEvent.doubleClick(await browser.findByRole("option", { name: "work" }));
   await browser.findByRole("listbox", { name: /^Folders in \/home\/u\/work/ });
   await user.click(browser.getByRole("button", { name: "Use this folder" }));
@@ -33,6 +33,6 @@ test("a server that does not know the setting shows no row", async () => {
   }).getState()!.settings!;
   renderApp({ source: createMockSource({ projects: [], sessions: [], settings }) });
   act(() => openSettings("projects"));
-  await screen.findByRole("dialog", { name: "Projects" });
+  await screen.findByRole("dialog", { name: "Folders" });
   expect(screen.queryByText(/^New folders and clones go into/)).toBeNull();
 });

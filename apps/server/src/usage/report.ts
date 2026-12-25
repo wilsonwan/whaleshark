@@ -157,7 +157,7 @@ export async function usageReport(
   }
   const { since, until, agent, project, by, offset } = params;
   if (project && !db.prepare("SELECT 1 FROM projects WHERE id = ?").get(project)) {
-    throw new MethodError(errorCode.notFound, "There is no such project.");
+    throw new MethodError(errorCode.notFound, "There is no such folder.");
   }
   const native =
     params.scope === "all" ? await (history.native ??= new NativeHistory()).snapshot() : undefined;

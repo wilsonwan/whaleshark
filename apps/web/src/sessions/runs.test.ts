@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { needing, session } from "../test/sessions";
-import { ownSessions } from "./owner";
+import { ownerOf, ownSessions } from "./owner";
 import { openRuns, runOf, runState } from "./runs";
 import { families } from "./subagents";
 
@@ -80,4 +80,16 @@ test("two computers that each name the other as the starter do not hang the list
     session("two", { machine: "desk", startedBy: "one", startedOn: "local" }),
   ];
   expect(ids(ownSessions(rows))).toEqual(["one", "two"]);
+});
+
+test("the sessions of a project, and what they started, are inside it on every computer", () => {
+  const chat = session("chat", { mission: { id: "m" } });
+  const part = session("part", { mission: { id: "m", part: "one" }, startedBy: "chat" });
+  const helper = session("part helper", { parent: "part" });
+  const far = session("far", { machine: "desk", startedBy: "part helper", startedOn: "local" });
+  const farHelper = session("far helper", { machine: "desk", parent: "far" });
+  const rows = [chat, part, helper, far, farHelper, session("mine")];
+  expect(ids(ownSessions(rows))).toEqual(["mine"]);
+  for (const row of [helper, far, farHelper])
+    expect(ownerOf(row, families(rows))).toEqual({ kind: "mission", id: "m", session: part });
 });

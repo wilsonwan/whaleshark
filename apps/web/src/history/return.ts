@@ -20,6 +20,8 @@ const fieldsOf = {
   session: ["id"],
   project: ["id"],
   schedules: ["machine"],
+  missions: [],
+  mission: ["machine", "id"],
   forge: ["machine", "project", "tab"],
 } as const satisfies Record<View["kind"], readonly string[]>;
 
@@ -51,7 +53,8 @@ function reachable(view: View, state: SourceState | undefined) {
     return state?.projects.some(({ id, sharedKey }) =>
       [id, `shared:${sharedKey}`].includes(view.id),
     );
-  if (view.kind === "schedules") return state?.machines.some(({ id }) => id === view.machine);
+  if (view.kind === "schedules" || view.kind === "mission")
+    return state?.machines.some(({ id }) => id === view.machine);
   if (view.kind === "forge" && view.project)
     return state?.projects.some(({ id }) => id === view.project);
   return true;

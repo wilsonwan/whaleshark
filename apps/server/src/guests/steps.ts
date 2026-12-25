@@ -32,7 +32,7 @@ const words: Readonly<Record<Tool["kind"] | "subagent", [done: string, live: str
   command: ["Ran a command", "Running a command"],
   edit: ["Edited", "Editing"],
   read: ["Read", "Reading"],
-  search: ["Searched the project", "Searching the project"],
+  search: ["Searched the folder", "Searching the folder"],
   fetch: ["Read a web page", "Reading a web page"],
   other: ["Used a tool", "Using a tool"],
   subagent: ["Ran a subagent", "Running a subagent"],

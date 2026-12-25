@@ -251,7 +251,7 @@ function ModeRow({ project }: { project: Project }) {
 }
 
 const places = [
-  { value: "folder", label: "The project folder" },
+  { value: "folder", label: "The folder" },
   { value: "worktree", label: "A new worktree" },
 ] as const;
 

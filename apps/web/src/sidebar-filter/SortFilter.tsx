@@ -17,7 +17,7 @@ import { useShowOnly } from "./use-show-only";
 const groupings = [
   { value: "none", label: "Nothing" },
   { value: "state", label: "State" },
-  { value: "project", label: "Project" },
+  { value: "project", label: "Folder" },
   { value: "machine", label: "Computer" },
 ] as const;
 
@@ -200,7 +200,7 @@ function Showing() {
     })),
   };
   const kinds = [
-    ["projects", "Projects"],
+    ["projects", "Folders"],
     ["computers", "Computers"],
     ["agents", "Agents"],
   ] as const;

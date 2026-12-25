@@ -158,7 +158,7 @@ test("Create with agent opens a page that asks what should run, and sends the wi
   ).toBeTruthy();
   const field = await screen.findByPlaceholderText("Say what to do, and when");
   await waitFor(() => expect(document.activeElement).toBe(field));
-  await user.click(await screen.findByRole("combobox", { name: "Project" }));
+  await user.click(await screen.findByRole("combobox", { name: "Folder" }));
   await user.click(await screen.findByRole("option", { name: "Harbour" }));
   await user.type(field, "run the tests at 9");
   act(() => showView({ kind: "new" }));
@@ -643,7 +643,7 @@ test("an agent schedule stays in its creator's project and the server chooses pe
   await user.click(await dialog.findByText("New session"));
   expect(dialog.queryByLabelText("Permission mode")).toBeNull();
   expect(dialog.getByText(/lower of the saved cap/)).toBeTruthy();
-  await user.click(dialog.getByLabelText("Project"));
+  await user.click(dialog.getByLabelText("Folder"));
   await screen.findByRole("option", { name: "p1" });
   expect(screen.queryByRole("option", { name: "p2" })).toBeNull();
   const search = screen.getByRole("combobox", { name: "Search options" });

@@ -174,7 +174,7 @@ test("leaves a server of the hub out here, or for one agent", async () => {
   const { user, desk } = await openMcp();
   await screen.findByRole("group", { name: "hub-tickets" });
   await unfold(user, "hub-tickets");
-  await user.click(row("hub-tickets").getByText("Choose by project or agent"));
+  await user.click(row("hub-tickets").getByText("Choose by folder or agent"));
   const choice = within(
     await screen.findByRole("group", { name: "hub-tickets for agent Fake agent" }),
   );

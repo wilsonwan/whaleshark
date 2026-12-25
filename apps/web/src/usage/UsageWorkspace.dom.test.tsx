@@ -128,7 +128,7 @@ test("the breakdown names a model and a project once for all computers, with the
   await screen.findByRole("heading", { name: "Breakdown" });
   expect(names()).toEqual(["Atlas", "Reef", "Deep"]);
   await user.click(screen.getByRole("combobox", { name: "Breakdown" }));
-  await user.click(await screen.findByRole("option", { name: "Project" }));
+  await user.click(await screen.findByRole("option", { name: "Folder" }));
   await waitFor(() => expect(names()).toEqual(["api-gateway", "whaleshark"]));
   await click("Limits");
   await click("Cost");

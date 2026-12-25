@@ -38,7 +38,7 @@ import {
   joinProjects,
   families,
   ownSessions,
-  runOf,
+  ownerBadge,
 } from "../sessions";
 import { openedSession } from "../sessions/current";
 import { newSessionTitle, TitleText } from "../sessions";
@@ -182,9 +182,7 @@ function ItemContent({ item, several }: { item: PaletteItem; several: boolean })
   }
   const { session } = item.kind === "inside" ? item.place : item;
   const badge =
-    item.kind === "session"
-      ? item.badge
-      : runOf(session, families(state?.sessions)) && ("Automation" as const);
+    item.kind === "session" ? item.badge : ownerBadge(session, families(state?.sessions));
   const known = state?.machines.find((m) => m.id === session.machine);
   const summary = known && directorySummary(known);
   const machine = known && (several || summary?.tone !== "connected") ? known : undefined;
@@ -403,7 +401,7 @@ export function CommandPalette() {
       const projects = joinProjects(state?.projects ?? [])
         .filter(({ name }) => holdsWords(name, text))
         .map((entry) => projectChoice(state, entry));
-      if (projects.length) found.push({ value: "Projects", items: choiceItems(projects) });
+      if (projects.length) found.push({ value: "Folders", items: choiceItems(projects) });
       const named = automations.names
         .map((name) => automationChoice(state, name))
         .filter((choice) => choiceMatches(choice, text));

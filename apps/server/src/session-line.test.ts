@@ -227,7 +227,7 @@ describe("a session's line", () => {
     report(readsFile("b", "/etc/b.ts"));
     expect(line(id)).toEqual({
       kind: "request",
-      text: "Read 2 files outside the project?",
+      text: "Read 2 files outside the folder?",
       files: 2,
     });
     report({ type: "request-withdrawn", key: "b" });

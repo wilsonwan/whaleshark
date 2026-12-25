@@ -59,6 +59,7 @@ import {
   rowsOf,
 } from "./rows-on-page";
 import { SelectionBar } from "./SelectionBar";
+import { foldEarlier, groupNews } from "./news";
 import { groupWork, itemsOf, type StepRow } from "./work";
 import { useFeed, useSubagentStop } from "./use-feed";
 import type { TimelineItem } from "./model";
@@ -145,11 +146,14 @@ export function Timeline({
   session,
   handle,
   beside,
+  foldsEarlier = false,
 }: {
   session: Session;
   handle?: Ref<TimelineHandle>;
   /** Stands over the end of the conversation. */
   beside?: ReactNode;
+  /** Shows the days before today as one line that opens. */
+  foldsEarlier?: boolean;
 }) {
   const [messagesOpen, setMessagesOpen] = useState(false);
   const folder = useSessionFolder(session);
@@ -159,8 +163,17 @@ export function Timeline({
   );
   const { view, feed, said, loadOlder, loadTo } = useFeed(session.id);
   const stop = useSubagentStop(session, feed, view.reloads);
-  const { items, loaded } = view.timeline;
+  const { items: all, loaded } = view.timeline;
   const now = useToday();
+  const [earlierShown, setEarlierShown] = useState(false);
+  const fold = useMemo(
+    () =>
+      foldsEarlier && !earlierShown && loaded
+        ? foldEarlier(all, now, view.timeline.hasOlder)
+        : null,
+    [foldsEarlier, earlierShown, loaded, all, now, view.timeline.hasOlder],
+  );
+  const items = useMemo(() => (fold ? all.slice(fold.from) : all), [all, fold]);
   const reader = useReader(session.id);
   const source = useSource();
   const connection = useConnection();
@@ -215,7 +228,7 @@ export function Timeline({
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [keepRows] = useState(createRowKeeper);
   const shown = useMemo(
-    () => keepRows(reader.mode === "Balanced" ? groupWork(rows) : rows),
+    () => keepRows(reader.mode === "Balanced" ? groupNews(groupWork(rows)) : rows),
     [keepRows, reader.mode, rows],
   );
   const pulls = useMemo(() => (session.links ? openedPulls(items) : []), [session.links, items]);
@@ -285,9 +298,9 @@ export function Timeline({
   const own = useMemo(
     () => ({
       seqs: ownMessages(items).map((item) => item.seq),
-      notLoaded: view.timeline.hasOlder && !items.some((item) => item.kind === "user"),
+      notLoaded: !fold && view.timeline.hasOlder && !items.some((item) => item.kind === "user"),
     }),
-    [items, view.timeline.hasOlder],
+    [items, fold, view.timeline.hasOlder],
   );
   const ownRef = useRef(own);
   useLayoutEffect(() => {
@@ -331,7 +344,7 @@ export function Timeline({
   const loadIfNearTop = useCallback(() => {
     const element = scroller.current;
     const oldest = entryFrom(firstRow(content.current));
-    if (!element) return;
+    if (!element || fold) return;
     if (!oldest) {
       if (items.length) loadOlder();
       return;
@@ -339,7 +352,7 @@ export function Timeline({
     const fromTop = oldest.getBoundingClientRect().top - element.getBoundingClientRect().top;
     const ahead = following.current ? 1 : screensAhead;
     if (fromTop > -element.clientHeight * ahead) loadOlder();
-  }, [loadOlder, items.length]);
+  }, [loadOlder, items.length, fold]);
 
   /** `scrolled` is how far the view scrolled since the anchor was taken. */
   const restoreAnchor = useCallback(
@@ -543,6 +556,7 @@ export function Timeline({
     recordAnchor();
   };
   const goTo = (seq: number) => {
+    if (fold && items[0] && seq < items[0].seq) flushSync(() => setEarlierShown(true));
     scrollTo(seq, targetMargin);
     setTarget(seq);
   };
@@ -566,9 +580,14 @@ export function Timeline({
     if (!place && wayToRequest(element)) goToRequest();
   });
 
+  const isPlaceFolded = !!place && !!fold && !!items[0] && place.seq < items[0].seq;
+  useLayoutEffect(() => {
+    if (isPlaceFolded) setEarlierShown(true);
+  }, [isPlaceFolded]);
   const askedFrom = useRef<number | null>(null);
   useLayoutEffect(() => {
     if (!place || !loaded || view.loadingOlder) return;
+    if (isPlaceFolded) return;
     const { from, hasOlder } = view.timeline;
     if (hasOlder && from > place.seq && askedFrom.current !== from) {
       askedFrom.current = from;
@@ -636,6 +655,7 @@ export function Timeline({
       item.tool.name.endsWith(installDeviceToolsName),
   );
   const endsInWork = shown.at(-1)?.kind === "work";
+  const endsInNews = shown.at(-1)?.kind === "news";
   const busy =
     reader.mode !== "Minimal" &&
     items.some(
@@ -644,7 +664,7 @@ export function Timeline({
         ((item.kind === "agent" || item.kind === "thinking") && item.streaming),
     );
   const indicator =
-    session.hold || (working && !busy && !endsInWork) ? (
+    session.hold || (working && (endsInNews || (!busy && !endsInWork))) ? (
       <WorkingIndicator hold={session.hold} now={now} since={since} />
     ) : null;
   const dot = newestAtStop !== null && newest > newestAtStop;
@@ -731,7 +751,15 @@ export function Timeline({
             data-column
             className="conversation-column mx-auto flex min-h-full w-full min-w-0 flex-col gap-[16px] overflow-y-clip px-[16px] pt-4 pb-6 group-has-data-background:pb-12"
           >
-            {view.loadingOlder ? (
+            {fold ? (
+              <button
+                type="button"
+                className="-mx-1.5 min-h-7 w-fit rounded-row px-1.5 text-left text-small text-muted hover:bg-hover hover:text-primary"
+                onClick={() => keepInPlace(() => setEarlierShown(true))}
+              >
+                {fold.words}
+              </button>
+            ) : view.loadingOlder ? (
               <p className="flex items-center justify-center gap-1.5 text-small text-muted">
                 <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin" />
                 Loading earlier messages

@@ -22,3 +22,4 @@ export type {
   UpdateStage,
 } from "./interface";
 export { inSentence, localMachine, useMachineName, useSessionMachine } from "./name";
+export { createMachinesStore } from "./store";

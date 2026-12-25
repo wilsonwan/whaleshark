@@ -47,13 +47,13 @@ export function RemoveProjectDialog({
                 });
             }}
           >
-            {pending ? "Removing…" : "Remove project"}
+            {pending ? "Removing…" : "Remove folder"}
           </Button>
         </>
       }
     >
       <p className="wrap-anywhere">
-        The project folder on disk is not changed:{" "}
+        The folder on disk is not changed:{" "}
         <span className="font-code text-code">
           <PathText text={project.path} />
         </span>
@@ -136,7 +136,7 @@ function RemoveFromComputers({ entry, onClose }: { entry: JoinedProject; onClose
                 });
             }}
           >
-            {pending ? "Removing…" : "Remove project"}
+            {pending ? "Removing…" : "Remove folder"}
           </Button>
         </>
       }

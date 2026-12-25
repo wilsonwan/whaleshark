@@ -250,7 +250,7 @@ class ConversationTest {
                 78 to "The usage limit that stopped the agent has ended.",
                 79 to "Message from fake",
                 781 to "Failed\nYou are not signed in to Pi.",
-                782 to "Failed\nCodex cannot run in a project that is not trusted yet.",
+                782 to "Failed\nCodex cannot run in a folder that is not trusted yet.",
                 783 to "The agent was stopped, most likely because office ran out of memory.",
                 80 to "You: Continue where you stopped.",
                 81 to "Subagent: Check the build, Running",

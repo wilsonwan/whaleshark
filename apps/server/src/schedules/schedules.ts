@@ -205,7 +205,7 @@ export class Schedules {
       )
         throw new MethodError(
           errorCode.invalidParams,
-          "Choose your own session or a new session in its project",
+          "Choose your own session or a new session in its folder",
         );
     }
   }

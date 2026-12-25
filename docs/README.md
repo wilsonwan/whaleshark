@@ -32,5 +32,5 @@ An **app** is where you talk to them: the desktop app, the phone app, or both.
 - **Agent:** a program that reads and changes code for you, such as Claude Code or Codex.
 - **MCP server:** a program or a website that gives agents extra tools.
 - **Connection:** a computer with a server that the app knows.
-- **Project:** a folder with your code on one of those computers.
-- **Session:** one conversation with one agent in one project.
+- **Folder:** where agents work: a folder on one of those computers, usually with your code.
+- **Session:** one conversation with one agent in one folder.

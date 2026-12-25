@@ -112,11 +112,11 @@ If you want real distance, see [What agents can do](what-stays-private.md#what-a
 
 ## Trust
 
-If a project's folder holds settings or instructions for agents, such as `CLAUDE.md`, `AGENTS.md`,
+If a folder holds settings or instructions for agents, such as `CLAUDE.md`, `AGENTS.md`,
 hooks or MCP servers, Whaleshark asks **Trust this folder?** before an agent uses them. A trusted
 folder may run its own agent settings, hooks and tools, and tell agents what to do. Press **Don't
 trust** for code you do not know. If the folder holds none, nothing is asked until such a file
 appears. A new folder that you make in Whaleshark is trusted from the start. You can change it in the
-project's settings.
+folder's settings.
 
 This is separate from the permission mode. Choose both.

@@ -111,7 +111,7 @@ test("an untrusted project starts nothing, even a version check", async () => {
   await expect(
     openCodeAdapter({ locate }).open({ ...setup().options, trusted: false }),
   ).rejects.toThrow(
-    "OpenCode cannot run in a project that is not trusted yet. Trust the project, then send the message again.",
+    "OpenCode cannot run in a folder that is not trusted yet. Trust the folder, then send the message again.",
   );
   expect(locate).not.toHaveBeenCalled();
 });

@@ -252,7 +252,7 @@ describe("lists, search and items", () => {
     await click(button("Try again"));
     expect(region().textContent).toContain("Only GitHub is supported for now.");
     expect(within(region()).queryByRole("group", { name: "Forge lists" })).toBeNull();
-    expect(within(region()).getByLabelText("Project")).toBeTruthy();
+    expect(within(region()).getByLabelText("Folder")).toBeTruthy();
   });
   test("the sign-in opens where the server offers it, and the list loads afterwards", async () => {
     const { forge, source } = setup();
@@ -722,7 +722,7 @@ describe("machines and routes", () => {
   });
 });
 
-describe("All projects", () => {
+describe("All folders", () => {
   afterEach(() => {
     forgetAllProjectsAnswers();
     restoreRealTimers();
@@ -753,7 +753,7 @@ describe("All projects", () => {
     return { source, forge: (id: string) => source.forge(id) };
   }
 
-  test("All projects lists every project's pull requests waiting for my review, newest first", async () => {
+  test("All folders lists every project's pull requests waiting for my review, newest first", async () => {
     rememberShow("pullRequests", "needs-review");
     const reads = vi.fn(createMockForgeSource("alpha").pullRequests);
     setup(["alpha", "beta", "gamma"], {
@@ -789,14 +789,14 @@ describe("All projects", () => {
     await settle();
     expect(
       within(region()).getByText(
-        "Forge shows the PRs, issues and runs of your projects on GitHub. None of them is there yet.",
+        "Forge shows the PRs, issues and runs that your folders have on GitHub. None of them is there yet.",
       ),
     ).toBeTruthy();
     expect(within(region()).queryByText(/left out/)).toBeNull();
     await act(async () =>
       fireEvent.click(within(region()).getByRole("button", { name: "Add one from GitHub" })),
     );
-    expect(await screen.findByRole("dialog", { name: "Add project" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Add folder" })).toBeTruthy();
   });
 
   const headings = () =>
@@ -894,7 +894,7 @@ describe("All projects", () => {
     });
   });
 
-  test("without room for both, a row opens the item in its place and its back arrow returns to All projects", async () => {
+  test("without room for both, a row opens the item in its place and its back arrow returns to All folders", async () => {
     vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(700);
     setup(["alpha", "beta"]);
     await act(async () => showView(allView));
@@ -940,13 +940,13 @@ describe("All projects", () => {
     expect(within(region()).getAllByRole("button", { name: /· alpha$/ }).length).toBeGreaterThan(0);
   });
 
-  test("Forge opens on All projects, or on the one project that is on GitHub", async () => {
+  test("Forge opens on All folders, or on the one project that is on GitHub", async () => {
     setup(["alpha", "beta"]);
     await act(async () => openForge());
     await settle();
     expect(currentView(getHistory())).toMatchObject({ all: "default", project: "" });
-    expect(within(region()).getByRole("combobox", { name: "Project" }).textContent).toContain(
-      "All projects",
+    expect(within(region()).getByRole("combobox", { name: "Folder" }).textContent).toContain(
+      "All folders",
     );
   });
 
@@ -961,9 +961,9 @@ describe("All projects", () => {
     try {
       await waitFor(() => expect(merged.root.getState()?.projects).toHaveLength(2));
       await user.click(screen.getByRole("button", { name: "Forge" }));
-      await user.click(await screen.findByRole("combobox", { name: "Project" }));
+      await user.click(await screen.findByRole("combobox", { name: "Folder" }));
       const names = (await screen.findAllByRole("option")).map((option) => option.textContent);
-      expect(names).toEqual(["All projects", "shop · This computer", "shop · Build box"]);
+      expect(names).toEqual(["All folders", "shop · This computer", "shop · Build box"]);
     } finally {
       unmount();
       stop();

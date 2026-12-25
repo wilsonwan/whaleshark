@@ -14,7 +14,7 @@ import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machine
 import { connectedState, fakeServer, result, type FakeServer } from "../test/server";
 import { restoreRealTimers } from "../test/timers";
 
-const form = () => within(screen.getByRole("dialog", { name: "Add project" }));
+const form = () => within(screen.getByRole("dialog", { name: "Add folder" }));
 const field = () => form().getByLabelText<HTMLInputElement>("A folder, or owner/name on GitHub");
 const button = (name: string) => form().getByRole<HTMLButtonElement>("button", { name });
 const cloneRow = () => form().getByRole<HTMLButtonElement>("button", { name: /^Clone / });
