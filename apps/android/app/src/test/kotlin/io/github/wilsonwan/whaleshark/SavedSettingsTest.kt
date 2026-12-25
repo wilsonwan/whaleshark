@@ -128,6 +128,7 @@ private val stateNames =
                         .toSet(),
                 "phoneVoice" to setOf("readAloud.deviceVoice"),
             ),
+        ProofSound::class.java to mapOf("on" to setOf("proofs.aloud")),
         StartSetting::class.java to
             mapOf(
                 "finished" to setOf("shown.gettingStarted"),
@@ -183,6 +184,7 @@ class SavedSettingsTest {
                         aloud.service,
                     ),
                 "readAloud.skipCode" to compared(aloud.skipCode),
+                "proofs.aloud" to compared(ProofSound().on),
                 "sidebar.forge" to compared(Place.FORGE !in reading.hidden),
                 "sidebar.bots" to compared(Place.BOTS !in reading.hidden),
                 "sidebar.automations" to compared(Place.AUTOMATIONS !in reading.hidden),

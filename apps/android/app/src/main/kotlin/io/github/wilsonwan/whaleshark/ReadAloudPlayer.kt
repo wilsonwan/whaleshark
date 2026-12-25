@@ -57,6 +57,8 @@ internal enum class ReadingPhase(val words: String) {
     FAILED("Could not read aloud."),
 }
 
+internal const val NO_SOUND = "Another app or a call has the sound. Try again when it is over."
+
 /** After this long in a paragraph, back goes to its start. */
 private const val RESTART_AFTER_MS = 3_000L
 
@@ -67,8 +69,8 @@ private const val MAX_KEPT_SAMPLES = 24_000 * 60 * 5
 @Stable
 internal class ReadAloudPlayer(
     private val scope: CoroutineScope,
-    private val output: () -> SoundOutput,
-    private val turn: SoundTurn,
+    val output: () -> SoundOutput,
+    val turn: SoundTurn,
     private val speed: () -> Double,
 ) {
     var target by mutableStateOf<ReadTarget?>(null)
@@ -285,9 +287,5 @@ internal class ReadAloudPlayer(
         ended?.end()
         preparing?.cancel()
         preparing = null
-    }
-
-    private companion object {
-        const val NO_SOUND = "Another app or a call has the sound. Try again when it is over."
     }
 }

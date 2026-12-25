@@ -80,6 +80,9 @@ enum class Turn {
     FAILURE,
 }
 
+/** What a data frame has before the data: its length, its kind and its transfer. */
+private const val FRAME_HEAD_BYTES = 9
+
 /**
  * Run scripts and calls on the same single-threaded scope. Call [connect] before the first turn.
  */
@@ -275,6 +278,7 @@ class FakeMachine(
     val terminals = ScriptedTerminals(this)
     val devices = ScriptedDevices(this)
     val builds = ScriptedBuilds(this)
+    val proofs = ScriptedProofs(this)
     val usage = ScriptedUsage()
     val schedules = ScriptedSchedules()
     val forge by lazy { ScriptedForge() }
@@ -378,7 +382,10 @@ class FakeMachine(
         features = features + "project-icons"
     }
 
-    /** The images of a server with the `image-read` feature, by their id, address or path. */
+    /**
+     * The images of a server with the `image-read` feature, by their id, address or path. That of a
+     * proof goes by its item and the name of the picture, such as `p1:before`.
+     */
     val images = ConcurrentHashMap<String, ByteArray>()
 
     /** Gives the server the `image-read` feature, with pages of [imagePage] bytes. */
@@ -571,12 +578,19 @@ class FakeMachine(
     var uploadName: String? = null
     var uploadSize: Long? = null
 
+    /** The files that the app uploaded. */
+    val uploaded = mutableListOf<ByteArray>()
+
     override suspend fun upload(connection: MachineState.Connected, upload: Upload) =
         uploads.run(connection) {
             upload.progress(0)
             val number = ++transfer
             val request = uploadAttachment(upload.name, upload.size, number)
-            upload.withSource { source -> upload.stream(source, number) { _, _ -> } }
+            var file = ByteArray(0)
+            upload.withSource { source ->
+                upload.stream(source, number) { frame, _ -> file += frame.drop(FRAME_HEAD_BYTES) }
+            }
+            uploaded += file
             callOn(connection, request.method.name, request.params)
         }
 
@@ -1369,9 +1383,18 @@ class FakeMachine(
             }
             "images.read" -> {
                 val source = params.getValue("source").jsonObject
-                val name = source["attachment"] ?: source["address"] ?: source.getValue("path")
+                val name =
+                    source["attachment"]
+                        ?: source["address"]
+                        ?: source["path"]
+                        ?: source.getValue("item")
                 val key = name.jsonPrimitive.content
-                val end = source["end"]?.jsonPrimitive?.content?.let { ":$it" }.orEmpty()
+                val end =
+                    (source["end"] ?: source["picture"])
+                        ?.jsonPrimitive
+                        ?.content
+                        ?.let { ":$it" }
+                        .orEmpty()
                 val image = images[key + end] ?: return refused("not_found")
                 val offset =
                     params["after"]?.jsonObject?.getValue("offset")?.jsonPrimitive?.int ?: 0

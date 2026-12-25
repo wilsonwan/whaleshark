@@ -1,0 +1,394 @@
+package io.github.wilsonwan.whaleshark
+
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.core.graphics.createBitmap
+import io.github.wilsonwan.whaleshark.protocol.MAX_PROOF_PART_BYTES
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.robolectric.annotation.Config
+
+private const val ASKS = "What should be different here?"
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@Config(shadows = [ConversationClock::class, PageCalls::class])
+class ProofReviewTest : ConversationFixture() {
+    private val folder: File = Files.createTempDirectory("proof-videos").toFile()
+    private val speakers = FakeSpeakers(quick = true)
+    private val video = ByteArray(300_000) { it.toByte() }
+    private var film: ScriptedFilm? = null
+
+    @Before
+    fun install() {
+        provider()
+        PageCalls.reset()
+    }
+
+    private fun tag(id: String) = compose.onNodeWithTag(id)
+
+    private fun count(id: String) = compose.onAllNodesWithTag(id).fetchSemanticsNodes().size
+
+    private fun proof(state: String = "ready", shows: JsonObjectBuilder.() -> Unit) =
+        buildJsonObject {
+            put("id", "p1")
+            put("kind", "proof")
+            put("seq", 1)
+            put("rev", 1)
+            put("time", 1)
+            put("proof", "pairing")
+            put("title", "Pairing")
+            put("advice", "Take it.")
+            putJsonObject("shows", shows)
+            put("state", state)
+        }
+
+    private val picture = proof { put("kind", "picture") }
+    private val comparison = proof { put("kind", "comparison") }
+    private val film21 = proof {
+        put("kind", "video")
+        put("width", 100)
+        put("height", 200)
+        put("size", video.size)
+        put("duration", 21_000)
+        putJsonArray("sentences") {
+            addJsonObject {
+                put("at", 0)
+                put("text", "This is the list.")
+            }
+            addJsonObject {
+                put("at", 8_000)
+                put("text", "It is found.")
+            }
+        }
+    }
+
+    private suspend fun TestScope.start(item: JsonObject, images: Boolean = true): FakeMachine {
+        val fake =
+            open(1, { item }) {
+                capabilities("steer", *if (images) arrayOf("images") else emptyArray())
+                imageRead()
+                this.images["p1:picture"] = testPng(100, 200)
+                this.images["p1:before"] = testPng(100, 200)
+                this.images["p1:after"] = testPng(100, 200)
+                proofs.offer(mapOf("p1" to video))
+                drop()
+                connect()
+            }
+        sessions.proofVideos = ProofVideos { folder }
+        sessions.films = {
+            ScriptedFilm(testScheduler.timeSource, 20_000) {
+                    createBitmap(100, 200).also { still -> still.eraseColor(Color.RED) }
+                }
+                .also { film = it }
+        }
+        until { count("proof-pairing") == 1 }
+        return fake
+    }
+
+    private fun TestScope.until(holds: () -> Boolean) =
+        compose.waitUntil(10_000) {
+            pass(100)
+            holds()
+        }
+
+    private fun TestScope.pass(ms: Long) {
+        testScheduler.advanceTimeBy(ms)
+        compose.mainClock.advanceTimeBy(ms)
+        repeat(3) { settle() }
+    }
+
+    private fun TestScope.look() {
+        tag("proof-pairing").performClick()
+        repeat(3) { settle() }
+        tag("proof-review").assertExists()
+    }
+
+    private fun canMark() =
+        compose
+            .onAllNodes(hasTestTag("proof-touch") and hasClickAction())
+            .fetchSemanticsNodes()
+            .size == 1
+
+    private fun TestScope.press(x: Float, y: Float) {
+        until { canMark() }
+        tag("proof-touch").performTouchInput {
+            val part = minOf(width / 100f, height / 200f)
+            click(center + Offset((x - 0.5f) * 100 * part, (y - 0.5f) * 200 * part))
+        }
+        pass(400)
+    }
+
+    private fun TestScope.write(words: String) {
+        tag("proof-words").performTextReplacement(words)
+        tag("proof-save").performClick()
+        repeat(3) { settle() }
+    }
+
+    private fun FakeMachine.sent() = params("sessions.send")
+
+    private fun JsonObject.text() = getValue("text").jsonPrimitive.content
+
+    @Test
+    fun aCardSaysWhatThereIsToSee() = runTest {
+        start(film21)
+        tag("proof-pairing")
+            .assertContentDescriptionEquals("Pairing. Take it. Video, 21 seconds")
+            .assertHasClickAction()
+        until {
+            compose
+                .onAllNodesWithTag("proof-preview", useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+    }
+
+    @Test
+    fun aProofThatIsGoneIsOneQuietLine() = runTest {
+        start(proof("gone") { put("kind", "picture") })
+        tag("proof-pairing")
+            .assertTextEquals("Pairing · Not kept any more. Ask the agent to show it again.")
+            .assertHasNoClickAction()
+    }
+
+    @Test
+    fun aProofWithoutNotesIsTaken() = runTest {
+        val fake = start(picture)
+        look()
+        tag("proof-send").assertTextEquals("Take it").performClick()
+        until { count("proof-review") == 0 }
+        val sent = fake.sent().single()
+        assertEquals("I looked at “Pairing” and take it as it is.", sent.text())
+        assertNull(sent["attachments"])
+    }
+
+    @Test
+    fun notesGoTogetherAsOneMessageWithAPictureForEach() = runTest {
+        val fake = start(comparison)
+        look()
+        press(0.25f, 0.5f)
+        compose.onNodeWithText(ASKS).assertExists()
+        tag("proof-save").assertIsNotEnabled()
+        write("Less room above")
+        tag("proof-before").performClick()
+        repeat(3) { settle() }
+        assertEquals(0, count("proof-pin-1"))
+        press(0.5f, 0.75f)
+        write("Keep this")
+        tag("proof-notes").assertExists()
+        tag("proof-note-1").assertTextContains("In the picture after")
+        tag("proof-note-2").performClick()
+        repeat(3) { settle() }
+        write("Keep this line")
+        tag("proof-send").assertTextEquals("Send my notes").performClick()
+        until { count("proof-review") == 0 }
+        val sent = fake.sent().single()
+        assertEquals(
+            "Notes on “Pairing”\n\nEach has a picture with its mark on it, in the same order.\n\n" +
+                "1. (in the picture after, 25% from the left and 50% from the top)\n" +
+                "Less room above\n\n" +
+                "2. (in the picture before, 50% from the left and 75% from the top)\n" +
+                "Keep this line",
+            sent.text(),
+        )
+        assertEquals(2, sent.getValue("attachments").jsonArray.size)
+        val bytes = fake.uploaded.first()
+        val drawn = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        assertEquals(100 to 200, drawn.width to drawn.height)
+        val plain = drawn.getPixel(90, 20)
+        assertTrue(Color.blue(plain) > Color.red(plain))
+        val pin = drawn.getPixel(17, 100)
+        assertTrue(Color.red(pin) > Color.blue(pin))
+    }
+
+    @Test
+    fun anAgentWithoutPicturesGetsTheWordsAlone() = runTest {
+        val fake = start(picture, images = false)
+        look()
+        press(0.5f, 0.5f)
+        write("Bigger")
+        tag("proof-send").performClick()
+        until { count("proof-review") == 0 }
+        val sent = fake.sent().single()
+        assertEquals(
+            "Notes on “Pairing”\n\n1. (50% from the left and 50% from the top)\nBigger",
+            sent.text(),
+        )
+        assertNull(sent["attachments"])
+    }
+
+    @Test
+    fun notesStayAfterLeavingAndWhenSendingFails() = runTest {
+        val fake = start(picture)
+        look()
+        press(0.5f, 0.5f)
+        write("Bigger")
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        until { count("proof-review") == 0 }
+        look()
+        tag("proof-note-1").assertTextContains("Bigger")
+        fake.failNext("sessions.send", "failed", "The disk is full.")
+        tag("proof-send").performClick()
+        until { compose.onAllNodesWithText("The disk is full.").fetchSemanticsNodes().size == 1 }
+        tag("proof-note-1").performClick()
+        repeat(3) { settle() }
+        tag("proof-remove").performClick()
+        repeat(3) { settle() }
+        assertEquals(0, count("proof-note-1"))
+        tag("proof-send").assertTextEquals("Take it")
+    }
+
+    @Test
+    fun aTenthNoteIsTheLast() = runTest {
+        start(picture)
+        look()
+        repeat(10) {
+            press(0.1f + it % 2 * 0.8f, 0.1f + it / 2 * 0.2f)
+            write("Note $it")
+        }
+        press(0.5f, 0.5f)
+        assertEquals(0, count("proof-words"))
+        compose.onNodeWithText("10 notes fit in one message.").assertExists()
+    }
+
+    @Test
+    fun aVideoIsReadInPartsPlaysAndStopsWhereItIsMarked() = runTest {
+        val fake = start(film21)
+        look()
+        until { film != null }
+        assertArrayEquals(video, folder.listFiles()!!.single().readBytes())
+        assertTrue(fake.proofs.read.all { (_, length) -> length <= MAX_PROOF_PART_BYTES })
+        until { film!!.moves }
+        tag("proof-caption").assertTextEquals("This is the list.")
+        repeat(30) { pass(300) }
+        tag("proof-caption").assertTextEquals("It is found.")
+        press(0.5f, 0.5f)
+        assertFalse(film!!.moves)
+        write("Bigger digits")
+        val place = "At ${momentText(sessions.proofs.shown!!.notes.single().note.at!!)}"
+        tag("proof-note-1").assertTextContains(place)
+        tag("proof-time").performSemanticsAction(SemanticsActions.SetProgress) { go ->
+            assertTrue(go(12_000f))
+        }
+        repeat(3) { settle() }
+        tag("proof-time").assert(hasStateDescription("0:12 of 0:21"))
+        assertEquals(0, count("proof-pin-1"))
+        tag("proof-sound").assertContentDescriptionEquals("Turn the voice off").performClick()
+        repeat(3) { settle() }
+        assertFalse(sessions.proofSound.on)
+        tag("proof-send").performClick()
+        until { count("proof-review") == 0 }
+        assertTrue(film!!.closed)
+        assertTrue(fake.sent().single().text().contains("1. (${place.lowercase()}, 50% from"))
+        val still = fake.uploaded.single()
+        val drawn = BitmapFactory.decodeByteArray(still, 0, still.size)
+        assertTrue(Color.red(drawn.getPixel(5, 5)) > 200)
+    }
+
+    @Test
+    fun aVideoThatIsNotKeptSaysSoAndIsReadAgain() = runTest {
+        val fake = start(film21)
+        fake.failNext("proofs.video", "not_found", "This proof is not kept any more.")
+        look()
+        until { count("proof-again") == 1 }
+        compose.onNodeWithText("This proof is not kept any more.").assertExists()
+        tag("proof-again").performClick()
+        until { count("proof-play") == 1 }
+    }
+
+    @Test
+    fun theVoiceThatWasChosenReadsTheSentences() = runTest {
+        val scope = CoroutineScope(backgroundScope.coroutineContext)
+        val settings = ReadAloudSettings()
+        settings.choose { copy(with = ReadWith.DEVICE) }
+        val voice =
+            object : Voice {
+                override fun say(text: String) =
+                    object : Utterance {
+                        private var left = 1
+
+                        override suspend fun next() =
+                            if (left-- > 0) Sound(ShortArray(2), 24_000) else null
+
+                        override suspend fun close() = Unit
+                    }
+            }
+        val player = ReadAloudPlayer(scope, { speakers }, speakers.turn) { 1.25 }
+        val reader =
+            ReadAloud(settings, MutableStateFlow(emptyList()), player, { {} }, { voice }, scope)
+        around = { content ->
+            androidx.compose.runtime.CompositionLocalProvider(LocalReadAloud provides reader) {
+                content()
+            }
+        }
+        start(film21)
+        look()
+        until { speakers.played.isNotEmpty() }
+        assertTrue(speakers.turn.has)
+        compose.runOnUiThread { speakers.turn.taken() }
+        repeat(3) { settle() }
+        assertFalse(film!!.moves)
+        tag("proof-play").assertContentDescriptionEquals("Play")
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        until { count("proof-review") == 0 }
+        assertEquals(1, speakers.closed)
+        assertFalse(speakers.turn.has)
+    }
+
+    @Test
+    fun aPrototypeIsTriedOrMarked() = runTest {
+        val item = proof {
+            put("kind", "prototype")
+            put("page", "chart")
+        }
+        val fake = start(item)
+        fake.showPage("s", "chart", "Chart", "one")
+        repeat(3) { settle() }
+        look()
+        until { PageCalls.loaded.isNotEmpty() }
+        assertEquals(0, count("proof-touch"))
+        tag("proof-mark").performClick()
+        until { canMark() }
+        PageCalls.everyAnswer = """["BUTTON","","","Connect"]"""
+        tag("proof-touch").performTouchInput { click(center) }
+        pass(400)
+        tag("proof-words").assertExists()
+        compose.onNodeWithText("On the button “Connect”").assertExists()
+        write("Call it Pair")
+        assertEquals(1, count("proof-pin-1"))
+        tag("proof-try").performClick()
+        repeat(3) { settle() }
+        assertEquals(0, count("proof-pin-1") + count("proof-touch"))
+        tag("proof-send").performClick()
+        until { count("proof-review") == 0 }
+        val text = fake.sent().single().text()
+        assertTrue(
+            text,
+            text.contains("(on the button “Connect”, 50% from the left and 50% from the top)"),
+        )
+    }
+
+    @Test
+    fun sentNotesAreShownInShort() = runTest {
+        val note = ProofNote(0.35, 0.78, "Bigger digits", at = 11_900)
+        val message = notesMessage("Pairing", listOf(note, ProofNote(0.5, 0.5, "Its name")), true)
+        open(1, { row(it).changed { put("text", message) } })
+        await(hasTestTag("sent-notes"))
+        compose.onNodeWithText("2 notes on Pairing").assertExists()
+        compose.onNodeWithText("Bigger digits").assertExists()
+        compose.onNodeWithText("At 0:11").assertExists()
+        compose.onNodeWithText("% from the left", substring = true).assertDoesNotExist()
+    }
+}

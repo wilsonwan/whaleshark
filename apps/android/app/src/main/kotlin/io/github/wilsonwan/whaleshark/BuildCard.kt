@@ -62,8 +62,8 @@ import kotlinx.coroutines.launch
 private const val MEBIBYTE = 1024L * 1024
 private val widest = 480.dp
 
-/** The conversation that a card of a build is in, and the way to its other pages. */
-internal class BuildDesk(
+/** The conversation that a card is in, and the way to its other pages. */
+internal class CardDesk(
     val machine: MachineSessions,
     val session: String,
     val openPage: ((String) -> Unit)?,
@@ -74,7 +74,7 @@ internal class BuildDesk(
     }
 }
 
-internal val LocalBuildDesk = staticCompositionLocalOf<BuildDesk?> { null }
+internal val LocalCardDesk = staticCompositionLocalOf<CardDesk?> { null }
 
 /** What the card tells when a build is on more than one device. */
 private val firstOf =
@@ -128,7 +128,7 @@ private fun Device.line(devices: List<Device>): CardLine? {
 /** A build that the agent offers, with what it takes to try it. */
 @Composable
 internal fun BuildCard(build: ItemContent.Build, time: Long) {
-    val desk = LocalBuildDesk.current
+    val desk = LocalCardDesk.current
     val label =
         Modifier.testTag("build-${build.build}").semantics {
             contentDescription = "Build of ${build.name.marked()}"
@@ -155,7 +155,7 @@ private fun EndedBuild(build: ItemContent.Build, ending: String, modifier: Modif
 private fun ReadyBuild(
     build: ItemContent.Build,
     time: Long,
-    desk: BuildDesk?,
+    desk: CardDesk?,
     modifier: Modifier,
 ) {
     val connection = desk?.machine?.link?.state?.collectAsState()?.value as? Connected
@@ -279,7 +279,7 @@ private fun BuildFacts(build: ItemContent.Build, time: Long, line: CardLine) {
 
 @Composable
 private fun OpenHere(
-    desk: BuildDesk,
+    desk: CardDesk,
     build: String,
     connection: Connected?,
     places: List<Device>,

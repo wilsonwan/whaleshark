@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.sessions.MachineLink
 import io.github.wilsonwan.whaleshark.sessions.SessionActions
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.sessions.TimelineStore
+import java.io.File
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineDispatcher
@@ -69,6 +70,14 @@ internal class MachineSessions(
 
     /** Installs builds on this phone, or null where it cannot. */
     var installs: BuildInstalls? = null
+
+    /** Keeps the videos of proofs on this phone while the app runs. */
+    lateinit var proofVideos: ProofVideos
+
+    var films: (File) -> Film = { PhoneFilm(it) }
+
+    /** Whether the sentences of a video are read aloud on this phone. */
+    var proofSound = ProofSound()
 
     /** Whether an SVG is drawn out of sight, in the process that draws the shown ones too. */
     var drawing: () -> Boolean = { false }
@@ -140,6 +149,7 @@ internal class MachineSessions(
     val stars = ServerStars(this)
     val icons = ProjectIcons(this)
     val pictures = PictureStore(this)
+    val proofs = ProofBook(this)
     val queue = OpenQueue(this)
     val unsent = UnsentMessages(this)
     val newSession = NewSessionState(this)

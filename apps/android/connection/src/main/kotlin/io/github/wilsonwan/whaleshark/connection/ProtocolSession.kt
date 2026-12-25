@@ -45,6 +45,7 @@ import io.github.wilsonwan.whaleshark.protocol.OtherServerException
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_PLACES
+import io.github.wilsonwan.whaleshark.protocol.PROOFS
 import io.github.wilsonwan.whaleshark.protocol.PageRead
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.PortStreams
@@ -175,6 +176,7 @@ internal class ProtocolSession(
             DEVICE_USE,
             BUILDS,
             BUILD_FILES,
+            PROOFS,
             DEVICE_START,
             DEVICE_MAKE,
             DEVICE_PHONES,

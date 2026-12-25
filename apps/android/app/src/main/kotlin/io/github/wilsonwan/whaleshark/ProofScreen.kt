@@ -1,0 +1,317 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.ProofPicture
+import io.github.wilsonwan.whaleshark.protocol.ProofShows
+
+private val mostNotes = 180.dp
+private val side = 18.dp
+
+/** The pins of the notes that belong to what shows now, and of the one being written. */
+internal fun ProofReview.pins(shows: (Marked) -> Boolean): List<StagePin> {
+    val box = open
+    val waiting = notes.mapIndexedNotNull { index, waiting ->
+        StagePin(index + 1, waiting.note) { change(waiting) }
+            .takeIf { box?.changes?.id != waiting.id && shows(waiting.mark) }
+    }
+    return waiting + listOfNotNull(box?.let { StagePin(number, it.mark.note, open = null) })
+}
+
+/** The words that a person sees for where a note belongs. */
+@Composable
+internal fun PlaceLine(place: String) {
+    if (place.isNotEmpty())
+        Text(
+            remember(place) { revealHidden(place.replaceFirstChar(Char::uppercase)) },
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            inlineContent = marks,
+            style = MaterialTheme.typography.bodySmall,
+        )
+}
+
+/** One proof of an agent over the conversation, to look at and to mark. */
+@Composable
+internal fun ProofScreen(review: ProofReview) {
+    val proofs = review.machine.proofs
+    BackHandler { proofs.close() }
+    Page(
+        remember(review) { revealHidden(review.proof.title).text },
+        proofs::close,
+        Modifier.testTag("proof-review"),
+        bottom = { ReviewEnd(review) },
+    ) {
+        Column(Modifier.fillMaxSize().padding(top = 16.dp, bottom = 8.dp)) {
+            when (val shows = review.proof.shows) {
+                ProofShows.Picture -> PictureReview(review, ProofPicture.PICTURE)
+                ProofShows.Comparison -> ComparisonReview(review)
+                is ProofShows.Prototype -> PrototypeReview(review, shows)
+                is ProofShows.Video -> VideoReview(review, shows)
+            }
+            if (review.open == null) NoteList(review)
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.PictureReview(review: ProofReview, which: ProofPicture) {
+    val picture = review.picture(which)
+    var known by remember(which) { mutableStateOf(review.machine.pictures.size(picture)) }
+    val compares = review.proof.shows == ProofShows.Comparison
+    ProofStage(
+        known,
+        picture.name,
+        review.pins { (it.note.picture ?: ProofPicture.PICTURE) == which },
+        Modifier.weight(1f).fillMaxWidth(),
+        mark =
+            if (known == null || review.sending) null
+            else { x, y -> review.start(ProofNote(x, y, "", picture = which.takeIf { compares })) },
+    ) {
+        ProofImage(review, which, it) { size -> known = size }
+    }
+}
+
+@Composable
+private fun ColumnScope.ComparisonReview(review: ProofReview) {
+    val sides = listOf(ProofPicture.BEFORE, ProofPicture.AFTER)
+    Segments(
+        listOf(Segment("Before", "proof-before"), Segment("After", "proof-after")),
+        sides.indexOf(review.side),
+        Modifier.padding(horizontal = side).padding(bottom = 12.dp),
+        enabled = review.open == null,
+    ) {
+        review.side = sides[it]
+    }
+    PictureReview(review, review.side)
+}
+
+/** A picture of the proof. It is as large as [modifier] makes it. */
+@Composable
+internal fun ProofImage(
+    review: ProofReview,
+    which: ProofPicture,
+    modifier: Modifier,
+    drawn: (IntSize) -> Unit = {},
+) {
+    var attempt by remember(which) { mutableIntStateOf(0) }
+    val drawing =
+        review.machine.pictures.drawing(
+            review.picture(which),
+            PictureRoom(MAX_STILL_SIDE, MAX_STILL_SIDE),
+            attempt,
+        )
+    LaunchedEffect(drawing) { if (drawing is Drawing.Shown) drawn(drawing.size) }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        when (drawing) {
+            is Drawing.Shown ->
+                Image(
+                    drawing.image,
+                    contentDescription = null,
+                    Modifier.fillMaxSize()
+                        .clip(MaterialTheme.shapes.medium)
+                        .testTag("proof-picture"),
+                    contentScale = ContentScale.Fit,
+                )
+            is Drawing.Missing ->
+                Column(
+                    Modifier.padding(side),
+                    Arrangement.spacedBy(8.dp),
+                    Alignment.CenterHorizontally,
+                ) {
+                    MessageLine(drawing.words)
+                    Action("Try again", "proof-again") { attempt++ }
+                }
+            Drawing.Waiting -> Waiting(shown = false)
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.PrototypeReview(review: ProofReview, shows: ProofShows.Prototype) {
+    val visuals = review.machine.visuals ?: return
+    ShowVisuals(visuals)
+    val visual = remember(visuals) { visuals.hold(shows.page, review.proof.title) }
+    DisposableEffect(visuals, visual) {
+        visuals.open(visual, reviewed = true)
+        onDispose { if (visuals.full?.visual === visual) visuals.closeFull() }
+    }
+    Segments(
+        listOf(Segment("Try it", "proof-try"), Segment("Mark it", "proof-mark")),
+        if (review.marking) 1 else 0,
+        Modifier.padding(horizontal = side).padding(bottom = 12.dp),
+        enabled = review.open == null,
+    ) {
+        if (it == 0) review.tryOut() else review.mark()
+    }
+    val notice = visuals.notice(visual)
+    if (notice != null) {
+        Box(Modifier.weight(1f).padding(horizontal = side)) {
+            VisualNotice(notice) { visuals.again(visual) }
+        }
+        return
+    }
+    val frame = visual.frame
+    val shown = frame != null && visual.state == VisualState.SHOWN
+    ProofStage(
+        size = null,
+        review.proof.title,
+        if (review.marking) review.pins { it.view == review.view } else emptyList(),
+        Modifier.weight(1f).fillMaxWidth().padding(horizontal = side),
+        zooms = false,
+        mark =
+            if (!review.marking || !shown || review.sending) null
+            else
+                { x, y ->
+                    review.start(ProofNote(x, y, ""), frame.picture()) { frame.elementAt(x, y) }
+                },
+    ) {
+        Box(it) {
+            LiveFrame(frame, Modifier.fillMaxSize())
+            Waiting(shown)
+        }
+    }
+}
+
+@Composable
+private fun NoteList(review: ProofReview) {
+    if (review.notes.isEmpty()) return
+    Column(
+        Modifier.fillMaxWidth()
+            .padding(top = 8.dp)
+            .heightIn(max = mostNotes)
+            .verticalScroll(rememberScrollState())
+            .testTag("proof-notes")
+    ) {
+        review.notes.forEachIndexed { index, waiting ->
+            val note = waiting.note
+            Row(
+                Modifier.fillMaxWidth()
+                    .clickable(!review.sending, "Change", Role.Button) {
+                        note.picture?.let { review.side = it }
+                        review.change(waiting)
+                    }
+                    .testTag("proof-note-${index + 1}")
+                    .semantics(mergeDescendants = true) {}
+                    .heightIn(min = touchTarget)
+                    .padding(horizontal = side, vertical = 6.dp),
+                Arrangement.spacedBy(12.dp),
+                Alignment.CenterVertically,
+            ) {
+                Pin(index + 1)
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        remember(note.text) { revealHidden(note.text) },
+                        inlineContent = marks,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    PlaceLine(note.placeText())
+                }
+            }
+        }
+    }
+}
+
+/** The note being written, or the one button that ends the review. */
+@Composable
+private fun ReviewEnd(review: ProofReview) {
+    val box = review.open
+    if (box != null) return NoteField(review, box)
+    val colors = markColors()
+    val words =
+        when {
+            review.sending -> "Sending…"
+            review.notes.isEmpty() -> "Take it"
+            else -> "Send my notes"
+        }
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = side, vertical = 12.dp),
+        Arrangement.spacedBy(8.dp),
+    ) {
+        review.failure?.let { MessageLine(it) }
+        Action(
+            words,
+            "proof-send",
+            Modifier.fillMaxWidth(),
+            enabled = !review.sending,
+            look = Look.FILLED,
+        ) {
+            review.send(colors) {
+                if (review.machine.proofs.shown === review) review.machine.proofs.close()
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoteField(review: ProofReview, box: NoteBox) {
+    val focus = remember(box) { FocusRequester() }
+    val number = review.number
+    LaunchedEffect(box) { focus.requestFocus() }
+    Column(Modifier.fillMaxWidth().testTag("proof-note-box").padding(bottom = 8.dp)) {
+        val place = box.mark.note.copy(element = box.element).placeText()
+        Box(Modifier.padding(horizontal = side)) { PlaceLine(place) }
+        DictatedField(
+            box,
+            review.machine.pictures.connection,
+            "proof-words",
+            "What should be different here?",
+            "What should be different here?",
+            problem = box.problem,
+            modifier = Modifier.focusRequester(focus),
+        ) {
+            Pin(number, Modifier.semantics { contentDescription = "Note $number" })
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = side),
+            Arrangement.spacedBy(8.dp, Alignment.End),
+            Alignment.CenterVertically,
+        ) {
+            val changes = box.changes
+            if (changes != null)
+                Action("Remove", "proof-remove", look = Look.TONAL) { review.remove(changes) }
+            Action("Cancel", "proof-cancel", look = Look.TONAL) { review.cancel() }
+            Action(
+                if (changes == null) "Add" else "Save",
+                "proof-save",
+                enabled = box.dictating || box.draft.text.isNotBlank() && box.problem == null,
+                look = Look.FILLED,
+            ) {
+                box.save()
+            }
+        }
+    }
+}

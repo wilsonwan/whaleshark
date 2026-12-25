@@ -51,6 +51,7 @@ internal val announcedFeatures =
         "device-use",
         "builds",
         "build-files",
+        "proofs",
         "device-start",
         "device-make",
         "device-phones",

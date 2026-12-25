@@ -126,6 +126,7 @@ export const lucideIcons = {
   trash: "trash",
   triangleAlert: "triangle-exclamation-point",
   volume2: "volume-2",
+  volumeX: "volume-x",
   wrench: "wrench",
   wandSparkles: "wand-sparkles",
   x: "x",
