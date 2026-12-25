@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.EMULATOR_MEMORIES
 import io.github.wilsonwan.whaleshark.protocol.EmulatorSize
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
@@ -43,11 +44,19 @@ private val memories = listOf(null) + EMULATOR_MEMORIES
 internal fun EmulatorSheet(
     desk: EmulatorDesk,
     form: EmulatorForm,
-    live: Boolean,
+    connection: Connected?,
+    computer: String,
     tester: String?,
 ) {
+    if (form.isChoosingVersion) {
+        VersionSheet(desk.machine, form, connection)
+        return
+    }
     val name = form.device?.name?.marked()
-    val enabled = live && !form.isBusy
+    val lacking = form.lacking
+    val offered = lacking?.let { rememberOffer(desk.machine, connection, it) }
+    val enabled = connection != null && !form.isBusy && offered?.isBusy != true
+    val canInstall = enabled && offered?.offer != null
     Sheet(name ?: "New emulator", desk::close) {
         Column(
             Modifier.weight(1f, fill = false)
@@ -58,7 +67,10 @@ internal fun EmulatorSheet(
             Arrangement.spacedBy(14.dp),
         ) {
             if (!form.isDeleting) Choices(form, enabled)
-            Notes(form, name, tester)
+            Notes(form, name, tester, offered, computer)
+            offered?.offer?.let { offer ->
+                ReadTerms(offer.terms, canInstall) { desk.install(form, offered) }
+            }
         }
         if (form.isDeleting)
             Row(
@@ -83,14 +95,28 @@ internal fun EmulatorSheet(
                     }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Action("Cancel", "emulator-cancel", onClick = desk::close)
-                    Action(
-                        if (form.device == null) "Create and start" else "Save",
-                        "emulator-save",
-                        enabled = enabled && !form.isSame,
-                        look = Look.FILLED,
-                    ) {
-                        desk.save(form)
-                    }
+                    if (offered?.hasFailed == true)
+                        Action("Try again", "retry-offer", enabled = enabled) {
+                            offered.readAgain()
+                        }
+                    else if (lacking != null)
+                        Action(
+                            "Accept and install",
+                            "accept-tools",
+                            enabled = canInstall,
+                            look = Look.FILLED,
+                        ) {
+                            offered?.let { desk.install(form, it) }
+                        }
+                    else
+                        Action(
+                            if (form.device == null) "Create and start" else "Save",
+                            "emulator-save",
+                            enabled = enabled && !form.isSame,
+                            look = Look.FILLED,
+                        ) {
+                            desk.save(form)
+                        }
                 }
             }
     }
@@ -107,14 +133,16 @@ private fun Choices(form: EmulatorForm, enabled: Boolean) {
     ) {
         form.settings = now.copy(size = EmulatorSize.entries[it])
     }
-    Choice(
-        "Android",
-        form.versions.map { Segment(it.marked(), "version-$it") },
-        form.versions.indexOf(now.version),
-        enabled,
-    ) {
-        form.settings = now.copy(version = form.versions[it])
-    }
+    if (form.canInstall) VersionRow(now.version, enabled) { form.isChoosingVersion = true }
+    else
+        Choice(
+            "Android",
+            form.versions.map { Segment(it.marked(), "version-$it") },
+            form.versions.indexOf(now.version),
+            enabled,
+        ) {
+            form.settings = now.copy(version = form.versions[it])
+        }
     Choice(
         "Memory",
         memories.map {
@@ -136,11 +164,7 @@ private fun Choice(
     choose: (Int) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            label,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        Muted(label)
         Segments(
             segments,
             selected,
@@ -155,7 +179,13 @@ private fun Choice(
 
 /** What the choices lead to, and why the last try did not work. */
 @Composable
-private fun Notes(form: EmulatorForm, name: String?, tester: String?) {
+private fun Notes(
+    form: EmulatorForm,
+    name: String?,
+    tester: String?,
+    offered: OfferedTools?,
+    computer: String,
+) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val warns = LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg]
     val lines =
@@ -171,7 +201,13 @@ private fun Notes(form: EmulatorForm, name: String?, tester: String?) {
             ("$name starts again with the new settings." to muted).takeIf {
                 !form.isDeleting && form.runs && !form.isSame
             },
-            form.problem?.let { it.marked() to MaterialTheme.colorScheme.error },
+            form.lacking?.let { version ->
+                val missing = "Android ${version.marked()} is not on $computer yet."
+                listOfNotNull(missing, offered?.offer?.sizes()).joinToString(" ") to muted
+            },
+            (form.problem ?: offered?.problem)?.let {
+                it.marked() to MaterialTheme.colorScheme.error
+            },
         )
     if (lines.isEmpty()) return
     Column(

@@ -64,6 +64,19 @@ internal fun compareDevices(raw: JsonObject, read: DeviceList) {
         emulators?.get("versions")?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(),
         read.emulators?.versions.orEmpty(),
     )
+    assertEquals(emulators?.contains("hasMoreVersions") == true, read.emulators?.hasMore == true)
+    val setup = raw["setup"]?.jsonObject
+    assertEquals(setup?.text("for")?.let { it == "emulators" }, read.setup?.forEmulators)
+    assertEquals(setup?.text("version"), read.setup?.version)
+    assertEquals(setup?.text("problem"), read.setup?.problem)
+    val progress = setup?.get("progress")?.jsonObject
+    assertEquals(progress?.text("received"), read.setup?.progress?.received?.toString())
+    assertEquals(progress?.text("total"), read.setup?.progress?.total?.toString())
+    assertEquals(progress?.text("secondsLeft"), read.setup?.progress?.secondsLeft?.toString())
+    assertEquals(
+        progress?.contains("isUnpacking") == true,
+        read.setup?.progress?.isUnpacking == true,
+    )
 }
 
 class DevicesTest {
@@ -166,6 +179,23 @@ class DevicesTest {
             listOf("", "192.168.0.7", "192.168.0.7:", "a b:5555", "10.0.0.7:123456")) assertFalse(
             isPhoneAddress(text)
         )
+    }
+
+    @Test
+    fun aSetupOfALaterVersionIsLeftOut() {
+        fun read(kind: String): DeviceSetup? {
+            val setup = JsonObject(mapOf("for" to JsonPrimitive(kind)))
+            val list =
+                mapOf(
+                    "tools" to JsonPrimitive("missing"),
+                    "devices" to JsonArray(emptyList()),
+                    "setup" to setup,
+                )
+            val change = readDeviceChange(Event("devices.changed", JsonObject(list)))
+            return (change as DeviceChange.Changed).list.setup
+        }
+        assertEquals(DeviceSetup(false, null, null, null), read("phones"))
+        assertNull(read("watches"))
     }
 
     @Test

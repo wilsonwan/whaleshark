@@ -364,8 +364,8 @@ locked, the list shows the command that unlocks them.
 A computer needs Google's tools for Android, which come with Android Studio. If it has none, Whaleshark
 installs them for you:
 
-1. Open the tools pane and choose **Device**. It says how much there is to download and how much space
-   it takes on the disk.
+1. Open the tools pane and choose **Device**, or in the phone app choose **Devices** in the menu of the
+   session. It says how much there is to download and how much space it takes on the disk.
 2. Press **Read Google's terms** if you want to read them first.
 3. Press **Accept and install**. The rest goes on by itself, also when you close the app. A first
    emulator is then in the list, and you press **Start** beside it.
@@ -375,8 +375,9 @@ tools, only what is missing is offered, under **New emulator** in the list. A co
 emulators gets only the small program that reaches phones.
 
 For an emulator with another version of Android, press **New emulator** and open the list beside
-**Android**. It also shows the versions that Google has and how much each is to download. Choose one and
-press **Accept and install**. The emulator is in the list once the download is done.
+**Android**, which in the phone app is a page of its own. It also shows the versions that Google has and
+how much each is to download. Choose one and press **Accept and install**. The emulator is in the list
+once the download is done.
 
 When an agent needs a device and the tools are missing, it asks you in the conversation. The size and
 Google's terms stand there too. Only you can accept them, also in a session where the agent may do

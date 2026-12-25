@@ -500,6 +500,13 @@ internal fun RequestSubject(subject: ApprovalSubject) {
     }
 }
 
+/** Whether a yes installs tools, for which it accepts the terms of their maker. */
+internal val RequestDetails.installsTools
+    get() = (this as? RequestDetails.Approval)?.installs != null
+
+private fun toolsAnswer(accepted: Boolean) =
+    if (accepted) "You accepted the Android tools" else "You did not want the Android tools now"
+
 internal fun RequestDetails.heading() =
     when (this) {
         is RequestDetails.Secret -> label
@@ -518,11 +525,13 @@ internal fun ItemContent.Request.words(): String {
             RequestOutcome.ANSWERED ->
                 when (details) {
                     is RequestDetails.Approval ->
-                        instead?.let { "Denied: “$it”" }
-                            ?: checkNotNull(choice).let {
-                                (if (it.allows) "Allowed: " else "Denied: ") +
-                                    withoutEcho(it.label, it.allows)
-                            }
+                        if (details.installsTools) toolsAnswer(checkNotNull(choice).allows)
+                        else
+                            instead?.let { "Denied: “$it”" }
+                                ?: checkNotNull(choice).let {
+                                    (if (it.allows) "Allowed: " else "Denied: ") +
+                                        withoutEcho(it.label, it.allows)
+                                }
                     is RequestDetails.Trust -> if (trusted == true) "Trusted" else "Not trusted"
                     is RequestDetails.Secret -> "Provided"
                     is RequestDetails.Questions -> null
@@ -550,7 +559,8 @@ internal fun RequestDetails.brief() =
                 when (val subject = subject) {
                     is ApprovalSubject.Command -> subject.command
                     is Tool.Edit -> subject.subject()
-                    is ApprovalSubject.ToolCall -> subject.name
+                    is ApprovalSubject.ToolCall ->
+                        if (installsTools) "Android tools" else subject.name
                 }
             is RequestDetails.Trust -> folder
             is RequestDetails.Secret -> label
@@ -590,7 +600,8 @@ private fun RequestRecord(record: ItemContent.Request, open: () -> Unit) {
     val line =
         remember(record) {
             val about = record.instead?.let { "“${it.oneLine()}”" } ?: record.details.brief()
-            "${record.result()} · $about"
+            record.choice?.takeIf { record.details.installsTools }?.let { toolsAnswer(it.allows) }
+                ?: "${record.result()} · $about"
         }
     QuietLine(
         line,
@@ -623,7 +634,7 @@ internal fun RecordSheet(
                 hidden = details !is RequestDetails.Questions,
             )
             if (details is RequestDetails.Approval) {
-                RequestSubject(details.subject)
+                if (!details.installsTools) RequestSubject(details.subject)
                 details.reason?.let { Revealed(it) }
             }
             actions()
@@ -637,7 +648,8 @@ internal fun requestIcon(details: RequestDetails) =
             when (val subject = details.subject) {
                 is ApprovalSubject.Command -> LineIcons.terminal
                 is Tool.Edit -> subject.icon
-                is ApprovalSubject.ToolCall -> LineIcons.wrench
+                is ApprovalSubject.ToolCall ->
+                    if (details.installsTools) LineIcons.download else LineIcons.wrench
             }
         is RequestDetails.Questions -> LineIcons.circleHelp
         is RequestDetails.Secret -> LineIcons.keyRound

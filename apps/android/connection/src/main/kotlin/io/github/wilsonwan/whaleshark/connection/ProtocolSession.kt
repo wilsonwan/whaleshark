@@ -19,6 +19,7 @@ import io.github.wilsonwan.whaleshark.protocol.DEVICE_MAKE
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_PAIR
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_PHONES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_START
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_TOOLS
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
@@ -178,6 +179,7 @@ internal class ProtocolSession(
             DEVICE_MAKE,
             DEVICE_PHONES,
             DEVICE_PAIR,
+            DEVICE_TOOLS,
             MESSAGE_KEYS,
             SKILLS,
             visuals?.let { VisualChecks.FEATURE },

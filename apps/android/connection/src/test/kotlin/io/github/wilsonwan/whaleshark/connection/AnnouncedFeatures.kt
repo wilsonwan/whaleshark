@@ -55,6 +55,7 @@ internal val announcedFeatures =
         "device-make",
         "device-phones",
         "device-pair",
+        "device-tools",
         "message-keys",
         "skills",
     )
