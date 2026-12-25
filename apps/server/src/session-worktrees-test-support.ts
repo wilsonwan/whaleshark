@@ -54,6 +54,7 @@ export let env: GitEnvironment;
 export let repo: string;
 export let dataDir: string;
 export let pids: string;
+const stops: (() => Promise<void>)[] = [];
 
 export function useWorktreeScene(): void {
   beforeEach(() => {
@@ -71,7 +72,9 @@ export function useWorktreeScene(): void {
   });
   afterEach(async () => {
     vi.restoreAllMocks();
+    const stopped = Promise.all(stops.splice(0).map((stop) => stop()));
     await endProcessesWith(root);
+    await stopped;
     rmSync(root, { recursive: true, force: true });
   });
 }
@@ -101,6 +104,7 @@ export async function open(options: SceneOptions = {}) {
     onTools: (tools) => {
       toolOptions = tools;
     },
+    onStop: (stop) => stops.push(stop),
     db,
     directory,
     dataDir,

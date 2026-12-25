@@ -1240,12 +1240,15 @@ describe("the name of an automatic branch", () => {
 
   test("falls back with the prefix once the model has had its time", async () => {
     const clock = new TestClock();
+    let endNaming = () => {};
     let signal: AbortSignal | undefined;
     const scene = await open({
       clock,
       branchName: (options) => {
         signal = options.signal;
-        return new Promise(() => {});
+        return new Promise((resolve) => {
+          endNaming = () => resolve("too-late");
+        });
       },
     });
     const started = scene.start({ hint });
@@ -1262,6 +1265,7 @@ describe("the name of an automatic branch", () => {
     expect(scene.logs).toContain(
       `Waited ${branchNameGraceMs} ms for the name of a new worktree's branch, and none came`,
     );
+    endNaming();
   }, 30_000);
 
   test("is not asked for with a typed name or without a hint", async () => {
@@ -1275,11 +1279,14 @@ describe("the name of an automatic branch", () => {
   });
 
   test("is not waited for when the worktree cannot be made", async () => {
+    let endNaming = () => {};
     let signal: AbortSignal | undefined;
     const scene = await open({
       branchName: (options) => {
         signal = options.signal;
-        return new Promise(() => {});
+        return new Promise((resolve) => {
+          endNaming = () => resolve("too-late");
+        });
       },
     });
     await expect(
@@ -1287,6 +1294,7 @@ describe("the name of an automatic branch", () => {
     ).rejects.toMatchObject({ code: "not_found" });
     expect(signal?.aborted ?? true).toBe(true);
     expectNothingLeft(scene, ["main"]);
+    endNaming();
   });
 });
 
