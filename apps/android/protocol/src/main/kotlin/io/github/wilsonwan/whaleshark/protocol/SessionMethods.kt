@@ -254,6 +254,7 @@ object SessionMethods {
     val restoreQueued = SessionMethod("sessions.restoreQueued") { Unit }
     val rename = SessionMethod("sessions.rename") { Unit }
     val pin = SessionMethod("sessions.pin") { Unit }
+    val keep = SessionMethod("sessions.keep") { Unit }
     val archive = SessionMethod("sessions.archive") { Unit }
     val archived = SessionMethod("sessions.archived", ::readArchived)
     val get = SessionMethod("sessions.get", ::readSessions)
@@ -449,6 +450,7 @@ object SessionMethods {
                 restoreQueued,
                 rename,
                 pin,
+                keep,
                 archive,
                 archived,
                 get,
