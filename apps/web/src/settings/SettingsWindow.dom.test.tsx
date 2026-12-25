@@ -465,6 +465,16 @@ describe("Notifications page", () => {
     expect(select(kinds[2]!).textContent).toBe("Off");
   });
 
+  test("the main switch stays on when every individual kind is off", async () => {
+    for (const kind of ["approval", "question", "finished", "failed", "automation"] as const)
+      writeSavedSetting(`notify.${kind}`, "off");
+    const { user } = await page();
+    expect(everything().getAttribute("aria-checked")).toBe("true");
+    await user.click(everything());
+    expect(readSavedSetting("notify.on")).toBe(false);
+    expect(everything().getAttribute("aria-checked")).toBe("false");
+  });
+
   test("Tab reaches every control and Enter sends one test with focus and all kinds off", async () => {
     for (const kind of ["approval", "question", "finished", "failed", "automation"] as const)
       writeSavedSetting(`notify.${kind}`, "off");

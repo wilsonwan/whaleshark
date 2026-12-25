@@ -807,6 +807,8 @@ test("a computer that was removed takes the notice of its automation along", asy
 });
 
 test("a guest link that was made is shown unless all notifications are off, and a click leads to the guest links", async () => {
+  for (const kind of ["approval", "question", "finished", "failed", "automation"] as const)
+    writeSavedSetting(`notify.${kind}`, "off");
   const { part, click, fake } = await page();
   const guest: Notification = {
     id: "guest",
@@ -920,6 +922,23 @@ test("several files are named together, and are answered only on their card", as
     expect.objectContaining({ body: "Read 2 files? · Project" }),
   );
   expect(part.show.mock.calls[0]![0].answer).toBeUndefined();
+  close();
+});
+
+test("turning off details while a command is read leaves a generic notice without buttons", async () => {
+  const { fake, part, close } = await asking();
+  fake.changed(1, "e", 1, 2, [sessionEntity(id, 2, needs)]);
+  send(fake, waiting);
+  writeSavedSetting("notify.asked", false);
+  commandRead(fake);
+  await settle();
+  expect(part.show).toHaveBeenCalledExactlyOnceWith({
+    key,
+    title: "Title same/id",
+    body: "Needs you: Approval · This computer · Project",
+    silent: false,
+    urgency: "normal",
+  });
   close();
 });
 
