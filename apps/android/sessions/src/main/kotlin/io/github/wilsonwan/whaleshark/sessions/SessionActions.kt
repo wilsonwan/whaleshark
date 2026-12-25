@@ -202,6 +202,7 @@ class SessionActions(
     val readAloud = ReadAloudCalls(client, dispatcher)
     val terminals = TerminalCalls(client, dispatcher)
     val sideChats = SideChatCalls(client, dispatcher)
+    val goingBack = GoingBackCalls(client, dispatcher)
     private val timelines = Timelines(client, owner, dispatcher, random, log)
     private val requests = RequestDetailsStore(client, owner, timelines)
     private val starting = AtomicBoolean()
@@ -646,6 +647,7 @@ class SessionActions(
             attachments: List<Attachment> = emptyList(),
             again: Boolean = false,
             key: String? = null,
+            replaces: String? = null,
         ): SessionResult<Unit> {
             if (!validMessage(text, attachments.isNotEmpty())) return invalidText
             if (!validAttachments(attachments)) return Failure("Check the message attachments.")
@@ -653,7 +655,7 @@ class SessionActions(
             val sending = client.measure(AppOperation.SEND, session)
             return client
                 .call(
-                    sendMessage(session, text, delivery, ids, again, key),
+                    sendMessage(session, text, delivery, ids, again, key, replaces),
                     writeOn = connection,
                     work = sending,
                 )

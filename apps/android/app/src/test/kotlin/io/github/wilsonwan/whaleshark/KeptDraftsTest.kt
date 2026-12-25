@@ -101,6 +101,28 @@ class KeptDraftsTest {
     }
 
     @Test
+    fun aMessageThatReplacesASentOneIsStillOneAfterTheAppWasClosed() {
+        val drafts = load()
+        val again = UploadChip(file("a"), again = true)
+        val changed = Draft("changed", chips = listOf(again))
+        assertTrue(drafts.beginEdit(inSession, "item-3", changed, sent = true))
+        assertNull(drafts.edits(inSession))
+        saveUntil(drafts) { kept().size == 1 }
+        val back = load()
+        assertEquals("item-3", back.replaces(inSession))
+        assertTrue(back[inSession].chips.single().again)
+        back.dropEdit(inSession)
+        assertNull(back.replaces(inSession))
+        assertTrue(back[inSession].empty)
+    }
+
+    @Test
+    fun aFileOfAnEarlierMessageStaysOnTheServer() {
+        val sent = SavedFile(file("old"), System.currentTimeMillis() - 61 * 60_000, again = true)
+        assertFalse(UploadChip(sent).gone)
+    }
+
+    @Test
     fun eachChangeIsSavedWhileTheAppRuns() {
         val drafts = load()
         drafts[inSession] = Draft("one")

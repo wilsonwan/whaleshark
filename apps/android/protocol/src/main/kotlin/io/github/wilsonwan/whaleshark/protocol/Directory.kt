@@ -117,6 +117,7 @@ sealed interface EntityData {
         val background: List<SessionBackground>? = null,
         /** Null unless a usage limit stopped the session's last turn. */
         val limitAction: LimitAction? = null,
+        val wentBack: WentBack? = null,
     ) : EntityData {
         override val kind: String
             get() = "session"
@@ -482,6 +483,10 @@ internal fun readSession(data: Fields): EntityData.Session {
             data.nullable("limitWait") { value, path ->
                 val action = Fields(readObject(value, path), path).string("action")
                 LimitAction.entries.find { it.name.lowercase() == action } ?: LimitAction.NONE
+            },
+        wentBack =
+            data.nullable("wentBack") { _, _ ->
+                WentBack(data.fields("wentBack").boolean("files"))
             },
     )
 }

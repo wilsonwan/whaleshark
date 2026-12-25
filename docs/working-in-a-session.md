@@ -54,8 +54,8 @@ words as a quote above your question. Press the cross on a label to leave it out
 
 ## Change what you asked
 
-Every message of yours has a menu. On the desktop, point at the message and press **More**. An entry
-that the agent cannot do is not there.
+Every message of yours has a menu. On the desktop, point at the message and press **More**. On the
+phone, hold the message. An entry that the agent cannot do is not there.
 
 - **Edit and send again** puts the words and files back into the message box. Nothing changes until you
   send. Then the new message takes the place of the old one, and what came after it leaves the

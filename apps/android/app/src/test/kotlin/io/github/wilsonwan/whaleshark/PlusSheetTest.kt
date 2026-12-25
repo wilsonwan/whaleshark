@@ -113,6 +113,30 @@ class PlusSheetTest : ConversationFixture() {
     }
 
     @Test
+    fun aMessageThatCanBeChangedAlsoBecomesAPrompt() = runTest {
+        open(1) {
+            drop()
+            goesBack(
+                buildJsonObject {
+                    put("edit", true)
+                    put("copy", true)
+                }
+            )
+            connect()
+        }
+        settle()
+        val own = "message 1"
+        await(hasText(own))
+        settle()
+        text(own).performTouchInput { longClick() }
+        settle()
+        tag("message-edit").assertIsDisplayed()
+        tap("keep-prompt")
+        tap("save-prompt")
+        assertEquals(own, prompts.all.value.single().name)
+    }
+
+    @Test
     fun withoutAConnectionPromptsStillWorkAndFilesSayWhyNot() = runTest {
         val machine = open(1) { capabilities("files", "commands") }
         settle()

@@ -105,8 +105,8 @@ internal fun Notices(room: Dp, content: @Composable ColumnScope.() -> Unit) {
  * The [room] is the height of the pane the box stands in. An [open] box has its controls in a row
  * under the text, with [middle] between them, and a closed one is a single row. While the owner
  * dictates, the row holds the recording and the [actions]. A [prediction] takes the place of the
- * [placeholder]. The line of a [waiting] request stands above the text. A [textOnly] box offers no
- * attachments.
+ * [placeholder]. The line of a [waiting] request stands above the text, with what else goes [above]
+ * it under that line. A [textOnly] box offers no attachments.
  */
 @Composable
 internal fun MessageBox(
@@ -125,6 +125,7 @@ internal fun MessageBox(
     activate: (() -> Unit)? = null,
     launcher: Boolean = false,
     waiting: (@Composable () -> Unit)? = null,
+    above: (@Composable () -> Unit)? = null,
     textOnly: Boolean = false,
     unattachable: String? = null,
     middle: @Composable RowScope.() -> Unit = {},
@@ -149,6 +150,7 @@ internal fun MessageBox(
         OnBox {
             Column {
                 waiting?.invoke()
+                above?.invoke()
                 SuggestionList(input, minOf(SUGGESTIONS_HEIGHT, room * PANE_SHARE))
                 DraftAttachments(input, input.draft, busy || recording)
                 Layout({
