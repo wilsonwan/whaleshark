@@ -21,6 +21,7 @@ An **app** is where you talk to them: the desktop app, the phone app, or both.
 - [Agents](agents.md): install them, sign in, choose models and permission modes.
 - [MCP servers](mcp-servers.md): give agents extra tools, such as your issues or notes.
 - [Working in a session](working-in-a-session.md): ask, answer, steer, and see changes.
+- [Projects](projects.md): give a whole stream of work to one agent that splits it and follows it.
 - [The same settings everywhere](same-settings-everywhere.md): what your devices share, and how to stop it.
 - [Pull requests and automations](pull-requests-and-automations.md): GitHub, and work on a schedule.
 - [Remove Whaleshark from Windows](remove-from-windows.md): what stays, and how to delete that too.
@@ -34,3 +35,4 @@ An **app** is where you talk to them: the desktop app, the phone app, or both.
 - **Connection:** a computer with a server that the app knows.
 - **Folder:** where agents work: a folder on one of those computers, usually with your code.
 - **Session:** one conversation with one agent in one folder.
+- **Project:** a stream of work with a goal, run by one agent that starts sessions for its parts.
