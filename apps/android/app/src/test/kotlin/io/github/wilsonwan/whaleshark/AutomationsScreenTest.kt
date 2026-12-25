@@ -97,6 +97,48 @@ class AutomationsScreenTest : ShellFixture() {
         assertControls()
     }
 
+    private fun started(name: String, automation: String, created: Long, state: String) =
+        JsonObject(
+            FakeMachine.session(name).let { session ->
+                session +
+                    ("data" to
+                        JsonObject(
+                            session.getValue("data").jsonObject +
+                                mapOf(
+                                    "schedule" to JsonPrimitive(id(automation)),
+                                    "created" to JsonPrimitive(created),
+                                    "state" to JsonPrimitive(state),
+                                )
+                        ))
+            }
+        )
+
+    @Test
+    fun theListSaysHowTheSessionOfTheLastRunGoes() = runTest {
+        val runs = listOf(ScriptedSchedules.run("r", "started", now - hour))
+        val fake = open {
+            automations(
+                schedules.add("broken", runs = runs),
+                schedules.add("busy", runs = runs),
+                schedules.add("gone", runs = runs),
+            )
+        }
+        fake.change(started("a", "broken", now - 9 * hour, "done"))
+        fake.change(started("b", "broken", now - hour + 5, "error"))
+        fake.change(started("c", "busy", now - hour, "working"))
+        fake.change(started("d", "gone", now - 9 * hour, "error"))
+        settle()
+        fun assertSays(name: String, words: String) =
+            tag("automation-${id(name)}").assert(hasText(words, substring = true))
+        assertSays("broken", "Error 1h ago")
+        assertSays("busy", "Running 1h ago")
+        assertSays("gone", "Done 1h ago")
+
+        fake.change(started("b", "broken", now - hour + 5, "done"))
+        settle()
+        assertSays("broken", "Done 1h ago")
+    }
+
     @Test
     fun searchAndFilter() = runTest {
         open { usual() }

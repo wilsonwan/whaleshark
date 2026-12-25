@@ -394,7 +394,7 @@ private fun RunItem(
     val colors = MaterialTheme.colorScheme
     val session = run.session
     val state = session?.let { directory.session(it)?.data as? EntityData.Session }
-    val outcome = run.words(state)
+    val outcome = run.outcome.words(state)
     var output by rememberSaveable(run.id) { mutableStateOf(false) }
     Column(
         Modifier.fillMaxWidth()

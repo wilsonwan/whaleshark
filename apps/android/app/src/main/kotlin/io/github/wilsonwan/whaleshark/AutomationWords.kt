@@ -2,7 +2,6 @@ package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.RunOutcome
-import io.github.wilsonwan.whaleshark.protocol.ScheduleRun
 import io.github.wilsonwan.whaleshark.protocol.ScheduleTime
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.theme.ColorToken
@@ -162,15 +161,15 @@ internal fun RunOutcome.words(): RunWords =
     }
 
 /** A run that started a [session] says how that session goes now. */
-internal fun ScheduleRun.words(session: EntityData.Session?): RunWords =
-    when (session?.state.takeIf { outcome == RunOutcome.STARTED }) {
+internal fun RunOutcome.words(session: EntityData.Session?): RunWords =
+    when (session?.state.takeIf { this == RunOutcome.STARTED }) {
         SessionState.WORKING -> RunWords("Running", ColorTokens.statusWorking)
         SessionState.NEEDS_YOU -> RunWords("Needs you", ColorTokens.statusApprBadgeFg)
         SessionState.ERROR -> RunWords("Error", ColorTokens.statusError)
         SessionState.STOPPED -> RunWords("Stopped", null)
         SessionState.DONE,
         SessionState.IDLE,
-        null -> outcome.words()
+        null -> words()
     }
 
 internal const val FIRST_WORDS = "Make an automation that "
