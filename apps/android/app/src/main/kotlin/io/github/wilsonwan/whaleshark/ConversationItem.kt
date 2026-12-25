@@ -138,7 +138,7 @@ private fun Answer(
 internal fun StepRecord(item: TimelineItem, waits: Boolean = false, onParsed: () -> Unit) {
     Column(Modifier.fillMaxWidth().testTag("item-${item.id}")) {
         when (val content = item.content) {
-            is ItemContent.ToolRun -> ToolRecord(content, waits, onParsed)
+            is ItemContent.ToolRun -> ToolRecord(content, item.workingSince, waits, onParsed)
             is ItemContent.Thinking -> {
                 val label = if (content.streaming) "Thinking…" else "Thinking"
                 Disclosure(
@@ -325,6 +325,7 @@ internal fun Disclosure(
     hasDetails: Boolean = true,
     face: StepFace? = null,
     startsOpen: Boolean = false,
+    runningSince: Long? = null,
     detail: @Composable () -> Unit,
 ) {
     var expanded by rememberSaveable(hasDetails, startsOpen) { mutableStateOf(startsOpen) }
@@ -336,6 +337,7 @@ internal fun Disclosure(
         "disclosure",
         face ?: StepFace(line.title, end = line.end),
         if (hasDetails) ({ expanded = !expanded }) else null,
+        runningSince,
         detail,
     )
 }
@@ -349,6 +351,7 @@ private fun DisclosureRow(
     tag: String,
     face: StepFace,
     toggle: (() -> Unit)?,
+    runningSince: Long? = null,
     detail: (@Composable () -> Unit)? = null,
 ) {
     val name = remember(label) { revealHidden(label).text }
@@ -397,6 +400,7 @@ private fun DisclosureRow(
         )
         if (face.lines != null) Row(horizontalArrangement = countGap) { ChangeCounts(face.lines) }
         if (face.end.isNotEmpty()) Text(face.end, color = muted, style = quietText)
+        if (runningSince != null) LongStepTime(runningSince, muted)
         if (toggle != null)
             Icon(
                 LineIcons.chevronRight,
@@ -420,7 +424,12 @@ private fun DisclosureRow(
 }
 
 @Composable
-private fun ToolRecord(run: ItemContent.ToolRun, waits: Boolean, onParsed: () -> Unit) {
+private fun ToolRecord(
+    run: ItemContent.ToolRun,
+    since: Long,
+    waits: Boolean,
+    onParsed: () -> Unit,
+) {
     val folder = LocalSessionFolder.current.path
     val line = remember(run, waits, folder) { run.line(waits, folder) }
     val face = remember(run, line, folder) { run.face(line, folder) }
@@ -430,7 +439,8 @@ private fun ToolRecord(run: ItemContent.ToolRun, waits: Boolean, onParsed: () ->
             !tool.input.isNullOrEmpty() ||
             !tool.output.output.isNullOrEmpty() ||
             tool.output.outputTruncated
-    Disclosure(line.name, tool.icon, line, hasDetails, face, run.startsOpen) {
+    val runningSince = since.takeIf { run.status == ToolStatus.RUNNING && !waits }
+    Disclosure(line.name, tool.icon, line, hasDetails, face, run.startsOpen, runningSince) {
         when (tool) {
             is Tool.Edit -> ConversationDiff(tool, named = tool.changes.size == 1)
             is Tool.Read -> Revealed(tool.subject())

@@ -47,6 +47,7 @@ import { initAppearance } from "../theme";
 import { errorLimit } from "./CompactionLine";
 import { type EditCall, EditCards, FileActivity } from "./EditCards";
 import { TimelineEntry } from "./Items";
+import { ClockAhead } from "./Jobs";
 import { ReaderItems, useReader } from "./ReaderControls";
 import { Menu } from "../ui/Menu";
 import { RequestLine } from "./RequestLine";
@@ -115,7 +116,24 @@ describe("tool lines", () => {
     expect(article().textContent).toMatch(/1m\s*0?5s/);
   });
 
-  test("each kind of line shows its verb and subject, and its duration once it ends", () => {
+  test("a running line shows its time from 10 seconds on, by the clock of the server", () => {
+    vi.useFakeTimers({ now: T0 });
+    const line = (time: number, ahead = 0) => (
+      <ClockAhead value={ahead}>
+        <TimelineEntry item={toolItem(1, tools.command, "running", { time })} now={T0} />
+      </ClockAhead>
+    );
+    const { rerender } = render(line(T0));
+    act(() => void vi.advanceTimersByTime(9_000));
+    expect(article().textContent).not.toMatch(/\ds/);
+    act(() => void vi.advanceTimersByTime(1_000));
+    expect(article().textContent).toContain("10s");
+    rerender(line(T0 + 60_000, 60_000));
+    expect(article().textContent).toContain("10s");
+    vi.useRealTimers();
+  });
+
+  test("each kind of line shows its verb and subject, and no duration when it was short", () => {
     for (const kind of Object.keys(tools) as Array<keyof typeof tools>) {
       const { rerender, unmount } = draw(toolItem(1, tools[kind], "running"));
       expect(status()).toBe("running");
@@ -132,7 +150,7 @@ describe("tool lines", () => {
       expect(status()).toBe("done");
       expect(article().textContent).toContain(verbs[kind][1]);
       expect(subject().textContent).toBe(subjects[kind]);
-      expect(end()!.textContent).toBe("0.4s");
+      expect(end()).toBeNull();
       unmount();
     }
   });
@@ -141,7 +159,7 @@ describe("tool lines", () => {
     const shows = (item: TimelineItem, subjectText: string | null, ending: string) => {
       const { unmount } = draw(item);
       if (subjectText !== null) expect(subject().textContent).toBe(subjectText);
-      expect(end()!.textContent).toBe(ending);
+      expect(end()?.textContent ?? "").toBe(ending);
       if (item.kind === "tool" && item.tool.kind === "search") {
         expect(screen.queryByRole("button")).toBeNull();
       }
@@ -162,16 +180,16 @@ describe("tool lines", () => {
       [1, "1 result"],
       [0, "No results"],
     ] as const) {
-      shows(toolItem(1, { ...tools.search, results } as Tool), null, `${words}0.4s`);
+      shows(toolItem(1, { ...tools.search, results } as Tool), null, words);
     }
-    shows(toolItem(1, { kind: "read", path: "a.ts", lines: null }), "a.ts", "0.4s");
+    shows(toolItem(1, { kind: "read", path: "a.ts", lines: null }), "a.ts", "");
     const { unmount } = draw(toolItem(1, { ...tools.other, summary: null } as Tool));
     expect(subject().textContent).toBe("");
     expect(article().textContent).toContain("update_plan");
     unmount();
     draw(toolItem(1, tools.other, "declined"));
     expect(article().textContent).toContain("update_plan");
-    expect(end()!.textContent).toBe("Declined0.4s");
+    expect(end()!.textContent).toBe("Declined");
   });
 
   test("the accessible name holds the verb, the subject, the status and the right end", () => {
@@ -184,7 +202,7 @@ describe("tool lines", () => {
       );
       expect(
         screen.getByRole("button", {
-          name: `Searched keepalive in packages/ssh, ${ended}, 12 results, 0.4s`,
+          name: `Searched keepalive in packages/ssh, ${ended}, 12 results`,
         }),
       ).toBeTruthy();
       next();
@@ -197,15 +215,13 @@ describe("tool lines", () => {
         toolItem(1, { ...tools.search, results: 12, output: "a" } as Tool, ended),
       );
       expect(
-        screen.getByRole("button", { name: `${word} keepalive in packages/ssh, 12 results, 0.4s` }),
+        screen.getByRole("button", { name: `${word} keepalive in packages/ssh, 12 results` }),
       ).toBeTruthy();
       expect(article().textContent).not.toContain("Searched");
       next();
     }
     draw(toolItem(1, { ...tools.command, output: "x", exitCode: 2 } as Tool, "failed"));
-    expect(
-      screen.getByRole("button", { name: "Ran pnpm build, failed, Exit 2, 0.4s" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ran pnpm build, failed, Exit 2" })).toBeTruthy();
   });
 
   describe("details", () => {
@@ -215,7 +231,7 @@ describe("tool lines", () => {
     test("a line with output opens and closes on click, Enter and Space, starting closed", async () => {
       const user = userEvent.setup();
       draw(withOutput("all passed"));
-      const button = screen.getByRole("button", { name: "Ran pnpm test, done, 0.4s" });
+      const button = screen.getByRole("button", { name: "Ran pnpm test, done" });
       const details = document.getElementById(button.getAttribute("aria-controls")!)!;
       expect(button.getAttribute("aria-expanded")).toBe("false");
       expect(details.hidden).toBe(true);
@@ -1200,7 +1216,7 @@ describe("a subagent line", () => {
       fill(200),
       fill(400),
       "Failed",
-      "150119987579m 00s",
+      "2501999792h 59m",
       "9,007,199,254,740,991 tools · 9,007,199,254,740,991 tokens",
     ])
       expect(line.textContent).toContain(text);
@@ -1892,7 +1908,6 @@ describe("the timeline in the app", () => {
       ).toEqual(["First", "Second"]);
       const line = within(region).getByRole("button", { name: /show_message.*Check/ });
       expect(line.querySelector('[data-status="done"]')).toBeTruthy();
-      expect(line.textContent).toContain("0.4s");
       const details = within(region).getByRole("region", { name: "Details" });
       expect(details.textContent).toBe("scrubbedEarlier output not shownFinished");
     });
@@ -2338,6 +2353,23 @@ describe("the timeline in the app", () => {
       expect(failed()).toBeNull();
     });
 
+    test("the line of the work shows the time of the turn, and that of a step from 10 seconds on", async () => {
+      vi.useFakeTimers({ now: T0 });
+      const at = Date.now();
+      setUp({
+        items: [
+          userDraft("u1", "Go", at - 300_000),
+          { ...toolDraft("c1", command("pnpm build", null), "running"), time: at - 6_000 },
+        ],
+        sessions: [session("a", { state: "working", workingSince: at - 300_000 })],
+      });
+      const region = await open();
+      const line = () => within(region).getByRole("button", { name: "Running pnpm build" });
+      expect(line().textContent).toContain("5m 00s");
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(line().textContent).toMatch(/build1[01]s$/);
+    });
+
     test("work that was opened stays open when earlier steps join it", async () => {
       const steps = Array.from({ length: 60 }, (_, index) =>
         toolDraft(`c${index}`, command(`step ${index}`, "ok")),
@@ -2351,7 +2383,7 @@ describe("the timeline in the app", () => {
       await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
       const work = within(region).getByRole("button", { name: "Ran 60 commands" });
       expect(work.getAttribute("aria-expanded")).toBe("true");
-      expect(toolLine(region, "Ran step 0, done, 0.4s")).toBeTruthy();
+      expect(toolLine(region, "Ran step 0, done")).toBeTruthy();
     });
 
     test("the time and buttons stand under an own message and the last part of an answer, on hover and keyboard focus", async () => {
@@ -2433,7 +2465,6 @@ describe("the timeline in the app", () => {
       const region = await open();
       await act(() => vi.advanceTimersByTimeAsync(116));
       const work = within(region).getByRole("button", { name: "Running pnpm build" });
-      expect(work.textContent).toContain("0.0s");
       act(() => work.click());
       expect(toolLine(region, "Running pnpm build, running")).toBeTruthy();
       await act(() => vi.advanceTimersByTimeAsync(100));
@@ -2442,9 +2473,8 @@ describe("the timeline in the app", () => {
       await act(() => vi.advanceTimersByTimeAsync(100));
       expect(output()).toBe("one\ntwo");
       await act(() => vi.advanceTimersByTimeAsync(100));
-      const done = within(region).getByRole("button", { name: "Ran pnpm build, done, 0.3s" });
+      const done = within(region).getByRole("button", { name: "Ran pnpm build, done" });
       expect(done.getAttribute("aria-expanded")).toBe("true");
-      expect(done.querySelector("[data-end]")!.textContent).toBe("0.3s");
       expect(done.querySelector("[data-status]")!.getAttribute("data-status")).toBe("done");
 
       await act(() => vi.advanceTimersByTimeAsync(100));

@@ -187,6 +187,10 @@ test("the activity is the newest step that runs", () => {
     subject: "a.ts",
     others: 1,
   });
-  expect(activityOf(stepsOf(thought("", true)))).toMatchObject({ verb: "Thinking" });
+  expect(activityOf(stepsOf(thought("", true)))).toEqual({
+    verb: "Thinking",
+    subject: "",
+    others: 0,
+  });
   expect(activityOf(stepsOf(run("ls"), thought("Hm")))).toBeNull();
 });
