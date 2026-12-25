@@ -76,6 +76,7 @@ const tokenTotals = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, r
 export class TurnRecord {
   readonly span: Span;
   readonly #session: string;
+  readonly #period = record.period;
   #of: Attributes;
   #start = record.steady();
   #waits = new Map<string, Span>();
@@ -112,6 +113,7 @@ export class TurnRecord {
 
   /** Measures one step on the way to the agent's answer. */
   step<T>(step: StepName, work: () => T): T {
+    if (this.#period.aborted) return work();
     return record.run(this.span, () =>
       record.time("step", { ...this.#of, "whaleshark.step": step }, work),
     );
@@ -123,6 +125,7 @@ export class TurnRecord {
 
   /** Takes an event that the session took as well. */
   item(event: ItemEvent): void {
+    if (this.#period.aborted) return;
     const content = fields(event.content);
     if (answers.has(content.kind)) this.#answers();
     const tool = toolOf(content);
@@ -157,6 +160,7 @@ export class TurnRecord {
   }
 
   asks(request: string, kind: RequestDetails["kind"]): void {
+    if (this.#period.aborted) return;
     if (this.#waits.size === 0) this.#waitingSince = record.steady();
     this.#waits.set(
       request,
@@ -180,7 +184,7 @@ export class TurnRecord {
 
   /** What the agent said it used. Agents may say so after the turn ended. */
   used(event: UsageEvent): void {
-    if (event.totalsOnly) return;
+    if (this.#period.aborted || event.totalsOnly) return;
     this.#hasTokens = true;
     const tokens = this.#tokens;
     tokens.input += event.input + event.cacheRead + event.cacheWrite;

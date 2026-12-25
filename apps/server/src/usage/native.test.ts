@@ -12,6 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import { zstdCompressSync } from "node:zlib";
 import { expect, test } from "vite-plus/test";
 import { usageReportResultSchema } from "@whaleshark/protocol";
+import { SessionStore } from "../session-store.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
 import { UsageHistory } from "./history.ts";
@@ -104,6 +105,12 @@ test("machine history deduplicates requests and managed sessions, refreshes chan
       cacheWrite: 4,
       turns: 3,
     });
+    const original = { ...query, agent: "claudecode" };
+    const before = await usageReport(history, original);
+    const store = new SessionStore(db);
+    store.switchAgent("s", "codex", [{ id: "claudecode", name: "Claude Code" }], "ask", 2);
+    expect((await usageReport(history, query)).totals).toEqual(result.totals);
+    expect((await usageReport(history, original)).totals).toEqual(before.totals);
     expect(result.trend?.find((t) => t.agent === "codex")?.values).toEqual([
       [12, 0],
       [0, 0],
@@ -121,6 +128,11 @@ test("machine history deduplicates requests and managed sessions, refreshes chan
     rmSync(archive);
     await native.refresh();
     expect((await usageReport(history, query)).totals).toMatchObject({ input: 17, cacheRead: 0 });
+    db.exec(`INSERT INTO sessions(id,project_id,agent,title,state,created,last_activity,seq,agent_reference) VALUES ('t','p','claudecode','Test','done',1,1,1,'outside');
+ INSERT INTO usage(session_id,project_id,agent,turn_seq,at,model,input,output,cache_read,cache_write) VALUES ('t','p','claudecode',1,${at},'m',7,2,0,0)`);
+    const managed = await usageReport(history, query);
+    store.setReference("t", undefined);
+    expect((await usageReport(history, query)).totals).toEqual(managed.totals);
   } finally {
     db.close();
     clear();

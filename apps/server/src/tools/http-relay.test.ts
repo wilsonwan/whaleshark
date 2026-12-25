@@ -8,6 +8,9 @@ import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { GivenSecrets } from "../given-secrets.ts";
 import { Directory } from "../directory.ts";
 import { McpList } from "../mcp/list.ts";
+import { record } from "../record/index.ts";
+import { readSpans } from "../record/test-reading.ts";
+import { TurnRecord } from "../record/turns.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
 import { httpDocs, initialized, listing, reply, serveDocs, version } from "../mcp/http-docs.ts";
@@ -186,6 +189,38 @@ const reconnect = (changes: Partial<Http>) => {
   list.update({ id, transport });
   tools = grant();
 };
+
+test("a failed tool call from a deleted turn still replies without recording it", async () => {
+  const session = randomUUID();
+  tools = grant(session);
+  const link = await open();
+  docs.handle = ({ body }, res) => reply(res, body?.id, { isError: true });
+  record.gather({});
+  record.useFolder({ dataDir: root, uid: process.getuid!(), log: () => {} });
+  record.keep(true);
+  const turn = new TurnRecord({
+    session,
+    project: "project",
+    parentSession: null,
+    agent: "fake",
+    model: null,
+    cause: "message",
+  });
+  try {
+    record.keep(false);
+    await record.flushed();
+    record.keep(true);
+    const tool = { ...call(1, "tools/call"), params: { name: "show_message" } };
+    expect(await events(await send(tool, link))).toEqual([
+      { jsonrpc: "2.0", id: 1, result: { isError: true } },
+    ]);
+    await record.flushed();
+    expect(readSpans(join(root, "record"))).toEqual([]);
+  } finally {
+    turn.end("done");
+    await record.close();
+  }
+});
 
 test.each([false, true])(
   "each hop has its own headers, protocol and session, stateful %s",

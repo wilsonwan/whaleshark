@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { MethodError } from "../method-error.ts";
 import { maxHeldEntries, Record } from "./record.ts";
-import { readEvents, readSpans } from "./test-reading.ts";
+import { readEvents, readSpans, recordText } from "./test-reading.ts";
 
 const uid = process.getuid!();
 let dataDir: string;
@@ -157,6 +157,29 @@ test("memory is bounded, and what was left out is counted", async () => {
   });
 });
 
+test("a turn from a deleted record cannot finish or parent new work in the next record", async () => {
+  const record = open();
+  const turn = record.start("invoke_agent", { "gen_ai.conversation.id": session });
+  const { trace, span } = turn.link!;
+  await record.flushed();
+  record.keep(false);
+  await record.flushed();
+  record.keep(true);
+  record.run(turn, () => {
+    record.start("short_text").end();
+    expect(record.inherited("gen_ai.conversation.id")).toBeUndefined();
+    expect(record.link).toBeUndefined();
+  });
+  turn.end();
+  await record.close();
+  expect(names()).toEqual(["short_text"]);
+  const text = recordText(folder);
+  expect(text).not.toContain(trace);
+  expect(text).not.toContain(span);
+  expect(text).not.toContain(session);
+  expect(turn.link).toBeUndefined();
+});
+
 test("what was open when the process ended is closed at the last thing recorded", async () => {
   const first = open();
   const turn = first.start("invoke_agent", { "gen_ai.conversation.id": session });
@@ -250,4 +273,28 @@ test("work that another program measures is a parent, also through a part that w
     ["git", theirs.trace, theirs.span],
     ["mcp", theirs.trace, theirs.span],
   ]);
+});
+
+test("switching straight back on does not recover a deleted turn", async () => {
+  const record = open();
+  const turn = record.start("invoke_agent", { "gen_ai.conversation.id": session });
+  await record.flushed();
+  record.keep(false);
+  record.keep(true);
+  record.start("short_text").end();
+  await record.close();
+  expect(names()).toEqual(["short_text"]);
+  expect(recordText(folder)).not.toContain(session);
+  turn.end();
+});
+
+test("a write queued before deletion leaves new measurements for the next write", async () => {
+  const record = open();
+  const writing = record.flushed();
+  record.keep(false);
+  record.keep(true);
+  record.start("short_text").end();
+  await writing;
+  await record.close();
+  expect(names()).toEqual(["short_text"]);
 });
