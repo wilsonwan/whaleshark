@@ -53,7 +53,7 @@ internal val START_LIMIT = 60.seconds
 /** The wait between two attempts while such a server starts. */
 internal val START_RETRY = 1.seconds
 
-/** The least time between a failed attempt and the one that coming to the foreground makes. */
+/** The least time between two attempts of which coming to the foreground makes the second. */
 private val FOREGROUND_PAUSE = 2.seconds
 
 class AppVisibility internal constructor(val visible: Boolean)
@@ -387,14 +387,16 @@ internal constructor(
     fun close() = tell(Command.Close)
 
     /**
-     * Tells that the phone's default network changed: a connection is checked as by [foreground],
-     * and tried again at once when it ends. A wait to reconnect ends.
+     * Tells that the phone's network changed: a connection is checked as by [foreground], and tried
+     * again at once when it ends. A wait to reconnect ends, an attempt in the background begins
+     * again, and the waits start short.
      */
     fun networkChanged() = tell(Command.NetworkChanged)
 
     /**
      * A connection whose server then leaves a `ping` without a reply for 10 seconds is replaced at
-     * once. A wait to reconnect ends, 2 seconds after the last attempt at the earliest.
+     * once. A wait to reconnect ends, 2 seconds after the last attempt at the earliest, and an
+     * attempt in the background that takes longer than that begins again. The waits start short.
      */
     fun foreground() = tell(Command.Foreground)
 
@@ -511,7 +513,7 @@ internal constructor(
                         Command.Close -> idle().takeUnless { rest.waitsForPerson }
                         Command.NetworkChanged -> {
                             isHubInDoubt = false
-                            Step.Attempt(person = false).takeIf { rest.waitsForNetwork }
+                            if (rest.waitsForNetwork) freshAttempt() else null
                         }
                         Command.Foreground -> {
                             foreground = rest.waitsForNetwork
@@ -521,7 +523,7 @@ internal constructor(
                 }
                 wait.onJoin { Step.Attempt(person = false) }
                 hub.onJoin { Step.Attempt(person = false) }
-                if (foreground) pause.onJoin { Step.Attempt(person = false) }
+                if (foreground) pause.onJoin { freshAttempt() }
             }
         }
         evidence = null
@@ -535,6 +537,7 @@ internal constructor(
         publish(connecting(person))
         val connected = CompletableDeferred<Connected>()
         val life = async { live(person, connected) }
+        val pause = launch { delay(FOREGROUND_PAUSE) }
         var networkChanged = false
         var next: Step? = null
 
@@ -575,11 +578,13 @@ internal constructor(
                             isHubInDoubt = false
                             session?.check()
                             networkChanged = true
-                            null
+                            backOff.reset()
+                            if (person || session != null) null else stopFor(freshAttempt())
                         }
                         Command.Foreground -> {
                             session?.check()
-                            null
+                            if (person || session != null || pause.isActive) null
+                            else stopFor(freshAttempt())
                         }
                     }
                 }
@@ -589,7 +594,14 @@ internal constructor(
                 }
             }
         }
+        pause.cancel()
         next
+    }
+
+    /** In the background, with the shortest wait after it. */
+    private fun freshAttempt(): Step {
+        backOff.reset()
+        return Step.Attempt(person = false)
     }
 
     private fun personAttempt(): Step {

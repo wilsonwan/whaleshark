@@ -168,6 +168,42 @@ class KeptListScreenTest : ShellFixture() {
         compose.onNodeWithText("Not up to date").assertDoesNotExist()
     }
 
+    private fun TestScope.openWithLine(line: SessionLine?): FakeMachine {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("old")))
+        supply(fake)
+        KeptLists { app.noBackupFilesDir }
+            .write("m", list("old" to session("From last time", line)))
+        openSavedMachine()
+        awaitTag("session-old")
+        tap("session-old")
+        flush()
+        awaitTag("kept-of-conversation")
+        return fake
+    }
+
+    @Test
+    fun aConversationWithoutAConnectionSaysThatThePhoneKeepsNoMessages() = runTest {
+        val fake = openWithLine(SessionLine(SessionLineKind.STEP, "Runs the tests"))
+        compose
+            .onNodeWithText(
+                "This phone keeps no messages, so they show once office is connected again."
+            )
+            .assertIsDisplayed()
+        fake.connect()
+        compose.waitUntil(5000) {
+            testScheduler.runCurrent()
+            compose.onAllNodesWithTag("kept-of-conversation").fetchSemanticsNodes().isEmpty()
+        }
+    }
+
+    @Test
+    fun aConversationWithoutAConnectionShowsTheAnswerThatTheListKept() = runTest {
+        openWithLine(SessionLine(SessionLineKind.ANSWER, "All tests pass."))
+        compose.onNodeWithText("All tests pass.").assertIsDisplayed()
+        compose.onNodeWithText("The rest shows once office is connected again.").assertIsDisplayed()
+    }
+
     @Test
     fun aMessageCanBeWrittenAndSentToASessionOfTheLastList() = runTest {
         val fake =

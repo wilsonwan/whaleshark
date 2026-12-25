@@ -613,6 +613,8 @@ private fun ColumnScope.ConversationHistory(
                         }
                     }
                 else if (connected && showLoading) LoadingConversation()
+                val empty = store == null || rememberIsEmpty(store)
+                if (!connected && empty) KeptOfConversation(row.session, machine)
             }
         }
         if (pill != null)

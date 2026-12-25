@@ -55,6 +55,58 @@ internal class DefaultNetworkWatcher(
     override fun close() = connectivity.unregisterNetworkCallback(callback)
 }
 
+/**
+ * The networks that a VPN sends through. The VPN itself stays the default network while they come
+ * and go, so [DefaultNetworkChanges] hears nothing of them.
+ */
+internal class CarryingNetworks<N : Any>(
+    online: Boolean,
+    private val changed: () -> Unit,
+) {
+    private val present = mutableSetOf<N>()
+    private var lost = !online
+
+    @Synchronized
+    fun available(network: N) {
+        present += network
+        if (lost) changed()
+        lost = false
+    }
+
+    @Synchronized
+    fun lost(network: N) {
+        if (!present.remove(network)) return
+        if (present.isEmpty()) lost = true else changed()
+    }
+}
+
+internal val carryingNetwork: NetworkRequest =
+    NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
+
+/** [changed] runs on a system thread, and only while [vpn] is active. */
+internal class CarryingNetworkWatcher(
+    private val connectivity: ConnectivityManager,
+    vpn: Vpn,
+    changed: () -> Unit,
+) : AutoCloseable {
+    private val networks =
+        CarryingNetworks<Network>(connectivity.activeNetwork != null) {
+            if (vpn.active()) changed()
+        }
+    private val callback =
+        object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = networks.available(network)
+
+            override fun onLost(network: Network) = networks.lost(network)
+        }
+
+    init {
+        connectivity.registerNetworkCallback(carryingNetwork, callback)
+    }
+
+    override fun close() = connectivity.unregisterNetworkCallback(callback)
+}
+
 private val NetworkCapabilities.isCostly
     get() =
         hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
