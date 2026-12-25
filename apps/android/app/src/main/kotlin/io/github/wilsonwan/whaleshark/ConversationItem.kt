@@ -62,7 +62,15 @@ internal fun ConversationItem(
             val zone = remember { ZoneId.systemDefault() }
             return DayLine(item.day(zone), zone)
         }
-        RowPart.ITEM -> Unit
+        RowPart.NEWS -> return NewsLine(row) { open(row.key) }
+        RowPart.EARLIER ->
+            return QuietLine(row.words, FOLDED_DAYS, hidden = false) { open(row.key) }
+        RowPart.ITEM ->
+            (item.content as? ItemContent.User)
+                ?.takeIf { it.news != null }
+                ?.let {
+                    return NewsText(it.text)
+                }
     }
     Column(
         Modifier.fillMaxWidth()

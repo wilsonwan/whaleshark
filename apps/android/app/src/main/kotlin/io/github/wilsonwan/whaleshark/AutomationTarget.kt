@@ -117,8 +117,8 @@ internal class AutomationTarget(
 
 private fun NewSessionAgent.choice() = ModelChoice(model, thinkingLevel, fast)
 
-/** The agent of a new automation that names none, as a new session in [project] would start. */
-private fun MachineSessions.startingAgent(
+/** The agent that nobody chose, as a new session in [project] would start. */
+internal fun MachineSessions.startingAgent(
     settings: EntityData.Settings?,
     project: EntityData.Project?,
 ): Pair<Agent, ModelChoice>? {

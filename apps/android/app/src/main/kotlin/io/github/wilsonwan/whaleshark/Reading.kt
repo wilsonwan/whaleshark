@@ -55,12 +55,15 @@ private val sharedPlaces =
         Place.AUTOMATIONS to Settings.sidebarAutomations,
     )
 
+/** The places that only this phone hides. */
+private val ownPlaces = setOf(Place.USAGE, Place.MISSIONS)
+
 private val Place.word
     get() = name.lowercase()
 
 /**
  * How text reads, which stays on this phone, and which places the bar shows, which the person's
- * other devices share. Only this app has Usage among them, and hides it for itself.
+ * other devices share. Usage and Projects are hidden for this phone only.
  */
 @Stable
 internal class ReadingSettings(
@@ -135,7 +138,7 @@ internal class ReadingSettings(
         TextSize.entries.find { it.name == messages }?.let { this.messages = it }
         TextSize.entries.find { it.name == code }?.let { this.code = it }
         CodeFont.entries.find { it.name == font }?.let { this.font = it }
-        setHidden(Place.USAGE, Place.USAGE in hiddenPlaces)
+        for (place in ownPlaces) setHidden(place, place in hiddenPlaces)
     }
 
     private fun places(names: String) =
@@ -161,9 +164,10 @@ internal class ReadingSettings(
     fun show(place: Place, shown: Boolean) {
         val setting = sharedPlaces[place]
         if (setting != null) shared[setting] = shown
-        else if (place == Place.USAGE) {
+        else if (place in ownPlaces) {
             setHidden(place, !shown)
-            save { putString(HIDDEN, if (shown) "" else place.name) }
+            val names = ownPlaces.filter { it in hidden }.joinToString(",") { it.name }
+            save { putString(HIDDEN, names) }
         }
     }
 

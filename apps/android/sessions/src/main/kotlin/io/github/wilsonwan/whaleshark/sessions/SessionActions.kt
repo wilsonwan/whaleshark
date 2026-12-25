@@ -186,6 +186,12 @@ class SessionActions(
             client.call(call, writeOn = connection)
         }
 
+    suspend fun <T> missions(connection: Connected, call: SessionCall<T>) =
+        withContext(dispatcher) {
+            require(call.method.name.startsWith("missions."))
+            client.call(call, writeOn = connection)
+        }
+
     suspend fun <T> links(connection: Connected, call: SessionCall<T>) =
         withContext(dispatcher) {
             require(call.method.name in setOf("links.list", "links.refresh", "links.get"))

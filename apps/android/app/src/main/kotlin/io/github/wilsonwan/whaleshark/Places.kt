@@ -36,6 +36,7 @@ import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import io.github.wilsonwan.whaleshark.theme.projectsIcon
 import io.github.wilsonwan.whaleshark.theme.rowCorner
 
 /** The [tab] is the name under the icon where the whole [label] is too long. */
@@ -44,6 +45,7 @@ internal enum class Place(val label: String, val icon: ImageVector, val tab: Str
     FORGE("Forge", LineIcons.anvil),
     BOTS("Bots", LineIcons.bot),
     USAGE("Usage", LineIcons.chartColumn),
+    MISSIONS("Projects", projectsIcon),
     AUTOMATIONS("Automations", LineIcons.calendarClock, "Automate"),
 }
 
@@ -62,6 +64,8 @@ internal class Frame(
     val marked: Place? = place,
     /** The run of an automation that waits for the person, or else one that works. */
     val run: RunState? = null,
+    /** How much waits for the person in the projects. */
+    val waiting: Long = 0,
     val go: (Place) -> Unit,
 ) {
     val wide
@@ -73,6 +77,7 @@ private fun PlaceItem(place: Place, frame: Frame, label: TextStyle, modifier: Mo
     val colors = MaterialTheme.colorScheme
     val here = place == frame.marked
     val run = frame.run?.takeIf { place == Place.AUTOMATIONS }
+    val waiting = frame.waiting.takeIf { it > 0 && place == Place.MISSIONS }
     val presses = remember { MutableInteractionSource() }
     val fill by
         animateColorAsState(
@@ -84,7 +89,9 @@ private fun PlaceItem(place: Place, frame: Frame, label: TextStyle, modifier: Mo
             .selectable(here, presses, null, role = Role.Tab) { frame.go(place) }
             .testTag("place-$place")
             .semantics {
-                contentDescription = listOfNotNull(place.label, run?.words).joinToString()
+                contentDescription =
+                    listOfNotNull(place.label, run?.words, waiting?.let { "$it for you" })
+                        .joinToString()
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -105,6 +112,13 @@ private fun PlaceItem(place: Place, frame: Frame, label: TextStyle, modifier: Mo
                 Icon(place.icon, contentDescription = null, Modifier.size(iconSize), tint = tint)
                 if (run != null)
                     RunDot(run, Modifier.align(Alignment.TopEnd).offset(x = 7.dp, y = (-5).dp))
+                if (waiting != null)
+                    Dot(
+                        LocalWhalesharkColors.current[ColorTokens.highlightIcon],
+                        Modifier.align(Alignment.TopEnd)
+                            .offset(x = 7.dp, y = (-5).dp)
+                            .testTag("place-projects-wait"),
+                    )
             }
             Text(
                 place.tab,
@@ -127,12 +141,15 @@ private fun RunDot(run: RunState, modifier: Modifier) =
         modifier.testTag("place-run-$run"),
     )
 
-/** The places the person shows, and Automations while a run waits, which nothing else says. */
+/** The places the person shows, and those where something waits, which nothing else says. */
 @Composable
 private fun Frame.places(): List<Place> {
     val places = LocalReading.current.places
-    return if (run != RunState.NEEDS_YOU || Place.AUTOMATIONS in places) places
-    else places + Place.AUTOMATIONS
+    return places +
+        listOfNotNull(
+            Place.MISSIONS.takeIf { waiting > 0 && it !in places },
+            Place.AUTOMATIONS.takeIf { run == RunState.NEEDS_YOU && it !in places },
+        )
 }
 
 /** One size for the names of all tabs, at which the longest fits in [width]. */

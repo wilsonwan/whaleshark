@@ -128,7 +128,8 @@ class Watch {
 
 fun SessionNotice.matches(directory: DirectorySnapshot): Boolean =
     when (subject.about) {
-        NoticeAbout.SESSION -> matches(directory.sessionData(subject.id))
+        NoticeAbout.SESSION ->
+            matches(directory.sessionData(subject.id)) || asksForMission(directory)
         NoticeAbout.AUTOMATION ->
             cause == AUTOMATION_FAILED && directory.schedule(subject.id).failed()
         NoticeAbout.GUEST,
@@ -138,6 +139,18 @@ fun SessionNotice.matches(directory: DirectorySnapshot): Boolean =
 /** Whether the last run failed. One that starts now does not take that back until it ends. */
 private fun EntityData.Schedule?.failed() =
     this?.lastRun?.outcome == RunOutcome.FAILED || this?.lastRun?.outcome == RunOutcome.STARTING
+
+/**
+ * Whether the coordinator of a mission still waits for the person. What it asks is no request of
+ * its session, so the session itself may be done and read.
+ */
+private fun SessionNotice.asksForMission(directory: DirectorySnapshot): Boolean {
+    if (cause != "needs-you" || request?.id?.let(::isMissionId) != true) return false
+    val row = directory.sessionData(subject.id) ?: return false
+    val mission = row.mission?.takeIf { it.part == null } ?: return false
+    val data = directory.mission(mission.id) ?: return false
+    return row.archivedAt == null && data.archivedAt == null && data.needsYou > 0
+}
 
 internal fun SessionNotice.matches(row: EntityData.Session?): Boolean {
     if (row == null || !row.unread || row.archivedAt != null) return false

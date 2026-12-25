@@ -87,7 +87,7 @@ class OrderedPreferencesTest {
         assertEquals(Theme.DARK, phones.theme)
         assertFalse(phones.fetchBeforeWorktree)
         assertEquals(
-            listOf(Place.USAGE, Place.BOTS, Place.FORGE, Place.AUTOMATIONS),
+            listOf(Place.USAGE, Place.BOTS, Place.FORGE, Place.AUTOMATIONS, Place.MISSIONS),
             readings.order,
         )
         assertEquals(setOf(Place.USAGE, Place.BOTS), readings.hidden)

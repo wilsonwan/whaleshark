@@ -93,9 +93,6 @@ private fun EntityData.Session.sentence() =
         else -> hold?.let { "In the background: ${it.reason}" }
     }
 
-/** What a row of a search says of a session that stands in no list. */
-internal const val OF_AUTOMATION = "Automation"
-
 /** The one mark at the end of a row. */
 internal enum class RowMark {
     NEEDS_YOU,
@@ -152,7 +149,7 @@ internal data class SessionRow(
     ) =
         listOfNotNull(
                 isolatedTitle,
-                OF_AUTOMATION.takeIf { owner is RunOf },
+                owner?.label,
                 project.takeIf { withProject },
                 agent,
                 status.words,

@@ -267,7 +267,7 @@ internal fun Composer(
             Box(if (asking) Modifier.unplaced() else Modifier) {
                 MessageBox(
                     controls,
-                    "Message",
+                    if (session.coordinates) "Message the coordinator" else "Message",
                     room,
                     enabled = !reserved,
                     attachable = known?.files == true || known?.images == true,

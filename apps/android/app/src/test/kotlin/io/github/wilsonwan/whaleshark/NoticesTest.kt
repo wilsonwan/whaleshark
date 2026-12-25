@@ -507,6 +507,48 @@ class NoticesTest {
         assertEquals("Finished", finished(true, null, true).text(Notification.EXTRA_TEXT))
     }
 
+    @Test
+    fun whatACoordinatorAsksStaysWithoutButtonsUntilNothingWaits() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val ask = NoticeRequest("ask_".padEnd(22, '_'), "question")
+        fun directory(needsYou: Long) =
+            snapshot(
+                    "s",
+                    row.copy(
+                        state = SessionState.DONE,
+                        request = null,
+                        unread = false,
+                        mission = SessionMission("shop"),
+                    ),
+                )
+                .let {
+                    it.copy(
+                        entities =
+                            it.entities +
+                                (EntityKey("mission", "shop") to
+                                    Entity("shop", 1, mission(needsYou = needsYou)))
+                    )
+                }
+        notices.show(
+            "m",
+            "machine",
+            directory(1),
+            SessionNotice("1", "s", "needs-you", ask, 1),
+            NoticeDelivery.ALERT,
+            null,
+        )
+        notices.reconcile("m", directory(1))
+        val shown = active.single { it.id == 1 }.notification
+        assertTrue(shown.actions.isNullOrEmpty())
+        assertEquals("needs-you", shown.channelId)
+        assertEquals(
+            NoticeDestination("m", "s"),
+            shadowOf(shown.contentIntent).savedIntent.opening()?.target,
+        )
+        notices.reconcile("m", directory(0))
+        assertTrue(active.isEmpty())
+    }
+
     private fun fromHub(
         id: String,
         session: String = "s",

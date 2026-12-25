@@ -58,6 +58,10 @@ internal enum class RowAction(val label: String, val icon: ImageVector) {
 
 /** [keeps] says whether the server can put the session of a run among the person's own. */
 internal fun SessionRow.choices(section: Section, keeps: Boolean = false) = buildList {
+    if ((owner as? MissionOf)?.let { it.part == null && it.session == id } == true) {
+        add(if (session.unread) RowAction.READ else RowAction.UNREAD)
+        return@buildList
+    }
     if (keeps && run?.session == id) add(if (run.kept) RowAction.RELEASE else RowAction.KEEP)
     addAll(session.choices(section, own = owner == null))
 }

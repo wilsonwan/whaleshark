@@ -498,6 +498,7 @@ object SessionMethods {
             )
             .plus(SideChats.methods)
             .plus(GoingBack.methods)
+            .plus(Missions.methods)
             .associateBy { it.name }
 }
 

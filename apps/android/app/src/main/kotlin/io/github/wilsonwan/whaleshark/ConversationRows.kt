@@ -14,14 +14,16 @@ internal enum class RowPart {
     CHANGES,
     LINKS,
     DAY,
+    NEWS,
+    EARLIER,
 }
 
 /**
  * One line of the conversation. An unchanged row equals the one built from the snapshot before, so
  * that a new word redraws only the row it belongs to. The [steps] are those of a run of steps, the
- * edits that changed files, the requests that were asked as one, or the subagents started one after
- * the other. Those in [waiting] wait for an answer. The [pulls] are those the agent linked in one
- * turn.
+ * edits that changed files, the requests that were asked as one, the subagents started one after
+ * the other, or the news a coordinator got. Those in [waiting] wait for an answer. The [pulls] are
+ * those the agent linked in one turn. The [words] are those of the folded days.
  */
 @Immutable
 internal data class ConversationRow(
@@ -32,6 +34,7 @@ internal data class ConversationRow(
     val steps: List<TimelineItem> = emptyList(),
     val waiting: Set<String> = emptySet(),
     val pulls: List<PullLink> = emptyList(),
+    val words: String = "",
 )
 
 internal val ConversationRow.isAnswer

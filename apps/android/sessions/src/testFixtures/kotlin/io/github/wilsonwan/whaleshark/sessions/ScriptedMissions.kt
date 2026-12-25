@@ -1,0 +1,274 @@
+package io.github.wilsonwan.whaleshark.sessions
+
+import kotlinx.serialization.json.*
+
+/** The missions of a fake server. Ids are padded to the length the protocol asks for. */
+class ScriptedMissions {
+    private val details = linkedMapOf<String, JsonObject>()
+    private val counts = mutableMapOf<String, JsonObject>()
+    private val texts = mutableMapOf<Pair<String, String>, String>()
+    private var clock = 10L
+    private var made = 0
+
+    companion object {
+        fun id(name: String) = name.padEnd(22, '_')
+
+        fun part(
+            id: String,
+            title: String,
+            state: String,
+            note: String = "",
+            session: String? = null,
+            pulls: List<Int> = emptyList(),
+            updatedAt: Long = 1,
+        ) = buildJsonObject {
+            put("id", id(id))
+            put("title", title)
+            put("detail", "")
+            put("state", state)
+            put("note", note)
+            put("session", session)
+            putJsonArray("pullRequests") {
+                for (pull in pulls) addJsonObject {
+                    put("number", pull)
+                    put("state", "merged")
+                }
+            }
+            put("updatedAt", updatedAt)
+        }
+
+        fun decision(
+            id: String,
+            what: String,
+            instead: String = "",
+            undo: String = "",
+            differs: Boolean = false,
+            at: Long = 1,
+        ) = buildJsonObject {
+            put("id", id(id))
+            put("what", what)
+            put("instead", instead)
+            put("undo", undo)
+            put("differs", differs)
+            put("part", null as String?)
+            put("at", at)
+        }
+
+        fun ask(
+            id: String,
+            text: String,
+            look: Boolean = false,
+            choices: List<String> = emptyList(),
+            part: String? = null,
+            session: String? = null,
+            item: String? = null,
+            at: Long = 1,
+        ) = buildJsonObject {
+            put("id", id(id))
+            put("kind", if (look) "look" else "question")
+            put("text", text)
+            putJsonArray("choices") { choices.forEach(::add) }
+            put("blocks", !look)
+            put("part", part?.let(::id))
+            put("session", session)
+            put("item", item)
+            put("at", at)
+        }
+
+        val agent = buildJsonObject {
+            put("agent", "fake")
+            put("model", null as String?)
+            put("thinkingLevel", null as String?)
+        }
+    }
+
+    /** Adds a mission and returns its entity. The [files] are by name. */
+    fun add(
+        name: String,
+        title: String = name,
+        icon: String = "",
+        goal: String = "People can order in the new shop.",
+        session: String? = null,
+        parts: List<JsonObject> = emptyList(),
+        decisions: List<JsonObject> = emptyList(),
+        asks: List<JsonObject> = emptyList(),
+        files: Map<String, String> = emptyMap(),
+        rules: String = "- Ask before a release.",
+        endless: Boolean = false,
+        folders: List<String> = listOf("p"),
+        reached: JsonObject? = null,
+        needsYou: Int = asks.size,
+        newDecisions: Int = 0,
+        archivedAt: Long? = null,
+        createdAt: Long = ++clock,
+    ): JsonObject {
+        val id = id(name)
+        val updatedAt = ++clock
+        details[id] = buildJsonObject {
+            putJsonObject("mission") {
+                put("id", id)
+                put("title", title)
+                put("icon", icon)
+                put("goal", goal)
+                put("endless", endless)
+                putJsonArray("folders") { folders.forEach(::add) }
+                put("coordinator", agent)
+                put("worker", agent)
+                put("maxSessions", 4)
+                put("rules", rules)
+                put("state", if (reached == null) "working" else "reached")
+                put("reached", reached ?: JsonNull)
+                put("session", session)
+                put("seenAt", 0)
+                put("createdAt", createdAt)
+                put("updatedAt", updatedAt)
+                put("archivedAt", archivedAt)
+            }
+            put("parts", JsonArray(parts))
+            put("decisions", JsonArray(decisions))
+            put("asks", JsonArray(asks))
+            putJsonArray("files") {
+                for (file in files.keys) addJsonObject {
+                    put("name", file)
+                    put("updatedAt", updatedAt)
+                }
+            }
+        }
+        for ((file, text) in files) texts[id to file] = text
+        counts[id] = buildJsonObject {
+            put("needsYou", needsYou)
+            put("newDecisions", newDecisions)
+        }
+        return entity(id)
+    }
+
+    fun detail(name: String) = details[id(name)]
+
+    private fun entity(id: String) = buildJsonObject {
+        val detail = details.getValue(id)
+        val mission = detail.getValue("mission").jsonObject
+        val parts = detail.getValue("parts").jsonArray.map { it.jsonObject }
+        put("id", id)
+        put("seq", 1)
+        put("kind", "mission")
+        putJsonObject("data") {
+            for (key in
+                listOf(
+                    "title",
+                    "icon",
+                    "state",
+                    "session",
+                    "createdAt",
+                    "updatedAt",
+                    "archivedAt",
+                )) put(key, mission.getValue(key))
+            put("done", parts.count { it["state"] == JsonPrimitive("done") })
+            put("total", parts.size)
+            counts.getValue(id).forEach(::put)
+        }
+    }
+
+    private fun change(id: String, mission: Map<String, JsonElement>) {
+        val detail = details.getValue(id)
+        val next =
+            detail.getValue("mission").jsonObject +
+                mission +
+                ("updatedAt" to JsonPrimitive(++clock))
+        details[id] = JsonObject(detail + ("mission" to JsonObject(next)))
+    }
+
+    private fun drop(id: String, list: String, entry: JsonElement?) {
+        val detail = details.getValue(id)
+        val left = detail.getValue(list).jsonArray.filter { it.jsonObject["id"] != entry }
+        details[id] = JsonObject(detail + (list to JsonArray(left)))
+        change(id, emptyMap())
+    }
+
+    private fun files(id: String) =
+        details.getValue(id).getValue("files").jsonArray.associate {
+            it.jsonObject.getValue("name").jsonPrimitive.content to
+                it.jsonObject.getValue("updatedAt")
+        }
+
+    private fun mission(id: String) = buildJsonObject {
+        put("mission", details.getValue(id).getValue("mission"))
+    }
+
+    /** What a call answers, with the entity it changes. Null when the mission is gone. */
+    internal fun respond(method: String, params: JsonObject): Pair<JsonObject, JsonObject?>? {
+        if (method == "missions.create") {
+            val name = "made-${++made}"
+            add(name)
+            change(id(name), params - "mode")
+            return mission(id(name)) to entity(id(name))
+        }
+        val id = params.getValue("id").jsonPrimitive.content
+        val detail = details[id] ?: return null
+        val nothing = JsonObject(emptyMap())
+        val file = params["name"]?.jsonPrimitive?.content.orEmpty()
+        return when (method) {
+            "missions.get" -> detail to null
+            "missions.update" -> {
+                change(id, params - "id")
+                mission(id) to entity(id)
+            }
+            "missions.archive" -> {
+                val archived = params.getValue("archived").jsonPrimitive.boolean
+                change(
+                    id,
+                    mapOf("archivedAt" to if (archived) JsonPrimitive(++clock) else JsonNull),
+                )
+                mission(id) to entity(id)
+            }
+            "missions.answer" -> {
+                drop(id, "asks", params["ask"])
+                counts[id] =
+                    JsonObject(
+                        counts.getValue(id) +
+                            ("needsYou" to
+                                JsonPrimitive(details.getValue(id).getValue("asks").jsonArray.size))
+                    )
+                nothing to entity(id)
+            }
+            "missions.keepDecision" -> {
+                val kept =
+                    detail.getValue("decisions").jsonArray.map {
+                        if (it.jsonObject["id"] != params["decision"]) it
+                        else JsonObject(it.jsonObject + ("differs" to JsonPrimitive(false)))
+                    }
+                details[id] = JsonObject(detail + ("decisions" to JsonArray(kept)))
+                change(id, emptyMap())
+                nothing to entity(id)
+            }
+            "missions.seen" -> {
+                counts[id] = JsonObject(counts.getValue(id) + ("newDecisions" to JsonPrimitive(0)))
+                change(id, mapOf("seenAt" to params.getValue("at")))
+                nothing to entity(id)
+            }
+            "missions.readFile" ->
+                buildJsonObject {
+                    put("name", file)
+                    put("updatedAt", files(id).getValue(file))
+                    put("text", texts.getValue(id to file))
+                } to null
+            "missions.writeFile" -> {
+                texts[id to file] = params.getValue("text").jsonPrimitive.content
+                val written = files(id) + (file to JsonPrimitive(clock + 1))
+                details[id] =
+                    JsonObject(
+                        detail +
+                            ("files" to
+                                buildJsonArray {
+                                    for ((name, at) in written) addJsonObject {
+                                        put("name", name)
+                                        put("updatedAt", at)
+                                    }
+                                })
+                    )
+                change(id, emptyMap())
+                nothing to entity(id)
+            }
+            else -> null
+        }
+    }
+}

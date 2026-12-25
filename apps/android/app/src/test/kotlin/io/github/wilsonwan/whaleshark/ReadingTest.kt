@@ -15,14 +15,21 @@ class PlacesInTest {
     fun sessionsStaysFirstAndShownAndEveryPlaceAppearsOnce() {
         assertEquals(Place.entries, placesIn(Place.entries, emptySet()))
         assertEquals(
-            listOf(Place.SESSIONS, Place.USAGE, Place.FORGE, Place.BOTS, Place.AUTOMATIONS),
+            listOf(
+                Place.SESSIONS,
+                Place.USAGE,
+                Place.FORGE,
+                Place.BOTS,
+                Place.MISSIONS,
+                Place.AUTOMATIONS,
+            ),
             placesIn(listOf(Place.USAGE, Place.SESSIONS, Place.FORGE, Place.USAGE), emptySet()),
         )
         assertEquals(
             listOf(Place.SESSIONS, Place.BOTS),
             placesIn(
                 Place.entries,
-                setOf(Place.SESSIONS, Place.FORGE, Place.USAGE, Place.AUTOMATIONS),
+                Place.entries.toSet() - Place.BOTS,
             ),
         )
     }
@@ -45,8 +52,10 @@ class ReadingSettingsTest {
         reading.move(Place.FORGE, -1)
         reading.show(Place.BOTS, false)
         reading.show(Place.SESSIONS, false)
+        reading.show(Place.USAGE, false)
+        reading.show(Place.MISSIONS, false)
         assertEquals(
-            listOf(Place.SESSIONS, Place.FORGE, Place.AUTOMATIONS, Place.USAGE),
+            listOf(Place.SESSIONS, Place.FORGE, Place.AUTOMATIONS),
             reading.places,
         )
         storage.runAll()
@@ -84,7 +93,13 @@ class ReadingShellTest : ShellFixture() {
         assertFalse(Place.FORGE in app.reading.places)
         tag("place-up-USAGE").performScrollTo().performClick()
         assertEquals(
-            listOf(Place.SESSIONS, Place.USAGE, Place.BOTS, Place.AUTOMATIONS),
+            listOf(
+                Place.SESSIONS,
+                Place.USAGE,
+                Place.BOTS,
+                Place.MISSIONS,
+                Place.AUTOMATIONS,
+            ),
             app.reading.places,
         )
         tag("place-up-FORGE").performScrollTo().assertIsNotEnabled()

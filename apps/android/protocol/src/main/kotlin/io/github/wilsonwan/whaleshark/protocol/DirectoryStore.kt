@@ -35,6 +35,8 @@ data class DirectorySnapshot(
     fun session(id: String) = entities[EntityKey("session", id)]
 
     fun schedule(id: String) = entities[EntityKey("schedule", id)]?.data as? EntityData.Schedule
+
+    fun mission(id: String) = entities[EntityKey("mission", id)]?.data as? EntityData.Mission
 }
 
 /** [revision] changes even when a busy or unknown interval ends before the next collection. */

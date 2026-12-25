@@ -1,0 +1,405 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+
+/**
+ * Feature of servers that have missions. The apps call a mission a project: a stream of work that a
+ * coordinator splits into parts and gives to sessions. A `project` of the protocol is a folder.
+ */
+const val MISSIONS = "missions"
+
+/** Every length is in Unicode code points. */
+object MissionLimits {
+    const val TITLE = 100
+    const val ICON = 32
+    const val GOAL = 4_000
+    const val RULES = 8_000
+    const val FOLDERS = 20
+    const val SESSIONS = 16
+    const val PARTS = 200
+    const val PART_TITLE = 200
+    const val DETAIL = 4_000
+    const val NOTE = 100
+    const val DECISION = 500
+    const val DECISIONS = 500
+    const val ASK = 500
+    const val ASKS = 50
+    const val CHOICES = 3
+    const val CHOICE = 60
+    const val ANSWER = 4_000
+    const val REACHED = 4_000
+    const val FILES = 20
+    const val FILE = 20_000
+    const val INDEX = 6_000
+    const val PULLS = 50
+}
+
+const val DEFAULT_MISSION_SESSIONS = 4
+
+/** The file of the memory that every session of a mission starts with. */
+const val MISSION_INDEX = "index.md"
+
+const val DEFAULT_MISSION_RULES =
+    "- Decide by yourself and write the decision down.\n" +
+        "- Ask before a release, before anything that costs money, and before anything about my accounts.\n" +
+        "- Merge when the checks pass.\n" +
+        "- Show me what can be seen."
+
+/** The mission of a session and the part it works on, which is null for the coordinator. */
+data class SessionMission(val id: String, val part: String? = null)
+
+/** What happened since the coordinator was woken up last. */
+data class MissionNews(val reported: Long, val merged: Long, val decided: Long) {
+    operator fun plus(other: MissionNews) =
+        MissionNews(reported + other.reported, merged + other.merged, decided + other.decided)
+}
+
+/** A null [model] or [thinkingLevel] is the default. */
+data class MissionAgent(
+    val agent: String,
+    val model: String? = null,
+    val thinkingLevel: String? = null,
+)
+
+/** The [folders] are ids of projects of the directory, and the coordinator works in the first. */
+data class MissionPlan(
+    val title: String,
+    val icon: String,
+    val goal: String,
+    val folders: List<String>,
+    val coordinator: MissionAgent,
+    val worker: MissionAgent,
+    val endless: Boolean = false,
+    val maxSessions: Int = DEFAULT_MISSION_SESSIONS,
+    val rules: String = DEFAULT_MISSION_RULES,
+    /** The most that its sessions may have, or null for the default of the computer. */
+    val mode: PermissionMode? = null,
+)
+
+/** How the coordinator checked that the goal is reached, and what could come [next]. */
+data class MissionReached(val at: Long, val how: String, val next: List<String>)
+
+/** All times are in milliseconds since the epoch. */
+data class Mission(
+    val id: String,
+    val plan: MissionPlan,
+    val reached: MissionReached?,
+    /** The session of the coordinator, or null until it has a new one. */
+    val session: String?,
+    /** The decisions made after this were not seen yet. */
+    val seenAt: Long,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val archivedAt: Long?,
+)
+
+/** A state this version does not know is read as [NEXT]. */
+enum class PartState(val wire: String) {
+    NEXT("next"),
+    WORKING("working"),
+    CHECKING("checking"),
+    DONE("done"),
+}
+
+data class MissionPart(
+    val id: String,
+    val title: String,
+    val state: PartState,
+    val note: String,
+    val session: String?,
+    val pulls: List<Long>,
+    val updatedAt: Long,
+)
+
+data class MissionDecision(
+    val id: String,
+    val what: String,
+    val instead: String,
+    val undo: String,
+    /** Whether the person may see it differently, and has not said yet that it can stay. */
+    val differs: Boolean,
+    val at: Long,
+)
+
+/** Something the coordinator wants from the person. */
+data class MissionAsk(
+    val id: String,
+    /** Whether it is a result to look at, and not a question. */
+    val look: Boolean,
+    val text: String,
+    val choices: List<String>,
+    val part: String?,
+    val session: String?,
+    val item: String?,
+    val at: Long,
+)
+
+data class MissionFile(val name: String, val updatedAt: Long)
+
+data class MissionText(val name: String, val updatedAt: Long, val text: String)
+
+/** The [decisions] have the newest first. */
+data class MissionDetail(
+    val mission: Mission,
+    val parts: List<MissionPart>,
+    val decisions: List<MissionDecision>,
+    val asks: List<MissionAsk>,
+    val files: List<MissionFile>,
+)
+
+private val missionId = Regex("[A-Za-z0-9_-]{22}")
+private val missionFile = Regex("[a-z0-9][a-z0-9-]{0,59}\\.md")
+
+fun isMissionId(id: String) = missionId.matches(id)
+
+private fun readMissionId(value: JsonElement, path: String) =
+    readString(value, path).also { if (!isMissionId(it)) invalid(path, "expected a mission id") }
+
+private fun entity(value: JsonElement, path: String) =
+    readText(value, path, Limits.MAX_ENTITY_ID_LENGTH)
+
+private fun Fields.id() = readMissionId(required("id"), at("id"))
+
+private fun Fields.texts(key: String, count: Int, max: Int): List<String> {
+    val values = array(key)
+    if (values.size > count) invalid(at(key), "unexpected number of entries")
+    return values.mapIndexed { i, value -> readText(value, "${at(key)}[$i]", max) }
+}
+
+internal fun readSessionMission(value: JsonElement, path: String): SessionMission {
+    val f = Fields(readObject(value, path), path)
+    return SessionMission(f.id(), f.nullable("part", ::readMissionId))
+}
+
+internal fun readMissionNews(value: JsonElement, path: String): MissionNews {
+    val f = Fields(readObject(value, path), path)
+    return MissionNews(f.count("reported"), f.count("merged"), f.count("decided"))
+}
+
+internal fun readMissionData(f: Fields) =
+    EntityData.Mission(
+        f.text("title", MissionLimits.TITLE),
+        f.bounded("icon", 2 * MissionLimits.ICON),
+        f.string("state") == "reached",
+        f.nullable("session", ::entity),
+        f.count("done"),
+        f.count("total"),
+        f.count("needsYou"),
+        f.count("newDecisions"),
+        f.count("createdAt"),
+        f.count("updatedAt"),
+        f.nullable("archivedAt", ::readCount),
+    )
+
+private fun Fields.agent(key: String): MissionAgent {
+    val f = fields(key)
+    return MissionAgent(
+        f.text("agent", Limits.MAX_AGENT_ID_LENGTH),
+        f.nullable("model", ::readModelId),
+        f.nullable("thinkingLevel", ::readLevelId),
+    )
+}
+
+private fun readMission(f: Fields) =
+    Mission(
+        f.id(),
+        MissionPlan(
+            f.text("title", MissionLimits.TITLE),
+            f.bounded("icon", MissionLimits.ICON),
+            f.text("goal", MissionLimits.GOAL),
+            f.texts("folders", MissionLimits.FOLDERS, Limits.MAX_ENTITY_ID_LENGTH),
+            f.agent("coordinator"),
+            f.agent("worker"),
+            f.boolean("endless"),
+            f.count("maxSessions").coerceIn(1, MissionLimits.SESSIONS.toLong()).toInt(),
+            f.bounded("rules", MissionLimits.RULES),
+        ),
+        f.nullable("reached") { value, path ->
+            val reached = Fields(readObject(value, path), path)
+            MissionReached(
+                reached.count("at"),
+                reached.text("how", MissionLimits.REACHED),
+                reached.texts("next", MissionLimits.CHOICES, MissionLimits.ASK),
+            )
+        },
+        f.nullable("session", ::entity),
+        f.count("seenAt"),
+        f.count("createdAt"),
+        f.count("updatedAt"),
+        f.nullable("archivedAt", ::readCount),
+    )
+
+private fun readPart(f: Fields): MissionPart {
+    val state = f.string("state")
+    return MissionPart(
+        f.id(),
+        f.text("title", MissionLimits.PART_TITLE),
+        PartState.entries.find { it.wire == state } ?: PartState.NEXT,
+        f.bounded("note", MissionLimits.NOTE),
+        f.nullable("session", ::entity),
+        f.listKept("pullRequests", MissionLimits.PULLS) { it.count("number") },
+        f.count("updatedAt"),
+    )
+}
+
+private fun readDecision(f: Fields) =
+    MissionDecision(
+        f.id(),
+        f.text("what", MissionLimits.DECISION),
+        f.bounded("instead", MissionLimits.DECISION),
+        f.bounded("undo", MissionLimits.DECISION),
+        f.boolean("differs"),
+        f.count("at"),
+    )
+
+private fun readAsk(f: Fields) =
+    MissionAsk(
+        f.id(),
+        f.string("kind") == "look",
+        f.text("text", MissionLimits.ASK),
+        f.texts("choices", MissionLimits.CHOICES, MissionLimits.CHOICE),
+        f.nullable("part", ::readMissionId),
+        f.nullable("session", ::entity),
+        f.nullable("item") { value, path -> readText(value, path, Limits.MAX_ITEM_ID_LENGTH) },
+        f.count("at"),
+    )
+
+private fun Fields.fileName() = match("name", missionFile)
+
+private fun readDetail(f: Fields) =
+    MissionDetail(
+        readMission(f.fields("mission")),
+        f.listKept("parts", MissionLimits.PARTS, ::readPart),
+        f.listKept("decisions", MissionLimits.DECISIONS, ::readDecision),
+        f.listKept("asks", MissionLimits.ASKS, ::readAsk),
+        f.listKept("files", MissionLimits.FILES) {
+            MissionFile(it.fileName(), it.count("updatedAt"))
+        },
+    )
+
+private fun MissionAgent.json() = buildJsonObject {
+    put("agent", agent)
+    put("model", model)
+    put("thinkingLevel", thinkingLevel)
+}
+
+private fun call(id: String, build: JsonObjectBuilder.() -> Unit = {}) = buildJsonObject {
+    put("id", id.also { require(isMissionId(it)) })
+    build()
+}
+
+private fun JsonObjectBuilder.putFolders(folders: List<String>) {
+    putJsonArray("folders") { folders.forEach { add(entityId(it)) } }
+}
+
+object Missions {
+    private val creating = SessionMethod("missions.create") { readMission(it.fields("mission")) }
+    private val updating = SessionMethod("missions.update") { readMission(it.fields("mission")) }
+    private val getting = SessionMethod("missions.get", ::readDetail)
+    private val archiving = SessionMethod("missions.archive") { readMission(it.fields("mission")) }
+    private val answering = SessionMethod("missions.answer") { Unit }
+    private val keeping = SessionMethod("missions.keepDecision") { Unit }
+    private val seeing = SessionMethod("missions.seen") { Unit }
+    private val reading =
+        SessionMethod("missions.readFile") {
+            MissionText(
+                it.fileName(),
+                it.count("updatedAt"),
+                it.bounded("text", MissionLimits.FILE),
+            )
+        }
+    private val writing = SessionMethod("missions.writeFile") { Unit }
+
+    internal val methods =
+        listOf(
+            creating,
+            updating,
+            getting,
+            archiving,
+            answering,
+            keeping,
+            seeing,
+            reading,
+            writing,
+        )
+
+    /** Makes a mission and its coordinator, which begins at once. */
+    fun create(plan: MissionPlan) =
+        SessionCall(
+            creating,
+            buildJsonObject {
+                put("title", plan.title)
+                put("icon", plan.icon)
+                put("goal", plan.goal)
+                put("endless", plan.endless)
+                putFolders(plan.folders)
+                put("coordinator", plan.coordinator.json())
+                put("worker", plan.worker.json())
+                put("maxSessions", plan.maxSessions)
+                put("rules", plan.rules)
+                plan.mode?.let { put("mode", it.wire) }
+            },
+        )
+
+    /** Sends what differs from [before], but not the coordinator, or null without a difference. */
+    fun change(id: String, before: MissionPlan, plan: MissionPlan): SessionCall<Mission>? {
+        fun changed(field: (MissionPlan) -> Any) = field(before) != field(plan)
+        val params =
+            call(id) {
+                if (changed { it.title }) put("title", plan.title)
+                if (changed { it.icon }) put("icon", plan.icon)
+                if (changed { it.goal }) put("goal", plan.goal)
+                if (changed { it.endless }) put("endless", plan.endless)
+                if (changed { it.folders }) putFolders(plan.folders)
+                if (changed { it.worker }) put("worker", plan.worker.json())
+                if (changed { it.maxSessions }) put("maxSessions", plan.maxSessions)
+                if (changed { it.rules }) put("rules", plan.rules)
+            }
+        return if (params.size > 1) SessionCall(updating, params) else null
+    }
+
+    fun get(id: String) = SessionCall(getting, call(id))
+
+    /** Stops its sessions and puts it away with them, or brings it back. */
+    fun archive(id: String, archived: Boolean) =
+        SessionCall(archiving, call(id) { put("archived", archived) })
+
+    /** Closes the [ask]. The coordinator is told the answer, unless [text] is null. */
+    fun answer(id: String, ask: String, text: String?) =
+        SessionCall(
+            answering,
+            call(id) {
+                put("ask", ask)
+                if (text != null) put("text", text)
+            },
+        )
+
+    /** Says that a decision can stay as it is. */
+    fun keep(id: String, decision: String) =
+        SessionCall(keeping, call(id) { put("decision", decision) })
+
+    /** Marks the decisions made up to [at] as seen. */
+    fun seen(id: String, at: Long) = SessionCall(seeing, call(id) { put("at", at) })
+
+    fun readFile(id: String, name: String) = SessionCall(reading, call(id) { put("name", name) })
+
+    /**
+     * Writes a file of the memory, or removes it with a null [text]. It fails with `conflict` when
+     * the file is no longer that of [ifUpdatedAt], where null is a file that is not there.
+     */
+    fun writeFile(id: String, name: String, text: String?, ifUpdatedAt: Long?) =
+        SessionCall(
+            writing,
+            call(id) {
+                put("name", name)
+                put("text", text)
+                put("ifUpdatedAt", ifUpdatedAt)
+            },
+        )
+}
