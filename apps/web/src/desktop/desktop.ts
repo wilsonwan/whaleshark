@@ -341,7 +341,8 @@ export interface DesktopSetup {
   resume(machine: string): Promise<SetupReply>;
   probe(machine: string, automatic?: "background"): Promise<SetupReply>;
   /** On another computer, a service that is there already is left alone without `replace`. */
-  install(machine: string, replace?: "replace"): Promise<SetupReply>;
+  /** `again` is a repeat by the app itself, which never asks the person to sign in. */
+  install(machine: string, how?: "replace" | "again"): Promise<SetupReply>;
   /**
     Updates the server there, or lets it wait for the work there with `now` left out. How that goes
     is told by `MachineSummary.update`.

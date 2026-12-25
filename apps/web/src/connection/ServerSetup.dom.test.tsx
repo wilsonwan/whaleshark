@@ -1,5 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import {
   readDesktop,
   type SetupReply,
@@ -22,6 +22,7 @@ import {
   unfoldComputer,
 } from "../test/machines";
 import { renderApp } from "../test/app";
+import { installPauses } from "./install-tries";
 import { offer, upToDate } from "./ServerSetup";
 import { openConnections, renderNotice } from "../test/connection-notice";
 import { connectedState, fakeServer, onLocal, sessionEntity } from "../test/server";
@@ -412,6 +413,8 @@ describe("a connection that was just added", () => {
     expect(button.getAttribute("aria-label")).toBe("Connections: Connected");
   });
 
+  const adding = { adding: true } as const;
+  const service = { ...system, tools: [...system.tools], service: true };
   const connecting = { state: "connecting" };
   const needsPerson = { state: "needs-person", reason: "auth", message: "Sign in." };
   function added(
@@ -520,7 +523,7 @@ describe("a connection that was just added", () => {
     expect(install).toHaveBeenCalledOnce();
   });
 
-  test("keeps a failure until it is dismissed or tried again, and never repeats by itself", async () => {
+  test("keeps a failure until it is dismissed or tried again, and does not repeat it at once", async () => {
     const { user, reply, turn, install } = added();
     await screen.findByText("Installing on Forge…");
     await turn(missing);
@@ -533,6 +536,115 @@ describe("a connection that was just added", () => {
     expect(screen.queryByRole("button", { name: "Install the server" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(install).toHaveBeenCalledTimes(2);
+  });
+
+  const failure = { ok: false, message: "Could not download.", report: available } as const;
+  const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  describe("tries again by itself", () => {
+    beforeEach(() => void vi.useFakeTimers({ shouldAdvanceTime: true }));
+    afterEach(() => void vi.useRealTimers());
+
+    test("after a pause that grows with each failure", async () => {
+      const install = vi.fn<DesktopSetup["install"]>(async () => failure);
+      added(missing, { install });
+      await screen.findByRole("alert");
+      expect(install).toHaveBeenCalledOnce();
+      await later(installPauses.first);
+      expect(install).toHaveBeenCalledTimes(2);
+      await later(installPauses.first);
+      expect(install).toHaveBeenCalledTimes(2);
+      await later(installPauses.first);
+      expect(install).toHaveBeenCalledTimes(3);
+      expect(install.mock.calls).toEqual([[forgeId], [forgeId, "again"], [forgeId, "again"]]);
+    });
+
+    test("soon after a lost connection is back", async () => {
+      const install = vi.fn<DesktopSetup["install"]>(async () => failure);
+      const { turn } = added(missing, { install });
+      await screen.findByRole("alert");
+      await turn({ state: "unavailable", message: "Gone", connectedBefore: false }, adding);
+      await later(installPauses.afterLoss);
+      expect(install).toHaveBeenCalledOnce();
+      await turn(missing, adding);
+      expect(install).toHaveBeenCalledTimes(2);
+    });
+
+    test.each([
+      ["was cancelled", {}, available],
+      ["has a server set up another way", adding, { ...available, system: service }],
+      ["cannot run a server", adding, { ...available, unsupported: "Forge runs on sparc." }],
+      ["gets no server from this build", adding, { ...available, version: undefined }],
+    ])("but not where the computer %s", async (_name, change, report) => {
+      const { reply, turn, install } = added();
+      await screen.findByText("Installing on Forge…");
+      await turn(missing, change);
+      await reply({ ok: true, report });
+      await later(installPauses.longest * 2);
+      expect(install).toHaveBeenCalledOnce();
+      expect(screen.queryByText("Installing on Forge…")).toBeNull();
+    });
+  });
+
+  describe("Check the connection", () => {
+    async function check(report: SetupReport = available, first: SetupReply = failure) {
+      const replies = [deferred<SetupReply>(), deferred<SetupReply>()];
+      let count = 0;
+      const install = vi.fn<DesktopSetup["install"]>(() => replies[count++]!.promise);
+      const page = added(missing, { install });
+      await screen.findByText("Installing on Forge…");
+      await act(async () => replies[0]!.resolve({ ...first, report }));
+      page.machines.mocks.check.mockResolvedValue({ outcome: "passed", detail: "Works." });
+      await settings();
+      await page.user.click(screen.getByRole("button", { name: "Actions for Forge" }));
+      await page.user.click(await screen.findByRole("menuitem", { name: "Check the connection…" }));
+      const dialog = within(
+        await screen.findByRole("dialog", { name: "Check the connection to Forge" }),
+      );
+      await waitFor(() => expect(page.machines.mocks.retry).toHaveBeenCalled());
+      await page.turn(connecting, adding);
+      await page.turn(missing, adding);
+      const step = await dialog.findByRole("listitem", {
+        name: "Whaleshark server on Forge: Failed",
+      });
+      return { ...page, install, dialog, step: within(step), second: replies[1]! };
+    }
+
+    test("installs the server it does not find, and goes on by itself", async () => {
+      const { user, install, dialog, step, second, progress, turn } = await check();
+      expect(step.queryByText(/then try again/)).toBeNull();
+      expect(step.getByRole("alert").textContent).toBe("Could not download.");
+      await user.click(step.getByRole("button", { name: "Try again" }));
+      expect(install).toHaveBeenCalledTimes(2);
+      progress("download", { installing: true, cancellable: true });
+      const runs = within(
+        dialog.getByRole("listitem", { name: "Whaleshark server on Forge: Checking" }),
+      );
+      expect(runs.getByText("Downloading…")).toBeTruthy();
+      expect(runs.getByRole("button", { name: "Cancel" })).toBeTruthy();
+      await turn(connectedState(2));
+      await act(async () => second.resolve({ ok: true }));
+      expect(await dialog.findByText("Every step passed. The connection works.")).toBeTruthy();
+    });
+
+    test("offers Install, and says what is missing there", async () => {
+      const ready = await check(available, { ok: true });
+      expect(ready.step.getByRole("button", { name: "Install" })).toBeTruthy();
+      ready.unmount();
+      const { step } = await check({ ...available, missing: "Forge needs tar." }, { ok: true });
+      expect(step.getByText("Missing tools. Forge needs tar.")).toBeTruthy();
+      expect(step.getByRole("button", { name: "Install" })).toHaveProperty("disabled", true);
+      expect(step.getByRole("button", { name: "Check again" })).toBeTruthy();
+    });
+  });
+
+  test("does not stay at installing where it cannot start", async () => {
+    const { reply, turn } = added();
+    await screen.findByText("Installing on Forge…");
+    await turn(missing, adding);
+    await reply({ ok: true, report: { ...available, missing: "Forge needs tar." } });
+    expect(screen.getByText("Missing tools. Forge needs tar.")).toBeTruthy();
+    expect(screen.queryByText("Installing on Forge…")).toBeNull();
   });
 
   test("a dismissed failure leaves the button", async () => {

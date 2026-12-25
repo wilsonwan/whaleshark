@@ -20,7 +20,7 @@ export interface Setup {
     restored?: Progress,
   ) => void;
   ready: boolean;
-  install: (id: string, replace?: boolean) => void;
+  install: (id: string, how?: "replace" | "again") => void;
   cancelInstall: (id: string) => void;
   dismiss: (id: string) => void;
 }
