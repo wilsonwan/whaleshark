@@ -97,6 +97,28 @@ test("it looks again only when something may have changed", async () => {
   expect(looks).toBe(3);
 });
 
+test("whoever listens hears soon where the computer is after its network changed", async () => {
+  let address = "192.168.1.20";
+  const { description, told } = described({
+    reachable: async (port) => [{ address, port, keys: [hostKey], tailnet: false }],
+  });
+  clock.advance(5_000);
+  expect(looks).toBe(0);
+  await look(description);
+  clock.advance(5_000);
+  expect(looks).toBe(1);
+  address = "10.0.0.20";
+  network = "work";
+  clock.advance(5_000);
+  await description.settled();
+  expect(told.map((computer) => computer?.addresses[0]?.address)).toEqual([
+    "192.168.1.20",
+    "10.0.0.20",
+  ]);
+  description.stop();
+  expect(clock.pending).toBe(0);
+});
+
 test("the tailnet comes first, and every host key it shows is there", async () => {
   const { description } = described({
     reachable: async (port) => [

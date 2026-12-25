@@ -35,7 +35,7 @@ import { sshAddress } from "../machines";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
 import { useMachines, useMachinesStore } from "../machines/context";
 import { inSentence, useMachineName } from "../machines/name";
-import type { MachineSummary, MachineView } from "../machines/interface";
+import type { MachineSummary, MachineView, MachineWay } from "../machines/interface";
 import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { IdentityDialog } from "../machines/IdentityDialog";
 import { RemoveDialog } from "../machines/RemoveDialog";
@@ -100,6 +100,22 @@ function ConnectsAs({ machine }: { machine: MachineSummary }) {
       {"error" in view ? view.error : `${view.user}@${view.hostname}:${view.port}`}
     </Detail>
   );
+}
+
+const wayNames = { local: "Local network", tailnet: "Tailscale", hub: "Hub" } as const;
+
+function Ways({ ways }: { ways: readonly MachineWay[] }) {
+  return ways.map(({ kind, name, address, port, inUse }, index) => {
+    const isPlain = port === undefined || port === 22;
+    const host = address?.includes(":") && !isPlain ? `[${address}]` : address;
+    return (
+      <Detail key={index} term={kind === "named" ? (name ?? "") : wayNames[kind]}>
+        {host && (isPlain ? host : `${host}:${port}`)}
+        {inUse ? <span className={cx("text-muted", host && "ml-2")}>In use</span> : null}
+        {host || inUse ? null : <span className="text-muted">Address not known</span>}
+      </Detail>
+    );
+  });
 }
 
 interface Row {
@@ -229,6 +245,7 @@ function MachineRow({
               </Detail>
             ) : null}
             {entry ? <ConnectsAs machine={entry} /> : null}
+            {entry?.ways ? <Ways ways={entry.ways} /> : null}
             {row.hostName && row.hostName !== row.name ? (
               <Detail term="Host name">{row.hostName}</Detail>
             ) : null}

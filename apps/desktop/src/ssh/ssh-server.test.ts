@@ -4,7 +4,7 @@ import { connect as connectNet, createServer, type Socket } from "node:net";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync, chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Server, utils, type ParsedKey } from "ssh2";
+import { Server, utils, type Connection, type ParsedKey } from "ssh2";
 import {
   afterAll,
   afterEach,
@@ -23,7 +23,8 @@ import { AskpassServer, type Prompt } from "./askpass-server";
 import { endsWithApp, sshArguments, sshSpawnOptions } from "./command";
 import { HubWays } from "./hub-ways";
 import { checkOpenSsh } from "./openssh";
-import { sshLinks } from "./link";
+import { sshLinks, type SshLinkOptions } from "./link";
+import { OwnSshFiles } from "./own-files";
 import { maxControlPathBytes } from "./private-folder";
 import { writeServerShim } from "./stand-in";
 import {
@@ -54,9 +55,13 @@ interface SshServer {
   connections: number;
   authenticated: number;
   commands: string[];
-  hostKey: { private: string; public: string };
+  hostKey: HostKeyPair;
+  /** Ends what is connected, and answers nobody any more. */
+  leave(): Promise<void>;
   close(): Promise<void>;
 }
+
+type HostKeyPair = { private: string; public: string };
 
 /** `ssh2` sometimes makes a private key that it cannot read itself. */
 function generateKey() {
@@ -73,12 +78,17 @@ async function startSshServer(options: {
   loginOutput?: string;
   loginHangs?: boolean;
   address?: string;
+  port?: number;
+  hostKey?: HostKeyPair;
 }): Promise<SshServer> {
-  const hostKey = generateKey();
+  const hostKey = options.hostKey ?? generateKey();
   const state = { connections: 0, authenticated: 0, commands: [] as string[] };
   const running = new Set<ReturnType<typeof spawn>>();
+  const clients = new Set<Connection>();
   const server = new Server({ hostKeys: [hostKey.private] }, (client) => {
     state.connections++;
+    clients.add(client);
+    client.once("close", () => clients.delete(client));
     client.on("error", () => {});
     client.on("authentication", (context) => {
       if (options.password !== undefined) {
@@ -131,10 +141,14 @@ async function startSshServer(options: {
     });
   });
   const port = await new Promise<number>((resolve) => {
-    server.listen(0, options.address ?? "127.0.0.1", () =>
+    server.listen(options.port ?? 0, options.address ?? "127.0.0.1", () =>
       resolve((server.address() as { port: number }).port),
     );
   });
+  const close = async () => {
+    for (const child of running) child.kill("SIGKILL");
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  };
   return {
     port,
     get connections() {
@@ -145,9 +159,10 @@ async function startSshServer(options: {
     },
     commands: state.commands,
     hostKey,
-    async close() {
-      for (const child of running) child.kill("SIGKILL");
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+    close,
+    leave() {
+      for (const client of clients) client.end();
+      return close();
     },
   };
 }
@@ -232,7 +247,12 @@ afterEach(async () => {
   await removeRoot();
 });
 
-function connect(overrides: Partial<MachineEntry> = {}, person = false, hubWays?: HubWays) {
+function connect(
+  overrides: Partial<MachineEntry> = {},
+  person = false,
+  hubWays?: HubWays,
+  more: Pick<SshLinkOptions, "files" | "acceptsWay"> = {},
+) {
   const machine: MachineEntry = {
     ...entry,
     host: "127.0.0.1",
@@ -250,6 +270,7 @@ function connect(overrides: Partial<MachineEntry> = {}, person = false, hubWays?
     backoff: fastBackoff,
     extraArgs: ["-F", configFile],
     hubWays,
+    ...more,
   });
   const connection = links.connect({
     id: machine.id,
@@ -580,5 +601,122 @@ describe.skipIf(!usable)("the system ssh against an SSH server in the test proce
       await untilState(connection, (s) => s.state === "unavailable", "unavailable"),
     ).toMatchObject({ message: "Connection refused" });
     expect(log).toContain(`The hub did not lead to the computer ${computer}: offline`);
+  });
+});
+
+describe.skipIf(!usable)("the addresses that the server told, over a real ssh", () => {
+  const others: SshServer[] = [];
+  const show = vi.fn();
+  let known: { id: string };
+
+  beforeEach(async () => {
+    const { connection } = connect();
+    await untilState(connection, (s) => s.state === "connected", "connected");
+    await connection.request("directory.subscribe", {});
+    known = connection.directory.server!;
+    connection.close();
+    show.mockClear();
+    prompts.attach({ show, open: vi.fn() });
+  });
+  afterEach(async () => {
+    for (const other of others.splice(0)) await other.close();
+  });
+
+  const answersAt = async (
+    address: string,
+    options: Partial<Parameters<typeof startSshServer>[0]> = {},
+  ) => {
+    const server = await startSshServer({
+      home,
+      authorized,
+      address,
+      hostKey: ssh!.hostKey,
+      ...options,
+    });
+    others.push(server);
+    return { server, way: { address, port: server.port } };
+  };
+  const connectWith = (entry: Partial<MachineEntry>, person = false) =>
+    connect({ serverId: known.id, ...entry }, person, undefined, {
+      files: new OwnSshFiles(join(root, "own")),
+      acceptsWay: () => true,
+    });
+  const connected = (connection: ServerConnection, count: number) =>
+    untilState(
+      connection,
+      (s) => s.state === "connected" && s.connection === count,
+      `connection ${count}`,
+    );
+
+  test("lead there after leaving the network of the first one, and it does again after coming back", async () => {
+    const { server, way } = await answersAt("127.0.0.2");
+    const { connection } = connectWith({ ways: [way] });
+    await connected(connection, 1);
+    expect(connection.way).toBeUndefined();
+    const { port, hostKey } = ssh!;
+    await ssh!.leave();
+    await connected(connection, 2);
+    expect(connection.way).toMatchObject(way);
+
+    ssh = await startSshServer({ home, authorized, port, hostKey });
+    await server.leave();
+    await connected(connection, 3);
+    expect(connection.way).toBeUndefined();
+    expect(show).not.toHaveBeenCalled();
+  });
+
+  test("are left alone when another machine has them, and the next one is tried", async () => {
+    const stranger = await answersAt("127.0.0.2", { hostKey: generateKey() });
+    const { way } = await answersAt("127.0.0.3");
+    await ssh!.close();
+    const { connection } = connectWith({ ways: [stranger.way, way], lastWay: stranger.way }, true);
+    await connected(connection, 1);
+    expect(connection.way).toMatchObject(way);
+    expect(stranger.server.connections).toBe(1);
+    expect(stranger.server.authenticated).toBe(0);
+    expect(show).not.toHaveBeenCalled();
+  });
+
+  test("say nothing of a host key when none of them is the computer", async () => {
+    const { way, server } = await answersAt("127.0.0.2", { hostKey: generateKey() });
+    await ssh!.close();
+    const { connection } = connectWith({ ways: [way] });
+    const state = await untilState(connection, (s) => s.state === "unavailable", "unavailable");
+    expect(state).toMatchObject({ message: "Connection refused" });
+    expect(server.authenticated).toBe(0);
+  });
+
+  test("are skipped without a question when they do not let this device in", async () => {
+    const password = await answersAt("127.0.0.2", { password: "never asked" });
+    const closed = await answersAt("127.0.0.3", {
+      authorized: utils.parseKey(generateKey().public) as ParsedKey,
+    });
+    const { way } = await answersAt("127.0.0.4");
+    await ssh!.close();
+    const { connection } = connectWith({ ways: [password.way, closed.way, way] }, true);
+    await connected(connection, 1);
+    expect(connection.way).toMatchObject(way);
+    expect(password.server.authenticated + closed.server.authenticated).toBe(0);
+    expect(show).not.toHaveBeenCalled();
+  });
+
+  test("are not used when another server answers there, although its host key is known", async () => {
+    const { way, server } = await answersAt("127.0.0.2");
+    await ssh!.close();
+    const { connection } = connectWith({ ways: [way], serverId: computer });
+    const states: string[] = [];
+    connection.onStateChange(({ state }) => states.push(state));
+    await untilState(connection, (s) => s.state === "unavailable", "unavailable");
+    expect(server.authenticated).toBe(1);
+    expect(states).not.toContain("connected");
+  });
+
+  test("are not used while no host key of the computer is known", async () => {
+    const { way, server } = await answersAt("127.0.0.2");
+    writeConfig();
+    await ssh!.close();
+    const { connection } = connectWith({ ways: [way] });
+    await untilState(connection, (s) => s.state === "unavailable", "unavailable");
+    expect(server.connections).toBe(0);
   });
 });

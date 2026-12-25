@@ -108,8 +108,13 @@ export class OwnSshFiles {
     };
   }
 
+  /** For the addresses that the server of a connection told. */
+  trustWays({ id, hostKeys, ownKey }: Pick<MachineEntry, "id" | "hostKeys" | "ownKey">): Trust {
+    return this.trust({ id: `${id}-ways`, hostKeys, ownKey });
+  }
+
   forget(id: string): void {
-    rmSync(this.#path(`known-${id}`), { force: true });
+    for (const name of [id, `${id}-ways`]) rmSync(this.#path(`known-${name}`), { force: true });
   }
 
   #path(name: string): string {

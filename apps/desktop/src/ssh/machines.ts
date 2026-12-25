@@ -1,11 +1,18 @@
 import { isDeepStrictEqual } from "node:util";
 import {
   listedComputerSchema,
+  otherComputersFeature,
   type HostKey,
   type ListedComputer,
   type MachineIcon,
 } from "@whaleshark/protocol";
-import type { AttemptKind, PageSink, RequestOutcome, ServerConnection } from "../server-connection";
+import type {
+  AttemptKind,
+  PageSink,
+  RequestOutcome,
+  ServerConnection,
+  SeveralWays,
+} from "../server-connection";
 import type { ConnectionState } from "../server-state";
 import { localMachine, localName } from "../server-state";
 import { checkSteps, type CheckStep, type StepResult, type Target } from "./check";
@@ -30,6 +37,7 @@ import type { Reached } from "./reached";
 import type { UpdateStage } from "../setup/updates";
 import { settleServers } from "./server-ids";
 import type { HostTarget } from "./tailnet";
+import { keptWays, sameWay, wayKind, type AcceptsWay, type LearnedWay, type WayKind } from "./ways";
 import { storeProblemMessage, type KnownComputer, type MachineStore } from "./store";
 
 export interface MachineSummary {
@@ -58,6 +66,19 @@ export interface MachineSummary {
   /** How many attempts to connect ended without a connection, also when the state stayed the same. */
   failedAttempts?: number;
   update?: UpdateStage;
+  /** Each way to it, the one of the connection itself first. Absent until more than one is known. */
+  ways?: MachineWay[];
+}
+
+export interface MachineWay {
+  /** `named` for a host that is no address on a local network or in Tailscale. */
+  kind: WayKind | "named" | "hub";
+  /** The host of a `named` way, as the person typed it. */
+  name?: string;
+  /** Absent for the hub, and while it is not known where the host leads. */
+  address?: string;
+  port?: number;
+  inUse?: true;
 }
 
 export type JoinResult =
@@ -79,7 +100,7 @@ export type MachineResult =
 
 const saveFailedMessage = "The connection could not be saved.";
 export const gone = "This connection no longer exists.";
-const onlinePollMs = 2_000;
+const onlinePollMs = 1_000;
 
 export interface Machines {
   list(): MachineSummary[];
@@ -137,10 +158,19 @@ export interface RegistryOptions {
   /** Where `ssh` goes for the entry, or why that cannot be read. */
   target?: (entry: MachineEntry) => Promise<Target | string>;
   files?: OwnSshFiles;
+  /** Whether an address that a server told may be used. Without it, none is kept. */
+  acceptsWay?: AcceptsWay;
+  /** Where the host of the connection leads now. */
+  typedWay?: (entry: MachineEntry) => Promise<TypedWay | undefined>;
   /** This computer's own name, for when no server here has one. */
   deviceName?: () => string;
   hubWays?: Pick<HubWays, "use" | "ledTo">;
   log?: (line: string) => void;
+}
+
+export interface TypedWay extends LearnedWay {
+  /** False when another computer is in between. */
+  isDirect: boolean;
 }
 
 interface Link {
@@ -152,6 +182,10 @@ interface Link {
   connection: ServerConnection;
   active: boolean;
   update?: UpdateStage;
+  /** What its server said of its computer on this connection. */
+  told?: ListedComputer;
+  asked?: number;
+  typed?: TypedWay;
   off: () => void;
 }
 
@@ -170,6 +204,8 @@ function identified(input: unknown, saved: MachineEntry | undefined): unknown {
     ownKey: identityFile ? undefined : saved?.ownKey,
     expected: saved ? saved.expected : expected,
     adding: saved ? saved.adding : true,
+    ways: saved?.ways,
+    lastWay: saved?.lastWay,
   };
 }
 
@@ -215,11 +251,17 @@ export class MachineRegistry {
   #addLink(link: Omit<Link, "off" | "route" | "routeNumber" | "signIn">): Link {
     const offState = link.connection.onStateChange((state) => {
       if (hasServer(state)) this.added(link.id);
+      if (full.entry) this.#followWays(full, state);
       this.#changed();
+    });
+    const offComputer = link.connection.onComputer((computer) => {
+      if (computer) full.told = computer;
+      this.#keepWays(full);
     });
     const offActivity = link.connection.directory.onChange(() => {
       this.#keepIdentity(full);
       this.#keepServers();
+      this.#keepWays(full);
       this.#changed();
     });
     const full: Link = {
@@ -229,6 +271,7 @@ export class MachineRegistry {
       signIn: new AbortController(),
       off: () => {
         offState();
+        offComputer();
         offActivity();
       },
     };
@@ -260,7 +303,8 @@ export class MachineRegistry {
         const now = online();
         const joins = network();
         if (now && !this.#wasOnline) this.networkBack();
-        else if (now && joins !== joined) this.checkConnections(true);
+        else if (now && joins !== joined)
+          for (const link of this.#links.values()) link.connection.check(true, this.#several(link));
         this.#wasOnline = now;
         joined = joins;
       }, this.#options.pollMs ?? onlinePollMs);
@@ -271,8 +315,14 @@ export class MachineRegistry {
   networkBack(): void {
     for (const link of this.#links.values()) {
       if (link.entry && link.connection.waiting) link.connection.retry();
-      else link.connection.check(true);
+      else link.connection.check(true, this.#several(link));
     }
+  }
+
+  #several({ entry, connection, typed }: Link): SeveralWays | undefined {
+    if (!entry?.ways?.length) return undefined;
+    const { address } = connection.way ?? typed ?? { address: entry.host };
+    return { isLeft: wayKind(address) === "local" };
   }
 
   /** Checks every connection, as `ServerConnection.check` does. */
@@ -371,6 +421,83 @@ export class MachineRegistry {
     this.#persist(this.#entries(), this.#current?.id);
   }
 
+  /** Asks a server that connected for its addresses, and remembers the way that led there. */
+  #followWays(link: Link, state: ConnectionState): void {
+    if (state.state !== "connected" || state.connection === link.asked) return;
+    link.asked = state.connection;
+    link.told = undefined;
+    const { entry, connection } = link;
+    const { way } = connection;
+    if (entry && !state.throughHub && !sameWay(entry.lastWay, way)) {
+      const { lastWay: _before, ...rest } = entry;
+      link.entry = { ...rest, ...(way && { lastWay: way }) };
+      this.#persist(this.#entries(), this.#current?.id);
+    }
+    const isCurrent = () => link.asked === state.connection && !this.#closed;
+    if (state.features.includes(otherComputersFeature))
+      void connection.request("computers.subscribe", {}).then((reply) => {
+        const { data } = listedComputerSchema.safeParse(
+          reply.outcome === "result" ? reply.result.computer : undefined,
+        );
+        if (!isCurrent() || !data || link.told) return;
+        link.told = data;
+        this.#keepWays(link);
+      });
+    if (!state.throughHub && !way && entry)
+      void this.#options.typedWay?.(entry).then((typed) => {
+        if (!isCurrent()) return;
+        link.typed = typed;
+        this.#changed();
+      });
+  }
+
+  /** Keeps the addresses that the server of a connection tells, once it is known to be that server. */
+  #keepWays(link: Link): void {
+    const { entry, told, connection } = link;
+    const { acceptsWay } = this.#options;
+    if (!entry || !told || !acceptsWay || this.#links.get(link.id) !== link) return;
+    if (told.id !== entry.serverId || told.id !== connection.directory.server?.id) return;
+    const { ways: before = [], lastWay, ...rest } = entry;
+    const typed = { address: entry.host.replace(/^\[|\]$/g, ""), port: entry.port ?? 22 };
+    const ways = keptWays(told.addresses, before, (way) => acceptsWay(way) && !sameWay(way, typed));
+    if (isDeepStrictEqual(ways, before)) return;
+    const last = ways.find((way) => sameWay(way, lastWay));
+    link.entry = { ...rest, ...(ways.length && { ways }), ...(last && { lastWay: last }) };
+    this.#persist(this.#entries(), this.#current?.id);
+    this.#changed();
+  }
+
+  #ways({ entry, connection, typed }: Link): MachineWay[] | undefined {
+    if (!entry?.ways?.length) return undefined;
+    const { pageState, way: used } = connection;
+    const isConnected = pageState.state === "connected";
+    const isThroughHub = isConnected && !!pageState.throughHub;
+    const isTyped = (way: LearnedWay | undefined) =>
+      !way || (!!typed?.isDirect && sameWay(way, typed));
+    const inUse = (isUsed: boolean) =>
+      isConnected && !isThroughHub && isUsed && { inUse: true as const };
+    const host = entry.host.replace(/^\[|\]$/g, "");
+    const kind = wayKind(host);
+    return [
+      {
+        kind: kind ?? "named",
+        ...(!kind && { name: entry.host }),
+        ...(typed
+          ? { address: typed.address, port: typed.port }
+          : kind && { address: host, port: entry.port ?? 22 }),
+        ...inUse(isTyped(used)),
+      },
+      ...entry.ways
+        .filter((way) => !isTyped(way))
+        .map((way) => ({
+          kind: wayKind(way.address) ?? ("local" as const),
+          ...way,
+          ...inUse(sameWay(way, used)),
+        })),
+      ...(isThroughHub ? [{ kind: "hub" as const, inUse: true as const }] : []),
+    ];
+  }
+
   /** Where the update of the server there stands, for the page. */
   setUpdate(id: string, update: UpdateStage | undefined): void {
     const link = this.#links.get(id);
@@ -413,7 +540,7 @@ export class MachineRegistry {
         this.#localServerId = serverId;
         continue;
       }
-      const { serverId: _before, ...entry } = link.entry;
+      const { serverId: _before, ways: _ways, lastWay: _last, ...entry } = link.entry;
       link.entry = { ...entry, ...(serverId && { serverId }) };
     }
     this.#persist(this.#entries(), this.#current?.id);
@@ -445,6 +572,8 @@ export class MachineRegistry {
         summary.connectAtStart = entry.connectAtStart;
         if (entry.hostKeys) summary.listed = true;
         if (entry.adding) summary.adding = true;
+        const ways = this.#ways(link);
+        if (ways) summary.ways = ways;
       }
       return summary;
     });
@@ -464,7 +593,12 @@ export class MachineRegistry {
     );
     if (!checked.ok) return checked;
     const { entry } = checked;
-    if (editing?.entry && !sameRoute(editing.entry, entry)) delete entry.serverId;
+    if (editing?.entry && !sameRoute(editing.entry, entry)) {
+      delete entry.serverId;
+      delete entry.ways;
+      delete entry.lastWay;
+      delete editing.typed;
+    }
     const entries = editing
       ? this.#entries().map((saved) => (saved.id === entry.id ? entry : saved))
       : [...this.#entries(), entry];

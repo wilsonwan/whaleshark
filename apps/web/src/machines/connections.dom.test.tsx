@@ -92,6 +92,25 @@ describe("the Connections page with machines", () => {
     expect(row(page, "Forge").getByText("forge.example, over SSH")).toBeTruthy();
   });
 
+  test("shows each way to a computer, and which one is in use", async () => {
+    const ways: MachineSummary["ways"] = [
+      { kind: "named", name: "forge" },
+      { kind: "local", address: "192.168.1.5", port: 22 },
+      { kind: "tailnet", address: "fd7a:115c:a1e0::5", port: 2222, inUse: true },
+    ];
+    const { user } = await renderDesktop([
+      localSummary(),
+      sshSummary(forgeId, "Forge", forgeConnected, { ways }),
+    ]);
+    await openPage(user);
+    const shown = unfoldComputer("Forge")
+      .getAllByRole("term")
+      .map((term) => [term.textContent, term.nextElementSibling?.textContent]);
+    expect(shown).toContainEqual(["forge", "Address not known"]);
+    expect(shown).toContainEqual(["Local network", "192.168.1.5"]);
+    expect(shown).toContainEqual(["Tailscale", "[fd7a:115c:a1e0::5]:2222In use"]);
+  });
+
   test("lists this computer and each connection in order, with its state, versions and how it connects", async () => {
     const { user, machines } = await renderDesktop([
       localSummary(),

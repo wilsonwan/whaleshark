@@ -2,7 +2,9 @@ import {
   isMachineIcon,
   listedComputerSchema,
   listedUserSchema,
+  maxComputerAddresses,
   pinnedKeysSchema,
+  portSchema,
   serverIdSchema,
   type HostKey,
   type ListedComputer,
@@ -11,7 +13,8 @@ import {
 import { windowsIdentityMessage } from "../../../../packages/ssh-identity/windows";
 import { randomBytes } from "node:crypto";
 import { linux, type Platform } from "../platform";
-import { isIPv6 } from "node:net";
+import { isIP, isIPv6 } from "node:net";
+import { sameWay, type LearnedWay } from "./ways";
 
 const expectedSchema = listedComputerSchema.pick({ name: true, hostKeys: true });
 export type ExpectedComputer = Pick<ListedComputer, "name" | "hostKeys">;
@@ -39,6 +42,10 @@ export interface MachineEntry {
   expected?: ExpectedComputer;
   /** The person is still adding it: no server was found there and no install there has ended. */
   adding?: true;
+  /** Where its server said that the computer answers too. */
+  ways?: LearnedWay[];
+  /** The one of `ways` that worked last. Absent when `host` did. */
+  lastWay?: LearnedWay;
 }
 
 export const maxEntries = 32;
@@ -91,6 +98,18 @@ function isHost(host: string): boolean {
   return hostPattern.test(host);
 }
 
+function readWay(value: unknown): LearnedWay | undefined {
+  const { address, port } = Object(value) as Record<string, unknown>;
+  const checked = portSchema.safeParse(port);
+  if (typeof address !== "string" || !isIP(address) || !checked.success) return undefined;
+  return { address, port: checked.data };
+}
+
+const readWays = (value: unknown) =>
+  Array.isArray(value)
+    ? value.slice(0, maxComputerAddresses).flatMap((one) => readWay(one) ?? [])
+    : [];
+
 function unset(value: unknown): boolean {
   return value === undefined || value === "";
 }
@@ -122,6 +141,8 @@ export function checkEntry(
     ownKey,
     expected,
     adding,
+    ways,
+    lastWay,
   } = given;
   if (typeof host !== "string" || host === "") {
     return { ok: false, field: "host", message: messages.hostEmpty };
@@ -197,6 +218,10 @@ export function checkEntry(
   if (ownKey) entry.ownKey = true;
   if (listed) entry.expected = listed.data;
   if (adding === true) entry.adding = true;
+  const learned = readWays(ways);
+  if (learned.length) entry.ways = learned;
+  const last = learned.find((way) => sameWay(way, readWay(lastWay)));
+  if (last) entry.lastWay = last;
   return { ok: true, entry };
 }
 

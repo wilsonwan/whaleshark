@@ -19,6 +19,8 @@ import type { SessionClock } from "../timeline.ts";
 
 const recentMs = 60_000;
 const staleMs = 60 * 60_000;
+/** The time between two looks at the addresses of this computer, while someone is told of them. */
+const watchMs = 5_000;
 
 type Door = ParsedParams<"computers.door">["door"];
 
@@ -54,6 +56,7 @@ export class ComputerDescription {
   #looked: { at: number; network: string } | undefined;
   #looking: Promise<void> | undefined;
   #again = false;
+  #watch: unknown;
 
   constructor(options: DescriptionOptions) {
     this.#options = options;
@@ -65,8 +68,10 @@ export class ComputerDescription {
 
   follow(changed: (computer: ListedComputer | null) => void): () => void {
     this.#followers.add(changed);
+    if (this.#followers.size === 1) this.#watchNetwork();
     return () => {
       this.#followers.delete(changed);
+      if (!this.#followers.size) this.#options.clock.clearTimeout(this.#watch);
     };
   }
 
@@ -92,6 +97,7 @@ export class ComputerDescription {
 
   stop(): void {
     this.#stop.abort();
+    this.#options.clock.clearTimeout(this.#watch);
     this.#followers.clear();
   }
 
@@ -105,6 +111,14 @@ export class ComputerDescription {
   /** Resolves once no look is under way. */
   async settled(): Promise<void> {
     while (this.#looking) await this.#looking;
+  }
+
+  /** Computers and phones that are connected hear at once where this one is after it moved. */
+  #watchNetwork(): void {
+    this.#watch = this.#options.clock.setTimeout(() => {
+      if (this.#looked && this.#network() !== this.#looked.network) this.#look();
+      this.#watchNetwork();
+    }, watchMs);
   }
 
   #network(): string {
