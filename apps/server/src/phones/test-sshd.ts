@@ -3,6 +3,7 @@ import { systemSessionClock, type SessionClock } from "../timeline.ts";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createPrivateKey, createPublicKey, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
 import { createServer } from "node:net";
 import { userInfo } from "node:os";
 import { join } from "node:path";
@@ -158,6 +159,13 @@ export class TestSshd {
 
   stop(): void {
     this.#child.kill("SIGKILL");
+  }
+
+  /** Stops it, and waits until its port is free. */
+  async end(): Promise<void> {
+    const ended = once(this.#child, "exit");
+    this.stop();
+    await ended;
   }
 }
 
