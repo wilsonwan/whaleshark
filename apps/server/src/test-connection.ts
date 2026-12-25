@@ -3,6 +3,7 @@ import { encodeMessage, MessageReader, preamble, type Message } from "@whaleshar
 import { ServerConnection, type Clock } from "./connection.ts";
 import { Directory } from "./directory.ts";
 import type { FolderReader } from "./folders.ts";
+import { roomy } from "./devices/test-platform.ts";
 import { fakeDictation } from "./dictation/test-dictation.ts";
 import { createHandlers, type HandlerOptions, type Handlers } from "./methods.ts";
 import { migrations } from "./migrations.ts";
@@ -98,6 +99,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       maxSessions: options.maxSessions ?? maxSessions,
       maxQueued: options.maxQueued,
       devices: options.devices,
+      memory: roomy().memory,
       idleCloseMs,
       checkCacheMs,
       adapters: options.adapters ?? [],
