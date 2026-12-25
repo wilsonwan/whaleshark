@@ -2,7 +2,7 @@ import type { ComputerLinks } from "@whaleshark/protocol";
 import type { JoinProblem } from "./ask";
 import type { NamedComputer } from "./choice";
 import type { HubPicture } from "./computers";
-import { switchKey, type LinkedPicture, type LinkPair } from "./linked";
+import { switchKey, type LinkedPicture, type LinkPair } from "./linked-computers";
 import { linkSwitches, type LinkSwitch } from "./linked-notes";
 import { byName, namesOf } from "./words";
 

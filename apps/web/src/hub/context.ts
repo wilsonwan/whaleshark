@@ -1,6 +1,6 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
 import type { HubComputers, HubPicture } from "./computers";
-import type { LinkedComputers } from "./linked";
+import type { LinkedComputers } from "./linked-computers";
 
 const HubContext = createContext<HubComputers | undefined>(undefined);
 
