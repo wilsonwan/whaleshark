@@ -42,6 +42,38 @@ describe("the private folder", () => {
     expect(folder("a1b2c3")).toBe("/run/u/whaleshark-a1b2c3");
   });
 
+  test.each([47, 48, 49, 50, 53, 54, 55])(
+    "both instance sockets fit with a %i-byte runtime path",
+    (length) => {
+      const runtime = "/" + "a".repeat(length - 1);
+      const folder = privateFolderPath({
+        env: { XDG_RUNTIME_DIR: runtime },
+        uid: 1000,
+        tmpdir: "/tmp",
+        instance: "0123456789ab",
+      });
+      expect(Buffer.byteLength(join(folder, "askpass.sock"))).toBeLessThanOrEqual(
+        maxControlPathBytes,
+      );
+      expect(controlPathFor(folder, "0123456789ab").ok).toBe(true);
+      expect(controlPathFor(folder, "0123456789ab-0").ok).toBe(true);
+      if (length === 47) expect(folder).toBe(join(runtime, "whaleshark-0123456789ab"));
+    },
+  );
+
+  test("a long temporary directory still leaves room for both instance sockets", () => {
+    const folder = privateFolderPath({
+      env: {},
+      uid: 1000,
+      tmpdir: "/" + "a".repeat(51),
+      instance: "0123456789ab",
+    });
+    expect(Buffer.byteLength(join(folder, "askpass.sock"))).toBeLessThanOrEqual(
+      maxControlPathBytes,
+    );
+    expect(controlPathFor(folder, "0123456789ab").ok).toBe(true);
+  });
+
   test.each([0o750, 0o705, 0o770, 0o707])("an existing folder with mode %o is refused", (mode) => {
     const path = join(root, "wide");
     mkdirSync(path);

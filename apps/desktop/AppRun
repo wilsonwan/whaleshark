@@ -4,10 +4,12 @@ set -eu
 starts_as_kept_version() {
   [ -n "${APPIMAGE:-}" ] || return 1
   kept="$(dirname "$APPIMAGE")/.$(basename "$APPIMAGE").before"
+  marker="$kept.identity"
+  [ -f "$marker" ] && [ ! -L "$marker" ] && [ "$marker" -ef "$kept" ] || return 1
   tried="$kept.tried"
   [ -f "$kept" ] && [ ! -L "$kept" ] && [ -O "$kept" ] || return 1
   if [ "$kept" -ef "$APPIMAGE" ]; then
-    rm -f "$kept" "$tried" || true
+    rm -f "$kept" "$marker" "$tried" || true
     return 1
   fi
   for arg do
@@ -18,7 +20,7 @@ starts_as_kept_version() {
     return 1
   fi
   if kill -0 "$(cat "$tried")" 2>/dev/null; then return 1; fi
-  mv -f "$kept" "$APPIMAGE" && rm -f "$tried"
+  rm -f "$tried" "$marker" && mv -f "$kept" "$APPIMAGE"
 }
 
 if starts_as_kept_version "$@"; then
