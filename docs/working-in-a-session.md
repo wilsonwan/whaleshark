@@ -473,5 +473,7 @@ A worktree does not hold files that Git ignores, such as installed packages. In 
 
 ## Keep order
 
-Press Ctrl+K to find a session, a folder or a command. The menu of a session has **Pin**,
-**Snooze** and **Archive**. An archived session is not deleted.
+Press Ctrl+K to find a session, a folder or a command. In conversations, `"connection lost" timeout`
+finds messages with those two words together in that order and `timeout` anywhere in the message.
+
+The menu of a session has **Pin**, **Snooze** and **Archive**. An archived session is not deleted.

@@ -71,10 +71,11 @@ export class Searcher {
     const phrases = phrasesOf(query);
     if (phrases.length === 0) return { places: [], complete };
     const places = new Map<string, FoundPlace>();
-    const mayCollide = phrases.some((phrase) =>
-      phrase.some(
+    const mayCollide = phrases.some(({ exact, keys }) =>
+      keys.some(
         (key, i) =>
-          key.length > maxKeyLength || (key.length === maxKeyLength && i < phrase.length - 1),
+          key.length > maxKeyLength ||
+          (key.length === maxKeyLength && (exact || i < keys.length - 1)),
       ),
     );
     const tries = new Map<string, number>();
@@ -82,10 +83,11 @@ export class Searcher {
     for (const { session, seq } of this.#index.find(phrases, maxTextsRead)) {
       if (places.has(session)) continue;
       const tried = tries.get(session) ?? 0;
-      if (!mayCollide && tried === maxTriesPerSession) continue;
-      tries.set(session, tried + 1);
+      if (tried === maxTriesPerSession) continue;
       const item = this.#conversations.item(session, seq);
-      const line = item && lineAround(writtenText(item) ?? "", phrases);
+      const text = item && writtenText(item);
+      const line = text && lineAround(text, phrases);
+      if (!text || !mayCollide) tries.set(session, tried + 1);
       if (item && line) places.set(session, { session, item: item.id, seq, time: item.time, line });
       if (places.size === maxFoundSessions || performance.now() > until) break;
     }

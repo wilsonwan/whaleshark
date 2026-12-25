@@ -54,17 +54,23 @@ export function wordsOf(text: string): Word[] {
   return words;
 }
 
-/** Words that must follow each other. The last one is the start of a word. */
-export type Phrase = readonly string[];
+export interface Phrase {
+  keys: readonly string[];
+  exact: boolean;
+}
 
 /** What a query looks for: every phrase, in any order. Empty when it says too little to search. */
 export function phrasesOf(query: string): Phrase[] {
-  const phrases = query
-    .split(/\s+/u)
-    .map((part) => wordsOf(part).map(({ key }) => key))
-    .filter((phrase) => phrase.length > 0);
-  const enough = phrases.some((phrase) => {
-    const text = phrase.join("");
+  const phrases: Phrase[] = [];
+  for (const [index, part] of query.split(/["“”„‟]/u).entries()) {
+    const exact = index % 2 === 1;
+    for (const text of exact ? [part] : part.split(/\s+/u)) {
+      const keys = wordsOf(text).map(({ key }) => key);
+      if (keys.length) phrases.push({ keys, exact });
+    }
+  }
+  const enough = phrases.some(({ keys }) => {
+    const text = keys.join("");
     return text.length > 1 || unspacedStart.test(text);
   });
   return enough ? phrases : [];
@@ -73,7 +79,10 @@ export function phrasesOf(query: string): Phrase[] {
 /** The query of SQLite's full text search for the phrases. */
 export function matchOf(phrases: readonly Phrase[]): string {
   return phrases
-    .map((phrase) => `"${phrase.map(indexKey).join(" ").replaceAll('"', " ")}" *`)
+    .map(({ keys, exact }) => {
+      const phrase = `"${keys.map(indexKey).join(" ").replaceAll('"', " ")}"`;
+      return exact ? phrase : `${phrase} *`;
+    })
     .join(" AND ");
 }
 
@@ -89,20 +98,20 @@ function endOfStart(text: string, word: Word, start: string): number {
 }
 
 /** Every place of a phrase in a text. */
-export function placesOf(text: string, words: readonly Word[], phrase: Phrase): Range[] {
+export function placesOf(text: string, words: readonly Word[], { keys, exact }: Phrase): Range[] {
   const places: Range[] = [];
-  const last = phrase.length - 1;
+  const last = keys.length - 1;
   for (let at = 0; at + last < words.length; at++) {
-    const fits = phrase.every((key, index) => {
+    const fits = keys.every((key, index) => {
       const word = words[at + index]!.key;
-      return index === last ? word.startsWith(key) : word === key;
+      return !exact && index === last ? word.startsWith(key) : word === key;
     });
     if (!fits) continue;
     places.push({
       start: words[at]!.start,
-      end: endOfStart(text, words[at + last]!, phrase[last]!),
+      end: exact ? words[at + last]!.end : endOfStart(text, words[at + last]!, keys[last]!),
     });
-    at += last;
+    if (!exact) at += last;
   }
   return places;
 }

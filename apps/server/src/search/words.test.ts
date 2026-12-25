@@ -32,17 +32,47 @@ describe("the words of a text", () => {
     const text = "🐋 Één test";
     for (const { start, end, key } of wordsOf(text))
       expect(text.slice(start, end).toLowerCase().normalize("NFD")[0]).toBe(key[0]);
-    expect(placesOf(text, wordsOf(text), ["ee"])).toEqual([{ start: 3, end: 5 }]);
+    expect(placesOf(text, wordsOf(text), { keys: ["ee"], exact: false })).toEqual([
+      { start: 3, end: 5 },
+    ]);
   });
 });
 
 describe("a query", () => {
+  test("keeps quoted words together, even without a closing quote", () => {
+    const text = "TIMEOUT after ConnÉction lost";
+    for (const query of [
+      '"connection lost" time',
+      'time "connection lost',
+      "time “connection lost”",
+    ]) {
+      expect(found(text, query)).toEqual(["TIME", "ConnÉction lost"]);
+    }
+    expect(found("connection was lost", '"connection lost')).toBeUndefined();
+    expect(found("lost connection", "“connection lost”")).toBeUndefined();
+    expect(found("go go go", '"go go"')).toEqual(["go go go"]);
+  });
+
+  test("ignores empty quotes and keeps separate phrases in any order", () => {
+    expect(phrasesOf('"" “ ”')).toEqual([]);
+    expect(found("one two and three four", '"three four"""“one two”')).toEqual([
+      "one two",
+      "three four",
+    ]);
+  });
+
+  test("only unquoted words can match the start of a longer word", () => {
+    expect(found("connection losses", '"connection loss"')).toBeUndefined();
+    expect(found("timeouts", '"timeout"')).toBeUndefined();
+    expect(found("connection losses", "connection.loss")).toEqual(["connection loss"]);
+  });
+
   test("needs more than one letter, except where a letter is a word", () => {
     expect(phrasesOf("a")).toEqual([]);
     expect(phrasesOf(' " * ')).toEqual([]);
     expect(phrasesOf("a b")).toEqual([]);
-    expect(phrasesOf("天")).toEqual([["天"]]);
-    expect(phrasesOf("c test")).toEqual([["c"], ["test"]]);
+    expect(phrasesOf("天").map(({ keys }) => keys)).toEqual([["天"]]);
+    expect(phrasesOf("c test").map(({ keys }) => keys)).toEqual([["c"], ["test"]]);
   });
 });
 
@@ -59,6 +89,31 @@ describe("the line around what was found", () => {
     const prefix = "x".repeat(64);
     const alpha = `${prefix}alpha`;
     expect(found(`${prefix}beta ${alpha}more`, alpha)).toEqual([alpha]);
+  });
+
+  test("shows the quoted phrase with distant words when they fit and alone when they do not", () => {
+    const query = '"connection lost" timeout';
+    const text = `timeout ${"x ".repeat(125)}connection lost`;
+    expect(lineAround(text, phrasesOf(query))).toEqual([
+      { text: "timeout", found: true },
+      { text: " … ", found: false },
+      { text: "connection lost", found: true },
+    ]);
+    expect(found(`timeout ${"x ".repeat(250)}connection lost`, query)).toEqual(["connection lost"]);
+  });
+
+  test("reserves a mark for the quoted phrase after repeated words", () => {
+    const text = `${"ab ".repeat(31)}connection lost`;
+    const marks = found(text, 'ab "connection lost"');
+    expect(marks?.at(-1)).toBe("connection lost");
+    expect(marks).toHaveLength(31);
+  });
+
+  test("keeps a long quoted phrase whole when it fits without the surrounding words", () => {
+    const phrase = "connection lost ".repeat(12).trim();
+    const text = `The last attempt failed with: ${phrase} again`;
+    expect(found(text, `"${phrase}"`)).toEqual([phrase]);
+    expect(found(text, `last "${phrase}"`)).toEqual(["last", phrase]);
   });
 
   test("is one plain line that starts near the words", () => {

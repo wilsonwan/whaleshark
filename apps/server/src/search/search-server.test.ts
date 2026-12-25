@@ -26,10 +26,17 @@ test("finds words of conversations over the protocol, also after a restart, unti
   const client = await connect();
   const project = await addProject(client);
   const session = await startSession(client, "fake", project);
-  await turn(client, session, "default");
+  await turn(client, session, "default timeout after connection lost");
   await client.client.call("sessions.archive", { session, archived: true });
 
   const found = await search(client, "DEFAULT");
+  const reader = await connect();
+  const quoted = await search(reader, '"connection lost" timeout');
+  expect(quoted.places[0]?.line.filter((piece) => piece.found)).toEqual([
+    { text: "timeout", found: true },
+    { text: "connection lost", found: true },
+  ]);
+  expect((await search(reader, '"lost connection"')).places).toEqual([]);
   expect(found.complete).toBe(true);
   expect(found.places).toMatchObject([{ session }]);
   expect(found.places[0]!.line.filter((piece) => piece.found)).toMatchObject([
