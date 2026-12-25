@@ -3,6 +3,8 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.sessions.*
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -308,6 +310,38 @@ class GoingBackTest : ConversationFixture() {
         loseTheReplyFor("message 1", fake)
         await(hasText("Went back"))
         assertEquals("message 1", controls.draft.text)
+    }
+
+    @Test
+    fun theWordsAlsoComeWhenTheServerGoesBackAfterTheReconnect() = runTest {
+        val fake = show()
+        fake.stall("sessions.goBack")
+        loseTheReplyFor("message 3", fake)
+        assertTrue(controls.draft.empty)
+        val connection = checkNotNull(sessions.connection)
+        sessions.actions.goingBack.goBack(connection, "s", "u3", null)
+        delay(3.seconds)
+        repeat(3) { settle() }
+        assertEquals("message 3", controls.draft.text)
+    }
+
+    @Test
+    fun anEarlierMessageThatIsChangedMeanwhileStays() = runTest {
+        val fake = show()
+        fake.hold("sessions.goBack")
+        hold("message 2")
+        choose("message-edit")
+        hold("message 3")
+        choose("message-go-back")
+        fake.drop()
+        settle()
+        box.performTextReplacement("better words")
+        fake.connect()
+        repeat(4) { settle() }
+        assertEquals("better words", controls.draft.text)
+        tag("stop-replacing").performClick()
+        settle()
+        assertEquals("message 3", controls.draft.text)
     }
 
     @Test

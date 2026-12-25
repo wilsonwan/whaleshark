@@ -15,11 +15,14 @@ import io.github.wilsonwan.whaleshark.protocol.MessagePoint
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -31,6 +34,8 @@ internal class LostFilesQuestion(
 )
 
 private val listingTime = 10.seconds
+private val leavingTime = 60.seconds
+private val leavingPause = 2.seconds
 
 /** What can be done from the messages of a [session], and what was done last. */
 internal class GoingBackState(private val machine: MachineSessions, private val session: String) {
@@ -84,7 +89,6 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
         if (busy || connection == null || machine.drafts.protected(key)) return
         busy = true
         question = null
-        unanswered?.cancel()
         machine.composer?.takeIf { it.id == session }?.failure = null
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -108,6 +112,7 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
         lost: (SessionResult.Failure) -> Unit = {},
         done: () -> Unit,
     ) {
+        unanswered?.cancel()
         call({ ask(it, answer) }, lost) { result ->
             val files = result.lost
             if (files == null) done()
@@ -115,40 +120,46 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
         }
     }
 
-    /** Whether [item] is no longer in the conversation, as soon as a connection can tell. */
+    @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun left(item: String) =
         combine(machine.link.state, machine.link.directory.activity) { state, activity ->
                 (state as? Connected)?.takeIf { activity.current }
             }
             .distinctUntilChanged()
-            .mapNotNull { connection -> connection?.let { left(it, item) } }
+            .mapLatest { connection ->
+                connection?.let {
+                    withTimeoutOrNull(leavingTime) {
+                        while (!left(it, item)) delay(leavingPause)
+                        true
+                    } ?: false
+                }
+            }
+            .filterNotNull()
             .first()
 
-    private suspend fun left(connection: Connected, item: String): Boolean? {
+    private suspend fun left(connection: Connected, item: String): Boolean {
         val points = machine.actions.goingBack.points(connection, session)
-        if (points !is SessionResult.Success) return null
+        if (points !is SessionResult.Success) return false
         val row = machine.link.directory.snapshot.value.session(session)?.data
         val wentBack = (row as? EntityData.Session)?.wentBack != null
         return points.value.none { it.item == item } && (wentBack || points.value.isNotEmpty())
     }
 
-    /** Takes the words of a message that did leave the conversation although no reply came. */
     private fun takeLater(item: String, message: ItemContent.User, failure: SessionResult.Failure) {
+        val box = machine.composer?.takeIf { it.id == session }
         unanswered =
             machine.scope.launch {
                 if (!left(item)) return@launch
                 snapshotFlow { machine.drafts.protected(key) }.first { !it }
                 take(message)
-                val box = machine.composer?.takeIf { it.id == session } ?: return@launch
-                if (box.failure == failure.displayMessage()) box.failure = null
+                if (box?.failure == failure.displayMessage()) box.failure = null
             }
     }
 
     private fun take(message: ItemContent.User) {
-        if (machine.drafts.replaces(key) != null) machine.drafts.dropEdit(key)
         words?.let { machine.drafts.takeBack(key, it) }
         words = message.asDraft().also { machine.drafts.giveBack(key, it) }
-        moveCaret()
+        if (machine.drafts.replaces(key) == null) moveCaret()
     }
 
     /** Takes the message and all after it out of the conversation, and its words to the box. */
@@ -159,6 +170,7 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
             { on, answer -> machine.actions.goingBack.goBack(on, session, item, answer) },
             { takeLater(item, message, it) },
         ) {
+            if (machine.drafts.replaces(key) != null) machine.drafts.dropEdit(key)
             take(message)
         }
     }
