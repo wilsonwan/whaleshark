@@ -280,6 +280,45 @@ class GoingBackTest : ConversationFixture() {
         assertTrue(controls.draft.empty)
     }
 
+    private suspend fun TestScope.loseTheReplyFor(message: String, fake: FakeMachine) {
+        fake.hold("sessions.goBack")
+        hold(message)
+        choose("message-go-back")
+        fake.drop()
+        settle()
+        text("The connection was lost. The outcome is unknown.").assertIsDisplayed()
+        fake.connect()
+        repeat(4) { settle() }
+    }
+
+    @Test
+    fun theWordsComeToTheBoxAlsoWhenTheReplyIsLost() = runTest {
+        val fake = show()
+        box.performTextInput("mine")
+        loseTheReplyFor("message 3", fake)
+        await(hasText("Went back"))
+        assertEquals("mine\n\nmessage 3", controls.draft.text)
+        text("The connection was lost. The outcome is unknown.").assertDoesNotExist()
+        assertEquals(1, fake.params("sessions.goBack").size)
+    }
+
+    @Test
+    fun theWordsOfTheFirstMessageComeToTheBoxAlsoWhenTheReplyIsLost() = runTest {
+        val fake = show()
+        loseTheReplyFor("message 1", fake)
+        await(hasText("Went back"))
+        assertEquals("message 1", controls.draft.text)
+    }
+
+    @Test
+    fun aMessageThatStayedDoesNotComeToTheBox() = runTest {
+        val fake = show()
+        fake.stall("sessions.goBack")
+        loseTheReplyFor("message 3", fake)
+        text("message 4").assertExists()
+        assertTrue(controls.draft.empty)
+    }
+
     @Test
     fun aNewSessionOpensFromTheMessage() = runTest {
         val fake = show()
