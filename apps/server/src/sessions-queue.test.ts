@@ -585,20 +585,74 @@ describe("the follow-up queue", () => {
       const { sessions } = context;
       const { id, entries } = await threeQueued(context);
       const [one, two] = entries as [string, string, string];
-      for (const back of [
+      const orders = [
         [one, two],
         [two, one],
-      ]) {
-        sessions.unqueue({ session: id, entry: one });
-        sessions.unqueue({ session: id, entry: two });
-        expect(texts(context, id)).toEqual(["three"]);
-        for (const entry of back) sessions.restoreQueued({ session: id, entry });
-        expect(texts(context, id)).toEqual(["one", "two", "three"]);
+      ];
+      for (const remove of orders) {
+        for (const back of orders) {
+          for (const entry of remove) sessions.unqueue({ session: id, entry });
+          expect(texts(context, id)).toEqual(["three"]);
+          for (const entry of back) sessions.restoreQueued({ session: id, entry });
+          expect(texts(context, id)).toEqual(["one", "two", "three"]);
+        }
       }
       const { version } = summary(context, id)!;
       sessions.restoreQueued({ session: id, entry: one });
       expect(summary(context, id)).toEqual({ count: 3, version });
     });
+
+    test.each([
+      ["a new arrival between removals", false, ["one", "two", "three"]],
+      ["a move between removals", true, ["three", "one", "two", "four"]],
+    ] as const)("Undo preserves the order after %s", async (_, move, expected) => {
+      const context = setup();
+      const { sessions } = context;
+      const session = await context.running();
+      queueSend(context, session, "one");
+      queueSend(context, session, "two");
+      const [one, two] = queueOf(context, session);
+      sessions.unqueue({ session, entry: one!.id });
+      queueSend(context, session, "three");
+      if (move) {
+        const three = queueOf(context, session)[1]!;
+        sessions.moveQueued({ session, entry: three.id, before: two!.id });
+      }
+      sessions.unqueue({ session, entry: two!.id });
+      if (move) queueSend(context, session, "four");
+      sessions.restoreQueued({ session, entry: one!.id });
+      expect(texts(context, session)).toEqual(expected.filter((text) => text !== "two"));
+      sessions.restoreQueued({ session, entry: two!.id });
+      expect(texts(context, session)).toEqual(expected);
+    });
+
+    test.each(["move", "stop"])(
+      "Undo keeps the original order when a new message moves to the front by %s",
+      async (action) => {
+        const context = setup();
+        const { sessions } = context;
+        const session = await context.running();
+        queueSend(context, session, "one");
+        queueSend(context, session, "two");
+        const [one, two] = queueOf(context, session);
+        sessions.unqueue({ session, entry: two!.id });
+        if (action === "move") {
+          queueSend(context, session, "three");
+          const three = queueOf(context, session)[1]!;
+          sessions.moveQueued({ session, entry: three.id, before: one!.id });
+          queueSend(context, session, "four");
+        } else {
+          steerSend(context, session, "three");
+          queueSend(context, session, "four");
+          const stopping = sessions.stop({ session });
+          context.report({ type: "turn-ended", outcome: "interrupted" });
+          await stopping;
+        }
+        expect(texts(context, session)).toEqual(["three", "one", "four"]);
+        sessions.restoreQueued({ session, entry: two!.id });
+        expect(texts(context, session)).toEqual(["three", "one", "two", "four"]);
+      },
+    );
 
     test("a message put back after the turn ended is sent, and one removed too long ago stays away", async () => {
       const context = setup();
