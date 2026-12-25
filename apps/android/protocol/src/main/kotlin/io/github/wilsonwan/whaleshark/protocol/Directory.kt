@@ -85,6 +85,7 @@ sealed interface EntityData {
      * runs beside the conversation, with the few that ended last. It is null when there is nothing
      * and when an older server sends none. [schedule] is the automation whose run started it, also
      * when that was deleted, and [kept] says that the person put it among their own sessions.
+     * [mission] is the one it belongs to.
      */
     data class Session(
         val project: String,
@@ -116,6 +117,7 @@ sealed interface EntityData {
         val startedBy: String? = null,
         val schedule: String? = null,
         val kept: Boolean = false,
+        val mission: SessionMission? = null,
         val background: List<SessionBackground>? = null,
         /** Null unless a usage limit stopped the session's last turn. */
         val limitAction: LimitAction? = null,
@@ -201,6 +203,30 @@ sealed interface EntityData {
     data object RemovedSchedule : EntityData {
         override val kind: String
             get() = "schedule"
+    }
+
+    /**
+     * A stream of work with a coordinator, in short. [Missions.get] reads it whole, and a new
+     * [updatedAt] says that it changed. Times are in milliseconds since the epoch.
+     */
+    data class Mission(
+        val title: String,
+        /** An emoji, or empty. */
+        val icon: String,
+        val reached: Boolean,
+        /** The session of the coordinator. */
+        val session: String?,
+        val done: Long,
+        val total: Long,
+        /** How many asks of the coordinator and requests of its sessions wait for the person. */
+        val needsYou: Long,
+        val newDecisions: Long,
+        val createdAt: Long,
+        val updatedAt: Long,
+        val archivedAt: Long?,
+    ) : EntityData {
+        override val kind: String
+            get() = "mission"
     }
 
     /** The machine's MCP servers, in the server's order. */
@@ -319,6 +345,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
         "favorites" to { data -> EntityData.Favorites(data.list("models", read = ::readFavorite)) },
         "session" to ::readSession,
         "schedule" to ::readScheduleData,
+        "mission" to ::readMissionData,
         "settings" to
             { data ->
                 EntityData.Settings(
@@ -492,6 +519,7 @@ internal fun readSession(data: Fields): EntityData.Session {
                 readText(value, path, ProtocolLimits.MAX_ENTITY_ID_LENGTH)
             },
         kept = data.json["kept"] == JsonPrimitive(true),
+        mission = data.nullable("mission", ::readSessionMission),
         background = readBackground(data),
         limitAction =
             data.nullable("limitWait") { value, path ->

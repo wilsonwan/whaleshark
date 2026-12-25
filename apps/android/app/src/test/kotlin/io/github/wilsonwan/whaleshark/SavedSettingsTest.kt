@@ -73,6 +73,7 @@ private val sharedPlaces =
             Place.BOTS -> "bots"
             Place.AUTOMATIONS -> "automations"
             Place.SESSIONS,
+            Place.MISSIONS,
             Place.USAGE -> null
         }
     }

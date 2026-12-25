@@ -74,10 +74,10 @@ class TabBarTest : ShellFixture() {
         val bar = tag("places").fetchSemanticsNode().boundsInRoot
         fun tab(place: Place) = tag("place-$place").fetchSemanticsNode().boundsInRoot
         assertTabs()
-        assertTrue(tab(Place.USAGE).right <= tab(Place.AUTOMATIONS).left)
+        assertTrue(tab(Place.MISSIONS).right <= tab(Place.AUTOMATIONS).left)
         compose.runOnIdle { app.reading.move(Place.AUTOMATIONS, -1) }
         assertTabs()
-        assertTrue(tab(Place.AUTOMATIONS).right <= tab(Place.USAGE).left)
+        assertTrue(tab(Place.AUTOMATIONS).right <= tab(Place.MISSIONS).left)
         assertEquals(bar.height, tag("places").fetchSemanticsNode().boundsInRoot.height, 0f)
     }
 

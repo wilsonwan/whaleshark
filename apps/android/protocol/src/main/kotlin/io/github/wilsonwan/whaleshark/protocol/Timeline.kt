@@ -25,6 +25,8 @@ sealed interface ItemContent {
         val automaticId: String? = null,
         /** The session whose agent sent it, or null when the person did. */
         val from: String? = null,
+        /** Set when the server wrote it to wake the coordinator of a mission. */
+        val news: MissionNews? = null,
     ) : ItemContent
 
     data class Notice(
@@ -437,6 +439,7 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                 f.optional("from") { _, _ ->
                     f.fields("from").text("session", ProtocolLimits.MAX_ENTITY_ID_LENGTH)
                 },
+                f.optional("news", ::readMissionNews),
             )
         "notice" ->
             ItemContent.Notice(

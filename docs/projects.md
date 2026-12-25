@@ -8,7 +8,7 @@ enough.
 
 ## Start a project
 
-1. Open **Projects** in the sidebar and press **New project**.
+1. Open **Projects** in the sidebar, or at the bottom on your phone, and press **New project**.
 2. Give it a title, and an emoji as its icon if you like.
 3. Write the goal: what is true when the work is done, such as "Three friends use it every day without
    help from me". The coordinator stops when it is reached.
@@ -33,7 +33,8 @@ Every session of a project uses your account with the agent, like a session you 
 A project opens as a chat with its coordinator. You can write to it at any time. Reports of its
 sessions are one grey line, such as "3 sessions reported · 2 parts merged". Press it to read them.
 
-Beside the chat you see the goal and how many parts are done. In a small window, press **Overview**.
+Beside the chat you see the goal and how many parts are done. In a small window and on your phone,
+press **Overview** above the chat. On the phone the button also shows how many things need you.
 
 - **Now**: what needs you, what is being worked on, and what comes next. You can answer the
   permissions and questions of all its sessions here. Press a part to open its session. You can write

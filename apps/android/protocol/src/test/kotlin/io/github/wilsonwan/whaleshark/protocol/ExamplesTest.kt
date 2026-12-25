@@ -19,7 +19,16 @@ import org.junit.Test
 
 class ExamplesTest {
     private val knownKinds =
-        setOf("machine", "project", "session", "schedule", "settings", "favorites", "mcp")
+        setOf(
+            "machine",
+            "project",
+            "session",
+            "schedule",
+            "mission",
+            "settings",
+            "favorites",
+            "mcp",
+        )
 
     private fun examples(table: JsonObject, name: String): JsonArray {
         val list = table.getValue(name).jsonArray

@@ -209,7 +209,7 @@ internal fun SessionItem(
                         Sentence(
                             row,
                             listOfNotNull(
-                                OF_AUTOMATION.takeIf { row.owner is RunOf },
+                                row.owner?.label,
                                 source.name.takeIf { showConnection && !away },
                                 row.project.takeIf { showProject },
                             ),

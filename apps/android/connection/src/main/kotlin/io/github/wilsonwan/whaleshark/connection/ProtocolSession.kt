@@ -40,6 +40,7 @@ import io.github.wilsonwan.whaleshark.protocol.KEEP_RUNS
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
+import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.OtherServerException
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
@@ -141,6 +142,7 @@ internal class ProtocolSession(
             PORT_STREAMS,
             SCHEDULES,
             AUTOMATION_NOTICES,
+            MISSIONS,
             Guests.FEATURE,
             GUEST_NOTICES,
             Guests.LOANS,

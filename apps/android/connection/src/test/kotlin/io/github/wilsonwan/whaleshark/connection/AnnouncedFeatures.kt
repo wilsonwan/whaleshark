@@ -17,6 +17,7 @@ internal val announcedFeatures =
         "portForwardStreams",
         "schedule-checks",
         "automation-notifications",
+        "missions",
         "guests",
         "guest-notices",
         "guest-loans",

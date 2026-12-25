@@ -80,6 +80,12 @@ internal fun Fields.noticeId() =
         if (!requestId.matches(it)) invalid(at("id"), "invalid notification or request id")
     }
 
+/** The id of a request, or that of an ask of a mission. */
+private fun Fields.askId() =
+    string("id").also {
+        if (!requestId.matches(it) && !isMissionId(it)) invalid(at("id"), "invalid request id")
+    }
+
 internal fun Fields.subject(): NoticeSubject {
     if ("guest" in json) {
         presentIf("session", false)
@@ -105,7 +111,7 @@ internal fun readNotice(f: Fields): SessionNotice {
     val request =
         f.nullable("request") { value, path ->
             val fields = Fields(readObject(value, path), path)
-            NoticeRequest(fields.noticeId(), fields.text("kind", Limits.MAX_REQUEST_KIND_LENGTH))
+            NoticeRequest(fields.askId(), fields.text("kind", Limits.MAX_REQUEST_KIND_LENGTH))
         }
     if (cause == "needs-you" && request == null) invalid(f.at("request"), "expected a request")
     val subject = f.subject()

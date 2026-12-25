@@ -126,8 +126,20 @@ internal fun Conversation(
     val folder = LocalSessionFolder.current.path
     val book = if (session.links == null) null else rememberLinkBook(machine, store.session)
     val pulls = book?.links?.pulls.orEmpty()
+    val coordinates = session.coordinates
+    var newsOpened by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var showsEarlier by rememberSaveable { mutableStateOf(!coordinates) }
+    fun rowsOf(next: Page): List<ConversationRow> {
+        val all = next.rows.shown(connected, works).withLinks(pulls)
+        if (!coordinates) return all
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val near = if (showsEarlier) all else all.withFold(today, zone, next.snapshot.older)
+        return near.withNews(newsOpened.toSet())
+    }
+    val arranged by rememberUpdatedState { next: Page -> rowsOf(next) }
     val counted by rememberUpdatedState { next: Page ->
-        next.rows.shown(connected, works).withLinks(pulls).size + if (works) 1 else 0
+        rowsOf(next).size + if (works) 1 else 0
     }
     var following by rememberSaveable { mutableStateOf(true) }
     val near by
@@ -164,8 +176,8 @@ internal fun Conversation(
     val displayed = page
     val state = displayed.snapshot
     val rows =
-        remember(displayed, connected, works, pulls) {
-            displayed.rows.shown(connected, works).withLinks(pulls)
+        remember(displayed, connected, works, pulls, newsOpened, showsEarlier) {
+            rowsOf(displayed)
         }
     DisposableEffect(toEnd) {
         if (toEnd) {
@@ -178,6 +190,7 @@ internal fun Conversation(
     val shownRows by rememberUpdatedState(rows)
     LaunchedEffect(store, machine.place) {
         val place = machine.place?.takeIf { it.session == store.session } ?: return@LaunchedEffect
+        showsEarlier = true
         val loaded = store.loadTo(place.seq)
         val items = store.snapshot.value.items
         snapshotFlow { page.snapshot.items.firstOrNull()?.seq == items.firstOrNull()?.seq }
@@ -249,6 +262,7 @@ internal fun Conversation(
     val canFetch =
         connected &&
             state.older &&
+            rows.firstOrNull()?.part != RowPart.EARLIER &&
             (state.current || state.detached) &&
             state.cursor?.epoch == epoch
     LaunchedEffect(canFetch, state.problem, state.loadingOlder, end) {
@@ -315,7 +329,22 @@ internal fun Conversation(
     }
     val nothing = rows.isEmpty() && onTheirWay.isEmpty() && session.wentBack == null
     if (state.current && nothing && !works) Quiet(LineIcons.messagesSquare, "No messages yet.")
-    val open = remember { { key: String -> opened = key } }
+    val open = remember {
+        { key: String ->
+            val row = shownRows.find { it.key == key }
+            when (row?.part) {
+                RowPart.NEWS ->
+                    newsOpened = if (key in newsOpened) newsOpened - key else newsOpened + key
+                RowPart.EARLIER -> {
+                    val after = shownRows.getOrNull(1)?.key
+                    showsEarlier = true
+                    val place = arranged(page).indexOfFirst { it.key == after }
+                    if (place > 0) list.requestScrollToItem(place)
+                }
+                else -> opened = key
+            }
+        }
+    }
     val mendable =
         remember(state, session.archivedAt) {
             if (session.archivedAt == null) state.mendableEnd() else null

@@ -85,6 +85,7 @@ class SessionExamplesTest {
                 compareFields(raw["automatic"], c.automatic)
                 compareFields(raw["automaticId"], c.automaticId)
                 compareFields((raw["from"] as? JsonObject)?.get("session"), c.from)
+                compareFields(raw["news"], c.news)
                 assertEquals(raw.str("text"), c.text)
                 compareFields(raw["attachments"] ?: JsonArray(emptyList()), c.attachments)
             }
@@ -1211,11 +1212,11 @@ class SessionExamplesTest {
                 "devices.toolsOffer",
                 "devices.installTools",
                 "devices.cancelTools",
-            ) + McpMethods.all.map { it.name }
+            ) + (McpMethods.all + Missions.methods).map { it.name }
         assertEquals(expected, SessionMethods.readers.keys)
         val plansOfSchedules = setOf(SessionMethods.createSchedule, SessionMethods.updateSchedule)
         for ((name, method) in SessionMethods.readers) {
-            if (method in McpMethods.all) continue
+            if (method in McpMethods.all || method in Missions.methods) continue
             val table = ExportedExamples.table("methods").obj(name)
             val calls =
                 table.objects("params").mapNotNull { raw ->

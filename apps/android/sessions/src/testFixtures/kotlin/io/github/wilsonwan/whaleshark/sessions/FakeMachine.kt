@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
+import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.PREAMBLE
 import io.github.wilsonwan.whaleshark.protocol.ParsedMessage
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
@@ -277,6 +278,7 @@ class FakeMachine(
     val builds = ScriptedBuilds(this)
     val usage = ScriptedUsage()
     val schedules = ScriptedSchedules()
+    val missions = ScriptedMissions()
     val forge by lazy { ScriptedForge() }
     /** How many favourite models the server keeps. */
     var favoriteLimit = 50
@@ -296,6 +298,12 @@ class FakeMachine(
     fun automations(vararg added: JsonObject) {
         features = features + SCHEDULES
         for (entity in added) entries[EntityKey("schedule", entity.string("id"))] = entity
+    }
+
+    /** Gives the server the feature `missions`, with [added] in its directory. */
+    fun missions(vararg added: JsonObject) {
+        features = features + MISSIONS
+        for (entity in added) entries[EntityKey("mission", entity.string("id"))] = entity
     }
 
     val sideChats = ScriptedSideChats()
@@ -991,6 +999,12 @@ class FakeMachine(
             if (schedules.outdated(call.method, params)) return refused("conflict")
             val (result, changed) =
                 schedules.respond(call.method, params) ?: return refused("not_found")
+            if (changed != null) change(changed)
+            return ok(result)
+        }
+        if (call.method.startsWith("missions.")) {
+            val (result, changed) =
+                missions.respond(call.method, params) ?: return refused("not_found")
             if (changed != null) change(changed)
             return ok(result)
         }
