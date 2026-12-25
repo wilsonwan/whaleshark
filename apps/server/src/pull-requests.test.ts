@@ -798,7 +798,11 @@ test("a queued wake survives a restart, waits for success and drains once in the
   expect(watchIn(db, session)?.last?.entry).toBe(entry);
   await after["sessions.setMode"]({ session, mode: "accept-edits" }, call);
   await after["sessions.send"]({ session, text: "resume" }, call);
-  await vi.waitFor(() => expect(agent.opened[0]?.turns).toEqual(["resume"]));
+  await vi.waitFor(() =>
+    expect(agent.opened[0]?.turns).toEqual([
+      expect.stringMatching(/^\[From Whaleshark.*\n\nresume$/s),
+    ]),
+  );
   agent.report({ type: "turn-ended", outcome: "done" });
   await vi.waitFor(() => expect(agent.opened[0]?.turns).toHaveLength(2));
   expect(agent.opened[0]!.options.mode).toBe("accept-edits");
