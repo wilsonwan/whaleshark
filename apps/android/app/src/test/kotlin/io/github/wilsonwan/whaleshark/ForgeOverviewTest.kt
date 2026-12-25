@@ -170,6 +170,7 @@ class ForgeOverviewTest {
         assertEquals(ColorTokens.githubOpen, color(ready))
         assertEquals(ColorTokens.githubOpen, color(pull(1, mergeable = "unstable")))
         assertEquals(null, color(ready, asked = true))
+        assertEquals("Open", ready.forgeState(asked = true).words)
         assertEquals(null, color(pull(1)))
         assertEquals(null, color(pull(1, state = "draft", mergeable = "clean")))
         for (checks in listOf("failed", "pending")) assertEquals(

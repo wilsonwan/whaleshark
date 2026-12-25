@@ -13,6 +13,14 @@ import org.junit.Test
 private fun JsonObject.patch(block: JsonObjectBuilder.() -> Unit) =
     JsonObject(this + buildJsonObject(block))
 
+private fun JsonObject.filePage(prefix: String) = patch {
+    val files =
+        this@filePage.getValue("items").jsonArray.mapIndexed { index, file ->
+            file.jsonObject.patch { put("path", "$prefix/$index") }
+        }
+    put("items", JsonArray(files))
+}
+
 private class Fixture(
     val time: TestScope,
     val id: String = "a/b",
@@ -640,6 +648,42 @@ class ForgeStoreTest {
     }
 
     @Test
+    fun overlappingFilePagesRestartAtTheFirstPage() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            store.section(PullTab.Files)
+            flush()
+            val page = script.example("changedFiles")
+            val boundary = page.getValue("items").jsonArray.last()
+            script.enqueue("changedFiles", page.patch { put("items", JsonArray(listOf(boundary))) })
+            store.moreFiles()
+            flush()
+            assertEquals(listOf("lib/a", "logo.png"), view.selection.files!!.items.map { it.path })
+            assertEquals(
+                listOf(null, JsonPrimitive("next-files"), null),
+                calls("changedFiles").map { it["cursor"] },
+            )
+            assertEquals(JsonPrimitive(true), calls("changedFiles").last()["refresh"])
+        }
+    }
+
+    @Test
+    fun repeatedPathsOnAFreshReadStopAfterOneRestart() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            val page = script.example("changedFiles")
+            val file = page.getValue("items").jsonArray.first()
+            val repeated = page.patch { put("items", JsonArray(listOf(file, file))) }
+            script.enqueue("changedFiles", repeated, repeated)
+            store.section(PullTab.Files)
+            flush()
+            assertEquals(2, calls("changedFiles").size)
+            assertNull(view.selection.files)
+            assertTrue(Part.FILES in view.errors)
+        }
+    }
+
+    @Test
     fun pullConversationFilesAndProposal() = runTest {
         with(Fixture(this)) {
             open(ForgeTab.PULLS, "42")
@@ -672,7 +716,7 @@ class ForgeStoreTest {
             flush()
             assertTrue(calls("fileDiff").isEmpty())
             val page = script.example("changedFiles")
-            script.enqueue("changedFiles", page.patch { put("next", JsonNull) })
+            script.enqueue("changedFiles", page.filePage("more").patch { put("next", JsonNull) })
             store.moreFiles()
             flush()
             assertEquals(JsonPrimitive("next-files"), calls("changedFiles").last()["cursor"])
@@ -737,7 +781,7 @@ class ForgeStoreTest {
             repeat(30) { i ->
                 script.enqueue(
                     "changedFiles",
-                    page.patch {
+                    page.filePage("page-$i").patch {
                         put("next", "$i")
                         put("unreadable", 98)
                     },

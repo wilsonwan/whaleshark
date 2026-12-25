@@ -143,12 +143,17 @@ internal fun ForgeHome(
     val sheet = overview.sheet
     var searching by rememberSaveable(tab) { mutableStateOf(filter.query != null) }
     var typed by rememberSaveable(tab) { mutableStateOf(filter.query.orEmpty()) }
-    LaunchedEffect(typed) {
-        val query = typed.ifBlank { null }
-        if (tab == ForgeTab.RUNS) return@LaunchedEffect
-        if (query == overview.filter().query) return@LaunchedEffect
+    val query = typed.ifBlank { null }
+    val searchError = if (tab == ForgeTab.RUNS) null else forgeTextError(typed, 256)
+    fun submitSearch() {
+        if (tab != ForgeTab.RUNS && searchError == null)
+            overview.setFilter(overview.filter().copy(query = query))
+    }
+    LaunchedEffect(tab, typed) {
+        if (tab == ForgeTab.RUNS || searchError != null || query == overview.filter().query)
+            return@LaunchedEffect
         delay(400)
-        overview.setFilter(overview.filter().copy(query = query))
+        submitSearch()
     }
     val only = machines.source(chosen)
     val filtered = filter.copy(query = null) != ForgeFilter()
@@ -171,7 +176,7 @@ internal fun ForgeHome(
                 ) {
                     val machine = machines.find { it.machine.entry.id == only?.machine }
                     if (only != null && machine != null) create(machine.machine, only)
-                    else overview.sheet = ForgeSheet.CREATE
+                    else overview.sheet = ForgeSheet.Create
                 }
                 .takeIf { tab == ForgeTab.ISSUES },
             HeaderAction(LineIcons.search, "Search", "forge-search-open") { searching = true },
@@ -182,14 +187,9 @@ internal fun ForgeHome(
                     "Search ${tab.items}",
                     "forge-search",
                     { typed = it },
+                    ::submitSearch,
                     {
-                        if (tab != ForgeTab.RUNS)
-                            overview.setFilter(
-                                overview.filter().copy(query = typed.ifBlank { null })
-                            )
-                    },
-                    {
-                        ForgeChips(machines, chosen, filtered, { overview.sheet = it }) {
+                        ForgeChips(machines, chosen, filtered, overview::openFilters) {
                             overview.choose(it)
                         }
                     },
@@ -210,6 +210,12 @@ internal fun ForgeHome(
             }
         },
     ) {
+        if (searching && searchError != null)
+            Text(
+                searchError,
+                Modifier.padding(horizontal = 16.dp),
+                color = MaterialTheme.colorScheme.error,
+            )
         if (!searching && (chosen != null || filtered))
             Row(
                 Modifier.fillMaxWidth()
@@ -237,7 +243,7 @@ internal fun ForgeHome(
                         },
                         opens = true,
                     ) {
-                        overview.sheet = ForgeSheet.FILTER
+                        overview.openFilters()
                     }
             }
         ForgeRows(
@@ -253,22 +259,21 @@ internal fun ForgeHome(
             typed.trim().takeIf { searching && tab == ForgeTab.RUNS }.orEmpty(),
         )
     }
-    if (sheet == ForgeSheet.CREATE)
+    if (sheet == ForgeSheet.Create)
         ForgeProjects("New issue in", machines, chosen, { overview.sheet = null }) { source ->
             machines
                 .find { it.machine.entry.id == source.machine }
                 ?.let { create(it.machine, source) }
         }
-    if (sheet == ForgeSheet.FILTER)
+    if (sheet is ForgeSheet.Filters)
         key(tab) {
             LaunchedEffect(only) { if (only != null) overview.loadChoices(only) }
             ForgeFilters(
-                tab,
-                filter,
+                sheet,
                 only?.let { overview.choices(it) },
                 { overview.sheet = null },
             ) {
-                overview.setFilter(it)
+                overview.setFilter(it.copy(query = overview.filter().query))
             }
         }
 }
@@ -279,7 +284,7 @@ private fun ForgeChips(
     machines: List<ForgeMachine>,
     chosen: Pair<String, String>?,
     filtered: Boolean,
-    sheet: (ForgeSheet) -> Unit,
+    openFilters: () -> Unit,
     choose: (Pair<String, String>?) -> Unit,
 ) {
     HeaderChip(
@@ -289,7 +294,7 @@ private fun ForgeChips(
         { Icon(LineIcons.funnel, contentDescription = null, Modifier.size(16.dp)) },
         role = Role.Button,
     ) {
-        sheet(ForgeSheet.FILTER)
+        openFilters()
     }
     HeaderChip("All", "forge-project-all", chosen == null, label = "All folders") {
         choose(null)

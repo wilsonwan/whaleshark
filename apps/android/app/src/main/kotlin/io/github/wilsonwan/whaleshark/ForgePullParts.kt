@@ -161,7 +161,7 @@ internal fun reviewLine(pull: PullDetail, login: String?): PullStatusLine {
     }
 }
 
-private fun PullDetail.asks(login: String?) =
+internal fun PullDetail.asks(login: String?) =
     login != null && requestedReviewers.any { it.login == login }
 
 /** Whether [pull] can be merged, and if not, what stands in the way. */
@@ -243,9 +243,9 @@ internal fun mergeLine(pull: PullDetail, login: String? = null): PullStatusLine 
 
 /** The title block of a pull request: title, state, author, age, branches and size. */
 @Composable
-internal fun PullHeader(pull: ForgePull, now: Long, modifier: Modifier = Modifier) {
+internal fun PullHeader(pull: ForgePull, asked: Boolean, now: Long, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    val state = pull.pullState()
+    val state = pull.pullState(asked)
     Column(modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 4.dp)) {
         Text(
             remember(pull.title) { revealHidden(pull.title.forgePlain()) },

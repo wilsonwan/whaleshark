@@ -295,6 +295,7 @@ internal fun ForgeDetailPane(
                     if (pullMode && row is ForgePull)
                         PullHeader(
                             row,
+                            pull.asks(view.login),
                             remember(row) { System.currentTimeMillis() },
                             titleModifier.bleed(20.dp),
                         )
