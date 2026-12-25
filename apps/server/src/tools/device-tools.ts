@@ -30,7 +30,7 @@ const maxPathLength = 4_096;
 
 const device = textInput(maxDeviceIdLength)
   .optional()
-  .describe("An id of device_list. Left out, the one that you use or the only one that runs.");
+  .describe("An id of device_list. Left out, the one that you use or the only emulator that runs.");
 const app = textInput(maxAppLength).describe("The package name, such as com.example.app.");
 const share = z.number().min(0).max(1);
 
@@ -162,14 +162,15 @@ const list = lookingTool({
   name: "device_list",
   title: "List devices",
   description:
-    "List the Android emulators of this computer, with their ids, names, Android versions and states, and which session's agent uses each. One that is off starts with device_start, and has another id while it runs. Only one agent acts on a device at a time. When the person touches a device, your actions there wait until they give it back.",
+    "List the Android emulators of this computer and the real phones that are connected to it, with their ids, kinds, names, Android versions and states, and which session's agent uses each. One that is off starts with device_start, and has another id while it runs. A real phone is the person's own: use it only when they want you to, always name its id, and touch nothing on it but the app that you test. Only one agent acts on a device at a time. When the person touches a device, your actions there wait until they give it back.",
   input: z.strictObject({}),
   async run(devices, { session }) {
     const { tools, devices: found } = await devices.list();
     return json({
       ...(tools !== "ready" && { tools }),
-      devices: found.map(({ id, name, version, state, use }) => ({
+      devices: found.map(({ id, kind, name, version, state, use }) => ({
         id,
+        kind,
         name,
         android: version,
         state,

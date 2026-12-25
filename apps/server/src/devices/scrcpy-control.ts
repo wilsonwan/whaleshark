@@ -2,7 +2,17 @@ import type { DeviceInput, DeviceKey, DeviceTouchPhase } from "@whaleshark/proto
 import type { ScreenSize } from "./scrcpy-stream.ts";
 
 /** Messages on scrcpy's control socket, by the first byte. All numbers are big-endian. */
-const type = { key: 0, text: 1, touch: 2, scroll: 3, clipboard: 9, renew: 17 } as const;
+const type = {
+  key: 0,
+  text: 1,
+  touch: 2,
+  scroll: 3,
+  askClipboard: 8,
+  clipboard: 9,
+  renew: 17,
+} as const;
+/** The first byte of what the device answers. */
+const answer = { clipboard: 0, done: 1 } as const;
 
 /** Asks for a new full picture. */
 export const renewMessage = Uint8Array.of(type.renew);
@@ -26,12 +36,15 @@ export const keyCodes: Record<DeviceKey, number> = {
   pageUp: 92,
   pageDown: 93,
 };
+/** Android's `KEYCODE_WAKEUP`. Without any effect while the screen is on. */
+export const wakeKey = 224;
 /** Android's `MotionEvent.ACTION_*`. */
 const touchActions: Record<DeviceTouchPhase, number> = { down: 0, up: 1, move: 2, cancel: 3 };
 const fullPressure = 0xffff;
-/** scrcpy's limit for a text that it types. It types only what a keyboard of the device has. */
+/** scrcpy's limit for a text that it types. */
 const maxTypedText = 300;
-const typed = /^[\x20-\x7e]+$/;
+/** What Android's own keyboard has, and the letters that scrcpy puts together from two of its keys. */
+const typed = /^[\x20-\x7eÀ-ÃÈ-ÏÑ-ÖÙ-Ýà-ãè-ïñ-öù-ýÿÄäÇçß]+$/;
 /** scrcpy takes a scroll as a signed fraction of 16 steps in 16 bits. */
 const scrollUnit = 0x8000 / 16;
 
@@ -43,28 +56,50 @@ function keyMessage(action: 0 | 1, code: number): Buffer {
   return bytes;
 }
 
-function textMessage(text: string): Buffer {
+const keyPress = (code: number) => Buffer.concat([keyMessage(0, code), keyMessage(1, code)]);
+export const wakeMessage = keyPress(wakeKey);
+
+/** Undefined for a text that cannot be typed. */
+export function typeMessage(text: string): Buffer | undefined {
   const written = Buffer.from(text);
-  if (written.length <= maxTypedText && typed.test(text)) {
-    const head = Buffer.alloc(5);
-    head[0] = type.text;
-    head.writeUInt32BE(written.length, 1);
-    return Buffer.concat([head, written]);
-  }
-  return pasteMessage(text);
+  if (written.length > maxTypedText || !typed.test(text)) return;
+  const head = Buffer.alloc(5);
+  head[0] = type.text;
+  head.writeUInt32BE(written.length, 1);
+  return Buffer.concat([head, written]);
 }
 
-/** The device answers a `sequence` over 0 with `pastedBytes` bytes once it has pasted the text. */
-export function pasteMessage(text: string, sequence = 0): Buffer {
+/** The device answers with the text in its clipboard, and not at all when there is none. */
+export const askClipboard = Uint8Array.of(type.askClipboard, 0);
+
+/** The device answers with the `sequence` once it is done, which is over 0. */
+export function setClipboard(text: string, sequence: number, pastes: boolean): Buffer {
   const written = Buffer.from(text);
   const head = Buffer.alloc(14);
   head[0] = type.clipboard;
   head.writeBigUInt64BE(BigInt(sequence), 1);
-  head[9] = 1;
+  head[9] = pastes ? 1 : 0;
   head.writeUInt32BE(written.length, 10);
   return Buffer.concat([head, written]);
 }
-export const pastedBytes = 9;
+
+/** What the device said: the text of its clipboard, or the sequence of what is done. */
+export function readAnswers(bytes: Buffer): { answers: (string | number)[]; rest: Buffer } {
+  const answers: (string | number)[] = [];
+  let at = 0;
+  for (;;) {
+    const kind = bytes[at];
+    const left = bytes.length - at;
+    if (kind === answer.done && left >= 9) {
+      answers.push(Number(bytes.readBigUInt64BE(at + 1)));
+      at += 9;
+    } else if (kind === answer.clipboard && left >= 5 && left >= 5 + bytes.readUInt32BE(at + 1)) {
+      const end = at + 5 + bytes.readUInt32BE(at + 1);
+      answers.push(bytes.toString("utf8", at + 5, end));
+      at = end;
+    } else return { answers, rest: bytes.subarray(at) };
+  }
+}
 
 function writePlace(bytes: Buffer, at: number, place: { x: number; y: number }, size: ScreenSize) {
   bytes.writeInt32BE(Math.min(size.width - 1, Math.floor(place.x * size.width)), at);
@@ -75,16 +110,12 @@ function writePlace(bytes: Buffer, at: number, place: { x: number; y: number }, 
 
 /** `size` is that of the video, by which scrcpy finds the place on the screen. */
 export function controlMessage(
-  input: Exclude<DeviceInput, { type: "rotate" }>,
+  input: Exclude<DeviceInput, { type: "rotate" | "text" }>,
   size: ScreenSize,
 ): Buffer {
   switch (input.type) {
-    case "key": {
-      const code = keyCodes[input.key];
-      return Buffer.concat([keyMessage(0, code), keyMessage(1, code)]);
-    }
-    case "text":
-      return textMessage(input.text);
+    case "key":
+      return keyPress(keyCodes[input.key]);
     case "touch": {
       const bytes = Buffer.alloc(32);
       bytes[0] = type.touch;

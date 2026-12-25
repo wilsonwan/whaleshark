@@ -66,7 +66,7 @@ export function DeviceScreen({
   const [phase, setPhase] = useState<"quiet" | "waiting" | "shown" | "ended">("quiet");
   const [isVideo, setVideo] = useState(false);
   const [tries, setTries] = useState(0);
-  const { id, name } = device;
+  const { id, name, isAsleep } = device;
   const isLive = takesInput && isVideo && phase === "shown";
   useImperativeHandle(ref, () => ({ act: (input) => open.current?.act(input) }), []);
   useEffect(() => {
@@ -119,6 +119,14 @@ export function DeviceScreen({
               spellCheck={false}
               className="sr-only"
             />
+          )}
+          {isAsleep && phase === "shown" && (
+            <p
+              role="status"
+              className="pointer-events-none absolute inset-0 flex items-center justify-center p-6 text-center"
+            >
+              {isLive ? "The screen is off. Click to turn it on." : "The screen is off"}
+            </p>
           )}
           {(phase === "waiting" || phase === "ended") && (
             <div

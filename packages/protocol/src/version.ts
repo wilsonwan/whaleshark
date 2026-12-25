@@ -19,6 +19,7 @@ import { conversationSearchFeature } from "./session-search.ts";
 import { deviceInputFeature } from "./device-input.ts";
 import {
   deviceMakeFeature,
+  devicePhonesFeature,
   devicesFeature,
   deviceStartFeature,
   deviceUseFeature,
@@ -95,6 +96,7 @@ export const supportedFeatures: readonly string[] = [
   deviceUseFeature,
   deviceStartFeature,
   deviceMakeFeature,
+  devicePhonesFeature,
   fileNamesFeature,
   messageKeysFeature,
   goOnFeature,
@@ -246,6 +248,7 @@ export const serverFeatures: readonly string[] = [
   deviceUseFeature,
   deviceStartFeature,
   deviceMakeFeature,
+  devicePhonesFeature,
   fileNamesFeature,
   goOnFeature,
   projectPlacesFeature,

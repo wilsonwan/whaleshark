@@ -114,6 +114,7 @@ describe("client connection", () => {
           "device-use",
           "device-start",
           "device-make",
+          "device-phones",
           "file-names",
           "message-keys",
           "go-on",

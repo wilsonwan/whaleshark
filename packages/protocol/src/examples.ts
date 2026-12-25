@@ -5328,6 +5328,17 @@ const shownDevices = [
     state: "off",
     settings: { size: "tablet", version: "17", memory: 4 },
   },
+  {
+    id: "phone-1a2b3c4d5e",
+    name: "Pocket phone",
+    kind: "phone",
+    platform: "android",
+    version: "17",
+    state: "ready",
+    connection: "wifi",
+    mark: "00112233445566778899aabbccddeeff",
+    isAsleep: true,
+  },
 ];
 const deviceLists = [
   { tools: "ready", devices: shownDevices },

@@ -194,11 +194,15 @@ export interface TrackedDevice {
   serial: string;
   /** adb's own word, such as `device`, `offline` or `unauthorized`. */
   state: string;
+  /** Reached over the network and not by cable. */
+  isWireless: boolean;
 }
+
+const network = /:\d+$|\._adb(?:-tls-connect)?\._tcp\.?$/;
 
 export function readDevices(text: string): TrackedDevice[] {
   return text.split("\n").flatMap((line) => {
-    const [, serial, state] = /^(\S+)\s+(\S+)/.exec(line) ?? [];
-    return serial && state ? [{ serial, state }] : [];
+    const [, serial, state] = /^(.+\._tcp\.?|\S+)\s+(\S+)/.exec(line) ?? [];
+    return serial && state ? [{ serial, state, isWireless: network.test(serial) }] : [];
   });
 }

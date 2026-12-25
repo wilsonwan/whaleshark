@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
-import { Adb, AdbRefused, AdbUnreachable, type TrackedDevice } from "./adb.ts";
+import { Adb, AdbRefused, AdbUnreachable, readDevices, type TrackedDevice } from "./adb.ts";
 import { until } from "../terminals/test-terminals.ts";
 import { FakeAdb } from "./test-adb.ts";
 
@@ -43,7 +43,7 @@ describe("adb", () => {
     await until(() => lists.length === 1, "the first list");
     fake.set({ serial: "emulator-5554", state: "offline" });
     await until(() => lists.length === 2, "the second list");
-    expect(lists).toEqual([[], [{ serial: "emulator-5554", state: "offline" }]]);
+    expect(lists).toEqual([[], [{ serial: "emulator-5554", state: "offline", isWireless: false }]]);
     stop();
     await until(() => fake.trackers === 0, "the connection to end");
     expect(ended).toBe(0);
@@ -51,5 +51,25 @@ describe("adb", () => {
     await fake.close();
     await until(() => ended === 1, "the end to be told");
     await expect(adb.run("emulator-5554", "id")).rejects.toThrow(AdbUnreachable);
+  });
+
+  test("tells phones by cable from those over the network, also with a space in the name", () => {
+    const rows = [
+      "0A1B2C                 device usb:1-2 product:p model:P device:d transport_id:1",
+      "192.168.0.7:5555       offline transport_id:2",
+      "adb-0A1B2C-x1Y2z3._adb-tls-connect._tcp device product:p transport_id:3",
+      "adb-0A1B2C-x1Y2z3 (2)._adb-tls-connect._tcp unauthorized transport_id:4",
+      "",
+    ];
+    expect(readDevices(rows.join("\n"))).toEqual([
+      { serial: "0A1B2C", state: "device", isWireless: false },
+      { serial: "192.168.0.7:5555", state: "offline", isWireless: true },
+      { serial: "adb-0A1B2C-x1Y2z3._adb-tls-connect._tcp", state: "device", isWireless: true },
+      {
+        serial: "adb-0A1B2C-x1Y2z3 (2)._adb-tls-connect._tcp",
+        state: "unauthorized",
+        isWireless: true,
+      },
+    ]);
   });
 });

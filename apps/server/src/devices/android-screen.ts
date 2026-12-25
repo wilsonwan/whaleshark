@@ -6,8 +6,17 @@ const maxTextLength = 160;
 /** The size of the main display as it is turned now. Others, such as that of a video, come first. */
 export const sizeCommand = "dumpsys window displays | grep -E 'mDisplayId=|cur='";
 
+const mainScreen = (printed: string) => /mDisplayId=0\b([\s\S]*)/.exec(printed)?.[1] ?? "";
+
+/** Whether the screen lies on another side than the device was made for. */
+export function isOnItsSide(printed: string): boolean {
+  const [, width, height] = /\binit=(\d+)x(\d+)\b/.exec(mainScreen(printed)) ?? [];
+  const now = readSize(printed);
+  return Number(width) < Number(height) !== now.width < now.height;
+}
+
 export function readSize(printed: string): ScreenSize {
-  const [, main = ""] = /mDisplayId=0\b([\s\S]*)/.exec(printed) ?? [];
+  const main = mainScreen(printed);
   const [, width, height] = /\bcur=(\d{1,5})x(\d{1,5})\b/.exec(main) ?? [];
   if (!Number(width) || !Number(height))
     throw new DeviceRefused("The device does not say how large its screen is.");

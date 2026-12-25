@@ -2601,7 +2601,7 @@ A size out of bounds is `invalid_params`. Over a limit of terminals, `terminals.
 
 ## Devices
 
-A server that announces `devices` shows the screens of the devices of its computer live. It lists the Android emulators that run there and, when it announces `device-start`, those that are off. A client takes every `kind`, `platform` and `state` below, also those that the server does not send yet. The schemas refuse any other, so a new one comes only with a feature flag. Guests have no part in this.
+A server that announces `devices` shows the screens of the devices of its computer live. It lists the Android emulators that run there and, when it announces `device-start`, those that are off. With `device-phones` it also lists real phones, see [Real phones](#real-phones). A client takes every `kind`, `platform` and `state` below, also those that the server does not send yet. The schemas refuse any other, so a new one comes only with a feature flag. Guests have no part in this.
 
 | Method              | Params                                                                                    | Result                                                                |
 | ------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
@@ -2642,13 +2642,13 @@ A picture without flag 2 is one access unit of H.264 in Annex B form. A full one
 
 A server that announces `device-input` takes data frames for what the person does. Before that feature, a server skips them.
 
-| First byte | Then                                                                                                                                                                   |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 3, touch   | The phase in 1 byte: 0 down, 1 up, 2 move, 3 cancel. The finger in 1 byte, from 0 to 9. The place, 4 bytes.                                                            |
-| 4, scroll  | The place, 4 bytes. Then how far to the right and how far to the end, 2 bytes each with a sign, in 1/256 of a step of a mouse wheel, at most 16 steps.                 |
-| 5, key     | The key in 1 byte, by its place in `deviceKeys`, from 0 `back`, 1 `home` and 2 `recents` on. It is a whole press.                                                      |
-| 6, text    | UTF-8, at most 16 KiB. It goes to the field that has the focus on the device. Text that is not plain ASCII, or is over 300 bytes, goes through the device's clipboard. |
-| 7, rotate  | Nothing. The screen turns between upright and sideways. A new size follows.                                                                                            |
+| First byte | Then                                                                                                                                                                                                          |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 3, touch   | The phase in 1 byte: 0 down, 1 up, 2 move, 3 cancel. The finger in 1 byte, from 0 to 9. The place, 4 bytes.                                                                                                   |
+| 4, scroll  | The place, 4 bytes. Then how far to the right and how far to the end, 2 bytes each with a sign, in 1/256 of a step of a mouse wheel, at most 16 steps.                                                        |
+| 5, key     | The key in 1 byte, by its place in `deviceKeys`, from 0 `back`, 1 `home` and 2 `recents` on. It is a whole press.                                                                                             |
+| 6, text    | UTF-8, at most 16 KiB. It goes to the field that has the focus on the device. Text that no key of the device makes, or is over 300 bytes, goes through the device's clipboard, which then gets back its text. |
+| 7, rotate  | Nothing. The screen turns between upright and sideways. A new size follows.                                                                                                                                   |
 
 A place is two numbers of 2 bytes, from 0 at the left and top to 65535 at the right and bottom. The fingers of each transfer are its own. The server lifts those that are down, without a tap, when the transfer ends or its quality changes, and leaves out a finger that never went down. While the server sends images and no video, it does nothing with these frames. `encodeDeviceInput` makes them.
 
@@ -2674,6 +2674,20 @@ A server that announces `device-make` also makes emulators. `emulators.versions`
 `settings` are `size` (`small`, `phone`, `foldable` or `tablet`), `version` (one of `emulators.versions`) and maybe `memory`, which is 2, 4 or 6 GB. Without `memory`, the server takes what fits the computer. A device that has `settings` was made by the server. Only such a device can be changed and deleted, and any other is `failed`. The server gives it its name.
 
 `devices.change` stops an emulator that runs and starts it again, so it answers with the id that `devices.start` would. Another version of Android removes the apps and data on it. `devices.delete` stops it first.
+
+### Real phones
+
+A server that announces `device-phones` also lists the phones that its computer reaches, whatever their state. A phone is there once, also when the computer reaches it in two ways. More fields say how it is:
+
+| Field        | Meaning                                                                                                                                                       |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connection` | `cable` or `wifi`. Absent on an emulator.                                                                                                                     |
+| `isAsleep`   | True when the screen is off. It is known only while a connection shows the phone or an agent uses it. The next touch, key or text turns the screen on.        |
+| `mark`       | By this, an app that runs on the device itself finds it in the list, so that it does not show the device to itself. An emulator that runs has a mark as well. |
+
+`mark` is the first 32 hexadecimal digits, in small letters, of the SHA-256 of `whaleshark `, with the space, and the text of the file `/proc/sys/kernel/random/boot_id` without the end of its line. An app may read that file. It is another one each time the device starts.
+
+Showing a phone does not turn its screen on. When nobody shows or uses it any more, the server undoes a turn that came from here.
 
 ### Agents and the person
 

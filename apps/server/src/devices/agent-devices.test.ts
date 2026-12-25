@@ -8,7 +8,7 @@ import { TestClock } from "../test-sessions.ts";
 import { AgentDevices } from "./agent-devices.ts";
 import { Devices } from "./devices.ts";
 import type { ScreenItem } from "./platform.ts";
-import { FakePlatform, item, pixel, roomy } from "./test-platform.ts";
+import { FakePlatform, item, phone, pixel, roomy } from "./test-platform.ts";
 
 function setup(...devices: Device[]) {
   const platform = new FakePlatform();
@@ -50,6 +50,19 @@ describe("an agent finds its device", () => {
     await agent.act({ ...call, device: second.id }, { type: "key", key: "home" });
     await agent.act(call, { type: "key", key: "back" });
     expect(platform.done.map(({ device }) => device)).toEqual([second.id, second.id]);
+  });
+
+  test("and a real phone only by its id", async () => {
+    const both = setup(pixel, phone);
+    expect((await both.agent.read(both.call)).device.id).toBe(pixel.id);
+    const { agent, call } = setup(phone);
+    await expect(agent.read(call)).rejects.toThrow("Only a real phone of the person is ready");
+    await agent.act({ ...call, device: phone.id }, { type: "key", key: "home" });
+    expect((await agent.read(call)).device.id).toBe(phone.id);
+    const closed = setup({ ...phone, state: "unauthorized" });
+    await expect(closed.agent.read({ ...closed.call, device: phone.id })).rejects.toThrow(
+      "Ask the person to say yes on the phone",
+    );
   });
 
   test("and hears why there is none", async () => {

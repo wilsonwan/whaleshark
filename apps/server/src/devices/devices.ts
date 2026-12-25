@@ -20,6 +20,7 @@ import { DeviceUses } from "./device-use.ts";
 import { EmulatorStarts, type ComputerMemory } from "./emulator-starts.ts";
 import { Fingers } from "./fingers.ts";
 import { PictureLine } from "./picture-line.ts";
+import { PhoneCare } from "./phone-care.ts";
 import type { DevicePlatform } from "./platform.ts";
 import { SharedVideo } from "./shared-video.ts";
 import { stillVideo } from "./stills.ts";
@@ -64,6 +65,8 @@ export class Devices {
   readonly #slowUntil = new Map<string, number>();
   readonly uses: DeviceUses;
   readonly starts: EmulatorStarts;
+  /** Undefined for a platform without real phones. */
+  readonly #care: PhoneCare | undefined;
   #found: DeviceList | undefined;
   #list: DeviceList | undefined;
   #stopFollowing: (() => void) | undefined;
@@ -77,15 +80,25 @@ export class Devices {
         [...this.#views].some((view) => view.device === device && view.fingers.areDown),
       changed: () => this.#tell(),
     });
+    const isViewed = (device: string) => [...this.#views].some((view) => view.device === device);
+    const isUsedByAgent = (device: string) => this.uses.of(device) !== undefined;
     this.starts = new EmulatorStarts({
       ...options,
       emulators: options.platform.emulators,
       follow: (changed) => this.follow(changed),
-      isUsed: (device) =>
-        this.uses.of(device) !== undefined ||
-        [...this.#views].some((view) => view.device === device),
+      isUsed: (device) => isUsedByAgent(device) || isViewed(device),
       changed: () => this.#tell(),
     });
+    const { phones } = options.platform;
+    this.#care =
+      phones &&
+      new PhoneCare({
+        clock: options.clock,
+        phones,
+        isViewed,
+        isUsedByAgent,
+        changed: () => this.#tell(),
+      });
   }
 
   get platform(): DevicePlatform {
@@ -124,11 +137,13 @@ export class Devices {
 
   #tell(): void {
     if (!this.#found) return;
+    this.#care?.check(this.#found.devices);
     const next = this.starts.shown({
       ...this.#found,
       devices: this.#found.devices.map((device) => {
         const use = this.uses.of(device.id);
-        return use ? { ...device, use } : device;
+        const isAsleep = this.#care?.isAsleep(device.id);
+        return { ...device, ...(use && { use }), ...(isAsleep && { isAsleep }) };
       }),
     });
     if (isDeepStrictEqual(next, this.#list)) return;
@@ -158,6 +173,7 @@ export class Devices {
       if (own.length >= maxConnectionDeviceViews || this.#views.size >= maxServerViews)
         throw new MethodError(errorCode.limitReached, "Too many devices are shown already.");
       const view = this.#open(params, call, stop);
+      this.#tell();
       const isSlow = (this.#slowUntil.get(view.device) ?? 0) > this.#options.clock.now();
       call.afterReply(() =>
         this.#show(view, isSlow && view.quality === "high" ? "low" : view.quality),
@@ -216,10 +232,10 @@ export class Devices {
   async stop(): Promise<void> {
     for (const view of this.#views) this.#remove(view);
     this.uses.stop();
-    const closed = this.starts.close();
+    const closed = [this.starts.close(), this.#care?.stop() ?? Promise.resolve()];
     this.#watchers.clear();
     this.#unfollow();
-    await closed;
+    await Promise.all(closed);
   }
 
   #unfollow(): void {
