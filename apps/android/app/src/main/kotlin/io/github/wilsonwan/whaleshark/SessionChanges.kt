@@ -9,8 +9,8 @@ import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.BranchCommit
 import io.github.wilsonwan.whaleshark.protocol.BranchCommits
-import io.github.wilsonwan.whaleshark.protocol.GIT_COMMITS
 import io.github.wilsonwan.whaleshark.protocol.ForgeDiff
+import io.github.wilsonwan.whaleshark.protocol.GIT_COMMITS
 import io.github.wilsonwan.whaleshark.protocol.GitEntry
 import io.github.wilsonwan.whaleshark.protocol.GitEntryKind
 import io.github.wilsonwan.whaleshark.protocol.GitSide
@@ -148,18 +148,25 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
 
     var history by mutableStateOf(false)
         private set
+
     var page by mutableStateOf<BranchCommits?>(null)
         private set
+
     var selected by mutableStateOf<BranchCommit?>(null)
         private set
+
     var commitFiles by mutableStateOf<List<GitEntry>?>(null)
         private set
+
     var moreFiles by mutableStateOf(false)
         private set
+
     var historyFailure by mutableStateOf<String?>(null)
         private set
+
     var readingHistory by mutableStateOf(false)
         private set
+
     private var historyTask: Job? = null
     private var retryMore = false
 
@@ -200,30 +207,33 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         readingHistory = false
         if (returningToList) return
         readingHistory = true
-        historyTask = machine.scope.launch {
-            if (commit == null) {
-                readCommits(connection, more)
-            } else {
-                when (val result = machine.actions.branchChanges(connection, session, commit.id)) {
-                    is SessionResult.Failure -> historyFailure = result.displayMessage()
-                    is SessionResult.Success -> {
-                        val changed = result.value
-                        moreFiles = changed.more
-                        commitFiles =
-                            changed.files.map { file ->
-                                GitEntry(
-                                    GitEntryKind.CHANGED,
-                                    file.path,
-                                    submodule = false,
-                                    unstaged = file.change,
-                                )
-                            }
-                        readFiles()
+        historyTask =
+            machine.scope.launch {
+                if (commit == null) {
+                    readCommits(connection, more)
+                } else {
+                    when (
+                        val result = machine.actions.branchChanges(connection, session, commit.id)
+                    ) {
+                        is SessionResult.Failure -> historyFailure = result.displayMessage()
+                        is SessionResult.Success -> {
+                            val changed = result.value
+                            moreFiles = changed.more
+                            commitFiles =
+                                changed.files.map { file ->
+                                    GitEntry(
+                                        GitEntryKind.CHANGED,
+                                        file.path,
+                                        submodule = false,
+                                        unstaged = file.change,
+                                    )
+                                }
+                            readFiles()
+                        }
                     }
                 }
+                readingHistory = false
             }
-            readingHistory = false
-        }
     }
 
     fun retryHistory() = browse(selected, more = retryMore)
@@ -232,17 +242,20 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         retryMore = more
         val before = page
         val old = before?.commits.orEmpty()
-        when (val result = machine.actions.commits(connection, session, if (more) old.size else 0)) {
+        when (
+            val result = machine.actions.commits(connection, session, if (more) old.size else 0)
+        ) {
             is SessionResult.Failure -> historyFailure = result.displayMessage()
             is SessionResult.Success -> {
                 historyFailure = null
                 val next = result.value
                 val overlap = next.commits.indexOfFirst { it.id == old.firstOrNull()?.id }
-                page = when {
-                    more -> next.copy(commits = (old + next.commits).distinctBy { it.id })
-                    before == null || overlap < 0 -> next
-                    else -> before.copy(commits = next.commits.take(overlap) + old)
-                }
+                page =
+                    when {
+                        more -> next.copy(commits = (old + next.commits).distinctBy { it.id })
+                        before == null || overlap < 0 -> next
+                        else -> before.copy(commits = next.commits.take(overlap) + old)
+                    }
             }
         }
     }
@@ -335,10 +348,11 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
             val connection = source ?: return
             if (selected == null) {
                 historyTask?.cancel()
-                historyTask = machine.scope.launch {
-                    readCommits(connection, more = false)
-                    readingHistory = false
-                }
+                historyTask =
+                    machine.scope.launch {
+                        readCommits(connection, more = false)
+                        readingHistory = false
+                    }
             }
             return
         }
@@ -378,7 +392,8 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
             val commit = selected?.id
             for (side in if (commit == null) entry.sides else listOf(GitSide.COMMIT)) {
                 val old = entry.oldPath.takeIf { side == GitSide.STAGED }
-                val result = machine.actions.gitDiff(connection, session, entry.path, side, old, commit)
+                val result =
+                    machine.actions.gitDiff(connection, session, entry.path, side, old, commit)
                 when (result) {
                     is SessionResult.Failure -> failed = result.displayMessage()
                     is SessionResult.Success -> sides += side to result.value

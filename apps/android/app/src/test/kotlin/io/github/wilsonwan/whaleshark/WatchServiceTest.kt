@@ -8,7 +8,12 @@ import android.content.Intent
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.protocol.AppInfo
+import io.github.wilsonwan.whaleshark.protocol.NoticeRequest
+import io.github.wilsonwan.whaleshark.protocol.SessionNotice
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.Turn
+import io.github.wilsonwan.whaleshark.watch.NoticeDelivery
+import io.github.wilsonwan.whaleshark.watch.sessionData
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
@@ -228,8 +233,8 @@ class WatchServiceTest : ShellFixture() {
             "m",
             "office",
             directory,
-            io.github.wilsonwan.whaleshark.protocol.SessionNotice("1", "s1", "finished", null, 1),
-            io.github.wilsonwan.whaleshark.watch.NoticeDelivery.ALERT,
+            SessionNotice("1", "s1", "finished", null, 1),
+            NoticeDelivery.ALERT,
             null,
         )
         val tap = shadowOf(active.single { it.id == 1 }.notification.contentIntent).savedIntent
@@ -252,6 +257,82 @@ class WatchServiceTest : ShellFixture() {
         compose.onNodeWithText("This session no longer exists.").assertExists()
         owner.tap(Opening(NoticeDestination("gone", "s1")))
         awaitTag("search")
+    }
+
+    private suspend fun TestScope.answerWhileAnotherSessionRuns(): FakeMachine {
+        grant()
+        val fake = openList()
+        fake.setState("working", "s2")
+        promote()
+        fake.play("s1", Turn.APPROVAL)
+        testScheduler.runCurrent()
+        val snapshot = fake.directory.snapshot.value
+        val request = checkNotNull(snapshot.sessionData("s1")?.request)
+        owner.notices.show(
+            "m",
+            "office",
+            snapshot,
+            SessionNotice("1", "s1", "needs-you", NoticeRequest(request.id, request.kind), 1),
+            NoticeDelivery.ALERT,
+            null,
+        )
+        owner.refresh()
+        testScheduler.runCurrent()
+        val notice = active.single { it.id == 1 }.notification
+        owner.notices.answer(shadowOf(notice.actions.first().actionIntent).savedIntent)
+        testScheduler.runCurrent()
+        return fake
+    }
+
+    @Test
+    fun hidingAStepDuringAnOutageKeepsTheResultDeadline() = runTest {
+        val fake = answerWhileAnotherSessionRuns()
+        val row = FakeMachine.session("s1")
+        val data = buildJsonObject {
+            row.getValue("data").jsonObject.forEach { (k, v) -> put(k, v) }
+            put("state", "working")
+            putJsonObject("line") {
+                put("kind", "step")
+                put("text", "Editing a file")
+            }
+        }
+        fake.change(JsonObject(row + ("data" to data)))
+        testScheduler.runCurrent()
+        owner.refresh()
+        fun text() =
+            active
+                .single { it.id == 1 }
+                .notification
+                .extras
+                .getCharSequence(Notification.EXTRA_TEXT)
+        assertEquals("Editing a file", text())
+        fake.setState("idle")
+        fake.disconnect(MachineState.Reconnecting(Long.MAX_VALUE, "No route"))
+        app.elapsed = 4_999
+        owner.refresh()
+        assertEquals(5_000L, owner.notices.due)
+        owner.updateSetup { copy(asks = false) }
+        assertEquals("Working", text())
+        assertEquals(5_000L, owner.notices.due)
+        app.elapsed++
+        owner.refresh()
+        assertFalse(active.any { it.id == 1 })
+    }
+
+    @Test
+    fun waitingForAResultEndsDuringAnOutageWhileAnotherSessionRuns() = runTest {
+        val fake = answerWhileAnotherSessionRuns()
+        fake.setState("idle")
+        assertEquals(5_000L, owner.notices.due)
+        fake.disconnect(MachineState.Reconnecting(Long.MAX_VALUE, "No route"))
+        app.elapsed = 4_999
+        owner.refresh()
+        assertEquals(5_000L, owner.notices.due)
+        app.elapsed++
+        owner.refresh()
+        assertTrue(owner.running)
+        assertNull(owner.notices.due)
+        assertFalse(active.any { it.id == 1 })
     }
 
     @Test

@@ -174,8 +174,11 @@ internal class WidgetDrawing(val context: Context, val now: Long) {
 }
 
 /** Whether titles stay out of the widgets, for the app lock or as notices do not show texts. */
-private fun hidesTitles(context: Context) =
-    storedLock(context).enabled || !WatchFiles(context.noBackupFilesDir, 0).setup().asks
+private fun hidesTitles(context: Context): Boolean {
+    val app = context.applicationContext as? WhalesharkApp
+    val settings = app?.lock?.settings?.value ?: storedLock(context)
+    return settings.enabled || !WatchFiles(context.noBackupFilesDir, 0).setup().asks
+}
 
 /** Draws the home screen widgets from what the app last stored. */
 internal class Widgets(
@@ -207,13 +210,15 @@ internal class Widgets(
     /** Reads files, so it does not belong on the main thread. */
     fun render() = synchronized(guard) { draw(store.read()) }
 
+    fun shownSessions(state: WidgetState) =
+        if (hides()) state.sessions.copy(items = state.sessions.items.map { it.masked() })
+        else state.sessions
+
     private fun draw(state: WidgetState, chosen: Map<Int, WidgetChoice> = choices.read()) {
         val drawing = WidgetDrawing(context, now())
         val sessions = ids(SessionsWidget::class.java)
         if (sessions.isNotEmpty()) {
-            val shown =
-                if (hides()) state.sessions.copy(items = state.sessions.items.map { it.masked() })
-                else state.sessions
+            val shown = shownSessions(state)
             for (id in sessions) manager.updateAppWidget(
                 id,
                 drawing.sessions(id, shown, chosen[id] ?: WidgetChoice()),
