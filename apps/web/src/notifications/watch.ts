@@ -49,6 +49,8 @@ export function watchNotifications(
     | null,
   openKey: () => string | undefined,
   missing: () => void,
+  /** Shows the guests that a notice about one or about all of them is of. */
+  openGuests: (guest: string) => void = () => {},
 ) {
   const support = notificationSupport(desktop);
   let badgeEnabled = readSavedSetting("notify.badge");
@@ -359,7 +361,9 @@ export function watchNotifications(
         showView({ kind: "schedules", machine: key.slice(0, slash), id });
         return;
       }
-      if (key.startsWith(guestKey, slash + 1) || key.startsWith(changeKey, slash + 1)) return;
+      if (key.startsWith(guestKey, slash + 1))
+        return openGuests(key.slice(slash + 1 + guestKey.length));
+      if (key.startsWith(changeKey, slash + 1)) return;
       const { source, session } = resolve(key);
       if (!source) return;
       shown.delete(key);

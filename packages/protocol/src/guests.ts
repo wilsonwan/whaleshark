@@ -109,7 +109,14 @@ const outsideSchema = z.object({
   /** The name that the person agreed to. */
   name: publicName.optional(),
   /** What the person should know while guests are let in, in words for the person. */
-  notes: z.array(boundedText(400)).max(5),
+  notes: z
+    .array(
+      z.object({
+        text: boundedText(400),
+        /** Whether the person has to do something. */ act: z.boolean(),
+      }),
+    )
+    .max(5),
   /** Whether this computer holds a sign-in to Tailscale, which `forget` ends. */
   signedIn: z.boolean(),
 });

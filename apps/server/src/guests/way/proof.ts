@@ -8,6 +8,8 @@ import type { WayAnswer, WayOrder } from "./wire.ts";
 export const proofEveryMs = 5 * 60_000;
 export const visitAgainMs = 10_000;
 const visits = 3;
+export const unansweredVisits = 10;
+const noAnswer = new Set(["unreachable", "unanswered"]);
 const answerMs = 30_000;
 const askMs = 10_000;
 
@@ -50,6 +52,8 @@ export interface ProverOptions {
   send: (order: WayOrder) => void;
   /** Tells the page for guests what to answer. */
   expect: (secret: Secret) => void;
+  /** Whether guests are let in now, so that a visit without any answer is made more often. */
+  isOpen: boolean;
   /** Whether everything is as it must be. False comes only after every visit failed. */
   done: (isRight: boolean) => void;
 }
@@ -71,6 +75,10 @@ export class Prover {
 
   start(): void {
     this.#visit = 0;
+    this.#look();
+  }
+
+  #look(): void {
     this.#wait(answerMs, () => this.#end(false));
     this.#options.send({ kind: "look", n: ++this.#n });
   }
@@ -81,15 +89,17 @@ export class Prover {
     this.#go();
   }
 
-  visited({ n, got }: Extract<WayAnswer, { kind: "visited" }>): void {
+  visited({ n, got, problem }: Extract<WayAnswer, { kind: "visited" }>): void {
     if (n !== this.#n || !this.#secret) return;
     const text = Buffer.from(got ?? "", "base64").toString("latin1");
     const isRight =
       text.startsWith("HTTP/1.1 200 ") && text.endsWith(`\r\n\r\n${this.#secret.word}`);
     this.#secret = undefined;
     if (isRight) return this.#end(true);
-    if (this.#visit >= visits) return this.#end(false);
-    this.#wait(visitAgainMs, () => this.#go());
+    const isUnanswered = got === undefined && noAnswer.has(problem ?? "");
+    const most = isUnanswered && this.#options.isOpen ? unansweredVisits : visits;
+    if (this.#visit >= most) return this.#end(false);
+    this.#wait(visitAgainMs, () => (this.#visit < visits ? this.#go() : this.#look()));
   }
 
   stop(): void {

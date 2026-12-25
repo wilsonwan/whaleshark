@@ -10,12 +10,11 @@ import {
   type Params,
 } from "@whaleshark/protocol";
 import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop";
+import { createHubChoice, createHubComputers } from "../hub";
 import type { HubWay, MachineSummary, TrustedWay } from "../machines";
 import { createKept, type Kept } from "../saved-settings";
-import { localSummary, sshSummary } from "../test/machines";
-import { connectedState } from "../test/server";
-import { createHubChoice } from "./choice";
-import { createHubComputers } from "./computers";
+import { localSummary, sshSummary } from "./machines";
+import { connectedState } from "./server";
 
 export const idOf = (index: number) => `${index}f0e8c52-7a3b-4d69-9c1e-0b2a4d6f8e10`;
 const keyOf = (index: number) => `ssh-ed25519 ${"A".repeat(67)}${index}`;
@@ -38,7 +37,12 @@ export function memoryStorage(): Storage {
   };
 }
 
-const features = [hubFeature, hubReachFeature, otherComputersFeature, savedSettingsFeature];
+export const hubFeatures = [
+  hubFeature,
+  hubReachFeature,
+  otherComputersFeature,
+  savedSettingsFeature,
+];
 
 export type Computer = ReturnType<typeof testComputer>;
 
@@ -50,7 +54,7 @@ export function testComputer(index: number, name: string, isLocal = false) {
   const events = new Set<(event: ServerEventMessage) => void>();
   const asked: { method: MethodName; params: unknown }[] = [];
   let count = 1;
-  let state: ServerState = connectedState(1, "1.0.0", features, connection);
+  let state: ServerState = connectedState(1, "1.0.0", hubFeatures, connection);
   let hub: HubState = { hub: null, stays: "on", removed: [] };
   const answers: Partial<Record<MethodName, (params: never) => object>> = {
     "hub.subscribe": () => hub,
@@ -146,11 +150,11 @@ export function testComputer(index: number, name: string, isLocal = false) {
       for (const listener of events)
         listener({ ...event, kind: "event", connection: on } as ServerEventMessage);
     },
-    connect: (announced = features) =>
+    connect: (announced: string[] = hubFeatures) =>
       setState(connectedState(++count, "1.0.0", announced, connection)),
     connectThroughHub: () =>
       setState({
-        ...connectedState(++count, "1.0.0", features, connection),
+        ...connectedState(++count, "1.0.0", hubFeatures, connection),
         throughHub: true,
       } as ServerState),
     disconnect: () => setState({ state: "connecting", socket: "", machine: connection }),

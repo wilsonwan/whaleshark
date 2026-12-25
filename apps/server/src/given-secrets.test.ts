@@ -4,7 +4,7 @@ import { describe, expect, test } from "vite-plus/test";
 import { GivenSecrets, maxGivenSecrets, secretMark } from "./given-secrets.ts";
 import { quote } from "./log.ts";
 
-const value = "tok-4f9a2c7e";
+const value = "tok-wjqzvkxu";
 const awkward = 'pa"ss\\wörd-7';
 
 function holding(...values: string[]): GivenSecrets {
@@ -183,9 +183,9 @@ describe("scrubbing an item's content", () => {
 
 describe("the end of a text that could be the start of a value", () => {
   test.each([
-    ["the whole text, when it is the start", "tok-4f", 6],
-    ["only the longest suffix that is a start", "see tok-4f9a", 8],
-    ["nothing, when no suffix is a start", "see tok-4fzz", 0],
+    ["the whole text, when it is the start", "tok-wj", 6],
+    ["only the longest suffix that is a start", "see tok-wjqz", 8],
+    ["nothing, when no suffix is a start", "see tok-wjzz", 0],
     ["nothing, for the whole value", `see ${value}`, 0],
     ["one character", "see t", 1],
     ["nothing, for an empty text", "", 0],
@@ -206,15 +206,15 @@ describe("the end of a text that could be the start of a value", () => {
   });
 
   test("takes the longest start of any of the values", () => {
-    expect(holding(value, "other-value").heldTail("x tok-4 oth")).toBe(3);
-    expect(holding(value, "other-value").heldTail("x oth tok-4")).toBe(5);
+    expect(holding(value, "other-value").heldTail("x tok-w oth")).toBe(3);
+    expect(holding(value, "other-value").heldTail("x oth tok-w")).toBe(5);
   });
 
   test("holds nothing when nothing is given or the values were forgotten", () => {
     const secrets = holding(value);
     secrets.forget(1);
-    expect(secrets.heldTail("tok-4f")).toBe(0);
-    expect(new GivenSecrets().heldTail("tok-4f")).toBe(0);
+    expect(secrets.heldTail("tok-wj")).toBe(0);
+    expect(new GivenSecrets().heldTail("tok-wj")).toBe(0);
   });
 
   test("is left out of the output of a tool, and of no other field", () => {
@@ -223,7 +223,7 @@ describe("the end of a text that could be the start of a value", () => {
       tool: {
         kind: "command",
         command: "echo tok-",
-        output: "TOKEN=tok-4f",
+        output: "TOKEN=tok-wj",
         outputTruncated: false,
         exitCode: null,
       },
@@ -235,7 +235,7 @@ describe("the end of a text that could be the start of a value", () => {
       ...content,
       tool: { ...content.tool, output: "TOKEN=" },
     });
-    expect((content as { tool: { output: string } }).tool.output).toBe("TOKEN=tok-4f");
+    expect((content as { tool: { output: string } }).tool.output).toBe("TOKEN=tok-wj");
   });
 
   test("is left out of the text of a message or thinking, and of no other field", () => {
@@ -253,7 +253,7 @@ describe("the end of a text that could be the start of a value", () => {
   });
 
   test("returns the content itself when nothing is held, or when it has no text that grows", () => {
-    const content: ItemContent = { kind: "notice", text: "tok-4f" };
+    const content: ItemContent = { kind: "notice", text: "tok-wj" };
     expect(new GivenSecrets().withheld(content)).toBe(content);
     expect(holding(value).withheld(content)).toBe(content);
   });
@@ -269,7 +269,7 @@ describe("what the holder shows", () => {
       inspect({ live: { secrets } }, { depth: 10, showHidden: true }),
     ].join("\n");
     expect(shown).not.toContain(value);
-    expect(shown).not.toContain("4f9a2c7e");
+    expect(shown).not.toContain("wjqzvkxu");
     expect(shown).not.toContain("wörd");
   });
 });

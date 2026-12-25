@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from "vite-plus/test";
 import { createKept } from "../saved-settings";
 import { createHubChoice } from "./choice";
-import { idOf, memoryStorage } from "./test-hub";
+import { idOf, memoryStorage } from "../test/hub";
 
 let storage: Storage;
 beforeEach(() => (storage = memoryStorage()));

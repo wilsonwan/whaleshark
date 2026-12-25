@@ -31,7 +31,7 @@ export const texts = {
   leaving: "Signing out of Tailscale.",
   left: "This computer signed out of Tailscale. The device may still stand in the list of your network, where you can remove it.",
   notLeft:
-    "The sign-in was removed from this computer, but Tailscale could not be told. Remove the device whaleshark-guests from the list of your network.",
+    "The sign-out could not be finished. Remove the device whaleshark-guests from the list of your network.",
   again: "The way in from outside stopped working. It starts again in a moment.",
   notRight:
     "The check of the way in from outside failed, so it was closed. It is tried again in a moment.",

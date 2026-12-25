@@ -1,7 +1,7 @@
 import { hubMethods } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import { flush } from "../test/server";
-import { idOf, testHub, wayTo } from "./test-hub";
+import { idOf, testHub, wayTo } from "../test/hub";
 
 const stamp = (at: number) => ({ at, count: 0, by: "another-device" });
 const memberIds = (state: { members?: { computer: string }[] }) =>

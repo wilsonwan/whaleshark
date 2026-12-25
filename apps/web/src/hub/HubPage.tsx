@@ -21,7 +21,7 @@ import { UpdateHere, UpdateOf } from "../connection";
 
 const another = "Another computer";
 
-export function HubPage() {
+export function HubPage({ guests }: { guests?: ReactNode }) {
   const hub = useHub();
   return (
     <SettingsPageBody>
@@ -32,7 +32,7 @@ export function HubPage() {
         <GuideLink page="docs/hub.md">More about the hub</GuideLink>
       </p>
       {hub ? (
-        <Hub hub={hub} />
+        <Hub hub={hub} guests={guests} />
       ) : (
         <p className="text-muted">
           This window shows sample data. It is not connected to a server.
@@ -57,7 +57,7 @@ export function HubPage() {
   );
 }
 
-function Hub({ hub }: { hub: HubComputers }) {
+function Hub({ hub, guests }: { hub: HubComputers; guests: ReactNode }) {
   const [isShared] = useSavedSetting("sameEverywhere");
   const { computer, used, left } = useChosenHub(hub);
   const picture = useHubPicture(hub);
@@ -95,6 +95,7 @@ function Hub({ hub }: { hub: HubComputers }) {
           />
           <Computers hub={hub} computer={used} picture={picture} />
           <Reaching hub={hub} computer={used} picture={picture} />
+          {guests}
         </>
       ) : null}
       {used === null || isChanging ? (

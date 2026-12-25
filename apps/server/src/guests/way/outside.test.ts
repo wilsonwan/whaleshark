@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, existsSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -18,7 +18,7 @@ import {
   slowCertificateMs,
   stepEveryMs,
 } from "./outside.ts";
-import { proofEveryMs, visitAgainMs } from "./proof.ts";
+import { proofEveryMs, unansweredVisits, visitAgainMs } from "./proof.ts";
 import { OutsideStore } from "./store.ts";
 import {
   goodProof,
@@ -266,6 +266,39 @@ test("one visit that fails is no reason to close", async () => {
   expect(outside.state.is).toBe("on");
   expect(launcher.ways).toHaveLength(1);
 });
+
+test("a visit that only gets no answer is made more often while it is open", async () => {
+  await open();
+  const { visited } = launcher.network;
+  launcher.network.visited = () => ({ problem: "unanswered" });
+  await pass(proofEveryMs);
+  for (let more = 1; more < unansweredVisits - 1; more++) await pass(visitAgainMs);
+  expect(way().orderOf("visit")).toHaveLength(unansweredVisits);
+  expect(outside.state.is).toBe("on");
+  launcher.network.visited = visited;
+  await pass(visitAgainMs);
+  expect(outside.state.is).toBe("on");
+  expect(launcher.ways).toHaveLength(1);
+
+  launcher.network.visited = () => ({ problem: "unreachable" });
+  await pass(proofEveryMs);
+  for (let more = 1; more < unansweredVisits; more++) await pass(visitAgainMs);
+  expect(outside.state).toMatchObject({ is: "busy", text: texts.notRight });
+});
+
+test.each(["certificate", "shut"])(
+  "a visit that ends with %s closes after three",
+  async (problem) => {
+    await open();
+    launcher.network.visited = () => ({ problem: "unanswered" });
+    await pass(proofEveryMs);
+    await pass(visitAgainMs);
+    expect(outside.state.is).toBe("on");
+    launcher.network.visited = () => ({ problem });
+    await pass(visitAgainMs);
+    expect(outside.state).toMatchObject({ is: "busy", text: texts.notRight });
+  },
+);
 
 test("each visit asks for a word of its own", async () => {
   await open();
@@ -526,7 +559,7 @@ test("what changes while a certificate is awaited is said, and nothing opens", a
 test("an address that does not answer from outside is said, and asked again", async () => {
   reaches = false;
   await open();
-  expect(outside.state.notes).toEqual([texts.unreachable]);
+  expect(outside.state.notes).toEqual([{ text: texts.unreachable, act: false }]);
   reaches = true;
   await pass(stepEveryMs);
   expect(outside.state).toMatchObject({ is: "on", notes: [] });
@@ -646,22 +679,29 @@ test("the end of the sign-in and of the 90 days are said two weeks before", asyn
   await open("anyone");
   way().runs({ until: clock.now() + 10 * dayMs });
   await settle();
-  expect(outside.state.notes).toEqual([expect.stringContaining("ends in 10 days")]);
+  expect(outside.state.notes).toEqual([
+    { text: expect.stringContaining("ends in 10 days"), act: true },
+  ]);
   way().runs();
   await settle();
   clock.time += oldAfterMs - 3 * dayMs;
-  expect(outside.state.notes).toEqual([expect.stringContaining("close in 3 days")]);
+  expect(outside.state.notes).toEqual([
+    { text: expect.stringContaining("close in 3 days"), act: true },
+  ]);
   outside.choose("network");
   await settle();
   clock.time += 4 * dayMs;
-  expect(outside.state).toMatchObject({ is: "on", notes: [texts.oldForNetwork] });
+  expect(outside.state).toMatchObject({
+    is: "on",
+    notes: [{ text: texts.oldForNetwork, act: true }],
+  });
 });
 
 test("many strangers are said, and do not close it", async () => {
   await open();
   turnedAway = crowdOfStrangers;
   await pass(60_000);
-  expect(outside.state).toMatchObject({ is: "on", notes: [texts.crowd] });
+  expect(outside.state).toMatchObject({ is: "on", notes: [{ text: texts.crowd, act: false }] });
   turnedAway = 0;
   await pass(11 * 60_000);
   expect(outside.state).toMatchObject({ is: "on", notes: [] });
@@ -770,6 +810,35 @@ test.each([
   await settle();
   expect(launcher.ways).toHaveLength(length);
   expect(existsSync(folder)).toBe(true);
+});
+
+test("a key that cannot be deleted stops no start, and the sign-out goes on after the next", async () => {
+  await open();
+  const device = join(folder, "device");
+  mkdirSync(device, { recursive: true });
+  writeFileSync(join(device, "key"), "made up");
+  launcher.network.play = (order) => order.kind === "sign-out";
+  outside.leave();
+  await settle();
+  outside.stop();
+  launcher.network.play = () => false;
+  source.there = false;
+  chmodSync(device, 0o500);
+  const next = again();
+  try {
+    next.begin();
+    expect(next.state).toMatchObject({ to: "here", is: "off", text: texts.notLeft });
+    expect(log.at(-1)).toBe("Could not delete the folder of the way for guests: EACCES");
+    expect(store.choice.isLeaving).toBe(true);
+    expect(() => next.choose("network")).toThrow(texts.notLeft);
+  } finally {
+    chmodSync(device, 0o700);
+  }
+  const last = again();
+  last.begin();
+  expect(last.state).toMatchObject({ is: "off", signedIn: false });
+  expect(store.choice.isLeaving).toBe(false);
+  expect(existsSync(folder)).toBe(false);
 });
 
 test("a sign-out waits for a program that is just ending", async () => {
