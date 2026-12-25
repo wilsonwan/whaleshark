@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.*
+import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.Delivery
 import io.github.wilsonwan.whaleshark.protocol.QueueEntry
 import java.io.File
@@ -36,13 +37,24 @@ internal data class UnsentMessage(
     val hidden: Boolean = false,
     /** The sent message whose place it takes, or null. */
     val replaces: String? = null,
+    /** Matching items seen before sending without a key, or null without a current view. */
+    val before: Set<String>? = null,
+    val sentWithKey: Boolean = false,
 ) {
     val text
         get() = content.excerpts.with(content.text)
 
     /** Whether the server has it as this. A server without keys gives it an id itself. */
-    fun isAs(id: String, text: String, at: Long) =
-        id == key || text == this.text && at >= this.at - CLOCK_GAP
+    fun isAs(id: String, text: String, at: Long, attachments: List<Attachment>) =
+        id == key ||
+            state != UnsentState.UNSURE &&
+                before?.contains(id) != true &&
+                text == this.text &&
+                at >= this.at - CLOCK_GAP &&
+                attachments.map { it.id } == content.files.map { it.attachment.id }
+
+    fun isIn(entry: QueueEntry) =
+        entry.from == null && isAs(entry.id, entry.text, entry.at, entry.attachments)
 
     fun asEntry() = QueueEntry(key, "follow-up", text, at, content.files.map { it.attachment })
 }
@@ -86,6 +98,13 @@ internal class Outbox(
         arriving = arriving.filterKeys { it.machine != id }
     }
 
+    suspend fun keepOnly(machines: Set<String>) {
+        val gone = entries.keys.map { it.machine }.toSet() - machines
+        if (gone.isEmpty()) return
+        gone.forEach(::removeMachine)
+        save()
+    }
+
     /** Puts the messages that the phone kept before those written since the app opened. */
     suspend fun load() = saving.withLock { read() }
 
@@ -96,24 +115,41 @@ internal class Outbox(
         for ((key, kept) in written) change(key) { new -> (kept + new).distinctBy { it.key } }
     }
 
-    /** Returns once the phone has what the outbox has now. */
-    suspend fun save() {
-        if (files == null) return
+    suspend fun store(key: DraftKey, change: (List<UnsentMessage>) -> List<UnsentMessage>) =
         saving.withLock {
             read()
+            val next = change(this[key])
+            if (files != null) {
+                try {
+                    withContext(io) { files.write(key, next) }
+                } catch (_: IOException) {
+                    return@withLock false
+                }
+                written += key to next
+            }
+            change(key, change)
+            true
+        }
+
+    /** Returns the places the phone could not save. */
+    suspend fun save(): Set<DraftKey> {
+        if (files == null) return emptySet()
+        return saving.withLock {
+            read()
             val next = entries
-            val done =
+            val failed =
                 withContext(io) {
-                    (written.keys + next.keys).filter { key ->
+                    (written.keys + next.keys).filterTo(mutableSetOf()) { key ->
                         try {
                             if (written[key] != next[key]) files.write(key, next[key].orEmpty())
-                            true
-                        } catch (_: IOException) {
                             false
+                        } catch (_: IOException) {
+                            true
                         }
                     }
                 }
-            written = written - done.toSet() + next.filterKeys { it in done }
+            written = (next - failed) + written.filterKeys { it in failed }
+            failed
         }
     }
 }
@@ -125,11 +161,12 @@ internal class OutboxFiles(folder: () -> File) {
     /** A file that cannot be read is removed. */
     fun read(): Map<DraftKey, List<UnsentMessage>> =
         folder
-            .listFiles()
-            .orEmpty()
+            .draftFiles()
             .mapNotNull { file ->
                 try {
-                    decode(Json.parseToJsonElement(file.readText()).jsonObject)
+                    decode(Json.parseToJsonElement(file.readText()).jsonObject).takeIf {
+                        file.name == draftFileName(it.first)
+                    }
                 } catch (_: IllegalArgumentException) {
                     null
                 } catch (_: NoSuchElementException) {
@@ -142,7 +179,8 @@ internal class OutboxFiles(folder: () -> File) {
     fun write(key: DraftKey, messages: List<UnsentMessage>) {
         val file = folder.resolve(draftFileName(key))
         if (messages.isEmpty()) {
-            file.delete()
+            if (!file.delete() && file.exists())
+                throw IOException("Could not remove the outbox file.")
             return
         }
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("No folder for the outbox.")
@@ -164,6 +202,8 @@ internal class OutboxFiles(folder: () -> File) {
                 put("archived", message.archived)
                 put("hidden", message.hidden || masked != message.content)
                 put("replaces", message.replaces)
+                if (message.sentWithKey) put("sentWithKey", true)
+                message.before?.let { ids -> putJsonArray("before") { ids.forEach { add(it) } } }
             }
         }
     }
@@ -182,6 +222,8 @@ internal class OutboxFiles(folder: () -> File) {
                     message.needed("archived").toBooleanStrict(),
                     message.needed("hidden").toBooleanStrict(),
                     message.text("replaces"),
+                    message["before"]?.jsonArray?.map { id -> id.jsonPrimitive.content }?.toSet(),
+                    message.text("sentWithKey") == "true",
                 )
             }
 }

@@ -64,6 +64,12 @@ internal data class SavedDraft(
 internal fun draftFileName(key: DraftKey) =
     "${UUID.nameUUIDFromBytes("${key.machine}\n${key.session ?: ""}".toByteArray())}.json"
 
+internal fun File.draftFiles() =
+    listFiles().orEmpty().filter { file ->
+        if (file.extension == "tmp") file.delete()
+        file.isFile && file.extension == "json"
+    }
+
 /** The unsent messages on this phone, one file for each. */
 internal class DraftFiles(folder: () -> File) {
     private val folder by lazy { folder().resolve("drafts") }
@@ -73,11 +79,12 @@ internal class DraftFiles(folder: () -> File) {
     /** The drafts, the one saved longest ago first. A file that cannot be read is removed. */
     fun read(): List<SavedDraft> =
         folder
-            .listFiles()
-            .orEmpty()
+            .draftFiles()
             .mapNotNull { file ->
                 try {
-                    decode(Json.parseToJsonElement(file.readText()).jsonObject)
+                    decode(Json.parseToJsonElement(file.readText()).jsonObject).takeIf {
+                        file.name == draftFileName(it.second.key)
+                    }
                 } catch (_: IllegalArgumentException) {
                     null
                 } catch (_: NoSuchElementException) {

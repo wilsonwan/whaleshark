@@ -249,6 +249,8 @@ internal class MachineSessions(
         return last?.until(directory) ?: directory
     }
 
+    fun heldFor(id: String) = composers[id]?.held
+
     fun composerFor(id: String, epoch: String?): ComposerState {
         val previous = composers[id]
         if (previous != null && previous.epoch == null && epoch != null) previous.follow(epoch)

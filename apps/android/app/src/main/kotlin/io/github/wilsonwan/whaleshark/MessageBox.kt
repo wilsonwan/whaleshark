@@ -161,7 +161,9 @@ internal fun MessageBox(
                             .then(if (grown) Modifier else Modifier.widen(12.dp)),
                         enabled,
                         if (recording) owner.listening() else placeholder,
-                        recording || (launcher && busy),
+                        recording ||
+                            (launcher && busy) ||
+                            (owner is ComposerState && owner.savingDraft),
                         focus,
                         left,
                         prediction.takeUnless { recording },

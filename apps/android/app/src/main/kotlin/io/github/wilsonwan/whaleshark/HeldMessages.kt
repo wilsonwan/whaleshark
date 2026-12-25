@@ -21,7 +21,7 @@ import kotlinx.coroutines.launch
 
 /** What the person does with the messages of a session that wait on this phone. */
 internal class HeldState(private val owner: ComposerState) {
-    private class Removal(val message: UnsentMessage, val after: List<String>)
+    private class Removal(val message: UnsentMessage)
 
     private val unsent
         get() = owner.machine.unsent
@@ -32,6 +32,11 @@ internal class HeldState(private val owner: ComposerState) {
     private val place = DraftKey(owner.machine.machineId, owner.id)
     private var removals by mutableStateOf<List<Removal>>(emptyList())
 
+    val lastRemovedAt
+        get() = removals.maxOfOrNull { it.message.at } ?: 0L
+
+    fun removedBefore(message: UnsentMessage) = removals.any { it.message.at < message.at }
+
     /** Whether the message that is being changed in the box is one of these. */
     val changes
         get() = outbox.has(place, owner.editing)
@@ -41,12 +46,10 @@ internal class HeldState(private val owner: ComposerState) {
         val here =
             (outbox.arriving(place) + outbox[place]).filter { message ->
                 (message.state.waits || message.delivery == Delivery.QUEUE) &&
-                    queue.none { message.isAs(it.id, it.text, it.at) }
+                    queue.none(message::isIn)
             }
-        return removals.foldRight(here) { gone, rows ->
-            val at = rows.indexOfFirst { it.key in gone.after }.takeIf { it >= 0 } ?: rows.size
-            rows.take(at) + gone.message + rows.drop(at)
-        }
+        if (removals.isEmpty()) return here
+        return (here + removals.map { it.message }).sortedBy { it.at }
     }
 
     /** What is on its way into the conversation, and not there yet. */
@@ -67,20 +70,22 @@ internal class HeldState(private val owner: ComposerState) {
 
     /** Removes [message], which [undo] can put back for [time] milliseconds. */
     fun remove(message: UnsentMessage, time: Long) {
-        val after = outbox[place].dropWhile { it.key != message.key }.drop(1).map { it.key }
-        val removal = Removal(message, after)
+        val removal = Removal(message)
         removals += removal
         unsent.remove(owner.id, message.key)
         owner.machine.scope.launch {
             delay(time)
-            removals -= removal
+            if (removal in removals) {
+                removals -= removal
+                unsent.send(owner.id)
+            }
         }
     }
 
     fun undo(message: UnsentMessage) {
         val removal = removals.find { it.message.key == message.key } ?: return
         removals -= removal
-        unsent.putBack(owner.id, removal.message, removal.after)
+        unsent.putBack(owner.id, message)
     }
 }
 
@@ -122,7 +127,9 @@ internal fun HeldMessages(controls: ComposerState, queue: List<QueueEntry>, room
                     when {
                         held.removed(message) -> RemovedRow(motion, entry.id) { held.undo(message) }
                         message.key == controls.editing ->
-                            EditedRow(motion, entry, !controls.dictating) { controls.stopEditing() }
+                            EditedRow(motion, entry, !controls.sending && !controls.dictating) {
+                                controls.stopEditing()
+                            }
                         else -> HeldRow(motion, controls, message, entry, time)
                     }
                 }
