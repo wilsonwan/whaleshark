@@ -1,4 +1,6 @@
-import { plainText } from "./clean-text.ts";
+import { GivenSecrets } from "./given-secrets.ts";
+import { answerForm, closingOf } from "./requests.ts";
+import { plainText, TextCleaner } from "./clean-text.ts";
 import { expect, test, describe } from "vite-plus/test";
 import { maxItemBytes, requestDetailsSchema, type Answer } from "@whaleshark/protocol";
 import type { AdapterEvent } from "./adapter.ts";
@@ -28,7 +30,7 @@ const question = {
 const allow: Answer = { kind: "approval", choice: "allow-once" };
 const deny: Answer = { kind: "approval", choice: "deny" };
 
-function setup(early = false, asksPerson?: (tool: string) => boolean) {
+function setup(early = false, asksPerson?: (tool: string) => boolean, clean = plainText) {
   const events: AdapterEvent[] = [];
   const report = (e: AdapterEvent) => events.push(e);
   const sent: Fields[] = [];
@@ -38,7 +40,7 @@ function setup(early = false, asksPerson?: (tool: string) => boolean) {
   const fail = (s: string) => errors.push(s);
   const state = { unread: 0 };
   const requests = new CodexRequests({
-    clean: plainText,
+    clean,
     report,
     fail,
     log: (s) => logs.push(s),
@@ -46,14 +48,14 @@ function setup(early = false, asksPerson?: (tool: string) => boolean) {
     asksPerson,
   });
   const mapping = new CodexMapping({
-    clean: plainText,
+    clean,
     report,
     drop: () => {},
     requests,
     overflow: () => fail("overflow"),
   });
   const rpc = new CodexRpc({
-    clean: plainText,
+    clean,
     write: (line) => sent.push(JSON.parse(line)),
     rawLog: (line) => raw.push(line),
     drop: () => {},
@@ -243,6 +245,28 @@ describe("Codex approvals", () => {
       expect(h.requests.retainedBytes).toBe(0);
     },
   );
+});
+
+test("a cleaned option matches the answer form and sends its original label", () => {
+  const secrets = new GivenSecrets();
+  secrets.add(1, "private-value");
+  secrets.add(1, "another-value");
+  const clean = new TextCleaner(secrets);
+  const h = setup(false, undefined, clean);
+  const options = ["private-value", "another-value"].map((label) => ({ label, description: "" }));
+  h.ask(userInput, { questions: [{ ...question, options }] });
+  const prompt = h.prompt();
+  if (prompt.kind !== "question") throw new Error("Expected a question");
+  const labels = prompt.questions[0]!.options.map(({ label }) => clean.whole(label));
+  const answers = [{ chosen: [labels[0]!], written: null }];
+  const answer: Answer = { kind: "question", answers };
+  expect(closingOf(answerForm(prompt), answer)).toEqual({ outcome: "answered", answers });
+  expect(labels).toEqual(["[secret]", "[secret] (2)"]);
+  h.answer(answer);
+  expect(h.sent[0]).toEqual({
+    id: 1,
+    result: { answers: { colour: { answers: ["private-value"] } } },
+  });
 });
 
 test("questions preserve ids even for object property names and a dismissal supplies no input", () => {
@@ -458,6 +482,32 @@ test("mismatched identities are refused without timeline entries", () => {
   expect(h.sent.every((r) => "error" in r)).toBe(true);
   expect(h.events).toEqual([]);
 });
+test("a nested worker can ask after activity confirms its parent", () => {
+  const h = setup();
+  const turn = { id: "run", status: "inProgress" };
+  h.notify("turn/started", { threadId: "worker1", turn });
+  h.notify("item/completed", {
+    threadId: "worker1",
+    turnId: "run",
+    item: {
+      id: "spawn",
+      type: "collabAgentToolCall",
+      tool: "spawnAgent",
+      senderThreadId: "worker1",
+      status: "completed",
+      receiverThreadIds: ["worker2"],
+      agentsStates: {},
+    },
+  });
+  h.notify("turn/started", { threadId: "worker2", turn });
+  h.notify("item/started", {
+    item: { id: "call", type: "subAgentActivity", kind: "started", agentThreadId: "worker1" },
+  });
+  h.ask(userInput, { threadId: "worker2", turnId: "run", questions: [question] });
+  expect(h.sent).toEqual([]);
+  expect(h.prompt()).toMatchObject({ questions: [{ text: "From a subagent. Colour?" }] });
+});
+
 test("64 verified children may ask, but never after their own turn ends", () => {
   const h = setup();
   for (let i = 0; i < 65; i++) {

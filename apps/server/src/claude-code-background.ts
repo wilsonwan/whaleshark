@@ -57,7 +57,7 @@ export class ClaudeCodeBackground {
   readonly #clock: SessionClock;
   #works: Work[] = [];
   #known = new Map<string, Known>();
-  #ends = new Map<string, BackgroundEnd>();
+  #ends = new Map<Work, BackgroundEnd>();
   #lastEnded: Work | undefined;
   #serial = 0;
 
@@ -98,7 +98,7 @@ export class ClaudeCodeBackground {
     const how = typeof status === "string" && Object.hasOwn(ends, status) && ends[status];
     if (!how) return;
     const work = this.#runningTask(id);
-    if (work) this.#ends.set(id, how);
+    if (work) this.#ends.set(work, how);
   }
 
   #started(id: string, message: Fields): void {
@@ -132,18 +132,21 @@ export class ClaudeCodeBackground {
     const now = this.#clock.now();
     let changed = false;
     for (const work of this.#works) {
+      if (!work.end && !ids.has(work.task) && !this.#ends.has(work))
+        this.#ends.set(work, "stopped");
+    }
+    for (const [work, how] of this.#ends) {
       if (work.end || ids.has(work.task)) continue;
-      work.end = { at: now, how: this.#ends.get(work.task) ?? "stopped" };
+      work.end = { at: now, how };
       this.#lastEnded = work;
       changed = true;
       work.ended?.();
     }
-    this.#ends.clear();
     for (const task of live) changed = this.#add(task, now) || changed;
     if (!changed) return;
-    const ended = this.#works.filter((work) => work.end);
-    const kept = new Set(ended.slice(-maxEnded));
-    this.#works = this.#works.filter((work) => !work.end || kept.has(work));
+    const ended = [...this.#ends.keys()].filter((work) => work.end);
+    for (const work of ended.slice(0, -maxEnded)) this.#ends.delete(work);
+    this.#works = this.#works.filter((work) => !work.end || this.#ends.has(work));
     this.#report();
   }
 

@@ -87,6 +87,43 @@ describe("the list", () => {
     expect(last()).toHaveLength(8);
   });
 
+  test("the first command stays first when it finishes after eight others", () => {
+    const { list, send, last } = setup();
+    list(shell);
+    for (let i = 0; i < 8; i++) {
+      list(shell, { ...shell, task_id: String(i) });
+      list(shell);
+    }
+    send("task_notification", { task_id: "shell", status: "completed" });
+    list();
+    expect(last()).toHaveLength(8);
+    expect(last()?.[0]).toMatchObject({ key: "background/1", end: { how: "done" } });
+    expect(last()?.[1]?.key).toBe("background/3");
+  });
+
+  test("commands removed together are kept in order of completion notifications", () => {
+    const { list, send, last, background } = setup();
+    const tasks = Array.from("ABCDEFGHI", (task_id) => ({
+      ...shell,
+      task_id,
+      description: task_id,
+    }));
+    list(...tasks);
+    for (const task_id of "BCDEFGHIA") send("task_notification", { task_id, status: "completed" });
+    list();
+    expect(last()?.map((work) => work.text)).toEqual(Array.from("ACDEFGHI"));
+    expect(background.takeLastEnded()).toMatchObject({ text: "A", end: { how: "done" } });
+  });
+
+  test("a completion survives a list that still includes the command", () => {
+    const { list, send, last } = setup();
+    list(shell);
+    send("task_notification", { task_id: "shell", status: "completed" });
+    list(shell, { ...shell, task_id: "other" });
+    list({ ...shell, task_id: "other" });
+    expect(last()?.[0]?.end?.how).toBe("done");
+  });
+
   test("an agent works in the background when its parent does", () => {
     const { background, list, send } = setup();
     list({ task_id: "agent", task_type: "local_agent", description: "Review" });

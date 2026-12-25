@@ -63,6 +63,7 @@ function describe1(
   seen = files(),
 ) {
   const described = describeCall(tool, input, options, seen, plainText);
+  if ("denial" in described) throw new Error(described.denial);
   expect(requestDetailsSchema.safeParse(described.details).success).toBe(true);
   return described;
 }
@@ -517,6 +518,25 @@ describe("the question tool", () => {
         answers: [{ chosen: ["Same (2)"], written: null }],
       }).result,
     ).toMatchObject({ updatedInput: { answers: { "Q?": "Same" } } });
+  });
+
+  test("repeated question text cannot overwrite an answer under a different header", () => {
+    const options = [{ label: "TypeScript" }, { label: "Python" }];
+    const questions = ["Frontend", "Backend"].map((header) => ({
+      header,
+      question: "Which language?",
+      options,
+    }));
+    const described = describeCall("AskUserQuestion", { questions }, {}, files(), plainText);
+    if ("call" in described) {
+      expect(
+        resultOf(described.call, {
+          kind: "question",
+          answers: options.map(({ label }) => ({ chosen: [label], written: null })),
+        }).result.behavior,
+      ).toBe("deny");
+    }
+    expect(described).toMatchObject({ denial: expect.stringContaining("rephrase") });
   });
 
   test("an answer is allowed with the input and one answer for each question, keyed by its text", () => {

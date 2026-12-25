@@ -852,6 +852,8 @@ class ClaudeCodeSession implements AdapterSession {
       this.#log("Cannot describe a call of Claude Code", error);
       return Promise.reject(toError(error));
     }
+    if ("denial" in described)
+      return Promise.resolve({ behavior: "deny", message: described.denial });
     return new Promise((resolve, reject) => {
       const withdraw = () => this.#withdrawn(key);
       options.signal.addEventListener("abort", withdraw, { once: true });

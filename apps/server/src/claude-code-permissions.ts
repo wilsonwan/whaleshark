@@ -8,7 +8,6 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import {
   maxOptionDescriptionLength,
-  maxOptionLabelLength,
   maxOptions,
   maxQuestionHeaderLength,
   maxQuestions,
@@ -89,7 +88,6 @@ const titles = new Map([
 ]);
 const questionTool = "AskUserQuestion";
 const unnamedTool = "(unnamed tool)";
-const noLabel = "(no label)";
 
 const maxSuggestions = 32;
 
@@ -161,10 +159,18 @@ export function describeCall(
   options: CallOptions,
   files: CallFiles,
   clean: TextCleaner,
-): Described {
+): Described | { denial: string; details?: never } {
   const fields = isObject(input) ? input : {};
   const questions = toolName === questionTool ? readQuestions(fields) : undefined;
-  if (questions !== undefined) return describeQuestions(fields, questions, clean);
+  if (questions !== undefined) {
+    if (new Set(questions.map((q) => q.text)).size !== questions.length) {
+      return {
+        denial:
+          "Answers are keyed by question text. Please rephrase repeated questions so each is unique.",
+      };
+    }
+    return describeQuestions(fields, questions, clean);
+  }
   const suggestions = offeredSuggestions(options);
   const name = toolName === "" ? unnamedTool : toolName;
   const choices: Approval["choices"] = [
@@ -339,7 +345,7 @@ function describeQuestions(input: Fields, read: ReadQuestion[], clean: TextClean
   for (const question of read) {
     const labels = new Map<string, string>();
     const options = question.options.map((option) => {
-      const label = uniqueLabel(clean.cut(option.label, maxOptionLabelLength), labels, clean);
+      const label = clean.optionLabel(option.label, labels);
       labels.set(label, option.label);
       return {
         label,
@@ -362,15 +368,6 @@ function describeQuestions(input: Fields, read: ReadQuestion[], clean: TextClean
     details: fit({ kind: "question", questions: shown }, clean),
     call: { kind: "question", input, questions },
   };
-}
-
-function uniqueLabel(base: string, taken: ReadonlyMap<string, string>, clean: TextCleaner): string {
-  let shown = base;
-  for (let number = 2; taken.has(shown); number++) {
-    const suffix = ` (${number})`;
-    shown = `${clean.cut(base, maxOptionLabelLength - suffix.length)}${suffix}`;
-  }
-  return shown === "" ? noLabel : shown;
 }
 
 function fit<D extends Approval | Questions>(details: D, clean: TextCleaner): D {
