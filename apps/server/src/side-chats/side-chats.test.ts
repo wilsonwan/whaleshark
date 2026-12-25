@@ -336,6 +336,24 @@ test("deleting can be undone, and a new chat takes the place of the old one", as
   await expect(items(first.id)).rejects.toMatchObject({ code: "not_found" });
 });
 
+test("undo leaves a newer chat answering its question", async () => {
+  const { agent, ask, open, send, items, session } = setup();
+  const id = await session();
+  const first = await open(id);
+  await send(first.id);
+  agent.report(done);
+  await ask("sideChats.delete", { chat: first.id });
+  const second = await open(id);
+  await send(second.id);
+  const undo = () => ask("sideChats.restore", { chat: first.id });
+  await expect(undo()).rejects.toMatchObject({ code: "conflict" });
+  expect(await open(id)).toMatchObject({ id: second.id, working: true });
+  agent.report(says("Still here."));
+  agent.report(done);
+  expect((await items(second.id)).at(-1)).toMatchObject({ kind: "agent", text: "Still here." });
+  await expect(undo()).rejects.toMatchObject({ code: "conflict" });
+});
+
 test("a follower is told of each change of the chat", async () => {
   const { agent, ask, open, send, session, states } = setup();
   const chat = await open(await session());

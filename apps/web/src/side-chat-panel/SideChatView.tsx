@@ -63,6 +63,8 @@ export function SideChatView({ session }: { session: Session }) {
   const written = text.trim() !== "" || excerpts.length > 0;
   const open = chat && !chat.deleted ? chat : undefined;
 
+  const canSend = open && !side.stale && !open.working && online && (written || recording);
+
   async function deliver() {
     const { text, excerpts } = draft.read();
     const message = withExcerpts(excerpts, text.trim());
@@ -78,8 +80,12 @@ export function SideChatView({ session }: { session: Session }) {
     });
   }
   const send = () => {
-    if (open?.working || !online || !(written || recording)) return;
-    finishBeforeSend(draft, session.agent, () => void deliver());
+    if (!canSend) return;
+    finishBeforeSend(
+      draft,
+      session.agent,
+      side.whileCurrent(() => void deliver()),
+    );
   };
 
   return (
@@ -115,7 +121,7 @@ export function SideChatView({ session }: { session: Session }) {
           {open.empty && (
             <Quiet>
               <p>{purpose}</p>
-              {open.costsMore && (
+              {open.costsMore && !open.working && (
                 <p className="text-small">
                   The first answer reads this long conversation again, so it costs more.
                 </p>
@@ -141,6 +147,11 @@ export function SideChatView({ session }: { session: Session }) {
         </Quiet>
       )}
       <div className="flex shrink-0 flex-col gap-1.5 px-3 pt-1 pb-3">
+        {open && !open.empty && open.costsMore && !open.working && (
+          <p className="text-small text-muted">
+            The next answer reads this long conversation again, so it costs more.
+          </p>
+        )}
         {replaced && (
           <p role="status" className="flex items-center gap-1 text-small text-muted">
             Earlier side chat deleted
@@ -180,7 +191,7 @@ export function SideChatView({ session }: { session: Session }) {
                     ? { kind: "stop", label: "Stop" }
                     : {
                         kind: "send",
-                        disabled: !online || !(written || recording),
+                        disabled: !canSend,
                         ...(recording && { hint: sendHints.words }),
                         ...(recording?.send && { working: sendWaits.words }),
                       }

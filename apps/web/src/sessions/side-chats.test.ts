@@ -98,3 +98,21 @@ test("a side chat of one of several machines keeps that machine in its ids", asy
   expect(seen).toHaveBeenLastCalledWith(expect.objectContaining({ id, deleted: true }));
   expect(await source.restoreSideChat(id)).toMatchObject({ ok: true, value: { id } });
 });
+
+test("undo in a sample session leaves a newer question alone", async () => {
+  const source = createMockSource({ projects: [], sessions: [session("s1")] });
+  const first = await source.openSideChat("s1");
+  if (!first.ok) throw new Error(first.failure.message);
+  await source.askSideChat(first.value.id, "Why?");
+  const second = await source.openSideChat("s1", true);
+  if (!second.ok) throw new Error(second.failure.message);
+  await source.askSideChat(second.value.id, "When?");
+  expect(await source.restoreSideChat(first.value.id)).toMatchObject({
+    ok: false,
+    failure: { code: "conflict" },
+  });
+  expect(await source.openSideChat("s1")).toMatchObject({
+    value: { id: second.value.id, working: true },
+  });
+  await source.stopSideChat(second.value.id);
+});
