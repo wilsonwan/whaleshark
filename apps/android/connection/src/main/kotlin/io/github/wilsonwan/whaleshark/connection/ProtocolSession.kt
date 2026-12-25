@@ -35,9 +35,11 @@ import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.HubMcp
 import io.github.wilsonwan.whaleshark.protocol.IMAGE_READ
+import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
+import io.github.wilsonwan.whaleshark.protocol.OtherServerException
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_PLACES
@@ -68,6 +70,7 @@ import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -99,8 +102,13 @@ internal sealed interface SessionEnd {
 
     data class PingUnanswered(override val message: String) : SessionEnd
 
+    data class OtherServer(override val message: String) : SessionEnd
+
     data class Ended(override val message: String) : SessionEnd
 }
+
+private fun Duration.seconds() =
+    inWholeMilliseconds.toBigDecimal().movePointLeft(3).stripTrailingZeros().toPlainString()
 
 private sealed interface Arrival {
     class Told(val event: Event) : Arrival
@@ -177,7 +185,7 @@ internal class ProtocolSession(
     private val client = ClientConnection(carrier::write, appVersion, features, ports)
     private val checking = visuals?.let { VisualChecking(client, it, ::readPage) }
     private val closedBecause = CompletableDeferred<SessionEnd>()
-    private val checks = Channel<Unit>(Channel.CONFLATED)
+    private val checks = Channel<Duration>(Channel.CONFLATED)
     private val undelivered = ArrayDeque<Arrival>()
     private val delivery = Mutex()
     private val freeCalls = Semaphore(MAX_CALLS)
@@ -193,10 +201,11 @@ internal class ProtocolSession(
 
     /**
      * Without a [directory] the server sends nothing that was not asked for. [greeted] is called
-     * after the server's hello.
+     * after the server's hello. The session ends when it is not the server [expected] by its id.
      */
     suspend fun start(
         directory: DirectoryStore?,
+        expected: String? = null,
         greeted: () -> Unit = {},
     ): ConnectionState.Open? {
         directory?.follow(client)
@@ -205,17 +214,33 @@ internal class ProtocolSession(
             client.state.first { it != ConnectionState.AwaitingHello } as? ConnectionState.Open
                 ?: return null
         greeted()
-        if (directory != null) subscribe(directory)
+        if (directory != null) subscribe(directory, expected)
+        else if (expected != null && describe()?.id != expected) end(otherServer())
         return open.takeIf { client.state.value is ConnectionState.Open }
     }
 
-    private suspend fun subscribe(directory: DirectoryStore) {
+    private suspend fun subscribe(directory: DirectoryStore, expected: String?) {
         try {
-            directory.subscribe()
+            directory.subscribe(expected = expected)
         } catch (_: CallException) {
             end(ended("The server on ${name()} did not send its directory."))
+        } catch (_: OtherServerException) {
+            end(otherServer())
         }
     }
+
+    private fun otherServer() =
+        SessionEnd.OtherServer(cutMessage("Another server answered than the one on ${name()}."))
+
+    /** What the server says about its computer now. An event tells each later change. */
+    suspend fun describe(): ListedComputer? =
+        Computers.subscribe().let { call ->
+            try {
+                call.method.result(client.call(call.method.name, call.params)).computer
+            } catch (_: CallException) {
+                null
+            }
+        }
 
     suspend fun read(
         events: MutableSharedFlow<Event>,
@@ -245,25 +270,23 @@ internal class ProtocolSession(
         } catch (_: CallException) {}
     }
 
-    fun check() {
-        checks.trySend(Unit)
+    fun check(limit: Duration = PING_LIMIT) {
+        checks.trySend(limit)
     }
 
     suspend fun answerChecks() {
-        for (check in checks) {
-            if (!answers())
+        for (limit in checks) {
+            if (!answers(limit))
                 end(
                     SessionEnd.PingUnanswered(
-                        cutMessage(
-                            "${name()} did not answer within ${PING_LIMIT.inWholeSeconds} seconds."
-                        )
+                        cutMessage("${name()} did not answer within ${limit.seconds()} seconds.")
                     )
                 )
         }
     }
 
     /** False when a `ping` got no reply in time. A connection that ended counts as answered. */
-    suspend fun answers() = withTimeoutOrNull(PING_LIMIT) { ping() } != null
+    suspend fun answers(limit: Duration = PING_LIMIT) = withTimeoutOrNull(limit) { ping() } != null
 
     suspend fun answerVisualChecks() {
         checking?.answer()

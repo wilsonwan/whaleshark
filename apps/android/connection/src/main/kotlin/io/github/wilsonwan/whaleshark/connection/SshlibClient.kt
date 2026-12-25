@@ -121,15 +121,6 @@ internal fun SocketChannel.connectAtOnce(address: InetSocketAddress) {
 
 internal class SocketNotOpened(val kind: UnreachableKind) : Exception(kind.name)
 
-/** Null when something accepts a TCP connection at [address], which is closed again at once. */
-internal suspend fun knockAt(address: Address): UnreachableKind? =
-    try {
-        SocketTransport.open(address).close()
-        null
-    } catch (e: SocketNotOpened) {
-        e.kind
-    }
-
 /** What SSH runs over. */
 internal interface SshSocket : Transport {
     val end: ConnectionEnd

@@ -23,16 +23,20 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Where SSH to a computer goes. On the one that is [throughHub] nobody is asked about a host key,
  * and a computer that was not reached is [AttachResult.Unreachable] however it failed. Once
  * [awaitHub] returns, the address has only [AttachLimits.connectBeforeHub] to answer.
+ *
+ * On the one that [isLearned] the server told the address. Only a host key that is known for an
+ * address of the connection itself is accepted there, and nobody is asked anything.
  */
 internal class Road(
     val client: SshClient,
     val throughHub: Boolean = false,
     val awaitHub: (suspend () -> Unit)? = null,
+    val isLearned: Boolean = false,
 )
 
 /**
- * Reaches the server of a machine through its `attach` command over SSH, one attempt to one address
- * at a time. Carriers it hands out run in [scope] and end when it is cancelled.
+ * Reaches the server of a machine through its `attach` command over SSH. Attempts that may ask the
+ * person run one at a time. Carriers it hands out run in [scope] and end when it is cancelled.
  */
 class Attacher(
     private val scope: CoroutineScope,
@@ -49,6 +53,9 @@ class Attacher(
     private val direct = Road(client)
     @Volatile private var kept: KeptSignIn? = null
 
+    internal fun road(isLearned: Boolean) =
+        if (isLearned) Road(client, isLearned = true) else direct
+
     /** Ends the connection that the person signed in to, if one is still kept. */
     internal suspend fun forgetSignIn() {
         val last = kept ?: return
@@ -62,6 +69,7 @@ class Attacher(
         required: HostKey?,
         road: Road,
     ): KeptSignIn? {
+        if (road.isLearned) return null
         val last = kept?.takeIf { it.address == address && !road.throughHub } ?: return null
         val pin =
             try {
@@ -85,6 +93,38 @@ class Attacher(
         name: () -> String = { entry.name },
         road: Road = direct,
         connecting: Connecting? = null,
+    ): Attachment =
+        if (road.isLearned || !person && kept?.address != address)
+            attachBeside(entry, address, name, road, connecting)
+        else attachAlone(entry, address, person, name, road, connecting)
+
+    /** Neither asks the person nor uses a [kept] sign-in, so several can run at once. */
+    private suspend fun attachBeside(
+        entry: MachineEntry,
+        address: Address,
+        name: () -> String,
+        road: Road,
+        connecting: Connecting?,
+    ): Attachment =
+        when (
+            val login = signIn(entry, address, person = false, road = road, connecting = connecting)
+        ) {
+            is Login.Refused -> Attachment(login.failure)
+            is Login.Ready -> {
+                val attempt = Attempt(entry, address, person = false, road, connecting)
+                val result = attempt.attach(login.connection, name)
+                attempt.note(result.classification())
+                Attachment(result, login.key, login.pinnedAt)
+            }
+        }
+
+    private suspend fun attachAlone(
+        entry: MachineEntry,
+        address: Address,
+        person: Boolean,
+        name: () -> String,
+        road: Road,
+        connecting: Connecting?,
     ): Attachment = oneAtATime.withLock {
         suspend fun attachOver(connection: SshConnection, signedIn: KeptSignIn?): AttachResult {
             val attempt = Attempt(entry, address, person, road, connecting)
@@ -103,13 +143,14 @@ class Attacher(
         }
         keptFor(entry, address, null, road)?.let { last ->
             val again = attachOver(last.forAttach(), last)
-            if (again !is AttachResult.Failed) return@withLock Attachment(again, last.key)
+            if (again !is AttachResult.Failed) return@withLock Attachment(again, last.key, address)
         }
         when (val login = signIn(entry, address, person, road = road, connecting = connecting)) {
             is Login.Refused -> Attachment(login.failure)
             is Login.Ready -> {
                 val last = login.kept
-                Attachment(attachOver(last?.forAttach() ?: login.connection, last), login.key)
+                val result = attachOver(last?.forAttach() ?: login.connection, last)
+                Attachment(result, login.key, login.pinnedAt)
             }
         }
     }
@@ -123,7 +164,7 @@ class Attacher(
         connecting: Connecting? = null,
     ): Login {
         keptFor(entry, address, required, road)?.let {
-            return Login.Ready(it.forSetup(), it.key, it)
+            return Login.Ready(it.forSetup(), it.key, address, it)
         }
         val attempt = Attempt(entry, address, person, road, connecting)
         attempt.note(if (person) "connecting for the person" else "connecting")
@@ -153,6 +194,7 @@ class Attacher(
 
         suspend fun run(required: HostKey?): Login {
             connecting?.enter(AppStep.REACH)
+            if (road.isLearned) return runLearned(required)
             val stored = withContext(Dispatchers.IO) { knownHosts.find(entry.id, address) }
             if (required != null && required != stored) {
                 return Login.Refused(
@@ -160,7 +202,7 @@ class Attacher(
                 )
             }
             val opened =
-                when (val first = open(stored)) {
+                when (val first = open(listOfNotNull(stored))) {
                     is Opened.UnknownHostKey -> {
                         if (!trusts(first.offered)) return Login.Refused(hostKeyUnknown())
                         note("the person trusted the host key")
@@ -168,19 +210,34 @@ class Attacher(
                             withContext(Dispatchers.IO) {
                                 knownHosts.trustIfUnknown(entry.id, address, first.offered)
                             }
-                        if (known == first.offered) open(known)
+                        if (known == first.offered) open(listOf(known))
                         else hostKeyChanged(known, first.offered)
                     }
                     else -> first
                 }
-            return when (opened) {
-                is Opened.UnknownHostKey -> Login.Refused(hostKeyUnknown())
-                is Opened.Failed -> Login.Refused(opened.failure)
-                is Opened.Connected -> authenticate(opened)
-            }
+            return signInTo(opened, mapOf())
         }
 
-        private suspend fun authenticate(opened: Opened.Connected): Login {
+        private suspend fun runLearned(required: HostKey?): Login {
+            val known =
+                withContext(Dispatchers.IO) {
+                    entry.addresses.mapNotNull { given ->
+                        knownHosts.find(entry.id, given)?.let { it to given }
+                    }
+                }
+            val pins = known.filter { (key) -> required in listOf(null, key) }
+            if (pins.isEmpty()) return Login.Refused(hostKeyUnknown())
+            return signInTo(open(pins.map { it.first }.distinct()), pins.reversed().toMap())
+        }
+
+        private suspend fun signInTo(opened: Opened, pinnedAt: Map<HostKey, Address>) =
+            when (opened) {
+                is Opened.UnknownHostKey -> Login.Refused(hostKeyUnknown())
+                is Opened.Failed -> Login.Refused(opened.failure)
+                is Opened.Connected -> authenticate(opened, pinnedAt[opened.key] ?: address)
+            }
+
+        private suspend fun authenticate(opened: Opened.Connected, pinnedAt: Address): Login {
             connecting?.enter(AppStep.SIGN_IN)
             var withKey: SshConnection? = null
             var stays: SshConnection? = null
@@ -194,10 +251,10 @@ class Attacher(
                 val ready = withKey ?: opened.connection
                 stays = ready
                 if (!signIn.askedPerson || withKey != null || road.throughHub)
-                    return Login.Ready(ready, opened.key)
+                    return Login.Ready(ready, opened.key, pinnedAt)
                 forgetSignIn()
                 val signedIn = KeptSignIn(ready, address, opened.key).also { kept = it }
-                return Login.Ready(signedIn.forSetup(), opened.key, signedIn)
+                return Login.Ready(signedIn.forSetup(), opened.key, pinnedAt, signedIn)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -243,17 +300,20 @@ class Attacher(
         private fun hostKeyUnknown() =
             AttachResult.NeedsPerson(NeedsPersonReason.HostKeyUnknown(address))
 
-        private suspend fun open(stored: HostKey?): Opened {
+        private suspend fun open(pins: List<HostKey>): Opened {
+            val type = pins.map { it.type }.distinct().singleOrNull()
             var exchanged: HostKey? = null
             var result: SshConnectResult? = null
             val settled =
                 try {
-                    withTimeoutOrNull(limits.connect) {
+                    withTimeoutOrNull(
+                        if (road.isLearned) limits.connectLearned else limits.connect
+                    ) {
                         beforeHub {
                             road.client
-                                .connect(address, stored?.type) { offered ->
+                                .connect(address, type) { offered ->
                                     exchanged = offered
-                                    offered == stored
+                                    offered in pins
                                 }
                                 .also { result = it }
                         }
@@ -269,18 +329,18 @@ class Attacher(
                 null -> Opened.Failed(AttachResult.Unreachable(address, UnreachableKind.TimeOut))
                 is SshConnectResult.Connected -> {
                     val key = exchanged
-                    if (key == null || key != stored) {
+                    if (key == null || key !in pins) {
                         withContext(NonCancellable) { settled.connection.close() }
                         broken()
                     } else Opened.Connected(settled.connection, key)
                 }
-                SshConnectResult.HostKeyRefused -> refusedHostKey(stored, exchanged)
+                SshConnectResult.HostKeyRefused -> refusedHostKey(pins.firstOrNull(), exchanged)
                 is SshConnectResult.Unreachable ->
                     Opened.Failed(AttachResult.Unreachable(address, settled.kind))
                 SshConnectResult.NoHostKeyOfType ->
                     failed(
                         "${entry.name} no longer offers the kind of host key this phone knows " +
-                            "(${stored?.type})."
+                            "($type)."
                     )
                 SshConnectResult.NoCommonAlgorithm ->
                     failed("$address offers no SSH algorithm this app supports.")
@@ -436,13 +496,22 @@ class Attacher(
     }
 }
 
-internal class Attachment(val result: AttachResult, val key: HostKey? = null)
+/** [key] is trusted because it is known for the address [pinnedAt] of the connection. */
+internal class Attachment(
+    val result: AttachResult,
+    val key: HostKey? = null,
+    val pinnedAt: Address? = null,
+)
 
 internal sealed interface Login {
-    /** With [kept], closing [connection] leaves it open for the next step. */
+    /**
+     * With [kept], closing [connection] leaves it open for the next step. [key] is trusted because
+     * it is known for the address [pinnedAt] of the connection.
+     */
     class Ready(
         val connection: SshConnection,
         val key: HostKey,
+        val pinnedAt: Address,
         val kept: KeptSignIn? = null,
     ) : Login
 
