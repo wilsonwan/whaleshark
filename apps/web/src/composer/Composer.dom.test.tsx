@@ -558,6 +558,79 @@ describe("the queue", () => {
   ];
   const texts = () => rows().map((row) => row.querySelector(".truncate")?.textContent ?? "");
 
+  test("switching rows keeps the unsaved change in the box", async () => {
+    const { user } = startQueue(three());
+    await openQueue();
+    await user.click(rowButton(rows()[0]!, "Edit")!);
+    await user.type(editor(), " more");
+    await user.click(rowButton(rows()[1]!, "Edit")!);
+    expect(editor().value).toBe("Two");
+    expect(field().value).toBe("One more");
+    expect(screen.getByText(unsavedText)).toBeTruthy();
+  });
+
+  test.each([
+    ["accepted", ok(undefined), "One more", ""],
+    ["refused", failure("Too late."), "One", "One more"],
+  ] as const)(
+    "an earlier save leaves the next edit open and focused when %s",
+    async (_, outcome, first, kept) => {
+      const { user, source } = startQueue(three());
+      const saved = deferred<Outcome<void>>();
+      source.editQueued.mockReturnValueOnce(saved.promise);
+      await openQueue();
+      await user.click(rowButton(rows()[0]!, "Edit")!);
+      await user.type(editor(), " more{Enter}");
+      await user.click(rowButton(rows()[1]!, "Edit")!);
+      await user.type(editor(), " more");
+      await act(async () => saved.resolve(outcome));
+      expect(texts()[0]).toBe(first);
+      expect(editor().value).toBe("Two more");
+      expect(document.activeElement).toBe(editor());
+      expect(field().value).toBe(kept);
+    },
+  );
+
+  test("Escape during a save keeps the edit open if the save fails", async () => {
+    const { user, source } = startQueue(three());
+    const saved = deferred<Outcome<void>>();
+    source.editQueued.mockReturnValueOnce(saved.promise);
+    await openQueue();
+    await user.click(rowButton(rows()[0]!, "Edit")!);
+    await user.type(editor(), " more{Enter}{Escape}");
+    await act(async () => saved.resolve(failure("Too late.")));
+    expect(editor().value).toBe("One more");
+    expect(editor().readOnly).toBe(false);
+  });
+
+  test("a refused attachment removal leaves an unchanged caption out of the draft", async () => {
+    const file: Attachment = { name: "a.txt", kind: "file", size: 3, mediaType: null, id: "a" };
+    const { user, source } = startQueue([{ ...three()[0]!, attachments: [file] }]);
+    const saved = deferred<Outcome<void>>();
+    source.editQueued.mockReturnValueOnce(saved.promise);
+    await openQueue();
+    await user.click(rowButton(rows()[0]!, "Edit")!);
+    await user.click(rowButton(rows()[0]!, "Remove a.txt")!);
+    await user.click(rowButton(rows()[0]!, "Save")!);
+    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f1", "One", []);
+    await openSession("b");
+    await act(async () => saved.resolve(failure("Too late.")));
+    await openSession("a");
+    expect(field().value).toBe("");
+  });
+
+  test("reconnecting reads an unchanged queue after a failed read", async () => {
+    const { source } = startQueue(three(), "stopped");
+    source.queue.mockResolvedValueOnce(failure("Connection lost."));
+    await openSession();
+    await screen.findByText("Connection lost.");
+    act(() => source.disconnect());
+    await act(async () => source.reconnect());
+    expect(list()).not.toBeNull();
+    expect(texts()).toEqual(["One", "Two", "Three"]);
+    expect(screen.queryByText("Connection lost.")).toBeNull();
+  });
+
   test("a message is changed in its row, which keeps its place, and the box keeps what is in it", async () => {
     const { user, source } = startQueue(three(), "working");
     await openQueue();

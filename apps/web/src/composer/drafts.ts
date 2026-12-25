@@ -23,6 +23,7 @@ import {
   watchDrafts,
   writeDraft,
   type Place,
+  type DraftFile,
   type SavedDraft,
   type StartedFrom,
 } from "./draft-store";
@@ -44,7 +45,7 @@ export type Chip =
   | { state: "uploading"; file: FileInfo; controller: AbortController; clip?: Clip }
   | {
       state: "ready";
-      file: Attachment;
+      file: DraftFile;
       since?: number;
       announcement?: number;
       clip?: Clip;
@@ -76,8 +77,8 @@ export function uploaded(files: readonly Attachment[] = [], failure?: Failure): 
 }
 
 /** The files of a message that was sent, to go out with another one. */
-export const sentAgain = (files: readonly Attachment[] = []): Chip[] =>
-  files.map((file) => ({ state: "ready", file, again: true }));
+export const sentAgain = (restoredBy: string, files: readonly Attachment[] = []): Chip[] =>
+  files.map((file) => ({ state: "ready", file: { ...file, restoredBy }, again: true }));
 
 /** The ids of the files that an earlier message had. */
 export const sentBefore = (chips: readonly Chip[]) =>
@@ -166,9 +167,14 @@ function bothTexts(mine: string, theirs: string) {
   return theirs.includes(mine) ? theirs : joined(mine, theirs);
 }
 
+function chipKey(chip: Chip) {
+  if (!("id" in chip.file)) return chip;
+  return JSON.stringify([chip.file.id, chip.state === "ready" ? chip.file.restoredBy : undefined]);
+}
+
 function bothChips(mine: readonly Chip[], theirs: readonly Chip[]) {
-  const ids = new Set(mine.map((chip) => ("id" in chip.file ? chip.file.id : undefined)));
-  return [...mine, ...theirs.filter((chip) => !("id" in chip.file && ids.has(chip.file.id)))];
+  const keys = new Set(mine.map(chipKey));
+  return [...mine, ...theirs.filter((chip) => !keys.has(chipKey(chip)))];
 }
 
 /** What a person writes in one place, saved at each change. Without a place it is never saved. */
@@ -265,16 +271,13 @@ export class Draft {
     this.#project = saved?.project ?? this.#project;
     const theirs = reopened(saved);
     const kept = mine.chips.filter(({ state }) => state === "uploading" || state === "failed");
-    const own = new Map(mine.chips.map((chip) => ["id" in chip.file ? chip.file.id : "", chip]));
+    const own = new Map(mine.chips.map((chip) => [chipKey(chip), chip]));
     this.#state = {
       ...mine,
       ...theirs,
       insertion: undefined,
       spans: editSpans(mine.spans, mine.text, theirs.text),
-      chips: [
-        ...theirs.chips.map((chip) => own.get("id" in chip.file ? chip.file.id : "") ?? chip),
-        ...kept,
-      ],
+      chips: [...theirs.chips.map((chip) => own.get(chipKey(chip)) ?? chip), ...kept],
       ...(saved?.hidden && { failure: hiddenKeyText }),
     };
     this.#saved = JSON.stringify(toSave(this.#state, this.#project));

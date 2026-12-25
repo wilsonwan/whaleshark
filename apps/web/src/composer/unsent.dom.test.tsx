@@ -158,7 +158,22 @@ test("a waiting message is changed in its row, and a removed one comes back to i
   );
 });
 
-const editField = () => screen.getByRole("textbox", { name: "Edit the waiting message" });
+const editField = () =>
+  screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Edit the waiting message" });
+
+test("switching rows keeps the unsaved change in the box", async () => {
+  const { user, source } = start();
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "One");
+  await write(user, "Two");
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Edit" }));
+  await user.type(editField(), " more");
+  await user.click(within(rows()[1]!).getByRole("button", { name: "Edit" }));
+  expect(editField().value).toBe("Two");
+  expect(field().value).toBe("One more");
+  expect(screen.getByText(unsavedText)).toBeTruthy();
+});
 
 test("opening another session keeps the change in the box, and the message goes out as it was", async () => {
   const { user, source } = start([session("a"), session("b")]);

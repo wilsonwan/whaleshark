@@ -1,6 +1,14 @@
-import { attachmentSchema, hideKeys, type Attachment } from "@whaleshark/protocol";
+import { hideKeys } from "@whaleshark/protocol";
 import type { Delivery } from "../sessions";
-import { excerptsOf, placeStore, replacedOf, type Place, type SavedDraft } from "./draft-store";
+import {
+  draftFileOf,
+  type DraftFile,
+  excerptsOf,
+  placeStore,
+  replacedOf,
+  type Place,
+  type SavedDraft,
+} from "./draft-store";
 import { withExcerpts, type Excerpt } from "./excerpts";
 
 export interface UnsentMessage {
@@ -10,7 +18,7 @@ export interface UnsentMessage {
   at: number;
   text: string;
   excerpts: readonly Excerpt[];
-  files: readonly Attachment[];
+  files: readonly DraftFile[];
   delivery: Delivery;
   /**
    * `waiting` never left this device, `tried` may have reached the server, and `unsure` did not
@@ -51,8 +59,8 @@ function messageOf(value: unknown): UnsentMessage[] {
   )
     return [];
   const files = (Array.isArray(row.files) ? (row.files as unknown[]) : []).flatMap((file) => {
-    const parsed = attachmentSchema.safeParse(file);
-    return parsed.success ? [parsed.data] : [];
+    const parsed = draftFileOf(file);
+    return parsed ? [parsed] : [];
   });
   const replaces = replacedOf(row.replaces);
   const again = Array.isArray(row.again)

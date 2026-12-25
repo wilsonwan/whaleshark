@@ -18,6 +18,8 @@ export interface StartedFrom {
   number: number;
 }
 
+export type DraftFile = Attachment & { restoredBy?: string };
+
 export interface SavedDraft {
   /** When it was saved, in milliseconds since the epoch. */
   at: number;
@@ -27,15 +29,14 @@ export interface SavedDraft {
   from?: StartedFrom;
   base?: WorktreeBase;
   project?: string;
-  /** The earlier message it takes the place of, by its item, and the words that one had. */
-  replaces?: { item: string; text: string };
+  replaces?: { item: string; text: string; restoration?: string };
   /** Whether a key in it was masked. */
   hidden?: true;
   /**
    * `since` is when the server had the file, in milliseconds since the epoch. A file of a message
    * that was sent, which `again` tells, does not go away.
    */
-  files?: { file: Attachment; since: number; again?: true }[];
+  files?: { file: DraftFile; since: number; again?: true }[];
 }
 
 export const mostSavedDrafts = 100;
@@ -117,9 +118,17 @@ export function excerptsOf({ quote, excerpts }: Record<string, unknown>): Excerp
   });
 }
 
+export function draftFileOf(value: unknown): DraftFile | undefined {
+  const file = attachmentSchema.safeParse(value);
+  if (!file.success) return;
+  const restoredBy = string(record(value)?.restoredBy);
+  return restoredBy ? { ...file.data, restoredBy } : file.data;
+}
+
 export function replacedOf(value: unknown): SavedDraft["replaces"] {
-  const { item, text } = record(value) ?? {};
-  return typeof item === "string" && typeof text === "string" ? { item, text } : undefined;
+  const { item, text, restoration } = record(value) ?? {};
+  if (typeof item !== "string" || typeof text !== "string") return;
+  return { item, text, restoration: string(restoration) };
 }
 
 function parse(raw: string): SavedDraft | null {
@@ -135,10 +144,10 @@ function parse(raw: string): SavedDraft | null {
   const base = worktreeBaseSchema.safeParse(value.base);
   const replaces = replacedOf(value.replaces);
   const files = (Array.isArray(value.files) ? (value.files as unknown[]) : []).flatMap((row) => {
-    const file = attachmentSchema.safeParse(record(row)?.file);
+    const file = draftFileOf(record(row)?.file);
     const since = record(row)?.since;
     const again = record(row)?.again === true && { again: true as const };
-    return file.success && typeof since === "number" ? [{ file: file.data, since, ...again }] : [];
+    return file && typeof since === "number" ? [{ file, since, ...again }] : [];
   });
   return {
     at: value.at,
