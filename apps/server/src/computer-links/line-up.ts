@@ -60,18 +60,21 @@ export class LineUp {
         leave();
         reject(signal.reason as Error);
       };
-      waiting.look = async () => {
+      const lookForThisCall = async () => {
+        const isOver = () => waiting.look !== lookForThisCall;
         try {
           const found = await look();
           if (found === undefined) return;
-          if (!waiting.look) return giveBack(found);
+          if (isOver()) return giveBack(found);
           leave();
           resolve({ found });
         } catch (error) {
+          if (isOver()) return;
           leave();
           reject(error as Error);
         }
       };
+      waiting.look = lookForThisCall;
       waiting.timer = this.#clock.setTimeout(() => {
         const at = this.#line.indexOf(waiting) + 1;
         end();
@@ -109,6 +112,12 @@ export class LineUp {
   }
 
   async #lookInOrder(): Promise<void> {
-    for (const one of this.#line) await one.look?.();
+    for (const one of this.#line) {
+      let looked;
+      while (one.look && one.look !== looked) {
+        looked = one.look;
+        await looked();
+      }
+    }
   }
 }

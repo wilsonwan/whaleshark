@@ -91,3 +91,70 @@ test("a failure ends the waiting of the one that it belongs to", async () => {
   h.room.isBroken = true;
   await expect(h.wait("one")).rejects.toThrow("broken");
 });
+
+/** A line whose looks come back only when the test says so. */
+function hanging() {
+  const clock = new TestClock();
+  const line = new LineUp(clock);
+  onTestFinished(() => line.stop());
+  const looks: { who: string; find: (found?: string) => void; fail: () => void }[] = [];
+  const back: string[] = [];
+  const wait = (who: string, signal = new AbortController().signal) => {
+    const look = () =>
+      new Promise<string | undefined>((resolve, reject) => {
+        looks.push({ who, find: resolve, fail: () => reject(new Error("too late")) });
+      });
+    return line.wait(who, look, (found) => back.push(found), waitMs, signal)!;
+  };
+  const pass = async (ms: number) => {
+    clock.advance(ms);
+    for (let turn = 0; turn < 10; turn++) await settle();
+  };
+  return { clock, looks, back, wait, pass };
+}
+
+test("a look that finds something after its call was over leaves the next call in its place", async () => {
+  const h = hanging();
+  const over = h.wait("one");
+  await h.pass(waitMs);
+  expect(await over).toEqual({ place: 1 });
+  const two = h.wait("two");
+  const again = h.wait("one");
+  h.looks[0]!.find("old");
+  await h.pass(0);
+  expect(h.back).toEqual(["old"]);
+  expect(h.looks.map(({ who }) => who)).toEqual(["one", "one"]);
+  h.looks[1]!.find("new");
+  await h.pass(0);
+  expect(await again).toEqual({ found: "new" });
+  h.looks[2]!.find("next");
+  expect(await two).toEqual({ found: "next" });
+  await h.pass(0);
+  expect(h.back).toEqual(["old"]);
+  expect(h.clock.pending).toBe(0);
+});
+
+test("a look that fails after its call was over does not end the next call", async () => {
+  const h = hanging();
+  const over = h.wait("one");
+  await h.pass(waitMs);
+  await over;
+  const again = h.wait("one");
+  h.looks[0]!.fail();
+  await h.pass(0);
+  h.looks[1]!.find(undefined);
+  await h.pass(waitMs);
+  expect(await again).toEqual({ place: 1 });
+});
+
+test("a look that comes back when nobody waits any more gives back what it found", async () => {
+  const h = hanging();
+  const over = h.wait("one");
+  await h.pass(waitMs);
+  await over;
+  h.looks[0]!.find("old");
+  await h.pass(0);
+  expect(h.back).toEqual(["old"]);
+  await h.pass(keptPlaceMs);
+  expect(h.clock.pending).toBe(0);
+});
