@@ -52,6 +52,7 @@ export const protocolMajor = 1;
 
 export const phoneDoorFeature = "phoneDoor";
 export const newFolderFeature = "new-folder";
+export const gitCommitsFeature = "git-commits";
 export const gitFoldersFeature = "git-folders";
 export const queueEditsFeature = "queue-edits";
 export const sayInsteadFeature = "say-instead";
@@ -86,6 +87,7 @@ export const supportedFeatures: readonly string[] = [
   newFolderFeature,
   otherComputersFeature,
   gitFoldersFeature,
+  gitCommitsFeature,
   gitHubRepositoriesFeature,
   hubFeature,
   hubMcpFeature,
@@ -163,6 +165,7 @@ export const androidAppName = "whaleshark-android";
  * folder of a new project with `projects.create`. `other-computers`: it tells how other devices reach
  * its computer and carries requests for access, with the `computers.*` and `access.*` methods and
  * `phones.letIn`. `git-folders`: it finds repositories with `folders.repositories`.
+ * `git-commits`: it lists branch commits and reads their changes.
  * `github-repositories`: it lists the repositories on GitHub with `forge.repositories` and
  * `projects.repositories`, and `projects.clone` chooses the folder. `hub`: it can
  * collect the notices of the person's other computers, or hand its own over, with the `hub.*` methods.
@@ -259,6 +262,7 @@ export const serverFeatures: readonly string[] = [
   newFolderFeature,
   otherComputersFeature,
   gitFoldersFeature,
+  gitCommitsFeature,
   gitHubRepositoriesFeature,
   hubFeature,
   hubMcpFeature,

@@ -217,14 +217,8 @@ object SessionMethods {
     val switchAgent = SessionMethod("sessions.switchAgent") { Unit }
     val gitStatus = SessionMethod("git.status", ::readGitStatus)
     val gitDiff = SessionMethod("git.diff", ::readGitDiff)
-    val gitBaseFiles =
-        SessionMethod("git.baseFiles") { f ->
-            GitBranchChanges(
-                f.orNull("base") { _, _ -> f.bounded("base", Limits.MAX_PATH_LENGTH) },
-                f.list("files") { it.string("path") },
-                f.boolean("more"),
-            )
-        }
+    val gitCommits = SessionMethod("git.commits", ::readBranchCommits)
+    val gitBaseFiles = SessionMethod("git.baseFiles", ::readBranchChanges)
     val readImage = SessionMethod("images.read", ::readImagePage)
     val listPorts = SessionMethod("ports.list", ::readPorts)
     val usageReport = SessionMethod("usage.report", ::readUsageReport)
@@ -474,6 +468,7 @@ object SessionMethods {
                 gitStatus,
                 gitDiff,
                 gitBaseFiles,
+                gitCommits,
                 GitWrites.stage,
                 GitWrites.unstage,
                 GitWrites.commit,

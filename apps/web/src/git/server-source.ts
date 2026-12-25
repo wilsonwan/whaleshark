@@ -40,6 +40,7 @@ type GitMethod =
   | "pullRequests.publish"
   | "git.status"
   | "git.diff"
+  | "git.commits"
   | "git.baseFiles"
   | "git.stage"
   | "git.unstage"
@@ -131,11 +132,13 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
         path: request.path,
         ...(request.oldPath === undefined ? {} : { oldPath: request.oldPath }),
         side: request.side,
+        ...(request.commit ? { commit: request.commit } : {}),
         ...(request.ignoreWhitespace ? { ignoreWhitespace: true } : {}),
         ...(request.more === undefined ? {} : { more: [...request.more] }),
       }),
-    baseFiles: (session): Promise<Outcome<BaseFiles>> =>
-      call("git.baseFiles", { target: { session } }),
+    commits: (session, offset) => call("git.commits", { target: { session }, offset }),
+    baseFiles: (session, commit): Promise<Outcome<BaseFiles>> =>
+      call("git.baseFiles", { target: { session }, ...(commit ? { commit } : {}) }),
     stage: (session, change): Promise<Outcome<WriteResult>> =>
       call("git.stage", writeParams(session, change), gitWriteTimeoutsMs.stage),
     unstage: (session, change): Promise<Outcome<WriteResult>> =>

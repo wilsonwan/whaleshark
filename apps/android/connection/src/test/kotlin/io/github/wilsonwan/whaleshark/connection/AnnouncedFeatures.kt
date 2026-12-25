@@ -12,6 +12,7 @@ internal val announcedFeatures =
         "other-computers",
         "project-icons",
         "session-links",
+        "git-commits",
         "image-read",
         "session-ports",
         "portForwardStreams",

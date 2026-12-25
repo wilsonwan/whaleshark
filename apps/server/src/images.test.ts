@@ -335,3 +335,23 @@ test("an image in Git that is too large, or is none, is refused", async () => {
   expect(await code(change("big.png", "staged", "after"))).toBe(errorCode.tooLarge);
   expect(await code(change("words.png", "staged", "after"))).toBe(errorCode.invalidParams);
 });
+
+test("a session reads both ends of a committed picture after another edit", async () => {
+  const path = "art/logo.png";
+  write(folder, path, png("saved\0"));
+  git(env, folder, "commit", "-qm", "Save the picture", "--", path);
+  write(folder, path, png("later"));
+  const target = { session };
+  const list = await client.client.call("git.commits", { target, offset: 0 });
+  const commit = list.commits[0]!.id;
+  expect((await client.client.call("git.baseFiles", { target, commit })).files).toEqual([
+    { path, change: "modified" },
+  ]);
+  expect(
+    (await client.client.call("git.diff", { target, commit, side: "commit", path })).shown,
+  ).toBe("binary");
+  for (const end of ["before", "after"] as const) {
+    const image = await page({ kind: "change", session, path, side: "commit", commit, end });
+    expect(bytesOf(image)).toEqual(png(end === "before" ? "committed" : "saved\0"));
+  }
+});

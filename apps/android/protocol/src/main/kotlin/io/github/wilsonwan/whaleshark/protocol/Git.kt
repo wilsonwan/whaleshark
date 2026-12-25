@@ -6,6 +6,12 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
+const val GIT_COMMITS = "git-commits"
+
+data class BranchCommit(val id: String, val subject: String, val at: Long)
+
+data class BranchCommits(val base: String?, val commits: List<BranchCommit>, val more: Boolean)
+
 enum class GitEntryKind {
     CHANGED,
     UNTRACKED,
@@ -65,12 +71,35 @@ data class GitWritten(val status: GitStatus?, val commit: String? = null)
 /** One line, empty when there is nothing to describe. It is [generated] when a model wrote it. */
 data class WrittenMessage(val message: String, val generated: Boolean)
 
-/** The [paths] that differ from the [base], committed or not. With [more] some are left out. */
-data class GitBranchChanges(val base: String?, val paths: List<String>, val more: Boolean)
+data class BranchFile(val path: String, val change: String)
+
+data class GitBranchChanges(val base: String?, val files: List<BranchFile>, val more: Boolean) {
+    val paths
+        get() = files.map { it.path }
+}
+
+internal fun readBranchCommits(f: Fields) =
+    BranchCommits(
+        f.orNull("base") { _, _ -> f.bounded("base", Limits.MAX_PATH_LENGTH) },
+        f.list("commits", max = 50) {
+            BranchCommit(it.match("id", commitId), it.string("subject"), it.count("at"))
+        },
+        f.boolean("more"),
+    )
+
+internal fun readBranchChanges(f: Fields) =
+    GitBranchChanges(
+        f.orNull("base") { _, _ -> f.bounded("base", Limits.MAX_PATH_LENGTH) },
+        f.list("files", max = 500) {
+            BranchFile(it.gitPath("path"), it.word("change", "added", "modified", "deleted"))
+        },
+        f.boolean("more"),
+    )
 
 enum class GitSide(val wire: String) {
     STAGED("staged"),
     UNSTAGED("unstaged"),
+    COMMIT("commit"),
 }
 
 private val stagedChanges =
@@ -186,7 +215,13 @@ internal fun readGitDiff(f: Fields) =
 fun gitStatus(target: FileTarget) =
     SessionCall(SessionMethods.gitStatus, buildJsonObject { fileTarget(target) })
 
-fun gitDiff(target: FileTarget, path: String, side: GitSide, oldPath: String? = null) =
+fun gitDiff(
+    target: FileTarget,
+    path: String,
+    side: GitSide,
+    oldPath: String? = null,
+    commit: String? = null,
+) =
     SessionCall(
         SessionMethods.gitDiff,
         buildJsonObject {
@@ -196,6 +231,8 @@ fun gitDiff(target: FileTarget, path: String, side: GitSide, oldPath: String? = 
             put("path", path)
             if (oldPath != null) put("oldPath", oldPath)
             put("side", side.wire)
+            require((side == GitSide.COMMIT) == (commit != null))
+            if (commit != null) put("commit", commit)
         },
     )
 
@@ -297,8 +334,20 @@ fun gitWriteMessage(session: String, paths: List<String>? = null) =
         },
     )
 
-fun gitBranchChanges(session: String) =
+fun gitCommits(session: String, offset: Int) =
+    SessionCall(
+        SessionMethods.gitCommits,
+        buildJsonObject {
+            fileTarget(FileTarget.Session(session))
+            put("offset", offset)
+        },
+    )
+
+fun gitBranchChanges(session: String, commit: String? = null) =
     SessionCall(
         SessionMethods.gitBaseFiles,
-        buildJsonObject { fileTarget(FileTarget.Session(session)) },
+        buildJsonObject {
+            fileTarget(FileTarget.Session(session))
+            if (commit != null) put("commit", commit)
+        },
     )

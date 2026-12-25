@@ -46,6 +46,7 @@ import io.github.wilsonwan.whaleshark.protocol.findFiles
 import io.github.wilsonwan.whaleshark.protocol.getPullRequest
 import io.github.wilsonwan.whaleshark.protocol.getSessions
 import io.github.wilsonwan.whaleshark.protocol.gitBranchChanges
+import io.github.wilsonwan.whaleshark.protocol.gitCommits
 import io.github.wilsonwan.whaleshark.protocol.gitDiff as diffCall
 import io.github.wilsonwan.whaleshark.protocol.gitStatus as statusCall
 import io.github.wilsonwan.whaleshark.protocol.goOnAfterLimit
@@ -417,10 +418,14 @@ class SessionActions(
             client.call(statusCall(FileTarget.Session(session)), writeOn = connection)
         }
 
-    /** Whether the session's branch has changes of its own. */
-    suspend fun branchChanges(connection: Connected, session: String) =
+    suspend fun commits(connection: Connected, session: String, offset: Int) =
         withContext(dispatcher) {
-            client.call(gitBranchChanges(session), writeOn = connection)
+            client.call(gitCommits(session, offset), writeOn = connection)
+        }
+
+    suspend fun branchChanges(connection: Connected, session: String, commit: String? = null) =
+        withContext(dispatcher) {
+            client.call(gitBranchChanges(session, commit), writeOn = connection)
         }
 
     suspend fun gitDiff(
@@ -429,10 +434,11 @@ class SessionActions(
         path: String,
         side: GitSide,
         oldPath: String?,
+        commit: String? = null,
     ) =
         withContext(dispatcher) {
             client.call(
-                diffCall(FileTarget.Session(session), path, side, oldPath),
+                diffCall(FileTarget.Session(session), path, side, oldPath, commit),
                 writeOn = connection,
             )
         }

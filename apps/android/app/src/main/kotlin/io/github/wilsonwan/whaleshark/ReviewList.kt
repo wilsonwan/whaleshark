@@ -147,7 +147,7 @@ private fun FileHeading(
     if (!changes.readsAll) LaunchedEffect(changes, entry, changes.reads) { changes.read(entry) }
     val name = remember(entry) { fileLabel(entry.path.substringAfterLast('/')) }
     val folder = entry.path.substringBeforeLast('/', "")
-    val fresh = entry.path in changes.work.fresh
+    val fresh = !changes.history && entry.path in changes.work.fresh
     val what = if (fresh) "New since you chose" else entry.what()
     val opens = entry.sides.isNotEmpty()
     val canMark = !choosing && changes.files[entry.path]?.stamp != null

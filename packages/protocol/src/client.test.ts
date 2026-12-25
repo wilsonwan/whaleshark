@@ -93,6 +93,7 @@ describe("client connection", () => {
           "new-folder",
           "other-computers",
           "git-folders",
+          "git-commits",
           "github-repositories",
           "hub",
           "hub-mcp",

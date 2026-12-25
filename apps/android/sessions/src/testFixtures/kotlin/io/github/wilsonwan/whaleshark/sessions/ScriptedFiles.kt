@@ -58,6 +58,8 @@ class ScriptedFiles {
         if (method == "git.startBranch") put("branch", "add-the-form")
     }
 
+    var commits: (JsonObject) -> JsonObject = { error("Unexpected commit request") }
+
     internal fun branchChanges() = buildJsonObject {
         put("base", "origin/main")
         putJsonArray("files") {

@@ -94,6 +94,15 @@ describe("paths a client sends", () => {
 });
 
 describe("git.diff params", () => {
+  test("only commit diffs take a full commit id", () => {
+    const params = { target: { session }, path: "note", side: "commit" };
+    expect(gitDiffParamsSchema.safeParse(params).success).toBe(false);
+    expect(gitDiffParamsSchema.safeParse({ ...params, commit: "HEAD" }).success).toBe(false);
+    expect(gitDiffParamsSchema.safeParse({ ...params, commit: head }).success).toBe(true);
+    expect(gitDiffParamsSchema.safeParse({ ...params, side: "base", commit: head }).success).toBe(
+      false,
+    );
+  });
   test("oldPath is taken on the staged side and refused on the unstaged side", () => {
     const params = (side: string) =>
       gitDiffParamsSchema.safeParse({

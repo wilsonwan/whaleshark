@@ -42,6 +42,7 @@ export type GitAction =
   | "publish"
   | "status"
   | "diff"
+  | "commits"
   | "baseFiles"
   | "stage"
   | "unstage"
@@ -62,10 +63,12 @@ export type GitCall =
   | { action: "generate"; session: string; params: Comparison }
   | { action: "publish"; session: string; params: PublishFields }
   | {
-      action: "status" | "fetch" | "pull" | "push" | "baseFiles";
+      action: "status" | "fetch" | "pull" | "push";
       session: string;
       params: Record<string, never>;
     }
+  | { action: "commits"; session: string; params: { offset: number } }
+  | { action: "baseFiles"; session: string; params: { commit?: string } }
   | { action: "diff"; session: string; params: DiffRequest }
   | { action: "stage" | "unstage"; session: string; params: PathsChange }
   | { action: "commit"; session: string; params: { message: string } }
@@ -274,16 +277,38 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
     diff: (session, request) =>
       run<GitDiff>({ action: "diff", session, params: request }, (repository) => {
         const { more, ...first } = request;
-        const answer = diffOf(repository, first);
+        const answer = diffOf(
+          first.commit
+            ? { ...repository, files: [{ path: "welcome.md", worktree: "Welcome!" }] }
+            : repository,
+          first,
+        );
         return ok(
           more === undefined
             ? answer
             : { ...answer, more: more.map((file) => diffOf(repository, { ...first, ...file })) },
         );
       }),
-    baseFiles: (session) =>
-      run<BaseFiles>({ action: "baseFiles", session, params: {} }, (repository) =>
-        ok(baseFilesOf(repository)),
+    commits: (session, offset) =>
+      run({ action: "commits", session, params: { offset } }, (repository) =>
+        ok({
+          base: repository.remote ? "origin/main" : null,
+          commits:
+            repository.remote && !offset
+              ? [{ id: "a".repeat(40), subject: "Add a welcome note", at: 1700000000000 }]
+              : [],
+          more: false,
+        }),
+      ),
+    baseFiles: (session, commit) =>
+      run<BaseFiles>(
+        { action: "baseFiles", session, params: commit ? { commit } : {} },
+        (repository) =>
+          ok(
+            commit
+              ? { base: commit, files: [{ path: "welcome.md", change: "added" }], more: false }
+              : baseFilesOf(repository),
+          ),
       ),
     stage: (session, change) =>
       run<WriteResult>({ action: "stage", session, params: change }, (repository) => {

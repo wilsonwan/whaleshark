@@ -93,7 +93,7 @@ export { openRuns, runOf, runState, type RunState } from "./runs";
 export { matchingSessions, ownerBadge, type SessionMatch } from "./search";
 export { timelineItem } from "./server-items";
 export { families, type Families, listFamilies, runningBelow, sessionTitle } from "./subagents";
-export { aheadText, agoText, dayText, sinceText, untilText } from "./time";
+export { aheadText, agoText, dateTimeText, dayText, sinceText, untilText } from "./time";
 export { displayTitle, newSessionTitle } from "./title";
 export { WatchActions } from "./watch-actions";
 export { missingMachine, splitId, translated } from "./whole-id";
