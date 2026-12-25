@@ -1,6 +1,7 @@
 import { writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
+import { beforeEach, expect, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import { readDesktop } from "../desktop/desktop";
 import { showView } from "../history/history";
 import { getLayout } from "../layout/layout";
@@ -10,6 +11,8 @@ import { openSession } from "../test/git";
 import { project, session } from "../test/sessions";
 import type { PageEvent, PageKey, PageStatus } from "./desktop";
 import { maxBeside, maxLive } from "./visuals";
+
+beforeEach(useFastClock);
 
 const page = (id = "a", title = "Chart", removed = false) => ({
   kind: "page" as const,
@@ -169,6 +172,7 @@ test("a new version shows at once, but not to a person who looks at an older one
   await user.click(button("Later version"));
   await user.click(button("Later version"));
   expect(current().version).toBeUndefined();
+  expect(await screen.findByRole("figure", { name: "Visual: New chart" })).toBeTruthy();
   expect(steps(visual("New chart"))!.textContent).toBe("4 of 4");
 });
 

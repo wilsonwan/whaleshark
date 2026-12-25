@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import { failed, noCapabilities, ok } from "../sessions";
 import { agentWith, allCapabilities } from "../test/agents";
 import {
@@ -12,6 +13,8 @@ import {
 } from "../test/app";
 import { project, session, T0 } from "../test/sessions";
 import { canHaveSideChat } from "../side-chat";
+
+beforeEach(useFastClock);
 
 beforeEach(() => {
   localStorage.clear();

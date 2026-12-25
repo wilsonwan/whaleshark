@@ -1,7 +1,8 @@
 import { writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ProjectRemoval } from "@whaleshark/protocol";
-import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import { createMockSource, type MockSource } from "../sessions/mock";
 import {
   file,
@@ -18,7 +19,8 @@ import { closeAddProject, openSettings } from "../shell/overlays";
 import { project, session } from "../test/sessions";
 import { getMemory } from "../new-session";
 import { typedParent, typedPlace } from "./FolderDialog";
-import { restoreRealTimers } from "../test/timers";
+
+beforeEach(useFastClock);
 
 function many(count: number): Record<string, TreeEntry> {
   const entries: Record<string, TreeEntry> = {};
@@ -331,36 +333,31 @@ describe("typing a path", () => {
         await Promise.resolve();
         await Promise.resolve();
       });
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      act(() => control.setConnected(false));
-      fireEvent.change(field(), { target: { value: "~/beta/" } });
-      act(() => control.setConnected(true));
-      await advance(300);
-      expect(list().getAttribute("aria-label")).toBe("Folders in /home/u/beta on local");
+    act(() => control.setConnected(false));
+    fireEvent.change(field(), { target: { value: "~/beta/" } });
+    act(() => control.setConnected(true));
+    await advance(300);
+    expect(list().getAttribute("aria-label")).toBe("Folders in /home/u/beta on local");
 
-      fireEvent.click(within(dialog()).getByRole("button", { name: "Home" }));
-      await advance(0);
-      fireEvent.change(field(), { target: { value: "/home/u/alpha/" } });
-      act(() => control.setConnected(false));
-      listing.mockClear();
-      await advance(300);
-      expect(listing).not.toHaveBeenCalled();
-      expect(list().getAttribute("aria-busy")).toBe("false");
-      expect(list().getAttribute("aria-label")).toBe("Folders in /home/u on local");
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Home" }));
+    await advance(0);
+    fireEvent.change(field(), { target: { value: "/home/u/alpha/" } });
+    act(() => control.setConnected(false));
+    listing.mockClear();
+    await advance(300);
+    expect(listing).not.toHaveBeenCalled();
+    expect(list().getAttribute("aria-busy")).toBe("false");
+    expect(list().getAttribute("aria-label")).toBe("Folders in /home/u on local");
 
-      act(() => control.setConnected(true));
-      await advance(300);
-      expect(list().getAttribute("aria-label")).toBe("Folders in /home/u/alpha on local");
+    act(() => control.setConnected(true));
+    await advance(300);
+    expect(list().getAttribute("aria-label")).toBe("Folders in /home/u/alpha on local");
 
-      listing.mockClear();
-      fireEvent.change(field(), { target: { value: "~/beta/inner" } });
-      act(() => closeAddProject());
-      await advance(300);
-      expect(listing).not.toHaveBeenCalled();
-    } finally {
-      restoreRealTimers();
-    }
+    listing.mockClear();
+    fireEvent.change(field(), { target: { value: "~/beta/inner" } });
+    act(() => closeAddProject());
+    await advance(300);
+    expect(listing).not.toHaveBeenCalled();
   });
 
   test("a failed listing shows its message and keeps the field while Up still works, and a relative path is refused", async () => {

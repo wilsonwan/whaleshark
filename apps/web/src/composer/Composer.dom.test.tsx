@@ -6,7 +6,8 @@ import {
   skillsFeature,
   type FilesFindResult,
 } from "@whaleshark/protocol";
-import { afterEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import {
   type Agent,
   type QueueEntry,
@@ -31,7 +32,6 @@ import {
 } from "../test/agents";
 import { newSessionView, renderApp } from "../test/app";
 import { requestOf } from "../test/requests";
-import { restoreRealTimers } from "../test/timers";
 import { needing, openItem, project, session } from "../test/sessions";
 import { agentItem, userItem } from "../test/timeline";
 import { hoverForTooltip } from "../test/tooltip";
@@ -42,6 +42,8 @@ import { fullTextLimit, rowTextLimit } from "./WaitingRow";
 import { waitingLine } from "./WaitingMessages";
 import { undoTime } from "./removals";
 import { withExcerpts } from "./excerpts";
+
+beforeEach(useFastClock);
 
 const quietAgent: MockOptions = { agent: { reply: () => [], followUp: () => [] } };
 const withSteer = agentWith("sample-ready", allCapabilities);
@@ -223,9 +225,9 @@ describe("the send and stop buttons", () => {
     expect(rows[1]!.parentElement!.contains(field())).toBe(true);
   });
 
-  test("the palette hands focus to the opened composer, offers Stop the agent only while it works or needs you, and settings later returns focus to the row", async () => {
-    const { user, source } = start();
-    async function openPalette() {
+  describe("with the command palette", () => {
+    type User = ReturnType<typeof start>["user"];
+    async function openPalette(user: User) {
       await user.keyboard("{Control>}k{/Control}");
       const dialog = await screen.findByRole("dialog", { name: "Command palette" });
       const search = within(dialog).getByRole("combobox", {
@@ -234,8 +236,8 @@ describe("the send and stop buttons", () => {
       await waitFor(() => expect(document.activeElement).toBe(search));
       return dialog;
     }
-    async function paletteTitles() {
-      const dialog = await openPalette();
+    async function paletteTitles(user: User) {
+      const dialog = await openPalette(user);
       const titles = within(dialog)
         .getAllByRole("option")
         .map((option) => option.textContent);
@@ -243,24 +245,39 @@ describe("the send and stop buttons", () => {
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       return titles;
     }
-    const palette = await openPalette();
-    expect(within(palette).queryByRole("option", { name: "Stop the agent" })).toBeNull();
-    await user.keyboard("Al");
-    await user.click(await within(palette).findByRole("option", { name: /Alpha/ }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(field()));
 
-    act(() => source.put({ sessions: [needing("a", "approval", undefined, { title: "Alpha" })] }));
-    expect(await paletteTitles()).toContain("Stop the agent");
-    const stop = vi.spyOn(source, "stop");
-    const dialog = await openPalette();
-    await user.click(within(dialog).getByRole("option", { name: "Stop the agent" }));
-    expect(stop).toHaveBeenCalledWith("a");
-    await waitFor(() =>
-      expect(source.getState()!.sessions.find((entry) => entry.id === "a")?.state).toBe("stopped"),
-    );
-    expect(await paletteTitles()).not.toContain("Stop the agent");
+    test("the palette hands focus to the composer of the session that it opened", async () => {
+      const { user } = start();
+      const palette = await openPalette(user);
+      expect(within(palette).queryByRole("option", { name: "Stop the agent" })).toBeNull();
+      await user.keyboard("Al");
+      await user.click(await within(palette).findByRole("option", { name: /Alpha/ }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(field()));
+    });
 
+    test("the palette offers Stop the agent only while it works or needs you", async () => {
+      const { user, source } = start();
+      await openSession("a");
+      act(() =>
+        source.put({ sessions: [needing("a", "approval", undefined, { title: "Alpha" })] }),
+      );
+      expect(await paletteTitles(user)).toContain("Stop the agent");
+      const stop = vi.spyOn(source, "stop");
+      const dialog = await openPalette(user);
+      await user.click(within(dialog).getByRole("option", { name: "Stop the agent" }));
+      expect(stop).toHaveBeenCalledWith("a");
+      await waitFor(() =>
+        expect(source.getState()!.sessions.find((entry) => entry.id === "a")?.state).toBe(
+          "stopped",
+        ),
+      );
+      expect(await paletteTitles(user)).not.toContain("Stop the agent");
+    });
+  });
+
+  test("the settings give the focus back to the row that had it", async () => {
+    const { user } = start();
     const row = screen.getByRole("button", { name: /^Alpha,/ });
     await user.click(row);
     expect(document.activeElement).toBe(row);
@@ -541,8 +558,6 @@ describe("the queue", () => {
   test("a removed message says so in its own place, and Undo puts it back there", async () => {
     const { source } = startQueue(three(), "working");
     await openQueue();
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    onTestFinished(restoreRealTimers);
     fireEvent.click(rowButton(rows()[1]!, "Remove")!);
     expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "f2");
     expect(rows()[1]!.textContent).toBe("Removed·Undo");

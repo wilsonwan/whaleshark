@@ -1,9 +1,12 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
+import { beforeEach, expect, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import { currentView, getHistory, showView } from "../history/history";
 import { createMockSource, type ItemDraft } from "../sessions/mock";
 import { renderApp } from "../test/app";
 import { needing, project, session, T0 } from "../test/sessions";
+
+beforeEach(useFastClock);
 
 const run: ItemDraft = {
   kind: "subagent",
@@ -50,10 +53,8 @@ async function openMenu(user: ReturnType<typeof renderApp>["user"]) {
   return screen.findByRole("menu");
 }
 
-test("the session menu offers the subagents, running ones first, each stopped after a question and opened from the list", async () => {
-  const { user, source } = start();
-  const stop = vi.spyOn(source, "stop");
-  const stopSubagent = vi.spyOn(source, "stopSubagent");
+test("the summary lists the subagents of a session, the working ones first", async () => {
+  start();
   await act(async () => showView({ kind: "session", id: "c" }));
   await screen.findByRole("region", { name: "Conversation" });
   expect(listed()).toEqual([]);
@@ -67,11 +68,21 @@ test("the session menu offers the subagents, running ones first, each stopped af
       "1 more",
     ]),
   );
+});
 
-  await user.click(within(await openMenu(user)).getByRole("menuitem", { name: "Subagents" }));
-  expect(screen.getByRole("tab", { name: "Subagents" }).getAttribute("aria-selected")).toBe("true");
+async function startList() {
+  const app = start();
+  await app.user.click(
+    within(await openMenu(app.user)).getByRole("menuitem", { name: "Subagents" }),
+  );
   const view = await screen.findByRole("region", { name: "Subagents" });
   await within(view).findByText("Reviewer");
+  return { ...app, view };
+}
+
+test("the session menu opens the list of the subagents, where one leads to its session", async () => {
+  const { user, view } = await startList();
+  expect(screen.getByRole("tab", { name: "Subagents" }).getAttribute("aria-selected")).toBe("true");
   expect(
     within(view)
       .getAllByRole("article")
@@ -82,7 +93,16 @@ test("the session menu offers the subagents, running ones first, each stopped af
   ).toEqual(["Writer", "Tester", "Reviewer", "Planner"]);
   expect(within(view).queryByRole("button", { name: "Stop Tester" })).toBeNull();
   expect(within(view).queryByRole("button", { name: "Stop Planner" })).toBeNull();
+  await user.click(within(view).getByRole("button", { name: "Open session Tester" }));
+  expect(
+    within(screen.getByRole("main", { name: "Main" })).getAllByText("Tester").length,
+  ).toBeGreaterThan(0);
+});
 
+test("a subagent is stopped only after a question", async () => {
+  const { user, source, view } = await startList();
+  const stop = vi.spyOn(source, "stop");
+  const stopSubagent = vi.spyOn(source, "stopSubagent");
   await user.click(within(view).getByRole("button", { name: "Stop Writer" }));
   let dialog = await screen.findByRole("dialog", { name: "Stop this subagent?" });
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -99,11 +119,6 @@ test("the session menu offers the subagents, running ones first, each stopped af
   await waitFor(() =>
     expect(within(view).queryByRole("button", { name: "Stop Reviewer" })).toBeNull(),
   );
-
-  await user.click(within(view).getByRole("button", { name: "Open session Tester" }));
-  expect(
-    within(screen.getByRole("main", { name: "Main" })).getAllByText("Tester").length,
-  ).toBeGreaterThan(0);
 });
 
 test("the summary names the subagents that wait, run and are done, those the conversation has not loaded included, and opens each", async () => {
@@ -127,7 +142,7 @@ test("the summary names the subagents that wait, run and are done, those the con
   const { user } = renderApp({ source });
   await act(async () => showView({ kind: "session", id: "a" }));
   const first = ["Tester, Needs you: Approval", "Writer, Working", "Read the change, Running"];
-  await waitFor(() => expect(listed()).toEqual([...first, "2 more"]), { timeout: 3000 });
+  await waitFor(() => expect(listed()).toEqual([...first, "2 more"]));
   const conversation = screen.getByRole("region", { name: "Conversation" });
   expect(within(conversation).queryByText("Planner")).toBeNull();
 
@@ -165,5 +180,5 @@ test("the summary gives no number of further subagents while part of the convers
   renderApp({ source });
   await act(async () => showView({ kind: "session", id: "a" }));
   await waitFor(() => expect(listed().at(-1)).toBe("More"));
-  await waitFor(() => expect(listed().at(-1)).toBe("7 more"), { timeout: 3000 });
+  await waitFor(() => expect(listed().at(-1)).toBe("7 more"));
 });

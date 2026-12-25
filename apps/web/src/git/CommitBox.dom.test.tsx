@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { errorCode } from "@whaleshark/protocol";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import {
   hideTools,
   openSession,
@@ -15,6 +16,8 @@ import { resetCommitDrafts } from "./drafts";
 import { sampleLink } from "./mock-pull-requests";
 import type { MockRepositoryInit } from "./mock-repository";
 import type { MockGitOptions } from "./mock-source";
+
+beforeEach(useFastClock);
 
 afterEach(resetCommitDrafts);
 

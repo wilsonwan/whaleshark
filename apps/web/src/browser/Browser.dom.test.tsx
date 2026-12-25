@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
+import { beforeEach, expect, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import { commandById, runCommand } from "../commands/registry";
 import { readDesktop } from "../desktop/desktop";
 import { showView } from "../history/history";
@@ -8,6 +9,8 @@ import { showToolsTab } from "../shell/tools-tab";
 import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
 import { reasons, type Snapshot } from "./desktop";
+
+beforeEach(useFastClock);
 
 const target = { machine: "000000000001", session: "s01", route: 1 };
 const row = {
@@ -46,8 +49,8 @@ async function start(browser?: unknown, session = target.session) {
   return { ...app, workspace };
 }
 
-test("the palette opens this session’s sample forwards, with keyboard validation, cancellation and Close", async () => {
-  const { user, source } = await start();
+test("the dialog for a forward refuses what is no port and gives the focus back on Escape", async () => {
+  const { user } = await start();
   await waitFor(() => expect(forward().disabled).toBe(false));
   await user.click(forward());
   expect(screen.getByRole("dialog", { name: "Forward a port" }).textContent).toContain(
@@ -61,6 +64,11 @@ test("the palette opens this session’s sample forwards, with keyboard validati
   }
   await user.keyboard("{Escape}");
   await waitFor(() => expect(document.activeElement).toBe(forward()));
+});
+
+test("a port of the session is forwarded, opened and closed", async () => {
+  const { user } = await start();
+  await waitFor(() => expect(forward().disabled).toBe(false));
   await user.click(forward());
   await user.type(input(), "05173{Enter}");
   expect(await screen.findByText(/build-linux:5173 → 127.0.0.1:5173/)).toBeTruthy();
@@ -69,6 +77,10 @@ test("the palette opens this session’s sample forwards, with keyboard validati
   act(() => showToolsTab("browser"));
   await user.click(await screen.findByRole("button", { name: "Close port 5173" }));
   await waitFor(() => expect(screen.queryByText(/127.0.0.1:5173/)).toBeNull());
+});
+
+test("no port is forwarded for a session of this computer, nor without a session", async () => {
+  const { source } = await start();
   const local = source.getState()!.sessions.find((s) => s.machine === "local")!;
   act(() => showView({ kind: "session", id: local.id }));
   act(() => showToolsTab("browser"));
@@ -197,50 +209,74 @@ test("the desktop reader rejects malformed records, revisions, actions and mixed
   }
 });
 
-test("trusted toolbar keeps the committed address through edits, shortcuts and overlays", async () => {
-  const target = { machine: "000000000001", route: 1, session: "s05" };
-  let emit!: (event: unknown) => void;
-  const request = vi.fn(
-    async (args: { action: string; bindings?: { key: string; ctrl: boolean }[] }) =>
-      args.action === "list" ? { ...snapshot, ...target } : args.action === "load",
+const views = { machine: target.machine, route: 1, session: "s05" };
+const shown = {
+  ...views,
+  view: 2,
+  load: 3,
+  state: "loaded",
+  address: "http://127.0.0.1:42368/a#b",
+  title: "Shop",
+  back: true,
+  forward: true,
+};
+const cmd = (action: string) => ({ ...views, action, view: 2, load: 3 });
+const addressField = () =>
+  screen.getByRole<HTMLInputElement>("textbox", { name: "Browser address" });
+
+async function startView() {
+  let notify!: (event: unknown) => void;
+  const request = vi.fn(async (args: { action: string }) =>
+    args.action === "list" ? { ...snapshot, ...views } : args.action === "load",
   );
   const { user } = await start(
     {
       request,
       onChange: () => {},
-      onView(fn: typeof emit) {
-        emit = fn;
+      onView(fn: typeof notify) {
+        notify = fn;
       },
     },
-    target.session,
+    views.session,
   );
-  const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Browser address" });
+  const emit = (event: unknown) => act(() => notify(event));
+  return { user, request, emit, field: addressField() };
+}
+
+test("the toolbar is off without a page, and shows a page's title with its hidden characters marked", async () => {
+  const { user, request, emit, field } = await startView();
   expect(button("Reload").disabled).toBe(true);
   expect(button("Focus browser").disabled).toBe(true);
   expect(button("Close browser").disabled).toBe(true);
   await user.type(field, "80{Enter}");
-  expect(request).toHaveBeenCalledWith({ ...target, action: "load", connection: 1, text: "80" });
-  const address = "http://127.0.0.1:42368/a#b";
-  const current = {
-    ...target,
-    view: 2,
-    load: 3,
-    state: "loaded",
-    address,
-    title: "<b>hello</b>\u202e\x07",
-    back: true,
-    forward: true,
-  };
-  act(() => emit(current));
-  expect(field.value).toBe(address);
+  expect(request).toHaveBeenCalledWith({ ...views, action: "load", connection: 1, text: "80" });
+  emit({ ...shown, title: "<b>hello</b>\u202e\x07" });
+  expect(field.value).toBe(shown.address);
   expect(document.querySelector('[data-hidden-character="U+202E"]')).toBeTruthy();
   expect(document.querySelector('[data-hidden-character="U+0007"]')).toBeTruthy();
+});
+
+test("trusted toolbar keeps the committed address through edits, a refused address and a late event", async () => {
+  const { user, emit, field } = await startView();
+  emit(shown);
   await user.clear(field);
   await user.type(field, "test");
-  expect(screen.getByText(address)).toBeTruthy();
+  expect(screen.getByText(shown.address)).toBeTruthy();
   await user.keyboard("{Escape}");
-  expect(field.value).toBe(address);
-  const cmd = (action: string) => ({ ...target, action, view: 2, load: 3 });
+  expect(field.value).toBe(shown.address);
+  const long = "a".repeat(2049);
+  fireEvent.change(field, { target: { value: long } });
+  await user.keyboard("{Enter}");
+  expect(field.value).toBe(long);
+  expect(await screen.findByText("This pane opens only the selected dev server.")).toBeTruthy();
+  emit({ ...shown, load: 1, title: "stale" });
+  expect(screen.queryByText("stale")).toBeNull();
+});
+
+test("the keys and buttons of the toolbar act on the page that shows", async () => {
+  const { user, request, emit, field } = await startView();
+  emit(shown);
+  field.focus();
   for (const [key, action] of [
     ["{Alt>}{ArrowLeft}{/Alt}", "back"],
     ["{Alt>}{ArrowRight}{/Alt}", "forward"],
@@ -256,22 +292,23 @@ test("trusted toolbar keeps the committed address through edits, shortcuts and o
   expect(request).not.toHaveBeenCalledWith(cmd("reload"));
   await user.click(button("Focus browser"));
   expect(request).toHaveBeenCalledWith(cmd("focus"));
-  act(() => emit({ ...current, shortcut: "escape" }));
+  emit({ ...shown, shortcut: "escape" });
   expect(document.activeElement).toBe(field);
   await user.click(button("Reload"));
   await user.keyboard("{Control>}l{/Control}");
   expect(document.activeElement).toBe(field);
-  const long = "a".repeat(2049);
-  fireEvent.change(field, { target: { value: long } });
-  await user.keyboard("{Enter}");
-  expect(field.value).toBe(long);
-  expect(await screen.findByText("This pane opens only the selected dev server.")).toBeTruthy();
-  act(() => emit({ ...current, load: 1, title: "stale" }));
-  expect(screen.queryByText("stale")).toBeNull();
+  await user.click(button("Close browser"));
+  expect(request).toHaveBeenCalledWith(cmd("dismiss"));
+});
+
+test("a dialog over the page takes its place, and its shortcuts wait until the dialog closes", async () => {
+  const { user, request, emit, field } = await startView();
+  emit(shown);
+  field.focus();
   await user.keyboard("{Control>}k{/Control}");
   await waitFor(() => expect(request).toHaveBeenCalledWith({ ...cmd("place"), rect: null }));
   request.mockClear();
-  act(() => emit({ ...current, shortcut: 2 }));
+  emit({ ...shown, shortcut: 2 });
   fireEvent.keyDown(field, { key: "F5" });
   expect(request).not.toHaveBeenCalledWith(cmd("reload"));
   await user.keyboard("{Escape}");
@@ -280,27 +317,17 @@ test("trusted toolbar keeps the committed address through edits, shortcuts and o
   expect(request).toHaveBeenCalledWith(cmd("dismiss"));
 });
 
+const empty = { ...shown, view: 1, title: "", address: "", back: false, forward: false };
+
 test("the address stays while its page loads and when it does not load, and Reload opens it again", async () => {
-  let emit!: (event: unknown) => void;
-  const request = vi.fn(async (args: { action: string }) =>
-    args.action === "list" ? snapshot : args.action === "load",
-  );
-  const { user } = await start({
-    request,
-    onChange: () => {},
-    onView(fn: typeof emit) {
-      emit = fn;
-    },
-  });
-  const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Browser address" });
-  const view = { ...target, view: 1, title: "", address: "", back: false, forward: false };
+  const { user, request, emit, field } = await startView();
   await user.type(field, "localhost:4567{Enter}");
-  act(() => emit({ ...view, load: 1, state: "loading" }));
+  emit({ ...empty, load: 1, state: "loading" });
   expect(field.value).toBe("localhost:4567");
   expect(button("Reload").disabled).toBe(true);
-  act(() => emit({ ...view, load: 2, state: "failed" }));
+  emit({ ...empty, load: 2, state: "failed" });
   expect(field.value).toBe("localhost:4567");
-  const load = { ...target, action: "load", connection: 1, text: "localhost:4567" };
+  const load = { ...views, action: "load", connection: 1, text: "localhost:4567" };
   request.mockClear();
   await user.click(button("Reload"));
   expect(request).toHaveBeenCalledWith(load);
@@ -308,23 +335,26 @@ test("the address stays while its page loads and when it does not load, and Relo
   field.focus();
   await user.keyboard("{F5}");
   expect(request).toHaveBeenCalledWith(load);
+});
 
+test("a new address stays while it loads, and gives way to the page that shows when it is blocked", async () => {
+  const { user, emit, field } = await startView();
   const address = "http://127.0.0.1:4567/later";
-  act(() => emit({ ...view, load: 3, state: "loaded", address }));
-  act(() => emit({ ...view, load: 4, state: "failed" }));
+  emit({ ...empty, load: 3, state: "loaded", address });
+  emit({ ...empty, load: 4, state: "failed" });
   expect(field.value).toBe(address);
-  act(() => emit({ ...view, load: 5, state: "loaded", address }));
+  emit({ ...empty, load: 5, state: "loaded", address });
 
   const next = "localhost:4567/next";
   await user.clear(field);
   await user.type(field, next + "{Enter}");
-  act(() => emit({ ...view, load: 6, state: "loading", address }));
+  emit({ ...empty, load: 6, state: "loading", address });
   expect(field.value).toBe(next);
-  act(() => emit({ ...view, load: 6, state: "blocked", address }));
+  emit({ ...empty, load: 6, state: "blocked", address });
   expect(field.value).toBe(address);
 
   await user.click(button("Close browser"));
-  act(() => emit({ ...view, load: 7, state: "empty" }));
+  emit({ ...empty, load: 7, state: "empty" });
   expect(field.value).toBe("");
   expect(button("Reload").disabled).toBe(true);
 });

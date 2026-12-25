@@ -1,7 +1,8 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import type { Entity, Schedule } from "@whaleshark/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import { getLayout, toggleSidebar } from "../layout/layout";
 import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session } from "../sessions";
@@ -12,8 +13,8 @@ import { getAppearance } from "../theme";
 import { useKeptHighlight } from "./kept-highlight";
 import { byUse, noteCommand, noteSession, openedSessions } from "./recent";
 
-// Base UI's dialog does not move focus while a fake Date stands still, so these run on the
-// real clock.
+beforeEach(useFastClock);
+
 const T0 = Date.now();
 
 const projects = [project("p1", "whaleshark"), project("p2", "api-gateway")];
@@ -55,13 +56,18 @@ function groupLabels(dialog: HTMLElement) {
 const closed = () => waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
 describe("command palette", () => {
-  test("the Search button opens it empty with a few commands and the first highlighted, Show all commands lists every available one in registry order, Escape closes it without running anything, typing filters by every word in any order keeping the order and says when nothing matches, and Enter on one that opens settings closes the palette first", async () => {
+  async function openFromButton() {
     const { user } = renderApp();
     const trigger = screen.getByRole("button", { name: "Search" });
     await user.click(trigger);
     const dialog = await screen.findByRole("dialog", { name: "Command palette" });
     const field = within(dialog).getByRole<HTMLInputElement>("combobox");
     await waitFor(() => expect(document.activeElement).toBe(field));
+    return { user, trigger, field };
+  }
+
+  test("the Search button opens it with a few commands and the first highlighted, and Show all commands lists every available one in registry order", async () => {
+    const { user, field } = await openFromButton();
     expect(field.placeholder).toBe("Search sessions and commands");
     await waitFor(() => expect(highlighted()).toBe("Add project"));
     expect(titles()).toEqual([
@@ -113,6 +119,10 @@ describe("command palette", () => {
     ]);
     const option = screen.getByRole("option", { name: /Side panel/ });
     expect(within(option).getByText("Ctrl+Alt+B").closest("kbd")).toBeTruthy();
+  });
+
+  test("Escape closes it without running anything, and it is empty when it opens again", async () => {
+    const { user, trigger } = await openFromButton();
     await user.keyboard("tools{ArrowDown}{Escape}");
     await closed();
     expect(getLayout().state).toMatchObject({ sidebar: true, tools: false, bottom: false });
@@ -123,6 +133,10 @@ describe("command palette", () => {
     const search = within(again).getByRole<HTMLInputElement>("combobox");
     expect(search.value).toBe("");
     await waitFor(() => expect(highlighted()).toBe("Add project"));
+  });
+
+  test("typing filters by every word in any order and keeps the order, and says when nothing matches", async () => {
+    const { user, field: search } = await openFromButton();
     await user.paste("pane toggle");
     await waitFor(() => expect(titles()).toEqual(["Side panel", "Terminal"]));
     await user.clear(search);
@@ -142,7 +156,10 @@ describe("command palette", () => {
     await user.paste("nothing like this");
     expect(titles()).toEqual([]);
     expect(await screen.findByText("No matches for “nothing like this”")).toBeTruthy();
-    await user.clear(search);
+  });
+
+  test("Enter on a command that opens the settings closes the palette first", async () => {
+    const { user, trigger } = await openFromButton();
     await user.paste("open keyboard");
     await user.keyboard("{Enter}");
     expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();

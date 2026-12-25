@@ -1,6 +1,7 @@
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { errorCode, maxMessageLength, messageKeysFeature } from "@whaleshark/protocol";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import { appFailures, failed, type Outcome, type Session } from "../sessions";
 import {
   agentWith,
@@ -12,7 +13,6 @@ import {
   startApp,
 } from "../test/agents";
 import { session } from "../test/sessions";
-import { restoreRealTimers } from "../test/timers";
 import {
   changeLeftText,
   draftFor,
@@ -27,6 +27,8 @@ import { editSent } from "./put-back";
 import { archivedText, removedText, resetUnsent } from "./unsent";
 import { readUnsent, writeUnsent } from "./unsent-store";
 
+beforeEach(useFastClock);
+
 const steers = agentWith("sample-ready", allCapabilities);
 const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 const waiting = () => screen.queryByRole("list", { name: "Messages that are not sent" });
@@ -37,7 +39,6 @@ const noAnswer = failed<void>(appFailures.timeout);
 
 afterEach(() => {
   vi.restoreAllMocks();
-  restoreRealTimers();
 });
 
 function start(sessions: Session[] = [session("a")], features = [messageKeysFeature]) {
@@ -78,7 +79,6 @@ test("a message shows as on its way also when the timer comes before its time by
 test("a message without an answer goes again with the same key, and never back into the box", async () => {
   const { user, source, keys } = start();
   await openSession();
-  vi.useFakeTimers({ shouldAdvanceTime: true });
   source.send.mockResolvedValueOnce(noAnswer);
   await write(user, "Once");
   expect(field().value).toBe("");
@@ -93,7 +93,6 @@ test("a message without an answer goes again with the same key, and never back i
 test("a server without keys is asked whether it has the message before anyone sends it again", async () => {
   const { user, source, keys } = start(undefined, []);
   await openSession();
-  vi.useFakeTimers({ shouldAdvanceTime: true });
   source.send.mockImplementationOnce(async (id, text) => {
     void source.write(id, { id: "m1", kind: "user", text, time: Date.now() });
     return noAnswer;
@@ -243,7 +242,6 @@ test("a message whose session is gone with its project is kept in New session, w
   await openSession();
   source.send.mockResolvedValueOnce(noAnswer);
   source.queue.mockResolvedValue(failed("No such session", errorCode.notFound));
-  vi.useFakeTimers({ shouldAdvanceTime: true });
   await write(user, "Keep me");
   const [{ project }] = source.getState()!.sessions as [Session];
   act(() => source.remove({ sessions: ["a"], projects: [project] }));
@@ -276,7 +274,6 @@ test("a message that waited does not fail on a turn that runs by then, but is qu
   const { user, source } = start();
   await openSession();
   act(() => source.disconnect());
-  vi.useFakeTimers({ shouldAdvanceTime: true });
   await write(user, "Next");
   await act(() => vi.advanceTimersByTimeAsync(3000));
   act(() => source.put({ sessions: [session("a", { state: "working" })] }));

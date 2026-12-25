@@ -1,13 +1,15 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import { renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
-import { restoreRealTimers } from "../test/timers";
 import { cardDelay } from "../ui/hover-card";
 import { rememberIssue, linkIssue } from "./issue-link";
 import { createMockSource } from "./mock";
 import type { Session } from "./model";
 import { sampleLinks } from "./sample-links";
+
+beforeEach(useFastClock);
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -22,19 +24,17 @@ function start(sessions: Session[], links?: string) {
 
 const row = (title: string) => screen.getByRole("button", { name: new RegExp(`^${title},`) });
 const card = () => document.querySelector<HTMLElement>("[data-hover-card]");
-const opened = () => waitFor(() => expect(card()).toBeTruthy(), { timeout: cardDelay * 4 });
+const opened = () => waitFor(() => expect(card()).toBeTruthy());
 const over = (title: string) =>
   fireEvent.pointerOver(row(title), { pointerType: "mouse", buttons: 0 });
 
 /** Lets far more than the rest pass after an action, with no card to show for it. */
 function expectNoCardAfter(action: () => void) {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   action();
   act(() => {
     vi.advanceTimersByTime(cardDelay * 4);
   });
   expect(card()).toBeNull();
-  restoreRealTimers();
 }
 
 test("the card shows the whole session, and the row's description says the same", async () => {

@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, test, vi, onTestFinished } from "vite-plus/test";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import type { FileChange } from "../diff";
 import { failed, type ConnectionStatus, type Outcome, type Session } from "../sessions";
 import { errorCode, sayInsteadFeature } from "@whaleshark/protocol";
@@ -18,6 +19,8 @@ import { deferred, done } from "../test/agents";
 import { approvalRequest, questionRequest, secretRequest, trustRequest } from "../test/requests";
 import { minute, needing, openItem, project, session, T0 } from "../test/sessions";
 import { approvalChoices, requestClosedText, type Request } from "./model";
+
+beforeEach(useFastClock);
 
 const quietAgent: MockOptions = { agent: { reply: () => [], followUp: () => [] } };
 

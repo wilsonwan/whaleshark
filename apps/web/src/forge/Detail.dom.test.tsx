@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
-import { beforeEach, afterEach, expect, test, vi, describe } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import { currentView, getHistory, goBack, goForward, showView } from "../history/history";
 import { createMockSource } from "../sessions/mock";
 import { failed, ok, type Outcome } from "../sessions";
@@ -11,18 +12,25 @@ import type { Reply } from "./source";
 import { showEverythingInForge, actionButton, forgeColumn } from "../test/forge";
 import { forgeActions } from "./navigation";
 import { extendLog } from "./log-range";
-import { restoreRealTimers } from "../test/timers";
+
+beforeEach(useFastClock);
 
 const pageTitle = () =>
   [...document.querySelector("[data-page-title]")!.parentElement!.children].map(
     (part) => part.textContent,
   );
 
+type ThreadPlace = readonly [
+  side: "old" | "new",
+  line: number | null,
+  outdated?: boolean,
+  file?: string,
+];
+
 describe("item detail", () => {
   beforeEach(showEverythingInForge);
 
   afterEach(() => {
-    restoreRealTimers();
     vi.restoreAllMocks();
   });
   function setup() {
@@ -251,26 +259,15 @@ describe("item detail", () => {
     expect(content()).toContain("Binary file");
     expect(content()).not.toContain("null");
   });
-  test("threads attach at exact context, removal, addition and range ends within the first 2,000 lines", async () => {
+  type DiffLine = NonNullable<Reply<"fileDiff">["diff"]["hunks"]>[number]["lines"][number];
+
+  async function openThreads(places: readonly ThreadPlace[], lineCount: number) {
     const { forge } = setup();
     const data = value(await forge.pullRequest({ number: 101 }));
     const p = data.pullRequest;
     const path = "src/a" + hidden;
     const thread = p.threads[0]!;
-    p.threads = (
-      [
-        ["old", 9],
-        ["new", 20],
-        ["old", 10],
-        ["new", 21],
-        ["new", 22],
-        ["old", 11],
-        ["new", null],
-        ["old", 9, true],
-        ["old", 9, false, "elsewhere"],
-        ["new", 5000],
-      ] as const
-    ).map(([side, line, outdated = false, file = path], i) => ({
+    p.threads = places.map(([side, line, outdated = false, file = path], i) => ({
       ...thread,
       id: String(i),
       side,
@@ -284,10 +281,10 @@ describe("item detail", () => {
     vi.spyOn(forge, "changedFiles").mockResolvedValue(
       ok({ ...page, next: null, items: [{ ...file, path }] }),
     );
-    const lines: NonNullable<Reply<"fileDiff">["diff"]["hunks"]>[number]["lines"] = Array.from(
-      { length: 6000 },
-      (_, i) => ({ kind: "context", text: String(i) }),
-    );
+    const lines = Array.from({ length: lineCount }, (_, i): DiffLine => ({
+      kind: "context",
+      text: String(i),
+    }));
     lines[1]!.kind = "removed";
     lines[2]!.kind = "added";
     vi.spyOn(forge, "fileDiff").mockResolvedValue(
@@ -305,18 +302,38 @@ describe("item detail", () => {
       }),
     );
     await open("101");
+  }
+
+  async function openThreadFile() {
+    await tab("Files");
+    await click(button("src/a[U+202E]"));
+    const diff = within(region()).getByRole("region", { name: "Diff of src/a[U+202E]" });
+    return { diff, groups: [...diff.querySelectorAll('[role="group"]')] };
+  }
+
+  test("threads attach at exact context, removal, addition and range ends", async () => {
+    await openThreads(
+      [
+        ["old", 9],
+        ["new", 20],
+        ["old", 10],
+        ["new", 21],
+        ["new", 22],
+        ["old", 11],
+        ["new", null],
+        ["old", 9, true],
+        ["old", 9, false, "elsewhere"],
+        ["new", 5000],
+      ],
+      6,
+    );
     await tab("Activity");
     expect(
       [...region().querySelectorAll('[role="group"]')].filter(
         (group) => group.getAttribute("aria-label") !== "More actions",
       ),
     ).toHaveLength(10);
-    await tab("Files");
-    await click(button("src/a[U+202E]"));
-    const diff = within(region()).getByRole("region", { name: "Diff of src/a[U+202E]" });
-    expect(diff.querySelectorAll("[data-line]")).toHaveLength(2000);
-    expect(content()).toContain("4,000 lines not shown");
-    const groups = [...diff.querySelectorAll('[role="group"]')];
+    const { groups } = await openThreadFile();
     expect(groups).toHaveLength(6);
     expect(groups.map((g) => g.querySelector("article")?.textContent?.slice(-8))).toEqual([
       "thread 0",
@@ -336,6 +353,22 @@ describe("item detail", () => {
     const unplaced = within(region()).getByText("thread 6").closest('[role="group"]')!;
     expect(unplaced.getAttribute("aria-label")).toBe("src/a[U+202E] new");
     expect(unplaced.textContent).not.toContain("line null");
+  });
+  test("threads attach within the first 2,000 lines, which are all that show", async () => {
+    await openThreads(
+      [
+        ["new", 2018],
+        ["new", 2019],
+        ["new", 2020],
+      ],
+      6000,
+    );
+    const { diff, groups } = await openThreadFile();
+    expect(diff.querySelectorAll("[data-line]")).toHaveLength(2000);
+    expect(content()).toContain("4,000 lines not shown");
+    expect(groups.map((group) => group.querySelector("article")?.textContent?.slice(-8))).toEqual([
+      "thread 0",
+    ]);
   });
   test("files and checks have empty states and a file GitHub refuses can be tried again", async () => {
     const { forge } = setup();
@@ -601,7 +634,6 @@ describe("run log", () => {
   beforeEach(showEverythingInForge);
 
   afterEach(() => {
-    restoreRealTimers();
     vi.restoreAllMocks();
   });
   function setup() {
@@ -645,7 +677,6 @@ describe("run log", () => {
     more: first + count <= total,
   });
   test("unfinished runs, jobs in source order, exact omissions, hidden fields, no polling or speculative logs", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
     const { forge, run, log, search } = setup();
     const sample = await createMockForgeSource("p1").run({ run: "1001" });
     if (!sample.ok) throw Error();
@@ -808,7 +839,6 @@ describe("run log", () => {
     expect(content()).toContain("Lines 49801–50000");
   });
   test("empty, unavailable and failed logs are distinct, and a rate limit retains the last window without retry", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
     const { log } = setup();
     log
       .mockResolvedValueOnce(failed("No log yet", "not_found"))
@@ -852,7 +882,6 @@ describe("run log", () => {
   });
 
   test("search respects literal spaces, NUL, repeated and composing Enter, with no automatic retry", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     const { search } = setup();
     await open();
     await click("Open log of Build");

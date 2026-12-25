@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import type { Entity, SetupRun, SetupStep } from "@whaleshark/protocol";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { setupUser, useFastClock } from "../test/fast-clock";
 import { SourceProvider, noCapabilities, type Agent, type Model, failed } from "../sessions";
 import { createMockSource, sampleAgents, sampleSettings } from "../sessions/mock";
 import { closeSettings, openSettings } from "../shell/overlays";
@@ -14,6 +14,8 @@ import { listAgents } from "../new-session";
 import { AgentsPage } from "./Agents";
 import { openAgentSettings } from "./open";
 import { sampleSetup } from "./mock";
+
+beforeEach(useFastClock);
 
 /** As a server offers it that does not say what a sign-in needs next. */
 const oldSetup = {
@@ -136,7 +138,7 @@ test("New session keeps the draft while a signed-out agent is picked and signed 
 
 async function pageWith(agent: Agent = target) {
   const { fake, source } = await liveSource();
-  const user = userEvent.setup();
+  const user = setupUser();
   render(
     <SourceProvider source={source}>
       <AgentsPage />
@@ -954,12 +956,15 @@ describe("an agent's settings and models", () => {
     levels: [],
   });
 
-  function app(newSessionAgent: typeof sampleSettings.newSessionAgent = null) {
+  function app(
+    newSessionAgent: typeof sampleSettings.newSessionAgent = null,
+    agentPreferences: typeof sampleSettings.agentPreferences = {},
+  ) {
     const source = createMockSource(
       {
         projects: [project("p1", "alpha")],
         sessions: [],
-        settings: { ...sampleSettings, newSessionAgent },
+        settings: { ...sampleSettings, newSessionAgent, agentPreferences },
       },
       {
         agents: [readyAgent("claudecode", "Claude Code"), readyAgent("codex", "Codex")],
@@ -1023,16 +1028,16 @@ describe("an agent's settings and models", () => {
     await page.findByText(/1 of 2 models shown/);
   });
 
-  test("a turned-off agent leaves the picker until turned on, a hidden model leaves it and comes back in its saved place, the default agent cannot be turned off, and an added model shows as added and starts a session", async () => {
-    const { user, update, source, start } = app({
-      agent: "claudecode",
-      model: "sonnet",
-      thinkingLevel: null,
-      fast: false,
-    });
+  const startsWithClaude = {
+    agent: "claudecode",
+    model: "sonnet",
+    thinkingLevel: null,
+    fast: false,
+  };
+
+  test("a turned-off agent leaves the picker until turned on", async () => {
+    const { user, source } = app(startsWithClaude);
     const page = await codexDetail(user);
-    const large = page.getByText("Large").closest("li")!;
-    expect(within(large as HTMLElement).getByText("Default")).toBeTruthy();
     await turnOff(user, page);
     await page.findByText(/Turned off/);
     let picker = await pickerOutsideSettings(user);
@@ -1042,6 +1047,16 @@ describe("an agent's settings and models", () => {
     const models = await codexDetail(user);
     await user.click(models.getByRole("button", { name: "Turn on" }));
     expect(models.getByText("2 models")).toBeTruthy();
+    expect(source.getState()?.settings?.agentPreferences).toEqual({});
+    picker = await pickerOutsideSettings(user);
+    expect(picker.getByRole("button", { name: "Codex" })).toBeTruthy();
+  });
+
+  test("a hidden model leaves the picker and comes back in its saved place", async () => {
+    const { user, update, source } = app(startsWithClaude);
+    const models = await codexDetail(user);
+    const large = models.getByText("Large").closest("li")!;
+    expect(within(large).getByText("Default")).toBeTruthy();
     await user.click(models.getByRole("switch", { name: "Show Small in the picker" }));
     expect(update).toHaveBeenLastCalledWith({
       agentPreferences: { codex: { hidden: ["small"] } },
@@ -1056,24 +1071,27 @@ describe("an agent's settings and models", () => {
       }),
     );
     await user.click(models.getByRole("button", { name: "Show all, Models" }));
-    picker = await pickerOutsideSettings(user);
+    const picker = await pickerOutsideSettings(user);
     await user.click(picker.getByRole("button", { name: "Codex" }));
     const rows = picker
       .getAllByRole("button", { name: /^(Small|Large)/ })
       .map((row) => row.textContent);
     expect(rows).toEqual([expect.stringMatching(/^Small/), expect.stringMatching(/^Large/)]);
-    await closePicker(user);
+  });
 
+  test("the agent that new sessions start with cannot be turned off", async () => {
+    const { user } = app(startsWithClaude);
     act(() => openSettings("agents"));
     const agents = within(await screen.findByRole("dialog", { name: "Agents" }));
-    await user.click(agents.getByRole("button", { name: "Claude Code" }));
+    await user.click(await agents.findByRole("button", { name: "Claude Code" }));
     await user.click(agents.getByRole("button", { name: "Actions for Claude Code" }));
     const off = await screen.findByRole("menuitem", { name: /^Turn off/ });
     expect(off.getAttribute("aria-disabled")).toBe("true");
     expect(off.textContent).toContain("New sessions start with it.");
-    await user.keyboard("{Escape}");
-    await user.click(agents.getByRole("button", { name: /^Agents on / }));
+  });
 
+  test("an added model shows as added and starts a session", async () => {
+    const { user, source, start } = app(startsWithClaude);
     const detail = await codexDetail(user);
     await fill(user, detail.getByRole("textbox", { name: "Model id for Codex" }), "fresh-1");
     await fill(user, detail.getByRole("textbox", { name: "Display name, optional" }), "Fresh");
@@ -1085,7 +1103,7 @@ describe("an agent's settings and models", () => {
     );
     await detail.findByRole("switch", { name: "Show Fresh in the picker" });
     expect(detail.getByText("Added")).toBeTruthy();
-    picker = await pickerOutsideSettings(user);
+    const picker = await pickerOutsideSettings(user);
     await user.click(picker.getByRole("button", { name: "Codex" }));
     await user.click(picker.getByRole("button", { name: /^Fresh/ }));
     await fill(user, screen.getByRole("textbox", { name: "Message" }), "hello");
@@ -1095,20 +1113,26 @@ describe("an agent's settings and models", () => {
     expect(await start.mock.results[0]!.value).toMatchObject({ outcome: "started" });
   });
 
-  test("Advanced is closed at first, keeps a refused variable in its form with the reason, checks the agent again after a save, and keeps plain variables in full and secret ones by name only", async () => {
-    const { user, update, source } = app();
-    update.mockResolvedValueOnce(failed("The server refused the variable."));
-    const setSecret = vi.spyOn(source, "setAgentSecret");
-    const list = vi.spyOn(source, "listAgents");
-    const models = vi.spyOn(source, "listModels");
+  async function openVariables(user: ReturnType<typeof app>["user"]) {
     const page = await codexDetail(user);
     const advanced = page.getByText("Advanced").closest("details")!;
     expect(advanced.open).toBe(false);
     await user.click(page.getByText("Advanced"));
     const variables = within(page.getByRole("region", { name: "Environment variables" }));
+    const add = async () => {
+      await user.click(variables.getByRole("button", { name: "Add variable" }));
+      return within(variables.getByRole("form", { name: "New variable" }));
+    };
+    return { page, variables, add };
+  }
 
-    await user.click(variables.getByRole("button", { name: "Add variable" }));
-    let form = within(variables.getByRole("form", { name: "New variable" }));
+  test("Advanced is closed at first, keeps a refused variable in its form with the reason, checks the agent again after a save, and keeps a plain variable in full", async () => {
+    const { user, update, source } = app();
+    update.mockResolvedValueOnce(failed("The server refused the variable."));
+    const list = vi.spyOn(source, "listAgents");
+    const models = vi.spyOn(source, "listModels");
+    const { variables, add } = await openVariables(user);
+    const form = await add();
     await fill(user, form.getByRole("textbox", { name: "Name" }), "REGION");
     await fill(user, form.getByRole("textbox", { name: "Value" }), "eu west");
     await user.click(form.getByRole("button", { name: "Save" }));
@@ -1124,9 +1148,14 @@ describe("an agent's settings and models", () => {
     await variables.findByText("eu west");
     await waitFor(() => expect(list).toHaveBeenCalledWith(true));
     expect(models).toHaveBeenCalledWith("codex");
+  });
 
-    await user.click(variables.getByRole("button", { name: "Add variable" }));
-    form = within(variables.getByRole("form", { name: "New variable" }));
+  test("a secret variable is kept by its name only, and stays when a plain one is removed", async () => {
+    const { user, source } = app(null, { codex: { env: [{ name: "REGION", value: "eu west" }] } });
+    const setSecret = vi.spyOn(source, "setAgentSecret");
+    const { page, variables, add } = await openVariables(user);
+    expect(variables.getByText("eu west")).toBeTruthy();
+    const form = await add();
     await fill(user, form.getByRole("textbox", { name: "Name" }), "SERVICE_TOKEN");
     await user.click(form.getByRole("switch", { name: "Secret" }));
     await fill(user, form.getByLabelText("Secret value"), "abc-token");
@@ -1291,10 +1320,10 @@ describe("the agents of several computers", () => {
       for (const fake of live)
         fake.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [] });
     });
-    const answer = (fake: typeof a, agents: readonly Agent[]) =>
-      waitFor(async () => {
-        await act(async () => fake.replyTo("agents.list", result({ agents: [...agents] })));
-      });
+    const answer = async (fake: typeof a, agents: readonly Agent[]) => {
+      await waitFor(() => expect(fake.waiting()).toContain("agents.list"));
+      await act(async () => fake.replyTo("agents.list", result({ agents: [...agents] })));
+    };
     return { user, a, b, answer, machines };
   }
 
@@ -1307,7 +1336,7 @@ describe("the agents of several computers", () => {
     await answer(a, [target]);
     act(() => openSettings("agents"));
     await waitFor(() => expect(chosen()).toEqual([true, false]));
-    expect(tab(/^desk, Connected$/)).toBeTruthy();
+    expect(await screen.findByRole("tab", { name: /^desk, Connected$/ })).toBeTruthy();
     expect(tab(/much too long/).title).toBe(long);
     await user.click(tab(/much too long/));
     await answer(b, [{ ...target, state: "missing" }]);

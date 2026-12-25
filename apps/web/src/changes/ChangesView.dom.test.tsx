@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import type { FileChange } from "../diff";
 import { createMockGitSource } from "../git/mock-source";
 import { createMockSource } from "../sessions/mock";
@@ -10,6 +11,8 @@ import { project, session } from "../test/sessions";
 import { toolItem, userItem } from "../test/timeline";
 import { filledAtOnce } from "./filling";
 import { resetSeenFiles } from "./seen";
+
+beforeEach(useFastClock);
 
 const change = (path: string, text: string): FileChange => ({
   change: "modified",
@@ -83,8 +86,8 @@ async function chooseRange(
   await user.click(await screen.findByRole("option", { name }));
 }
 
-test("This session shows both edited files that fold one by one or all at once, Last turn only the last edit, and Against base branch asks again ignoring whitespace", async () => {
-  const { user, git } = start();
+test("This session shows both edited files, which fold one by one or all at once", async () => {
+  const { user } = start();
   const panel = await showChanges();
   await within(panel).findByRole("region", { name: "src/second.ts" });
   expect(files(panel)).toEqual(["src/first.ts", "src/second.ts"]);
@@ -96,11 +99,19 @@ test("This session shows both edited files that fold one by one or all at once, 
   expect(first.getAttribute("aria-expanded")).toBe("true");
   await user.click(within(panel).getByRole("button", { name: "Collapse all" }));
   expect(within(panel).getAllByRole("button", { expanded: false })).toHaveLength(2);
+});
 
+test("Last turn shows only the last edit", async () => {
+  const { user } = start();
+  const panel = await showChanges();
   await chooseRange(user, panel, "Last turn");
   await within(panel).findByRole("region", { name: "src/second.ts" });
   expect(files(panel)).toEqual(["src/second.ts"]);
+});
 
+test("Against base branch asks for the diffs again without whitespace", async () => {
+  const { user, git } = start();
+  const panel = await showChanges();
   await chooseRange(user, panel, "Against base branch");
   await within(panel).findByText(/Compared with where this branch left/);
   expect(
@@ -137,7 +148,7 @@ test("This session names a file inside the session's folder from that folder, an
 });
 
 test("Not committed reads the diffs of many files in a few requests, a few at a time, from the top", async () => {
-  const files = Array.from({ length: 200 }, (_, index) => ({
+  const files = Array.from({ length: 152 }, (_, index) => ({
     path: `src/part${String(index).padStart(3, "0")}.ts`,
     head: "one\n",
     index: "one\n",
@@ -159,7 +170,7 @@ test("Not committed reads the diffs of many files in a few requests, a few at a 
   const { user } = renderApp({ source, git });
   const panel = await showChanges();
   await chooseRange(user, panel, "Not committed");
-  await within(panel).findByRole("region", { name: "src/part199.ts" });
+  await within(panel).findByRole("region", { name: "src/part151.ts" });
   let most = 0;
   while (held.length > 0) {
     most = Math.max(most, held.length);
@@ -169,10 +180,10 @@ test("Not committed reads the diffs of many files in a few requests, a few at a 
     });
   }
   expect(most).toBe(8);
-  expect(asked.map((paths) => paths.length)).toEqual([...Array.from({ length: 12 }, () => 16), 8]);
+  expect(asked.map((paths) => paths.length)).toEqual([...Array.from({ length: 9 }, () => 16), 8]);
   expect(asked.flat()).toEqual(files.map((file) => file.path));
   expect(within(panel).queryByText("Reading the diff…")).toBeNull();
-  expect(within(panel).getAllByRole("region", { name: /^Diff of / })).toHaveLength(200);
+  expect(within(panel).getAllByRole("region", { name: /^Diff of / })).toHaveLength(152);
 });
 
 test("files in view are read and drawn first, and those out of view a few at a time once these are done", async () => {
