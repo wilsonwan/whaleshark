@@ -139,6 +139,13 @@ export function Editor({
   const [blank] = useState<Time>(blankTime);
   const startTime = original?.trigger.time ?? draft?.time ?? blank;
   const { time, read } = timeFrom(startTime, written, own.time);
+  const intervalDueAt =
+    original?.enabled &&
+    startTime.kind === "every" &&
+    time.kind === "every" &&
+    time.minutes === startTime.minutes
+      ? original.nextDueAt
+      : null;
   const setTime = (next: Time) => edit({ time: choose(own.time, time, next) });
   const suggested = prompt.trim() && nameFrom(prompt, written);
   const saved = initial?.kind === "self" ? whole(source, initial.session) : undefined;
@@ -295,7 +302,13 @@ export function Editor({
         <FieldError error={errorOf("prompt")} />
       </div>
       <Part title="When" note={readNote(read)}>
-        <Timing time={time} set={setTime} on={enabled} error={errorOf("when")} />
+        <Timing
+          time={time}
+          set={setTime}
+          on={enabled}
+          intervalDueAt={intervalDueAt}
+          error={errorOf("when")}
+        />
         <Line label="On">
           <Switch
             aria-label="On"

@@ -74,6 +74,11 @@ function checkFuture(time: Schedule["trigger"]["time"], now: number) {
     throw new ScheduleLimitError(errorCode.invalidParams, "its time has passed", onceRange);
 }
 
+function pastDeadline(schedule: Schedule, dueAt: number, now: number) {
+  const { time } = schedule.trigger;
+  return now - (time.kind === "once" ? time.at : dueAt) > latestStart;
+}
+
 const tooLate = "it did not run, its time was more than 12 hours ago";
 
 const changedMeanwhile = () =>
@@ -415,7 +420,7 @@ export class Schedules {
 
   #claim(schedule: Schedule, dueAt: number, now: number, source: "timed" | "manual" | "tool") {
     const manual = source !== "timed";
-    const missed = now - dueAt > latestStart;
+    const missed = !manual && pastDeadline(schedule, dueAt, now);
     const run: ScheduleRun = {
       id: newId(),
       schedule: schedule.id,
@@ -551,6 +556,19 @@ export class Schedules {
 
   async #run(job: Job) {
     const { schedule, run } = job;
+    const now = this.#clock.now();
+    if (!run.manual && !job.report && !run.session && pastDeadline(schedule, run.dueAt, now)) {
+      run.endedAt = now;
+      run.outcome = "missed";
+      run.reason = "more than 12 hours late";
+      inTransaction(this.#options.db, () => {
+        this.#store.finish(run);
+        if (this.#store.has(schedule.id)) this.#recoverOnce(schedule.id);
+      });
+      this.#log(run);
+      this.#publish(schedule.id);
+      return;
+    }
     const { target, createdBy, modeCap } = schedule;
     const signal = this.#stop.signal;
     const from =

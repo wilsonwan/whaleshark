@@ -21,11 +21,11 @@ function localDate(at: number) {
 }
 
 /** The next time in words, or nothing while the time is not complete. */
-export function nextText(time: Time, now: number) {
+export function nextText(time: Time, now: number, intervalDueAt: number | null = null) {
   if (!triggerSchema.safeParse({ kind: "time", time }).success) return "";
   if (time.kind === "once" && time.at <= now) return "";
   try {
-    const [next] = nextTimes(time, now, 1);
+    const next = intervalDueAt ?? nextTimes(time, now, 1)[0];
     return next === undefined ? "" : "Next: " + nextFull(next, now);
   } catch {
     return "";
@@ -117,17 +117,19 @@ export function Timing({
   time,
   set,
   on,
+  intervalDueAt,
   error,
 }: {
   time: Time;
   set: (time: Time) => void;
   /** Whether the automation runs by itself. */
   on: boolean;
+  intervalDueAt: number | null;
   error?: string | undefined;
 }) {
   const [daily, keep] = useState(time.kind === "daily" ? time : undefined);
   const zone = localZone();
-  const next = on && nextText(time, Date.now());
+  const next = on && nextText(time, Date.now(), intervalDueAt);
   return (
     <>
       <SegmentedControl
