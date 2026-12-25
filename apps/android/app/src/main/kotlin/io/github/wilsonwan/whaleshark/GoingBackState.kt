@@ -112,18 +112,17 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
         lost: (SessionResult.Failure) -> Unit = {},
         done: () -> Unit,
     ) {
-        val send: suspend (Connected) -> SessionResult<GoneBack> = {
-            stopWaiting()
-            ask(it, answer)
-        }
-        call(send, lost) { result ->
+        call({ ask(it, answer) }, lost) { result ->
             val files = result.lost
-            if (files == null) done()
-            else question = LostFilesQuestion(undoes, files) { change(undoes, it, ask, lost, done) }
+            if (files == null) {
+                stopWaiting()
+                done()
+            } else
+                question = LostFilesQuestion(undoes, files) { change(undoes, it, ask, lost, done) }
         }
     }
 
-    /** Gives up on a reply that was lost, as a newer step decides what the conversation holds. */
+    /** Gives up on a reply that was lost, as a newer step decided what the conversation holds. */
     fun stopWaiting() {
         unanswered?.cancel()
     }
@@ -162,12 +161,16 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
         return listed.takeIf { item !in it && (wentBack || it.isNotEmpty()) }
     }
 
+    /** Whether the answer to a newer step is awaited, which may decide what the box holds. */
+    private fun newerStep() = busy || machine.drafts.outbox[key].any { it.replaces != null }
+
     private fun takeLater(item: String, message: ItemContent.User, failure: SessionResult.Failure) {
         val box = machine.composer?.takeIf { it.id == session }
+        stopWaiting()
         unanswered =
             machine.scope.launch {
                 val listed = listedWithout(item) ?: return@launch
-                snapshotFlow { machine.drafts.protected(key) }.first { !it }
+                snapshotFlow { machine.drafts.protected(key) || newerStep() }.first { !it }
                 val edited = machine.drafts.replaces(key)
                 if (edited != null && edited !in listed) machine.drafts.endEdit(key)
                 take(message)

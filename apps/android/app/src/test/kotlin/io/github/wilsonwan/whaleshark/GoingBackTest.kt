@@ -381,6 +381,43 @@ class GoingBackTest : ConversationFixture() {
     }
 
     @Test
+    fun theWordsAlsoComeWhenAChangedMessageIsRefused() = runTest {
+        val fake = show()
+        fake.hold("sessions.goBack")
+        hold("message 4")
+        choose("message-edit")
+        hold("message 3")
+        choose("message-go-back")
+        fake.drop()
+        settle()
+        box.performTextReplacement("better words")
+        tag("send").performClick()
+        settle()
+        fake.connect()
+        repeat(4) { settle() }
+        assertEquals(1, fake.params("sessions.send").size)
+        tag("replaces").assertDoesNotExist()
+        assertEquals("better words\n\nmessage 3", controls.draft.text)
+    }
+
+    @Test
+    fun theWordsAlsoComeWhenGoingBackFurtherIsRefused() = runTest {
+        val fake = show()
+        fake.stall("sessions.goBack")
+        loseTheReplyFor("message 3", fake)
+        fake.failNext("sessions.goBack", "session_busy", "Another session works in this folder.")
+        hold("message 2")
+        choose("message-go-back")
+        settle()
+        assertTrue(controls.draft.empty)
+        val connection = checkNotNull(sessions.connection)
+        sessions.actions.goingBack.goBack(connection, "s", "u3", null)
+        delay(3.seconds)
+        repeat(3) { settle() }
+        assertEquals("message 3", controls.draft.text)
+    }
+
+    @Test
     fun aMessageThatStayedDoesNotComeToTheBox() = runTest {
         val fake = show()
         fake.stall("sessions.goBack")
