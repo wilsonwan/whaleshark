@@ -3234,6 +3234,36 @@ const buildItem = {
   state: "ready",
 };
 
+const proofItems = [
+  {
+    ...envelope(787),
+    kind: "proof",
+    proof: "proof-2",
+    title: "The empty list",
+    advice: "Take it.",
+    shows: { kind: "comparison" },
+    state: "ready",
+  },
+  {
+    ...envelope(788),
+    kind: "proof",
+    proof: "proof-3",
+    title: "The settings page",
+    advice: "Take the second one.",
+    shows: { kind: "prototype", page: page.id },
+    state: "ready",
+  },
+  {
+    ...envelope(789),
+    kind: "proof",
+    proof: "proof-4",
+    title: "The new icon",
+    advice: "Take it.",
+    shows: { kind: "picture" },
+    state: "gone",
+  },
+];
+
 const moveToWorktree = {
   params: [{ session: sessionId, branch: "ws/fix-login", hint: "Fix login" }],
   result: [
@@ -3721,6 +3751,7 @@ export const itemExamples: readonly unknown[] = [
   },
   pageItem,
   buildItem,
+  ...proofItems,
   {
     ...envelope(78),
     kind: "turn-end",
@@ -5721,6 +5752,9 @@ const imageExamples = {
       {
         source: { kind: "reply", session: sessionId, item: "i2", address: "./docs/map.svg" },
         svg: true,
+      },
+      {
+        source: { kind: "proof", session: sessionId, item: "proof-2", picture: "before" },
       },
     ],
     result: [

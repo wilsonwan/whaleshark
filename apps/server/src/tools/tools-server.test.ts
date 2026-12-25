@@ -64,7 +64,14 @@ vi.setConfig({ testTimeout: 60_000 });
 let sink: FakeSink;
 const mcpClients: Client[] = [];
 
-const coreNames = ["find_tools", "show_message", "keep_working", "show_page", "check_page"];
+const coreNames = [
+  "find_tools",
+  "show_message",
+  "keep_working",
+  "show_page",
+  "check_page",
+  "show_proof",
+];
 
 async function startWithSink(): Promise<{ server: ServerProcess; url: string; port: number }> {
   const server = await start("sessions", { [sinkVariable]: sink.path });

@@ -55,6 +55,7 @@ function answer(id = "p", html = "hello", machine = "local"): RequestOutcome {
 }
 function setup(empty = false) {
   const ipc = new EventEmitter();
+  const handlers = new Map<string, (event: never, ...values: unknown[]) => unknown>();
   const webContents = Object.assign(new EventEmitter(), {
     mainFrame: {},
     send: vi.fn(),
@@ -76,7 +77,7 @@ function setup(empty = false) {
   };
   const machines = new EventEmitter();
   const { clear, draw } = installPages(
-    { on: (k, fn) => ipc.on(k, fn), handle: vi.fn() },
+    { on: (k, fn) => ipc.on(k, fn), handle: (k, fn) => handlers.set(k, fn) },
     win as unknown as BrowserWindow,
     {
       getState: (id: string) => (id === remote ? other : id === "local" ? server.state : undefined),
@@ -103,6 +104,17 @@ function setup(empty = false) {
       value,
       arg,
     );
+  const ask = (
+    action: "capture" | "element",
+    value: unknown = key,
+    place?: unknown,
+    senderFrame: object = webContents.mainFrame,
+  ) =>
+    handlers.get(pageChannels[action])!(
+      { sender: webContents, senderFrame } as never,
+      value,
+      place,
+    );
   const status = () => webContents.send.mock.calls.at(-1)?.[1];
   const states = () => webContents.send.mock.calls.map(([, event]) => event);
   /** Opens a page up to where the shell is told its address, or that there is none. */
@@ -128,6 +140,7 @@ function setup(empty = false) {
     finish,
     states,
     send,
+    ask,
     clear,
     draw,
     win,
@@ -327,6 +340,40 @@ test("a new style reaches every running page, and a malformed one reaches none",
     expect(guest.debugger.sendCommand).toHaveBeenCalledOnce();
   }
   expect(guests).toHaveLength(2);
+});
+
+test("the shell gets a picture of a page that shows, on the app's own background", async () => {
+  const { send, ask, start, finish } = setup();
+  send("style", style);
+  const guest = (await start())!;
+  expect(await ask("capture")).toBeNull();
+  await finish(guest);
+  guest.executeJavaScriptInIsolatedWorld.mockResolvedValue([1, 2, 3, 255]);
+  expect(await ask("capture")).toBe(`data:image/jpeg;base64,${btoa("jpeg 90 of 3,2,1,255")}`);
+  expect(await ask("capture", { ...key, load: 2 })).toBeNull();
+  expect(await ask("capture", { ...key, session: "other" })).toBeNull();
+  expect(await ask("capture", key, undefined, {})).toBeNull();
+  guest.capturePage.mockRejectedValue(new Error("gone"));
+  expect(await ask("capture")).toBeNull();
+});
+
+test("a pressed place is named by the element there", async () => {
+  const { ask, open } = setup();
+  const guest = await open();
+  const run = guest.executeJavaScriptInIsolatedWorld;
+  run.mockResolvedValue({ kind: "button", name: " Connect\n\u202e“now” " });
+  expect(await ask("element", key, { x: 0.5, y: 0.25 })).toBe("the button “Connect now”");
+  expect(guest.ran().at(-1)).toMatch(/\(0\.5,0\.25\)$/);
+  run.mockResolvedValue({ kind: "text", name: "🦈".repeat(80) });
+  expect(await ask("element", key, { x: 0, y: 1 })).toBe(`the text “${"🦈".repeat(59)}…”`);
+  for (const found of [null, { kind: "button", name: " " }, { kind: "a “b”", name: "c" }, "x"]) {
+    run.mockResolvedValue(found);
+    expect(await ask("element", key, { x: 0, y: 1 })).toBeNull();
+  }
+  run.mockClear();
+  for (const place of [undefined, { x: 2, y: 0 }, { x: "0);alert(1", y: 0 }])
+    expect(await ask("element", key, place)).toBeNull();
+  expect(run).not.toHaveBeenCalled();
 });
 
 test("the height comes from the page's own size, in CSS pixels, once it is ready", async () => {

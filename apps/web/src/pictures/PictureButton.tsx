@@ -6,8 +6,8 @@ import type { PictureRef } from "./store";
 import { paperOf, usePicture } from "./use-picture";
 
 /** Whether the element was within a screen of what is in view. */
-function useNear() {
-  const place = useRef<HTMLSpanElement>(null);
+export function useNear<Element extends HTMLElement = HTMLSpanElement>() {
+  const place = useRef<Element>(null);
   const root = useScrollRoot();
   const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
   useEffect(() => {

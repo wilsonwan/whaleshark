@@ -1,0 +1,35 @@
+[
+  {
+    "title": "Pairing a phone",
+    "hasPictures": true,
+    "notes": [
+      { "x": 0.351, "y": 0.78, "at": 11900, "text": "Bigger digits" },
+      { "x": 0, "y": 1, "at": 71000, "text": "Say which phone.\n\nIts name is enough." }
+    ],
+    "message": "Notes on “Pairing a phone”\n\nEach has a picture with its mark on it, in the same order.\n\n1. (at 0:11, 35% from the left and 78% from the top)\nBigger digits\n\n2. (at 1:11, 0% from the left and 100% from the top)\nSay which phone.\n\nIts name is enough.",
+    "sent": [
+      { "place": "at 0:11", "text": "Bigger digits" },
+      { "place": "at 1:11", "text": "Say which phone.\n\nIts name is enough." }
+    ]
+  },
+  {
+    "title": "The empty list",
+    "hasPictures": false,
+    "notes": [{ "x": 0.5, "y": 0.2, "picture": "after", "text": "Less room above" }],
+    "message": "Notes on “The empty list”\n\n1. (in the picture after, 50% from the left and 20% from the top)\nLess room above",
+    "sent": [{ "place": "in the picture after", "text": "Less room above" }]
+  },
+  {
+    "title": "The settings “page”",
+    "hasPictures": true,
+    "notes": [
+      { "x": 0.5, "y": 0.9, "element": "the button “Connect”", "text": "Call it Pair" },
+      { "x": 0.25, "y": 0.1, "text": "2. (no place)" }
+    ],
+    "message": "Notes on “The settings “page””\n\nEach has a picture with its mark on it, in the same order.\n\n1. (on the button “Connect”, 50% from the left and 90% from the top)\nCall it Pair\n\n2. (25% from the left and 10% from the top)\n2. (no place)",
+    "sent": [
+      { "place": "on the button “Connect”", "text": "Call it Pair" },
+      { "place": "", "text": "2. (no place)" }
+    ]
+  }
+]

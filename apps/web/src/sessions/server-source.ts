@@ -24,6 +24,7 @@ import type {
   MachineEntity,
   MethodName,
   Params,
+  ProofPicture,
   Result,
   SessionEntity,
   TimelineChanged,
@@ -1813,7 +1814,9 @@ export function createServerSource(
           ? { kind, session, path: id, version: item }
           : kind === "sent"
             ? { kind, session, item, attachment: id }
-            : { kind, session, item, address: id };
+            : kind === "proof"
+              ? { kind, session, item, picture: id as ProofPicture }
+              : { kind, session, item, address: id };
       let bytes = "";
       let after: Params<"images.read">["after"];
       for (;;) {

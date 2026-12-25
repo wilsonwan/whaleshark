@@ -6,6 +6,7 @@ import { gitDiffSides, gitPathSchema } from "./git.ts";
 import { entityIdSchema } from "./directory.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
+import { proofPictures } from "./proofs.ts";
 import { itemIdSchema } from "./timeline.ts";
 
 export const imageReadFeature = "image-read";
@@ -56,6 +57,13 @@ export const imageSourceSchema = z.discriminatedUnion("kind", [
     path: gitPathSchema,
     side: z.enum(gitDiffSides),
     end: z.enum(["before", "after"]),
+  }),
+  /** A picture of the item `item` of the kind `proof`. */
+  z.object({
+    kind: z.literal("proof"),
+    session: entityIdSchema,
+    item: itemIdSchema,
+    picture: z.enum(proofPictures),
   }),
 ]);
 

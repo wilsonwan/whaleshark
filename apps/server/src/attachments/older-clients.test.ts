@@ -2,7 +2,7 @@ import { describe, expect, test } from "vite-plus/test";
 import { encodeMessage, preamble, type Attachment } from "@whaleshark/protocol";
 import { setupConnection, setupHandlers } from "../test-connection.ts";
 import { clientHello } from "../test-support.ts";
-import { audioFeature, carriesAttachments, withoutRecordings } from "./older-clients.ts";
+import { audioFeature, carriesNewerKinds, forFeatures } from "./older-clients.ts";
 
 const recording = {
   id: "r1",
@@ -20,7 +20,7 @@ describe("recordings for a client without the feature", () => {
       { kind: "user", text: "", attachments: [image, recording] },
       { kind: "assistant", text: "audio" },
     ];
-    const shown = withoutRecordings({ items, next: null });
+    const shown = forFeatures({ items, next: null }, []);
     expect(shown.items[0]).toEqual({
       kind: "user",
       text: "",
@@ -36,9 +36,9 @@ describe("recordings for a client without the feature", () => {
 
   test("a value without a recording is returned as it is", () => {
     const value = { entries: [{ attachments: [image] }], count: 1 };
-    expect(withoutRecordings(value)).toBe(value);
-    expect(withoutRecordings(null)).toBeNull();
-    expect(withoutRecordings({ kind: "audio" })).toEqual({ kind: "audio" });
+    expect(forFeatures(value, [])).toBe(value);
+    expect(forFeatures(null, [])).toBeNull();
+    expect(forFeatures({ kind: "audio" }, [])).toEqual({ kind: "audio" });
   });
 
   test("only replies and events that hold messages are walked", () => {
@@ -48,10 +48,38 @@ describe("recordings for a client without the feature", () => {
       "sessions.queue",
       "attachments.upload",
     ])
-      expect(carriesAttachments(name)).toBe(true);
+      expect(carriesNewerKinds(name)).toBe(true);
     for (const name of ["directory.changed", "files.read", "dictation.changed"])
-      expect(carriesAttachments(name)).toBe(false);
+      expect(carriesNewerKinds(name)).toBe(false);
   });
+});
+
+test("a proof is a notice for a client that does not know it, and itself for another", () => {
+  const proof = {
+    id: "p1",
+    seq: 4,
+    rev: 5,
+    time: 6,
+    kind: "proof",
+    proof: "p1",
+    title: "Pairing a phone",
+    advice: "Take it.",
+    shows: { kind: "picture" },
+    state: "ready",
+  };
+  const page = { items: [proof, { kind: "user", text: "proof" }] };
+  expect(forFeatures(page, [audioFeature, "proofs"])).toBe(page);
+  expect(forFeatures(page, [audioFeature]).items).toEqual([
+    {
+      id: "p1",
+      seq: 4,
+      rev: 5,
+      time: 6,
+      kind: "notice",
+      text: "Pairing a phone: Take it.\n\nUpdate this app to look at it.",
+    },
+    page.items[1],
+  ]);
 });
 
 describe("a connection", () => {

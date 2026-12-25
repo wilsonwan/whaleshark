@@ -18,6 +18,7 @@ import { goingBackFeature } from "./going-back.ts";
 import { conversationSearchFeature } from "./session-search.ts";
 import { buildFilesFeature } from "./build-files.ts";
 import { buildsFeature } from "./builds.ts";
+import { proofsFeature } from "./proofs.ts";
 import { deviceInputFeature } from "./device-input.ts";
 import { deviceToolsFeature } from "./device-tools.ts";
 import {
@@ -107,6 +108,7 @@ export const supportedFeatures: readonly string[] = [
   deviceToolsFeature,
   buildsFeature,
   buildFilesFeature,
+  proofsFeature,
   fileNamesFeature,
   messageKeysFeature,
   goOnFeature,
@@ -201,6 +203,8 @@ export const androidAppName = "whaleshark-android";
  * `device-tools`: it installs the tools for devices with `devices.installTools`.
  * `builds`: its agents offer builds, and it opens them on devices with `devices.openBuild`.
  * `build-files`: it sends the file of a build with `builds.read`.
+ * `proofs`: its agents show their work as items of the kind `proof`. To a client without it, such an
+ * item is a notice with its title and advice.
  * `file-names`: it says which files the names in a text mean with `files.locate`.
  * `project-places`: it says where projects may come from with `projects.places`, looks up one
  * repository with `forge.repository`, has the setting `projectsFolder`, and asks about trust only
@@ -273,6 +277,7 @@ export const serverFeatures: readonly string[] = [
   deviceToolsFeature,
   buildsFeature,
   buildFilesFeature,
+  proofsFeature,
   fileNamesFeature,
   goOnFeature,
   sessionsGoOnFeature,

@@ -246,6 +246,22 @@ one of the same message with the arrow keys, and save it.
 Press a picture on the phone to open it. Pinch or press twice to zoom, and swipe for the next one of
 the same message. You can share it or save it to the phone.
 
+## Look at what the agent built
+
+When an agent has built something that you can see, its reply can show a card with its recommendation.
+The card holds a picture, a picture before the change and one after it, or a prototype to try. You can
+also ask for one. The phone app does not show the cards yet.
+
+1. Press the card. What the agent built opens over the whole window.
+2. Press the place that should be different, and type or say what you want there. Each note has a number,
+   on the picture and in the list. Press it to change it, or remove it. A prototype works as you try it.
+   Choose **Mark it** to mark a place on it. Prototypes open only in the desktop app.
+3. Press **Send my notes**. The agent gets them as one message, with a picture of each marked place when
+   it can take pictures. If nothing should change, press **Take it**.
+
+Notes that you have not sent stay while the window is open. The pictures stay on the computer of the
+session and are deleted with it. When all of them take more than 2 GiB, the oldest are removed first.
+
 ## Ask about lines of a terminal
 
 On the desktop, select lines in the terminal and press **Ask about this**. They wait in the message

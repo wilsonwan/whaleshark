@@ -443,10 +443,13 @@ export type LinkMethod =
 /** A picture the person sent, or one that a reply or notice names, in the message `item`. */
 export interface MessagePicture {
   /** `file` is one of the session's folder. */
-  kind: "sent" | "reply" | "file";
+  kind: "sent" | "reply" | "file" | "proof";
   /** The message that holds it, or the version of the file that was read. */
   item: string;
-  /** The id of the attachment sent, the address as the Markdown of the reply gives it, or a path. */
+  /**
+   * The id of the attachment sent, the address as the Markdown of the reply gives it, a path, or
+   * which picture of a proof.
+   */
   id: string;
 }
 

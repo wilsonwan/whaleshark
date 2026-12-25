@@ -170,6 +170,7 @@ export interface PageItem extends ItemFields {
 }
 
 export type BuildItem = Extract<ProtocolItem, { kind: "build" }>;
+export type ProofItem = Extract<ProtocolItem, { kind: "proof" }>;
 export type AgentSwitch = Extract<ProtocolItem, { kind: "agent-switch" }>;
 export type SubagentItem = Extract<ProtocolItem, { kind: "subagent" }>;
 
@@ -179,6 +180,7 @@ export type TimelineItem =
   | (ItemFields & { kind: "notice"; text: string; startsTurn?: true })
   | PageItem
   | BuildItem
+  | ProofItem
   | UserMessage
   | AgentMessage
   | Thinking

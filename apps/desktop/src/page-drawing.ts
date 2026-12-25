@@ -8,7 +8,7 @@ import {
   type VisualCheckResult,
   type VisualStyle,
 } from "@whaleshark/protocol";
-import { nativeImage, type WebContents } from "electron";
+import { nativeImage, type NativeImage, type WebContents } from "electron";
 import type { PageHealth } from "./page-health";
 import {
   inAppWorld,
@@ -209,13 +209,12 @@ async function startAt(contents: WebContents, width: number, height: number) {
   }
 }
 
-/** The page as it looks on the app's own background, which it lets through. */
-async function picturedPage(
+/** A picture of the page as it looks on the app's own background, which it lets through. */
+export async function onAppBackground(
   contents: WebContents,
   style: VisualStyle,
-  width: number,
-  height: number,
-): Promise<string | null> {
+  seen: NativeImage,
+): Promise<NativeImage> {
   const [r, g, b] = (await inAppWorld(
     contents,
     `(() => {
@@ -225,15 +224,21 @@ async function picturedPage(
       return [...context.getImageData(0, 0, 1, 1).data];
     })()`,
   )) as number[];
+  return nativeImage.createFromBitmap(onColour(seen.toBitmap(), [b!, g!, r!]), seen.getSize());
+}
+
+async function picturedPage(
+  contents: WebContents,
+  style: VisualStyle,
+  width: number,
+  height: number,
+): Promise<string | null> {
   await resize(contents, width, height);
   const { data } = (await contents.debugger.sendCommand("Page.captureScreenshot", {
     format: "png",
   })) as { data: string };
   const seen = nativeImage.createFromBuffer(Buffer.from(data, "base64"));
-  const picture = nativeImage.createFromBitmap(
-    onColour(seen.toBitmap(), [b!, g!, r!]),
-    seen.getSize(),
-  );
+  const picture = await onAppBackground(contents, style, seen);
   for (const quality of qualities) {
     const jpeg = picture.toJPEG(quality);
     if (jpeg.length <= maxPictureBytes) return jpeg.toString("base64");

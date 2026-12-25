@@ -1,0 +1,180 @@
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vite-plus/test";
+import { resetToolTabs } from "../test/app";
+import { startApp } from "../test/devices";
+import { flush, result } from "../test/server";
+import { resetReviews } from "./reviews";
+
+vi.mock("./marked-picture", () => ({
+  markedPicture: vi.fn(
+    async ({ x, y }: { x: number; y: number }, number: number) =>
+      new File([`${number} at ${x},${y}`], `note-${number}.jpg`, { type: "image/jpeg" }),
+  ),
+}));
+
+beforeEach(() => {
+  localStorage.clear();
+  resetToolTabs();
+  resetReviews();
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+    DOMRect.fromRect({ x: 0, y: 0, width: 200, height: 100 }),
+  );
+});
+
+const item = {
+  id: "i1",
+  seq: 1,
+  rev: 1,
+  time: 1700000000000,
+  kind: "proof",
+  proof: "proof-1",
+  title: "Pairing a phone",
+  advice: "Take it: the phone is found by itself.",
+  shows: { kind: "picture" },
+  state: "ready",
+};
+const comparison = { ...item, shows: { kind: "comparison" } };
+
+const card = () => screen.getByRole("button", { name: "Review Pairing a phone" });
+const review = () => within(screen.getByRole("dialog", { name: "Pairing a phone" }));
+const box = () => review().getByRole("textbox", { name: "What should be different here?" });
+const rows = () =>
+  within(review().getByRole("list", { name: "Notes" }))
+    .queryAllByRole("listitem")
+    .map(({ textContent }) => textContent);
+
+async function start(shown: object = item, features = ["proofs", "image-read"]) {
+  const at = await startApp(features);
+  const app = {
+    ...at,
+    async pictures() {
+      for (const _request of at.requests("images.read"))
+        await act(async () => {
+          at.fake.replyTo(
+            "images.read",
+            result({ mediaType: "image/png", version: "1", size: 3, data: "AAAA", next: null }),
+          );
+          await flush();
+        });
+    },
+    async open() {
+      await at.user.click(card());
+      await app.pictures();
+    },
+    async mark(x: number, y: number) {
+      const place = await review().findByRole("button", { name: "Mark a place" });
+      fireEvent.click(place, { clientX: x, clientY: y, detail: 1 });
+    },
+  };
+  await at.timeline(shown);
+  await screen.findByText(/Pairing a phone/);
+  await app.pictures();
+  return app;
+}
+
+test("a card says what it is, and one press takes the work", async () => {
+  const at = await start();
+  expect(card().textContent).toBe("Pairing a phoneTake it: the phone is found by itself.Picture");
+  await at.open();
+  expect(rows()).toEqual([]);
+  await at.user.click(review().getByRole("button", { name: "Take it" }));
+  const [sent] = at.requests("sessions.send");
+  expect(sent!.params).toMatchObject({
+    text: "I looked at “Pairing a phone” and take it as it is.",
+  });
+  await act(async () => {
+    at.fake.replyTo("sessions.send", result({ outcome: "started" }));
+    await flush();
+  });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("marks are numbered, changed and removed, and stay while the review is closed", async () => {
+  const at = await start();
+  await at.open();
+  await at.mark(50, 50);
+  await at.user.type(box(), "Bigger digits{Enter}");
+  await at.mark(100, 20);
+  expect(rows()).toEqual(["Bigger digits1", "Nothing written yet2"]);
+  await at.mark(150, 80);
+  await at.user.type(box(), "Another colour{Enter}");
+  expect(rows()).toEqual(["Bigger digits1", "Another colour2"]);
+  await at.user.click(review().getByRole("button", { name: "Note 1" }));
+  await at.user.type(box(), " please{Enter}");
+  await at.user.click(review().getByRole("button", { name: "Close" }));
+  await at.open();
+  expect(rows()).toEqual(["Bigger digits please1", "Another colour2"]);
+  await at.user.click(review().getByRole("button", { name: "Remove note 1" }));
+  expect(rows()).toEqual(["Another colour1"]);
+});
+
+test("all notes go out as one message, each with its picture, and stay when that fails", async () => {
+  const at = await start(comparison);
+  at.fake.upload.mockImplementation(
+    async ({ name }: { name: string }) =>
+      result({
+        id: name.replace(".jpg", ""),
+        name,
+        kind: "image",
+        mediaType: "image/jpeg",
+        size: 3,
+      }) as never,
+  );
+  await at.open();
+  await at.mark(50, 50);
+  await at.user.type(box(), "Bigger digits{Enter}");
+  await at.user.click(review().getByRole("button", { name: "Before" }));
+  await at.pictures();
+  await at.mark(100, 20);
+  await at.user.type(box(), "This was better");
+  expect(rows()).toEqual([
+    "Bigger digits1 · in the picture after",
+    "This was better2 · in the picture before",
+  ]);
+  const send = async () => {
+    await at.user.click(review().getByRole("button", { name: "Send my notes" }));
+    await waitFor(() => expect(at.requests("sessions.send")).toHaveLength(1));
+    return at.requests("sessions.send")[0]!.params as { text: string };
+  };
+  const { text } = await send();
+  expect(text).toContain("Notes on “Pairing a phone”");
+  expect(text).toContain(
+    "1. (in the picture after, 25% from the left and 50% from the top)\nBigger",
+  );
+  expect(text).toContain(
+    "2. (in the picture before, 50% from the left and 20% from the top)\nThis",
+  );
+  await act(async () => {
+    at.fake.replyTo("sessions.send", { outcome: "error", code: "failed", message: "No." });
+    await flush();
+  });
+  expect((await review().findByRole("alert")).textContent).not.toBe("");
+  expect(rows()).toHaveLength(2);
+  await send();
+  await act(async () => {
+    at.fake.replyTo("sessions.send", result({ outcome: "started" }));
+    await flush();
+  });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await at.open();
+  expect(rows()).toEqual([]);
+});
+
+test("a proof that is not kept any more says so and opens nothing", async () => {
+  await start({ ...item, state: "gone" });
+  expect(screen.getByText(/Not kept any more/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Review/ })).toBeNull();
+});
+
+test("a message of notes shows in short", async () => {
+  await start({
+    ...item,
+    kind: "user",
+    text: "Notes on “Pairing a phone”\n\n1. (at 0:11, 25% from the left and 50% from the top)\nBigger digits",
+  });
+  const message = screen.getByRole("article", { name: "You" });
+  expect(message.textContent).toContain("1 note on Pairing a phone");
+  expect(message.textContent).toContain("Bigger digitsat 0:11");
+  expect(message.textContent).not.toContain("25%");
+});

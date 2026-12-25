@@ -15,6 +15,7 @@ import { forgeTools } from "./forge-tools.ts";
 import { sessionTools, subagentTools } from "./session-tools.ts";
 import { settingsTools } from "./settings-tools.ts";
 import { showPage } from "./show-page.ts";
+import { showProof } from "./show-proof.ts";
 import { terminalTools } from "./terminal-tools.ts";
 
 export const maxNoticesPerMinute = 20;
@@ -97,6 +98,7 @@ export function firstTools(): ToolEntry[] {
     askForSecret,
     showPage(),
     checkPage,
+    showProof,
     readPage,
     browserRead,
     browserAct,
