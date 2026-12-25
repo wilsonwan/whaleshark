@@ -7,11 +7,26 @@ import kotlinx.serialization.json.*
 
 private val hex = HexFormat.of()
 
+internal const val HIDDEN_IN_FORM =
+    "A key in this text was not kept. Add it again before you send it."
+
+private fun ForgeForm.hidden(): Set<String> {
+    fun changed(text: String, before: String?) = text != before && hideKeys(text) != text
+    val now = buildSet {
+        if (changed(title, original?.title)) add("title")
+        if (changed(body, original?.body)) add("body")
+        lines.forEachIndexed { i, pending ->
+            if (changed(pending.line.body, null)) add("pending-$i")
+        }
+    }
+    return now + refusals.filterValues { it == HIDDEN_IN_FORM }.keys
+}
+
 /**
  * A form without the link and the epoch of its place, which are new at every start of the app.
  * Every key in its texts is masked.
  */
-internal fun ForgeForm.kept(machine: String, sent: Boolean) = buildJsonObject {
+internal fun ForgeForm.kept(machine: String) = buildJsonObject {
     put("machine", machine)
     put("path", place.projectPath)
     with(place.destination) {
@@ -55,6 +70,7 @@ internal fun ForgeForm.kept(machine: String, sent: Boolean) = buildJsonObject {
         }
     }
     put("sent", sent)
+    putJsonArray("hidden") { hidden().forEach(::add) }
     putJsonArray("protectedWrites") {
         for (write in protectedWrites) add(hex.formatHex(write.toByteArray()))
     }
@@ -109,6 +125,7 @@ private fun JsonObject.read(link: MachineLink, epoch: String) =
         flag("complete"),
         flag("replacementChosen"),
         flag("conflict"),
+        refusals = words("hidden").associateWith { HIDDEN_IN_FORM },
         commit = text("commit"),
         anchor = get("anchor")?.jsonObject?.anchor(),
         method = needed("method"),

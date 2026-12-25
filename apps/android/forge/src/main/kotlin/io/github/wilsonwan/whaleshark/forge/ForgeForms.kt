@@ -265,8 +265,21 @@ class ForgeWork {
     private val entries = MutableStateFlow<Map<FormKey, ForgeForm>>(emptyMap())
     val drafts = entries.asStateFlow()
 
-    /** The forms whose project no connection shows now, in the shape of [kept]. */
-    private val away = MutableStateFlow<List<JsonObject>>(emptyList())
+    private class Away(val row: JsonObject, private val form: ForgeForm? = null) {
+        val machine
+            get() = row.machine
+
+        fun at(link: MachineLink, epoch: String) =
+            if (form == null) row.form(link, epoch)
+            else
+                form.copy(
+                    key = form.key.copy(place = form.place.copy(machine = link, epoch = epoch))
+                )
+    }
+
+    private val away = MutableStateFlow<List<Away>>(emptyList())
+    private val dispatched = mutableMapOf<Place, ForgeForm>()
+    private val unanswered = mutableMapOf<FormKey, ForgeForm>()
     private val names = mutableMapOf<MachineLink, String>()
     internal val recent = mutableSetOf<Pair<FormKey, JsonObject>>()
 
@@ -327,30 +340,60 @@ class ForgeWork {
     }
 
     fun discard(form: ForgeForm) {
-        if (entries.value[form.key] === form) entries.value = entries.value - form.key
+        if (entries.value[form.key] !== form) return
+        entries.value = entries.value - form.key
+        if (form.lines.isNotEmpty()) names.keys.toList().forEach { retire(it) }
     }
 
-    internal fun start(place: Place) {
-        sending.value += place
+    /** Takes [form] out of the way without losing it. It comes back when no review is open. */
+    internal fun setAside(form: ForgeForm) {
+        if (entries.value[form.key] !== form) return
+        away.value += putAway(form) ?: return
+        entries.value = entries.value - form.key
+    }
+
+    internal fun start(form: ForgeForm) {
+        dispatched[form.place] = form
+        sending.value += form.place
     }
 
     internal fun finish(place: Place) {
+        dispatched -= place
         sending.value -= place
+    }
+
+    internal fun unanswered(form: ForgeForm) {
+        unanswered[form.key] = form
     }
 
     /** Tells of each change of what [kept] gives. */
     val changes: Flow<Unit> = combine(entries, away, sending) { _, _, _ -> }
 
     /** Every form with something in it, to keep on the phone and give to [load] again. */
-    fun kept() = away.value + entries.value.values.mapNotNull(::putAway)
+    fun kept() = (away.value + entries.value.values.mapNotNull(::putAway)).map { it.row }
 
-    private fun putAway(form: ForgeForm) =
-        names[form.place.machine]
-            ?.takeIf { form.touched }
-            ?.let { form.kept(it, form.sent || form.place in sending.value) }
+    private fun putAway(form: ForgeForm): Away? {
+        val name = names[form.place.machine]?.takeIf { form.touched } ?: return null
+        val safe = form.perhapsSent()
+        return Away(safe.kept(name), safe)
+    }
+
+    private fun ForgeForm.perhapsSent(): ForgeForm {
+        val last =
+            dispatched[place]?.takeIf { it.key == key }
+                ?: unanswered[key]?.takeIf { it.draftId == draftId }
+                ?: return this
+        val same = copy(revision = last.revision) == last
+        return when {
+            same || lines.isNotEmpty() -> copy(sent = true)
+            place.tab == ForgeTab.PULLS ->
+                copy(protectedWrites = protectedWrites + setOf(last.fingerprint()))
+            else -> this
+        }
+    }
 
     fun load(kept: List<JsonObject>) {
-        away.value = kept.filter { it.machine != null } + away.value
+        away.value = kept.filter { it.machine != null }.map { Away(it) } + away.value
         names.keys.toList().forEach { retire(it) }
     }
 
@@ -371,23 +414,39 @@ class ForgeWork {
         val old = its.map { it.value }.filterNot { !removed && it.place.current() }
         away.value += old.mapNotNull(::putAway)
         val staying = (others + its).map { it.toPair() }.toMap() - old.map { it.key }.toSet()
-        entries.value = if (epoch == null) staying else returning(machine, epoch) + staying
+        entries.value = if (epoch == null) staying else staying + returning(machine, epoch, staying)
+        unanswered.keys.removeAll { it.place.machine === machine && !it.place.current() }
         mergeMethods.keys.removeAll { it.machine === machine && (removed || !it.current()) }
         if (removed) {
             sending.value = sending.value.filterNot { it.machine === machine }.toSet()
+            dispatched.keys.removeAll { it.machine === machine }
             cooling.value -= machine
             names -= machine
         }
     }
 
-    private fun returning(machine: MachineLink, epoch: String): Map<FormKey, ForgeForm> {
+    private fun returning(
+        machine: MachineLink,
+        epoch: String,
+        staying: Map<FormKey, ForgeForm>,
+    ): Map<FormKey, ForgeForm> {
         val name = names[machine]
-        val (its, others) = away.value.partition { it.machine == name }
-        if (its.isEmpty()) return emptyMap()
-        away.value = others
-        return its.mapNotNull { it.form(machine, epoch) }
-            .filter { it.place.current() }
-            .associate { it.key to it.copy(draftId = ++version, revision = ++version) }
+        if (away.value.none { it.machine == name }) return emptyMap()
+        var reviewing = staying.values.any { it.lines.isNotEmpty() }
+        val back = mutableMapOf<FormKey, ForgeForm>()
+        away.value =
+            away.value.filter { waiting ->
+                if (waiting.machine != name) return@filter true
+                val form =
+                    waiting.at(machine, epoch)?.takeIf { it.place.current() } ?: return@filter false
+                val review = form.lines.isNotEmpty()
+                if (form.key in staying || form.key in back || review && reviewing)
+                    return@filter true
+                reviewing = reviewing || review
+                back[form.key] = form.copy(draftId = ++version, revision = ++version)
+                false
+            }
+        return back
     }
 }
 

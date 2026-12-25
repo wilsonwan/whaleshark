@@ -406,6 +406,13 @@ class ForgeStore(
             return
         val key = FormKey(form.place, ForgeOperation.REVIEW)
         val review = work.drafts.value[key] ?: ForgeForm(key, commit = form.commit)
+        work.pendingReview
+            ?.takeIf {
+                it.place.machine === link &&
+                    it.place.destination.project == project &&
+                    it.place.destination != form.place.destination
+            }
+            ?.let(work::setAside)
         val other = work.pendingReview
         val warning =
             when {
@@ -671,7 +678,7 @@ class ForgeStore(
         val call = form.request()
         val gesture = form.key to call.params
         if (gesture in work.recent) return
-        work.start(form.place)
+        work.start(form)
         view = view.copy(notice = null, tooOld = false)
         owner.launch {
             try {
@@ -752,6 +759,7 @@ class ForgeStore(
                 request.run === selected.run &&
                 request.issue === view.detail &&
                 request.pull === selected.pull
+        if (uncertain) work.unanswered(form)
         val active = work.drafts.value[form.key]?.takeIf { it.draftId == form.draftId }
         val sameValue = active != null && active.copy(revision = form.revision) == form
         val same =

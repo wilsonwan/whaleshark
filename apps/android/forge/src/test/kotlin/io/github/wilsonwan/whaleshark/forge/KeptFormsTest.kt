@@ -16,8 +16,9 @@ class KeptFormsTest {
         val fake: FakeMachine = FakeMachine(time.backgroundScope, listOf(FakeMachine.project())),
         kept: List<JsonObject> = emptyList(),
         connect: Boolean = true,
+        val work: ForgeWork = ForgeWork(),
+        private val name: String = "office",
     ) {
-        val work = ForgeWork()
         val store
             get() = stores.last()
 
@@ -31,9 +32,9 @@ class KeptFormsTest {
         private val stores = mutableListOf<ForgeStore>()
 
         init {
-            work.load(kept)
+            if (kept.isNotEmpty()) work.load(kept)
             if (connect) time.launchNow { fake.connect() }
-            work.follow(fake, "office")
+            work.follow(fake, name)
         }
 
         fun open(tab: ForgeTab, item: String?) {
@@ -53,9 +54,21 @@ class KeptFormsTest {
             return checkNotNull(store.state.value.form)
         }
 
+        fun review(body: String): ForgeForm {
+            val head = store.state.value.selection.pull!!.summary.headCommit
+            val key = FormKey(store.place()!!, ForgeOperation.REVIEW)
+            val line = ReviewLine(Anchor("lib/a", "new", 1), body)
+            return checkNotNull(
+                work.save(ForgeForm(key, commit = head, lines = listOf(PendingLine(head, line))))
+            )
+        }
+
+        val reviews
+            get() = work.drafts.value.values.flatMap { it.lines }.map { it.line.body }
+
         fun restartServer() {
             time.launchNow { fake.restart() }
-            work.follow(fake, "office")
+            work.follow(fake, name)
         }
 
         fun end() =
@@ -158,6 +171,86 @@ class KeptFormsTest {
                 back.problem(after.store.state.value)!!.startsWith("This change may have happened.")
             )
         }
+    }
+
+    @Test
+    fun aCommentThatIsSentLeavesTheReviewBesideItOpen() = runTest {
+        val phone = Phone(this)
+        phone.open(ForgeTab.PULLS, "42")
+        phone.review("Line")
+        val form = phone.write(ForgeOperation.COMMENT) { copy(body = "Beside") }
+        phone.fake.hold("forge.addComment")
+        phone.store.submit(form)
+        runCurrent()
+        val sent =
+            Phone(this, kept = phone.end()).work.drafts.value.values.associate {
+                it.action to it.sent
+            }
+        assertEquals(
+            mapOf(ForgeOperation.REVIEW to false, ForgeOperation.COMMENT to true),
+            sent,
+        )
+    }
+
+    @Test
+    fun aCommentOnAnIssueWithoutAnAnswerIsNotSentAgainAfterARestart() = runTest {
+        val phone = Phone(this)
+        phone.open(ForgeTab.ISSUES, "41")
+        val form = phone.write(ForgeOperation.COMMENT) { copy(body = "Only once") }
+        phone.work.unanswered(form)
+        phone.restartServer()
+        assertTrue(phone.work.drafts.value.values.single().sent)
+    }
+
+    @Test
+    fun aSecondReviewWaitsUntilTheFirstIsGone() = runTest {
+        val before = Phone(this)
+        before.open(ForgeTab.PULLS, "42")
+        before.review("Office")
+        val home = Phone(this, kept = before.end(), name = "home")
+        home.open(ForgeTab.PULLS, "42")
+        val first = home.review("Home")
+        Phone(this, work = home.work)
+        assertEquals(listOf("Home"), home.reviews)
+        assertEquals(2, home.end().size)
+        home.work.discard(first)
+        assertEquals(listOf("Office"), home.reviews)
+        assertEquals(1, home.end().size)
+    }
+
+    @Test
+    fun aReviewOfAnotherSignInDoesNotBlockANewOne() = runTest {
+        val phone = Phone(this)
+        phone.open(ForgeTab.PULLS, "42")
+        val place = phone.store.place()!!
+        val other = place.copy(destination = place.destination.copy(login = "someone"))
+        val review = phone.review("Earlier")
+        phone.work.discard(review)
+        phone.work.save(review.copy(key = review.key.copy(place = other)))
+        phone.store.section(PullTab.Files)
+        runCurrent()
+        phone.store.openFile("lib/a")
+        runCurrent()
+        val hunk = phone.store.state.value.selection.diff!!.diff.hunks!!.first()
+        phone.store.choose(phone.store.state.value, "new", hunk.newStart)
+        phone.store.pend(phone.write(ForgeOperation.LINE) { copy(body = "New") })
+        assertEquals(listOf("New"), phone.reviews)
+        assertEquals(2, phone.end().size)
+    }
+
+    @Test
+    fun aKeyStaysThroughARestartOfTheServerAndIsMissedAfterOneOfTheApp() = runTest {
+        val key = "ghp_" + "a1B2c3D4e5F6".repeat(3)
+        val phone = Phone(this)
+        phone.open(ForgeTab.PULLS, "42")
+        phone.write(ForgeOperation.COMMENT) { copy(body = "Use $key here") }
+        phone.restartServer()
+        assertEquals("Use $key here", phone.work.drafts.value.values.single().body)
+        val once = Phone(this, kept = phone.end())
+        val twice = Phone(this, kept = once.end())
+        twice.open(ForgeTab.PULLS, "42")
+        val back = twice.form(ForgeOperation.COMMENT)
+        assertEquals(HIDDEN_IN_FORM, back.problem(twice.store.state.value))
     }
 
     @Test
