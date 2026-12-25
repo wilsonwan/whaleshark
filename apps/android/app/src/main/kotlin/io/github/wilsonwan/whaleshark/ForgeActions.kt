@@ -141,14 +141,15 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                 onClick = store::refresh,
             )
     }
-    if (view.form == null) {
-        view.anchor?.let {
-            Box(Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState())) {
-                Announcement(it.label())
+    if (view.form == null)
+        Column(Modifier.padding(horizontal = pageEdge)) {
+            view.anchor?.let {
+                Box(Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState())) {
+                    Announcement(it.label())
+                }
             }
+            Status()
         }
-        Status()
-    }
     if (view.full) {
         val forms by store.work.drafts.collectAsState()
         AlertDialog(

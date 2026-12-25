@@ -235,19 +235,25 @@ internal fun DiffPane(
     val words = rememberChangedWords(remember(diff) { listOfNotNull(diff?.diff) })
     val inOrder = remember(words) { words.firstOrNull().orEmpty().flatten() }
     val interactive = enabled && store.canChoose(view)
-    LazyColumn(Modifier.fillMaxSize().testTag("forge-diff"), state = position) {
+    LazyColumn(
+        Modifier.fillMaxSize().testTag("forge-diff"),
+        state = position,
+        contentPadding = PaddingValues(vertical = 12.dp),
+    ) {
         item {
-            Text(fileLabel(s.path.orEmpty()), inlineContent = marks)
-            ForgeStatus(store, view, Part.DIFF, enabled)
-            ForgeStatus(store, view, Part.EXPAND, enabled)
-            if (!enabled && diff != null) Text("Showing previous data")
-            if (diff != null) {
-                diff.added?.let { Text("$it additions · ${diff.removed} deletions") }
-                when (diff.hidden) {
-                    "binary" -> Text("Binary file")
-                    "too-large" -> Text("The patch is too large.")
-                    "not-utf8" -> Text("The patch is not UTF-8.")
-                    "unavailable" -> Text("GitHub does not show this file's changes.")
+            Column(Modifier.padding(horizontal = pageEdge).padding(bottom = 8.dp)) {
+                Text(fileLabel(s.path.orEmpty()), inlineContent = marks)
+                ForgeStatus(store, view, Part.DIFF, enabled)
+                ForgeStatus(store, view, Part.EXPAND, enabled)
+                if (!enabled && diff != null) Text("Showing previous data")
+                if (diff != null) {
+                    diff.added?.let { Text("$it additions · ${diff.removed} deletions") }
+                    when (diff.hidden) {
+                        "binary" -> Text("Binary file")
+                        "too-large" -> Text("The patch is too large.")
+                        "not-utf8" -> Text("The patch is not UTF-8.")
+                        "unavailable" -> Text("GitHub does not show this file's changes.")
+                    }
                 }
             }
         }
@@ -311,13 +317,16 @@ internal fun DiffPane(
                     row.line,
                     coordinates = "${row.old?:" "}  ${row.new?:" "}  ",
                     changed = inOrder.getOrNull(index).orEmpty(),
+                    inset = pageEdge,
                 )
             }
             if (
                 start != null &&
                     sides.any { it.first == start.side && it.second == start.line.toLong() }
             )
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = pageEdge)
+                ) {
                     for ((side, n) in sides) Action(
                         "Select $side line $n",
                         "side-$side-$index",
@@ -326,7 +335,9 @@ internal fun DiffPane(
                         store.choose(view, side, n)
                     }
                 }
-            for (t in row.threads) thread(t)
+            for (t in row.threads) Box(Modifier.padding(horizontal = pageEdge, vertical = 4.dp)) {
+                thread(t)
+            }
         }
     }
 }
@@ -415,17 +426,18 @@ internal fun LogPane(store: ForgeStore, view: Browser, enabled: Boolean) {
             "Log for job ${log.job} " +
                 view.selection.run?.jobs?.find { it.id == log.job }?.task?.name.orEmpty()
         )
-    Text(name, inlineContent = marks)
-    if (!enabled && page != null) Text("Showing previous data")
-    ForgeStatus(store, view, Part.LOG, enabled)
-    if (page == null) return
-    if (page.dropped > 0) Text("${page.dropped} earlier lines dropped")
-    if (lines.isEmpty()) {
-        Text("The log is empty.")
-        return
+    Column(Modifier.padding(horizontal = pageEdge).padding(top = 12.dp)) {
+        Text(name, inlineContent = marks)
+        if (!enabled && page != null) Text("Showing previous data")
+        ForgeStatus(store, view, Part.LOG, enabled)
+        if (page != null) {
+            if (page.dropped > 0) Text("${page.dropped} earlier lines dropped")
+            if (lines.isEmpty()) Text("The log is empty.")
+        }
     }
+    if (page == null || lines.isEmpty()) return
     val ready = enabled && Part.LOG !in view.busy
-    Row(Modifier.horizontalScroll(rememberScrollState())) {
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = pageEdge)) {
         Action(
             "Load earlier",
             "log-earlier",
@@ -451,7 +463,7 @@ internal fun LogPane(store: ForgeStore, view: Browser, enabled: Boolean) {
                     .setPrimaryClip(ClipData.newPlainText("Log lines", text))
         }
     }
-    Row {
+    Row(Modifier.padding(horizontal = pageEdge)) {
         OutlinedTextField(
             log.query,
             store::query,
@@ -467,14 +479,18 @@ internal fun LogPane(store: ForgeStore, view: Browser, enabled: Boolean) {
             onClick = store::find,
         )
     }
-    ForgeStatus(store, view, Part.MATCHES, enabled)
+    Column(Modifier.padding(horizontal = pageEdge)) {
+        ForgeStatus(store, view, Part.MATCHES, enabled)
+    }
     if (hits != null) {
         Text(
             "${hits.matches.size} matches" +
                 if (hits.more) " · More matches: narrow the search" else "",
-            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            Modifier.padding(horizontal = pageEdge).semantics {
+                liveRegion = LiveRegionMode.Polite
+            },
         )
-        LazyRow {
+        LazyRow(contentPadding = PaddingValues(horizontal = pageEdge)) {
             item {
                 Action("Previous", "log-previous", enabled = enabled && log.index > 0) {
                     store.jump(log.index - 1)
@@ -499,6 +515,7 @@ internal fun LogPane(store: ForgeStore, view: Browser, enabled: Boolean) {
     LazyColumn(
         Modifier.fillMaxSize().testTag("log-lines").semantics { contentDescription = name.text },
         state = position,
+        contentPadding = PaddingValues(vertical = 12.dp),
     ) {
         items(lines, key = { it.line }) { line ->
             val focus = remember { FocusRequester() }
@@ -516,7 +533,8 @@ internal fun LogPane(store: ForgeStore, view: Browser, enabled: Boolean) {
                 Modifier.testTag("line-${line.line}")
                     .focusRequester(focus)
                     .focusable()
-                    .horizontalScroll(rememberScrollState()),
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = pageEdge),
                 inlineContent = marks,
                 softWrap = false,
                 fontFamily = FontFamily.Monospace,
