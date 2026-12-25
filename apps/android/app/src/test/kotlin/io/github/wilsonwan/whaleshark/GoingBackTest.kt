@@ -3,6 +3,8 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.sessions.*
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -276,6 +278,150 @@ class GoingBackTest : ConversationFixture() {
         hold("message 3")
         choose("message-go-back")
         text("Another session works in this folder.").assertIsDisplayed()
+        text("message 4").assertExists()
+        assertTrue(controls.draft.empty)
+    }
+
+    private suspend fun TestScope.loseTheReplyFor(message: String, fake: FakeMachine) {
+        fake.hold("sessions.goBack")
+        hold(message)
+        choose("message-go-back")
+        fake.drop()
+        settle()
+        text("The connection was lost. The outcome is unknown.").assertIsDisplayed()
+        fake.connect()
+        repeat(4) { settle() }
+    }
+
+    @Test
+    fun theWordsComeToTheBoxAlsoWhenTheReplyIsLost() = runTest {
+        val fake = show()
+        box.performTextInput("mine")
+        loseTheReplyFor("message 3", fake)
+        await(hasText("Went back"))
+        assertEquals("mine\n\nmessage 3", controls.draft.text)
+        text("The connection was lost. The outcome is unknown.").assertDoesNotExist()
+        assertEquals(1, fake.params("sessions.goBack").size)
+    }
+
+    @Test
+    fun theWordsOfTheFirstMessageComeToTheBoxAlsoWhenTheReplyIsLost() = runTest {
+        val fake = show()
+        loseTheReplyFor("message 1", fake)
+        await(hasText("Went back"))
+        assertEquals("message 1", controls.draft.text)
+    }
+
+    @Test
+    fun theWordsAlsoComeWhenTheServerGoesBackAfterTheReconnect() = runTest {
+        val fake = show()
+        fake.stall("sessions.goBack")
+        loseTheReplyFor("message 3", fake)
+        assertTrue(controls.draft.empty)
+        val connection = checkNotNull(sessions.connection)
+        sessions.actions.goingBack.goBack(connection, "s", "u3", null)
+        delay(3.seconds)
+        repeat(3) { settle() }
+        assertEquals("message 3", controls.draft.text)
+    }
+
+    @Test
+    fun anEarlierMessageThatIsChangedMeanwhileStays() = runTest {
+        val fake = show()
+        fake.hold("sessions.goBack")
+        hold("message 2")
+        choose("message-edit")
+        hold("message 3")
+        choose("message-go-back")
+        fake.drop()
+        settle()
+        box.performTextReplacement("better words")
+        fake.connect()
+        repeat(4) { settle() }
+        assertEquals("better words", controls.draft.text)
+        tag("stop-replacing").performClick()
+        settle()
+        assertEquals("message 3", controls.draft.text)
+    }
+
+    @Test
+    fun theWordsOfAnEditStayWhenItsMessageLeft() = runTest {
+        val fake = show()
+        fake.hold("sessions.goBack")
+        hold("message 4")
+        choose("message-edit")
+        hold("message 3")
+        choose("message-go-back")
+        fake.drop()
+        settle()
+        box.performTextReplacement("better words")
+        fake.connect()
+        repeat(4) { settle() }
+        tag("replaces").assertDoesNotExist()
+        assertEquals("better words\n\nmessage 3", controls.draft.text)
+    }
+
+    @Test
+    fun aMessageThatWasSentAgainInOtherWordsDoesNotComeToTheBox() = runTest {
+        val fake = show()
+        fake.stall("sessions.goBack")
+        loseTheReplyFor("message 3", fake)
+        hold("message 3")
+        choose("message-edit")
+        box.performTextReplacement("better words")
+        tag("send").performClick()
+        repeat(3) { settle() }
+        assertEquals(
+            "u3",
+            fake.params("sessions.send").single()["replaces"]!!.jsonPrimitive.content,
+        )
+        delay(5.seconds)
+        repeat(3) { settle() }
+        assertTrue(controls.draft.empty)
+    }
+
+    @Test
+    fun theWordsAlsoComeWhenAChangedMessageIsRefused() = runTest {
+        val fake = show()
+        fake.hold("sessions.goBack")
+        hold("message 4")
+        choose("message-edit")
+        hold("message 3")
+        choose("message-go-back")
+        fake.drop()
+        settle()
+        box.performTextReplacement("better words")
+        tag("send").performClick()
+        settle()
+        fake.connect()
+        repeat(4) { settle() }
+        assertEquals(1, fake.params("sessions.send").size)
+        tag("replaces").assertDoesNotExist()
+        assertEquals("better words\n\nmessage 3", controls.draft.text)
+    }
+
+    @Test
+    fun theWordsAlsoComeWhenGoingBackFurtherIsRefused() = runTest {
+        val fake = show()
+        fake.stall("sessions.goBack")
+        loseTheReplyFor("message 3", fake)
+        fake.failNext("sessions.goBack", "session_busy", "Another session works in this folder.")
+        hold("message 2")
+        choose("message-go-back")
+        settle()
+        assertTrue(controls.draft.empty)
+        val connection = checkNotNull(sessions.connection)
+        sessions.actions.goingBack.goBack(connection, "s", "u3", null)
+        delay(3.seconds)
+        repeat(3) { settle() }
+        assertEquals("message 3", controls.draft.text)
+    }
+
+    @Test
+    fun aMessageThatStayedDoesNotComeToTheBox() = runTest {
+        val fake = show()
+        fake.stall("sessions.goBack")
+        loseTheReplyFor("message 3", fake)
         text("message 4").assertExists()
         assertTrue(controls.draft.empty)
     }
