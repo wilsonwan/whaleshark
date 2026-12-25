@@ -11,6 +11,8 @@ import { Markdown } from "../markdown";
 import { Badge } from "../ui/Badge";
 import { Revealed } from "../ui/Revealed";
 import { Activity, Comment, type ActivityEvent } from "./Comments";
+import type { Reply } from "./source";
+import { repositoryKey } from "./navigation";
 import { Files } from "./Files";
 import { Ago } from "./Rows";
 import { Eye, GitCommitHorizontal } from "lucide-react";
@@ -76,7 +78,7 @@ export function PullRequest({
 }: {
   pull: ForgePullRequest;
   restart: () => void;
-  repository: string;
+  repository: Reply<"pullRequest">["repository"];
   revision: number;
   linked: ReactNode;
   /** Starts a session that fixes the failed checks. */
@@ -124,14 +126,18 @@ export function PullRequest({
       key: "review:" + i,
       at: r.submittedAt,
       content: (
-        <Event>
-          <Eye aria-hidden />
-          <span className="font-medium text-primary">
-            <Revealed controls text={who(r.author?.login)} />
-          </span>
-          {reviewWords[r.state]}
-          <Ago time={r.submittedAt} />
-        </Event>
+        <>
+          <Event>
+            <Eye aria-hidden />
+            <span className="font-medium text-primary">
+              <Revealed controls text={who(r.author?.login)} />
+            </span>
+            {reviewWords[r.state]}
+            <Ago time={r.submittedAt} />
+          </Event>
+          {r.body && <Markdown text={r.body} reveal />}
+          {r.cut && <p>Body cut short.</p>}
+        </>
       ),
     })),
     ...threads.map((thread) => ({
@@ -166,7 +172,12 @@ export function PullRequest({
             <ItemColumns
               main={
                 <>
-                  <StatusCard pull={p} repository={repository} login={login} fix={fix} />
+                  <StatusCard
+                    pull={p}
+                    repository={repositoryKey(repository)}
+                    login={login}
+                    fix={fix}
+                  />
                   <Markdown text={p.body} reveal />
                   {p.cut && <p>Body cut short.</p>}
                 </>
@@ -201,6 +212,7 @@ export function PullRequest({
               </p>
               <Files
                 number={p.number}
+                comparison={{ repository, headCommit: p.headCommit, base: p.base }}
                 revision={revision}
                 threads={threads}
                 renderThread={renderThread}

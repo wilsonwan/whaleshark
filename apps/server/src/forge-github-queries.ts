@@ -73,7 +73,7 @@ export const queries = {
   }`,
   issue: `query Issue(${variables}) {
     ${repository} { viewerPermission ${item} { __typename ... on Issue {
-      ${issue} ${detail} parent { ${related} } subIssues(first:50) { totalCount nodes { ${related} } }
+      ${issue} ${detail} parent { ${related} ${repo} } subIssues(first:50) { totalCount nodes { ${related} ${repo} } }
       closedByPullRequestsReferences(first:10, includeClosedPrs:true) {
         totalCount nodes { ${related} isDraft ${repo} }
       }
@@ -85,7 +85,7 @@ export const queries = {
         ${pull} ${detail} viewerDidAuthor
         closingIssuesReferences(first:10) { totalCount nodes { ${related} ${repo} } }
         commits(last:100) { totalCount nodes { commit { oid messageHeadline author { user { login } } committedDate } } }
-        latestReviews(last:50) { nodes { author { login } state submittedAt } }
+        latestReviews(last:50) { nodes { id author { login } state submittedAt } }
         reviewRequests(first:100) { nodes { requestedReviewer { ... on Team { slug } ... on User { login } } } }
       } }
     }
@@ -111,7 +111,7 @@ export const queries = {
     ${repository} { ${item} { ... on Issue { ${comments} } ... on PullRequest { ${comments} } } }
   }`,
   bodies: `query Bodies($ids:[ID!]!) {
-    nodes(ids:$ids) { id ... on IssueComment { body } ... on PullRequestReviewComment { body } }
+    nodes(ids:$ids) { id ... on IssueComment { body } ... on PullRequestReviewComment { body } ... on PullRequestReview { body } }
   }`,
   postedComment: `query Comment($id:ID!) {
     node(id:$id) {

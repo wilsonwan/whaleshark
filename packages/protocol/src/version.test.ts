@@ -28,6 +28,7 @@ describe("compatibility", () => {
       "phoneDoor",
       "github-sign-in",
       "github-tool",
+      "forge-comparison",
       "saved-settings",
       "new-folder",
       "other-computers",

@@ -109,6 +109,8 @@ const commit = z.object({
   committedAt: safeCount(),
 });
 const latestReview = z.object({
+  body: body.body.optional(),
+  cut: body.cut.optional(),
   author,
   state: z.enum(["approved", "changes-requested", "commented", "dismissed"]),
   submittedAt: safeCount(),
@@ -152,6 +154,12 @@ const pullRequest = pullSummary.extend({
 const target = gitTargetSchema.refine(({ project, session }) => noNul(project ?? session ?? ""));
 const refresh = z.boolean().optional();
 const item = z.object({ target, number, refresh });
+const fileItem = item.extend({
+  comparison: pullRequestSchema
+    .pick({ headCommit: true, base: true })
+    .extend({ repository })
+    .optional(),
+});
 const milestoneTitle = boundedText(255).refine(noNul);
 const issueFilter = z.object({
   state: z.enum(["open", "closed", "all"]).optional(),
@@ -527,7 +535,7 @@ export const forgeMethods = {
     result: z.object({}),
   },
   "forge.changedFiles": {
-    params: item.extend({ cursor: cursor.optional() }),
+    params: fileItem.extend({ cursor: cursor.optional() }),
     result: z
       .object({
         items: z.array(forgeChangedFileSchema).max(100),
@@ -538,7 +546,7 @@ export const forgeMethods = {
       .refine(({ items, unreadable }) => items.length + unreadable <= 100),
   },
   "forge.fileDiff": {
-    params: item.extend({ path: forgeFilePathSchema }),
+    params: fileItem.extend({ path: forgeFilePathSchema }),
     result: forgeFileDiffSchema,
   },
   "forge.startText": {

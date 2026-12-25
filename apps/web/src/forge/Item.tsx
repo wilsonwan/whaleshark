@@ -387,7 +387,7 @@ export function Item({
                     <PullRequest
                       pull={detail.row}
                       restart={refresh}
-                      repository={detail.repository}
+                      repository={detail.source.repository}
                       revision={detail.revision}
                       linked={linked}
                       fix={proposal.startWork && (() => proposal.startWork?.("checks"))}

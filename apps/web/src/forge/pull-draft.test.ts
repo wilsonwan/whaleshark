@@ -28,20 +28,35 @@ const ready = (edit: PullEdit, current = p) =>
   pullRequestFor(edit, current, destination, "project");
 const commit = p.headCommit;
 const anchor = { path: "new.ts", side: "new" as const, line: 2, startLine: 1 };
-const comment = { ...anchor, commit, body: "keep" };
+const comment = { ...anchor, commit, base: p.base, body: "keep" };
 test("the fiftieth pending line fits and a different head, a retired review or a fifty-first never does", () => {
   const review = newPullEdit("review", p);
   review.draft.body = "review";
   review.draft.comments = Array.from({ length: 49 }, () => comment);
-  expect(canStage(review, commit)).toBe(true);
-  expect(canStage(review, "other")).toBe(false);
-  expect(canStage({ ...review, retired: new Set([submission(review)]) }, commit)).toBe(false);
+  expect(canStage(review, p)).toBe(true);
+  expect(canStage(review, { ...p, headCommit: "other" })).toBe(false);
+  expect(canStage({ ...review, retired: new Set([submission(review)]) }, p)).toBe(false);
   review.draft.comments.push(comment);
   expect(ready(review)).toBeTruthy();
-  expect(canStage(review, commit)).toBe(false);
+  expect(canStage(review, p)).toBe(false);
   review.draft.comments.push(comment);
   expect(ready(review)).toBeUndefined();
 });
+test("retargeting requires a fresh selection for staged and direct comments", () => {
+  const next = { ...p, base: "release" };
+  const review = newPullEdit("review", p);
+  review.draft.body = "summary";
+  const deleted = { ...comment, side: "old" as const };
+  review.draft.comments = [deleted];
+  const updated = latest(review, next);
+  expect(ready(updated, next)).toBeUndefined();
+  updated.draft.comments = [{ ...deleted, base: next.base, line: 3 }];
+  expect(ready(updated, next)).toBeTruthy();
+  const line = newPullEdit("lineComment", p, undefined, anchor);
+  line.draft.body = "line";
+  expect(ready(line, next)).toBeUndefined();
+});
+
 test("a new head needs both explicit comparison and fresh anchors", () => {
   const review = newPullEdit("review", p);
   review.draft.body = "summary";

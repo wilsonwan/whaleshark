@@ -1,5 +1,6 @@
 import {
   errorCode,
+  forgeCommentText,
   type ForgeIssueFilter,
   type ForgePullRequestFilter,
   type ForgeThread,
@@ -171,7 +172,7 @@ export abstract class GitHubReads {
       (data) => {
         const { value, write } = item(data, number, "Issue");
         return {
-          ...issueDetail(value, write),
+          ...issueDetail(value, write, repository),
           ...closingPullRequests(value.closedByPullRequestsReferences, repository),
         };
       },
@@ -223,8 +224,17 @@ export abstract class GitHubReads {
       after = page;
     } while (after && unresolved.length < 100);
     const pull = { ...detail, checks, threads: [...unresolved, ...resolved] };
-    await fillBodies(pull, this.#loadBodies(request, "readPullRequestFull"));
-    return pull;
+    await fillBodies(pull, this.#loadBodies(request, "readPullRequestFull"), pull.reviews);
+    return {
+      ...pull,
+      reviews: pull.reviews.map(({ author, state, submittedAt, body, cut }) => ({
+        author,
+        state,
+        submittedAt,
+        body: forgeCommentText(body),
+        cut,
+      })),
+    };
   }
 
   protected changedFileCount(repository: ForgeRepository, number: number, request: ForgeRequest) {

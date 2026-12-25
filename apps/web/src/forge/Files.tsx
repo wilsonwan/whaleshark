@@ -12,8 +12,9 @@ import { Checkbox } from "../ui/Checkbox";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import { useRead } from "./reads";
-import type { Reply } from "./source";
+import type { Reply, Request } from "./source";
 
+type Comparison = NonNullable<Request<"changedFiles">["comparison"]>;
 type Page = Reply<"changedFiles">;
 export function appendFiles(previous: Page | undefined, page: Page) {
   const before = previous?.items ?? [];
@@ -33,36 +34,53 @@ export function appendFiles(previous: Page | undefined, page: Page) {
 }
 export function Files({
   number,
+  comparison,
   revision,
   threads,
   renderThread,
 }: {
   number: number;
+  comparison: Comparison;
   revision: number;
   threads: ForgeThread[];
   renderThread: (thread: ForgeThread) => ReactNode;
 }) {
   const tools = useContext(PullTools);
   const load = useRead();
-  const [page, setPage] = useState<Page>();
+  const [loaded, setLoaded] = useState<{ comparison: Comparison; page: Page }>();
+  const page =
+    loaded?.comparison.headCommit === comparison.headCommit &&
+    loaded.comparison.base === comparison.base
+      ? loaded.page
+      : undefined;
+  const [expanded, setExpanded] = useState(new Set<string>());
+  function expand(path: string, open: boolean) {
+    setExpanded((previous) => {
+      const next = new Set(previous);
+      if (open) next.add(path);
+      else next.delete(path);
+      return next;
+    });
+  }
   function read(previous?: Page, restarted = false) {
     const cursor = previous?.next;
     load.read(
       (forge) =>
         forge.changedFiles({
           number,
+          comparison,
           ...(cursor && { cursor }),
           refresh: true,
         }),
       (value) => {
         const next = appendFiles(previous, value);
-        if (!page || !next.next) setPage(next);
+        if (!page || !next.next) setLoaded({ comparison, page: next });
         if (next.next) read(next, restarted);
       },
       (failure) => {
         if (!cursor || restarted || failure.code !== "invalid_params") return false;
         tools?.clear();
-        setPage(undefined);
+        setLoaded(undefined);
         read(undefined, true);
         return true;
       },
@@ -94,7 +112,10 @@ export function Files({
             <File
               key={f.path}
               file={f}
+              open={expanded.has(f.path)}
+              setOpen={(open) => expand(f.path, open)}
               number={number}
+              comparison={comparison}
               revision={revision}
               stale={load.stale}
               threads={threads.filter((t) => !t.outdated && t.path === f.path && t.line !== null)}
@@ -109,14 +130,20 @@ export function Files({
 
 function File({
   file: f,
+  open,
+  setOpen,
   number,
+  comparison,
   revision,
   stale,
   threads,
   renderThread,
 }: {
   file: Page["items"][number];
+  open: boolean;
+  setOpen: (open: boolean) => void;
   number: number;
+  comparison: Comparison;
   revision: number;
   /** Whether the list of files is being read again. */
   stale: boolean;
@@ -124,7 +151,6 @@ function File({
   renderThread: (thread: ForgeThread) => ReactNode;
 }) {
   const tools = useContext(PullTools);
-  const [open, setOpen] = useState(false);
   const { path } = f;
   const reviewed = tools?.reviewed.has(path) ?? false;
   const name = plainText(path);
@@ -178,6 +204,7 @@ function File({
         <FileDiff
           path={path}
           number={number}
+          comparison={comparison}
           revision={revision}
           stale={stale}
           threads={threads}
@@ -191,6 +218,7 @@ function File({
 function FileDiff({
   path,
   number,
+  comparison,
   revision,
   stale,
   threads,
@@ -198,6 +226,7 @@ function FileDiff({
 }: {
   path: string;
   number: number;
+  comparison: Comparison;
   revision: number;
   stale: boolean;
   threads: ForgeThread[];
@@ -208,7 +237,7 @@ function FileDiff({
   const [file, setFile] = useState<Reply<"fileDiff">>();
   const readDiff = useEffectEvent(() =>
     diff.read(async (forge) => {
-      const response = await forge.fileDiff({ number, path, refresh: true });
+      const response = await forge.fileDiff({ number, comparison, path, refresh: true });
       return response.ok && response.value.diff.path !== path
         ? failed<Reply<"fileDiff">>("The returned diff is for a different file.")
         : response;

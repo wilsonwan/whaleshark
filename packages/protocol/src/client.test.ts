@@ -90,6 +90,7 @@ describe("client connection", () => {
           "timeline-edits",
           "github-sign-in",
           "github-tool",
+          "forge-comparison",
           "saved-settings",
           "new-folder",
           "other-computers",

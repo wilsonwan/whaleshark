@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SessionSource, Project } from "../sessions";
-import { distinctTotal, readProjectPage, type ListFilter, type Page } from "./all-reads";
+import { distinctTotal, readProjectPage, loginOn, type ListFilter, type Page } from "./all-reads";
 import { filterFor } from "./Filters";
 import { repositoryKey, rowId, type Fields, type Row, type Tab } from "./navigation";
 import type { ReadItem } from "./reads";
@@ -55,33 +55,11 @@ export interface Round {
 export const firstRound: Round = { refresh: false };
 
 const nobody: People = { needs: new Set(), me: new Map(), asked: [], known: false };
-const logins = new Map<string, Promise<string | null>>();
-
-export function forgetLogins() {
-  logins.clear();
-}
-
-function loginOn(source: SessionSource, project: Project) {
-  let login = logins.get(project.machine);
-  if (!login) {
-    login = source
-      .forge(project.id)
-      .account({})
-      .then((result) => {
-        if (result.ok && result.value.state === "signed-in") return result.value.login;
-        logins.delete(project.machine);
-        return null;
-      });
-    logins.set(project.machine, login);
-  }
-  return login;
-}
-
 export const itemKey = (project: string, row: Row) => project + "#" + row.number;
 
 /**
   Who I am, and for pull requests which of them wait for me. Read only when the list shows
-  everything, and read again when `round` changes. A login is kept only once it is signed in.
+  everything, and read again when `round` changes.
 */
 export function usePeople(
   source: SessionSource,
@@ -93,7 +71,7 @@ export function usePeople(
   const [people, setPeople] = useState<People>(nobody);
   const latest = useRef(projects);
   latest.current = projects;
-  const ids = projects.map((p) => p.id).join("\n");
+  const ids = JSON.stringify(projects.map((p) => [p.machine, p.id]));
   useEffect(() => {
     if (!wanted) return;
     let alive = true;
@@ -107,7 +85,7 @@ export function usePeople(
                 refresh: round.refresh,
               })
             : undefined,
-          loginOn(source, p),
+          loginOn(source, p, round.refresh),
         ]);
         return { p, page, login };
       }),

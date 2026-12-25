@@ -59,6 +59,7 @@ export type ForgeSource = {
   [K in Read | Write]: (params: Request<K>) => Promise<Outcome<Reply<K>>>;
 };
 export type RoutedForge = ForgeSource & {
+  checksComparison?: boolean;
   current?: () => boolean;
 };
 
@@ -68,7 +69,8 @@ export function routeForge(
 ): RoutedForge {
   const parsed = splitId(project);
   const part = parsed && lookup(parsed.machine);
-  const source: ForgeSource | undefined = parsed ? part?.source.forge(parsed.id) : undefined;
+  const routed = parsed ? part?.source.forge(parsed.id) : undefined;
+  const source: ForgeSource | undefined = routed;
   const member = () =>
     !!(parsed && part?.source.getState()?.projects.some((p) => p.id === parsed.id));
   const identity = () => parsed && part?.projectIdentity?.(parsed.id);
@@ -100,6 +102,7 @@ export function routeForge(
     return r.ok ? ok({ pullRequest: qualify(r.value.pullRequest) }) : r;
   }
   return {
+    checksComparison: routed?.checksComparison,
     current: () =>
       !!parsed && !!part && lookup(parsed.machine) === part && !part.retired.aborted && listed(),
     editPullRequest: (p) => send("editPullRequest", p).then(qualifyPull),

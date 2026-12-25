@@ -236,6 +236,57 @@ describe("item detail", () => {
   };
   const page = { items: [file], next: "opaque/==", unreadable: 3, filesCapped: false };
 
+  test("retargeting clears reviewed paths", async () => {
+    const { forge } = setup();
+    const data = value(await forge.pullRequest({ number: 100 }));
+    await open();
+    await tab("Files");
+    const tick = () => within(region()).getByRole("checkbox", { name: "Reviewed README.md" });
+    await click(tick());
+    expect(tick().getAttribute("aria-checked")).toBe("true");
+    vi.spyOn(forge, "pullRequest").mockResolvedValue(
+      ok({ ...data, pullRequest: { ...data.pullRequest, base: "release" } }),
+    );
+    await click(button("Refresh"));
+    expect(tick().getAttribute("aria-checked")).toBe("false");
+  });
+
+  test("retargeting hides the old rows when the replacement fails", async () => {
+    const { forge } = setup();
+    const data = value(await forge.pullRequest({ number: 100 }));
+    await open();
+    await tab("Files");
+    await click(button("README.md"));
+    expect(content()).toContain("Welcome");
+    vi.spyOn(forge, "pullRequest").mockResolvedValue(
+      ok({ ...data, pullRequest: { ...data.pullRequest, base: "release" } }),
+    );
+    vi.spyOn(forge, "changedFiles").mockResolvedValueOnce(failed("Cannot read files"));
+    await click(button("Refresh"));
+    expect(content()).toContain("Cannot read files");
+    expect(within(region()).queryByRole("list", { name: "Changed files" })).toBeNull();
+  });
+
+  test("refreshing a retargeted pull updates the open patch and clears its line", async () => {
+    const { forge } = setup();
+    const data = value(await forge.pullRequest({ number: 101 }));
+    const patch = value(await forge.fileDiff({ number: 101, path: "README.md" }));
+    await open("101");
+    await tab("Files");
+    await click(button("README.md"));
+    expect(content()).toContain("Welcome");
+    await click(button("Select new line 1"));
+    patch.diff.hunks![0]!.lines[1]!.text = "Release patch";
+    vi.spyOn(forge, "fileDiff").mockResolvedValue(ok(patch));
+    vi.spyOn(forge, "pullRequest").mockResolvedValue(
+      ok({ ...data, pullRequest: { ...data.pullRequest, base: "release" } }),
+    );
+    await click(button("Refresh"));
+    expect(content()).toContain("Release patch");
+    expect(content()).not.toContain("Welcome");
+    expect(content()).not.toContain("Selected README.md");
+  });
+
   test("changed files restart once, count skipped records and open each file by itself", async () => {
     const { forge } = setup();
     const pages = vi
@@ -261,11 +312,16 @@ describe("item detail", () => {
     await open();
     expect(pages).not.toHaveBeenCalled();
     await tab("Files");
+    const comparison = {
+      repository: { forge: "github", owner: "example", name: "p1" },
+      headCommit: "a".repeat(40),
+      base: "main",
+    };
     expect(pages.mock.calls.map(([v]) => v)).toEqual([
-      { number: 100, refresh: true },
-      { number: 100, cursor: page.next, refresh: true },
-      { number: 100, refresh: true },
-      { number: 100, cursor: page.next, refresh: true },
+      { number: 100, comparison, refresh: true },
+      { number: 100, comparison, cursor: page.next, refresh: true },
+      { number: 100, comparison, refresh: true },
+      { number: 100, comparison, cursor: page.next, refresh: true },
     ]);
     expect(content()).not.toContain("gone");
     expect(content()).toContain("Unreadable files: 6");
@@ -274,7 +330,12 @@ describe("item detail", () => {
     expect(content()).toMatch(/renamed\s*\+2\s*−1/);
     expect(diff).not.toHaveBeenCalled();
     await click(button("new[U+202E]"));
-    expect(diff).toHaveBeenCalledExactlyOnceWith({ number: 100, path: file.path, refresh: true });
+    expect(diff).toHaveBeenCalledExactlyOnceWith({
+      number: 100,
+      comparison,
+      path: file.path,
+      refresh: true,
+    });
     await click(button("second"));
     expect(content()).toContain("Binary file");
     await click(button("new[U+202E]"));
@@ -509,6 +570,25 @@ describe("item detail", () => {
     expect(status.textContent).toContain("Changes asked for by ana. Approved by bo");
     expect(status.textContent).not.toContain("No one has approved yet");
   });
+  test("Activity shows the explanation on a review with no inline comments", async () => {
+    const { forge } = setup();
+    const data = value(await forge.pullRequest({ number: 101 }));
+    const review = {
+      author: null,
+      state: "changes-requested" as const,
+      submittedAt: 1,
+      body: "Please cover retries",
+      cut: false,
+    };
+    data.pullRequest.reviews = [review];
+    data.pullRequest.threads = [];
+    vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(data));
+    await open("101");
+    await tab("Activity");
+    expect(content()).toContain("asked for changes");
+    expect(content()).toContain(review.body);
+  });
+
   test("sub-issues are rows with their state, and Add sub-issue sits on the heading", async () => {
     setup();
     await act(async () =>

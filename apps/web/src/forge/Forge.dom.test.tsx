@@ -10,6 +10,8 @@ import { deferred } from "../test/agents";
 import { renderApp, newSessionView } from "../test/app";
 import { project, session } from "../test/sessions";
 import { createMockForgeSource } from "./mock-source";
+import { readProjectPage } from "./all-reads";
+import { filterFor } from "./Filters";
 import { accumulate } from "./List";
 import { appendComments } from "./Comments";
 import type { Reply, ForgeSource } from "./source";
@@ -801,6 +803,162 @@ describe("All folders", () => {
 
   const headings = () =>
     [...forgeColumn("list").querySelectorAll("h3")].map((heading) => heading.textContent);
+
+  test("reopening Mine checks the login beyond the server account cache", async () => {
+    rememberShow("pullRequests", "mine");
+    let login = "ada";
+    const mock = createMockForgeSource("alpha");
+    setup(["alpha"], {
+      alpha: {
+        account: async ({ refresh }) => ok({ state: "signed-in", login: refresh ? login : "ada" }),
+        pullRequests: async (params) => {
+          const page = await mock.pullRequests(params);
+          if (page.ok) page.value.items[0]!.title = login + " task";
+          return page;
+        },
+      },
+    });
+    await act(async () => showView(allView));
+    await settle();
+    expect(forgeColumn("list").textContent).toContain("ada task");
+    await act(async () => showView({ kind: "usage" }));
+    login = "bob";
+    await act(async () => showView(allView));
+    await settle();
+    expect(forgeColumn("list").textContent).toContain("bob task");
+  });
+
+  test("returning to two pages of Mine restarts at the new login", async () => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(700);
+    rememberShow("pullRequests", "mine");
+    let login = "ada";
+    const mock = createMockForgeSource("paged");
+    setup(["paged"], {
+      paged: {
+        account: async () => ok({ state: "signed-in", login }),
+        pullRequests: async (params) => {
+          const page = await mock.pullRequests(params);
+          if (page.ok) page.value.items[0]!.title = login + (params.cursor ? " second" : " first");
+          return page;
+        },
+      },
+    });
+    await act(async () => showView(allView));
+    await settle();
+    await act(async () =>
+      fireEvent.click(within(region()).getByRole("button", { name: "Load more" })),
+    );
+    await settle();
+    expect(forgeColumn("list").textContent).toContain("ada second");
+    await act(async () => fireEvent.click(within(region()).getByText("ada first")));
+    await settle();
+    login = "bob";
+    await act(async () =>
+      fireEvent.click(within(region()).getByRole("button", { name: "Show list" })),
+    );
+    await settle();
+    expect(forgeColumn("list").textContent).toContain("bob first");
+    expect(forgeColumn("list").textContent).not.toContain("ada second");
+  });
+
+  test.each(["everything", "needs-review"] as const)(
+    "refreshing %s after a login change drops the cached Mine page",
+    async (show) => {
+      rememberShow("pullRequests", show);
+      let login = "ada";
+      const mock = createMockForgeSource("alpha");
+      const account = vi.fn<ForgeSource["account"]>(async () => ok({ state: "signed-in", login }));
+      const { source } = setup(["alpha"], {
+        alpha: {
+          account,
+          pullRequests: async (params) => {
+            const page = await mock.pullRequests(params);
+            if (page.ok) {
+              page.value.next = null;
+              page.value.items[0]!.title = login;
+            }
+            return page;
+          },
+        },
+      });
+      const mine = () =>
+        readProjectPage(
+          source,
+          project("alpha"),
+          filterFor("pullRequests", { state: "open", sort: "updated", author: "@me" })!,
+        );
+      expect(await mine()).toMatchObject({
+        value: { items: expect.arrayContaining([expect.objectContaining({ title: "ada" })]) },
+      });
+      await act(async () => showView(allView));
+      await settle();
+      login = "bob";
+      await act(async () => {
+        expect(runCommand(commandById("forge.refresh"))).toBe(true);
+      });
+      await settle();
+      expect(account).toHaveBeenCalledWith({ refresh: true });
+      expect(await mine()).toMatchObject({
+        value: { items: expect.arrayContaining([expect.objectContaining({ title: "bob" })]) },
+      });
+    },
+  );
+
+  test("reopening Everything reads review requests for the new login", async () => {
+    let login = "ada";
+    const mock = createMockForgeSource("alpha");
+    setup(["alpha"], {
+      alpha: {
+        account: async () => ok({ state: "signed-in", login }),
+        pullRequests: async (params) => {
+          const page = await mock.pullRequests(params);
+          if (page.ok && params.filter?.review && login === "bob")
+            return ok({ ...page.value, items: [], total: 0, next: null });
+          return page;
+        },
+      },
+    });
+    await act(async () => showView(allView));
+    await settle();
+    expect(headings()).toContain("Needs your review");
+    await act(async () => showView({ kind: "usage" }));
+    login = "bob";
+    await act(async () => showView(allView));
+    await settle();
+    expect(headings()).not.toContain("Needs your review");
+  });
+
+  test("refresh groups pull requests by the current account", async () => {
+    let login = "ada";
+    const mock = createMockForgeSource("alpha");
+    const account = vi.fn<ForgeSource["account"]>(async () => ok({ state: "signed-in", login }));
+    setup(["alpha"], {
+      alpha: {
+        account,
+        pullRequests: async (params) => {
+          const page = await mock.pullRequests(params);
+          if (page.ok) {
+            for (const row of page.value.items) {
+              if (row.number === 102) row.author = { login: "bob" };
+            }
+          }
+          return page;
+        },
+      },
+    });
+    const firstMine = () =>
+      within(forgeColumn("list")).getByText("Yours").closest("li")!.nextElementSibling!.textContent;
+    await act(async () => showView(allView));
+    await settle();
+    expect(firstMine()).toContain("Update the sidebar 101");
+    login = "bob";
+    await act(async () => {
+      expect(runCommand(commandById("forge.refresh"))).toBe(true);
+    });
+    await settle();
+    expect(account).toHaveBeenLastCalledWith({ refresh: true });
+    expect(firstMine()).toContain("Update the sidebar 102");
+  });
 
   test("without a filter the open ones stand in groups above the last merged and closed", async () => {
     setup(["alpha", "beta"]);

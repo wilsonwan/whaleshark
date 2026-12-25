@@ -335,6 +335,44 @@ test.each([
   if (mode === "before" || mode === "after") expect(reply).toEqual(failed("refused"));
 });
 
+test("file verification needs no details when the server checks the comparison", async () => {
+  const forge = { ...createMockForgeSource(project), checksComparison: true };
+  const cached = await forge.pullRequest({ number: 101 });
+  if (!cached.ok) throw Error();
+  const { base, headCommit } = cached.value.pullRequest;
+  const source = checkedSource(forge, verifyItem(forge, cached.value), () => true);
+  const read = vi.spyOn(forge, "pullRequest");
+  const params = {
+    number: 101,
+    comparison: { base, headCommit, repository: cached.value.repository },
+  };
+  expect((await source.changedFiles(params)).ok).toBe(true);
+  expect((await source.fileDiff({ ...params, path: "README.md" })).ok).toBe(true);
+  expect(read).not.toHaveBeenCalled();
+});
+
+test("file verification bypasses a cached pull on servers that ignore the comparison", async () => {
+  const forge = createMockForgeSource(project);
+  const cached = await forge.pullRequest({ number: 101 });
+  if (!cached.ok) throw Error();
+  const source = checkedSource(forge, verifyItem(forge, cached.value), () => true);
+  const pull = cached.value.pullRequest;
+  const moved = ok({ ...cached.value, pullRequest: { ...pull, headCommit: "b".repeat(40) } });
+  vi.spyOn(forge, "pullRequest").mockImplementation(async ({ refresh }) =>
+    refresh ? moved : cached,
+  );
+  const params = {
+    number: 101,
+    comparison: {
+      base: pull.base,
+      headCommit: pull.headCommit,
+      repository: cached.value.repository,
+    },
+  };
+  expect((await source.fileDiff({ ...params, path: "README.md" })).ok).toBe(false);
+  expect((await source.changedFiles(params)).ok).toBe(false);
+});
+
 test("sample changes survive reopening until project removal and leave prior snapshots intact", async () => {
   const source = createMockSource({ projects: [sampleProject(project)], sessions: [] });
   const f = source.forge(project);
