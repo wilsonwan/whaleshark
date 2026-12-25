@@ -4,15 +4,30 @@ import { join } from "node:path";
 import { osReason } from "../exit.ts";
 import { readJsonFile, writeJsonFile } from "./json-file.ts";
 import { messageText } from "./message-text.ts";
-import type { StoredFile } from "./models.ts";
+import type { CheckedFile } from "./models.ts";
 import { makePrivateFolder } from "./private-folder.ts";
 
-/** The SHA-256 of a file as 64 lowercase hex characters. Rejects when the signal aborts. */
-export async function hashFile(path: string, signal?: AbortSignal): Promise<string> {
-  const hash = createHash("sha256");
+/** The hash of a file as lowercase hex characters. Rejects when the signal aborts. */
+export async function hashFile(
+  path: string,
+  signal?: AbortSignal,
+  algorithm: "sha256" | "sha1" = "sha256",
+): Promise<string> {
+  const hash = createHash(algorithm);
   const streamBytes: AsyncIterable<Buffer> = createReadStream(path, { signal });
   for await (const chunk of streamBytes) hash.update(chunk);
   return hash.digest("hex");
+}
+
+/** Whether what is at the path has the checksum of the file. Rejects when the signal aborts. */
+export async function hasChecksum(
+  path: string,
+  file: CheckedFile,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  return "sha1" in file
+    ? (await hashFile(path, signal, "sha1")) === file.sha1
+    : (await hashFile(path, signal)) === file.sha256;
 }
 
 function regularFile(path: string): Stats | undefined {
@@ -34,7 +49,7 @@ export interface ModelFilesOptions {
   /** The folder of the files, when it is not `<data>/dictation/models`. */
   directory?: string;
   /** Every file the folder may hold. The record of checked files holds no others. */
-  files: readonly StoredFile[];
+  files: readonly CheckedFile[];
   log: (line: string) => void;
 }
 
@@ -57,7 +72,7 @@ export class ModelFiles {
     this.#checkedPath = join(this.directory, "checked.json");
   }
 
-  path(file: StoredFile): string {
+  path(file: CheckedFile): string {
     return join(this.directory, file.file);
   }
 
@@ -67,16 +82,16 @@ export class ModelFiles {
   }
 
   /** Whether a regular file of the right size is there. It reads none of its content. */
-  isPresent(file: StoredFile): boolean {
+  isPresent(file: CheckedFile): boolean {
     return regularFile(this.path(file))?.size === file.bytes;
   }
 
   /**
-   * Whether the file can be loaded. Its size must be `bytes`, and its SHA-256 is computed only
+   * Whether the file can be loaded. Its size must be `bytes`, and its checksum is computed only
    * when its size or modification time differ from the ones recorded when it was last checked. A
    * file that fails is deleted and logged. A file that cannot be read is logged and kept.
    */
-  async verify(file: StoredFile): Promise<boolean> {
+  async verify(file: CheckedFile): Promise<boolean> {
     const path = this.path(file);
     const stats = regularFile(path);
     if (stats === undefined) {
@@ -89,14 +104,14 @@ export class ModelFiles {
     }
     const recorded = this.#records().get(file.file);
     if (recorded?.size === stats.size && recorded.mtimeMs === stats.mtimeMs) return true;
-    let digest: string;
+    let isRight: boolean;
     try {
-      digest = await hashFile(path);
+      isRight = await hasChecksum(path, file);
     } catch (error) {
       this.#log(`Cannot read ${file.file}: ${messageText(osReason(error), 300)}`);
       return false;
     }
-    if (digest !== file.sha256) {
+    if (!isRight) {
       this.#discard(file, "its checksum does not match");
       return false;
     }
@@ -104,18 +119,18 @@ export class ModelFiles {
     return true;
   }
 
-  record(file: StoredFile): void {
+  record(file: CheckedFile): void {
     const stats = regularFile(this.path(file));
     if (stats !== undefined) this.#store(file, stats);
   }
 
   /** Deletes the file and its record. A file that is not there is fine. */
-  remove(file: StoredFile): void {
+  remove(file: CheckedFile): void {
     rmSync(this.path(file), { force: true });
     this.#forget(file);
   }
 
-  #discard(file: StoredFile, reason: string): void {
+  #discard(file: CheckedFile, reason: string): void {
     this.remove(file);
     this.#log(`Deleted ${file.file}: ${reason}`);
   }
@@ -142,13 +157,13 @@ export class ModelFiles {
     return records;
   }
 
-  #store(file: StoredFile, stats: Stats): void {
+  #store(file: CheckedFile, stats: Stats): void {
     if (!this.#known.has(file.file)) return;
     this.#records().set(file.file, { size: stats.size, mtimeMs: stats.mtimeMs });
     this.#save();
   }
 
-  #forget(file: StoredFile): void {
+  #forget(file: CheckedFile): void {
     if (this.#records().delete(file.file)) this.#save();
   }
 

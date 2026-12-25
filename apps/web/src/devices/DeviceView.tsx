@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { devicePairFeature, devicePhonesFeature, type DeviceList } from "@whaleshark/protocol";
+import {
+  devicePairFeature,
+  devicePhonesFeature,
+  deviceToolsFeature,
+  type DeviceList,
+} from "@whaleshark/protocol";
 import { Button } from "@base-ui/react/button";
 import { ChevronDown } from "lucide-react";
 import { localMachine } from "../desktop";
@@ -79,6 +84,7 @@ function Devices({
   const connection = useConnection();
   const hasPhones = hasFeature(connection, devicePhonesFeature);
   const canPair = hasFeature(connection, devicePairFeature);
+  const canSetUp = hasFeature(connection, deviceToolsFeature);
   const userOf = useDeviceUser(session);
   const [outcome, setOutcome] = useState<Outcome<DeviceList>>();
   const choice = useChosenDevice(session);
@@ -103,7 +109,7 @@ function Devices({
   if (!device)
     return (
       <Words {...place}>
-        <DeviceRows {...{ port, list, session, computer, hasPhones, canPair, choose }} />
+        <DeviceRows {...{ port, list, session, computer, hasPhones, canPair, canSetUp, choose }} />
       </Words>
     );
   return (

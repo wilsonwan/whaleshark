@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { buildIdSchema } from "./builds.ts";
+import { deviceSetupSchema } from "./device-tools.ts";
 import { entityIdSchema } from "./directory.ts";
 import { maxDataBytes, maxTransfer } from "./frame.ts";
 import { boundedText } from "./messages.ts";
@@ -178,8 +179,13 @@ export const deviceListSchema = z.object({
   tools: z.enum(deviceToolsStates),
   /** In the order to show them. */
   devices: z.array(deviceSchema).max(maxDevices),
-  /** Absent when the computer has no program that runs emulators. */
+  /**
+   * Absent when the computer has no program that runs emulators, unless `problem` says why it could
+   * not run them.
+   */
   emulators: emulatorsSchema.optional(),
+  /** What is missing here and can be installed, or is being installed. */
+  setup: deviceSetupSchema.optional().catch(undefined),
 });
 
 export type DeviceAct = (typeof deviceActs)[number];

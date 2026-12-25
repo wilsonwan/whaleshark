@@ -83,6 +83,8 @@ export interface AndroidEmulatorsOptions {
   log: (line: string) => void;
   notes: DeviceNotes;
   ownAvds: string;
+  /** The folder of the SDK that this server installs. */
+  ownSdk: string;
   computer?: EmulatorComputer;
   /** Runs a command on a device. */
   run(serial: string, command: string): Promise<unknown>;
@@ -152,12 +154,21 @@ export class AndroidEmulators implements PlatformEmulators {
 
   get found(): FoundEmulators | undefined {
     const problem = this.#problem;
-    if (!this.#program && problem !== "unsupported") return undefined;
+    if (!this.#program && !problem) return undefined;
     return {
       ...(problem && { problem }),
       ...(this.#computer.isSlow && { isSlow: true }),
       versions: this.#images.map(({ version }) => version).slice(0, maxEmulatorVersions),
     };
+  }
+
+  /** What is missing for new ones, when the computer can run them. */
+  get missing(): ("emulator" | "system")[] {
+    if (this.#problem) return [];
+    return [
+      ...(this.#program ? [] : (["emulator"] as const)),
+      ...(this.#images.length ? [] : (["system"] as const)),
+    ];
   }
 
   /** Calls `changed` after each change to what the getters here give, until the returned function. */
@@ -187,15 +198,15 @@ export class AndroidEmulators implements PlatformEmulators {
   }
 
   async #look(turn: number): Promise<void> {
-    const { environment, home } = this.#options;
+    const { environment, home, ownSdk } = this.#options;
     const env = await environment();
     const [program, problem, avds, own] = await Promise.all([
-      findEmulator(env, home),
+      findEmulator(env, home, ownSdk),
       this.#computer.problem(),
       readAvds(avdFolder(env, home)),
       this.#ownAvds.read(),
     ]);
-    const images = program ? await readImages(sdkOf(program)) : [];
+    const images = await readImages(program && sdkOf(program), ownSdk);
     if (turn !== this.#looks) return this.#latestLook;
     this.#images = images;
     this.#program = program;

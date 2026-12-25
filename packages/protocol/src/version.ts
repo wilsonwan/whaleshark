@@ -19,6 +19,7 @@ import { conversationSearchFeature } from "./session-search.ts";
 import { buildFilesFeature } from "./build-files.ts";
 import { buildsFeature } from "./builds.ts";
 import { deviceInputFeature } from "./device-input.ts";
+import { deviceToolsFeature } from "./device-tools.ts";
 import {
   deviceMakeFeature,
   devicePairFeature,
@@ -101,6 +102,7 @@ export const supportedFeatures: readonly string[] = [
   deviceMakeFeature,
   devicePhonesFeature,
   devicePairFeature,
+  deviceToolsFeature,
   buildsFeature,
   buildFilesFeature,
   fileNamesFeature,
@@ -190,6 +192,7 @@ export const androidAppName = "whaleshark-android";
  * `device-make`: it makes, changes and deletes emulators of its own.
  * `device-phones`: it lists real phones too.
  * `device-pair`: it pairs with a phone by the code that the phone shows, with `devices.pair`.
+ * `device-tools`: it installs the tools for devices with `devices.installTools`.
  * `builds`: its agents offer builds, and it opens them on devices with `devices.openBuild`.
  * `build-files`: it sends the file of a build with `builds.read`.
  * `file-names`: it says which files the names in a text mean with `files.locate`.
@@ -260,6 +263,7 @@ export const serverFeatures: readonly string[] = [
   deviceMakeFeature,
   devicePhonesFeature,
   devicePairFeature,
+  deviceToolsFeature,
   buildsFeature,
   buildFilesFeature,
   fileNamesFeature,

@@ -57,6 +57,7 @@ async function setup(...devices: FakeDevice[]) {
     log: () => {},
     notes,
     ownAvds: join(folder, "emulators"),
+    ownTools: join(folder, "tools"),
     computer: { problem: async () => undefined, isSlow: false, freeDisk: async () => Infinity },
   });
   let listed: readonly Device[] | undefined;

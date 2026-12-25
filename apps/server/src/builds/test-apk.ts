@@ -1,4 +1,4 @@
-import { deflateRawSync } from "node:zlib";
+import { testZip } from "../test-zip.ts";
 
 const strings = (texts: string[], isUtf8: boolean): Buffer => {
   const parts = texts.map((text) => {
@@ -41,46 +41,18 @@ const manifestOf = (app: string, isUtf8: boolean): Buffer => {
   return Buffer.concat([head, pool, element]);
 };
 
-const zip = (files: [string, Buffer][], isDeflated: boolean): Buffer => {
-  const bodies: Buffer[] = [];
-  const entries: Buffer[] = [];
-  let at = 0;
-  for (const [name, plain] of files) {
-    const bytes = isDeflated ? deflateRawSync(plain) : plain;
-    const head = Buffer.alloc(30);
-    head.writeUInt32LE(0x04034b50, 0);
-    head.writeUInt16LE(name.length, 26);
-    bodies.push(head, Buffer.from(name), bytes);
-    const entry = Buffer.alloc(46);
-    entry.writeUInt32LE(0x02014b50, 0);
-    entry.writeUInt16LE(isDeflated ? 8 : 0, 10);
-    entry.writeUInt32LE(bytes.length, 20);
-    entry.writeUInt32LE(plain.length, 24);
-    entry.writeUInt16LE(name.length, 28);
-    entry.writeUInt32LE(at, 42);
-    entries.push(entry, Buffer.from(name));
-    at += head.length + name.length + bytes.length;
-  }
-  const directory = Buffer.concat(entries);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt32LE(directory.length, 12);
-  end.writeUInt32LE(at, 16);
-  return Buffer.concat([...bodies, directory, end]);
-};
-
 /** The file of an app that has nothing but its name. */
 export function testApk(
   app = "com.example.pantry",
   { isUtf8 = false, isDeflated = true, more = "" } = {},
 ): Buffer {
-  return zip(
+  return testZip(
     [
       ["classes.dex", Buffer.from(`dex ${more}`)],
       ["AndroidManifest.xml", manifestOf(app, isUtf8)],
     ],
-    isDeflated,
+    { isDeflated },
   );
 }
 
-export const otherArchive = zip([["readme.txt", Buffer.from("No app")]], false);
+export const otherArchive = testZip([["readme.txt", Buffer.from("No app")]], { isDeflated: false });

@@ -22,7 +22,12 @@ import { EmulatorStarts, type ComputerMemory } from "./emulator-starts.ts";
 import { Fingers } from "./fingers.ts";
 import { PictureLine } from "./picture-line.ts";
 import { PhoneCare } from "./phone-care.ts";
-import { DeviceRefused, type DevicePlatform, type PlatformPairing } from "./platform.ts";
+import {
+  DeviceRefused,
+  type DevicePlatform,
+  type PlatformPairing,
+  type PlatformSetup,
+} from "./platform.ts";
 import { SharedVideo } from "./shared-video.ts";
 import { stillVideo } from "./stills.ts";
 
@@ -124,11 +129,12 @@ export class Devices {
     const first = new Promise<DeviceList>((resolve) => (known = resolve));
     const watcher = (list: DeviceList) => (isKnown ? changed(list) : known(list));
     this.#watchers.add(watcher);
-    this.#stopFollowing ??= this.#options.platform.watch((tools, devices, emulators) => {
+    this.#stopFollowing ??= this.#options.platform.watch((tools, devices, emulators, setup) => {
       this.#found = {
         tools,
         devices: devices.slice(0, maxDevices),
         ...(emulators && { emulators: { ...emulators, atOnce: 1, memory: 0 } }),
+        ...(setup && { setup }),
       };
       this.#tell();
     });
@@ -186,6 +192,12 @@ export class Devices {
     } finally {
       stop();
     }
+  }
+
+  get setup(): PlatformSetup {
+    const { setup } = this.#options.platform;
+    if (!setup) throw new DeviceRefused("This computer installs no tools for devices.");
+    return setup;
   }
 
   async attach(
@@ -262,7 +274,12 @@ export class Devices {
     for (const view of this.#views) this.#remove(view);
     this.uses.stop();
     this.opens.stop();
-    const closed = [this.starts.close(), this.#care?.stop() ?? Promise.resolve()];
+    const { setup } = this.#options.platform;
+    const closed = [
+      this.starts.close(),
+      this.#care?.stop() ?? Promise.resolve(),
+      setup?.close() ?? Promise.resolve(),
+    ];
     this.#watchers.clear();
     this.#unfollow();
     await Promise.all(closed);

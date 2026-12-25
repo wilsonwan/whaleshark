@@ -5391,6 +5391,24 @@ const deviceLists = [
     devices: [],
     emulators: { atOnce: 3, memory: 8589934592, problem: "kvm-closed", isSlow: true },
   },
+  { tools: "missing", devices: [], setup: { for: "emulators" } },
+  {
+    tools: "missing",
+    devices: [],
+    setup: {
+      for: "emulators",
+      progress: { received: 966367641, total: 2869048886, secondsLeft: 240 },
+    },
+  },
+  {
+    tools: "ready",
+    devices: [],
+    setup: {
+      for: "phones",
+      progress: { received: 9571024, total: 9571024, isUnpacking: true },
+    },
+  },
+  { tools: "missing", devices: [], setup: { for: "phones", problem: "The disk is full." } },
 ];
 const deviceEndings = [
   { transfer: 2147483650, reason: "gone" },
@@ -5440,6 +5458,19 @@ const deviceExamples = {
     result: [{ device: "emulator-5554" }],
   },
   "devices.detach": { params: [{ transfer: 2147483650 }], result: [{}] },
+  "devices.toolsOffer": {
+    params: [{}],
+    result: [
+      {
+        offer: "5d41402abc4b2a76",
+        download: 2869048886,
+        disk: 10041671101,
+        terms: "Terms and Conditions\n\nThis is the licence.",
+      },
+    ],
+  },
+  "devices.installTools": { params: [{ offer: "5d41402abc4b2a76" }], result: [{}] },
+  "devices.cancelTools": { params: [{}], result: [{}] },
   "builds.read": {
     params: [{ build: buildItem.build, offset: 1048576, length: 262144, transfer: 2147483651 }],
     result: [{}],
