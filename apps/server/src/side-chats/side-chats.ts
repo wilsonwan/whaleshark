@@ -446,6 +446,7 @@ export class SideChats {
         live.opening = undefined;
         if (live.exitWhileOpening) {
           this.#report(live, live.exitWhileOpening);
+          await agent?.close();
           return undefined;
         }
         live.agent = agent;
@@ -513,7 +514,8 @@ export class SideChats {
           if (event.type === "exited") granted.revoke();
           if (event.type === "reference") options.store.addCopy(agent, event.reference);
           if (generation === live.generation && !this.#closed) this.#report(live, event);
-          if (event.type === "exited") live.secrets.forget(generation);
+          if (event.type === "exited" && live.exitWhileOpening !== event)
+            live.secrets.forget(generation);
         },
         drop: (reason) =>
           options.log(`Dropped an event in side chat ${id}: ${live.secrets.scrub(reason)}`),
