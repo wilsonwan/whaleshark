@@ -462,7 +462,10 @@ function preparingTools() {
   return { ...connection, tools, state, requests, finish };
 }
 
-const askAll = [{ action: "*", resource: "*", effect: "ask" }];
+const askAll = [
+  { action: "*", resource: "*", effect: "ask" },
+  { action: "subagent", resource: "*", effect: "deny" },
+];
 const withTools = [
   ...askAll,
   ...["whaleshark_show_message", "whaleshark_terminal_read"].map((action) => ({
@@ -827,7 +830,7 @@ test.each(["create", "resume", "no tools", "empty", "refused"])(
       const expected =
         mode === "full-access"
           ? [{ action: "*", resource: "*", effect: "allow" }]
-          : [{ action: "*", resource: "*", effect: "ask" }, ...edit, ...allows, deny, other];
+          : [...askAll, ...edit, ...allows, deny, other];
       expect(writes.slice(initial)).toEqual(initial ? [expected, expected] : [expected]);
       if (mode !== "full-access") {
         const rules = writes.at(-1)!;

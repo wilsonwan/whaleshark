@@ -340,6 +340,81 @@ test("Codex may call a tool that asks the person itself, and no other", () => {
     })),
   );
 });
+const toolCall = {
+  serverName: "tickets",
+  environmentId: null,
+  mode: "form",
+  message: 'Allow the tickets MCP server to run tool "create"?',
+  requestedSchema: { type: "object", properties: {} },
+  itemId: undefined,
+  _meta: {
+    codex_approval_kind: "mcp_tool_call",
+    persist: ["session", "always"],
+    tool_name: "create",
+    tool_title: "Create a ticket",
+    tool_description: "Create",
+    tool_params: { title: "Fix", n: 2 },
+    tool_params_display: [{ name: "title", value: "Fix", display_name: "title" }],
+  },
+};
+test.each([
+  { answer: allow, action: "accept" },
+  { answer: deny, action: "cancel" },
+])("a tool of an MCP server asks once and waits, then $action", ({ answer, action }) => {
+  const h = setup();
+  h.ask(elicitation, toolCall);
+  expect(h.sent).toEqual([]);
+  expect(h.open()).toHaveLength(1);
+  expect(h.prompt()).toEqual({
+    kind: "approval",
+    title: "Use create from tickets?",
+    reason: null,
+    subject: { kind: "tool", name: "tickets.create", input: '{"title":"Fix","n":2}' },
+    choices: [
+      { id: "allow-once", label: "Allow once", allows: true, reach: "once" },
+      { id: "deny", label: "Deny", allows: false },
+    ],
+  });
+  h.answer(answer);
+  h.answer(allow);
+  expect(h.sent).toEqual([{ id: 1, result: { action, content: null, _meta: null } }]);
+  expect(h.open()).toHaveLength(1);
+  expect(h.requests.retainedBytes).toBe(0);
+});
+test("a tool of Whaleshark that does not ask itself asks through Codex", () => {
+  const h = setup(false, (tool) => tool === "schedule_create");
+  h.ask(elicitation, {
+    ...toolCall,
+    serverName: "whaleshark",
+    _meta: { ...toolCall._meta, tool_name: "terminal_send" },
+  });
+  expect(h.sent).toEqual([]);
+  expect(h.prompt()).toMatchObject({ subject: { name: "whaleshark.terminal_send" } });
+});
+test("a tool call that cannot be shown whole is cancelled without a question", () => {
+  const meta = toolCall._meta;
+  const { tool_params: _, ...withoutInput } = meta;
+  const unshown = [
+    { _meta: withoutInput },
+    { _meta: { ...meta, tool_params: "title" } },
+    { _meta: { ...meta, tool_params: { text: "x".repeat(maxContentBytes) } } },
+    { _meta: { ...meta, tool_name: undefined } },
+    { _meta: { ...meta, tool_name: " " } },
+    { serverName: undefined },
+    { mode: "url", url: "https://example.org", elicitationId: "e" },
+    { requestedSchema: { type: "object", properties: { value: { type: "string" } } } },
+    { requestedSchema: undefined },
+  ];
+  for (const change of unshown) {
+    const h = setup();
+    h.ask(elicitation, { ...toolCall, ...change });
+    expect(h.sent, JSON.stringify(change).slice(0, 200)).toEqual([
+      { id: 1, result: { action: "cancel", content: null, _meta: null } },
+    ]);
+    expect(h.open()).toEqual([]);
+    expect(h.events).toMatchObject([{ type: "item-added", content: { kind: "notice" } }]);
+  }
+});
 test("early resolutions keep their order and only matching threads withdraw", () => {
   const h = setup(true);
   h.ask(commandApproval);

@@ -450,7 +450,7 @@ class AcpSession implements AdapterSession {
           !hooks.opening &&
           this.#modes.verified &&
           this.#modes.mode !== "full-access" &&
-          this.#tools.allows(call),
+          this.#tools.allows(call, this.#modes.mode),
       },
       this.#mapping,
     );
