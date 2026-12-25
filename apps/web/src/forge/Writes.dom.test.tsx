@@ -148,6 +148,22 @@ describe("issue and run writes", () => {
     });
     expect(screen.getByRole("heading", { level: 2 }).textContent).toContain("Changed");
   });
+  test("an issue description becoming incomplete stops a save even at the same timestamp", async () => {
+    const forge = await open();
+    const send = vi.spyOn(forge, "editIssue");
+    await press("Edit");
+    change("Body", field("Body").value + "\nMore detail");
+    const latest = await forge.issue({ number: 2 });
+    if (!latest.ok) throw Error();
+    latest.value.issue.cut = true;
+    vi.spyOn(forge, "issue").mockResolvedValue(latest);
+    await press("Save");
+    expect(send).not.toHaveBeenCalled();
+    expect(button("Save").hasAttribute("disabled")).toBe(true);
+    await press("Use latest version");
+    expect(field("Body").readOnly).toBe(true);
+    expect(button("Save").hasAttribute("disabled")).toBe(true);
+  });
   test("comments guard shortcuts, take one request and keep edits made after sending", async () => {
     const forge = await open();
     const held = deferred<Outcome<Reply<"addComment">>>();
