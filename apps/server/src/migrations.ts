@@ -1121,6 +1121,83 @@ export const migrations: readonly Migration[] = [
         CREATE INDEX away_sessions_starter ON away_sessions (starter, created DESC);`);
     },
   },
+  {
+    number: 57,
+    name: "store missions",
+    run(db) {
+      db.exec(`
+        CREATE TABLE missions (
+          id TEXT PRIMARY KEY,
+          definition TEXT NOT NULL,
+          state TEXT NOT NULL,
+          reached TEXT,
+          seen_at INTEGER NOT NULL,
+          told_at INTEGER NOT NULL,
+          created INTEGER NOT NULL,
+          updated INTEGER NOT NULL,
+          archived_at INTEGER
+        ) STRICT;
+        CREATE TABLE mission_parts (
+          mission TEXT NOT NULL REFERENCES missions (id) ON DELETE CASCADE,
+          id TEXT NOT NULL,
+          position INTEGER NOT NULL,
+          title TEXT NOT NULL,
+          detail TEXT NOT NULL,
+          state TEXT NOT NULL,
+          note TEXT NOT NULL,
+          updated INTEGER NOT NULL,
+          PRIMARY KEY (mission, id)
+        ) STRICT;
+        CREATE TABLE mission_sessions (
+          session TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
+          mission TEXT NOT NULL REFERENCES missions (id) ON DELETE CASCADE,
+          part TEXT,
+          state TEXT NOT NULL,
+          put_away INTEGER NOT NULL DEFAULT 0
+        ) STRICT;
+        CREATE INDEX mission_sessions_mission ON mission_sessions (mission);
+        CREATE TABLE mission_decisions (
+          mission TEXT NOT NULL REFERENCES missions (id) ON DELETE CASCADE,
+          id TEXT NOT NULL,
+          what TEXT NOT NULL,
+          instead TEXT NOT NULL,
+          undo TEXT NOT NULL,
+          differs INTEGER NOT NULL,
+          part TEXT,
+          at INTEGER NOT NULL,
+          PRIMARY KEY (mission, id)
+        ) STRICT;
+        CREATE TABLE mission_asks (
+          mission TEXT NOT NULL REFERENCES missions (id) ON DELETE CASCADE,
+          id TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          text TEXT NOT NULL,
+          choices TEXT NOT NULL,
+          blocks INTEGER NOT NULL,
+          part TEXT,
+          session TEXT REFERENCES sessions (id) ON DELETE SET NULL,
+          item TEXT,
+          at INTEGER NOT NULL,
+          PRIMARY KEY (mission, id)
+        ) STRICT;
+        CREATE TABLE mission_files (
+          mission TEXT NOT NULL REFERENCES missions (id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          text TEXT NOT NULL,
+          updated INTEGER NOT NULL,
+          PRIMARY KEY (mission, name)
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE mission_news (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          mission TEXT NOT NULL REFERENCES missions (id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          session TEXT,
+          text TEXT NOT NULL,
+          at INTEGER NOT NULL
+        ) STRICT;
+        CREATE INDEX mission_news_mission ON mission_news (mission, id);`);
+    },
+  },
 ];
 
 /**

@@ -64,6 +64,7 @@ export const subagentSettings = {
 };
 
 export const scheduleIdSchema = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
+export const missionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
 export const runOutcomeSchema = z.enum([
   "starting",
   "started",
@@ -557,6 +558,11 @@ export const entityKinds = {
         schedule: scheduleIdSchema.optional(),
         /** The person put it among their sessions, though a run started it. Absent from older servers. */
         kept: z.literal(true).optional(),
+        /**
+         * The mission it belongs to, and the part it works on. The coordinator has no part. A client
+         * shows it inside the mission only.
+         */
+        mission: z.object({ id: missionIdSchema, part: missionIdSchema.optional() }).optional(),
         parent: entityIdSchema.nullable().optional(),
         agent: agentIdSchema,
         /** Its title, for people. Empty in this version. */
@@ -721,6 +727,26 @@ export const entityKinds = {
         lastRun: z.object({ outcome: runOutcomeSchema, at: safeCount() }).nullable(),
       }),
     ]),
+  },
+  /** A mission in short. `missions.get` reads it whole, and a new `updatedAt` says that it changed. */
+  mission: {
+    data: z.object({
+      title: boundedText(100),
+      icon: z.string().max(64),
+      /** `working` or `reached`: an open word. */
+      state: z.string().regex(/^[a-z-]{1,32}$/),
+      /** The session of the coordinator. */
+      session: entityIdSchema.nullable(),
+      done: safeCount(),
+      total: safeCount(),
+      /** How many things wait for the person: what the coordinator asks, and requests of sessions. */
+      needsYou: safeCount(),
+      /** How many decisions that the person may see differently were not seen yet. */
+      newDecisions: safeCount(),
+      createdAt: safeCount(),
+      updatedAt: safeCount(),
+      archivedAt: safeCount().nullable(),
+    }),
   },
   /**
    * The models people starred, in the order they were starred in. There is exactly one, with the

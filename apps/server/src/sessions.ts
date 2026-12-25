@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Schedules } from "./schedules/schedules.ts";
 import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/delivery.ts";
+import { linkOf, newsOf } from "./missions/link.ts";
 import { realpathSync } from "node:fs";
 import { osReason } from "./exit.ts";
 import { isInside } from "./folders.ts";
@@ -366,6 +367,10 @@ export interface SessionsOptions {
   /** How guests may watch a session now, or undefined when none may. */
   shared?: (id: string) => { links: number; watching: number } | undefined;
   away?: AwayWork;
+  /** The mission of a session, or of the parent it is a subagent of. */
+  mission?: (id: string, parent: string | null | undefined) => Session["data"]["mission"];
+  /** What an agent reads before the first message of its conversation. */
+  brief?: (id: string) => string | undefined;
   archived?: (id: string) => void;
   agentChanged?: (id: string) => void;
   modeChanged?: (id: string) => void;
@@ -966,6 +971,7 @@ export class Sessions implements ToolSessions {
       if (params.from) this.#store.setForgeItem(record.id, params.from, now);
       schedule?.created(record.id);
       if (worktree !== undefined) this.#store.attachWorktree(record.id, worktree.id);
+      linkOf(params)?.created(record.id);
     });
     if (source?.childStart) source.childStart.child = record.id;
     source?.started?.(record.id);
@@ -1379,7 +1385,11 @@ export class Sessions implements ToolSessions {
     job?.check();
     this.#refuseClaim(params.session);
     const schedule = scheduled(params);
-    if ((schedule || job || watch) && this.scheduleTarget(params.session).archivedAt !== null)
+    const told = newsOf(params);
+    if (
+      (schedule || job || watch || told) &&
+      this.scheduleTarget(params.session).archivedAt !== null
+    )
       throw new MethodError(errorCode.sessionArchived, "the session is archived");
     const live = this.#get(params.session);
     if (params.key !== undefined && this.#hasMessage(live, params.key)) return {};
@@ -1446,7 +1456,7 @@ export class Sessions implements ToolSessions {
       lastActivity: now,
       continueAt: null,
       continueCount: 0,
-      ...(!origin && !schedule && !job && !watch && { unread: null }),
+      ...(!origin && !schedule && !job && !watch && !told && { unread: null }),
       ...((!origin || schedule) && { snoozedUntil: null }),
       archiveGroup: null,
       archivedAt: null,
@@ -1467,6 +1477,7 @@ export class Sessions implements ToolSessions {
           ...scheduledInput(schedule),
           ...(watch && { watch, automatic: "watch", automaticId: watch.number }),
           ...(job && { automatic: "job-ended", automaticId: job.id, accepted: job.accepted }),
+          ...(told && { automatic: "mission", ...told }),
         },
         {
           ...written,
@@ -3859,6 +3870,7 @@ export class Sessions implements ToolSessions {
     if (live.adapter === undefined && !(await this.#decided(live, turn))) return;
     let outcome: TurnOutcome | undefined;
     let opened = live.adapter;
+    const isNew = !opened && live.record.reference === undefined && !live.record.copyOf;
     turn.untaken = opened && input;
     try {
       if (opened === undefined) {
@@ -4005,6 +4017,8 @@ export class Sessions implements ToolSessions {
         if (turn.filesNewer && !input.text.startsWith("/"))
           prompt = filesNewerNote + "\n\n" + prompt;
         if (turn.cutOff) prompt = turn.cutOff.text + "\n\n" + prompt;
+        const brief = isNew ? this.#options.brief?.(id) : undefined;
+        if (brief !== undefined) prompt = brief + "\n\n" + prompt;
         const attachments = [...(turn.cutOff?.attachments ?? []), ...input.attachments];
         const taker = opened;
         await turn.record.step("send_message", async () =>
@@ -4570,7 +4584,37 @@ export class Sessions implements ToolSessions {
     this.#options.log(`Stored the agent's reference for session ${live.record.id}`);
   }
 
-  #changeReference(live: Live, reference: string | undefined): void {
+  /**
+   * Drops what the agent knows, so that its next turn begins a new conversation behind the same
+   * timeline. Changes nothing and answers false while the session works, waits for an answer or
+   * runs something in the background.
+   */
+  async startAfresh(id: string): Promise<boolean> {
+    const live = this.#get(id);
+    if (worksOrRuns(live) || openRequests(live).length) return false;
+    try {
+      this.#checkSwitch(id);
+    } catch (error) {
+      if (error instanceof MethodError) return false;
+      throw error;
+    }
+    const why = "a fresh conversation follows its full one";
+    const closing = this.#closeAgent(live, why);
+    this.#changeReference(live, undefined, why);
+    if (live.unwrittenContext) this.#clock.clearTimeout(live.unwrittenContext.timer);
+    live.unwrittenContext = undefined;
+    inTransaction(this.#options.db, () => this.#store.setContext(id, null));
+    live.record = { ...live.record, context: null };
+    this.#put(live);
+    await closing;
+    return true;
+  }
+
+  #changeReference(
+    live: Live,
+    reference: string | undefined,
+    why = "the agent could not find its conversation",
+  ): void {
     const { id, reference: old, copyOf, wentBack } = live.record;
     const taken = reference !== undefined && (copyOf ?? wentBack) !== undefined;
     inTransaction(this.#options.db, () => {
@@ -4589,9 +4633,7 @@ export class Sessions implements ToolSessions {
       ...(taken && { wentBack: undefined }),
     };
     if (reference === undefined) {
-      this.#options.log(
-        `Cleared the agent's reference for session ${live.record.id}: the agent could not find its conversation`,
-      );
+      this.#options.log(`Cleared the agent's reference for session ${live.record.id}: ${why}`);
     }
   }
 
@@ -5181,6 +5223,13 @@ export class Sessions implements ToolSessions {
             if (entry) this.#releaseWatch(live, entry, firstSeq);
             else input.watch?.accepted(undefined, firstSeq);
           }
+        } else if (input.automatic === "mission") {
+          const { text, news } = input;
+          firstSeq = live.timeline.addNow(
+            randomUUID(),
+            { kind: "user", turn, text, news },
+            now,
+          ).seq;
         } else if (input.automatic !== "restart") {
           if (!entry && !input.origin) this.#resetWatch(live);
           live.timeline.withSender(input.origin?.session ?? null, () =>
@@ -5908,6 +5957,8 @@ export class Sessions implements ToolSessions {
     if (live.turn && live.turn.askedAt === undefined) data.workingSince = live.turn.workingSince;
     const shared = this.#options.shared?.(live.record.id);
     if (shared) data.shared = shared;
+    const mission = this.#options.mission?.(live.record.id, live.record.parent);
+    if (mission) data.mission = mission;
     const { entries } = live.background;
     if (entries.length && live.record.archivedAt === null) data.background = entries;
     const { wentBack } = live.record;

@@ -10,6 +10,7 @@ import {
 import { changeNoticesFeature } from "./notifications.ts";
 import { computerLinksFeature } from "./computer-links.ts";
 import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
+import { missionsFeature } from "./missions.ts";
 import { imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
@@ -120,6 +121,7 @@ export const supportedFeatures: readonly string[] = [
   projectChoicesFeature,
   goingBackFeature,
   keepRunsFeature,
+  missionsFeature,
 ];
 
 /**
@@ -217,6 +219,8 @@ export const androidAppName = "whaleshark-android";
  * `going-back`: it answers `sessions.points`, `sessions.goBack`, `sessions.undoGoBack` and
  * `sessions.copy`, and `sessions.send` takes `replaces`.
  * `keep-runs`: `sessions.keep` puts a session that a run started among the sessions of the person.
+ * `missions`: it keeps streams of work with a coordinator, with the `missions.*` methods and the
+ * directory entity `mission`. A client that announces it shows their sessions inside them.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -289,6 +293,7 @@ export const serverFeatures: readonly string[] = [
   projectChoicesFeature,
   goingBackFeature,
   keepRunsFeature,
+  missionsFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

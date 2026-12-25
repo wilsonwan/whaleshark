@@ -33,6 +33,7 @@ import { sessionsSearchParamsSchema, sessionsSearchResultSchema } from "./sessio
 import { goingBackMethods } from "./going-back.ts";
 import { sideChatEvents, sideChatMethods } from "./side-chats.ts";
 import { serverActivityMethods } from "./server-activity.ts";
+import { missionMethods } from "./missions.ts";
 import { scheduleMethods } from "./schedules.ts";
 import { z } from "zod";
 import {
@@ -615,6 +616,7 @@ export const methods = {
     result: attachmentsReadResultSchema,
   },
   ...scheduleMethods,
+  ...missionMethods,
 } as const satisfies Record<string, MethodSpec>;
 
 export type MethodName = keyof typeof methods;

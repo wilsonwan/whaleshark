@@ -822,8 +822,8 @@ export class SessionStore {
     this.#setPlan.run(JSON.stringify(plan), sessionId);
   }
 
-  setContext(sessionId: string, context: SessionContext): void {
-    this.#setContext.run(context.used, context.limit, sessionId);
+  setContext(sessionId: string, context: SessionContext | null): void {
+    this.#setContext.run(context?.used ?? null, context?.limit ?? null, sessionId);
   }
 
   insertItem(sessionId: string, item: StoredItem): void {

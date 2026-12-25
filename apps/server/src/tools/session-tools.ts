@@ -41,6 +41,8 @@ import { chooseMode } from "../agent-modes.ts";
 import { cutString } from "../item-size.ts";
 import { ScheduleLimitError } from "../schedules/limits.ts";
 import { MethodError } from "../method-error.ts";
+import { missionLink } from "../missions/link.ts";
+import type { Missions } from "../missions/missions.ts";
 import type { Projects } from "../projects.ts";
 import { CopyError, type Attachments } from "../attachments/attachments.ts";
 import {
@@ -78,6 +80,7 @@ export interface ConversationMethods {
     "create" | "update" | "visible" | "delete" | "runNow"
   >;
   attachments: Pick<Attachments, "copy" | "check" | "discard">;
+  missions: Missions;
   pin(params: ParsedParams<"sessions.pin"> & SentBy): Result<"sessions.pin">;
   snooze(params: ParsedParams<"sessions.snooze"> & SentBy): Result<"sessions.snooze">;
   archive(params: ParsedParams<"sessions.archive"> & SentBy): Promise<Result<"sessions.archive">>;
@@ -139,6 +142,7 @@ function toolMessage(name: string, error: MethodError): string {
       return error.message;
   }
   if (name === "session_move_to_worktree" || name === "worktree_list") return error.message;
+  if (name.startsWith("mission_") && name !== "mission_start_session") return error.message;
   if (
     error instanceof SettingsError ||
     error instanceof ActionError ||
@@ -170,7 +174,7 @@ function toolMessage(name: string, error: MethodError): string {
       return "The agent did not respond in time";
     case errorCode.notFound:
       if (name === "session_list") return "No project has that id";
-      if (name === "session_start" || name === "subagent_start")
+      if (name === "session_start" || name === "subagent_start" || name === "mission_start_session")
         return "The project or worktree base was not found";
       if (name === "session_unqueue") return "The session or queued message was not found";
       if (name === "session_answer") return "The session or request was not found";
@@ -197,10 +201,12 @@ export function tool<Input, Output>(entry: {
   title: string;
   description: string;
   input: z.ZodType<Input>;
-  area?: "subagents" | "settings" | "schedules";
+  area?: "subagents" | "settings" | "schedules" | "projects";
   askFirst?: boolean;
   asksPerson?: boolean;
   needsTurn?: boolean;
+  /** Throws when the session may not call it, also for another computer. */
+  mayCall?: (server: Conversation, caller: string) => void;
   run: (
     server: Conversation,
     caller: string,
@@ -232,6 +238,7 @@ export function tool<Input, Output>(entry: {
       };
       try {
         activeSender({ [sender]: { session, signal } });
+        entry.mayCall?.(server, session);
         const away = server.computers?.take(entry.name, session, input, signal);
         if (away) return await away;
         if (
@@ -522,14 +529,14 @@ export function resolveWorktree(
   return { settings, worktree, base };
 }
 
-async function startSession(
+export async function startSession(
   server: Conversation,
   caller: string,
   input: StartInput,
   signal: AbortSignal,
   logDetail: (id: string) => void,
   started: number,
-  child = false,
+  { child = false, place }: { child?: boolean; place?: ReturnType<Missions["reserve"]> } = {},
 ) {
   const from: SentBy = { [sender]: { session: caller, signal, started: logDetail } };
   activeSender(from);
@@ -550,7 +557,8 @@ async function startSession(
     input.title === undefined
       ? undefined
       : cutString(server.scrub(caller, input.title), maxTitleLength);
-  if (!child) countStart(server, caller);
+  if (place) checkDepth(server, caller);
+  else if (!child) countStart(server, caller);
   if (!settings) throw new ActionError(errorCode.notFound, "No project has that id");
   server.adapter(agent);
   server.checkMode(caller, caller);
@@ -592,6 +600,7 @@ async function startSession(
           thinkingLevel,
           ...from,
           ...(worktree && { worktree: { base, branch, hint: title ?? text } }),
+          ...(place && { [missionLink]: place.link }),
         });
         from[sender].check = () => {
           ticket?.check();
@@ -638,7 +647,9 @@ async function startSession(
           ...delivery,
           note: child
             ? "A started turn’s result will arrive without waiting or polling."
-            : "This session belongs to the user. You learn its progress only through session_read and session_wait.",
+            : place
+              ? "You are woken when it ends or needs something. Do not wait or poll."
+              : "This session belongs to the user. You learn its progress only through session_read and session_wait.",
         };
       },
     );
@@ -860,6 +871,7 @@ export const sessionTools = [
       "Start a top-level session for the user with a first message and optional attachments by absolute path. Defaults to your project, agent and at most your permissions. With a computer from computer_list it runs there, from your pushed branch or baseBranch; commits you did not push are not copied. Returns the session and whether the message was sent. Read or wait for progress.",
     input: startInput,
     askFirst: true,
+    mayCall: (server, caller) => server.missions.refuseStart(caller),
     run: (server, caller, input, signal, log, started) =>
       startSession(server, caller, input, signal, log, started),
   }),
@@ -1153,7 +1165,7 @@ export const subagentTools = [
     askFirst: true,
     input: startInput.omit({ project: true }),
     run: (server, caller, input, signal, log, started) =>
-      startSession(server, caller, input, signal, log, started, true),
+      startSession(server, caller, input, signal, log, started, { child: true }),
   }),
   tool({
     name: "subagent_read",

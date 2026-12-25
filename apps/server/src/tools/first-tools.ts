@@ -12,6 +12,7 @@ import { defineTool, textInput, type ToolEntry } from "./catalogue.ts";
 import { forgeWriteTools } from "./forge-write-tools.ts";
 import { watchTool } from "./watch-tool.ts";
 import { forgeTools } from "./forge-tools.ts";
+import { missionTools } from "./mission-tools.ts";
 import { sessionTools, subagentTools } from "./session-tools.ts";
 import { settingsTools } from "./settings-tools.ts";
 import { showPage } from "./show-page.ts";
@@ -106,6 +107,7 @@ export function firstTools(): ToolEntry[] {
     ...deviceTools,
     ...sessionTools,
     ...scheduleTools,
+    ...missionTools,
     ...subagentTools,
     ...settingsTools,
     ...forgeTools,
