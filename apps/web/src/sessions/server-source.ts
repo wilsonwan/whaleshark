@@ -100,6 +100,7 @@ import {
   type Outcome,
 } from "./project-actions";
 import { machineSettingsError, projectSettingsError, startFailure } from "./worktree-actions";
+import { ownSessions } from "./owner";
 import { requestDetails, timelineItem } from "./server-items";
 
 export const requestMissingText = "The details of this request could not be found.";
@@ -175,6 +176,7 @@ function sessionOf(
     ...(data.parent !== undefined && { parent: data.parent }),
     ...(data.limitWait && { limitWait: data.limitWait }),
     ...(data.schedule && { schedule: data.schedule }),
+    ...(data.kept && { kept: data.kept }),
     ...(data.startedBy !== undefined && { startedBy: data.startedBy }),
     agent: data.agent,
     agentName,
@@ -494,13 +496,30 @@ export function createServerSource(
     kept.drop(id);
   }
 
+  const withAutomation = ({ automation: _, ...session }: Session): Session =>
+    session.schedule && schedules.snapshot().rows.has(session.schedule)
+      ? { ...session, automation: session.schedule }
+      : session;
+
+  function followAutomations(): Session[] {
+    const changed: Session[] = [];
+    for (const [id, before] of sessions) {
+      if (!before.schedule) continue;
+      const session = withAutomation(before);
+      if (session.automation === before.automation) continue;
+      sessions.set(id, session);
+      changed.push(session);
+    }
+    return changed;
+  }
+
   function hold(entity: SessionEntity, epoch: string): Session | undefined {
     const version = versions.get(entity.id);
     if (version?.epoch === epoch && version.seq > entity.seq) return undefined;
     versions.set(entity.id, { epoch, seq: entity.seq });
     touch(entity.id);
     awaited = awaited.filter((id) => id !== entity.id);
-    const session = sessionOf(entity, nameOf(entity.data.agent), state);
+    const session = withAutomation(sessionOf(entity, nameOf(entity.data.agent), state));
     const before = sessions.get(session.id);
     if (JSON.stringify(before) === JSON.stringify(session)) return undefined;
     sessions.set(session.id, session);
@@ -636,10 +655,13 @@ export function createServerSource(
         settings = next;
       }
     }
+    if (entities.some(({ kind }) => kind === "schedule"))
+      changedSessions.push(...followAutomations());
+    const latestSessions = new Map(changedSessions.map((session) => [session.id, session]));
     return {
       ...(previousMcp !== mcp && { mcp }),
       projects: changedProjects.filter((project) => projects.has(project.id)),
-      sessions: changedSessions.filter((session) => sessions.has(session.id)),
+      sessions: [...latestSessions.values()].filter((session) => sessions.has(session.id)),
       removedProjects,
       ...(removedProjects.length > 0 && { removedOnServer: removedProjects }),
       removedSessions,
@@ -683,11 +705,18 @@ export function createServerSource(
   const isFull = (shown: readonly Session[]) =>
     shown.length > maxHeldArchived - maxArchivedPageSessions;
 
+  /** The server counts the sessions of runs too, so the number is known only once all are here. */
+  function archivedOwn(onServer: number | null) {
+    if (!schedules.snapshot().rows.size) return onServer;
+    if (end !== null) return null;
+    return ownSessions([...sessions.values()]).filter((row) => row.archivedAt !== null).length;
+  }
+
   function report(change: Omit<SourceChange, "archivedCount" | "archived">, first = false) {
     if (closed) return;
     const evicted = letGoOfLongestUnused();
     const machine = machines.values().next().value;
-    const count = machine?.data.archivedSessions ?? null;
+    const count = archivedOwn(machine?.data.archivedSessions ?? null);
     const shown = drawerSessions(sessions.values(), end);
     const list = keepIdentity(archived, {
       sessions: shown,
@@ -1732,6 +1761,7 @@ export function createServerSource(
       if (syncFailed) subscribe();
       else server.retry();
     },
+    keep: (session, kept) => call("sessions.keep", { session, kept }, done),
     pin: (session) => call("sessions.pin", { session, pinned: true }, done),
     unpin: (session) => call("sessions.pin", { session, pinned: false }, done),
     rename: (session, title) => {

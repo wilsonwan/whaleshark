@@ -6,9 +6,14 @@ import {
   returnToWritten,
 } from "../new-session/memory";
 import { dropMachineUploads } from "../composer/drafts";
-import { currentView, getHistory, showView, subscribeHistory } from "../history/history";
+import { currentView, getHistory, subscribeHistory } from "../history/history";
 import { abandonStart } from "../new-session/start";
-import type { MachineSettings, SessionSource, SourceMachine } from "../sessions";
+import {
+  type MachineSettings,
+  type SessionSource,
+  showSession,
+  type SourceMachine,
+} from "../sessions";
 
 const hasNoLinux = ({ connection }: SourceMachine) =>
   connection.source === "server" &&
@@ -81,7 +86,7 @@ export function keepConversations(source: SessionSource): () => void {
     const id = reopen;
     reopen = undefined;
     if (currentView(getHistory()).kind !== "new") return;
-    if (sessions.some((session) => session.id === id)) showView({ kind: "session", id });
+    if (sessions.some((session) => session.id === id)) showSession(source, id);
   };
   follow();
   const ends = [

@@ -9,7 +9,7 @@ import {
   orders,
   type Session,
   openSession,
-  families,
+  ownSessions,
 } from "../sessions";
 
 export function waitingSessions(state: SourceState | undefined, connection: ConnectionStatus) {
@@ -19,8 +19,7 @@ export function waitingSessions(state: SourceState | undefined, connection: Conn
       .filter((machine) => machine.active && ready(machine.connection))
       .map((machine) => machine.id),
   );
-  const sessions = families(state.sessions).directory;
-  return [...sessions.values()].filter(
+  return ownSessions(state.sessions).filter(
     (row) =>
       row.state === "needs-you" &&
       (state.machines.length ? live.has(row.machine) : ready(connection)),

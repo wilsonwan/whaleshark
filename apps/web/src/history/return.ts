@@ -1,4 +1,4 @@
-import type { SessionSource, SourceState } from "../sessions";
+import { showSession, type SessionSource, type SourceState } from "../sessions";
 import {
   currentView,
   getHistory,
@@ -72,7 +72,9 @@ export function returnToOpenPlace(source: SessionSource): () => void {
     savePlace();
   });
   const open = () => {
-    if (place && reachable(place, source.getState())) showView(place);
+    if (!place || !reachable(place, source.getState())) return;
+    if (place.kind === "session") showSession(source, place.id);
+    else showView(place);
   };
   if (place && place.kind !== "new") {
     const timer = setTimeout(stop, returnLimitMs);

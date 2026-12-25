@@ -6,7 +6,7 @@ import {
   tabs,
   type Tab,
 } from "../forge/navigation";
-import { scheduleMachine } from "../sessions/current";
+import { automationsMachine } from "../sessions/current";
 import { moveAvailable, moveOpened } from "../worktrees/move-command";
 import { announceUpdate } from "../update";
 import { canCheck, check, downloadAction } from "../update/current";
@@ -197,7 +197,7 @@ export const commands: readonly Command[] = [
     title: "Open automations",
     words: ["schedule", "schedules", "scheduled", "timer", "repeat"],
     available: always,
-    run: () => showView({ kind: "schedules", machine: scheduleMachine() }),
+    run: () => showView({ kind: "schedules", machine: automationsMachine() }),
     focusAfter: () => columnFocus(document) ?? null,
   },
   {

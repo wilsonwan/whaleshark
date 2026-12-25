@@ -1922,6 +1922,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         listeners.delete(listener);
       };
     },
+    keep: (id, kept) =>
+      gated(kept ? "keep in the list" : "take out of the list", id, (entry) =>
+        change(entry, { kept: kept || undefined }),
+      ),
     pin: (id) => pin(id, true),
     unpin: (id) => pin(id, false),
     rename,

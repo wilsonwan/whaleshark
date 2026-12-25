@@ -169,6 +169,8 @@ import {
   sessionsMarkUnreadResultSchema,
   sessionsPinParamsSchema,
   sessionsPinResultSchema,
+  sessionsKeepParamsSchema,
+  sessionsKeepResultSchema,
   sessionsQueueParamsSchema,
   sessionsQueueResultSchema,
   sessionsRenameParamsSchema,
@@ -386,6 +388,7 @@ export const methods = {
   /** Sets a session's title, as the user's own. */
   "sessions.rename": { params: sessionsRenameParamsSchema, result: sessionsRenameResultSchema },
   "sessions.pin": { params: sessionsPinParamsSchema, result: sessionsPinResultSchema },
+  "sessions.keep": { params: sessionsKeepParamsSchema, result: sessionsKeepResultSchema },
   /** Snoozes a session until a time, or wakes it. */
   "sessions.goOn": { params: sessionsGoOnParamsSchema, result: sessionsGoOnResultSchema },
   "sessions.snooze": { params: sessionsSnoozeParamsSchema, result: sessionsSnoozeResultSchema },

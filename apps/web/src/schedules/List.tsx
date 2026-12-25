@@ -8,7 +8,16 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { projectName, useMinuteClock, useSource, useSourceState } from "../sessions";
+import {
+  families,
+  projectName,
+  runState,
+  states,
+  type RunState,
+  useMinuteClock,
+  useSource,
+  useSourceState,
+} from "../sessions";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { Input } from "../ui/Input";
@@ -25,6 +34,7 @@ import type { Detail, Row, Schedules } from "./source";
 import { nextFull, nextShort, whenText } from "./timing";
 
 const icons = {
+  asks: states["needs-you"],
   working: [CirclePlay, "text-working"],
   failed: [CircleX, "text-error"],
   quiet: [CalendarClock, "text-muted"],
@@ -50,7 +60,7 @@ function useProjectOf(target: Detail["target"]) {
 function AutomationRow({
   row,
   value,
-  working,
+  run,
   chosen,
   tabbable,
   current,
@@ -61,7 +71,7 @@ function AutomationRow({
 }: {
   row: Row;
   value: Detail;
-  working: boolean;
+  run: RunState | undefined;
   /** The one shown beside the list. */
   chosen: boolean;
   /** The one row in the tab order. */
@@ -76,7 +86,7 @@ function AutomationRow({
   const now = useMinuteClock();
   const project = useProjectOf(value.target);
   const { enabled, nextDueAt, lastRun } = row.data;
-  const result: LastResult | undefined = lastRun ? lastResult(lastRun, now, working) : undefined;
+  const result: LastResult | undefined = lastRun ? lastResult(lastRun, now, run) : undefined;
   const tone = result?.tone ?? "quiet";
   const [Icon, color] = icons[lastRun?.outcome === "missed" ? "quiet" : tone];
   const place = [project, whenText(value.trigger.time, now)].filter(Boolean).join(" · ");
@@ -138,6 +148,7 @@ function AutomationRow({
               title={when(lastRun.at)}
               className={cx(
                 "shrink-0",
+                tone === "asks" && "text-appr-badge-fg",
                 tone === "failed" && "text-error",
                 tone === "working" && "text-working",
               )}
@@ -230,10 +241,16 @@ export function AutomationList({
   const [menu, setMenu] = useState<{ id: string; at: { x: number; y: number }; open: boolean }>();
   const list = useRef<HTMLUListElement>(null);
   const sessions = useSourceState()?.sessions;
-  const working = useMemo(
-    () => new Set(sessions?.flatMap((s) => (s.state === "working" && s.schedule) || [])),
-    [sessions],
-  );
+  const runs = useMemo(() => {
+    const tree = families(sessions);
+    const found = new Map<string, RunState>();
+    for (const session of sessions ?? []) {
+      const { automation } = session;
+      const state = automation && found.get(automation) !== "needs-you" && runState(session, tree);
+      if (state) found.set(automation, state);
+    }
+    return found;
+  }, [sessions]);
   const visible = rows.filter((row) => shown(row, store.known(row.id), filter, query));
   const ids = new Set(visible.map((row) => row.id));
   const order = [...ids].join("\n");
@@ -297,7 +314,7 @@ export function AutomationList({
                   <AutomationRow
                     row={row}
                     value={value}
-                    working={starting.has(row.id) || working.has(row.id)}
+                    run={runs.get(row.id) ?? (starting.has(row.id) ? "working" : undefined)}
                     chosen={row.id === chosen}
                     tabbable={row.id === tabbable}
                     current={row.id === used}

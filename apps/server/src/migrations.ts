@@ -1090,6 +1090,13 @@ export const migrations: readonly Migration[] = [
       db.exec("ALTER TABLE background_work ADD COLUMN turn TEXT;");
     },
   },
+  {
+    number: 55,
+    name: "keep which sessions of automations stand among the person's own",
+    run(db) {
+      db.exec("ALTER TABLE sessions ADD COLUMN kept INTEGER NOT NULL DEFAULT 0;");
+    },
+  },
 ];
 
 /**

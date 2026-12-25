@@ -2,6 +2,7 @@ export {
   closeStart,
   currentView,
   getHistory,
+  goBack,
   type ProjectView,
   seenView,
   showView,

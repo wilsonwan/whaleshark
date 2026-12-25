@@ -127,6 +127,7 @@ describe("client connection", () => {
           "skills",
           "project-choices",
           "going-back",
+          "keep-runs",
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

@@ -1,6 +1,8 @@
 import { projectName, type SourceState } from "./data";
 import { compareArchived, placeOf } from "./archived";
 import { byLastActivity, type Session } from "./model";
+import { runOf } from "./runs";
+import { families } from "./subagents";
 
 export const paletteSessionLimit = 10;
 
@@ -14,7 +16,8 @@ export function sessionMatches(session: Session, project: string, query: string)
 export interface SessionMatch {
   session: Session;
   project: string;
-  badge: "Snoozed" | "Archived" | null;
+  /** An archived session of an automation says that it is one of an automation. */
+  badge: "Automation" | "Snoozed" | "Archived" | null;
 }
 
 /**
@@ -26,6 +29,7 @@ export function matchingSessions(
   now: number,
 ): SessionMatch[] {
   if (!state) return [];
+  const tree = families(state.sessions);
   const names = new Map(state.projects.map((project) => [project.id, project.name]));
   const matched = state.sessions.filter(
     (session) =>
@@ -47,8 +51,9 @@ export function matchingSessions(
     .map((session) => ({
       session,
       project: projectName(state, session.project),
-      badge:
-        session.archivedAt !== null
+      badge: runOf(session, tree)
+        ? "Automation"
+        : session.archivedAt !== null
           ? "Archived"
           : session.snoozedUntil !== null && session.snoozedUntil > now
             ? "Snoozed"

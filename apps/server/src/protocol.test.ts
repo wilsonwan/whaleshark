@@ -172,6 +172,7 @@ describe("hello and ping", () => {
         "skills",
         "project-choices",
         "going-back",
+        "keep-runs",
       ],
       app: { name: "whaleshark-server", version },
       now,

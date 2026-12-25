@@ -71,6 +71,7 @@ describe("compatibility", () => {
       "skills",
       "project-choices",
       "going-back",
+      "keep-runs",
     ]);
   });
 

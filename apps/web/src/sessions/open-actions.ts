@@ -1,6 +1,7 @@
 import { showSidebar } from "../layout/layout";
 import { families } from "./subagents";
 import { openedSession } from "./current";
+import { ownerOf } from "./owner";
 import { applicable } from "./selection";
 import type { Outcome } from "./project-actions";
 
@@ -25,6 +26,7 @@ export function canActOnOpenSession(action: OpenSessionAction): boolean {
   const opened = openedSession();
   if (!handler || !opened) return false;
   const tree = families(opened.source.getState()?.sessions);
+  if (action !== "archive" && ownerOf(opened.session, tree)) return false;
   return applicable(action, [opened.session], tree, Date.now()).length > 0;
 }
 

@@ -4,6 +4,7 @@ import { overlayOpen, useOverlays } from "./overlays";
 import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
 import { setToolsWide, useToolsWide } from "./tools-wide";
 import { Forge, type ForgeNavigation } from "../forge";
+import { AutomationOf, runWords, useOpenRuns } from "../schedules";
 import { SchedulesView } from "../schedules/SchedulesView";
 import { AllCloneNotices } from "../projects";
 import { observe, useWaitingUpdate } from "../update";
@@ -63,6 +64,8 @@ import {
   projectName,
   useSource,
   SourceProvider,
+  families,
+  runOf,
   type SessionSource,
   useSourceState,
   type Session,
@@ -169,6 +172,23 @@ function RegionToggle({
         ? { "aria-pressed": shown, onClick: toggle }
         : { pressed: shown, onPressedChange: toggle })}
       data-toggle={region}
+    />
+  );
+}
+
+/** The way to the sidebar while that is hidden, which also says what nothing else then shows. */
+function HiddenSidebarToggle({ view }: { view: View }) {
+  const waits = useOpenRuns(view).run?.state === "needs-you";
+  return (
+    <RegionToggle
+      region="sidebar"
+      label={waits ? `Sidebar, ${runWords["needs-you"]}` : "Sidebar"}
+      icon={
+        <Marked tone={waits ? "asks" : undefined}>
+          <PanelLeft />
+        </Marked>
+      }
+      shown={false}
     />
   );
 }
@@ -423,7 +443,13 @@ function useShownSession() {
   const view = seenView(history);
   if (view.kind !== "session") return null;
   const session = state?.sessions.find((candidate) => candidate.id === view.id);
-  return session ? { session, project: projectName(state, session.project) } : null;
+  return session
+    ? {
+        session,
+        project: projectName(state, session.project),
+        run: runOf(session, families(state?.sessions)),
+      }
+    : null;
 }
 
 function viewTitle(view: Exclude<View, { kind: "project" }>) {
@@ -624,12 +650,7 @@ export function Shell({
               >
                 {beside ? null : (
                   <>
-                    <RegionToggle
-                      region="sidebar"
-                      label="Sidebar"
-                      icon={<PanelLeft />}
-                      shown={false}
-                    />
+                    <HiddenSidebarToggle view={view} />
                     {!small && <HistoryButtons />}
                   </>
                 )}
@@ -638,13 +659,18 @@ export function Shell({
                     <PageTitle
                       title={<HeaderTitle session={shown.session} />}
                       belongsTo={
-                        <button
-                          type="button"
-                          className="max-w-full truncate rounded-row hover:text-primary"
-                          onClick={() => showProject(shown.session.project)}
-                        >
-                          {shown.project}
-                        </button>
+                        <span className="flex min-w-0 items-baseline gap-2.5">
+                          {shown.run?.automation && (
+                            <AutomationOf machine={shown.run.machine} id={shown.run.automation} />
+                          )}
+                          <button
+                            type="button"
+                            className="max-w-full truncate rounded-row hover:text-primary"
+                            onClick={() => showProject(shown.session.project)}
+                          >
+                            {shown.project}
+                          </button>
+                        </span>
                       }
                     />
                   </>
