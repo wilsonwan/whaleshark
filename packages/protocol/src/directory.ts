@@ -398,6 +398,25 @@ export const sessionBackgroundSchema = z.object({
 
 export type SessionBackground = z.output<typeof sessionBackgroundSchema>;
 
+/** What the agent of a session runs in the background and did not end. */
+export function runningBackground(session: {
+  background?: readonly SessionBackground[] | undefined;
+}): SessionBackground[] {
+  return session.background?.filter(({ end }) => !end) ?? [];
+}
+
+/** Whether a restart of the server cuts something of the session off: a turn or background work. */
+export function losesWorkOnRestart(session: {
+  state: string;
+  background?: readonly SessionBackground[] | undefined;
+}): boolean {
+  return (
+    session.state === "working" ||
+    session.state === "needs-you" ||
+    runningBackground(session).length > 0
+  );
+}
+
 /** The most agents a session's `earlierAgents` names. */
 export const maxEarlierAgents = 3;
 

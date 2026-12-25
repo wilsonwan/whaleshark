@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { setTimeout } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { ClientConnection } from "@whaleshark/protocol";
+import { ClientConnection, runningBackground } from "@whaleshark/protocol";
 import { serverApp } from "./app.ts";
 import { errorLine } from "./attach.ts";
 import { exitCode } from "./exit.ts";
@@ -21,7 +21,7 @@ export interface HoldTimes {
 
 export const holdTimes: HoldTimes = { checkMs: 5_000, idleMs: 60_000 };
 
-/** Whether an agent works on the server. False as well when no server answers. */
+/** Whether an agent works on the server, or left something running there. False as well when no server answers. */
 export async function agentWorks(socketPath: string): Promise<boolean> {
   const socket = connect(socketPath);
   const client = new ClientConnection({
@@ -40,7 +40,10 @@ export async function agentWorks(socketPath: string): Promise<boolean> {
   try {
     await client.ready;
     const { entities } = await client.call("directory.subscribe", {});
-    return entities.some((entity) => entity.kind === "session" && entity.data.state === "working");
+    return entities.some(
+      ({ kind, data }) =>
+        kind === "session" && (data.state === "working" || runningBackground(data).length > 0),
+    );
   } catch {
     return false;
   } finally {

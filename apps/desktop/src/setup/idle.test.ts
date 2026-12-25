@@ -64,12 +64,22 @@ async function fixture() {
   registry.start();
   socket().hello(undefined, "1.0.0");
   await advance();
+  const command = { id: "b", kind: "command", text: "pnpm test", since: 1, canStop: true };
+  /** `background` is a state for a session that rests while a command of it still runs. */
   const entities = (state: string, seq: number) => [
     {
       kind: "session",
       id: "session",
       seq,
-      data: { agent: "fake", project: "p", title: "s", state, created: 1, lastActivity: 1 },
+      data: {
+        agent: "fake",
+        project: "p",
+        title: "s",
+        state: state === "background" ? "done" : state,
+        ...(state === "background" && { background: [command] }),
+        created: 1,
+        lastActivity: 1,
+      },
     },
   ];
   function reply(seq = 1, state = "idle", id = requests().at(-1)!.id) {
@@ -122,7 +132,7 @@ afterEach(async () => {
   await f.dispose();
 });
 
-test.each(["needs-you", "working"])(
+test.each(["needs-you", "working", "background"])(
   "share the page subscription and refuse %s even when it arrives before the reply",
   async (state) => {
     const page = f.registry.server.request("directory.subscribe", {}, undefined, "local", 1);
@@ -157,7 +167,7 @@ test("an idle wait stays with the original machine, resets on activity and reche
   expect(await f.registry.server.request("ping", {}, undefined, "local", 1, 1)).toMatchObject({
     reason: "connection_lost",
   });
-  f.changed(1, "needs-you");
+  f.changed(1, "background");
   await advance(60000);
   f.changed(2, "done");
   await advance(59999);

@@ -121,6 +121,17 @@ sealed interface EntityData {
     ) : EntityData {
         override val kind: String
             get() = "session"
+
+        /** What the agent runs in the background and did not end. */
+        val runningBackground
+            get() = background.orEmpty().filter { it.end == null }
+
+        /** Whether a restart of the server cuts a turn or background work off. */
+        val losesWorkOnRestart
+            get() =
+                state == SessionState.WORKING ||
+                    state == SessionState.NEEDS_YOU ||
+                    runningBackground.isNotEmpty()
     }
 
     /** The starred models, in the order they were starred. */

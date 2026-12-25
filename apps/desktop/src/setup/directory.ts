@@ -1,4 +1,4 @@
-import { machineIconOf, settingsEntityId } from "@whaleshark/protocol";
+import { losesWorkOnRestart, machineIconOf, settingsEntityId } from "@whaleshark/protocol";
 import type {
   DirectoryChanged,
   DirectorySubscribeResult,
@@ -71,8 +71,7 @@ function apply(view: View, entities: Entity[]) {
     changed ||= view.modes.get(entity.id) !== entity.data.mode;
     view.modes.set(entity.id, entity.data.mode);
     view.agents.set(entity.id, entity.data.agent);
-    if (entity.data.state === "working" || entity.data.state === "needs-you")
-      view.busy.add(entity.id);
+    if (losesWorkOnRestart(entity.data)) view.busy.add(entity.id);
     else view.busy.delete(entity.id);
   }
   return changed;
@@ -372,12 +371,7 @@ export class Directory {
             this.#view = undefined;
             this.#publish("unknown");
           }
-        } else if (
-          change.entities.some(
-            (e) =>
-              e.kind === "session" && (e.data.state === "working" || e.data.state === "needs-you"),
-          )
-        )
+        } else if (change.entities.some((e) => e.kind === "session" && losesWorkOnRestart(e.data)))
           this.#publish("busy");
       }
     } else if (this.#view) {

@@ -426,7 +426,7 @@ export function ServerSetup({
     state.state !== "connected" || syncing || !machine?.activity || machine.activity === "unknown"
       ? `The app cannot tell whether ${name} is idle.`
       : machine.activity === "busy"
-        ? `A session is working on ${name}. Try again when it finishes.`
+        ? `An agent is working on ${name}. Try again when it finishes.`
         : undefined;
   const busy = progress ? stepNames[progress.step] + "…" : undefined;
   const choose = (choice: Change) => {

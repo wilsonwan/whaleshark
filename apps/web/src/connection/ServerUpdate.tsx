@@ -1,4 +1,4 @@
-import { errorCode } from "@whaleshark/protocol";
+import { errorCode, runningBackground, type SessionBackground } from "@whaleshark/protocol";
 import { LoaderCircle } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -24,29 +24,54 @@ export function useUpdateStage(id: string | null | undefined): UpdateStage | und
   return setup && machines.find((machine) => machine.id === id)?.update;
 }
 
-/** The titles of the sessions there that work, or with `waiting` of those that need the person. */
-function useTitles(id: string, waiting: boolean) {
+interface Working {
+  title: string;
+  state: "working" | "needs-you" | "background";
+  background: readonly SessionBackground[];
+}
+
+/** The sessions there in which something runs. */
+function useWorking(id: string): Working[] {
   const sessions = useSourceState()?.sessions ?? [];
-  return sessions
-    .filter(
-      ({ machine, archivedAt, state }) =>
-        machine === id &&
-        archivedAt === null &&
-        (state === "needs-you" || (!waiting && state === "working")),
-    )
-    .map(({ title }) => title);
+  return sessions.flatMap(({ machine, archivedAt, state, title, ...session }): Working[] => {
+    if (machine !== id || archivedAt !== null) return [];
+    const background = runningBackground(session);
+    if (state === "working" || state === "needs-you") return [{ title, state, background }];
+    return background.length ? [{ title, state: "background", background }] : [];
+  });
 }
 
-export function waitingWords(needYou: readonly string[]) {
-  if (needYou.length === 0) return waitingText;
-  return needYou.length === 1
-    ? `${waitingText}. “${needYou[0]}” needs you`
-    : `${waitingText}. ${needYou.length} sessions need you`;
+const kindNames: Partial<Record<string, readonly [one: string, more: string]>> = {
+  subagent: ["a subagent", "subagents"],
+  command: ["a command", "commands"],
+};
+
+/** What runs in the background of one session, such as `2 subagents in “Paint the fence”`. */
+function inBackground({ title, background }: Working) {
+  const kinds = new Set(background.map(({ kind }) => kind));
+  const [one, more] = (kinds.size === 1 && kindNames[background[0]!.kind]) || [
+    "background work",
+    "background tasks",
+  ];
+  return `${background.length === 1 ? one : `${background.length} ${more}`} in “${title}”`;
 }
 
-export function whatStops(computer: string, sessions: readonly string[]) {
-  if (sessions.length === 0)
-    return `This stops what runs on ${computer} now, such as a command in a terminal.`;
+export function waitingWords(working: readonly Working[]) {
+  const needYou = working.filter(({ state }) => state === "needs-you");
+  if (needYou.length === 1) return `${waitingText}. “${needYou[0]!.title}” needs you`;
+  if (needYou.length > 1) return `${waitingText}. ${needYou.length} sessions need you`;
+  if (!working.length || working.some(({ state }) => state === "working")) return waitingText;
+  return working.length === 1
+    ? `Waits for ${inBackground(working[0]!)}`
+    : `Waits for background work in ${working.length} sessions`;
+}
+
+export function whatStops(computer: string, working: readonly Working[]) {
+  const [first] = working;
+  if (!first) return `This stops what runs on ${computer} now, such as a command in a terminal.`;
+  if (working.length === 1 && first.state === "background")
+    return `This stops ${inBackground(first)} on ${computer}.`;
+  const sessions = working.map(({ title }) => title);
   const all = sessions.slice(0, mostNames).map((title) => `“${title}”`);
   if (sessions.length > all.length) all.push(`${sessions.length - all.length} more`);
   const list = all.length === 1 ? all[0]! : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`;
@@ -124,7 +149,7 @@ export function UpdateButton({ id, variant }: { id: string; variant?: ButtonVari
 function WaitingActions({ id, hurries }: { id: string; hurries: boolean }) {
   const { setup } = useDesktop();
   const name = inSentence(useMachineName(id));
-  const working = useTitles(id, false);
+  const working = useWorking(id);
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string>();
   if (!setup) return null;
@@ -159,12 +184,12 @@ function WaitingActions({ id, hurries }: { id: string; hurries: boolean }) {
   );
 }
 
-function wordsOf(stage: UpdateStage, needYou: readonly string[]) {
+function wordsOf(stage: UpdateStage, working: readonly Working[]) {
   switch (stage.state) {
     case "older":
       return "The server is older";
     case "waiting":
-      return waitingWords(needYou);
+      return waitingWords(working);
     case "updating":
       return "Updating the server…";
     case "failed":
@@ -184,7 +209,7 @@ export function UpdateState({
   saysOlder?: boolean;
 }) {
   const stage = useUpdateStage(id);
-  const needYou = useTitles(id, true);
+  const working = useWorking(id);
   if (!stage) return null;
   const says = saysOlder || stage.state !== "older";
   return (
@@ -197,7 +222,7 @@ export function UpdateState({
               className="size-3.5 shrink-0 text-muted motion-safe:animate-spin"
             />
           ) : null}
-          <span className="min-w-0">{wordsOf(stage, needYou)}</span>
+          <span className="min-w-0">{wordsOf(stage, working)}</span>
         </p>
       ) : null}
       {"keepOpen" in stage && stage.keepOpen ? (
