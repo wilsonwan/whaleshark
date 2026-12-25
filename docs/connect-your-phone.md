@@ -82,7 +82,7 @@ If you removed Whaleshark from the computer later, press **Install** in **Connec
 If agents have to go on working after you log out of the computer, open **Settings**, then
 **Connections**, then the computer, then **Server**, and press **Keep it running** if it is there.
 
-If you see **This build of the app carries no server release**,
+If you see **This build of the app has no server to install**,
 [install the server by hand](../CONTRIBUTING.md#install-the-server-from-a-checkout).
 
 ### Updates of the server
