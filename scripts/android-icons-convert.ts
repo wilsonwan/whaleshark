@@ -21,6 +21,7 @@ export const lucideIcons = {
   chevronRight: "chevron-right",
   search: "search",
   smartphone: "smartphone",
+  box: "box",
   anvil: "anvil",
   aArrowDown: "a-arrow-down",
   aArrowUp: "a-arrow-up",

@@ -245,7 +245,7 @@ class ConversationTest {
                 69 to "Compaction failed automatically",
                 71 to "Compaction cancelled",
                 75 to "Visual: Build results",
-                77 to "Pantry · Quick add",
+                77 to "Build of Pantry",
                 78 to "The usage limit that stopped the agent has ended.",
                 79 to "Message from fake",
                 781 to "Failed\nYou are not signed in to Pi.",

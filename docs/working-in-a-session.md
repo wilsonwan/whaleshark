@@ -348,6 +348,10 @@ opens until you choose it.
    connected. Choose one of them.
 3. While the app is open, **Show** brings you back to it.
 
+In the phone app, **Install on this phone** brings the app to the phone itself. Android asks before it
+installs it, and the first time also whether Whaleshark may install apps. Google may offer to scan an
+app that it has not seen before. After **Open here** on a narrow screen, press **Show** to see the app.
+
 The card keeps the app as it was when the agent offered it. When the agent offers a newer build of the
 same app, use the newer card.
 

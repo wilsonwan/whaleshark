@@ -73,7 +73,7 @@ internal fun ConversationItem(
         when (val content = item.content) {
             is ItemContent.User -> UserText(content, item.id, subagents.sessionTitle)
             is ItemContent.Page -> VisualItem(content, visuals, keep)
-            is ItemContent.Build -> Mark(LineIcons.smartphone, "${content.name} · ${content.about}")
+            is ItemContent.Build -> BuildCard(content, item.time)
             is ItemContent.Agent ->
                 Answer(checkNotNull(row.markdown), cache, speech, lastAnswer, onParsed)
             is ItemContent.Notice ->

@@ -118,6 +118,7 @@ import { VisualChecks } from "./visual-checks.ts";
 import { worktreeFolder, Worktrees } from "./worktrees.ts";
 import { windowsHomes } from "./wsl.ts";
 import { WorktreePresence, type PresenceFiles } from "./worktree-presence.ts";
+import { createBuildHandlers } from "./builds/handlers.ts";
 import { createDeviceHandlers } from "./devices/handlers.ts";
 import { AgentDevices } from "./devices/agent-devices.ts";
 import { Android } from "./devices/android.ts";
@@ -1224,6 +1225,7 @@ function serverHandlers(
     }),
     ...createTerminalHandlers(terminals),
     ...createDeviceHandlers(devices, sessions.builds),
+    ...createBuildHandlers(sessions.builds),
     connected: (peer) => {
       phones.greeted(peer);
       shared.appConnected();

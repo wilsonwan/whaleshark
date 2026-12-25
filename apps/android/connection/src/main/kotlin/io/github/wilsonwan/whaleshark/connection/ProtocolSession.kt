@@ -3,6 +3,8 @@ package io.github.wilsonwan.whaleshark.connection
 import io.github.wilsonwan.whaleshark.protocol.AGENT_FIELDS
 import io.github.wilsonwan.whaleshark.protocol.AUTOMATION_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.AppRecord
+import io.github.wilsonwan.whaleshark.protocol.BUILDS
+import io.github.wilsonwan.whaleshark.protocol.BUILD_FILES
 import io.github.wilsonwan.whaleshark.protocol.CHANGE_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.CONVERSATION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.CallException
@@ -154,6 +156,8 @@ internal class ProtocolSession(
             DEVICES,
             DEVICE_INPUT,
             DEVICE_USE,
+            BUILDS,
+            BUILD_FILES,
             MESSAGE_KEYS,
             SKILLS,
             visuals?.let { VisualChecks.FEATURE },

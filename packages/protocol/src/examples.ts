@@ -5440,6 +5440,10 @@ const deviceExamples = {
     result: [{ device: "emulator-5554" }],
   },
   "devices.detach": { params: [{ transfer: 2147483650 }], result: [{}] },
+  "builds.read": {
+    params: [{ build: buildItem.build, offset: 1048576, length: 262144, transfer: 2147483651 }],
+    result: [{}],
+  },
 };
 const recordTrace = "4bf92f3577b34da6a3ce929d0e0e4736";
 const recordExamples = {
