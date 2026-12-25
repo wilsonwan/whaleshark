@@ -461,6 +461,26 @@ test("a session that waited for a subagent goes on after a crash, and is told wh
   expect(after.items(h.caller).filter((i) => i.kind === "notice")).toHaveLength(1);
 });
 
+test("a cut off session goes on and hears of its subagent, which does not go on itself", async () => {
+  const h = scene();
+  h.sessions.send({ session: h.caller, ...input });
+  const child = await h.child();
+  for (const id of [h.caller, child])
+    h.opened(id).options.report({ type: "reference", reference: id });
+  await h.sessions.close();
+  const after = scene({ db: h.db });
+  after.sessions.recover();
+  after.sessions.load();
+  after.sessions.goOnAfterRestart();
+  after.clock.advance(goOnAfterMs);
+  await tick();
+  expect(after.data(child).state).toBe("stopped");
+  expect(after.agent.opened).toHaveLength(1);
+  expect(after.opened(h.caller).turns[0]).toMatch(
+    new RegExp(`middle of the last turn[^]*ended too: the subagent .*${child}`),
+  );
+});
+
 test("a run outlives the parent turn and adapter, and an item stops only that turn", async () => {
   const h = scene();
   h.sessions.send({ session: h.caller, ...input });

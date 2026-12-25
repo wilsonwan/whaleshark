@@ -59,6 +59,7 @@ describe("adb", () => {
       "192.168.0.7:5555       offline transport_id:2",
       "adb-0A1B2C-x1Y2z3._adb-tls-connect._tcp device product:p transport_id:3",
       "adb-0A1B2C-x1Y2z3 (2)._adb-tls-connect._tcp unauthorized transport_id:4",
+      "0D4E5F                 no permissions (missing udev rules? user is in the plugdev group); see [http://developer.android.com/tools/device.html] usb:1-3 transport_id:5",
       "",
     ];
     expect(readDevices(rows.join("\n"))).toEqual([
@@ -70,6 +71,7 @@ describe("adb", () => {
         state: "unauthorized",
         isWireless: true,
       },
+      { serial: "0D4E5F", state: "no permissions", isWireless: false },
     ]);
   });
 });

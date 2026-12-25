@@ -12,6 +12,7 @@ import io.github.wilsonwan.whaleshark.protocol.Computers
 import io.github.wilsonwan.whaleshark.protocol.ConnectionEnd
 import io.github.wilsonwan.whaleshark.protocol.ConnectionState
 import io.github.wilsonwan.whaleshark.protocol.DEVICES
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_INPUT
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
@@ -23,6 +24,7 @@ import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
 import io.github.wilsonwan.whaleshark.protocol.GO_ON
 import io.github.wilsonwan.whaleshark.protocol.GROWN_ITEMS
 import io.github.wilsonwan.whaleshark.protocol.GUEST_NOTICES
+import io.github.wilsonwan.whaleshark.protocol.Guests
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.HubMcp
@@ -122,7 +124,9 @@ internal class ProtocolSession(
             PORT_STREAMS,
             SCHEDULES,
             AUTOMATION_NOTICES,
+            Guests.FEATURE,
             GUEST_NOTICES,
+            Guests.LOANS,
             CHANGE_NOTICES,
             CONVERSATION_SEARCH,
             SPEECH_RECOMMENDATION,
@@ -148,6 +152,7 @@ internal class ProtocolSession(
             TERMINAL_READ,
             QUEUE_ACTIONS,
             DEVICES,
+            DEVICE_INPUT,
             DEVICE_USE,
             MESSAGE_KEYS,
             SKILLS,

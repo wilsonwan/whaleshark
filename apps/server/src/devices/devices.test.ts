@@ -13,6 +13,7 @@ import { describe, expect, test } from "vite-plus/test";
 import { setupConnection, setupHandlers } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
 import { Devices } from "./devices.ts";
+import { DeviceRefused } from "./platform.ts";
 import { createDeviceHandlers } from "./handlers.ts";
 import { FakePlatform, pixel, roomy } from "./test-platform.ts";
 
@@ -292,4 +293,33 @@ describe("the devices of a server", () => {
     }
     expect(client.events("devices.ended")).toEqual([{ transfer: 7, reason: "failed" }]);
   });
+});
+
+test("a phone is paired and connected through the handlers, and a refusal says why", async () => {
+  const { platform, connect } = setup();
+  const client = connect();
+  const pair = { code: "048213", address: "192.168.0.7:37123" };
+  expect(await client.call("devices.pair", pair)).toMatchObject({
+    error: { message: "The Android tools of this computer do not answer." },
+  });
+  const asked: unknown[] = [];
+  platform.pairing = {
+    pair: async (...params) => {
+      asked.push(params);
+      return "paired";
+    },
+    connect: async (address) => {
+      throw new DeviceRefused(`Nothing at ${address}`);
+    },
+  };
+  expect(await client.call("devices.pair", pair)).toMatchObject({ result: { state: "paired" } });
+  expect(asked).toEqual([[pair.code, pair.address]]);
+  expect(await client.call("devices.connect", { address: "phone:1" })).toMatchObject({
+    error: { code: "failed", message: "Nothing at phone:1" },
+  });
+  for (const wrong of [{ code: "12345" }, { ...pair, address: "192.168.0.7" }])
+    expect(await client.call("devices.pair", wrong)).toMatchObject({
+      error: { code: "invalid_params" },
+    });
+  expect(platform.watchers).toBe(0);
 });

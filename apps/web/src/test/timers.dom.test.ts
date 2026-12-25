@@ -8,6 +8,7 @@ afterEach(() => {
 const nextFrame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
 
 test("a frame requested on a fake clock runs before real timers return, and later frames still run", async () => {
+  await nextFrame();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const ran: string[] = [];
   requestAnimationFrame(() => {

@@ -26,6 +26,7 @@ import { installPauses } from "./install-tries";
 import { offer, upToDate } from "./ServerSetup";
 import { openConnections, renderNotice } from "../test/connection-notice";
 import { connectedState, fakeServer, onLocal, sessionEntity } from "../test/server";
+import { restoreRealTimers } from "../test/timers";
 
 const offline: ServerState = { ...onLocal, state: "not-running", connectedBefore: false };
 const app = { version: "2.0.1+app" };
@@ -543,7 +544,7 @@ describe("a connection that was just added", () => {
 
   describe("tries again by itself", () => {
     beforeEach(() => void vi.useFakeTimers({ shouldAdvanceTime: true }));
-    afterEach(() => void vi.useRealTimers());
+    afterEach(restoreRealTimers);
 
     test("after a pause that grows with each failure", async () => {
       const install = vi.fn<DesktopSetup["install"]>(async () => failure);

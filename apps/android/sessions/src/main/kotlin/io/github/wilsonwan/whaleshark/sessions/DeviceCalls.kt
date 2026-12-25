@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.protocol.DeviceQuality
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.attachDevice
 import io.github.wilsonwan.whaleshark.protocol.detachDevice
+import io.github.wilsonwan.whaleshark.protocol.giveDeviceBack
 import io.github.wilsonwan.whaleshark.protocol.listDevices
 import io.github.wilsonwan.whaleshark.protocol.unwatchDevices
 import kotlinx.coroutines.CoroutineDispatcher
@@ -28,6 +29,9 @@ internal constructor(
     /** The screen comes over [MachineLink.terminalOutput], in data frames of [transfer]. */
     suspend fun attach(source: Connected, id: String, transfer: Long, quality: DeviceQuality) =
         on(source, attachDevice(id, transfer, quality))
+
+    /** Lets the agent go on that waits because the person used the device. */
+    suspend fun giveBack(source: Connected, id: String) = on(source, giveDeviceBack(id))
 
     suspend fun detach(source: Connected, transfer: Long) = on(source, detachDevice(transfer))
 }

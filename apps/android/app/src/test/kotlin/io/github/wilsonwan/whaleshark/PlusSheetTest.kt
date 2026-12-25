@@ -95,6 +95,44 @@ class PlusSheetTest : ConversationFixture() {
     }
 
     @Test
+    fun aPromptThatIsWrittenStaysWhenTheSheetClosesAndBackDropsIt() = runTest {
+        prompts.save("Review", "Look for mistakes", "kept")
+        open(1)
+        settle()
+        fun openPrompts() {
+            tap("attach")
+            tap("add-prompt")
+        }
+        fun closeSheet() {
+            compose
+                .onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss))
+                .performSemanticsAction(SemanticsActions.Dismiss)
+            settle()
+            tag("prompts-back").assertDoesNotExist()
+        }
+        openPrompts()
+        tap("change-kept")
+        tag("prompt-text").performTextReplacement("Look for slow parts")
+        closeSheet()
+        openPrompts()
+        tag("prompt-text").assertTextContains("Look for slow parts")
+        tap("prompts-back")
+        tap("change-kept")
+        tag("prompt-text").assertTextContains("Look for mistakes")
+        closeSheet()
+        openPrompts()
+        tag("prompt-kept").assertExists()
+        tap("new-prompt")
+        tag("prompt-text").performTextInput("Read every file")
+        tag("prompt-name").performTextInput("Read")
+        closeSheet()
+        openPrompts()
+        tap("save-prompt")
+        tag("prompts").assertExists()
+        assertEquals(listOf("Read", "Review"), prompts.all.value.map { it.name })
+    }
+
+    @Test
     fun anOwnMessageBecomesAPromptAndAKeyIsRefused() = runTest {
         open(1)
         settle()

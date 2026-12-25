@@ -688,7 +688,9 @@ describe("Codex conversations", () => {
       let current = client;
       if (mode === "restart") current = await shared.restart();
       else await client.client.call("sessions.stop", { session });
-      expect((await entityData(current, "session", session)).state).toBe("stopped");
+      expect((await entityData(current, "session", session)).state).toBe(
+        mode === "restart" ? "working" : "stopped",
+      );
       expect(await queue(current, session)).toEqual([
         expect.objectContaining({ kind: "follow-up", text: "pending" }),
       ]);
@@ -1066,6 +1068,7 @@ describe("Codex requests", () => {
     ).toEqual(["cancelled", "cancelled"]);
     expect(sentRequests(session).filter((m) => String(m.id).startsWith("ask-"))).toEqual([]);
     await next.client.call("sessions.setMode", { session, mode: "auto" });
+    expect(await turn(next, session, "hello")).toBe("done");
     expect(await turn(next, session, "reviewed")).toBe("done");
     const resumed = known(await timeline(next, session));
     expect(resumed.at(-2)).toMatchObject({ kind: "tool", status: "declined" });

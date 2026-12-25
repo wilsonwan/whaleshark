@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Device, DeviceList, DeviceUse } from "@whaleshark/protocol";
-import { Plus, SlidersHorizontal, Smartphone } from "lucide-react";
+import { Plus, SlidersHorizontal, Smartphone, Tablet } from "lucide-react";
 import { TitleText, type Session } from "../sessions";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
@@ -19,10 +19,11 @@ const stateWords: Record<Exclude<Device["state"], "ready" | "unauthorized">, str
   offline: "Not reachable",
 };
 
-function DeviceIcon({ running }: { running: boolean }) {
+function DeviceIcon({ device, running }: { device: Device; running: boolean }) {
+  const Icon = device.isTablet ? Tablet : Smartphone;
   return (
     <span className="relative flex">
-      <Smartphone aria-hidden />
+      <Icon aria-hidden />
       {running && (
         <span className="absolute -right-1 -bottom-0.5 size-2 rounded-full bg-accent ring-2 ring-sheet" />
       )}
@@ -60,6 +61,8 @@ function Details({ device, userOf }: { device: Device; userOf: UserOf }) {
     return (
       <span className="text-appr-badge-fg">Say yes on the phone to “Allow USB debugging?”</span>
     );
+  if (device.problem === "usb-rules")
+    return <span className="text-appr-badge-fg">Linux needs the USB rules for Android</span>;
   const word = isStopping ? "Stopping" : state === "ready" ? "" : stateWords[state];
   return (
     <>
@@ -113,7 +116,7 @@ function DeviceRow({
     <li>
       <Row
         className="min-h-13"
-        icon={<DeviceIcon running={isReady} />}
+        icon={<DeviceIcon device={device} running={isReady} />}
         title={<Revealed text={name} />}
         detail={
           doing.isAsking && use ? (
@@ -166,6 +169,7 @@ export function DeviceRows({
   session,
   computer,
   hasPhones,
+  canPair,
   choose,
 }: {
   port: DevicePort;
@@ -174,6 +178,7 @@ export function DeviceRows({
   computer: string;
   /** Whether the server lists real phones. */
   hasPhones: boolean;
+  canPair: boolean;
   choose: (device: string) => void;
 }) {
   const userOf = useDeviceUser(session);
@@ -225,7 +230,7 @@ export function DeviceRows({
           onClick={() => edit()}
         />
       )}
-      {hasPhones && <ConnectPhone computer={computer} />}
+      {hasPhones && <ConnectPhone port={port} computer={computer} canPair={canPair} />}
       {form && (
         <EmulatorDialog
           key={form.number}

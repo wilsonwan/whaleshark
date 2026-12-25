@@ -30,6 +30,7 @@ import kotlinx.coroutines.launch
 
 private const val MINUTE = 60_000L
 private const val ANOTHER = "Another computer"
+private const val EARLIER = "An earlier hub"
 
 /** A computer that a person can choose as the hub, or why not yet. */
 internal class HubCandidate(
@@ -208,6 +209,7 @@ internal fun HubPage(
                 if (hub != null && chosen.here) {
                     Computers(owner, hub, machines, picture, known)
                     Reaching(owner, hub, machines, picture, known)
+                    GuestSettings(owner, name, machines)
                 }
                 if (hub == null || changing || !chosen.here)
                     Candidates(hubCandidates(machines, states, picture), hub) {
@@ -224,7 +226,8 @@ internal fun HubPage(
                     state.problem?.let { "${owner.nameOf(computer, listed) ?: ANOTHER}: $it" }
                 }
                 ?.let { Problem(it) }
-            if (left.isNotEmpty()) Left(left)
+            if (left.isNotEmpty())
+                Left(left.map { it.name.ifEmpty { owner.nameOf(it.computer, listed) ?: EARLIER } })
             McpBefore(owner, hub.takeIf { chosen.here }, picture.states, machines, showMcp)
             Group("What the hub can see")
             HubWords(
@@ -585,10 +588,10 @@ private fun McpBefore(
 }
 
 @Composable
-private fun Left(left: List<NamedComputer>) {
+private fun Left(names: List<String>) {
     Group("Still to clean up")
     HubWords(
-        "${left.joinToString(", ") { it.name }}: the earlier hub is not taken off there yet. That happens when this phone is next connected to it.",
+        "${names.joinToString(", ")}: the earlier hub is not taken off there yet. That happens when this phone is next connected to it.",
         "hub-left",
     )
 }

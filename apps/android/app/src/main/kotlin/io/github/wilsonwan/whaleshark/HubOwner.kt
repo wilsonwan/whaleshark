@@ -7,6 +7,8 @@ import androidx.compose.runtime.*
 import io.github.wilsonwan.whaleshark.connection.MachineConnection
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.hub.GuestLinks
+import io.github.wilsonwan.whaleshark.hub.GuestNames
 import io.github.wilsonwan.whaleshark.hub.HubChoice
 import io.github.wilsonwan.whaleshark.hub.HubComputers
 import io.github.wilsonwan.whaleshark.hub.HubFollower
@@ -51,6 +53,8 @@ internal class HubOwner(
 ) {
     val choice = HubChoice(storage, app.shared)
     val computers = HubComputers(scope, choice)
+    private val guestNames = GuestNames(storage)
+    val desk = GuestDesk(GuestLinks(scope, choice) { app.shared.app }, guestNames, scope)
     val mcp = HubMcpBook(computers, scope) { app.shared.app }
     private val shell = app.shell
     private val notices
@@ -83,6 +87,7 @@ internal class HubOwner(
     /** Call it once the shared settings are loaded. */
     suspend fun load() {
         choice.load()
+        guestNames.load()
         app.watch.alsoFromHub = { choice.seen.takeIf { choice.state.value.used != null } }
         app.watch.changes = changes
         loaded.complete(Unit)
@@ -94,7 +99,9 @@ internal class HubOwner(
         }
         scope.launch {
             shell.machines.filterNotNull().collect {
-                computers.update(own(it))
+                val own = own(it)
+                computers.update(own)
+                desk.links.update(own)
                 useWay()
                 refresh()
             }

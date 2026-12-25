@@ -67,6 +67,7 @@ test("cut turns count once after restart whether their figures were saved, and a
     expect(known(await timeline(next, session)).at(-1)).toMatchObject({ outcome: "interrupted" });
   expect((await report(next, savedProject)).totals.turns).toBe(1);
   expect((await report(next, unsavedProject)).totals.turns).toBe(0);
+  for (const session of [saved, unsaved]) expect(await turn(next, session, "hello")).toBe("done");
   expect(await turn(next, saved, "usage-resume")).toBe("done");
   expect((await report(next, savedProject)).totals).toMatchObject({
     ...twice,

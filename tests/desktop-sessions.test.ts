@@ -168,6 +168,6 @@ describe("sessions through a real server", () => {
       kind: "turn-end",
       outcome: "interrupted",
     });
-    await until(() => stateOf() === "stopped", "the session to be stopped after the restart");
+    await until(() => stateOf() === "working", "the session to wait until it goes on");
   }, 120_000);
 });

@@ -81,6 +81,7 @@ describe("the dictation methods", () => {
         "device-start",
         "device-make",
         "device-phones",
+        "device-pair",
         "file-names",
         "go-on",
         "project-places",

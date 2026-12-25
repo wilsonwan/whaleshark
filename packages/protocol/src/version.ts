@@ -19,6 +19,7 @@ import { conversationSearchFeature } from "./session-search.ts";
 import { deviceInputFeature } from "./device-input.ts";
 import {
   deviceMakeFeature,
+  devicePairFeature,
   devicePhonesFeature,
   devicesFeature,
   deviceStartFeature,
@@ -97,6 +98,7 @@ export const supportedFeatures: readonly string[] = [
   deviceStartFeature,
   deviceMakeFeature,
   devicePhonesFeature,
+  devicePairFeature,
   fileNamesFeature,
   messageKeysFeature,
   goOnFeature,
@@ -182,6 +184,8 @@ export const androidAppName = "whaleshark-android";
  * `device-use`: it says which agent acts on a device, and takes `devices.giveBack`.
  * `device-start`: it starts and stops emulators, and says so in `DeviceList.emulators`.
  * `device-make`: it makes, changes and deletes emulators of its own.
+ * `device-phones`: it lists real phones too.
+ * `device-pair`: it pairs with a phone by the code that the phone shows, with `devices.pair`.
  * `file-names`: it says which files the names in a text mean with `files.locate`.
  * `project-places`: it says where projects may come from with `projects.places`, looks up one
  * repository with `forge.repository`, has the setting `projectsFolder`, and asks about trust only
@@ -249,6 +253,7 @@ export const serverFeatures: readonly string[] = [
   deviceStartFeature,
   deviceMakeFeature,
   devicePhonesFeature,
+  devicePairFeature,
   fileNamesFeature,
   goOnFeature,
   projectPlacesFeature,

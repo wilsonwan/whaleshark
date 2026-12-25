@@ -8,6 +8,7 @@ import type {
   DevicePlatform,
   FoundEmulators,
   PlatformEmulators,
+  PlatformPairing,
   PlatformPhones,
   DeviceScreen,
   OpenTarget,
@@ -184,6 +185,7 @@ export class FakePlatform implements DevicePlatform {
   changed: Parameters<DevicePlatform["watch"]>[0] = () => {};
   emulators?: FakeEmulators;
   readonly phones = new FakePhones();
+  pairing?: PlatformPairing;
   readonly videos: {
     quality: VideoQuality;
     sink: VideoSink;

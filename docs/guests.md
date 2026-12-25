@@ -3,18 +3,20 @@
 You can let someone watch one session in a browser, with a link. They need no account and no
 Whaleshark. They see that session and nothing else, until the link ends or you take it back.
 
-You do this in the desktop app. Guest links are off until you switch them on.
+You do this in the desktop app or on the phone. Guest links are off until you switch them on.
 
 ## Share a session
 
 You need [a hub](hub.md) first. The links come from it, also for a session on another of your computers.
 
-1. Open the menu of the session: the three dots at its top, or a right click on it in the list.
+1. Open the menu of the session. In the desktop app it is the three dots at its top, or a right click on
+   it in the list. On the phone, hold the session in the list, or press the three dots at its top.
 2. Choose **Let someone watch…**
 3. Write who it is for. Only you see this name.
-4. Press **Make link**, then **Copy**, and send it to them.
+4. Press **Make link**, then **Copy**, and send it to them. On the phone, **Share** hands it to the app
+   you choose.
 
-The first time, the dialog says what is still missing and has a button for it.
+The first time, Whaleshark says what is still missing and has a button for it.
 
 - **They see:** **From now on** shows only what comes after you made the link. **The whole
   conversation** shows everything before it too.

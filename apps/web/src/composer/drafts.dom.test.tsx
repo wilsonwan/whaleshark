@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plu
 import { ok, type Outcome } from "../sessions";
 import { agentWith, allCapabilities, deferred, openSession, startApp } from "../test/agents";
 import { session } from "../test/sessions";
+import { restoreRealTimers } from "../test/timers";
 import { mostSavedCharacters, mostSavedDrafts, savedPlaces, uncheckedGrowth } from "./draft-store";
 import {
   Draft,
@@ -66,7 +67,7 @@ describe("after the app starts again", () => {
     editSent(a(), "item", { text: "Said before", attachments: [sent] });
     a().update({ text: "Said better" });
     vi.useFakeTimers({ now: Date.now() + 2 * pendingAttachmentKeepMs, toFake: ["Date"] });
-    onTestFinished(() => void vi.useRealTimers());
+    onTestFinished(restoreRealTimers);
     reload();
     expect(a().read()).toMatchObject({
       text: "Said better",
@@ -140,7 +141,7 @@ describe("what is let go", () => {
 
   test("the drafts changed longest ago make room", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: 1000 });
-    onTestFinished(() => void vi.useRealTimers());
+    onTestFinished(restoreRealTimers);
     for (let i = 0; i <= mostSavedDrafts; i++) {
       vi.setSystemTime(1000 + i);
       draftFor(`s${i}`, machine).update({ text: `draft ${i}` });

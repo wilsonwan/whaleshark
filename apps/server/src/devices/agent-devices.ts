@@ -369,6 +369,10 @@ function choose({ tools, devices }: DeviceList, session: string, wanted?: string
     throw new DeviceRefused(
       "The phone does not allow this computer yet. Ask the person to say yes on the phone to “Allow USB debugging?”.",
     );
+  if (device.problem === "usb-rules")
+    throw new DeviceRefused(
+      "The Linux of this computer keeps the phone from Whaleshark. Ask the person to install the USB rules for Android.",
+    );
   if (device.state !== "ready")
     throw new DeviceRefused(`${device.name} is not ready yet. Try again in a moment.`);
   return device;

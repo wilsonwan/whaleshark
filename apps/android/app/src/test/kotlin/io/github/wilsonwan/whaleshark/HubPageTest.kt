@@ -146,6 +146,17 @@ class HubPageTest : ShellFixture() {
         tag("hub-left").assertDoesNotExist()
     }
 
+    @Test
+    fun anEarlierHubWithoutANameIsCalledThat() = runTest {
+        open()
+        compose.runOnIdle { app.shared[Settings.hub] = KILN }
+        flush()
+        openSettings("hub")
+        tag("hub-choose-m").performScrollTo().performClick()
+        flush()
+        tag("hub-left").assertTextContains("An earlier hub: the earlier hub", substring = true)
+    }
+
     private fun switch(name: String) = tag(name).performScrollTo()
 
     @Test

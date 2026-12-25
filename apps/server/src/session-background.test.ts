@@ -526,3 +526,132 @@ test("a message sent first tells the agent, and then nothing goes on by itself",
   expect(h.agent.last().turns).toHaveLength(1);
   expect(h.agent.last().turns[0]).toContain("“Review three pull requests”");
 });
+
+const turnCut = "Whaleshark restarted in the middle of the last turn.";
+
+/** A session in the middle of a turn that already did something, on a server that then crashes. */
+async function inTurn() {
+  const h = setup();
+  const id = await h.running();
+  h.report({ type: "reference", reference: "conversation" });
+  h.report(says("a", "Looking"));
+  return { ...h, id };
+}
+
+test("a turn that was cut off goes on, and shows as working until it does", async () => {
+  const { db, id, runs } = await inTurn();
+  runs({ text: "pnpm test" });
+  const h = await restart(db, goOnAfterMs - 1);
+  expect(h.data(id)).toMatchObject({
+    state: "working",
+    hold: { reason: "Goes on after a restart" },
+  });
+  expect(h.agent.opened).toHaveLength(0);
+  h.clock.advance(1);
+  await tick();
+  expect(h.data(id).state).toBe("working");
+  expect(h.data(id).hold ?? null).toBeNull();
+  expect(h.agent.last().options.reference).toBe("conversation");
+  expect(h.agent.last().turns).toEqual([
+    expect.stringMatching(/^\[From Whaleshark.*then go on\.\n\n.*too: the command “pnpm test”/),
+  ]);
+  expect(h.items(id).at(-1)).toMatchObject({
+    kind: "notice",
+    startsTurn: true,
+    text: expect.stringContaining(turnCut),
+  });
+  h.done();
+  expect(h.data(id).state).toBe("done");
+});
+
+test("a message that the agent did nothing with yet is given again", async () => {
+  const { db, id, done, send } = await inTurn();
+  done();
+  await send(id, "Paint the fence");
+  const h = await restart(db);
+  expect(h.agent.last().turns[0]).toMatch(/may not have reached you:\n\nPaint the fence$/);
+});
+
+test("a server that crashes in the middle of turns again and again begins one turn", async () => {
+  const { db, id } = await inTurn();
+  await restart(db, goOnAfterMs - 1);
+  const first = await restart(db);
+  expect(first.agent.opened).toHaveLength(1);
+  first.report({ type: "reference", reference: "conversation" });
+  for (let crash = 0; crash < 3; crash++) {
+    const h = await restart(db);
+    expect(h.data(id).state).toBe("stopped");
+    expect(h.agent.opened).toHaveLength(0);
+  }
+  const h = await restart(db);
+  await h.send(id, "And now?");
+  expect(h.agent.last().turns[0]).toContain(turnCut);
+});
+
+test("a turn that the person was stopping, or that waited for them, is only told", async () => {
+  const stopping = await inTurn();
+  void stopping.sessions.stop({ session: stopping.id });
+  const waiting = await inTurn();
+  waiting.report(asks("ask"));
+  expect(waiting.data(waiting.id).state).toBe("needs-you");
+  for (const { db, id } of [stopping, waiting]) {
+    const h = await restart(db);
+    expect(h.data(id).state).toBe("stopped");
+    expect(h.agent.opened).toHaveLength(0);
+    await h.send(id, "Go on");
+    expect(h.agent.last().turns).toEqual([
+      expect.stringMatching(/^\[From Whaleshark.*repeat anything\.\n\nGo on$/),
+    ]);
+    h.done();
+    await h.send(id, "More");
+    expect(h.agent.last().turns.at(-1)).toBe("More");
+  }
+});
+
+test("a turn stopped before the crash is not told of", async () => {
+  const { db, id, sessions, report } = await inTurn();
+  const stop = sessions.stop({ session: id });
+  report({ type: "turn-ended", outcome: "interrupted" });
+  await stop;
+  const h = await restart(db);
+  await h.send(id, "Go on");
+  expect(h.agent.last().turns).toEqual(["Go on"]);
+});
+
+test("a stop before it goes on holds, also over another restart", async () => {
+  const { db, id } = await inTurn();
+  const h = await restart(db, 1);
+  await h.sessions.stop({ session: id });
+  h.clock.advance(goOnAfterMs);
+  await tick();
+  for (const next of [h, await restart(db)]) {
+    expect(next.data(id).state).toBe("stopped");
+    expect(next.agent.opened).toHaveLength(0);
+  }
+});
+
+test("a cut turn stays as it is when it was archived, or its conversation cannot be taken up", async () => {
+  const archived = await inTurn();
+  const between = await restart(archived.db, 1);
+  await between.sessions.stop({ session: archived.id });
+  await between.sessions.archive({ session: archived.id, archived: true });
+  expect((await restart(archived.db)).agent.opened).toHaveLength(0);
+
+  const fresh = setup();
+  const id = await fresh.running();
+  const h = await restart(fresh.db);
+  expect(h.data(id).state).toBe("stopped");
+  expect(h.agent.opened).toHaveLength(0);
+});
+
+test("a message sent before it goes on tells the agent and ends the wait", async () => {
+  const { db, id } = await inTurn();
+  const h = await restart(db, 1);
+  await h.send(id, "Are you there?");
+  expect(h.data(id).hold ?? null).toBeNull();
+  expect(h.agent.last().turns[0]).toContain(turnCut);
+  h.done();
+  h.clock.advance(goOnAfterMs);
+  await tick();
+  expect(h.agent.last().turns).toHaveLength(1);
+});

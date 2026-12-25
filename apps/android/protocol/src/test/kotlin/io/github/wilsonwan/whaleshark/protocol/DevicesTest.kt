@@ -28,6 +28,8 @@ internal fun compareDevices(raw: JsonObject, read: DeviceList) {
         assertEquals(one.text("platform"), device.platform.name.lowercase())
         assertEquals(one.text("version"), device.version)
         assertEquals(one.text("mark"), device.mark)
+        assertEquals(one.text("connection"), device.connection?.name?.lowercase())
+        assertEquals("isAsleep" in one, device.isAsleep)
         assertEquals(one.text("state"), device.state.name.lowercase())
         val use = one["use"]?.jsonObject
         assertEquals(use?.text("session"), device.use?.session)

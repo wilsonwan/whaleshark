@@ -7,6 +7,7 @@ import { titleOf } from "./android-avds.ts";
 import { AndroidEmulators, offId, type EmulatorComputer } from "./android-emulators.ts";
 import { detailsCommand, readDetails, type Details } from "./android-details.ts";
 import { AndroidPhones, describePhones } from "./android-phones.ts";
+import { AndroidPairing } from "./android-pairing.ts";
 import { adbPortOf, findAdb, startAdb, type Environment } from "./android-tools.ts";
 import type { DeviceNotes } from "./device-notes.ts";
 import { pipeline } from "node:stream/promises";
@@ -79,6 +80,7 @@ export class Android implements DevicePlatform {
   readonly video?: DevicePlatform["video"];
   readonly emulators: AndroidEmulators;
   readonly phones: AndroidPhones;
+  readonly pairing: AndroidPairing;
   /** Where adb reaches each phone, or did the last time. */
   readonly #phones = new Map<string, string>();
 
@@ -93,6 +95,7 @@ export class Android implements DevicePlatform {
       notes: options.notes,
       run: (phone, command) => this.#say(phone, command),
     });
+    this.pairing = new AndroidPairing({ adb: () => this.#reached(), clock: options.clock });
     if (videoProgram)
       this.video = (device: string, quality: VideoQuality, sink: VideoSink) =>
         scrcpyVideo({
@@ -343,6 +346,9 @@ export class Android implements DevicePlatform {
   }
 }
 
+const settingsOf = (settings: Device["settings"]) =>
+  settings && { settings, ...(settings.size === "tablet" && { isTablet: true as const }) };
+
 function describeEmulators(
   list: readonly TrackedDevice[],
   known: ReadonlyMap<string, Details>,
@@ -390,7 +396,7 @@ function describeEmulators(
         state: isStopping ? "off" : isReady ? "ready" : "starting",
         ...(isStopping && { isStopping }),
         ...(mark && { mark }),
-        ...(settings && { settings }),
+        ...settingsOf(settings),
       };
     }),
     ...avds
@@ -401,7 +407,7 @@ function describeEmulators(
         ...kind,
         ...(avd.version && { version: avd.version }),
         state: "off",
-        ...(avd.settings && { settings: avd.settings }),
+        ...settingsOf(avd.settings),
         ...(failures.has(avd.name) && { failure: failures.get(avd.name) }),
       })),
   ].sort(inOrder);

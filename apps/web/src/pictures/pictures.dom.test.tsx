@@ -49,6 +49,7 @@ test("the pictures of a message open over the window, one after the other", asyn
   expect(shown.getByText("2 of 2")).toBeTruthy();
   expect(shown.getByRole("img", { name: "Picture, two.png" })).toBeTruthy();
   expect(shown.queryByRole("button", { name: /share/i })).toBeNull();
+  await waitFor(() => expect(viewer()!.contains(document.activeElement)).toBe(true));
   await user.keyboard("{ArrowRight}{ArrowLeft}");
   expect(shown.getByText("1 of 2")).toBeTruthy();
   const picture = shown.getByRole("img", { name: "Picture, one.png" });

@@ -290,7 +290,10 @@ internal fun ShellScreen(shell: Shell) {
                 target?.machine?.let { id ->
                     all.find { it.entry.id == id } ?: all.find { it.serverId == id }
                 }
-            if (target != null && machine == null) shell.message.value = NO_WAY_THERE
+            val guest = target?.takeIf { it.subject.guest }?.id
+            if (target != null && machine == null && guest == null)
+                shell.message.value = NO_WAY_THERE
+            (activity.application as WhalesharkApp).hub.desk.press(guest)
             if (machine != null && target.subject.automation) {
                 currentMachine?.sessions?.visuals?.closeFull()
                 show()
@@ -429,6 +432,19 @@ internal fun ShellScreen(shell: Shell) {
         LocalOpenAgent provides { machine, agent -> show("agents/$agent", connection = machine) },
     ) {
         prompts.Show()
+        app?.hub?.let { hub ->
+            AskedGuest(
+                hub.desk,
+                free = bare() && session == null,
+                { at ->
+                    selected = at.connection
+                    pending = at.session
+                },
+            ) {
+                show("settings", "hub")
+            }
+            if (pending == null) GuestSheets(hub, machines.orEmpty()) { show("settings", it) }
+        }
         Surface(Modifier.fillMaxSize()) {
             if (all != null)
                 BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -1005,6 +1021,7 @@ internal fun ShellScreen(shell: Shell) {
                     fun placed(route: String) =
                         !wide &&
                             showsPlaces(route, fullScreenSessions) &&
+                            !(route == DEVICE && source?.devices?.isTakenBy(session) == true) &&
                             !(gettingStarted && route == "home") &&
                             !(composing && (route == "home" || route.startsWith("archive/")))
                     @Composable

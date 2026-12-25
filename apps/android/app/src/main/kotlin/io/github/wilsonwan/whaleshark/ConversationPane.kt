@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.hub.SessionAt
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.RequestOutcome
@@ -301,6 +302,9 @@ private fun ConversationBody(
                 }
             }
     }
+    val desk = LocalHub.current?.desk
+    val at = sessions?.let { SessionAt(it.machineId, id) }
+    val guests = guestsOf(at)
     Page(
         row?.title ?: "Session",
         back?.let {
@@ -313,6 +317,7 @@ private fun ConversationBody(
         if (row == null) listOfNotNull(nextRequest?.entry) else emptyList(),
         actions =
             listOfNotNull(
+                guests.ifEmpty { null }?.let { guestAction(it) { desk?.listing = at } },
                 row?.linked?.takeIf { links != null }?.let { linkedAction(it, ::openLinks) },
                 row?.let {
                     HeaderAction("menu") { shape ->
