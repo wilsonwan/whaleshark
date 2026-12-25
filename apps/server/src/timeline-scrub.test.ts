@@ -7,7 +7,7 @@ import { memoryDatabase } from "./test-connection.ts";
 import { TestClock } from "./test-sessions.ts";
 import { largeItemIntervalMs, Timeline } from "./timeline.ts";
 
-const value = "tok-4f9a2c7e";
+const value = "tok-wjqzvkxu";
 
 function setup(given: readonly string[] = [value]) {
   const db = memoryDatabase();
@@ -93,12 +93,12 @@ describe("what the timeline stores and publishes", () => {
     for (const flushBetween of [false, true]) {
       const fixture = setup();
       const { timeline, now } = fixture;
-      timeline.add("a", agentText("The token is tok-4"), now());
+      timeline.add("a", agentText("The token is tok-w"), now());
       if (flushBetween) timeline.flush();
-      timeline.append("a", "f9a2c7e, thanks", now());
+      timeline.append("a", "jqzvkxu, thanks", now());
       timeline.add("t", toolOutput("tok-"), now());
       if (flushBetween) timeline.flush();
-      timeline.append("t", "4f9a2c7e", now());
+      timeline.append("t", "wjqzvkxu", now());
       timeline.commit(() => timeline.settle(now(), undefined));
       const last = fixture.parsed();
       expect(JSON.stringify(last)).not.toContain(value);
@@ -212,10 +212,10 @@ describe("a version of an item that is still growing", () => {
   test("holds back the start of a value that the next piece completes", () => {
     const fixture = setup();
     const { timeline, now } = fixture;
-    timeline.add("a", agentText("The token is tok-4f9a"), now());
+    timeline.add("a", agentText("The token is tok-wjqz"), now());
     timeline.flush();
     expect(fixture.parsed()[0]).toMatchObject({ author: "Fake agent", text: "The token is " });
-    timeline.append("a", "2c7e, thanks", now());
+    timeline.append("a", "vkxu, thanks", now());
     timeline.commit(() => timeline.settle(now(), undefined));
     expect(texts(fixture)).toEqual(["The token is ", `The token is ${secretMark}, thanks`]);
     for (const text of texts(fixture)) expect(endsWithStart(text, value)).toBe(false);
@@ -225,10 +225,10 @@ describe("a version of an item that is still growing", () => {
   test("does the same for a tool's output", () => {
     const fixture = setup();
     const { timeline, now } = fixture;
-    timeline.add("t", toolOutput("TOKEN=tok-4f9a"), now());
+    timeline.add("t", toolOutput("TOKEN=tok-wjqz"), now());
     timeline.flush();
     expect(texts(fixture)).toEqual(["TOKEN="]);
-    timeline.append("t", "2c7e\n", now());
+    timeline.append("t", "vkxu\n", now());
     timeline.commit(() => timeline.settle(now(), undefined));
     expect(fixture.parsed()[0]).toMatchObject({ tool: { output: `TOKEN=${secretMark}\n` } });
   });
@@ -236,28 +236,28 @@ describe("a version of an item that is still growing", () => {
   test("shows a held tail whole in the next version when it turns out not to be a value", () => {
     const fixture = setup();
     const { timeline, now } = fixture;
-    timeline.add("a", agentText("see tok-4f"), now());
+    timeline.add("a", agentText("see tok-wj"), now());
     timeline.flush();
     timeline.append("a", "zz", now());
     timeline.flush();
-    expect(texts(fixture)).toEqual(["see ", "see tok-4fzz"]);
+    expect(texts(fixture)).toEqual(["see ", "see tok-wjzz"]);
   });
 
   test("shows a held tail in the last version of the item, when it stops streaming", () => {
     const fixture = setup();
     const { timeline, now } = fixture;
-    timeline.add("a", agentText("a tok-4f"), now());
-    timeline.add("b", agentText("b tok-4f"), now());
+    timeline.add("a", agentText("a tok-wj"), now());
+    timeline.add("b", agentText("b tok-wj"), now());
     timeline.flush();
     expect(texts(fixture)).toEqual(["a ", "b "]);
-    expect(timeline.change("a", { ...agentText("a tok-4f"), streaming: false }, now())).toBe(
+    expect(timeline.change("a", { ...agentText("a tok-wj"), streaming: false }, now())).toBe(
       undefined,
     );
     timeline.commit(() => timeline.settle(now(), undefined));
-    expect(texts(fixture).slice(2)).toEqual(["a tok-4f", "b tok-4f"]);
+    expect(texts(fixture).slice(2)).toEqual(["a tok-wj", "b tok-wj"]);
     expect(fixture.parsed().map((item) => (item.kind === "agent" ? item.text : ""))).toEqual([
-      "a tok-4f",
-      "b tok-4f",
+      "a tok-wj",
+      "b tok-wj",
     ]);
   });
 
@@ -266,7 +266,7 @@ describe("a version of an item that is still growing", () => {
     const { timeline, now } = fixture;
     timeline.add("a", agentText("tok"), now());
     timeline.flush();
-    for (const piece of ["-4f", "9a2", "c7e"]) {
+    for (const piece of ["-wj", "qzv", "kxu"]) {
       timeline.append("a", piece, now());
       timeline.flush();
     }
@@ -296,16 +296,16 @@ describe("a version of an item that is still growing", () => {
   test("with nothing given, holds nothing back", () => {
     const fixture = setup([]);
     const { timeline, now } = fixture;
-    timeline.add("a", agentText("tok-4f9a"), now());
+    timeline.add("a", agentText("tok-wjqz"), now());
     timeline.flush();
-    timeline.append("a", "2c7e", now());
+    timeline.append("a", "vkxu", now());
     timeline.flush();
-    expect(texts(fixture)).toEqual(["tok-4f9a", "tok-4f9a2c7e"]);
+    expect(texts(fixture)).toEqual(["tok-wjqz", "tok-wjqzvkxu"]);
   });
 });
 
 describe("an item that the mark makes longer", () => {
-  const shortValue = "abcd";
+  const shortValue = "wxyz";
 
   test("a notice near 4,000 characters is cut to 4,000", () => {
     const fixture = setup([shortValue]);
