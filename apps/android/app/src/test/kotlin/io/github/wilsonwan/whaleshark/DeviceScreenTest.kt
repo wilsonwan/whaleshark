@@ -31,6 +31,7 @@ import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.robolectric.annotation.Config
 
@@ -136,6 +137,22 @@ class DeviceScreenTest : ShellFixture() {
         settle(1000)
         assertTrue(devices.attached.isEmpty())
         assertTrue(devices.watched)
+    }
+
+    @Test
+    fun thisPhoneIsNotShownToItself() = runTest {
+        val own = readOwnMark()
+        assumeTrue(own != null)
+        enter("idle", "Pixel 9")
+        devices.add("phone-1", "This phone", mark = own)
+        devices.becomes(PIXEL, "ready")
+        settle()
+        watch()
+        tag("device").assertIsDisplayed()
+        compose.onNodeWithText("Pixel 9").assertIsDisplayed()
+        devices.removed(PIXEL)
+        settle()
+        compose.onNodeWithText("This phone").assertDoesNotExist()
     }
 
     @Test

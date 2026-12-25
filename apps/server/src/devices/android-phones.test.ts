@@ -91,7 +91,7 @@ describe("the phones of a computer", () => {
         version: "17",
         state: "ready",
         connection: "cable",
-        mark: readDetails(details(cable)).mark,
+        mark: "35c35ed6521f701b71455adb2b7fff8b",
       },
     ]);
     adb.set({ serial: network, state: "device", shell });

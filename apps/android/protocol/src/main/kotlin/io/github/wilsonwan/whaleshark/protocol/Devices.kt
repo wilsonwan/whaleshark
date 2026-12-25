@@ -80,7 +80,10 @@ data class DeviceUse(val session: String, val act: DeviceAct?, val person: Perso
  */
 data class PersonOnDevice(val goesOnIn: Int?)
 
-/** [version] is that of its system, where it is known. */
+/**
+ * [version] is that of its system, where it is known. An app that runs on the device itself finds
+ * it by its [mark].
+ */
 data class Device(
     val id: String,
     val name: String,
@@ -89,6 +92,7 @@ data class Device(
     val version: String?,
     val state: DeviceState,
     val use: DeviceUse?,
+    val mark: String? = null,
 )
 
 /** The [devices] are in the order to show them. */
@@ -139,6 +143,7 @@ private fun readDevice(f: Fields) =
         f.optional("version") { value, path -> readText(value, path, MAX_DEVICE_VERSION_LENGTH) },
         f.wire("state"),
         f.optional("use") { value, path -> readUse(Fields(readObject(value, path), path)) },
+        (f.json["mark"] as? JsonPrimitive)?.takeIf { it.isString }?.content,
     )
 
 private fun readDevices(f: Fields) =
