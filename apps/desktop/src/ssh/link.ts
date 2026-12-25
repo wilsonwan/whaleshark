@@ -168,7 +168,7 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
       }),
     check: (entry, step) =>
       checkStep(entry, step, {
-        openssh: () => gate.current(),
+        openssh: () => gate.refresh(),
         target,
         ways: (entry.ways ?? []).filter(acceptsWay),
         answers: async ({ address, port }) => {

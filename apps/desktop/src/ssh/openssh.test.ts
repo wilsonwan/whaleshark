@@ -1,9 +1,10 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { sshLinks } from "./link";
 import { OpenSshGate, checkOpenSsh, opensshMissingMessage } from "./openssh";
 import { setStandIn, standInCalls, writeStandInSsh } from "./stand-in";
-import { isAlive, temporaryFolder, until } from "./test-support";
+import { entry, isAlive, temporaryFolder, until } from "./test-support";
 
 let root: string;
 let remove: () => Promise<void>;
@@ -55,6 +56,17 @@ describe("the OpenSSH check", () => {
       });
     }
     expect(standInCalls(bin).map((call) => call.args)).toEqual([["-V"]]);
+  });
+
+  test("checking SSH again recognises an OpenSSH upgrade without reconnecting", async () => {
+    versionIs("OpenSSH_8.3");
+    const links = sshLinks({ app: { name: "t", version: "0" }, env, log: () => {} });
+    expect(await links.check!(entry, "ssh")).toMatchObject({
+      outcome: "failed",
+      detail: expect.stringContaining("OpenSSH_8.3"),
+    });
+    versionIs("OpenSSH_9.5");
+    expect(await links.check!(entry, "ssh")).toMatchObject({ outcome: "passed" });
   });
 
   test("ends an ssh -V that never answers after 5 seconds, and retries from scratch", async () => {

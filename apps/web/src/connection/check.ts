@@ -177,13 +177,24 @@ export async function runCheck(
   const rest = (from: number) => {
     for (const step of steps.slice(from)) set(step.id, { outcome: "not-checked" });
   };
+  const current = () => store.get().machines.find((row) => row.id === machine.id);
+  const connection = (row: MachineSummary | undefined) =>
+    row?.active && row.state.state === "connected" ? row.state : undefined;
   for (const [index, step] of steps.entries()) {
     if (!checkSteps.includes(step.id as CheckStep)) break;
+    const skipDirect = () =>
+      (step.id === "address" || step.id === "port") && connection(current())?.throughHub;
+    const skipped = { outcome: "skipped", detail: "Connected through the hub." } as const;
+    if (skipDirect()) {
+      set(step.id, skipped);
+      continue;
+    }
     set(step.id, { outcome: "checking" });
-    const result = store.desktop.check
+    const answer = store.desktop.check
       ? await store.desktop.check(machine.id, step.id as CheckStep)
       : ({ outcome: "skipped", detail: "This app cannot check this step." } as const);
     if (signal.aborted) return steps;
+    const result = skipDirect() ? skipped : answer;
     set(step.id, result);
     if (result.outcome === "failed") {
       rest(index + 1);
@@ -192,10 +203,11 @@ export async function runCheck(
   }
   const first = steps.findIndex((step) => step.state.outcome === "waiting");
   for (const step of steps.slice(first)) set(step.id, { outcome: "checking" });
-  const connected = machine.active && machine.state.state === "connected";
-  const attempt = connected ? Promise.resolve(machine.state) : settled(store, machine.id, signal);
-  if (!connected) {
-    if (machine.active) store.desktop.retry(machine.id);
+  const row = current();
+  const connected = connection(row);
+  const attempt = connected ? Promise.resolve(connected) : settled(store, machine.id, signal);
+  if (row && !connected) {
+    if (row.active) store.desktop.retry(machine.id);
     else store.desktop.connect(machine.id);
   }
   const state = await attempt;
