@@ -1,5 +1,11 @@
 import { connect, type Socket } from "node:net";
-import { CallError, ClientConnection, settingsEntityId, type Entity } from "@whaleshark/protocol";
+import {
+  CallError,
+  ClientConnection,
+  losesWorkOnRestart,
+  settingsEntityId,
+  type Entity,
+} from "@whaleshark/protocol";
 import { serverApp } from "../app.ts";
 
 export type Work =
@@ -74,8 +80,7 @@ export class WorkWatch {
       if (entity.kind === "settings" && entity.id === settingsEntityId)
         this.#updateByItself = entity.data.updateByItself;
       if (entity.kind !== "session") continue;
-      const { state, archivedAt } = entity.data;
-      if (archivedAt == null && (state === "working" || state === "needs-you"))
+      if (entity.data.archivedAt == null && losesWorkOnRestart(entity.data))
         this.#busy.add(entity.id);
       else this.#busy.delete(entity.id);
     }

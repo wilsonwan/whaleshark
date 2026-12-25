@@ -552,7 +552,7 @@ class ServerScreenTest : ShellFixture() {
         text("Whaleshark is already set up on office.")
         tag("server-dismiss").assertIsFocused()
         tag("server-install").assertIsNotEnabled().assertTextEquals("Replace")
-        text("A session is working on office. Update when it finishes.")
+        text("An agent is working on office. Update when it finishes.")
         panel.idle(Idle.UNKNOWN)
         tag("server-install").assertIsNotEnabled()
         text("The app cannot tell whether office is idle.")

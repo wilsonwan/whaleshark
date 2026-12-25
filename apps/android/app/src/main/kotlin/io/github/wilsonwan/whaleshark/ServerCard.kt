@@ -224,7 +224,7 @@ internal fun ServerPanel.sendIfCurrent(command: ServerCommand, shown: ServerView
 internal fun IdleHold(name: String, idle: Idle?) {
     when (idle) {
         Idle.IDLE -> Unit
-        Idle.BUSY -> Text("A session is working on $name. Update when it finishes.")
+        Idle.BUSY -> Text("An agent is working on $name. Update when it finishes.")
         else -> Text("The app cannot tell whether $name is idle.")
     }
 }

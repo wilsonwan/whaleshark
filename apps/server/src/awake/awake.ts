@@ -1,4 +1,4 @@
-import type { AwakeProblem } from "@whaleshark/protocol";
+import { runningBackground, type AwakeProblem } from "@whaleshark/protocol";
 import type { Directory } from "../directory.ts";
 import type { SessionClock } from "../timeline.ts";
 import type { SleepBlock } from "./sleep-block.ts";
@@ -41,8 +41,7 @@ export class Awake {
     directory.observeSessions({
       log: this.#options.log,
       changed: (_previous, { id, data }) => {
-        const runs = data.background?.some(({ end }) => !end);
-        if (data.state === "working" || runs) this.#working.add(id);
+        if (data.state === "working" || runningBackground(data).length > 0) this.#working.add(id);
         else this.#working.delete(id);
         this.update();
       },

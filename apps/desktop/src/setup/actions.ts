@@ -154,7 +154,7 @@ const tooFull = (place: string, free: number) =>
 
 function idleProblem({ name, connection }: Target) {
   return connection.directory.activity === "busy"
-    ? `A session is working on ${name}. Update when it finishes.`
+    ? `An agent is working on ${name}. Update when it finishes.`
     : `The app cannot tell whether ${name} is idle.`;
 }
 

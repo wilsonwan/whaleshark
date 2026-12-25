@@ -365,6 +365,22 @@ class DirectoryStoreTest {
     }
 
     @Test
+    fun whatRunsInTheBackgroundIsWorkUntilItEnds() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        fun rests(seq: Long, end: String) =
+            session(seq, "done")
+                .replace(
+                    "\"created\"",
+                    """"background":[{"id":"b","kind":"command","text":"pnpm test","since":1,"canStop":true$end}],"created"""",
+                )
+        server.send(changed(1, 2, rests(2, "")))
+        assertTrue(store.activity.value.busy)
+        server.send(changed(2, 3, rests(3, ""","end":{"at":2,"how":"done"}""")))
+        assertTrue(!store.activity.value.busy)
+    }
+
+    @Test
     fun olderOrIncompleteRepliesCannotClearWork() = runTest {
         val store = store()
         subscribedAt(store, 1)

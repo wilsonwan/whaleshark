@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.BackgroundKind
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.SessionState
@@ -85,23 +86,40 @@ internal fun Machine.updateWords() =
     when (updateStage()) {
         UpdateStage.None -> null
         is UpdateStage.Older -> "The server is older"
-        is UpdateStage.Waiting -> waitingWords(directory().runs(SessionState.NEEDS_YOU))
+        is UpdateStage.Waiting -> waitingWords(directory().working())
         is UpdateStage.Updating -> "Updating the server…"
         is UpdateStage.Failed -> "The update did not work"
     }
 
-internal fun waitingWords(needYou: List<String>) =
-    when (needYou.size) {
-        0 -> "Updates when its work is done"
-        1 -> "Updates when its work is done. “${needYou.single()}” needs you"
-        else -> "Updates when its work is done. ${needYou.size} sessions need you"
+internal fun waitingWords(working: List<EntityData.Session>): String {
+    val needYou = working.filter { it.state == SessionState.NEEDS_YOU }
+    return when {
+        needYou.size == 1 ->
+            "Updates when its work is done. “${needYou.single().title.oneLine()}” needs you"
+        needYou.size > 1 -> "Updates when its work is done. ${needYou.size} sessions need you"
+        working.isEmpty() || working.any { it.state == SessionState.WORKING } ->
+            "Updates when its work is done"
+        working.size == 1 -> "Waits for ${working.single().inBackground()}"
+        else -> "Waits for background work in ${working.size} sessions"
     }
+}
 
-private fun DirectorySnapshot.runs(vararg states: SessionState) =
+/** What runs in the background of a session, such as `2 subagents in “Paint the shed”`. */
+private fun EntityData.Session.inBackground(): String {
+    val count = runningBackground.size
+    val what =
+        when (runningBackground.map { it.kind }.distinct().singleOrNull()) {
+            BackgroundKind.SUBAGENT -> if (count == 1) "a subagent" else "$count subagents"
+            BackgroundKind.COMMAND -> if (count == 1) "a command" else "$count commands"
+            else -> if (count == 1) "background work" else "$count background tasks"
+        }
+    return "$what in “${title.oneLine()}”"
+}
+
+private fun DirectorySnapshot.working() =
     entities.values
         .mapNotNull { it.data as? EntityData.Session }
-        .filter { it.archivedAt == null && it.state in states }
-        .map { it.title.oneLine() }
+        .filter { it.archivedAt == null && it.losesWorkOnRestart }
 
 private fun UpdateStage.keepsAppOpen() =
     this is UpdateStage.Waiting && keepOpen || this is UpdateStage.Updating && keepOpen
@@ -162,20 +180,16 @@ private fun WaitingUpdate(machine: Machine) {
     asking?.let { AskToStop(it, { asking = null }, updates::updateNow) }
 }
 
-private fun Machine.working() =
-    sessions
-        ?.link
-        ?.directory
-        ?.snapshot
-        ?.value
-        ?.runs(SessionState.WORKING, SessionState.NEEDS_YOU)
-        .orEmpty()
+private fun Machine.working() = sessions?.link?.directory?.snapshot?.value?.working().orEmpty()
 
-internal fun whatStops(computer: String, sessions: List<String>): String {
-    if (sessions.isEmpty())
+internal fun whatStops(computer: String, working: List<EntityData.Session>): String {
+    if (working.isEmpty())
         return "This stops what runs on $computer now, such as a command in a terminal."
-    val named = sessions.take(MOST_NAMES).map { "“$it”" }
-    val more = (sessions.size - named.size).takeIf { it > 0 }?.let { "$it more" }
+    val only = working.singleOrNull()
+    if (only != null && only.state != SessionState.WORKING && only.state != SessionState.NEEDS_YOU)
+        return "This stops ${only.inBackground()} on $computer."
+    val named = working.take(MOST_NAMES).map { "“${it.title.oneLine()}”" }
+    val more = (working.size - named.size).takeIf { it > 0 }?.let { "$it more" }
     val all = named + listOfNotNull(more)
     val list =
         if (all.size == 1) all.single()
