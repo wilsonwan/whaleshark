@@ -202,7 +202,7 @@ private fun ReplaceConfirmation(
 
 internal fun replaceQuestion(name: String) =
     "Whaleshark is already set up on $name. Put this app's version in its place? " +
-        "Projects and sessions stay."
+        "Folders and sessions stay."
 
 /** What an install downloads and where it goes, closed until the person asks. */
 @Composable

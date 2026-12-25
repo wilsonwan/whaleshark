@@ -140,7 +140,7 @@ class FindProjectTest : ShellFixture() {
 
     private fun newSessionIn(project: String) {
         tag("projects").assertDoesNotExist()
-        tag("new-project").assertContentDescriptionEquals("Project: $project")
+        tag("new-project").assertContentDescriptionEquals("Folder: $project")
     }
 
     @Test
@@ -387,7 +387,7 @@ class FindProjectTest : ShellFixture() {
             }
         type("sample/tide-tables")
         pause()
-        compose.onNodeWithText("Already a project · Public", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Already added · Public", useUnmergedTree = true).assertExists()
         row("tide-tables").performClick()
         settle()
         assertTrue(fake.params("projects.clone").isEmpty())

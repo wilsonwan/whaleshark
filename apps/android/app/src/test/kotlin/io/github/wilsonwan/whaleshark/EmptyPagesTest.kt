@@ -28,7 +28,7 @@ class EmptyPagesTest : ShellFixture() {
         flush()
         awaitTag("forge-add")
         compose.onNodeWithText(FORGE_IS_FOR).assertIsDisplayed()
-        tag("forge-add").assertTextEquals("Add a project")
+        tag("forge-add").assertTextEquals("Add a folder")
         tap("forge-add")
         flush()
         awaitTag("projects")

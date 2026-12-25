@@ -287,7 +287,7 @@ class DiagnosticsPageTest : ShellFixture() {
             }
         open("desk" to desk)
         tag("ask-agent-0").performScrollTo().performClick()
-        compose.onNodeWithText("Add a project on desk first.").assertExists()
+        compose.onNodeWithText("Add a folder on desk first.").assertExists()
     }
 
     @Test

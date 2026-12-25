@@ -112,7 +112,7 @@ internal val settingsEntries =
             "Sessions",
             "Agents",
             LineIcons.squarePen,
-            "new sessions agent model thinking level title writer written by titles model api key default permission mode permissions trust project limit resets continue snooze until composer suggest next message prompt prediction power keep awake",
+            "new sessions agent model thinking level title writer written by titles model api key default permission mode permissions trust folder limit resets continue snooze until composer suggest next message prompt prediction power keep awake",
         ),
         SettingsEntry(
             "worktrees",
@@ -145,7 +145,7 @@ internal val settingsEntries =
         ),
         SettingsEntry(
             "projects",
-            "Projects",
+            "Folders",
             "Menu",
             LineIcons.folder,
             "folders trust add rename",

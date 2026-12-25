@@ -212,7 +212,7 @@ private fun Web(draft: McpDraft, problems: McpProblems, edit: Edit) {
     ) {
         edit { copy(address = it) }
     }
-    Caption("Agents can send data to this address, also in projects you do not trust.", side)
+    Caption("Agents can send data to this address, also in folders you do not trust.", side)
 }
 
 @Composable
@@ -239,8 +239,8 @@ private fun Program(draft: McpDraft, problems: McpProblems, hub: String?, edit: 
         edit { copy(arguments = it) }
     }
     Caption(
-        if (hub == null) "Agents can run this program as you, in the folders of projects you trust."
-        else "Agents can run this program as you on $hub, outside the folders of your projects.",
+        if (hub == null) "Agents can run this program as you, in the folders you trust."
+        else "Agents can run this program as you on $hub, outside your folders.",
         side,
     )
 }

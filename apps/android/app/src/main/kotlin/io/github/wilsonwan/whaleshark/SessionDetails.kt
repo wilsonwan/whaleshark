@@ -71,7 +71,7 @@ internal fun ColumnScope.SessionDetails(
             doors?.project?.invoke(sessions?.machineId.orEmpty(), session.project)
             Unit
         }
-        Detail("Project", row.project, openProject.takeIf { doors != null && sessions != null })
+        Detail("Folder", row.project, openProject.takeIf { doors != null && sessions != null })
         Detail("Connection", machine)
         Detail("Agent", row.agentName(sessions?.agents))
         session.model?.let { Detail("Model", it) }

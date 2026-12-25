@@ -102,7 +102,7 @@ internal fun FolderScreen(
             val existing =
                 listing?.takeIf { view.alreadyAdded(it, directory) }?.path ?: view.duplicate
             if (existing != null && connection != null) {
-                Text("${existing.marked()} is already a project.")
+                Text("${existing.marked()} is already added.")
                 val epoch = directory.cursor?.epoch
                 if (directory.projectAt(existing) != null && epoch != null)
                     Action("Open", "folder-open", enabled = enabled) {

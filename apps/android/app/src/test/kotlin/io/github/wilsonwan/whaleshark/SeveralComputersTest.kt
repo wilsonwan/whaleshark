@@ -139,7 +139,7 @@ class SeveralComputersTest : ComputersFixture() {
         openSettings("projects")
         press("choose-connection")
         press("connection-office")
-        compose.onNodeWithText("No projects on office yet.").assertExists()
+        compose.onNodeWithText("No folders on office yet.").assertExists()
         compose.onNodeWithText("Old").assertDoesNotExist()
         press("offer-all")
         assertEquals(

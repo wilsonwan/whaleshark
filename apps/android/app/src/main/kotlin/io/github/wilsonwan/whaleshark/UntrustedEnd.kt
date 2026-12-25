@@ -79,7 +79,7 @@ internal fun TrustLater(
     val details = record.details as? RequestDetails.Trust ?: return
     if (record.outcome != RequestOutcome.ANSWERED || record.trusted == true) return
     val data = projectOf(machine, project) ?: return
-    if (data.trust == ProjectTrust.TRUSTED) return Explained("This project is trusted now.")
+    if (data.trust == ProjectTrust.TRUSTED) return Explained("This folder is trusted now.")
     val connection = connectionOf(machine, connected)
     var busy by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }

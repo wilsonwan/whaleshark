@@ -79,7 +79,7 @@ internal fun ProjectsScreen(
         }
     else if (adder != null) {
         val trusting = adder.trusting?.let { id -> directory.project(id)?.let { id to it } }
-        val title = if (trusting == null) "Add a project" else "Trust this folder?"
+        val title = if (trusting == null) "Add a folder" else "Trust this folder?"
         val place: @Composable () -> Unit = { PlaceLine("on ${machine.name}", null) }
         Page(
             title,
@@ -134,14 +134,14 @@ private fun ProjectRows(
     fun ready(one: Machine) = states[one] is Connected && one in known
     val adds = only ?: machine.takeIf(::ready) ?: machines.find(::ready)
     Page(
-        "Projects",
+        "Folders",
         back,
         Modifier.testTag("projects"),
         actions =
             listOf(
                 HeaderAction(
                     LineIcons.plus,
-                    "Add a project",
+                    "Add a folder",
                     "add-project",
                     adds != null && ready(adds),
                 ) {
@@ -158,7 +158,7 @@ private fun ProjectRows(
         val unknown = machines - known.toSet()
         if (only == null && unknown.isNotEmpty())
             Caption(
-                "Projects that are only on ${unknown.joinToString(" or ") { it.name }} show once it is connected.",
+                "Folders that are only on ${unknown.joinToString(" or ") { it.name }} show once it is connected.",
                 Modifier.padding(horizontal = 20.dp, vertical = 8.dp).testTag("projects-missing"),
             )
         val rows = if (only == null) joined else joined.filter { it.on(only.entry.id) != null }
@@ -174,7 +174,7 @@ private fun ProjectRows(
         if (rows.isEmpty() && (only?.let(::ready) ?: known.any(::ready)))
             Quiet(
                 LineIcons.folder,
-                if (only == null) "No projects yet." else "No projects on ${only.name} yet.",
+                if (only == null) "No folders yet." else "No folders on ${only.name} yet.",
             )
         val waiting by toBring(machines).collectAsState()
         val offered =

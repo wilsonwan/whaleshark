@@ -78,7 +78,7 @@ internal fun ProjectPage(
         if (isJoinedByName)
             add(
                 MenuEntry(
-                    "These are different projects",
+                    "These are different folders",
                     LineIcons.gitBranch,
                     enabled = enabled,
                     tag = "keep-apart",
@@ -89,7 +89,7 @@ internal fun ProjectPage(
         if (isKeptApart)
             add(
                 MenuEntry(
-                    "These are the same project",
+                    "These are the same folder",
                     LineIcons.gitMerge,
                     enabled = enabled,
                     tag = "join-again",
@@ -99,7 +99,7 @@ internal fun ProjectPage(
             )
         add(
             MenuEntry(
-                "Remove project…",
+                "Remove folder…",
                 LineIcons.trash,
                 divided = true,
                 enabled = enabled,

@@ -67,14 +67,14 @@ internal fun RemoveProjectDialog(
         title = { Text("Remove \"${project.name.marked()}\"?") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                Text("The project folder on disk is not changed: ${project.path.marked()}")
+                Text("The folder on disk is not changed: ${project.path.marked()}")
                 RemovalReview(projects, dialog, connection)
                 if (dialog.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
             Action(
-                "Remove project",
+                "Remove folder",
                 "remove-project-confirm",
                 enabled = connection != null && shown != null && !dialog.busy,
                 look = Look.DANGER,
@@ -110,8 +110,7 @@ private fun RemovalReview(
             style = MaterialTheme.typography.bodySmall,
         )
     }
-    if (dialog.changed)
-        MessageLine("The counts changed. Review them before you remove the project.")
+    if (dialog.changed) MessageLine("The counts changed. Review them before you remove the folder.")
     dialog.error?.let { MessageLine(it) }
     if (shown == null && dialog.error != null)
         Action("Try again", "removal-retry", enabled = connection != null) {
@@ -185,7 +184,7 @@ internal fun RemoveJoinedDialog(
         },
         confirmButton = {
             Action(
-                "Remove project",
+                "Remove folder",
                 "remove-project-confirm",
                 enabled = asked.isNotEmpty() && counted,
                 look = Look.DANGER,

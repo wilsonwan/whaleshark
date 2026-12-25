@@ -71,7 +71,7 @@ internal fun AutomationPlace(
         }
     else {
         NavRow(
-            project?.name?.oneLine() ?: "Choose a project",
+            project?.name?.oneLine() ?: "Choose a folder",
             "automation-where",
             value = "New session each time",
             enabled = enabled,
@@ -103,7 +103,7 @@ internal fun AutomationPlace(
     }
     if (byAgent)
         Caption(
-            "An agent made this automation. It stays in that agent’s session or project, and gets no more permissions than that session.",
+            "An agent made this automation. It stays in that agent’s session or folder, and gets no more permissions than that session.",
             side.padding(vertical = 4.dp),
         )
     val close = { open = null }

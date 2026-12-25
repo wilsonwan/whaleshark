@@ -57,7 +57,7 @@ class PlaceSheetTest : ShellFixture() {
     @Test
     fun theChosenBranchNamesTheChipAndStartsTheWorktree() = runTest {
         val fake = openBox(bases(byDefault = false))
-        tag("new-place").assertContentDescriptionEquals("Where to work: Project folder")
+        tag("new-place").assertContentDescriptionEquals("Where to work: Folder")
         tap("new-place")
         compose.onNodeWithText("checked out there: main.", substring = true).assertExists()
         tap("place-worktree")
@@ -123,7 +123,7 @@ class PlaceSheetTest : ShellFixture() {
         tap("place-worktree")
         compose
             .onNodeWithText(
-                "This project does not use Git, which a new worktree needs. Sessions work in its folder."
+                "This folder does not use Git, which a new worktree needs. Sessions work in the folder itself."
             )
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion))
         tag("place-retry").assertDoesNotExist()

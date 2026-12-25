@@ -140,7 +140,7 @@ class TogetherTest {
             all.mapIndexed { i, it -> asked(i + 1L, it) }.waitingTogether("r1").title()
         val outside = reads("/a").copy(outside = true)
         assertEquals(
-            "Read 2 files outside the project?",
+            "Read 2 files outside the folder?",
             title(outside, outside.copy(reads = "/b")),
         )
         assertEquals("Read 2 files?", title(outside, reads("/b")))
