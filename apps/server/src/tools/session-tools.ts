@@ -106,6 +106,11 @@ export interface ConversationMethods {
   ): SettingsResult | Promise<SettingsResult>;
 }
 
+/** The start was given to this computer. `settled` is called when it began or did not. */
+export interface AtHome {
+  settled: () => void;
+}
+
 /** The computers that the agents of this one may use. */
 export interface ToolComputers {
   /** Undefined for a call about this computer. */
@@ -114,7 +119,7 @@ export interface ToolComputers {
     caller: string,
     input: unknown,
     signal: AbortSignal,
-  ): Promise<ToolOutcome> | undefined;
+  ): Promise<ToolOutcome | AtHome> | undefined;
   list(caller: string, signal: AbortSignal): Promise<ToolOutcome>;
   /** The subagents of a session on other computers, the latest first. */
   childrenOf(starter: string): { id: string; computer: string; title: string; state: string }[];
@@ -229,8 +234,18 @@ export function tool<Input, Output>(entry: {
     ...(entry.area === "settings" && {
       invalidInput: "invalid_input: The input does not fit this settings tool",
     }),
-    async run({ conversation: server, sessions, session, input, signal, logDetail, started }) {
+    async run({
+      conversation: server,
+      sessions,
+      session,
+      input: given,
+      signal,
+      logDetail,
+      started,
+    }) {
       if (!server) throw new Error("Session tools need the conversation methods");
+      let input = given;
+      let atHome: AtHome | undefined;
       let target: string | undefined;
       const resolved = (id: string) => {
         target ??= id;
@@ -240,7 +255,12 @@ export function tool<Input, Output>(entry: {
         activeSender({ [sender]: { session, signal } });
         entry.mayCall?.(server, session);
         const away = server.computers?.take(entry.name, session, input, signal);
-        if (away) return await away;
+        const outcome = away && (await away);
+        if (outcome && !("settled" in outcome)) return outcome;
+        if (outcome) {
+          atHome = outcome;
+          input = { ...input, computer: undefined };
+        }
         if (
           input &&
           typeof input === "object" &&
@@ -276,7 +296,7 @@ export function tool<Input, Output>(entry: {
           started ?? server.clock.now(),
           sessions,
         );
-        const text = JSON.stringify(result);
+        const text = JSON.stringify(atHome ? { ...result, computer: "this one" } : result);
         return { text };
       } catch (error) {
         if (!(error instanceof MethodError)) {
@@ -311,6 +331,8 @@ export function tool<Input, Output>(entry: {
               ? errorCode.invalidParams
               : Object.values(errorCode).find((value) => value === code),
         };
+      } finally {
+        atHome?.settled();
       }
     },
   });
@@ -830,7 +852,7 @@ export const sessionTools = [
     name: "computer_list",
     title: "List the user’s other computers",
     description:
-      "List the user’s other computers that you may use, with whether each can be reached, your projects it has, its agents and how busy it is. Give a computer to session_start or subagent_start to work there. The session tools then take the ids of its sessions as usual.",
+      "List the user’s other computers that you may use, with whether each can be reached, your projects it has, its agents and how busy it is. Give a computer to session_start or subagent_start to work there, or any for the one with the most room if the user allows it. The session tools then take the ids of its sessions as usual.",
     area: "sessions",
     input: z.strictObject({}),
     core: false,

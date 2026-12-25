@@ -16,6 +16,12 @@ import { phonePublicKeySchema } from "./phones.ts";
 export const computerLinksFeature = "computer-links";
 
 const name = plainNameSchema(maxMachineNameLength);
+
+/** How gladly a computer takes work that nobody gave it by name. */
+export const shareTurns = ["prefer", "normal", "less", "never"] as const;
+export type ShareTurn = (typeof shareTurns)[number];
+export const maxAgentsAtOnce = 100;
+const agentsAtOnce = z.int().min(1).max(maxAgentsAtOnce);
 const peer = {
   computer: serverIdSchema,
   name,
@@ -32,6 +38,15 @@ const linkStateSchema = z.object({
   takes: z.boolean(),
   /** The highest permission mode for the work of others here. Absent while theirs counts. */
   most: permissionModeSchema.optional(),
+  /**
+   * Whether the server here may choose the computer for new work by itself. Absent from a server
+   * that cannot choose, as are the two below.
+   */
+  shares: z.boolean().optional(),
+  /** Its turn when a server chooses. One that this version does not know is read as `normal`. */
+  turn: z.enum(shareTurns).catch("normal").optional(),
+  /** How many agents may work here at once before a server chooses another computer. */
+  atOnce: z.object({ chosen: agentsAtOnce.optional(), bySize: agentsAtOnce }).optional(),
   /** Why this computer can take no work, in one line for a person. */
   closed: plainNameSchema(300).optional(),
   /** The computers that the agents of this one may use. */
@@ -69,6 +84,10 @@ export const computerLinksMethods = {
       takes: z.boolean().optional(),
       /** Null when the mode of the other computer's agent counts again. */
       most: permissionModeSchema.nullable().optional(),
+      shares: z.boolean().optional(),
+      turn: z.enum(shareTurns).optional(),
+      /** Null when the size of the computer counts again. */
+      atOnce: agentsAtOnce.nullable().optional(),
     }),
     result: z.object({}),
   },

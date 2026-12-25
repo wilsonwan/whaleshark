@@ -3,6 +3,7 @@ import type { SessionClock } from "../timeline.ts";
 import { project, setup } from "../tools/test-session-tools.ts";
 import { AwayWork } from "./away-work.ts";
 import type { LinkedWork } from "./index.ts";
+import type { Described } from "./describe.ts";
 import type { PeerAnswer } from "./peer-line.ts";
 import { Visitors } from "./visitors.ts";
 import type { Claim, News } from "./wire.ts";
@@ -39,7 +40,20 @@ export function twoComputers({
     asked: [] as { tool: string; claim: unknown; input: unknown }[],
     answer: undefined as ((text: string) => string) | undefined,
     isAnswerLost: false,
+    shares: true,
+    lampIs: {} as Partial<Described>,
+    deskIs: {} as Partial<Described>,
   };
+  const described = async (work: LinkedWork, is: Partial<Described>): Promise<Described> => ({
+    ...(await work.describe()),
+    projects: [{ key: "example.com/api", name: "API" }],
+    cpuPercent: 0,
+    memoryFreePercent: 100,
+    waitPercent: 0,
+    turn: "normal",
+    atOnce: 4,
+    ...is,
+  });
   const shared = <T extends { id: string }>(row: T | undefined) =>
     row && { ...row, ...(row.id === project && { shared: { key: "example.com/api" } }) };
 
@@ -48,6 +62,7 @@ export function twoComputers({
     linkedWork: (work: LinkedWork) => {
       visitors = new Visitors({
         ...work,
+        describe: () => described(work, link.deskIs),
         sessions: work.toolSessions,
         clock: later(() => desk.clock),
         log: () => {},
@@ -91,6 +106,9 @@ export function twoComputers({
     linkedWork: (work: LinkedWork) => {
       away = new AwayWork({
         ...work,
+        describe: () => described(work, link.lampIs),
+        here: () => ({ computer: lampId, name: "Lamp" }),
+        shares: () => link.shares,
         clock: later(() => lamp.clock),
         log: () => {},
         linked: () =>

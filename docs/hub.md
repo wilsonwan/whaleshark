@@ -196,6 +196,29 @@ What an agent can do on a linked computer:
 - **Some sessions stay at home**: one that another computer asked for, one that began with an issue or a
   pull request, and one that guests may write to cannot use other computers.
 
+### Let a computer choose where work goes
+
+When you do not name a computer, new work starts at home. Switch on **Share the work** below a computer
+to change that for its agents. An agent there may then leave the computer open, and the server gives the
+work to the computer with the most room, which can also be the one at home. This is off at first. When you
+name a computer, the work goes there, whatever the settings below say.
+
+- **A computer is left out** when it cannot be reached, does not have the project, or the agent is not
+  signed in there or is at its limit.
+- **Among the others, room counts**: how busy the processors were in the last minute, how much memory is
+  free, how long work waited for the computer when it runs Linux, and how many agents work there. Work that
+  was just given to a computer counts as well, so that several starts do not all go to the same one.
+- **A computer that is often away**, such as a laptop that you close, comes last.
+- **When all are full**, the work waits in line, and the agent hears that it waits.
+
+Each computer that takes work, or shares its own, has these settings:
+
+- **Gets shared work**: **Prefer**, **Normal**, **Less often** or **Never by itself**.
+- **Agents at once**: how many may work there before it counts as full. At first this goes by the size of the
+  computer: one for every two processors and every 3 GB of memory, whichever is fewer.
+- **Permissions of that work**, on a computer that takes work: the most that the work of the others may do
+  there. **The same as at home** means that the permission mode of the agent that asks counts.
+
 Choose with care which computers may use the others. An agent on a computer whose first switch is on
 can reach further than that computer. This counts most for the hub itself.
 

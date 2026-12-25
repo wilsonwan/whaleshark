@@ -2,10 +2,12 @@ import { closeSync, constants, fsyncSync, readFileSync, renameSync, rmSync } fro
 import { join } from "node:path";
 import {
   computerLinksMethods,
+  maxAgentsAtOnce,
   maxHubMembers,
   permissionModeSchema,
   phonePublicKeySchema,
   serverIdSchema,
+  shareTurns,
 } from "@whaleshark/protocol";
 import { z } from "zod";
 import { isSystemError, osReason } from "../exit.ts";
@@ -45,6 +47,11 @@ const keptSchema = z.object({
   takes: z.boolean(),
   /** The highest permission mode for the work of others here. Without it, theirs counts. */
   most: permissionModeSchema.optional(),
+  /** Whether this server may choose the computer for new work. */
+  shares: z.boolean().optional(),
+  turn: z.enum(shareTurns).optional(),
+  /** Without it, the size of this computer counts. */
+  atOnce: z.int().min(1).max(maxAgentsAtOnce).optional(),
   to: z.array(toSchema).max(maxHubMembers),
   from: z.array(fromSchema).max(maxHubMembers),
   out: z.array(serverIdSchema).max(maxHubMembers),
@@ -58,6 +65,7 @@ const nothing = (): Kept => ({
   hub: null,
   uses: false,
   takes: false,
+  shares: false,
   to: [],
   from: [],
   out: [],

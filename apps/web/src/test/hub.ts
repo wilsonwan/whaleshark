@@ -65,6 +65,9 @@ export function testComputer(index: number, name: string, isLocal = false) {
     hub: null,
     uses: false,
     takes: false,
+    shares: false,
+    turn: "normal",
+    atOnce: { bySize: 4 },
     to: [],
     from: [],
     out: [],
@@ -104,10 +107,23 @@ export function testComputer(index: number, name: string, isLocal = false) {
       return {};
     },
     "computerLinks.subscribe": () => links,
-    "computerLinks.switch": ({ uses, takes }: Params<"computerLinks.switch">) => {
+    "computerLinks.switch": ({
+      uses,
+      takes,
+      shares,
+      turn,
+      atOnce,
+      most,
+    }: Params<"computerLinks.switch">) => {
       tellLinks({
         ...(uses !== undefined && { uses }),
         ...(takes !== undefined && { takes }),
+        ...(shares !== undefined && { shares }),
+        ...(turn !== undefined && { turn }),
+        ...(atOnce !== undefined && {
+          atOnce: { ...(atOnce !== null && { chosen: atOnce }), bySize: 4 },
+        }),
+        ...(most !== undefined && { most: most ?? undefined }),
         ...(uses === false && { to: [] }),
         ...(takes === false && { from: [] }),
       });

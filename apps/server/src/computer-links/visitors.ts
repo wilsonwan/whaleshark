@@ -14,6 +14,7 @@ import type { StoredProject } from "../projects.ts";
 import type { AwayCaller } from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
 import { branchName, sessionTools, type Conversation } from "../tools/session-tools.ts";
+import type { Described } from "./describe.ts";
 import type { ToolCall, ToolEntry, ToolOutcome, ToolSessions } from "../tools/catalogue.ts";
 import { maxAskedAtOnce, claimSchema, maxReportLength, type Claim, type News } from "./wire.ts";
 
@@ -66,7 +67,7 @@ export interface VisitorsOptions {
   isLinked: (computer: string) => boolean;
   projectWith: (key: string) => Promise<StoredProject | undefined>;
   /** What another computer may know of this one. */
-  describe: () => Promise<unknown>;
+  describe: () => Promise<Described>;
   send: (computer: string, news: News) => void;
 }
 
