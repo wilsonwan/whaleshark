@@ -6,6 +6,8 @@ import {
   type AgentVariable,
 } from "@whaleshark/protocol";
 import { useId, useState, type FormEvent } from "react";
+import { plainText } from "../git";
+import type { Outcome } from "../sessions";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
@@ -24,6 +26,8 @@ interface Draft {
 const blank: Draft = { name: "", value: "", secret: false, editing: null };
 
 function draftError(draft: Draft, rows: readonly AgentVariable[]): string | null {
+  if (draft.editing && !rows.some((row) => row.name === draft.editing?.name))
+    return `${draft.editing.name} was removed. Your changes were not saved.`;
   if (!envNameSchema.safeParse(draft.name).success)
     return "A name starts with a letter or _ and holds only letters, digits and _.";
   if (rows.some((row) => row.name === draft.name && row.name !== draft.editing?.name))
@@ -57,8 +61,11 @@ export function EnvironmentVariables({
     are gone. Resolves whether it was taken.
   */
   save: (rows: AgentVariable[], changed: string[]) => Promise<boolean>;
-  /** Saves or, with null, deletes a secret value. Resolves a failure message, or null. */
-  setSecret: (name: string, value: string | null) => Promise<string | null>;
+  setSecret: (
+    name: string,
+    value: string | null,
+    replace?: string,
+  ) => Promise<Outcome<void | "replaced">>;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
@@ -78,12 +85,11 @@ export function EnvironmentVariables({
       setBusy(false);
     }
   }
-  const secret = (name: string, value: string | null) =>
-    run(async () => {
-      const refused = await setSecret(name, value);
-      setFailure(refused);
-      return refused === null;
-    });
+  async function deleteSecret(name: string) {
+    const outcome = await setSecret(name, null);
+    if (!outcome.ok) setFailure(plainText(outcome.failure.message));
+    return outcome.ok;
+  }
   const saveRows = async (next: AgentVariable[], changed: string[]) => {
     const taken = await save(next, changed);
     setSaved(taken);
@@ -95,6 +101,16 @@ export function EnvironmentVariables({
       [row.name],
     );
 
+  function closeEditor() {
+    setDraft(null);
+    setChecked(false);
+  }
+
+  async function removeVariable(row: AgentVariable) {
+    const taken = await run(() => ("value" in row ? remove(row) : deleteSecret(row.name)));
+    if (taken && draft?.editing?.name === row.name) closeEditor();
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!draft) return;
@@ -103,10 +119,20 @@ export function EnvironmentVariables({
     const { name, value, editing } = draft;
     const taken = draft.secret
       ? await run(async () => {
-          if (editing && editing.name !== name && !(await remove(editing))) return false;
-          const refused = await setSecret(name, value);
-          setFailure(refused);
-          return refused === null;
+          const replace = editing && editing.name !== name ? editing.name : undefined;
+          const outcome = replace
+            ? await setSecret(name, value, replace)
+            : await setSecret(name, value);
+          if (!outcome.ok) {
+            setFailure(plainText(outcome.failure.message));
+            return false;
+          }
+          if (replace && outcome.value !== "replaced") {
+            const next = rows.filter((row) => row.name !== replace);
+            if (!(await saveRows([...next, { name, secret: true }], [replace])))
+              setFailure(`${name} was saved, but ${replace} could not be removed.`);
+          }
+          return true;
         })
       : await run(async () => {
           const taken = await saveRows(
@@ -115,13 +141,10 @@ export function EnvironmentVariables({
               : [...rows, { name, value }],
             editing && editing.name !== name ? [editing.name, name] : [name],
           );
-          if (taken && editing && "secret" in editing) setFailure(await setSecret(name, null));
+          if (taken && editing && "secret" in editing) await deleteSecret(name);
           return taken;
         });
-    if (taken) {
-      setDraft(null);
-      setChecked(false);
-    }
+    if (taken) closeEditor();
   }
 
   return (
@@ -177,9 +200,7 @@ export function EnvironmentVariables({
                 <Button
                   aria-label={`Remove ${row.name}`}
                   disabled={disabled}
-                  onClick={() =>
-                    void ("value" in row ? run(() => remove(row)) : secret(row.name, null))
-                  }
+                  onClick={() => void removeVariable(row)}
                 >
                   Remove
                 </Button>
@@ -231,13 +252,7 @@ export function EnvironmentVariables({
             <Button type="submit" variant="primary" disabled={disabled}>
               Save
             </Button>
-            <Button
-              disabled={busy}
-              onClick={() => {
-                setDraft(null);
-                setChecked(false);
-              }}
-            >
+            <Button disabled={busy} onClick={closeEditor}>
               Cancel
             </Button>
           </div>

@@ -60,6 +60,7 @@ export const sessionsGoOnFeature = "sessions-go-on";
 export const messageKeysFeature = "message-keys";
 export const changedVariablesFeature = "changed-variables";
 export const changedSettingsFeature = "changed-settings";
+export const replaceVariableFeature = "replace-variable";
 export const queueActionsFeature = "queue-actions";
 
 /**
@@ -116,6 +117,9 @@ export const supportedFeatures: readonly string[] = [
   proofsFeature,
   fileNamesFeature,
   messageKeysFeature,
+  changedVariablesFeature,
+  changedSettingsFeature,
+  replaceVariableFeature,
   goOnFeature,
   sessionsGoOnFeature,
   projectPlacesFeature,
@@ -268,6 +272,7 @@ export const serverFeatures: readonly string[] = [
   messageKeysFeature,
   changedVariablesFeature,
   changedSettingsFeature,
+  replaceVariableFeature,
   queueActionsFeature,
   recordReceiverFeature,
   guestsFeature,

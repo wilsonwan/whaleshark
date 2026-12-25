@@ -756,7 +756,12 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     changed: string[],
   ) => Promise<Outcome<void>>;
   /** Saves the value of a secret variable of a project, or deletes it with a null value. */
-  setProjectSecret: (id: string, name: string, value: string | null) => Promise<Outcome<void>>;
+  setProjectSecret: (
+    id: string,
+    name: string,
+    value: string | null,
+    replace?: string,
+  ) => Promise<Outcome<void | "replaced">>;
   /** What removing the project would stop and delete now, as its server counts it. */
   projectRemoval: (id: string) => Promise<Outcome<ProjectRemoval>>;
   /**
@@ -780,8 +785,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     The value is never sent back; the listing reaches the UI through a change.
   */
   setAgentSecret: (
-    ...args: [...T, agent: string, name: string, value: string | null]
-  ) => Promise<Outcome<void>>;
+    ...args: [...T, agent: string, name: string, value: string | null, replace?: string]
+  ) => Promise<Outcome<void | "replaced">>;
 
   /** What was slow or failed on the server's computer, and where the time went. */
   diagnostics: (

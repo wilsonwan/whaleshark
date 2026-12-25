@@ -1189,6 +1189,18 @@ describe("answering and the other actions", () => {
       { project: "p1", startMode: null, icon: "" },
     ],
     [
+      "setProjectSecret on an older server",
+      (s: ReturnType<typeof createServerSource>) => s.setProjectSecret("p1", "NEW", "plain", "OLD"),
+      "projects.setSecret",
+      { project: "p1", name: "NEW", value: "plain" },
+    ],
+    [
+      "setAgentSecret on an older server",
+      (s: ReturnType<typeof createServerSource>) => s.setAgentSecret("fake", "NEW", "plain", "OLD"),
+      "agents.setSecret",
+      { agent: "fake", name: "NEW", value: "plain" },
+    ],
+    [
       "setProjectTrust",
       (s: ReturnType<typeof createServerSource>) => s.setProjectTrust("p1", "trusted"),
       "projects.setTrust",

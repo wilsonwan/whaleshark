@@ -2,7 +2,16 @@ import { existsSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { maxAgentPreferencesBytes, maxAgentVariables } from "../packages/protocol/src/index";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  onTestFinished,
+  test,
+} from "vite-plus/test";
 import { machineName } from "../apps/server/src/machine";
 import {
   killStartedServers,
@@ -150,6 +159,99 @@ describe("the desktop app and a real server", () => {
     });
   }, 60_000);
 });
+
+async function twoDesktops() {
+  server = await startListening(dataDir);
+  desktop = connectDesktop(socketPath);
+  const other = connectDesktop(socketPath);
+  onTestFinished(() => other.close());
+  await Promise.all([live(desktop), live(other)]);
+  return [desktop.source, other.source] as const;
+}
+
+test("two desktops keep independent agent changes from the same starting settings", async () => {
+  const [one, two] = await twoDesktops();
+  const hidden = { hidden: ["a"] };
+  expect(
+    await one.updateSettings({
+      agentPreferences: { fake: hidden },
+      changed: { agentPreferences: ["fake/hidden"] },
+    }),
+  ).toMatchObject({ ok: true });
+  expect(
+    await two.updateSettings({
+      agentPreferences: { codex: { off: true } },
+      changed: { agentPreferences: ["codex/off"] },
+    }),
+  ).toMatchObject({ ok: true });
+  const preferences = () => one.getState()?.settings?.agentPreferences;
+  await until(() => !!preferences()?.codex?.off, "the second agent change");
+  expect(preferences()?.fake).toEqual(hidden);
+}, 60_000);
+
+test("two desktops keep independent edits to the same list of folder variables", async () => {
+  const [one, two] = await twoDesktops();
+  const path = join(folder.path, "project");
+  await mkdir(path);
+  const added = await one.addProject(path);
+  if (!added.ok) throw new Error(added.failure.message);
+  const { id } = added.value;
+  const a = { name: "A", value: "1" };
+  const b = { name: "B", value: "1" };
+  expect(await one.setProjectVariables(id, [a, b], ["A", "B"])).toMatchObject({ ok: true });
+  const env = () => two.getState()?.projects.find((project) => project.id === id)?.env;
+  await until(() => env()?.length === 2, "both original variables");
+  const nextA = { ...a, value: "2" };
+  const nextB = { ...b, value: "2" };
+  expect(await one.setProjectVariables(id, [nextA, b], ["A"])).toMatchObject({ ok: true });
+  expect(await two.setProjectVariables(id, [a, nextB], ["B"])).toMatchObject({ ok: true });
+  await until(
+    () => env()?.some((row) => row.name === "B" && "value" in row && row.value === "2") ?? false,
+    "the second variable change",
+  );
+  expect(env()).toEqual([nextA, nextB]);
+}, 60_000);
+
+test("a renamed secret fits in a full folder and full agent preferences", async () => {
+  server = await startListening(dataDir);
+  desktop = connectDesktop(socketPath);
+  await live(desktop);
+  const { source } = desktop;
+  const path = join(folder.path, "project");
+  await mkdir(path);
+  const added = await source.addProject(path);
+  if (!added.ok) throw new Error(added.failure.message);
+  const { id } = added.value;
+  const full = Array.from({ length: maxAgentVariables }, (_, i) => ({ name: "V" + i, value: "x" }));
+  expect(
+    await source.setProjectVariables(
+      id,
+      full,
+      full.map((row) => row.name),
+    ),
+  ).toMatchObject({ ok: true });
+  const value = "made-up-secret";
+  const secret = { name: "NEW", secret: true };
+  const folderSave = await source.setProjectSecret(id, "NEW", value, "V0");
+  const env = full.slice(0, 4).map((row) => ({ ...row }));
+  const agentPreferences = { fake: { env } };
+  const remaining = maxAgentPreferencesBytes - JSON.stringify(agentPreferences).length;
+  for (const row of env) row.value += "x".repeat(Math.floor(remaining / env.length));
+  expect(await source.updateSettings({ agentPreferences })).toMatchObject({ ok: true });
+  const agentSave = await source.setAgentSecret("fake", "NEW", value, "V0");
+  for (const save of [folderSave, agentSave]) expect(save).toEqual({ ok: true, value: "replaced" });
+  expect(await source.setProjectSecret(id, "NEW", value, "V1")).toMatchObject({ ok: false });
+  expect(await source.setAgentSecret("fake", "OTHER", value, "V0")).toMatchObject({ ok: false });
+  await until(
+    () => source.getState()?.projects[0]?.env?.[0]?.name === "NEW",
+    "renamed folder variable",
+  );
+  expect(source.getState()?.projects[0]?.env).toEqual([secret, ...full.slice(1)]);
+
+  const variables = () => source.getState()?.settings?.agentPreferences?.fake?.env;
+  await until(() => variables()?.[0]?.name === "NEW", "renamed agent variable");
+  expect(variables()).toEqual([secret, ...env.slice(1)]);
+}, 60_000);
 
 describe("projects through a real server", () => {
   async function startWithHome(home: string) {

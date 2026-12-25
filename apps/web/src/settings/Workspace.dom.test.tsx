@@ -196,6 +196,53 @@ describe("Projects page", () => {
       expect(setSecret).toHaveBeenCalledExactlyOnceWith("a", "API_TOKEN", null);
     });
 
+    async function renameAsSecret() {
+      const variables = await showVariables([{ name: "OLD", value: "plain" }]);
+      const { user, panel } = variables;
+      await user.click(panel.getByRole("switch", { name: "OLD is secret" }));
+      fireEvent.change(panel.getByLabelText("Name"), { target: { value: "NEW" } });
+      return variables;
+    }
+
+    test("keeps the original when saving a renamed secret fails", async () => {
+      const { source, user, panel } = await renameAsSecret();
+      vi.spyOn(source, "setProjectSecret").mockResolvedValue(failed("The disk is full."));
+      await user.click(panel.getByRole("button", { name: "Save" }));
+      expect((await panel.findByRole("alert")).textContent).toBe("The disk is full.");
+      expect(source.getState()?.projects[0]?.env).toEqual([{ name: "OLD", value: "plain" }]);
+    });
+
+    test("skips cleanup when the server replaced the plain variable", async () => {
+      const { source, user, panel } = await renameAsSecret();
+      vi.spyOn(source, "setProjectSecret").mockResolvedValue({ ok: true, value: "replaced" });
+      const save = vi.spyOn(source, "setProjectVariables");
+      await user.click(panel.getByRole("button", { name: "Save" }));
+      expect(panel.queryByRole("form")).toBeNull();
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    test("keeps the renamed secret in the full list when removing the original", async () => {
+      const { source, user, panel } = await renameAsSecret();
+      const secret = vi.spyOn(source, "setProjectSecret");
+      const save = vi.spyOn(source, "setProjectVariables");
+      await user.click(panel.getByRole("button", { name: "Save" }));
+      expect(secret).toHaveBeenCalledExactlyOnceWith("a", "NEW", "plain", "OLD");
+      expect(secret).toHaveBeenCalledBefore(save);
+      expect(save).toHaveBeenCalledExactlyOnceWith("a", [{ name: "NEW", secret: true }], ["OLD"]);
+      expect(source.getState()?.projects[0]?.env).toEqual([{ name: "NEW", secret: true }]);
+    });
+
+    test("says both variables remain when removing the original fails", async () => {
+      const { source, user, panel } = await renameAsSecret();
+      vi.spyOn(source, "setProjectVariables").mockResolvedValue(failed("The disk is full."));
+      await user.click(panel.getByRole("button", { name: "Save" }));
+      expect((await panel.findByRole("alert")).textContent).toContain("NEW was saved");
+      expect(source.getState()?.projects[0]?.env).toEqual([
+        { name: "OLD", value: "plain" },
+        { name: "NEW", secret: true },
+      ]);
+    });
+
     test("names the variables it renames and removes", async () => {
       const { source, user, panel } = await showVariables([
         { name: "API_BASE", value: "x" },
@@ -213,6 +260,28 @@ describe("Projects page", () => {
       expect(save).toHaveBeenLastCalledWith("a", [url, region], ["API_BASE", "API_URL"]);
       await user.click(await panel.findByRole("button", { name: "Remove API_REGION" }));
       expect(save).toHaveBeenLastCalledWith("a", [url], ["API_REGION"]);
+    });
+
+    test("removing the variable being edited closes its editor", async () => {
+      const { user, panel } = await showVariables([{ name: "A", value: "old" }]);
+      await user.click(panel.getByRole("button", { name: "Edit A" }));
+      fireEvent.change(panel.getByLabelText("Value"), { target: { value: "new" } });
+      await user.click(panel.getByRole("button", { name: "Remove A" }));
+      expect(panel.queryByRole("button", { name: "Save" })).toBeNull();
+    });
+
+    test("keeps the draft if another app removes the variable", async () => {
+      const { source, user, panel } = await showVariables([{ name: "A", value: "old" }]);
+      await user.click(panel.getByRole("button", { name: "Edit A" }));
+      fireEvent.change(panel.getByLabelText("Value"), { target: { value: "new" } });
+      await act(async () => {
+        await source.setProjectVariables("a", [], ["A"]);
+      });
+      const save = vi.spyOn(source, "setProjectVariables");
+      await user.click(panel.getByRole("button", { name: "Save" }));
+      expect(save).not.toHaveBeenCalled();
+      expect(panel.getByRole("alert").textContent).toContain("A was removed");
+      expect(panel.getByDisplayValue("new")).toBeTruthy();
     });
 
     test("says why a variable was not removed", async () => {

@@ -1489,8 +1489,8 @@ function serverHandlers(
       });
       return {};
     },
-    "agents.setSecret": ({ agent, name, value }) => {
-      variables.setSecret(agent, name, value);
+    "agents.setSecret": ({ agent, name, value, replace }) => {
+      variables.setSecret(agent, name, value, replace);
       recheck(agent);
       reopenAgentSessions(agent);
       return {};
@@ -1502,8 +1502,8 @@ function serverHandlers(
       }
       return {};
     },
-    "projects.setSecret": ({ project, name, value }) => {
-      projectVariables.setSecret(project, name, value);
+    "projects.setSecret": ({ project, name, value, replace }) => {
+      projectVariables.setSecret(project, name, value, replace);
       reopenProjectSessions(project);
       return {};
     },

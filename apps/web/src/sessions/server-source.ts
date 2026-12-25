@@ -34,6 +34,7 @@ import type {
 import {
   changedSettingsFeature,
   changedVariablesFeature,
+  replaceVariableFeature,
   conversationSearchFeature,
   faviconFeature,
   GrowingItems,
@@ -1467,6 +1468,9 @@ export function createServerSource(
   }
 
   const done = () => undefined;
+  function secretReplacement(replace?: string) {
+    return replace && announces(replaceVariableFeature) ? { replace } : {};
+  }
 
   const forgeSignIn: ForgeSignInSource = {
     account: (refresh) =>
@@ -2009,8 +2013,12 @@ export function createServerSource(
         { project, env, ...(announces(changedVariablesFeature) && { changed }) },
         done,
       ),
-    setProjectSecret: (project, name, value) =>
-      call("projects.setSecret", { project, name, value }, done),
+    setProjectSecret: (project, name, value, replace) => {
+      const params = { project, name, value, ...secretReplacement(replace) };
+      return call("projects.setSecret", params, () =>
+        params.replace ? ("replaced" as const) : undefined,
+      );
+    },
     projectRemoval: (id) => call("projects.removal", { id }, (result) => result, 60_000),
     removeProject: (id) => call("projects.remove", { id }, (result) => result.kept, 180_000),
     listBases: (project) => call("worktrees.bases", { project }, (result) => result, 45_000),
@@ -2082,7 +2090,12 @@ export function createServerSource(
           );
     },
     followSharedSettings: (names) => call("settings.follow", { names }, done),
-    setAgentSecret: (agent, name, value) => call("agents.setSecret", { agent, name, value }, done),
+    setAgentSecret: (agent, name, value, replace) => {
+      const params = { agent, name, value, ...secretReplacement(replace) };
+      return call("agents.setSecret", params, () =>
+        params.replace ? ("replaced" as const) : undefined,
+      );
+    },
     listPages: (session) => call("pages.list", { session }, (result) => result.pages),
     restorePage: (session, page, version) =>
       call("pages.restore", { session, page, version }, (result) => result.page),
