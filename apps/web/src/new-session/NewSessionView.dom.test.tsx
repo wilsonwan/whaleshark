@@ -505,16 +505,24 @@ describe("choosing the machine", () => {
     };
   }
 
-  test("a picked model and level go along to another connection that has them", async () => {
-    const { local, remote, user, chooseEffort, expectChoices } = await sample();
+  test("a picked model goes along to another connection that has it", async () => {
+    const { local, remote, user, expectChoices } = await sample();
     await local();
     await expectChoices({ mode: "Full access", model: "Sample large", effort: "High" });
+    await chooseModel(user, /^Sample small/);
+    await remote();
+    await expectChoices({ mode: "Full access", model: "Sample small", effort: null });
+    expect(screen.queryByText(/is not on|is not offered/)).toBeNull();
+  });
+
+  test("a picked level goes along with its model to another connection that has it", async () => {
+    const { local, remote, user, chooseEffort, expectChoices } = await sample();
+    await local();
     await chooseModel(user, /^Sample small/);
     await chooseModel(user, /^Sample large/);
     await chooseEffort("High");
     await remote();
     await expectChoices({ mode: "Full access", model: "Sample large", effort: "High" });
-    expect(screen.queryByText(/is not on|is not offered/)).toBeNull();
   });
 
   test("a picked permission mode goes along to another connection that has it", async () => {

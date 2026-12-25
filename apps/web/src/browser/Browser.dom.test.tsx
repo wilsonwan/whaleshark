@@ -1,13 +1,18 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { beforeEach, expect, test, vi } from "vite-plus/test";
-import { useFastClock } from "../test/fast-clock";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { setupUser, useFastClock } from "../test/fast-clock";
 import { commandById, runCommand } from "../commands/registry";
+import { SetupProvider } from "../connection";
 import { readDesktop } from "../desktop/desktop";
 import { showView } from "../history/history";
-import { createWorkspace } from "../machines/workspace";
+import { MachinesProvider } from "../machines";
+import { createWorkspace, type Workspace } from "../machines/workspace";
+import { SourceProvider, useSourceState } from "../sessions";
 import { showToolsTab } from "../shell/tools-tab";
 import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
+import { TooltipProvider } from "../ui/Tooltip";
+import { Browser } from "./Browser";
 import { reasons, type Snapshot } from "./desktop";
 
 beforeEach(useFastClock);
@@ -49,8 +54,42 @@ async function start(browser?: unknown, session = target.session) {
   return { ...app, workspace };
 }
 
+function PaneOf({ id }: { id: string }) {
+  const state = useSourceState();
+  return <Browser session={state?.sessions.find((session) => session.id === id) ?? null} />;
+}
+
+const paneOf = (workspace: Workspace, browser: unknown, session: string) => (
+  <SourceProvider source={workspace.source}>
+    <MachinesProvider store={workspace.store}>
+      <SetupProvider desktop={readDesktop({ browser })}>
+        <TooltipProvider>
+          <SourceProvider source={workspace.source.forMachine!(target.machine)}>
+            <PaneOf id={target.machine + "/" + session} />
+          </SourceProvider>
+        </TooltipProvider>
+      </SetupProvider>
+    </MachinesProvider>
+  </SourceProvider>
+);
+
+/** The pane alone, for what does not need the rest of the app. */
+async function startPane(browser?: unknown, session = target.session) {
+  const workspace = createWorkspace({});
+  onTestFinished(() => workspace.close());
+  onTestFinished(workspace.store.start());
+  const pane = paneOf(workspace, browser, session);
+  const { unmount } = render(pane);
+  await screen.findByRole("textbox", { name: "Browser address" });
+  const openAgain = () => {
+    unmount();
+    render(pane);
+  };
+  return { user: setupUser(), openAgain };
+}
+
 async function openForward() {
-  const { user } = await start();
+  const { user } = await startPane();
   await waitFor(() => expect(forward().disabled).toBe(false));
   await user.click(forward());
   await waitFor(() => expect(document.activeElement).toBe(input()));
@@ -76,14 +115,13 @@ test("the dialog for a forward refuses what is no port", async () => {
 });
 
 test("a port of the session is forwarded, opened and closed", async () => {
-  const { user } = await start();
+  const { user, openAgain } = await startPane();
   await waitFor(() => expect(forward().disabled).toBe(false));
   await user.click(forward());
   await user.type(input(), "05173{Enter}");
   expect(await screen.findByText(/build-linux:5173 → 127.0.0.1:5173/)).toBeTruthy();
   await user.click(button("Open in browser for port 5173"));
-  act(() => showToolsTab("files"));
-  act(() => showToolsTab("browser"));
+  openAgain();
   await user.click(await screen.findByRole("button", { name: "Close port 5173" }));
   await waitFor(() => expect(screen.queryByText(/127.0.0.1:5173/)).toBeNull());
 });
@@ -107,7 +145,7 @@ test("a new revision wins over a late snapshot and every action stays bound to t
   const request = vi
     .fn(async (args: { action: string }) => (args.action === "list" ? current : 1))
     .mockReturnValueOnce(first.promise);
-  const { user } = await start({
+  const { user } = await startPane({
     request,
     onChange: (fn: typeof notify) => {
       notify = fn;
@@ -233,12 +271,12 @@ const cmd = (action: string) => ({ ...views, action, view: 2, load: 3 });
 const addressField = () =>
   screen.getByRole<HTMLInputElement>("textbox", { name: "Browser address" });
 
-async function startView() {
+async function startView(begin: typeof startPane | typeof start = startPane) {
   let notify!: (event: unknown) => void;
   const request = vi.fn(async (args: { action: string }) =>
     args.action === "list" ? { ...snapshot, ...views } : args.action === "load",
   );
-  const { user } = await start(
+  const { user } = await begin(
     {
       request,
       onChange: () => {},
@@ -311,7 +349,7 @@ test("the keys and buttons of the toolbar act on the page that shows", async () 
 });
 
 test("a dialog over the page takes its place, and its shortcuts wait until the dialog closes", async () => {
-  const { user, request, emit, field } = await startView();
+  const { user, request, emit, field } = await startView(start);
   emit(shown);
   field.focus();
   await user.keyboard("{Control>}k{/Control}");
@@ -419,7 +457,7 @@ test("a pending share can always be turned off and the renderer cannot choose a 
   const request = vi.fn(async (args: { action: string }) =>
     args.action === "list" ? snapshot : undefined,
   );
-  const { user } = await start({
+  const { user } = await startPane({
     request,
     onChange: () => {},
     onView(fn: typeof emit) {
