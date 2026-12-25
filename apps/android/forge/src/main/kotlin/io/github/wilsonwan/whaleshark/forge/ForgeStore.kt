@@ -406,13 +406,7 @@ class ForgeStore(
             return
         val key = FormKey(form.place, ForgeOperation.REVIEW)
         val review = work.drafts.value[key] ?: ForgeForm(key, commit = form.commit)
-        work.pendingReview
-            ?.takeIf {
-                it.place.machine === link &&
-                    it.place.destination.project == project &&
-                    it.place.destination != form.place.destination
-            }
-            ?.let(work::setAside)
+        work.matchReviews(form.place)
         val other = work.pendingReview
         val warning =
             when {
@@ -452,6 +446,7 @@ class ForgeStore(
             return
         val key = FormKey(here, action, thread)
         if (work.reversed(key)) return
+        work.matchReviews(here)
         val pull = selected.pull?.takeIf { here.tab == ForgeTab.PULLS }
         val head = pull?.summary?.headCommit
         val issue = view.detail

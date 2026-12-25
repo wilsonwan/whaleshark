@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 enum class ForgeOperation(
     val label: String,
@@ -269,6 +270,11 @@ class ForgeWork {
         val machine
             get() = row.machine
 
+        val aside
+            get() = row["aside"] == JsonPrimitive(true)
+
+        fun aside(aside: Boolean) = Away(JsonObject(row + ("aside" to JsonPrimitive(aside))), form)
+
         fun at(link: MachineLink, epoch: String) =
             if (form == null) row.form(link, epoch)
             else
@@ -345,11 +351,27 @@ class ForgeWork {
         if (form.lines.isNotEmpty()) names.keys.toList().forEach { retire(it) }
     }
 
-    /** Takes [form] out of the way without losing it. It comes back when no review is open. */
-    internal fun setAside(form: ForgeForm) {
-        if (entries.value[form.key] !== form) return
-        away.value += putAway(form) ?: return
-        entries.value = entries.value - form.key
+    /** Puts the reviews of this project for another sign-in or repository away until it is back. */
+    internal fun matchReviews(place: Place) {
+        val name = names[place.machine] ?: return
+        fun ours(other: Place) =
+            other.machine === place.machine && other.projectPath == place.projectPath
+        fun back(waiting: Away) =
+            waiting.aside &&
+                waiting.machine == name &&
+                waiting.at(place.machine, place.epoch)?.place?.let {
+                    ours(it) && it.destination == place.destination
+                } == true
+        val stray =
+            entries.value.values.filter {
+                it.lines.isNotEmpty() && ours(it.place) && it.place.destination != place.destination
+            }
+        if (stray.isEmpty() && away.value.none(::back)) return
+        away.value =
+            away.value.map { if (back(it)) it.aside(false) else it } +
+                stray.mapNotNull { putAway(it)?.aside(true) }
+        entries.value = entries.value - stray.map { it.key }.toSet()
+        names.keys.toList().forEach { retire(it) }
     }
 
     internal fun start(form: ForgeForm) {
@@ -440,8 +462,11 @@ class ForgeWork {
                 val form =
                     waiting.at(machine, epoch)?.takeIf { it.place.current() } ?: return@filter false
                 val review = form.lines.isNotEmpty()
-                if (form.key in staying || form.key in back || review && reviewing)
-                    return@filter true
+                val own = staying[form.key]
+                val inUse =
+                    form.key in back ||
+                        own != null && (own.touched || stores.any { it.state.value.form === own })
+                if (waiting.aside || inUse || review && reviewing) return@filter true
                 reviewing = reviewing || review
                 back[form.key] = form.copy(draftId = ++version, revision = ++version)
                 false

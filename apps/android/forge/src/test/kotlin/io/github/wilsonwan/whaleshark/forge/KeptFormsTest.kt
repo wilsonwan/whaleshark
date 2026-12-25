@@ -197,7 +197,13 @@ class KeptFormsTest {
         val phone = Phone(this)
         phone.open(ForgeTab.ISSUES, "41")
         val form = phone.write(ForgeOperation.COMMENT) { copy(body = "Only once") }
-        phone.work.unanswered(form)
+        phone.fake.hold("forge.addComment")
+        phone.store.submit(form)
+        runCurrent()
+        phone.fake.drop()
+        runCurrent()
+        assertTrue(phone.work.pending.value.isEmpty())
+        assertFalse(phone.work.drafts.value.values.single().sent)
         phone.restartServer()
         assertTrue(phone.work.drafts.value.values.single().sent)
     }
@@ -236,6 +242,27 @@ class KeptFormsTest {
         phone.store.pend(phone.write(ForgeOperation.LINE) { copy(body = "New") })
         assertEquals(listOf("New"), phone.reviews)
         assertEquals(2, phone.end().size)
+        phone.work.discard(phone.work.pendingReview!!)
+        assertNull(phone.work.pendingReview)
+        phone.work.matchReviews(other)
+        assertEquals(listOf("Earlier"), phone.reviews)
+    }
+
+    @Test
+    fun anEmptyFormDoesNotHideAReviewThatWaits() = runTest {
+        val before = Phone(this)
+        before.open(ForgeTab.PULLS, "42")
+        before.review("Office")
+        val home = Phone(this, name = "home")
+        home.open(ForgeTab.PULLS, "42")
+        val first = home.review("Home")
+        val office = Phone(this, work = home.work)
+        office.open(ForgeTab.PULLS, "42")
+        home.work.load(before.end())
+        office.form(ForgeOperation.REVIEW)
+        office.store.cancelForm()
+        home.work.discard(first)
+        assertEquals(listOf("Office"), home.reviews)
     }
 
     @Test
