@@ -37,6 +37,7 @@ private class Linking(private val test: TestScope, val id: String, val name: Str
     val to = linkedMapOf<String, String>()
     val from = linkedMapOf<String, String>()
     val out = linkedSetOf<String>()
+    var address = Address("$name.example", 2222)
     var hostKeys = listOf(HostKey("ssh-ed25519", id.encodeToByteArray()))
     var admission =
         """{"state":"admitted","user":"sam","addresses":[{"address":"10.0.0.9","port":22}]}"""
@@ -134,7 +135,7 @@ private class Linking(private val test: TestScope, val id: String, val name: Str
 
     fun own() =
         OwnComputer("at-$id", id, name, fake) {
-            WayThere(listOf(Address("$name.example", 2222)), hostKeys)
+            WayThere(listOf(address), hostKeys)
         }
 }
 
@@ -522,6 +523,66 @@ class LinkedComputersTest {
         repeat(3) { home.lamp.tell() }
         phone.run()
         assertEquals(3, home.lamp.calls("join").size)
+    }
+
+    private fun aLostComputerIsToldOfAgain(state: String) = runTest {
+        val (home, phone) = linked()
+        home.lamp.toState = state
+        repeat(3) { home.lamp.tell() }
+        phone.run()
+        assertEquals(2, home.lamp.calls("join").size)
+        home.desk.fake.drop()
+        home.desk.address = Address("192.0.2.99", 22)
+        home.desk.fake.connect()
+        phone.run()
+        assertEquals(3, home.lamp.calls("join").size)
+        assertTrue("192.0.2.99" in home.lamp.calls("join").last().toString())
+        repeat(3) { for (one in home.all) one.tell() }
+        phone.run()
+        assertEquals(3, home.lamp.calls("join").size)
+        assertEquals(mapOf(DESK to KEY), home.lamp.to)
+    }
+
+    @Test
+    fun aLinkedComputerThatCannotBeReachedIsToldOfAgainOnceForEachPairOfConnections() =
+        aLostComputerIsToldOfAgain("unreachable")
+
+    @Test
+    fun aLinkedComputerWithAnotherHostKeyIsToldOfAgainOnceForEachPairOfConnections() =
+        aLostComputerIsToldOfAgain("other-key")
+
+    @Test
+    fun aLineThatOpensWhileThePhoneAsksIsLeftAlone() = runTest {
+        val (home, phone) = linked()
+        val admitted = home.desk.fake.stall("computerLinks.admit")
+        home.lamp.toState = "unreachable"
+        home.lamp.tell()
+        phone.run()
+        home.lamp.toState = "open"
+        home.lamp.tell()
+        admitted.complete(Unit)
+        phone.run()
+        assertEquals(2, home.desk.calls("admit").size)
+        assertEquals(1, home.lamp.calls("join").size)
+        assertEquals(emptyMap<String, List<JoinProblem>>(), phone.picture.failed)
+    }
+
+    @Test
+    fun aLostComputerIsNotToldOfWithoutAPressOrAConfirmationOnThisPhone() = runTest {
+        val home = Home(this)
+        home.lamp.uses = true
+        home.lamp.to[DESK] = KEY
+        home.lamp.toState = "unreachable"
+        home.desk.takes = true
+        home.desk.from[LAMP] = KEY
+        val (_, phone) = connected(home)
+        home.nothingLinked()
+        phone.linked.confirm(setOf(SwitchAt(LAMP, LinkSwitch.USES)))
+        phone.run()
+        home.nothingLinked()
+        phone.linked.confirm(setOf(SwitchAt(DESK, LinkSwitch.TAKES)))
+        phone.run()
+        assertEquals(1, home.lamp.calls("join").size)
     }
 
     @Test
