@@ -12,8 +12,9 @@ import {
 } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
 
+/** Fits where the protocol takes the id of a request too, as a notice about an ask has one. */
 export function newId() {
-  return randomBytes(16).toString("base64url");
+  return randomBytes(16).toString("base64url").replaceAll("_", "-");
 }
 
 type Row = Record<string, SQLOutputValue>;
