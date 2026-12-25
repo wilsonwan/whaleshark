@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
-import type { DeviceSetup, DeviceToolsOffer, EmulatorSettings } from "@whaleshark/protocol";
+import {
+  inSize,
+  type DeviceSetup,
+  type DeviceToolsOffer,
+  type EmulatorSettings,
+} from "@whaleshark/protocol";
 import type { Outcome } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { Progress } from "../ui/Progress";
 import type { DevicePort } from "./source";
-import { inSize, timeLeft } from "./words";
+import { timeLeft } from "./words";
 
 function useOffer(port: DevicePort, version: string | undefined, isWanted: boolean) {
   const [answer, setAnswer] = useState<{

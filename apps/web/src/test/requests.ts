@@ -18,6 +18,20 @@ export function approvalRequest(id = "r1", fields: Partial<Request & { kind: "ap
   } satisfies Request;
 }
 
+/** An agent asks for the Android tools. */
+export const toolsRequest = (id = "r1") =>
+  approvalRequest(id, {
+    title: "Install the Android tools on office?",
+    more: "This accepts Google’s terms: https://developer.android.com/studio/terms",
+    reason: "To run apps, office needs Google’s emulator.",
+    subject: { kind: "tool", name: "device_install_tools", input: null },
+    installs: "device-tools",
+    choices: approvalChoices([
+      { id: "accept", label: "Accept and install", allows: true },
+      { id: "later", label: "Not now", allows: false },
+    ]),
+  });
+
 export function questionRequest(id = "r1") {
   return {
     id,

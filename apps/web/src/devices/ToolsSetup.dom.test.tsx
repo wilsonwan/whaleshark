@@ -1,10 +1,10 @@
-import type { DeviceSetup, MethodName } from "@whaleshark/protocol";
-import { act, screen, waitFor } from "@testing-library/react";
+import { inSize, type DeviceSetup, type MethodName } from "@whaleshark/protocol";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test } from "vite-plus/test";
 import { resetToolTabs } from "../test/app";
 import { openDeviceTab, startApp } from "../test/devices";
 import { flush, result } from "../test/server";
-import { inSize, timeLeft } from "./words";
+import { timeLeft } from "./words";
 
 const offer = {
   offer: "offer-1",
@@ -195,4 +195,34 @@ test("a server that installs no other Android offers only those it has", async (
   await at.user.click(screen.getByRole("button", { name: "New emulator" }));
   await screen.findByRole("dialog", { name: "New emulator" });
   expect(screen.queryByRole("combobox")).toBeNull();
+});
+
+test("the progress stands in the conversation while the agent waits for the tools", async () => {
+  const at = await start();
+  await at.list({ ...missing, setup: emulators });
+  const call = {
+    id: "t1",
+    seq: 1,
+    rev: 1,
+    time: 1,
+    kind: "tool",
+    status: "running",
+    duration: null,
+    tool: {
+      kind: "other",
+      name: "mcp__whaleshark__device_install_tools",
+      input: "{}",
+      summary: null,
+      output: null,
+      outputCut: false,
+    },
+  };
+  await at.timeline(call);
+  const conversation = screen.getByRole("region", { name: "Conversation" });
+  const progress = { received: 900_000_000, total: offer.download, secondsLeft: 240 };
+  await at.changed({ ...missing, setup: { ...emulators, progress } });
+  within(conversation).getByText("Installing the Android tools");
+  within(conversation).getByText("0.9 of 2.9 GB, 4 min left");
+  await at.changed({ ...missing, setup: emulators });
+  expect(within(conversation).queryByText("Installing the Android tools")).toBeNull();
 });

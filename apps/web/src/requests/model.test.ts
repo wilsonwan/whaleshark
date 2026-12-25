@@ -1,6 +1,12 @@
 import { describe, expect, test } from "vite-plus/test";
 import type { RequestItem } from "../timeline/model";
-import { approvalRequest, questionRequest, secretRequest, trustRequest } from "../test/requests";
+import {
+  approvalRequest,
+  toolsRequest,
+  questionRequest,
+  secretRequest,
+  trustRequest,
+} from "../test/requests";
 import {
   agentWords,
   approvalChoices,
@@ -126,6 +132,21 @@ describe("how a request ended", () => {
   const questions = details(questionRequest());
   const chose = (label: string, allows: boolean) =>
     endedWords({ details: approval, outcome: "answered", choice: { label, allows } });
+
+  test("says whether the person accepted the Android tools", () => {
+    const tools = details(toolsRequest());
+    const choice = { label: "Accept and install", allows: true };
+    expect(endedWords({ details: tools, outcome: "answered", choice })).toBe(
+      "You accepted the Android tools",
+    );
+    const later = { label: "Not now", allows: false };
+    expect(endedWords({ details: tools, outcome: "answered", choice: later })).toBe(
+      "You did not want the Android tools now",
+    );
+    expect(endedWords({ details: tools, outcome: "cancelled" })).toBe(
+      "The request about the Android tools ended without an answer",
+    );
+  });
 
   test("says what the person did in one sentence", () => {
     expect(chose("Allow once", true)).toBe("You allowed a command once");

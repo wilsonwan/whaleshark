@@ -137,6 +137,7 @@ export function requestDetails(server: ServerRequestDetails): RequestDetails | u
         ...(server.reads !== undefined && { reads: server.reads }),
         ...(server.edits && { edits: server.edits }),
         ...(server.outside && { outside: server.outside }),
+        ...(server.installs && { installs: server.installs }),
         choices: approvalChoices(choices),
       };
     }

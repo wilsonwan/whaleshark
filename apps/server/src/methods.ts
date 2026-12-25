@@ -866,6 +866,7 @@ function serverHandlers(
     devices,
     clock: sessionClock,
     folder: async (session) => (await gitTargets.workingFolder({ session })).path,
+    computer: () => parts.machine.shown.name,
   });
   parts.onStop(() => devices.stop());
   const cleanup = new WorktreeCleanup({

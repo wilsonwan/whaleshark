@@ -1,4 +1,5 @@
-import { goOnFeature, type SessionLinks } from "@whaleshark/protocol";
+import { goOnFeature, installDeviceToolsName, type SessionLinks } from "@whaleshark/protocol";
+import { AgentToolsProgress } from "../devices";
 import { PageHeader } from "../shell";
 import { PicturesSession } from "../pictures";
 import { ReadingSession, ReadingFollower } from "../read-aloud";
@@ -627,6 +628,13 @@ export function Timeline({
   )?.id;
   const actions = useMessageActions(session, lastWritten);
   const since = session.workingSince ?? items.findLast((item) => item.kind === "user")?.time;
+  const isInstallingTools = items.some(
+    (item) =>
+      item.kind === "tool" &&
+      item.status === "running" &&
+      item.tool.kind === "other" &&
+      item.tool.name.endsWith(installDeviceToolsName),
+  );
   const endsInWork = shown.at(-1)?.kind === "work";
   const busy =
     reader.mode !== "Minimal" &&
@@ -756,6 +764,7 @@ export function Timeline({
             </ClockAhead>
             <SendingMessages messages={sending} />
             <WentBack session={session} />
+            {isInstallingTools && <AgentToolsProgress />}
             {indicator}
             <Jobs session={session.id} />
           </div>

@@ -74,6 +74,8 @@ export interface ApprovalDetails {
   edits?: true | undefined;
   /** Every file of `reads` or `edits` is outside the session's folder. */
   outside?: true | undefined;
+  /** A yes accepts the terms of the maker of these tools and installs them. */
+  installs?: "device-tools" | undefined;
   choices: ApprovalChoices;
 }
 
@@ -256,6 +258,7 @@ export function requestGist(details: RequestDetails): string | null {
   switch (details.kind) {
     case "approval": {
       const { subject } = details;
+      if (details.installs) return null;
       if (subject.kind === "command") return subject.command;
       if (subject.kind === "tool") return subject.name;
       return subject.changes.map((change) => change.path).join(", ");
@@ -301,7 +304,8 @@ export function carefulFirst(choices: ApprovalChoices) {
   return { careful: choices.filter((choice) => !choice.allows), lasting, usual };
 }
 
-function approvalWords({ subject }: ApprovalDetails) {
+function approvalWords({ subject, installs }: ApprovalDetails) {
+  if (installs) return "the Android tools";
   if (subject.kind === "command") return "a command";
   return subject.kind === "edit" ? "an edit" : "a tool";
 }
@@ -343,6 +347,8 @@ export function endedWords(record: Exclude<RequestRecord, { outcome: "open" }>):
   if ("choice" in record) {
     const { allows } = record.choice;
     const label = withoutEcho(record.choice);
+    if (record.details.installs)
+      return allows ? "You accepted the Android tools" : "You did not want the Android tools now";
     if (record.instead) return `You denied ${approvalWords(record.details)}: “${record.instead}”`;
     return `You ${allows ? "allowed" : "denied"} ${approvalWords(record.details)}${choiceEnd(label)}`;
   }

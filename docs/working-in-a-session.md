@@ -357,6 +357,11 @@ For an emulator with another version of Android, press **New emulator** and open
 **Android**. It also shows the versions that Google has and how much each is to download. Choose one and
 press **Accept and install**. The emulator is in the list once the download is done.
 
+When an agent needs a device and the tools are missing, it asks you in the conversation. The size and
+Google's terms stand there too. Only you can accept them, also in a session where the agent may do
+everything. The agent waits until the tools are installed, and then goes on. With **Not now** it goes on
+without a device.
+
 Everything goes into the folder `~/.whaleshark/android` on that computer. Whaleshark never changes an
 Android Studio that is there, and uses its tools first. To remove the tools again, delete the emulators
 that you made here, and then that folder.
