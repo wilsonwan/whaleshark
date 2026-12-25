@@ -63,7 +63,6 @@ import type {
   AdapterSession,
   AgentAdapter,
   BackgroundWork,
-  TitleOptions,
   ModelSwitch,
 } from "./adapter.ts";
 import {
@@ -164,7 +163,7 @@ import {
 } from "./cut-off.ts";
 import { copyTitle, filesNewerNote } from "./going-back/words.ts";
 import { firstTitle, prefix } from "./session-title.ts";
-import type { CleanUpResult } from "./title-queue.ts";
+import { TextWriters } from "./text-writers.ts";
 import { TitleQueue } from "./title-queue.ts";
 import type { TitleService } from "./title-api.ts";
 import { TimelineFeed, type TimelineListener } from "./timeline-feed.ts";
@@ -236,7 +235,6 @@ import {
   switchFailed,
   diagnostic,
   lateSwitch,
-  unavailablePullRequestText,
 } from "./session-errors.ts";
 import { type TurnOutcome, settlement, failureCode } from "./turn-outcome.ts";
 import { itemEvents, cutByStop, besideTheTurn, mayChangeFiles } from "./reported-events.ts";
@@ -652,6 +650,7 @@ export class Sessions implements ToolSessions {
   #store: SessionStore;
   #restingLines: RestingLines;
   #titles: TitleQueue;
+  readonly #writers: TextWriters;
   #clock: SessionClock;
   #adapters: Map<string, AgentAdapter>;
   #sessions = new Map<string, Live>();
@@ -749,6 +748,15 @@ export class Sessions implements ToolSessions {
       findPage: (session, page) => this.findPage(session, page),
     });
     this.#adapters = new Map(options.adapters.map((adapter) => [adapter.id, adapter]));
+    this.#writers = new TextWriters(options, {
+      titles: this.#titles,
+      adapter: (id) => this.#adapters.get(id),
+      live: (id) => this.#get(id),
+      firstRequest: (id) => this.#store.firstRequest(id),
+      secrets: () =>
+        [...this.#sessions.values(), ...this.#heldArchived.values()].map((live) => live.secrets),
+      now: () => this.#clock.now(),
+    });
     this.#presence =
       options.presence ?? new WorktreePresence({ clock: this.#clock, log: options.log });
   }
@@ -1488,7 +1496,7 @@ export class Sessions implements ToolSessions {
       );
       if (source) source.delivery = { delivery: "started" };
       if (automatic) {
-        const writer = this.#writer(adapter.id, live.record.project, "title");
+        const writer = this.#writers.writer(adapter.id, live.record.project, "title");
         if (writer && writer.safe(text)) this.#titles.add(params.session, text, now, writer);
         else {
           const choice = this.#options.titleWriter?.();
@@ -5673,159 +5681,21 @@ export class Sessions implements ToolSessions {
     this.#options.log(`A ${trigger} compaction of session ${sessionId} ended as ${status}`);
   }
 
-  #safeText(text: string, agent?: string, project?: string) {
-    if (agent || project) {
-      const stored = new GivenSecrets();
-      try {
-        const agentValues = agent ? this.#options.variables?.(agent) : undefined;
-        const projectValues = project ? this.#options.projectVariables?.(project) : undefined;
-        stored.addVariables(0, [
-          ...(agentValues?.secrets ?? []),
-          ...(projectValues?.secrets ?? []),
-        ]);
-      } catch {
-        return false;
-      }
-      if (stored.scrub(text) !== text) return false;
-    }
-    for (const sessions of [this.#sessions, this.#heldArchived]) {
-      for (const { secrets } of sessions.values()) if (secrets.scrub(text) !== text) return false;
-    }
-    return true;
-  }
-
-  #writer(
-    agent: string | undefined,
-    project: string | undefined,
-    operation: "title" | "branchName" | "pullRequestText" | "commitText" | "cleanUp",
-    instructions = "",
-  ) {
-    const choice = this.#options.titleWriter?.();
-    if (choice === "api") {
-      const write = this.#options.titleApi?.writer(operation, instructions);
-      const safe = (text: string) => this.#safeText(text, agent, project);
-      const title = async ({ text, signal }: TitleOptions) => {
-        signal.throwIfAborted();
-        if (!write || !safe(text) || (instructions && !safe(instructions))) throw new Error();
-        try {
-          return await write(text, signal);
-        } catch (error) {
-          if (error instanceof MethodError && !signal.aborted) this.#options.log(error.message);
-          throw error;
-        }
-      };
-      return { id: undefined, title, safe, different: true };
-    }
-    const id = choice?.agent ?? agent;
-    if (!id) return;
-    const adapter = this.#adapters.get(id);
-    if (!adapter) return;
-    const branch = adapter.branchName?.bind(adapter);
-    const write =
-      operation === "branchName"
-        ? branch && ((options: TitleOptions) => branch({ ...options, instructions }))
-        : adapter[operation]?.bind(adapter);
-    if (!write) return;
-    const different = id !== agent;
-    const safe = (text: string) =>
-      different
-        ? this.#safeText(text, agent, project)
-        : operation !== "cleanUp" || this.#safeText(text);
-    const title = async (options: TitleOptions) => {
-      if (choice) {
-        const { env, clean, signal } = options;
-        signal.throwIfAborted();
-        const check = await Promise.race([
-          new Promise<never>((_, reject) => {
-            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-          }),
-          this.#options.writerChecks?.get(adapter) ?? adapter.check({ env, clean, signal }),
-        ]);
-        signal.throwIfAborted();
-        if (check.state !== "ready" || !safe(options.text) || (instructions && !safe(instructions)))
-          throw new Error();
-      }
-      const request = {
-        ...options,
-        ...(choice?.model && { model: choice.model }),
-        ...(choice?.thinkingLevel && { thinkingLevel: choice.thinkingLevel }),
-      };
-      return write(request);
-    };
-    return { id, title, safe, different };
-  }
-
   dictationWriter(agent?: string, project?: string) {
-    const writer = this.#writer(agent, project, "cleanUp");
-    if (!writer) return;
-    const { safe } = writer;
-    return {
-      safe,
-      submit: (
-        text: string,
-        sent: number,
-        signal: AbortSignal,
-        complete: (result: CleanUpResult) => void,
-        finishDeadline = Infinity,
-      ) =>
-        this.#titles.cleanUp(
-          text,
-          sent,
-          writer.title,
-          { signal, safe, complete, finishDeadline },
-          writer.id,
-        ),
-    };
+    return this.#writers.dictation(agent, project);
   }
 
   pullRequestWriter(session: string) {
-    const writer = this.#gitWriter(session, "pullRequestText");
-    if (!writer.offered()) throw unavailablePullRequestText();
-    return writer;
+    return this.#writers.pullRequest(session);
   }
 
   commitWriter(session: string) {
-    return this.#gitWriter(session, "commitText");
-  }
-
-  #gitWriter(session: string, operation: "pullRequestText" | "commitText") {
-    const { record, secrets } = this.#get(session);
-    const { agent, title, worktree, project } = record;
-    let redacted = false;
-    return {
-      title,
-      worktree: worktree?.folder,
-      request: this.#store.firstRequest(session),
-      offered: () => !!this.#writer(agent, project, operation),
-      scrub: (text: string) => {
-        const clean = secrets.scrub(text);
-        redacted ||= clean !== text;
-        return clean;
-      },
-      write: (text: string, startedAt: number) => {
-        const writer = this.#writer(agent, project, operation);
-        if (!writer) {
-          if (operation === "pullRequestText") throw unavailablePullRequestText();
-          return Promise.resolve(undefined);
-        }
-        if ((writer.different && redacted) || !writer.safe(text)) return Promise.resolve(undefined);
-        const kind = operation === "commitText" ? "commit" : "pull_request";
-        return this.#titles.gitText(kind, text, startedAt, writer.title, writer.id);
-      },
-    };
+    return this.#writers.commit(session);
   }
 
   /** Undefined without an answer, also when the agent cannot name a branch. It never rejects. */
-  async branchName(
-    agent: string,
-    project: string,
-    hint: string,
-    instructions: string,
-    signal: AbortSignal,
-  ) {
-    const writer = this.#writer(agent, project, "branchName", instructions);
-    if (!writer || !writer.safe(hint) || !writer.safe(instructions)) return undefined;
-    return this.#titles.branchName(hint, this.#clock.now(), writer.title, signal, writer.id);
+  branchName(...params: Parameters<TextWriters["branchName"]>) {
+    return this.#writers.branchName(...params);
   }
 
   givenBase(session: string) {
