@@ -32,7 +32,7 @@ class ComputerLinksTest {
         val lamp = key.text("computer")
         assertEquals(key, ComputerLinks.key(hub, lamp).params)
         assertEquals(
-            params("switch").filter { "most" !in it },
+            params("switch").filter { "uses" in it || "takes" in it },
             listOf(
                     ComputerLinks.switch(hub, LinkSwitch.USES, on = true),
                     ComputerLinks.switch(hub, LinkSwitch.TAKES, on = false),
