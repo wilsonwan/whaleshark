@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import type { Entity, FavoriteModel } from "@whaleshark/protocol";
 import { createServerSource } from "../sessions/server-source";
 import { connectedState, fakeServer, flush, machine, result } from "../test/server";
@@ -17,7 +18,9 @@ import { showView } from "../history/history";
 import { createMockSource, sampleSettings } from "../sessions/mock";
 import { type Session, noCapabilities, type Agent, type Model } from "../sessions";
 
-test("searches, favorites and starts with the selected model, effort, speed and permissions", async () => {
+beforeEach(useFastClock);
+
+async function openAgents() {
   const agents: Agent[] = ["codex", "pi", "antigravity"].map((id) => ({
     id,
     name: id,
@@ -54,6 +57,11 @@ test("searches, favorites and starts with the selected model, effort, speed and 
   const { user } = renderApp({ source });
   const button = (name: string) => screen.getByRole("button", { name });
   await user.click(await screen.findByRole("button", { name: /Agent and model, codex Large/ }));
+  return { user, start, button };
+}
+
+test("agents stand in order, a search finds models, and Fast mode shows only for a model that has it", async () => {
+  const { user, button } = await openAgents();
   expect(screen.getAllByRole("button", { name: /^(antigravity|codex|pi)$/ })).toEqual([
     button("antigravity"),
     button("codex"),
@@ -67,6 +75,10 @@ test("searches, favorites and starts with the selected model, effort, speed and 
   expect(button("Fast mode")).toBeTruthy();
   await user.type(screen.getByRole("searchbox"), "large");
   expect(screen.queryByRole("button", { name: "Small" })).toBeNull();
+});
+
+test("a session starts with a favorite model and the chosen effort, speed and permissions", async () => {
+  const { user, start, button } = await openAgents();
   await user.click(button("Favorite Large"));
   await user.click(button("pi"));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Fast mode" })).toBeNull());

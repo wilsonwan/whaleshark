@@ -440,7 +440,7 @@ export class Terminals {
     if (ofTarget.length >= maxTerminalsPerTarget) {
       throw new MethodError(
         errorCode.tooManyTerminals,
-        `This ${targetKind(target)} already has ${maxTerminalsPerTarget} terminals, its most. Close one first.`,
+        `This ${target.project === undefined ? "session" : "folder"} already has ${maxTerminalsPerTarget} terminals, its most. Close one first.`,
       );
     }
     const names = new Set(ofTarget.map(({ terminal }) => terminal.name));

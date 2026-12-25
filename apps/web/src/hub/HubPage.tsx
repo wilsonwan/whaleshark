@@ -15,6 +15,7 @@ import type { NamedComputer } from "./choice";
 import type { HubComputers, HubPicture } from "./computers";
 import { useChosenHub, useHub, useHubPicture } from "./context";
 import { EndsWay } from "./EndsWay";
+import { Linked } from "./Linked";
 import { Reaching } from "./Reaching";
 import { asHub, candidates, endsWay, placesOf, throughHub, type Place } from "./words";
 import { UpdateHere, UpdateOf } from "../connection";
@@ -50,6 +51,10 @@ export function HubPage({ guests }: { guests?: ReactNode }) {
         <Words>
           When it leads to your computers: which device reaches which computer, when, and how much
           goes through. Never what it is, because only the two of them can read it.
+        </Words>
+        <Words>
+          When your computers work for each other: which two are connected, when, and how much goes
+          through. It cannot start, read or change anything there.
         </Words>
       </SettingsGroup>
       {hub ? <TurnOff hub={hub} /> : null}
@@ -95,6 +100,7 @@ function Hub({ hub, guests }: { hub: HubComputers; guests: ReactNode }) {
           />
           <Computers hub={hub} computer={used} picture={picture} />
           <Reaching hub={hub} computer={used} picture={picture} />
+          <Linked hub={hub} computer={used} picture={picture} />
           {guests}
         </>
       ) : null}

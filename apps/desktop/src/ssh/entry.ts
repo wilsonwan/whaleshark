@@ -14,7 +14,7 @@ import { windowsIdentityMessage } from "../../../../packages/ssh-identity/window
 import { randomBytes } from "node:crypto";
 import { linux, type Platform } from "../platform";
 import { isIP, isIPv6 } from "node:net";
-import { sameWay, type LearnedWay } from "./ways";
+import { sameWay, type LearnedWay } from "../../../../packages/ways/src/ways";
 
 const expectedSchema = listedComputerSchema.pick({ name: true, hostKeys: true });
 export type ExpectedComputer = Pick<ListedComputer, "name" | "hostKeys">;

@@ -3,7 +3,10 @@ package io.github.wilsonwan.whaleshark.sessions
 import io.github.wilsonwan.whaleshark.protocol.DEVICES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_INPUT
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_MAKE
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_PAIR
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_PHONES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_START
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_TOOLS
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
 import io.github.wilsonwan.whaleshark.protocol.Event
 import java.nio.ByteBuffer
@@ -54,24 +57,70 @@ class ScriptedDevices(private val machine: FakeMachine) {
         private set
 
     /** The computer runs emulators, and makes those with these [versions]. */
-    fun offerEmulators(vararg versions: String, problem: String? = null) {
+    fun offerEmulators(
+        vararg versions: String,
+        problem: String? = null,
+        hasMore: Boolean = false,
+    ) {
         machine.features = machine.features + DEVICE_START + DEVICE_MAKE
         emulators = buildJsonObject {
             put("atOnce", 1)
             put("memory", 32L * 1024 * 1024 * 1024)
             if (problem != null) put("problem", problem)
             put("versions", JsonArray(versions.map(::JsonPrimitive)))
+            if (hasMore) put("hasMoreVersions", true)
         }
         for (method in listOf("devices.stop", "devices.delete", "devices.setAtOnce")) machine
             .answers(method) { JsonObject(emptyMap()) }
     }
 
+    /** The server lists real phones, and with [pairs] takes the code that one shows. */
+    fun offerPhones(pairs: Boolean = true) {
+        machine.features = machine.features + DEVICE_PHONES
+        if (pairs) machine.features = machine.features + DEVICE_PAIR
+    }
+
+    private var tools = "ready"
+    private var setup: JsonObject? = null
+
+    /** The server installs what [lacks] says, which is everything when [hasNone]. */
+    fun offerTools(
+        lacks: String? = "emulators",
+        hasNone: Boolean = false,
+        terms: String = "Be nice.",
+    ) {
+        machine.features = machine.features + DEVICE_TOOLS
+        if (hasNone) tools = "missing"
+        setup = lacks?.let { buildJsonObject { put("for", it) } }
+        machine.answers("devices.toolsOffer") {
+            buildJsonObject {
+                put("offer", "offer-1")
+                put("download", 2_900_000_000)
+                put("disk", 14_000_000_000)
+                put("terms", terms)
+            }
+        }
+        for (method in listOf("devices.installTools", "devices.cancelTools")) machine.answers(
+            method
+        ) {
+            JsonObject(emptyMap())
+        }
+    }
+
+    /** Says how far an installation is, or with null that the computer lacks nothing. */
+    suspend fun installs(next: JsonObject?) {
+        setup = next
+        if (next == null) tools = "ready"
+        tell()
+    }
+
     private fun JsonObject.transfer() = getValue("transfer").jsonPrimitive.long
 
     private fun list() = buildJsonObject {
-        put("tools", "ready")
+        put("tools", tools)
         put("devices", JsonArray(rows.values.toList()))
         emulators?.let { put("emulators", it) }
+        setup?.let { put("setup", it) }
     }
 
     fun add(

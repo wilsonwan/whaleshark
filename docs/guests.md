@@ -30,7 +30,7 @@ choose **New link**. The old one then ends. There can be ten links at one time.
 
 - The title of the session, what you write and what the agent answers.
 - One line for each step, such as "Ran a command" or "Edited src/kite.ts". A line can have the name of a
-  file in the project, but never what is in the file, the command or its output.
+  file in the folder, but never what is in the file, the command or its output.
 
 A guest cannot write, answer a question, open a file or see another session.
 

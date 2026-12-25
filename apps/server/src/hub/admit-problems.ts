@@ -19,16 +19,16 @@ type Reason =
   | "no-keys"
   | "refused";
 
-/** Says why the hub `name` cannot take another computer, and what helps. */
+/** Says why `name` cannot let another computer in, and what helps. */
 export const admitProblem =
-  (name: string, user: string, home: string) =>
+  (name: string, user: string, home: string, reached = "the hub") =>
   (reason: Reason): AdmitProblem => {
     switch (reason) {
       case "user":
         return { message: `Whaleshark cannot connect to the user name ${user} on ${name}.` };
       case "no-ssh": {
         const { command } = noSsh(name, undefined);
-        const message = `No SSH server is running on ${name}, and other computers reach the hub over SSH.`;
+        const message = `No SSH server is running on ${name}, and other computers reach ${reached} over SSH.`;
         return command
           ? { message: `${message} Run this command there, then try again.`, command }
           : { message: `${message} Install and start OpenSSH there, then try again.` };

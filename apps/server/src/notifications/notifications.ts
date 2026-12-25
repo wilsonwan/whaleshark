@@ -34,6 +34,8 @@ export function observeNotifications(
   ownTurnEnded: (session: string) => boolean = () => false,
 ) {
   const standing = new Map<string, Notification>();
+  /** The questions of a coordinator that notifications are about, as no session has them open. */
+  const asked = new Set<string>();
   function make(key: string, about: string, notification: Notification, request: string) {
     standing.set(key, notification);
     if (standing.size > maxStandingNotifications) {
@@ -65,6 +67,9 @@ export function observeNotifications(
         ownTurnEnded(session),
       );
       if (decision === undefined) return;
+      const about = standing.get(key)?.request?.id;
+      if (decision === "end" && about !== undefined && asked.has(about) && current.data.unread)
+        return;
       standing.delete(key);
       if (decision === "end") return;
       const kind = decision.request ? quote(decision.request.kind, maxRequestKindLength) : "none";
@@ -96,6 +101,22 @@ export function observeNotifications(
       for (const [key, { session, schedule, at }] of standing)
         if ((session ?? schedule) === undefined && at < oldest) standing.delete(key);
       return { epoch: directory.epoch, notifications: [...standing.values()].filter(reads) };
+    },
+    /** Makes a notification that the state of the session does not show. */
+    about(session: string, notice: Pick<Notification, "cause" | "request">) {
+      const own = directory.get("session", session)?.data.request?.id;
+      if (notice.request && notice.request.id !== own) asked.add(notice.request.id);
+      make(
+        sessionKey(session),
+        `session ${quote(session, maxEntityIdLength)}`,
+        { id: randomUUID(), session, ...notice, at: clock.now() },
+        notice.request ? quote(notice.request.kind, maxRequestKindLength) : "none",
+      );
+    },
+    answered(session: string, request: string) {
+      asked.delete(request);
+      if (standing.get(sessionKey(session))?.request?.id === request)
+        standing.delete(sessionKey(session));
     },
     say(notice: GuestNotice | ChangeNotice) {
       make(

@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onNodeWithText
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.MAX_BUILD_PART_BYTES
@@ -21,6 +22,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertArrayEquals
@@ -151,6 +153,12 @@ class BuildCardTest : ShellFixture() {
     private fun count(name: String) =
         compose.onAllNodes(hasTestTag(name)).fetchSemanticsNodes().size
 
+    private fun canInstall() =
+        compose
+            .onAllNodes(hasTestTag("install-build") and isEnabled())
+            .fetchSemanticsNodes()
+            .isNotEmpty()
+
     private fun line(text: String) = tag("build-line").assertTextEquals(text)
 
     @Test
@@ -197,6 +205,22 @@ class BuildCardTest : ShellFixture() {
         tap("open-build")
         settle()
         assertEquals(listOf("b1" to "phone-1"), fake.builds.opened)
+    }
+
+    @Test
+    fun anEmulatorThatCannotBeUsedIsNotOffered() = runTest {
+        enter()
+        assertEquals(1, count("open-build"))
+        fake.devices.has(PIXEL, "isStopping" to JsonPrimitive(true))
+        settle()
+        assertEquals(0, count("open-build"))
+        fake.devices.has(PIXEL, "isStopping" to null)
+        settle()
+        assertEquals(1, count("open-build"))
+        fake.devices.offerEmulators(problem = "kvm-closed")
+        fake.devices.becomes(PIXEL, "off")
+        settle()
+        assertEquals(0, count("open-build"))
     }
 
     @Test
@@ -321,7 +345,7 @@ class BuildCardTest : ShellFixture() {
         assertEquals(null, found.await())
         assertTrue(known.all.isEmpty())
         installs.answered(1, BuildAnswer.Cancelled)
-        until { count("install-build") == 1 && !installs.closing }
+        until { canInstall() && !installs.closing }
         assertEquals(1, count("build-closes"))
         tap("install-build")
         until { phone.committed.size == 2 }

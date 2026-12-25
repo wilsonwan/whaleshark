@@ -166,7 +166,7 @@ describe("files.list", () => {
     const h = harness();
     expect(await failure(h.list(undefined, "nobody"))).toEqual({
       code: errorCode.notFound,
-      message: "No project has this id.",
+      message: "No folder has this id.",
     });
     const gone = join(h.root, "gone");
     mkdirSync(gone);

@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.DEVICES
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_PHONES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
 import io.github.wilsonwan.whaleshark.protocol.Device
 import io.github.wilsonwan.whaleshark.protocol.DeviceChange
@@ -14,6 +15,7 @@ import io.github.wilsonwan.whaleshark.protocol.DeviceInputs
 import io.github.wilsonwan.whaleshark.protocol.DeviceKind
 import io.github.wilsonwan.whaleshark.protocol.DeviceList
 import io.github.wilsonwan.whaleshark.protocol.DeviceState
+import io.github.wilsonwan.whaleshark.protocol.DeviceTools
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.LEFT_OUT_EVENT
 import io.github.wilsonwan.whaleshark.protocol.readDeviceChange
@@ -44,7 +46,7 @@ internal fun DeviceList.movedSince(before: DeviceList?): Map<String, String> {
 }
 
 /** The devices of a computer, and which of them the page of each session shows. */
-internal class DeviceBook(private val machine: MachineSessions) {
+internal class DeviceBook(val machine: MachineSessions) {
     private val calls = machine.actions.devices
     private val ownMark by lazy(::readOwnMark)
     private var source by mutableStateOf<Connected?>(null)
@@ -62,6 +64,7 @@ internal class DeviceBook(private val machine: MachineSessions) {
     val awaited = mutableStateMapOf<String, String>()
 
     val emulators = EmulatorDesk(machine, this)
+    val phones = PhoneDesk(machine)
 
     /** Every device there was, also after it stopped. */
     private val known = mutableStateMapOf<String, Device>()
@@ -74,6 +77,12 @@ internal class DeviceBook(private val machine: MachineSessions) {
 
     /** Whether [list] is what the server says now. */
     fun isLive(connection: Connected?) = connection != null && connection === source
+
+    /** Whether a real phone can be connected to the computer now. */
+    fun takesPhones(connection: Connected?) =
+        isLive(connection) &&
+            DEVICE_PHONES in connection?.features.orEmpty() &&
+            list?.tools == DeviceTools.READY
 
     /** The devices whose screen can be seen now. */
     fun ready(connection: Connected?) =
@@ -116,10 +125,11 @@ internal class DeviceBook(private val machine: MachineSessions) {
         awaited.remove(session)
     }
 
-    /** The way to the page of [session], or null where no device runs and none can be started. */
+    /** The way to the page of [session], or null where no device runs and none can be added. */
     fun way(session: String, connection: Connected?, openPage: () -> Unit): DeviceWay? {
         val ready = ready(connection)
-        if (ready.isEmpty() && (!isLive(connection) || list?.emulators == null)) return null
+        val canMake = isLive(connection) && (list?.emulators ?: list?.setup) != null
+        if (ready.isEmpty() && !canMake && !takesPhones(connection)) return null
         val used = ready.find { it.use?.session == session }
         val only = used ?: ready.singleOrNull { it.kind == DeviceKind.EMULATOR }
         return DeviceWay(if (only != null) "Device" else "Devices", ready.isNotEmpty()) {

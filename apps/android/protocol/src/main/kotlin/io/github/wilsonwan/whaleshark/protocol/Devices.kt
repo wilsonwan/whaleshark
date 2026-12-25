@@ -89,7 +89,7 @@ enum class DeviceConnection {
 /**
  * [version] is that of its system, where it is known. An app that runs on the device itself finds
  * it by its [mark]. Only a real phone has a [connection], and [isAsleep] while its screen is off,
- * which the next input turns on.
+ * which the next input turns on. It [needsUsbRules] when the Linux of the computer keeps it away.
  *
  * The rest is only on emulators. One that is off can wait to start until the device [waitsFor]
  * stops, or still shut down while it [isStopping]. The server changes and deletes only one that has
@@ -112,16 +112,19 @@ data class Device(
     val failure: EmulatorFailure? = null,
     val isStopping: Boolean = false,
     val settings: EmulatorSettings? = null,
+    val needsUsbRules: Boolean = false,
 )
 
 /**
  * The [devices] are in the order to show them. The [emulators] are null where the computer has no
- * program that runs them, or the server does not start them.
+ * program that runs them, or the server does not start them. The [setup] says what the server can
+ * install or installs now.
  */
 data class DeviceList(
     val tools: DeviceTools,
     val devices: List<Device>,
     val emulators: Emulators? = null,
+    val setup: DeviceSetup? = null,
 )
 
 /** What an event says of the devices. */
@@ -185,6 +188,7 @@ private fun readDevice(f: Fields): Device {
         readEmulatorFailure(f),
         f.isTrue("isStopping"),
         readEmulatorSettings(f),
+        f.textOrNull("problem") == "usb-rules",
     )
 }
 
@@ -196,6 +200,9 @@ private fun readDevices(f: Fields) =
         f.list("devices", max = MAX_DEVICES, read = ::readDevice),
         f.optional("emulators") { value, path ->
             readEmulators(Fields(readObject(value, path), path))
+        },
+        f.optional("setup") { value, path ->
+            readDeviceSetup(Fields(readObject(value, path), path))
         },
     )
 
@@ -213,6 +220,11 @@ object DeviceMethods {
     val change = SessionMethod("devices.change", ::readId)
     val delete = SessionMethod("devices.delete") { Unit }
     val setAtOnce = SessionMethod("devices.setAtOnce") { Unit }
+    val pair =
+        SessionMethod("devices.pair") {
+            it.known<PhonePairing>("state") ?: invalid(it.at("state"), "expected how far it is")
+        }
+    val connect = SessionMethod("devices.connect") { Unit }
 }
 
 internal val deviceReaders =

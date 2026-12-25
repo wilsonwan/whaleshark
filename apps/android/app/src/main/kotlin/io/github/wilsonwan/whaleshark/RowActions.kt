@@ -45,6 +45,8 @@ private val MORNING = LocalTime.of(9, 0)
 internal enum class RowAction(val label: String, val icon: ImageVector) {
     PIN("Pin", LineIcons.pin),
     UNPIN("Unpin", LineIcons.pin),
+    KEEP("Keep in the list", LineIcons.messagesSquare),
+    RELEASE("Take out of the list", LineIcons.messagesSquare),
     RENAME("Rename", LineIcons.pencil),
     READ("Mark as read", LineIcons.circleCheck),
     UNREAD("Mark as unread", LineIcons.circleDot),
@@ -54,12 +56,18 @@ internal enum class RowAction(val label: String, val icon: ImageVector) {
     UNARCHIVE("Unarchive", LineIcons.archive),
 }
 
-internal fun EntityData.Session.choices(section: Section) = buildList {
-    if (section != Section.SNOOZED && section != Section.ARCHIVED)
+/** [keeps] says whether the server can put the session of a run among the person's own. */
+internal fun SessionRow.choices(section: Section, keeps: Boolean = false) = buildList {
+    if (keeps && run?.session == id) add(if (run.kept) RowAction.RELEASE else RowAction.KEEP)
+    addAll(session.choices(section, own = owner == null))
+}
+
+internal fun EntityData.Session.choices(section: Section, own: Boolean = true) = buildList {
+    if (own && section != Section.SNOOZED && section != Section.ARCHIVED)
         add(if (pinnedAt == null) RowAction.PIN else RowAction.UNPIN)
     add(RowAction.RENAME)
     add(if (unread) RowAction.READ else RowAction.UNREAD)
-    if (section == Section.SESSIONS) add(RowAction.SNOOZE)
+    if (own && section == Section.SESSIONS) add(RowAction.SNOOZE)
     if (section == Section.SNOOZED) add(RowAction.WAKE)
     if (section == Section.SESSIONS || section == Section.SNOOZED) add(RowAction.ARCHIVE)
     if (section == Section.ARCHIVED) add(RowAction.UNARCHIVE)
@@ -72,6 +80,7 @@ internal class RowTarget(
     val row: SessionRow,
     val section: Section,
 ) {
+    val keeps = KEEP_RUNS in connection.features
     var used = false
 }
 
@@ -153,11 +162,12 @@ internal class RowActions(
             if (target.machine !== machine || machine.connection !== target.connection) return false
             val directory = machine.link.directory.snapshot.value
             if (directory.cursor?.epoch != target.epoch) return false
-            val session = directory.session(id)?.data as? EntityData.Session ?: return false
+            val row = directory.session(id)?.let(directory::sessionRow) ?: return false
+            val session = row.session
             val time = now()
             if (
                 session.section(time) != target.section ||
-                    action !in session.choices(target.section)
+                    action !in row.choices(target.section, target.keeps)
             )
                 return false
             return when (action) {
@@ -187,6 +197,8 @@ internal class RowActions(
                         when (action) {
                             RowAction.PIN,
                             RowAction.UNPIN -> pin(id, action == RowAction.PIN)
+                            RowAction.KEEP,
+                            RowAction.RELEASE -> keep(id, action == RowAction.KEEP)
                             RowAction.RENAME -> rename(id, title)
                             RowAction.READ -> markRead(id)
                             RowAction.UNREAD -> markUnread(id)

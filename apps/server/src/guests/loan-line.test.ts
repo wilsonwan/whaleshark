@@ -39,6 +39,7 @@ let log: string[];
 let line: LoanLine;
 let ended: number;
 let order: string[];
+let addresses: { address: string; port: number }[];
 
 beforeEach(() => {
   clock = new TestClock();
@@ -47,10 +48,11 @@ beforeEach(() => {
   log = [];
   ended = 0;
   order = [];
+  addresses = [{ address: "192.0.2.1", port: 22 }];
   line = new LoanLine({
     clock,
     log: (text) => log.push(text),
-    way: () => ({ user: "sam", folder: "/", addresses: [{ address: "192.0.2.1", port: 22 }] }),
+    way: () => ({ user: "sam", folder: "/", addresses }),
     wanted: (want) => wants.push(want),
     ready: () => {},
     ended: () => {
@@ -199,4 +201,27 @@ test("a person who lends does not wait for the end of a pause", async () => {
   line.use(true, { soon: true });
   clock.advance(0);
   expect(started).toHaveLength(2);
+});
+
+test.each([
+  ["and the other one is silent", false, pausesMs[0]!],
+  ["and at the other one too", true, restMs],
+])("another computer at one address of the hub, %s", async (_name, isOtherToo, pause) => {
+  addresses = ["10.98.7.1", "100.99.98.97"].map((address) => ({ address, port: 22 }));
+  await begin();
+  const end = async (says: string) => {
+    ssh().stderr.write(says);
+    await settle(5);
+    ssh().end();
+    await settle(5);
+  };
+  await end("Host key verification failed.\n");
+  await end(isOtherToo ? "Host key verification failed.\n" : "");
+  if (!isOtherToo) await end("");
+  const tries = started.length;
+  expect(line.state).toBe("other-key");
+  clock.advance(pause - 1);
+  expect(started).toHaveLength(tries);
+  clock.advance(1);
+  expect(started).toHaveLength(tries + 1);
 });

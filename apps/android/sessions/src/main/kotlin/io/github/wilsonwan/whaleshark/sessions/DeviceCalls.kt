@@ -5,12 +5,18 @@ import io.github.wilsonwan.whaleshark.protocol.DeviceQuality
 import io.github.wilsonwan.whaleshark.protocol.EmulatorSettings
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.attachDevice
+import io.github.wilsonwan.whaleshark.protocol.cancelDeviceTools
 import io.github.wilsonwan.whaleshark.protocol.changeEmulator
+import io.github.wilsonwan.whaleshark.protocol.connectPhone
 import io.github.wilsonwan.whaleshark.protocol.createEmulator
 import io.github.wilsonwan.whaleshark.protocol.deleteEmulator
 import io.github.wilsonwan.whaleshark.protocol.detachDevice
 import io.github.wilsonwan.whaleshark.protocol.giveDeviceBack
+import io.github.wilsonwan.whaleshark.protocol.installDeviceTools
 import io.github.wilsonwan.whaleshark.protocol.listDevices
+import io.github.wilsonwan.whaleshark.protocol.listMoreVersions
+import io.github.wilsonwan.whaleshark.protocol.offerDeviceTools
+import io.github.wilsonwan.whaleshark.protocol.pairPhone
 import io.github.wilsonwan.whaleshark.protocol.setEmulatorsAtOnce
 import io.github.wilsonwan.whaleshark.protocol.startEmulator
 import io.github.wilsonwan.whaleshark.protocol.stopEmulator
@@ -56,6 +62,25 @@ internal constructor(
     suspend fun delete(source: Connected, id: String) = on(source, deleteEmulator(id))
 
     suspend fun setAtOnce(source: Connected, count: Int) = on(source, setEmulatorsAtOnce(count))
+
+    /** Without an [address] the server looks for the phone, which takes some seconds. */
+    suspend fun pair(source: Connected, code: String, address: String?) =
+        on(source, pairPhone(code, address))
+
+    suspend fun connect(source: Connected, address: String) = on(source, connectPhone(address))
+
+    /** The versions of Android that the server can install for new emulators. */
+    suspend fun moreVersions(source: Connected) = on(source, listMoreVersions())
+
+    /** What the installation of a [version] is, or without one that of what the computer lacks. */
+    suspend fun offerTools(source: Connected, version: String?) =
+        on(source, offerDeviceTools(version))
+
+    /** Accepts the terms of the [offer] and begins to install it, for the [emulator] if given. */
+    suspend fun installTools(source: Connected, offer: String, emulator: EmulatorSettings?) =
+        on(source, installDeviceTools(offer, emulator))
+
+    suspend fun cancelTools(source: Connected) = on(source, cancelDeviceTools())
 
     suspend fun detach(source: Connected, transfer: Long) = on(source, detachDevice(transfer))
 }

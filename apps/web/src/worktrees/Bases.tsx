@@ -86,7 +86,7 @@ export function useBases(project: string | null, view: "settings" | "new-session
 
 export function basesFailure(failure: Failure) {
   if (failure.code === "not_a_repository")
-    return "This project does not use Git. Sessions work in its folder.";
+    return "This folder does not use Git. Sessions work in the folder itself.";
   if (failure.code === "unknown_method") return "The server is too old for worktrees.";
   return failure.message;
 }

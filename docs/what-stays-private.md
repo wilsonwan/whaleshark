@@ -5,7 +5,7 @@ your own computers.
 
 ## What stays on your computers
 
-- Your sessions, projects and settings are kept on the computer with the server, in the folder
+- Your sessions, your settings and the list of your folders are kept on the computer with the server, in
   `~/.whaleshark`.
 - [Settings that are the same everywhere](same-settings-everywhere.md) are copied between your own
   computers by your app, and go nowhere else. Keys and passwords are not among them.
@@ -17,6 +17,10 @@ your own computers.
   It is one of your own computers, and it cannot open the others. An MCP server that you put on the hub
   makes the hub see what agents send to it and what it returns. When the hub leads your devices to
   your computers, it sees which device reaches which computer, when and how much, and never what.
+- If you [let your computers work for each other](hub.md#let-your-computers-work-for-each-other), they
+  speak with each other over SSH, directly or through the hub, which cannot read it. Your app gives each
+  the public key of the other. The private halves stay where they were made. The agents of a computer that
+  may use another one can read its sessions and the names of its projects. What they write goes to it.
 - If you let [a guest](guests.md) watch a session, what that session says goes to their browser. Nobody
   can until you make a link. With **Anyone with the link** it goes through servers of Tailscale, which
   cannot read it.
@@ -53,7 +57,7 @@ is gone when the app closes.
 - **What is in it:** times, sizes, counts, outcomes and error codes, the agent, the model, the kind of
   tool, such as "ran a command that tests", the version of Whaleshark and of the system, and ids that
   Whaleshark made.
-- **What is not in it:** messages, answers, titles, commands, output, code, names of files, projects,
+- **What is not in it:** messages, answers, titles, commands, output, code, names of files, folders,
   computers or people, addresses, texts of errors, and keys. A model or tool that is not publicly known
   is written as "other".
 - **How long:** it takes at most 32 MB. The oldest part goes when it is full, which takes days or weeks.
@@ -74,7 +78,7 @@ seven days. In a terminal, this makes a file from the last three hours of one co
 ~/.local/share/whaleshark/server/current/whaleshark record export --since 3h --out what-happened.jsonl
 ```
 
-- Sessions, projects and everything else with an id get a short number in place of it, such as
+- Sessions, folders and everything else with an id get a short number in place of it, such as
   "session-1". The id of the computer's server is left out.
 - The times stay as they were, and so do the versions, the agent and the names of public models.
 - It is plain text with one entry on each line. Read it before you pass it on.
@@ -120,9 +124,9 @@ not what they are called. The receiver also sees the internet address the comput
   separate one. You still allow each of the two on its own. A custom address never shares its key.
 - **A receiver of the record**, if you [name one](#send-the-record-to-a-receiver), gets the record of
   what happened from the computer you set it for.
-- **GitHub** gets what you publish, and is asked about the pull requests of your projects, if you are
+- **GitHub** gets what you publish, and is asked about the pull requests of your folders, if you are
   signed in there.
-- **Git** can contact the place your project comes from, for example before it makes a worktree.
+- **Git** can contact the place your code comes from, for example before it makes a worktree.
 - **[MCP servers](mcp-servers.md) and other tools** that you add get what the agent sends them. Their
   keys and sign-ins are saved on the computer that uses them, or only on the hub for a server that runs
   there.
@@ -138,7 +142,7 @@ not what they are called. The receiver also sees the internet address the comput
 ## What agents can do
 
 An agent works as your user on the computer with the server. In **Full access** it can read and
-change everything your user can, also outside the project and in Whaleshark itself.
+change everything your user can, also outside the folder and in Whaleshark itself.
 
 In the other [permission modes](agents.md#permission-modes) it asks you first, or decides itself when
 to ask. That helps against mistakes, but a command that you allow outside a sandbox can still do

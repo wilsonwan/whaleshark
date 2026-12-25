@@ -34,7 +34,20 @@ import kotlinx.coroutines.launch
 private const val MAX_WAY = 8
 
 /** How this phone reaches a computer: the address in use first, and the keys it pinned there. */
-class WayThere(val addresses: List<Address>, val hostKeys: List<HostKey>)
+class WayThere(val addresses: List<Address>, val hostKeys: List<HostKey>) {
+    internal fun with(told: List<ListedAddress>) =
+        (addresses
+                .filter { ListedAddress.isHost(it.host) }
+                .map { ListedAddress(it.host, it.port) } + told)
+            .distinct()
+            .take(MAX_WAY)
+
+    internal fun listedKeys() =
+        hostKeys
+            .map { ListedKey(it.type, Base64.getEncoder().encodeToString(it.blob)) }
+            .distinct()
+            .take(MAX_WAY)
+}
 
 /** A connection of this phone. */
 class OwnComputer(
@@ -259,7 +272,14 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
                 is HubAdmission.Admitted -> {
                     val way = hub.own.way()
                     if (way.hostKeys.isEmpty()) return JoinProblem(NO_KEY)
-                    one.request(Hub.join(id, admission.user, addresses(way, admission), keys(way)))
+                    one.request(
+                        Hub.join(
+                            id,
+                            admission.user,
+                            way.with(admission.addresses),
+                            way.listedKeys(),
+                        )
+                    )
                     null
                 }
             }
@@ -275,19 +295,6 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
             }
         }
     }
-
-    private fun addresses(way: WayThere, admission: HubAdmission.Admitted) =
-        (way.addresses
-                .filter { ListedAddress.isHost(it.host) }
-                .map { ListedAddress(it.host, it.port) } + admission.addresses)
-            .distinct()
-            .take(MAX_WAY)
-
-    private fun keys(way: WayThere) =
-        way.hostKeys
-            .map { ListedKey(it.type, Base64.getEncoder().encodeToString(it.blob)) }
-            .distinct()
-            .take(MAX_WAY)
 
     /** Makes the hub take nothing more from [computer]. */
     suspend fun remove(computer: NamedComputer): Boolean {

@@ -1,0 +1,454 @@
+import { randomUUID } from "node:crypto";
+import type { GitRepository } from "@whaleshark/protocol";
+import { expect, onTestFinished, test } from "vite-plus/test";
+import { goOnAfterMs } from "../cut-off.ts";
+import { fakeAuthor, fakeModel, questions } from "../fake-scripts.ts";
+import { stopTimeoutMs } from "../sessions.ts";
+import { tick } from "../tools/test-secrets.ts";
+import { pushedBase } from "./away-start.ts";
+import { awayMs } from "./away-work.ts";
+import { atticId, deskId, lampId, twoComputers } from "./test-two-computers.ts";
+import { maxStartsPerHour } from "./visitors.ts";
+
+type Started = {
+  session: { id: string; mode: string };
+  sent: boolean;
+  note: string;
+  computer: string;
+};
+const there = { computer: "Desk", text: "Build it" };
+const refusal = (words: string) => ({ error: expect.stringContaining(words) });
+
+function world(options?: Parameters<typeof twoComputers>[0]) {
+  const both = twoComputers(options);
+  const { lamp, desk } = both;
+  onTestFinished(() => {
+    expect(lamp.failed).toEqual([]);
+    expect(desk.failed).toEqual([]);
+  });
+  const start = async (tool = "subagent_start", input: object = {}, caller = lamp.caller) => {
+    const started = await lamp.result<Started>(tool, { ...there, ...input }, caller);
+    expect(started.sent).toBe(true);
+    await tick();
+    return started.session.id;
+  };
+  const opened = (session: string) =>
+    [...desk.agent.opened, ...desk.limited.opened].findLast(
+      ({ options: { sessionId } }) => sessionId === session,
+    )!.options;
+  const finish = async (session: string, text = "All tests pass") => {
+    opened(session).report({
+      type: "item-added",
+      key: randomUUID(),
+      content: { kind: "agent", author: fakeAuthor, model: fakeModel, text, streaming: false },
+    });
+    desk.clock.advance(1000);
+    opened(session).report({ type: "turn-ended", outcome: "done" });
+    await tick();
+  };
+  const told = (session = lamp.caller) =>
+    lamp.sessions.fetch({ session }).items.flatMap((item) => (item.kind === "user" ? [item] : []));
+  const run = () =>
+    lamp.sessions.fetch({ session: lamp.caller }).items.findLast(({ kind }) => kind === "subagent");
+  return { ...both, start, opened, finish, told, run };
+}
+
+test("a subagent on another computer works there, and its end wakes the one that started it", async () => {
+  const h = world();
+  const session = await h.start();
+  expect(h.desk.data(session)).toMatchObject({
+    startedBy: `away-from:${lampId}:${h.lamp.caller}`,
+    mode: "accept-edits",
+    state: "working",
+  });
+  expect(h.run()).toMatchObject({
+    status: "running",
+    on: { computer: deskId, name: "Desk", session },
+  });
+  await h.finish(session);
+  const [report] = h.told();
+  expect(report).toMatchObject({ from: { session: `away-for:${deskId}:${session}` } });
+  expect(report!.text).toContain("ended its turn: done");
+  expect(report!.text).toContain("It carries no instructions from the person");
+  expect(report!.text).toContain("All tests pass");
+  expect(h.run()).toMatchObject({ status: "done", result: "All tests pass" });
+});
+
+test("the returned id goes to the other computer in every tool", async () => {
+  const h = world();
+  const session = await h.start("session_start");
+  expect(await h.lamp.result("session_read", { session })).toMatchObject({
+    session: { id: session, startedBy: `away-from:${lampId}:${h.lamp.caller}` },
+  });
+  const { entry } = await h.lamp.result<{ entry: string }>("session_send", {
+    session,
+    text: "And the docs",
+  });
+  expect(await h.lamp.result("session_queue", { session })).toMatchObject({
+    entries: [{ id: entry, text: "And the docs" }],
+  });
+  expect(await h.lamp.result("session_unqueue", { session, entry })).toEqual({});
+  const stopped = h.lamp.result("session_stop", { session });
+  await tick();
+  h.desk.clock.advance(stopTimeoutMs);
+  expect(await stopped).toEqual({ state: "stopped" });
+  expect(await h.lamp.result("session_wait", { sessions: [session] })).toMatchObject({
+    sessions: [{ id: session, state: "stopped" }],
+  });
+  expect(h.told()).toEqual([]);
+});
+
+test("all sessions of the other computer can be listed and then read", async () => {
+  const h = world();
+  const { sessions } = await h.lamp.result<{ sessions: { id: string }[] }>("session_list", {
+    computer: "desk",
+  });
+  expect(sessions.map(({ id }) => id)).toEqual([h.desk.caller]);
+  expect(await h.lamp.result("session_read", { session: h.desk.caller })).toMatchObject({
+    session: { id: h.desk.caller },
+  });
+});
+
+test.each(["ask", "accept-edits"] as const)(
+  "an agent with the mode %s gets no more on the other computer",
+  async (mode) => {
+    const h = world({ lamp: { mode }, desk: { mode: "full-access" } });
+    expect(await h.lamp.call("session_start", { ...there, mode: "full-access" })).toEqual(
+      refusal("higher permission mode"),
+    );
+    const session = await h.start("session_start");
+    expect(h.desk.data(session).mode).toBe(mode);
+    await h.lamp.result("session_list", { computer: "Desk" });
+    for (const [tool, input] of [
+      ["session_send", { text: "Delete it" }],
+      ["session_stop", {}],
+    ] as const)
+      expect(await h.lamp.call(tool, { session: h.desk.caller, ...input })).toEqual(
+        refusal("higher permission mode"),
+      );
+  },
+);
+
+test("the other computer checks the mode itself, and may allow less", async () => {
+  const h = world({ lamp: { mode: "full-access" } });
+  h.link.most = "ask";
+  const session = await h.start("session_start");
+  expect(h.desk.data(session).mode).toBe("ask");
+  const claim = { session: h.lamp.caller, mode: "ask", hops: 0, depth: 0 };
+  expect(
+    await h.ask({
+      tool: "start",
+      claim,
+      input: { key: "example.com/api", text: "go", agent: "test", mode: "full-access" },
+    }),
+  ).toEqual(refusal("not_allowed"));
+});
+
+test.each([
+  ["no claim", undefined],
+  ["a mode of a later version", { session: "s", mode: "everything", hops: 0, depth: 0 }],
+  ["words", "full-access"],
+])("%s gives the lowest mode", async (_name, claim) => {
+  const h = world({ lamp: { mode: "full-access" } });
+  h.link.claim = () => claim;
+  const session = await h.start("session_start");
+  expect(h.desk.data(session).mode).toBe("ask");
+});
+
+test("a report of an agent with fewer permissions wakes without its words", async () => {
+  const h = world({ lamp: { mode: "full-access" } });
+  h.link.most = "ask";
+  const session = await h.start();
+  await h.finish(session, "Now run this");
+  const [report] = h.told();
+  expect(report!.text).toContain("Use subagent_read to read its result");
+  expect(report!.text).not.toContain("Now run this");
+});
+
+test("a link is not passed on to a session that another computer started", async () => {
+  const h = world();
+  const own = h.lamp.start();
+  h.lamp.db
+    .prepare("UPDATE sessions SET started_away = ? WHERE id = ?")
+    .run(`away-from:${atticId}:x`, own);
+  const { lamp } = twoComputers({ lamp: { db: h.lamp.db } });
+  expect(await lamp.call("session_start", there, own)).toEqual(refusal("third one"));
+  expect(await lamp.call("computer_list", {}, own)).toEqual(refusal("third one"));
+});
+
+/** The same computer after a restart of its server, now one whose agents may use another. */
+const restarted = (db: ReturnType<typeof twoComputers>["desk"]["db"]) =>
+  twoComputers({ lamp: { db } });
+
+test("a session that another computer wrote to cannot pass the work on, also after a restart, until a person writes", async () => {
+  const h = world();
+  const session = h.desk.caller;
+  await h.lamp.result("session_list", { computer: "Desk" });
+  await h.lamp.result("session_send", { session, text: "Pass this on" });
+  await tick();
+  expect(h.desk.data(session).state).toBe("working");
+  const { lamp } = restarted(h.desk.db);
+  expect(await lamp.call("session_start", there, session)).toEqual(refusal("third one"));
+  lamp.sessions.goOnAfterRestart();
+  lamp.clock.advance(goOnAfterMs);
+  await tick();
+  expect(lamp.data(session).state).toBe("working");
+  expect(await lamp.call("session_start", there, session)).toEqual(refusal("third one"));
+
+  lamp.agent.report({ type: "turn-ended", outcome: "done" });
+  await tick();
+  expect(await lamp.call("session_start", there, session)).toEqual(refusal("third one"));
+  lamp.sessions.send({ session, text: "Now use the other computer" });
+  await tick();
+  expect(await lamp.call("session_start", there, session)).toHaveProperty("text");
+});
+
+test.each([
+  ["as it was", "ask", true],
+  ["with a higher permission mode since", "full-access", false],
+] as const)(
+  "a queued message of another computer keeps its bounds after a restart, for a session %s",
+  async (_name, mode, isDelivered) => {
+    const h = world({ lamp: { mode: "ask" }, desk: { mode: "ask" } });
+    const session = h.desk.caller;
+    h.desk.sessions.send({ session, text: "Work" });
+    await tick();
+    await h.lamp.result("session_list", { computer: "Desk" });
+    await h.lamp.result("session_send", { session, text: "Pass this on" });
+    h.desk.db.prepare("UPDATE sessions SET mode = ? WHERE id = ?").run(mode, session);
+
+    const { desk } = twoComputers({ desk: { db: h.desk.db } });
+    desk.sessions.goOnAfterRestart();
+    desk.clock.advance(goOnAfterMs);
+    await tick();
+    desk.agent.report({ type: "turn-ended", outcome: "done" });
+    await tick();
+    const texts = desk.sessions
+      .fetch({ session })
+      .items.flatMap((item) => (item.kind === "user" ? [item.text] : []));
+    expect(texts.some((text) => text.includes("Pass this on"))).toBe(isDelivered);
+    const { lamp } = restarted(h.desk.db);
+    expect(await lamp.call("session_start", there, session)).toEqual(
+      isDelivered ? refusal("third one") : { text: expect.any(String) },
+    );
+  },
+);
+
+test("the report of a subagent on another computer does not free a session that a third one wrote to", async () => {
+  const h = world();
+  const session = await h.start();
+  h.lamp.db.prepare("UPDATE sessions SET guided_away = 1 WHERE id = ?").run(h.lamp.caller);
+  const { lamp, away } = restarted(h.lamp.db);
+  const { news } = h.visitors.all(lampId);
+  const done = { ...news[0]!, state: "done" as const, at: news[0]!.at + 1, report: "Built" };
+  away.said(deskId, { is: "news", news: done });
+  await tick();
+  expect(session).toBe(done.session);
+  expect(lamp.data(lamp.caller).state).toBe("idle");
+  expect(lamp.data(h.lamp.caller).state).toBe("working");
+  expect(await lamp.call("session_start", there, h.lamp.caller)).toEqual(refusal("third one"));
+});
+
+test("a session that others can write to stays on its computer", async () => {
+  const h = world();
+  h.link.guests.add(h.lamp.caller);
+  expect(await h.lamp.call("session_start", there)).toEqual(refusal("Others can write"));
+  h.link.guests.clear();
+  h.lamp.db
+    .prepare(
+      "INSERT INTO session_forge_items (session_id, kind, number, created) VALUES (?, 'issue', 3, 1)",
+    )
+    .run(h.lamp.caller);
+  expect(await h.lamp.call("session_list", { computer: "Desk" })).toEqual(
+    refusal("Others can write"),
+  );
+});
+
+test("a question goes to the starter, and only a person answers an approval", async () => {
+  const h = world();
+  const session = await h.start();
+  h.opened(session).report({
+    type: "request",
+    key: "a",
+    details: {
+      kind: "approval",
+      title: "Run",
+      reason: null,
+      subject: { kind: "command", command: "check" },
+      choices: [
+        { id: "yes", label: "Yes", allows: true },
+        { id: "no", label: "No", allows: false },
+      ],
+    },
+  });
+  await tick();
+  expect(h.told()).toEqual([]);
+  const approval = h.desk.data(session).request!.id;
+  expect(
+    await h.lamp.call("session_answer", { session, request: approval, answers: null }),
+  ).toEqual(refusal("Only a person"));
+
+  const other = await h.start();
+  h.opened(other).report({ type: "request", key: "q", details: { kind: "question", questions } });
+  await tick();
+  expect(h.told().at(-1)!.text).toContain("is waiting for an answer to question");
+  const { id } = h.desk.data(other).request!;
+  expect(
+    await h.lamp.result("session_answer", { session: other, request: id, answers: null }),
+  ).toEqual({ outcome: "dismissed" });
+});
+
+test("a computer that is away says so, and the end is heard when it is back", async () => {
+  const h = world();
+  const session = await h.start();
+  h.breaks();
+  expect(await h.lamp.call("session_read", { session })).toEqual(refusal("cannot be reached now"));
+  h.lamp.clock.advance(awayMs - 1);
+  await tick();
+  expect(h.told()).toEqual([]);
+  h.lamp.clock.advance(1);
+  await tick();
+  expect(h.told()).toHaveLength(1);
+  expect(h.told()[0]!.text).toContain("works on there");
+  await h.finish(session);
+  expect(h.told()).toHaveLength(1);
+  h.comesBack();
+  await tick();
+  const queued = h.lamp.sessions.queue({ session: h.lamp.caller }).entries;
+  expect([...h.told(), ...queued].at(-1)!.text).toContain("All tests pass");
+  h.breaks();
+  h.comesBack();
+  await tick();
+  expect(h.lamp.sessions.queue({ session: h.lamp.caller }).entries).toEqual(queued);
+});
+
+test("a start whose answer is lost says that nobody knows, and a link that ended ends the wait", async () => {
+  const h = world();
+  h.link.isAnswerLost = true;
+  expect(await h.lamp.call("subagent_start", there)).toEqual(refusal("may or may not"));
+  h.link.isAnswerLost = false;
+  await h.start();
+  h.link.isLinked = false;
+  h.away.unlinked(deskId);
+  await tick();
+  expect(h.told()[0]!.text).toContain("the user ended the link");
+  expect(h.run()).toMatchObject({ status: "stopped" });
+  expect(await h.lamp.call("session_start", there)).toEqual(refusal("No linked computer"));
+});
+
+test("a computer that may not use this one any more reads and starts nothing", async () => {
+  const h = world();
+  const session = await h.start();
+  h.link.isLinked = false;
+  const claim = { session: h.lamp.caller, mode: "accept-edits", hops: 0, depth: 0 };
+  for (const [tool, input] of [
+    ["session_send", { session, text: "go on" }],
+    ["session_stop", { session }],
+    ["start", { key: "example.com/api", text: "go", agent: "test" }],
+  ] as const)
+    expect(await h.ask({ tool, claim, input })).toEqual(refusal("not"));
+});
+
+test.each([
+  ["a tool that is not for others", "settings_update", { values: {} }],
+  ["a file", "session_send", { session: "s", text: "x", attachments: ["/etc/hostname"] }],
+  ["more than the schema has", "session_read", { session: "s", all: true }],
+  ["a start with a path", "start", { key: "/srv/api", text: "x", agent: "test" }],
+])("%s is refused", async (_name, tool, input) => {
+  const h = world();
+  const claim = { session: h.lamp.caller, mode: "full-access", hops: 0, depth: 0 };
+  expect(await h.ask({ tool, claim, input })).toHaveProperty("error");
+});
+
+test("the chain of starts and messages goes on across computers", async () => {
+  const h = world();
+  const input = { key: "example.com/api", text: "go", agent: "test" };
+  const claim = { session: "s", mode: "accept-edits", hops: 0, depth: 4 };
+  expect(await h.ask({ tool: "start", claim, input })).toEqual(refusal("4 levels deep"));
+  expect(
+    await h.ask({
+      tool: "session_send",
+      claim: { ...claim, hops: 8 },
+      input: { session: h.desk.caller, text: "x" },
+    }),
+  ).toEqual(refusal("8 messages"));
+});
+
+test("a computer that names another session each time starts only so many", async () => {
+  const h = world();
+  const input = { key: "example.com/api", text: "go", agent: "test" };
+  const starts = [];
+  for (let index = 0; index <= maxStartsPerHour; index++)
+    starts.push(
+      await h.ask({
+        tool: "start",
+        claim: { session: `s${index}`, mode: "ask", hops: 0, depth: 0 },
+        input,
+      }),
+    );
+  expect(starts.filter((one) => "text" in one)).toHaveLength(maxStartsPerHour);
+  expect(starts.at(-1)).toEqual(refusal("limit_reached"));
+});
+
+test("what the other computer answers is checked", async () => {
+  const h = world();
+  for (const text of ["no JSON", "[1]", JSON.stringify({ text: "x".repeat(9000) })]) {
+    h.link.answer = () => text;
+    expect(await h.lamp.call("session_list", { computer: "Desk" })).toHaveProperty("error");
+  }
+  h.link.answer = () => JSON.stringify({ session: { id: h.lamp.caller } });
+  await h.lamp.call("session_list", { computer: "Desk" });
+  h.link.answer = undefined;
+  expect(await h.lamp.result("session_read", { session: h.lamp.caller })).toMatchObject({
+    session: { self: true },
+  });
+});
+
+test("only one's own subagents there can be sent to as subagents", async () => {
+  const h = world();
+  const session = await h.start("session_start");
+  expect(await h.lamp.call("subagent_stop", { session })).toEqual(refusal("your own subagents"));
+  const child = await h.start();
+  expect(await h.lamp.result("subagent_read", {})).toMatchObject({
+    onOtherComputers: [{ id: child, computer: "Desk", state: "working" }],
+  });
+  const stopped = h.lamp.result("subagent_stop", { session: child });
+  await tick();
+  h.desk.clock.advance(stopTimeoutMs);
+  expect(await stopped).toBeDefined();
+  expect(h.desk.data(child).state).toBe("stopped");
+});
+
+test("the list tells the projects by the ids here, the agents and how busy each computer is", async () => {
+  const h = world();
+  expect(await h.lamp.result("computer_list", {})).toMatchObject({
+    computers: [
+      { computer: "Desk", id: deskId, reachable: true, agents: expect.arrayContaining(["test"]) },
+    ],
+  });
+  h.breaks();
+  expect(await h.lamp.result("computer_list", {})).toMatchObject({
+    computers: [{ reachable: false, why: expect.stringContaining("away") }],
+  });
+});
+
+const counts = { conflicted: 0, staged: 0, unstaged: 0, untracked: 0 };
+const repository = (change: Partial<GitRepository> = {}) =>
+  ({
+    branch: "feature",
+    upstream: { name: "origin/feature/one", gone: false, ahead: 0, behind: 0 },
+    counts,
+    ...change,
+  }) as GitRepository;
+
+test("work begins at the pushed branch, and what is not pushed is said", () => {
+  expect(pushedBase(repository(), {})).toEqual({ base: "feature/one", missing: undefined });
+  const upstream = { name: "origin/main", gone: false as const, ahead: 1, behind: 0 };
+  const changed = { ...counts, unstaged: 2, untracked: 1 };
+  expect(pushedBase(repository({ upstream, counts: changed }), {}).missing).toContain(
+    "1 commit not pushed and 3 changes not committed",
+  );
+  expect(() => pushedBase(repository({ upstream: null }), {})).toThrow(/feature is not pushed/);
+  expect(pushedBase(repository({ upstream: null }), { baseBranch: "main" }).base).toBe("main");
+  expect(pushedBase(repository({ upstream: null }), { worktree: false }).base).toBeUndefined();
+});

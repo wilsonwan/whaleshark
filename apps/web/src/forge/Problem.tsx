@@ -16,9 +16,9 @@ export function problemText(code: string | undefined, machine: string, message: 
   if (code === "forge_unavailable")
     return `GitHub's tool is missing on ${machine}, or it is too old. Install the newest one there, run ${signIn}, then Check again.`;
   if (code === "no_remote" || code === "not_a_repository")
-    return "There is nothing on GitHub for this project yet.";
+    return "There is nothing on GitHub for this folder yet.";
   if (code === "not_on_forge")
-    return "This project is not on GitHub. Only GitHub is supported for now.";
+    return "This folder is not on GitHub. Only GitHub is supported for now.";
   return message;
 }
 

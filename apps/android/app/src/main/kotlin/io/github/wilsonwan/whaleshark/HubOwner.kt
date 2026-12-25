@@ -15,6 +15,8 @@ import io.github.wilsonwan.whaleshark.hub.HubFollower
 import io.github.wilsonwan.whaleshark.hub.HubFollowing
 import io.github.wilsonwan.whaleshark.hub.HubStop
 import io.github.wilsonwan.whaleshark.hub.HubWay
+import io.github.wilsonwan.whaleshark.hub.LinkedComputers
+import io.github.wilsonwan.whaleshark.hub.LinkedNotes
 import io.github.wilsonwan.whaleshark.hub.OwnComputer
 import io.github.wilsonwan.whaleshark.hub.SoundLimit
 import io.github.wilsonwan.whaleshark.hub.WayThere
@@ -53,6 +55,7 @@ internal class HubOwner(
 ) {
     val choice = HubChoice(storage, app.shared)
     val computers = HubComputers(scope, choice)
+    val linked = LinkedComputers(scope, choice, LinkedNotes(storage), computers)
     private val guestNames = GuestNames(storage)
     val desk = GuestDesk(GuestLinks(scope, choice) { app.shared.app }, guestNames, scope)
     val mcp = HubMcpBook(computers, scope) { app.shared.app }
@@ -87,6 +90,7 @@ internal class HubOwner(
     /** Call it once the shared settings are loaded. */
     suspend fun load() {
         choice.load()
+        linked.load()
         guestNames.load()
         app.watch.alsoFromHub = { choice.seen.takeIf { choice.state.value.used != null } }
         app.watch.changes = changes
@@ -101,6 +105,7 @@ internal class HubOwner(
             shell.machines.filterNotNull().collect {
                 val own = own(it)
                 computers.update(own)
+                linked.update(own)
                 desk.links.update(own)
                 useWay()
                 refresh()

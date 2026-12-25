@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { errorCode } from "@whaleshark/protocol";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import {
   hideTools,
   openSession,
@@ -15,6 +16,8 @@ import { resetCommitDrafts } from "./drafts";
 import { sampleLink } from "./mock-pull-requests";
 import type { MockRepositoryInit } from "./mock-repository";
 import type { MockGitOptions } from "./mock-source";
+
+beforeEach(useFastClock);
 
 afterEach(resetCommitDrafts);
 
@@ -50,11 +53,11 @@ async function start(change: MockRepositoryInit = {}, options: Partial<MockGitOp
   return { ...app, calls, choose };
 }
 
-test("the message is written once when the page opens, and one button then commits, pushes and opens a PR that it shows with its checks", async () => {
-  const { calls, git, user } = await start();
+test("the message is written once when the page opens, and one button then commits and pushes", async () => {
+  const { calls, user } = await start();
   await waitFor(() => expect(field().value).toBe("Add the discount code"));
   await user.click(await findButton("Commit and push"));
-  const open = await findButton("Open a PR");
+  await findButton("Open a PR");
   expect(calls("stage", "commit", "push").map((call) => call.action)).toEqual([
     "stage",
     "commit",
@@ -63,8 +66,15 @@ test("the message is written once when the page opens, and one button then commi
   expect(calls("commit")).toMatchObject([{ params: { message: "Add the discount code" } }]);
   expect(calls("writeMessage")).toHaveLength(1);
   expect(within(tools()).queryByRole("textbox", { name: "Commit message" })).toBeNull();
+});
 
-  await user.click(open);
+test("a branch that is pushed gets its PR by one button, which is then shown with its checks", async () => {
+  const { git, user } = await start({ files: [] });
+  git.edit("s1", (repo) => {
+    repo.committed = ["cart.ts"];
+  });
+  await user.click(button("Refresh"));
+  await user.click(await findButton("Open a PR"));
   await user.click(await findButton("Publish"));
   await waitFor(() => expect(git.calls.some((call) => call.action === "publish")).toBe(true));
   await showGitTab();

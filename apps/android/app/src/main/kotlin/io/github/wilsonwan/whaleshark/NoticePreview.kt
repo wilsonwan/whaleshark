@@ -114,6 +114,8 @@ private fun inputLines(input: String?): List<String> {
 }
 
 private fun RequestDetails.Approval.preview(): NoticePreview {
+    if (installsTools)
+        return NoticePreview(wanted(), lines(listOfNotNull(asks, reason)), emptyList())
     val parts =
         listOfNotNull(asks) +
             when (val subject = subject) {

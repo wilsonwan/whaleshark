@@ -54,7 +54,7 @@ const dots = {
   unread: "bg-accent",
 };
 
-export function Dot({ look, title }: { look: keyof typeof dots; title: string }) {
+export function Dot({ look, title }: { look: keyof typeof dots; title?: string }) {
   return (
     <span
       title={title}

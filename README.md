@@ -94,7 +94,7 @@ This is all you need. You do not need the desktop app.
 
 1. Connect the app to the computer with the server. On that computer itself, this happens by itself.
 2. Install an agent and sign in to it.
-3. Add a project: a folder with your code, or a new, empty one.
+3. Add a folder: one with your code, or a new, empty one.
 4. Open **New session**, write what you want, and press **Send**.
 5. Answer when the agent asks something, then look at what it changed.
 

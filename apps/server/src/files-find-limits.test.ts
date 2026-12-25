@@ -1,6 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
 import { errorCode } from "@whaleshark/protocol";
-import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import { listingKeptMs, maxHeldListings } from "./files-find.ts";
 import type { FilesSystem, FolderEntryName } from "./files-system.ts";
 import { expectNoneOf, failure, useHarness, type Harness } from "./files-test-support.ts";
@@ -9,23 +8,6 @@ import { withTimeout } from "./test-support.ts";
 vi.setConfig({ testTimeout: 120_000 });
 
 const harness = useHarness();
-
-const heldPidFiles: string[] = [];
-
-afterEach(() => {
-  for (const file of heldPidFiles.splice(0)) {
-    if (!existsSync(file)) continue;
-    const pid = Number(readFileSync(file, "utf8"));
-    if (!Number.isInteger(pid) || pid <= 1) continue;
-    for (const target of [-pid, pid]) {
-      try {
-        process.kill(target, "SIGKILL");
-      } catch {
-        continue;
-      }
-    }
-  }
-});
 
 function deferred() {
   let resolve!: () => void;

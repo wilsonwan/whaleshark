@@ -45,7 +45,7 @@ export function outcome(method: Write, reply: RequestOutcome): Outcome<void> {
   if (reply.code === "conflict" && (method === "mcp.add" || method === "mcp.update"))
     return failed("That name is already in use. Choose a different server name.");
   if (reply.code === "not_found")
-    return failed("The server, project or agent no longer exists. Reload the list.");
+    return failed("The server, folder or agent no longer exists. Reload the list.");
   if (reply.code === "limit_reached" && method === "mcp.add")
     return failed("This connection already has 50 servers. Remove one before adding another.");
   if (reply.code === "limit_reached" && method === "mcp.setSwitch")

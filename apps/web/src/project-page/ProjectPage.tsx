@@ -126,10 +126,10 @@ function Header({ entry }: { entry: JoinedProject }) {
           <MenuItem
             onClick={() => openProjectSettings(first.id, root.forMachine?.(first.machine) ?? root)}
           >
-            Project settings
+            Folder settings
           </MenuItem>
           <MenuSeparator />
-          <MenuItem onClick={() => setOpen("removal")}>Remove project…</MenuItem>
+          <MenuItem onClick={() => setOpen("removal")}>Remove folder…</MenuItem>
         </Menu>
       </PageHeader>
       {open === "icon" && chooser && (

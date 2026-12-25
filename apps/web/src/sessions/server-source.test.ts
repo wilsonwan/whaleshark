@@ -512,11 +512,11 @@ describe("project actions", () => {
     fake.reply({
       outcome: "error",
       code: "already_added",
-      message: "/code/a is already the project a",
+      message: "/code/a is already added, as a",
     });
     expect(await added).toEqual({
       ok: false,
-      failure: { code: "already_added", message: "/code/a is already the project a" },
+      failure: { code: "already_added", message: "/code/a is already added, as a" },
     });
   });
 

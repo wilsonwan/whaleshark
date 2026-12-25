@@ -50,6 +50,10 @@ data class ApprovalChoice(
     val words: String? = null,
 )
 
+enum class Installation {
+    DEVICE_TOOLS
+}
+
 data class ChosenApproval(val label: String, val allows: Boolean)
 
 data class QuestionOption(val label: String, val description: String?)
@@ -80,6 +84,8 @@ sealed class RequestDetails(val kind: String) {
         val edits: Boolean? = null,
         /** Every file of [reads] or [edits] is outside the session's folder. */
         val outside: Boolean? = null,
+        /** What a yes installs, for which it accepts the terms of the maker. */
+        val installs: Installation? = null,
     ) : RequestDetails("approval")
 
     data class Questions(val questions: List<Question>) : RequestDetails("question")
@@ -166,6 +172,7 @@ private fun readDetails(f: Fields): RequestDetails =
                 },
                 f.optional("edits", ::readBoolean),
                 f.optional("outside", ::readBoolean),
+                Installation.DEVICE_TOOLS.takeIf { f.textOrNull("installs") == "device-tools" },
             )
         }
         "question" ->

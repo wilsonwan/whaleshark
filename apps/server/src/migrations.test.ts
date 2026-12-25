@@ -387,3 +387,16 @@ test("a project from before follows its computer", () => {
   const choices = () => db.prepare("SELECT start_agent, start_mode, icon FROM projects").get();
   expect(choices()).toEqual({ start_agent: null, start_mode: null, icon: null });
 });
+
+test("a session of an automation from before is not among the person's own", () => {
+  const db = databaseAt(54);
+  db.exec(`
+    INSERT INTO projects (id, name, path) VALUES ('p', 'api', '/srv/api');
+    INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, schedule_id)
+      VALUES ('s', 'p', 'test', '', 'idle', 1, 1, 0, 'ask', 'a');`);
+  migrations[54]!.run(db);
+  expect(db.prepare("SELECT schedule_id, kept FROM sessions").get()).toEqual({
+    schedule_id: "a",
+    kept: 0,
+  });
+});

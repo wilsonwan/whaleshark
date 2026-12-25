@@ -1,4 +1,4 @@
-import { BrowserWindow, webContents, type WebContents } from "electron";
+import { BrowserWindow, nativeImage, webContents, type WebContents } from "electron";
 import { strict as assert } from "node:assert";
 import { EventEmitter } from "node:events";
 import { join } from "node:path";
@@ -25,7 +25,7 @@ const style = (scheme: "light" | "dark", colour: string): VisualStyle => ({
 });
 
 const pages: Record<string, string> = {
-  plain: `<div id="box" style="height:150px">Text<input id="field"></div><script>
+  plain: `<div id="box" style="height:150px">Text<input id="field" placeholder="Name"></div><script>
     window.born = Math.random();
     window.seen = [getComputedStyle(document.documentElement).getPropertyValue("--accent"), matchMedia("(prefers-color-scheme: dark)").matches];
     window.keys = [];
@@ -56,9 +56,13 @@ export async function livePageSmoke(step: SmokeSteps) {
   await win.loadURL("about:blank");
   const shell = win.webContents;
   const ipc = new EventEmitter();
+  const answers = new Map<string, (event: never, ...values: unknown[]) => unknown>();
   const connection = { state: "connected", machine: "local", connection: 1 };
   const { clear, draw } = installPages(
-    { on: (channel, listener) => ipc.on(channel, listener), handle: () => {} },
+    {
+      on: (channel, listener) => ipc.on(channel, listener),
+      handle: (channel, listener) => answers.set(channel, listener),
+    },
     win,
     {
       getState: () => connection,
@@ -82,6 +86,11 @@ export async function livePageSmoke(step: SmokeSteps) {
   };
   const send = (action: keyof typeof pageChannels, ...values: unknown[]) =>
     ipc.emit(pageChannels[action], { sender: shell, senderFrame: shell.mainFrame }, ...values);
+  const ask = (action: keyof typeof pageChannels, ...values: unknown[]) =>
+    answers.get(pageChannels[action])!(
+      { sender: shell, senderFrame: shell.mainFrame } as never,
+      ...values,
+    );
   const run = (code: string): Promise<unknown> => shell.executeJavaScript(code);
   async function report(
     load: number,
@@ -206,6 +215,28 @@ export async function livePageSmoke(step: SmokeSteps) {
   assert.deepEqual(await inPage("keys.filter((key) => key !== 'Tab')"), ["a"]);
   press(wc, "Tab");
   await settled(shell, 'document.activeElement.id === "after"');
+
+  step.waitFor("a picture of the page and the name of a place in it");
+  const place = await inPage(`{
+    field.scrollIntoView();
+    const { left, top, width, height } = field.getBoundingClientRect();
+    ({ x: (left + width / 2) / innerWidth, y: (top + height / 2) / innerHeight });
+  }`);
+  assert.equal(await ask("element", plain, place), "the field “Name”");
+  const picture = nativeImage.createFromDataURL(String(await ask("capture", plain)));
+  const seen = picture.getSize();
+  const ratio = Number(await inPage("innerWidth / innerHeight"));
+  assert(Math.abs(seen.width / seen.height - ratio) < 0.05, "The picture is not what is in view");
+  const [blue, green, red] = picture.toBitmap().subarray(-4 * seen.width);
+  for (const [found, wanted] of [
+    [red, 0xab],
+    [green, 0xcd],
+    [blue, 0xef],
+  ])
+    assert(
+      Math.abs(found! - wanted!) < 6,
+      `The picture has the background ${red}, ${green}, ${blue}`,
+    );
 
   send("close", plain);
   assert(wc.isDestroyed(), "A closed page still runs");

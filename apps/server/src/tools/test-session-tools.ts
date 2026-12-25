@@ -1,6 +1,7 @@
 import { expect } from "vite-plus/test";
 import type { PermissionMode } from "@whaleshark/protocol";
 import type { DevicePlatform } from "../devices/platform.ts";
+import type { HandlerOptions } from "../methods.ts";
 import type { Sessions } from "../sessions.ts";
 import { memoryDatabase, setupHandlers, setupConnection } from "../test-connection.ts";
 import { TestClock, testAdapter, everyMode, fullAccessOnly } from "../test-sessions.ts";
@@ -24,6 +25,7 @@ export function setup(
     limitStop?: boolean;
     db?: ReturnType<typeof memoryDatabase>;
     devices?: DevicePlatform;
+    linkedWork?: HandlerOptions["linkedWork"];
   } = {},
 ) {
   const db = options.db ?? memoryDatabase();
@@ -56,6 +58,7 @@ export function setup(
     sessionClock: clock,
     dataDir: options.dataDir,
     devices: options.devices,
+    ...(options.linkedWork && { linkedWork: options.linkedWork }),
     maxQueued: options.maxQueued,
     log,
     adapters: [

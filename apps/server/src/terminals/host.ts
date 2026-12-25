@@ -294,7 +294,7 @@ export class TerminalHost {
     if (sameTarget.length >= maxTerminalsPerTarget) {
       throw new RequestError(
         errorCode.tooManyTerminals,
-        `This ${request.target.project === undefined ? "session" : "project"} already has ${maxTerminalsPerTarget} terminals, its most.`,
+        `This ${request.target.project === undefined ? "session" : "folder"} already has ${maxTerminalsPerTarget} terminals, its most.`,
       );
     }
     const shell = resolveShell(request.shell, request.env.PATH);

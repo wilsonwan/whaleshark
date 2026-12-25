@@ -1048,7 +1048,7 @@ describe("a machine's name and icon", () => {
         within(projects).getByRole("combobox", { name: "Applies to" }).textContent;
       await waitFor(() => expect(scope()).toBe("This computer"));
       expect(projects.textContent).toContain("reef · On this computer");
-      expect(within(projects).getByRole("button", { name: "Add project…" })).toBeTruthy();
+      expect(within(projects).getByRole("button", { name: "Add folder…" })).toBeTruthy();
       act(() => machines.set([{ ...local, name: "desk" }, forge]));
       await waitFor(() => expect(projects.textContent).toContain("reef · On desk"));
       expect(scope()).toBe("desk");

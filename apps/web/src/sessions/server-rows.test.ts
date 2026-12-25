@@ -56,6 +56,30 @@ const page = (
 ) => fake.replyTo("sessions.archived", result({ epoch, sessions, next }));
 
 describe("sessions", () => {
+  test("sessions belong to an automation while it exists, and count in no archive", async () => {
+    const a = "a".repeat(22);
+    const automation = (seq: number, data: object): Entity =>
+      ({ kind: "schedule", id: a, seq, data }) as Entity;
+    const { fake, source } = await live({
+      entities: [
+        machineWith(1, 2),
+        automation(1, { enabled: true, updatedAt: 1, nextDueAt: null, lastRun: null }),
+        sessionEntity("run", 1, { schedule: a }),
+      ],
+    });
+    const run = () => source.getState()!.sessions.find(({ id }) => id === "run");
+    expect(run()).toMatchObject({ schedule: a, automation: a });
+    expect(source.getState()!.archivedCount).toBeNull();
+    source.loadArchived();
+    const archived = [archivedEntity("old run", 1, 6, { schedule: a }), archivedEntity("x", 1, 5)];
+    page(fake, archived, null);
+    await flush();
+    expect(source.getState()!.archivedCount).toBe(1);
+    fake.changed(1, "e1", 1, 2, [automation(2, { removed: true })]);
+    expect(run()?.automation).toBeUndefined();
+    expect(source.getState()!.archivedCount).toBe(2);
+  });
+
   test("a directory hold follows changes and resets, even past its end time", async () => {
     const held = { reason: "Run tasks", until: 10 };
     const { fake, source } = await live({

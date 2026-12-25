@@ -23,7 +23,7 @@ import { AuthorizedKeys, KeysFileError, maxKeysFileBytes } from "./authorized-ke
 import cases from "./authorized-keys-cases.json" with { type: "json" };
 import {
   encodedKey,
-  hubLineText,
+  computerLineText,
   instanceOf,
   pairLineText,
   parseOwnLine,
@@ -300,7 +300,13 @@ test("a partial file of a server that ended is removed, and nothing else", () =>
 test("the line of a computer on the hub belongs to the server that wrote it, and only unchanged", () => {
   const id = "b".repeat(32);
   const command = `sh -c 'exec /n /m hub-take ${id}'`;
-  const line = hubLineText({ id, instance, publicKey: Buffer.alloc(32, 7), command });
+  const line = computerLineText({
+    kind: "hub",
+    id,
+    instance,
+    publicKey: Buffer.alloc(32, 7),
+    command,
+  });
   const key = encodedKey(Buffer.alloc(32, 7));
   expect(line).toBe(
     `restrict,command="${command}" ssh-ed25519 ${key} whaleshark-hub-${instance}-${id}`,

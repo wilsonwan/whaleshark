@@ -1,7 +1,7 @@
 import type { AttemptKind, Carrier, CarrierEvents } from "../server-connection";
 import type { ConnectFailure } from "../server-state";
 import type { Ways } from "./transport";
-import type { LearnedWay, PlacedWay } from "./ways";
+import type { LearnedWay, PlacedWay } from "../../../../packages/ways/src/ways";
 
 /** How long the way that worked last has to itself. */
 export const aheadMs = 500;

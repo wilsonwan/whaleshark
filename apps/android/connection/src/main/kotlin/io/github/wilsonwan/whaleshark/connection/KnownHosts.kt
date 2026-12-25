@@ -36,7 +36,7 @@ class KnownHosts(private val folder: File) {
         synchronized(lock) { load()[connectionId]?.get(key(address)) }
 
     internal fun <T> withPin(target: VerifiedTarget, decide: (HostKey?) -> T): T =
-        synchronized(lock) { decide(find(target.id, target.address)) }
+        synchronized(lock) { decide(find(target.id, target.pinnedAt)) }
 
     /** Replaces the key known for [address]. */
     fun trust(connectionId: String, address: Address, key: HostKey) {

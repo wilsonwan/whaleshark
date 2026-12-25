@@ -33,7 +33,7 @@ export const projectIconSchema = z
     (path) =>
       path === letterIcon ||
       path.split("/").every((name) => name !== "" && name !== "." && name !== ".."),
-    "expected a path inside the project",
+    "expected a path inside the folder",
   );
 
 const icon = projectsIconResultSchema.shape.icon.unwrap().required();

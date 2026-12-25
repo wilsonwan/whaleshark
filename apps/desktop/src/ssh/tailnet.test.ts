@@ -10,7 +10,7 @@ import {
   tailscaleOffMessage,
 } from "./tailnet";
 import { temporaryFolder } from "./test-support";
-import { isTailnetHost } from "./ways";
+import { isTailnetHost } from "../../../../packages/ways/src/ways";
 
 let root: string;
 let remove: () => Promise<void>;

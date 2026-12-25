@@ -111,19 +111,20 @@ class AttachEndTest {
         }
 
     @Test
-    fun attemptsOfOneClientNeverOverlap() =
+    fun attemptsThatMayAskThePersonNeverOverlap() =
         runBlocking<Unit> {
             server.behaviour = scripted(line = "WHALESHARK-ATTACH 1 not-running")
             val attacher = phone.attacher()
             List(6) {
                     async(Dispatchers.Default) {
                         attacher
-                            .attachTo(phone.entry(server.address), server.address, person = false)
+                            .attachTo(phone.entry(server.address), server.address, person = true)
                             .also { server.awaitNoSessions() }
                     }
                 }
                 .awaitAll()
-            val oneAttempt = listOf("connecting", "signed in", "Closed", "not running")
+            val oneAttempt =
+                listOf("connecting for the person", "signed in", "Closed", "not running")
             assertEquals(
                 List(6) { oneAttempt }.flatten(),
                 phone.log.lines().map { it.substringAfterLast(": ") },

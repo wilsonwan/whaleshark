@@ -14,6 +14,9 @@ on all your computers, so that you set one up only once.
 A hub can also lead your devices to a computer that they cannot reach directly. That is off until you
 [switch it on](#reach-a-computer-through-the-hub).
 
+It can also bring your computers together, so that
+[one may work on another](#let-your-computers-work-for-each-other). That is off as well.
+
 The hub also makes the links with which [someone can watch a session](guests.md) in a browser. That is
 off too, until you switch it on.
 
@@ -109,6 +112,11 @@ terminal. To do that, change the rules.
 A computer remembers at which address it last reached the hub and tries that one first. A laptop that
 joined at home goes on through Tailscale when you leave, and the other way round.
 
+You need not keep these addresses up to date. Each time a computer hands something to the hub, the hub
+says where it can be reached now, on your network and in Tailscale, and the computer keeps that. It
+uses such an address only when the hub shows one of the host keys there that it had when the computer
+joined.
+
 ## Reach a computer through the hub
 
 Your laptop or phone is away from home, and a computer there has no address that it can reach. When
@@ -142,6 +150,85 @@ Switch it off, remove a computer, or turn off the hub, and the connections throu
 switch it on again for a computer, your app must be able to reach that computer directly once. So when
 the app is connected through the hub at that moment, it asks first and names the computers.
 
+## Let your computers work for each other
+
+You can link your computers. An agent on one can then start sessions and subagents on another, follow
+them, and hear when they end. You ask for it in your own words, for example "run the tests on the desktop
+as well", and the agent chooses the computer.
+
+Open **Settings**, then **Hub**. Each computer has two switches under **Work on other computers**. Both
+are off until you switch them on:
+
+- **Its agents may use my other computers**: work may go out from this computer.
+- **Takes work from my other computers**: work may come in to this computer.
+
+A link goes one way, from a computer with the first switch on to one with the second switch on. For both
+ways, switch on both on both computers. A link is not passed on: when the laptop may use the desktop,
+and the desktop may use the server, the laptop may not use the server through the desktop.
+
+- **You switch it on in an app.** The app must be connected to both computers once, because it gives each
+  the key of the other. It says so while it waits for one of them.
+- **Another of your devices asks first.** It makes no link for a switch that was not pressed in it before
+  you press **Use it in this app** there.
+- **Switching off works at once** on each computer that is connected, and ends what is open. A computer
+  that is away hears of it when it is next connected. The other side has closed its door by then, so
+  nothing goes through in the meantime.
+- **The computers find each other by themselves**: on the same network, through Tailscale, or through the
+  hub. The way through the hub needs **Reach my computers through the hub**.
+- **A computer that takes work** needs an SSH server, and cannot be the Linux of a Windows computer for
+  now.
+
+What an agent can do on a linked computer:
+
+- **It sees** which linked computers can be reached, which of its projects and agents they have, and how busy
+  they are.
+- **It works with the sessions there as with those at home**: it may read, message, wait for and stop them.
+  It never gets a higher permission mode there than it has at home. Only you answer a permission request
+  there.
+- **The other computer uses its own copy of the project.** The project must be there already. Nothing is
+  cloned by itself. In a Git repository, work begins at a branch that was pushed. What you did not commit
+  or push stays behind, and the agent is told so. Files cannot be attached for another computer.
+- **When the connection breaks**, the work there goes on. The agent is told after two minutes, and hears of
+  the end when the computer is back.
+- **You see the session in your list**, below the one that started it, with the name of its computer. The
+  line in the conversation opens it. The app must be connected to both computers. When one of them is away,
+  the session shows that and stays as it was last known.
+- **Some sessions stay at home**: one that another computer asked for, one that began with an issue or a
+  pull request, and one that guests may write to cannot use other computers.
+
+### Let a computer choose where work goes
+
+When you do not name a computer, new work starts at home. Switch on **Share the work** below a computer
+to change that. An agent there may then leave the computer open, and the server gives the work to the
+computer with the most room, which can also be the one at home. This is off at first. When you name a
+computer, the work goes there, whatever the settings below say.
+
+In the desktop app, a new session then begins with **Automatic** as its computer. The app asks a computer
+that shares its work, and starts the session on the chosen one itself. So it chooses only among computers
+that the app is connected to and that have the folder. Pick a computer in the same list to decide
+yourself. A message with files, a worktree from a branch that is only on this computer, and work on an
+issue or a pull request stay on the computer that you see them on.
+
+- **A computer is left out** when it cannot be reached, does not have the folder, or the agent is not
+  signed in there or is at its limit.
+- **Among the others, room counts**: how busy the processors were in the last minute, how much memory is
+  free, how long work waited for the computer when it runs Linux, and how many agents work there. Work that
+  was just given to a computer counts as well, so that several starts do not all go to the same one.
+- **A computer that is often away**, such as a laptop that you close, comes last.
+- **When all are full**, the work waits in line, and the agent hears that it waits. A new session of yours
+  waits while you stay on its page, which shows its place. **Stop waiting** keeps your text.
+
+Each computer that takes work, or shares its own, has these settings:
+
+- **Gets shared work**: **Prefer**, **Normal**, **Less often** or **Never by itself**.
+- **Agents at once**: how many may work there before it counts as full. At first this goes by the size of the
+  computer: one for every two processors and every 3 GB of memory, whichever is fewer.
+- **Permissions of that work**, on a computer that takes work: the most that the work of the others may do
+  there. **The same as at home** means that the permission mode of the agent that asks counts.
+
+Choose with care which computers may use the others. An agent on a computer whose first switch is on
+can reach further than that computer. This counts most for the hub itself.
+
 ## What the hub can see and do
 
 - The hub sees the titles and short texts of the notices, and which computer sent them.
@@ -152,9 +239,18 @@ the app is connected through the hub at that moment, it asks first and names the
 - When MCP servers run on it, the hub also sees what the agents on your computers send to these servers,
   and what the servers return. It keeps their keys and sign-ins. It keeps nothing of the calls, only
   which computer last used which server, and when.
-- A computer that has joined can do three things on the hub, and only in its own name: hand over notices,
-  use the MCP servers that you allow it, and let the hub lead your devices to it. It cannot open the
+- A computer that has joined can do four things on the hub, and only in its own name: hand over notices,
+  use the MCP servers that you allow it, let the hub lead your devices to it, and be led to another
+  computer that has joined. It cannot open the
   hub, read the notices of others, change the list of servers or read their keys.
+- When you [link your computers](#let-your-computers-work-for-each-other), the hub can lead one to
+  another. It sees which computer reaches which, when, and how much goes through, and not what that is.
+  Each of the two computers knows the key of the other from your app and not from the hub. So the hub
+  cannot take the place of one of them, and cannot start, read or change anything there. That is
+  different when you let the agents of the hub itself use your other computers: whoever controls the hub
+  can then do the same.
+- To lead them, the hub lets a computer that has joined knock at the SSH server of another one that has
+  **Reach my computers through the hub** on. It gets no further than the sign-in there without a key.
 
 So someone who takes over your hub can read these notices, hold them back, or invent some. They can also
 read and change what goes to and from the MCP servers there, and use the keys of these servers. The hub
@@ -165,7 +261,9 @@ comes from the computer where the session runs. When a notice surprises you, ope
 shows what the computer itself says.
 
 Each computer makes a key of its own for this and never sends the private half. The hub keeps the
-public half in `~/.ssh/authorized_keys`, on a line that allows nothing but these three things.
+public half in `~/.ssh/authorized_keys`, on a line that allows nothing but these four things. A
+computer that takes work keeps one such line for each computer that may use it. That line runs one
+program of Whaleshark and nothing else: no terminal, no files and no other connections.
 [Tailscale SSH](#when-the-hub-uses-tailscale-ssh) does not read this file and goes by the rules of your
 tailnet.
 

@@ -6,7 +6,7 @@ import {
   tabs,
   type Tab,
 } from "../forge/navigation";
-import { scheduleMachine } from "../sessions/current";
+import { automationsMachine } from "../sessions/current";
 import { moveAvailable, moveOpened } from "../worktrees/move-command";
 import { announceUpdate } from "../update";
 import { canCheck, check, downloadAction } from "../update/current";
@@ -119,8 +119,8 @@ export const commands: readonly Command[] = [
   },
   {
     id: "settings.projects",
-    title: "Open projects",
-    words: ["settings", "folders", "workspace"],
+    title: "Open folder settings",
+    words: ["settings", "folders", "projects", "workspace"],
     available: always,
     run: () => openSettings("projects"),
   },
@@ -180,24 +180,31 @@ export const commands: readonly Command[] = [
   },
   {
     id: "project.add",
-    title: "Add project",
-    words: ["new", "folder", "open", "workspace", "browse"],
+    title: "Add folder",
+    words: ["new", "project", "open", "workspace", "browse"],
     available: always,
     run: () => openAddProject(),
   },
   {
     id: "project.github",
-    title: "Add project from GitHub",
-    words: ["clone", "repository", "repo", "git", "url", "download", "new"],
+    title: "Add repository from GitHub",
+    words: ["clone", "project", "folder", "repo", "git", "url", "download", "new"],
     available: always,
     run: () => openAddProject(),
+  },
+  {
+    id: "missions.open",
+    title: "Open projects",
+    words: ["project", "coordinator", "goal"],
+    available: always,
+    run: () => showView({ kind: "missions" }),
   },
   {
     id: "schedules.open",
     title: "Open automations",
     words: ["schedule", "schedules", "scheduled", "timer", "repeat"],
     available: always,
-    run: () => showView({ kind: "schedules", machine: scheduleMachine() }),
+    run: () => showView({ kind: "schedules", machine: automationsMachine() }),
     focusAfter: () => columnFocus(document) ?? null,
   },
   {

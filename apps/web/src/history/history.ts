@@ -7,6 +7,8 @@ export type View =
   | { kind: "usage" }
   | { kind: "coming-soon"; feature: ComingSoonFeature }
   | { kind: "schedules"; machine: string; id?: string }
+  | { kind: "missions" }
+  | { kind: "mission"; machine: string; id: string }
   | {
       kind: "new";
       /** Whether the session is asked for an automation. */
@@ -38,6 +40,8 @@ const newView: View = { kind: "new" };
 
 export function sameView(a: View, b: View) {
   if (a.kind === "usage") return b.kind === "usage";
+  if (a.kind === "missions") return b.kind === "missions";
+  if (a.kind === "mission") return b.kind === "mission" && a.machine === b.machine && a.id === b.id;
   if (a.kind === "start") return b.kind === "start";
   if (a.kind === "coming-soon") return b.kind === "coming-soon" && a.feature === b.feature;
   if (a.kind === "forge")
@@ -173,6 +177,13 @@ export function useHistory(): ViewHistory {
 
 export function showView(view: View) {
   publish((current) => withView(current, view));
+}
+
+/** Shows a view that belongs to another one, so that Back leads to that one from wherever it was opened. */
+export function showViewIn(place: View, view: View) {
+  publish((current) =>
+    sameView(currentView(current), view) ? current : withView(withView(current, place), view),
+  );
 }
 
 export function replaceView(view: View) {

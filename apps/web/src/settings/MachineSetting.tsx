@@ -25,8 +25,8 @@ export function DefaultProjectTrust() {
   return (
     <SelectSetting
       setting={defaultProjectTrust}
-      name="Default project trust"
-      description="What a new project starts with"
+      name="Default folder trust"
+      description="What a new folder starts with"
       items={trustItems}
     />
   );

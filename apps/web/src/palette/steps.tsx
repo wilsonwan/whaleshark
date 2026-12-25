@@ -34,7 +34,7 @@ export type Step =
 
 export const stepTitles: Record<Step, string> = {
   "new-session": "New session in…",
-  project: "Go to project…",
+  project: "Go to folder…",
   appearance: "Colour mode…",
   automation: "Open automation…",
   connection: "Go to connection…",
@@ -42,8 +42,8 @@ export const stepTitles: Record<Step, string> = {
 };
 
 const stepWords: Record<Step, readonly string[]> = {
-  "new-session": ["start", "create", "project", "chat", "task"],
-  project: ["page", "go", "show"],
+  "new-session": ["start", "create", "folder", "project", "chat", "task"],
+  project: ["project", "page", "go", "show"],
   appearance: ["theme", "color", "dark", "light", "system", "appearance"],
   automation: ["schedule", "find", "show"],
   connection: ["machine", "computer", "server", "switch", "filter"],
@@ -115,7 +115,7 @@ export function projectGroups(state: SourceState | undefined): ChoiceGroup[] {
   const isAlone = (state?.machines.length ?? 0) < 2;
   return [
     {
-      value: "Projects",
+      value: "Folders",
       choices: isAlone ? choices.map((choice) => ({ ...choice, detail: undefined })) : choices,
     },
   ];
@@ -125,7 +125,7 @@ export function projectGroups(state: SourceState | undefined): ChoiceGroup[] {
 export function projectPageGroups(state: SourceState | undefined): ChoiceGroup[] {
   return [
     {
-      value: "Projects",
+      value: "Folders",
       choices: joinProjects(state?.projects ?? []).map((entry) => ({
         key: `project-page:${entry.id}`,
         title: entry.name,

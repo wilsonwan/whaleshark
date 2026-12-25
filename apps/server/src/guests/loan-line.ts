@@ -206,13 +206,12 @@ export class LoanLine {
     }, ms);
   }
 
-  #over(state: LoanLineState): void {
+  #over(state: LoanLineState, mayPass = false): void {
     if (!this.#isOn) return;
     this.#failures++;
     this.#say(state);
-    const pause = lasting.includes(state)
-      ? restMs
-      : pausesMs[Math.min(this.#failures, pausesMs.length) - 1]!;
+    const rests = lasting.includes(state) && !mayPass;
+    const pause = rests ? restMs : pausesMs[Math.min(this.#failures, pausesMs.length) - 1]!;
     const { random = Math.random } = this.#options;
     this.#wait(pause * (0.75 + random() / 2));
   }
@@ -234,7 +233,7 @@ export class LoanLine {
   async #try(signal: AbortSignal): Promise<void> {
     const way = this.#options.way();
     if (!way) return;
-    const state = await atEachAddress(
+    const { state, mayPass } = await atEachAddress(
       way,
       async (address, connectSeconds) => {
         const question = { way, address, word: hubGuestsWord };
@@ -245,7 +244,7 @@ export class LoanLine {
     );
     if (this.#running?.signal !== signal) return;
     this.#cut();
-    this.#over(state);
+    this.#over(state, mayPass);
   }
 
   /** Resolves with why the line did not open, or after it was open with how it ended. */

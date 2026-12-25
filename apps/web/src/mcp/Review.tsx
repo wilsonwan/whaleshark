@@ -31,8 +31,8 @@ export function Review({ value, hub }: { value: McpDefinition; hub?: string }) {
           ))}
           <p>
             {hub === undefined
-              ? "Agents can run this program as you, in the folders of projects you trust."
-              : `Agents can run this program as you on ${hub}, outside the folders of your projects.`}
+              ? "Agents can run this program as you, in the folders you trust."
+              : `Agents can run this program as you on ${hub}, outside your folders.`}
           </p>
         </>
       ) : (
@@ -52,7 +52,7 @@ export function Review({ value, hub }: { value: McpDefinition; hub?: string }) {
               </>
             )}
           </p>
-          <p>Agents can send data to this address, also in projects you do not trust.</p>
+          <p>Agents can send data to this address, also in folders you do not trust.</p>
         </>
       )}
       {Object.entries(command ? t.env : t.headers).map(([key, value]) => (

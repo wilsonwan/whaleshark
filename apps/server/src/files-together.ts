@@ -27,7 +27,7 @@ export function filesLine(
   const group = [first, ...rest.filter((files) => files?.does === first.does)] as RequestFiles[];
   const files = new Set(group.flatMap(({ paths }) => paths)).size;
   if (group.length < 2 || files < 2) return undefined;
-  const where = group.every(({ outside }) => outside) ? " outside the project" : "";
+  const where = group.every(({ outside }) => outside) ? " outside the folder" : "";
   return {
     kind: "request",
     text: `${first.does} ${files.toLocaleString("en-GB")} files${where}?`,

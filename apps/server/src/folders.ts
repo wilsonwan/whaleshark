@@ -471,13 +471,13 @@ export class Folders {
     if (holdsControlCharacter(real)) {
       throw new MethodError(
         errorCode.notAllowed,
-        `The real path of ${expanded} holds a control character, so it cannot be a project`,
+        `The real path of ${expanded} holds a control character, so it cannot be added`,
       );
     }
     if (isInside(real, this.#dataDir)) {
       throw new MethodError(
         errorCode.notAllowed,
-        `${real} is the server's data folder, or inside it, so it cannot be a project`,
+        `${real} is the server's data folder, or inside it, so it cannot be added`,
       );
     }
     const worktrees = await this.#realWorktreeFolder(abandon);

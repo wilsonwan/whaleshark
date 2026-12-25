@@ -191,17 +191,16 @@ function MoveDialog({
     >
       <Identity target={target} />
       <p>
-        All uncommitted changes under this project folder move, including changes made outside this
-        session. The same session continues in a new worktree on a new branch starting at the
-        current commit.
+        All uncommitted changes under this folder move, including changes made outside this session.
+        The same session continues in a new worktree on a new branch starting at the current commit.
       </p>
       <p>
         Staged and unstaged changes stay separate. Untracked files that are not ignored stay
         untracked. Verified changes are cleared from the original folder where safe.
       </p>
       <p>
-        Ignored files stay. Those on the project's copy list are copied subject to the usual checks
-        and limits. Changes inside submodules and outside the project stay behind.
+        Ignored files stay. Those on the folder's copy list are copied subject to the usual checks
+        and limits. Changes inside submodules and outside the folder stay behind.
       </p>
       <div aria-live="polite" className="wrap-anywhere">
         {!preview
@@ -230,7 +229,7 @@ function MoveDialog({
                     Directory branch <PathText text={current.worktree.branch} />
                   </>
                 ) : (
-                  "The directory currently shows the project folder."
+                  "The directory currently shows the original folder."
                 )}
               </p>
             )}
@@ -343,7 +342,7 @@ export function useMove(
       t.git.connection() !== t.gitConnection ||
       t.source.getState()?.projects.find((p) => p.id === t.session.project)?.path !== t.path
     )
-      return "The connection or project changed. Close and review the move again.";
+      return "The connection or folder changed. Close and review the move again.";
     return moveReason(t.source, t.session, busy);
   }
   const current =

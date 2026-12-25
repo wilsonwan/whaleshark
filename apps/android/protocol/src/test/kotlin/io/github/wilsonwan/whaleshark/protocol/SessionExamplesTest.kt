@@ -77,6 +77,7 @@ class SessionExamplesTest {
             is ItemContent.Subagent -> compareFields(raw, c)
             is ItemContent.Page -> compareFields(raw, c)
             is ItemContent.Build -> compareFields(raw, c)
+            is ItemContent.Proof -> compareFields(raw, c)
             is ItemContent.Notice ->
                 assertEquals(ItemContent.Notice(raw.str("text"), "startsTurn" in raw), c)
             is ItemContent.User -> {
@@ -295,6 +296,8 @@ class SessionExamplesTest {
                                     }
                                 (value is AgentModel || value is EntityData.Session) &&
                                     it.name == "fast" -> fields["fast"] ?: JsonPrimitive(false)
+                                value is EntityData.Session && it.name == "kept" ->
+                                    fields["kept"] ?: JsonPrimitive(false)
                                 value is AgentCommand && it.name == "skill" ->
                                     fields["skill"] ?: JsonPrimitive(false)
                                 value is EntityData.Project && it.name == "apart" ->
@@ -393,8 +396,8 @@ class SessionExamplesTest {
                 if ("session" in it) FileTarget.Session(it.str("session"))
                 else FileTarget.Project(it.str("project"))
             }
-        fun emulatorSettings() =
-            p.obj("settings").let {
+        fun emulatorSettings(key: String = "settings") =
+            p.obj(key).let {
                 EmulatorSettings(
                     EmulatorSize.valueOf(it.str("size").uppercase()),
                     it.str("version"),
@@ -674,12 +677,30 @@ class SessionExamplesTest {
                     p.num("length").toInt(),
                     p.num("transfer"),
                 )
+            "proofs.video" ->
+                readProofVideo(
+                    session(),
+                    p.str("item"),
+                    p.num("offset"),
+                    p.num("length").toInt(),
+                    p.num("transfer"),
+                )
             "devices.start" -> startEmulator(p.str("device"))
             "devices.stop" -> stopEmulator(p.str("device"))
             "devices.create" -> createEmulator(emulatorSettings())
             "devices.change" -> changeEmulator(p.str("device"), emulatorSettings())
             "devices.delete" -> deleteEmulator(p.str("device"))
             "devices.setAtOnce" -> setEmulatorsAtOnce(p.num("count").toInt())
+            "devices.pair" -> pairPhone(p.str("code"), p["address"]?.jsonPrimitive?.content)
+            "devices.connect" -> connectPhone(p.str("address"))
+            "devices.moreVersions" -> listMoreVersions()
+            "devices.toolsOffer" -> offerDeviceTools(p["version"]?.jsonPrimitive?.content)
+            "devices.installTools" ->
+                installDeviceTools(
+                    p.str("offer"),
+                    if ("emulator" in p) emulatorSettings("emulator") else null,
+                )
+            "devices.cancelTools" -> cancelDeviceTools()
             "files.list",
             "files.read",
             "files.search",
@@ -724,6 +745,12 @@ class SessionExamplesTest {
                         "sent" -> ImageSource.Sent(of, source.str("item"), source.str("attachment"))
                         "reply" -> ImageSource.Reply(of, source.str("item"), source.str("address"))
                         "file" -> ImageSource.File(of, source.str("path"), source.str("version"))
+                        "proof" ->
+                            ImageSource.Proof(
+                                of,
+                                source.str("item"),
+                                ProofPicture.entries.single { it.wire == source.str("picture") },
+                            )
                         else ->
                             ImageSource.Change(
                                 of,
@@ -771,6 +798,7 @@ class SessionExamplesTest {
                     p["ultracode"]?.jsonPrimitive?.boolean,
                 )
             "sessions.rename" -> renameSession(session(), p.str("title"))
+            "sessions.keep" -> keepSession(session(), p.flag("kept"))
             "sessions.pin" -> pinSession(session(), p.flag("pinned"))
             "sessions.archive" -> archiveSession(session(), p.flag("archived"))
             "sessions.archived" ->
@@ -1111,6 +1139,7 @@ class SessionExamplesTest {
                 "sessions.restoreQueued",
                 "sessions.answer",
                 "sessions.rename",
+                "sessions.keep",
                 "sessions.pin",
                 "sessions.archive",
                 "sessions.archived",
@@ -1169,12 +1198,19 @@ class SessionExamplesTest {
                 "devices.giveBack",
                 "devices.openBuild",
                 "builds.read",
+                "proofs.video",
                 "devices.start",
                 "devices.stop",
                 "devices.create",
                 "devices.change",
                 "devices.delete",
                 "devices.setAtOnce",
+                "devices.pair",
+                "devices.connect",
+                "devices.moreVersions",
+                "devices.toolsOffer",
+                "devices.installTools",
+                "devices.cancelTools",
             ) + McpMethods.all.map { it.name }
         assertEquals(expected, SessionMethods.readers.keys)
         val plansOfSchedules = setOf(SessionMethods.createSchedule, SessionMethods.updateSchedule)
@@ -1317,6 +1353,16 @@ class SessionExamplesTest {
                         }
                     }
                     is StandingNotifications -> compareFields(raw, result)
+                    is ToolsOffer ->
+                        assertEquals(
+                            ToolsOffer(
+                                raw.str("offer"),
+                                raw.num("download"),
+                                raw.num("disk"),
+                                raw.str("terms"),
+                            ),
+                            result,
+                        )
                     is TimelinePage -> {
                         compareItems(raw, result.items)
                         assertEquals(raw.flag("older"), result.older)
@@ -1351,6 +1397,11 @@ class SessionExamplesTest {
                     is Brought.Cloning -> assertEquals(raw.str("clone"), result.clone)
                     null -> assertEquals(JsonNull, raw["icon"])
                     is SetupRun -> compareFields(withWaiting(raw.obj("run")), result)
+                    is PhonePairing ->
+                        assertEquals(
+                            raw.str("state"),
+                            result.name.lowercase().replace('_', '-'),
+                        )
                     is String ->
                         assertEquals(
                             raw.str(
@@ -1440,6 +1491,10 @@ class SessionExamplesTest {
                                 raw["settings"],
                                 JsonArray(result.map { (it as SavedSetting).json() }),
                             )
+                            continue
+                        }
+                        if (method == DeviceSetupMethods.moreVersions) {
+                            compareFields(raw["versions"], result)
                             continue
                         }
                         if (method == SavedSettings.put) {

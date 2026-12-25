@@ -116,6 +116,7 @@ function targetFor(
   const { data } = server.session(caller);
   if (data.parent)
     throw new ActionError(errorCode.notAllowed, "A subagent cannot make an automation");
+  if (target !== "self" || data.mission?.part) server.missions.refuseStart(caller);
   if (target === "self") return { kind: "self", session: caller };
   const { agent = data.agent, model, thinkingLevel } = target.new;
   const { worktree, base } = resolveWorktree(server, data.project, target.new);

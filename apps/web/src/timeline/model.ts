@@ -1,4 +1,4 @@
-import type { Attachment, TimelineItem as ProtocolItem } from "@whaleshark/protocol";
+import type { Attachment, MissionNews, TimelineItem as ProtocolItem } from "@whaleshark/protocol";
 import type { FileChange } from "../diff";
 import type { RequestRecord } from "../requests/model";
 
@@ -24,6 +24,8 @@ export interface UserMessage extends ItemFields {
   turn?: { model: string | null; effort: string | null };
   automatic?: string;
   automaticId?: string;
+  /** What happened in a mission, when the server wrote it to its coordinator. */
+  news?: MissionNews;
   text: string;
   from?: { session: string };
   attachments?: readonly Attachment[];
@@ -170,6 +172,7 @@ export interface PageItem extends ItemFields {
 }
 
 export type BuildItem = Extract<ProtocolItem, { kind: "build" }>;
+export type ProofItem = Extract<ProtocolItem, { kind: "proof" }>;
 export type AgentSwitch = Extract<ProtocolItem, { kind: "agent-switch" }>;
 export type SubagentItem = Extract<ProtocolItem, { kind: "subagent" }>;
 
@@ -179,6 +182,7 @@ export type TimelineItem =
   | (ItemFields & { kind: "notice"; text: string; startsTurn?: true })
   | PageItem
   | BuildItem
+  | ProofItem
   | UserMessage
   | AgentMessage
   | Thinking

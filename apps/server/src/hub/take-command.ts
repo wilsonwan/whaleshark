@@ -8,8 +8,10 @@ import { exitCode } from "../exit.ts";
 import { resolveDataDir, socketPathFor } from "../paths.ts";
 import { firstObject } from "../phones/pair-command.ts";
 import {
+  hubAddressesLine,
   hubSockets,
   hubTakeLine,
+  linksSocketName,
   maxHubTakeBytes,
   memberGreeting,
   type HubTakeState,
@@ -50,7 +52,9 @@ async function runTake(member: string, dataDir: string): Promise<void> {
   client.open();
   try {
     await client.ready;
-    done((await client.call("hub.take", { member, notices: input.notices })).state);
+    const { state, addresses } = await client.call("hub.take", { member, notices: input.notices });
+    if (addresses) process.stdout.write(hubAddressesLine(addresses));
+    done(state);
   } catch (error) {
     process.stderr.write(
       errorLine(`hub-take: ${error instanceof Error ? error.message : "failed"}`),
@@ -73,26 +77,35 @@ async function runSocket(member: string, dataDir: string, name: string): Promise
   process.exit(0);
 }
 
-export async function runHubTakeCommand(args: readonly string[]): Promise<void> {
-  let id: string | undefined;
-  let dataDir: string | undefined;
+function readArguments(name: string, args: readonly string[]) {
   try {
     const { values, positionals } = parseArgs({
       args: [...args],
       options: { "data-dir": { type: "string" } },
       allowPositionals: true,
     });
-    if (positionals.length === 1) id = positionals[0];
-    dataDir = values["data-dir"];
+    const [id = ""] = positionals;
+    const dataDir = values["data-dir"];
+    if (positionals.length === 1 && phoneIdPattern.test(id) && dataDir !== "")
+      return { id, folder: resolveDataDir(dataDir) };
   } catch {
-    id = undefined;
+    // Reported below.
   }
-  if (id === undefined || !phoneIdPattern.test(id) || dataDir === "") {
-    process.stderr.write(errorLine("hub-take: usage: hub-take [--data-dir <path>] <id>"));
-    process.exitCode = exitCode.usage;
-    return;
-  }
+  process.stderr.write(errorLine(`${name}: usage: ${name} [--data-dir <path>] <id>`));
+  process.exitCode = exitCode.usage;
+  return undefined;
+}
+
+export async function runHubTakeCommand(args: readonly string[]): Promise<void> {
+  const read = readArguments("hub-take", args);
+  if (!read) return;
   const socket = hubSockets.get(process.env.SSH_ORIGINAL_COMMAND);
-  const folder = resolveDataDir(dataDir);
+  const { id, folder } = read;
   await (socket === undefined ? runTake(id, folder) : runSocket(id, folder, socket));
+}
+
+/** What the key of a linked computer runs here, whatever that computer asked for. */
+export async function runLinkTakeCommand(args: readonly string[]): Promise<void> {
+  const read = readArguments("link-take", args);
+  if (read) await runSocket(read.id, read.folder, linksSocketName);
 }

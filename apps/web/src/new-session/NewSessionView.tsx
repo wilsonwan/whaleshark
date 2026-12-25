@@ -87,6 +87,7 @@ import { lastUsed } from "./last-used";
 import { carriedText, modeToStart, startingChoice, useModelsOf, usePreset } from "./starting";
 import { useWorktreeChoice } from "./WorktreeChoice";
 import { automationRequest, chooseTarget, startNewSession } from "./start";
+import { type Seat, useAutomatic } from "./automatic";
 import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
 
 function useRetryInputs(
@@ -152,6 +153,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     kept,
     carried,
     prepared,
+    named,
   } = useMemory();
   const { list, reload } = useOfferedAgents(source);
   useListAgentsWhenShown(source, newSessionKey);
@@ -266,10 +268,13 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     chips,
   );
   const [retry, setRetry] = useState<{
-    request: StartRequest;
+    seat: Seat;
     retryInputs: typeof retryInputs;
   } | null>(null);
   if (retry && retryInputs !== retry.retryInputs) setRetry(null);
+  const automatic = useAutomatic(source, state, project);
+  const isAutomatic = !!automatic && !named && !automation && !from && !inputs.read().issue;
+  const isSeeking = !!automatic?.isSeeking;
   const dictating = !!activeRecording(inputs);
   const speaking = dictating || dictation?.kind === "recording";
   const sending = sendsWhenReady(dictation);
@@ -282,18 +287,20 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     project !== null &&
     agent !== null &&
     !starting;
-  const canStart = startable && (sendable || speaking);
+  const canStart = startable && !isSeeking && (sendable || speaking);
   const conversing = useConversationSession() === beforeSession;
   const startConversation = useStartConversation(beforeSession);
   const talks =
     !!startConversation && !!target && startable && !sendable && !speaking && !conversing;
   const chooseMachine = (id: string) => {
+    automatic?.stop();
     const entry = project === null ? undefined : entryOf(state?.projects ?? [], project);
     const same = entry && projectOn(entry, id);
     chooseTarget(id, draftFor(newSessionKey, id).occupied ? undefined : same?.id);
+    remember({ named: true });
   };
-  const start = async (text: string, again?: StartRequest): Promise<string | null> => {
-    if (!startable || (source.forMachine && !ready(source.getConnection())))
+  const start = async (text: string, again?: Seat): Promise<string | null> => {
+    if (!startable || isSeeking || (source.forMachine && !ready(source.getConnection())))
       return reason ?? notReadyText;
     const sentText = automation ? automationRequest(text) : text;
     const problem = tooLong(sentText);
@@ -303,7 +310,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     }
     inputs.update({ failure: null });
     setRetry(null);
-    const request = again ?? {
+    const written: StartRequest = again?.request ?? {
       ...(tree.worktree && { worktree: tree.worktree }),
       project,
       agent,
@@ -315,7 +322,15 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
       ...(fast && { fast }),
       ...(ultracode && { ultracode }),
     };
-    const outcome = await startNewSession(source, request, keepTried);
+    const seat =
+      again ?? (isAutomatic ? await automatic.find(written) : { source, request: written });
+    if (seat === undefined) return notReadyText;
+    if (typeof seat === "string") {
+      inputs.update({ failure: seat });
+      return seat;
+    }
+    const { request } = seat;
+    const outcome = await startNewSession(seat.source, request, keepTried, machine);
     if (outcome?.outcome !== "not-started") return outcome ? null : notReadyText;
     const { code, message } = outcome.failure;
     if (tree.connection === source.getConnection()) {
@@ -326,9 +341,12 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
         worktree.base.fetch !== false
       ) {
         setRetry({
-          request: {
-            ...request,
-            worktree: { ...worktree, base: { ...worktree.base, fetch: false } },
+          seat: {
+            source: seat.source,
+            request: {
+              ...request,
+              worktree: { ...worktree, base: { ...worktree.base, fetch: false } },
+            },
           },
           retryInputs,
         });
@@ -407,7 +425,9 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
             placeholder={
               automation ? "Say what to do, and when" : "Describe a task or ask a question"
             }
-            readOnly={starting || (!!source.forMachine && !target) || dictating || sending}
+            readOnly={
+              starting || isSeeking || (!!source.forMachine && !target) || dictating || sending
+            }
             offline={offline}
             action={
               <>
@@ -478,10 +498,22 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
           />
           <div role="status" className="px-3 pt-2 text-small text-muted empty:hidden">
             {starting ? (creating ? "Creating the worktree…" : "Starting the session") : null}
+            {isSeeking && (
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span>
+                  {automatic.place === null
+                    ? "Choosing the computer with the most room"
+                    : `All computers are full. The session starts when one has room. Place in line: ${automatic.place}`}
+                </span>
+                <Button size="small" onClick={automatic.stop}>
+                  Stop waiting
+                </Button>
+              </span>
+            )}
             {retry && (
               <Button
                 disabled={!startable || speaking}
-                onClick={() => void start(message, retry.request)}
+                onClick={() => void start(message, retry.seat)}
               >
                 Start without fetching
               </Button>
@@ -491,8 +523,8 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
             {(live || project !== null) && projects.length > 0 && (
               <div className="@container w-56 max-w-full min-w-0">
                 <Select
-                  aria-label="Project"
-                  placeholder="Choose a project"
+                  aria-label="Folder"
+                  placeholder="Choose a folder"
                   icon={
                     chosenProject && (
                       <ProjectIcon project={chosenProject.id} name={chosenProject.name} />
@@ -506,7 +538,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                     })),
                     {
                       value: addsProject,
-                      label: "Add a project…",
+                      label: "Add a folder…",
                       icon: <FolderPlus />,
                     },
                   ]}
@@ -520,17 +552,26 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                 />
               </div>
             )}
-            <MachineChoice compact onChoose={chooseMachine} />
+            <MachineChoice
+              compact
+              automatic={
+                automatic && {
+                  isOn: isAutomatic,
+                  onChoose: () => remember({ named: false }),
+                }
+              }
+              onChoose={chooseMachine}
+            />
             {source.forMachine && !target ? (
               <p className="px-3 text-small text-muted">Choose a connection to start a session.</p>
             ) : !live ? null : projects.length === 0 ? (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 text-small text-muted">
                 <span>
                   {target
-                    ? "Add a project on " + inSentence(target.name) + " to start a session"
-                    : "Add a project to start a session"}
+                    ? "Add a folder on " + inSentence(target.name) + " to start a session"
+                    : "Add a folder to start a session"}
                 </span>
-                <Button onClick={() => openAddProject("elsewhere", target?.id)}>Add project</Button>
+                <Button onClick={() => openAddProject("elsewhere", target?.id)}>Add folder</Button>
               </div>
             ) : (
               tree.controls

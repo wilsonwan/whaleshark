@@ -1,22 +1,26 @@
 import {
+  computerLinksFeature,
   computersMethods,
   hubFeature,
   hubReachFeature,
   otherComputersFeature,
   savedSettingsFeature,
+  type ComputerLinks,
   type HubMember,
   type HubState,
   type MethodName,
   type Params,
 } from "@whaleshark/protocol";
 import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop";
-import { createHubChoice, createHubComputers } from "../hub";
+import { createHubChoice, createHubComputers, createLinkedComputers } from "../hub";
 import type { HubWay, MachineSummary, TrustedWay } from "../machines";
 import { createKept, type Kept } from "../saved-settings";
 import { localSummary, sshSummary } from "./machines";
 import { connectedState } from "./server";
 
 export const idOf = (index: number) => `${index}f0e8c52-7a3b-4d69-9c1e-0b2a4d6f8e10`;
+const linkKeyOf = (index: number, count: number) =>
+  `${"B".repeat(38)}${index}${String(count).padStart(3, "0")}A=`;
 const keyOf = (index: number) => `ssh-ed25519 ${"A".repeat(67)}${index}`;
 export const wayTo = (index: number): TrustedWay => ({
   addresses: [{ address: `192.0.2.${index}`, port: 22 }],
@@ -42,6 +46,7 @@ export const hubFeatures = [
   hubReachFeature,
   otherComputersFeature,
   savedSettingsFeature,
+  computerLinksFeature,
 ];
 
 export type Computer = ReturnType<typeof testComputer>;
@@ -56,6 +61,20 @@ export function testComputer(index: number, name: string, isLocal = false) {
   let count = 1;
   let state: ServerState = connectedState(1, "1.0.0", hubFeatures, connection);
   let hub: HubState = { hub: null, stays: "on", removed: [] };
+  let links: ComputerLinks = {
+    hub: null,
+    uses: false,
+    takes: false,
+    shares: false,
+    turn: "normal",
+    atOnce: { bySize: 4 },
+    to: [],
+    from: [],
+    out: [],
+  };
+  let keys = 0;
+  const without = <T extends { computer: string }>(list: readonly T[], computer: string) =>
+    list.filter((one) => one.computer !== computer);
   const answers: Partial<Record<MethodName, (params: never) => object>> = {
     "hub.subscribe": () => hub,
     "hub.key": () => ({ key: keyOf(index) }),
@@ -87,6 +106,61 @@ export function testComputer(index: number, name: string, isLocal = false) {
       else tell({ reachHere: { on, state: on ? "open" : "off" } });
       return {};
     },
+    "computerLinks.subscribe": () => links,
+    "computerLinks.switch": ({
+      uses,
+      takes,
+      shares,
+      turn,
+      atOnce,
+      most,
+    }: Params<"computerLinks.switch">) => {
+      tellLinks({
+        ...(uses !== undefined && { uses }),
+        ...(takes !== undefined && { takes }),
+        ...(shares !== undefined && { shares }),
+        ...(turn !== undefined && { turn }),
+        ...(atOnce !== undefined && {
+          atOnce: { ...(atOnce !== null && { chosen: atOnce }), bySize: 4 },
+        }),
+        ...(most !== undefined && { most: most ?? undefined }),
+        ...(uses === false && { to: [] }),
+        ...(takes === false && { from: [] }),
+      });
+      return {};
+    },
+    "computerLinks.key": ({ computer }: Params<"computerLinks.key">) => {
+      const known = links.to.find((to) => to.computer === computer);
+      if (known) return { key: known.key };
+      const key = linkKeyOf(index, ++keys);
+      tellLinks({ to: [...links.to, { computer, name: "Computer", key, state: "new" }] });
+      return { key };
+    },
+    "computerLinks.admit": ({ computer, name: given, key }: Params<"computerLinks.admit">) => {
+      const others = without(links.from, computer);
+      tellLinks({ from: [...others, { computer, name: given, key, lastAt: null }] });
+      return { state: "admitted", user: "ada", addresses: [{ address: "told.example", port: 22 }] };
+    },
+    "computerLinks.join": ({ computer, name: given }: Params<"computerLinks.join">) => {
+      tellLinks({
+        to: links.to.map((to) =>
+          to.computer === computer ? { ...to, name: given, state: "open" } : to,
+        ),
+      });
+      return {};
+    },
+    "computerLinks.end": ({ computer, out }: Params<"computerLinks.end">) => {
+      tellLinks({
+        to: without(links.to, computer),
+        from: without(links.from, computer),
+        ...(out && { out: [computer, ...links.out.filter((one) => one !== computer)] }),
+      });
+      return {};
+    },
+    "computerLinks.allow": ({ computer }: Params<"computerLinks.allow">) => {
+      tellLinks({ out: links.out.filter((one) => one !== computer) });
+      return {};
+    },
     "savedSettings.subscribe": () => ({ settings: [] }),
     "savedSettings.put": () => ({ refused: [] }),
     "computers.subscribe": () =>
@@ -103,6 +177,13 @@ export function testComputer(index: number, name: string, isLocal = false) {
       for (const listener of events)
         listener({ kind: "event", connection: on, name: "hub.changed", data: hub });
   }
+  function tellLinks(change: Partial<ComputerLinks>) {
+    links = { ...links, ...change };
+    const on = connected();
+    if (on !== undefined)
+      for (const listener of events)
+        listener({ kind: "event", connection: on, name: "computerLinks.changed", data: links });
+  }
   function setState(next: ServerState) {
     state = next;
     for (const listener of states) listener(next);
@@ -116,7 +197,11 @@ export function testComputer(index: number, name: string, isLocal = false) {
       asked.push({ method, params });
       const answer = answers[method];
       if (!answer) return { outcome: "error", code: "internal", message: `No ${method}` };
-      return { outcome: "result", connection: on, result: answer(params as never) as never };
+      return {
+        outcome: "result",
+        connection: on,
+        result: (await Promise.resolve(answer(params as never))) as never,
+      };
     },
     upload: async () => ({ outcome: "failure", reason: "not_connected" }),
     retry() {},
@@ -137,7 +222,14 @@ export function testComputer(index: number, name: string, isLocal = false) {
     server,
     answers,
     tell,
+    tellLinks,
     hub: () => hub,
+    links: () => links,
+    /** Every request about links that changes something, in order. */
+    linkRequests: () =>
+      asked.filter(
+        ({ method }) => method.startsWith("computerLinks.") && method !== "computerLinks.subscribe",
+      ),
     of: (method: MethodName) =>
       asked.filter((one) => one.method === method).map(({ params }) => params),
     summary: (): MachineSummary =>
@@ -163,6 +255,7 @@ export function testComputer(index: number, name: string, isLocal = false) {
       if (hub.hub === chosen) return;
       const { stays, removed, closed } = hub;
       hub = { hub: chosen, stays, removed, ...(closed !== undefined && { closed }) };
+      tellLinks({ hub: chosen, uses: false, takes: false, to: [], from: [], out: [] });
       if (chosen === id) tell({ members: [], reach: { on: false, computers: [] } });
       else
         tell(
@@ -184,9 +277,9 @@ export function testHub(names: readonly string[], { isLocal = false } = {}) {
   const trusted = new Map(computers.map(({ connection }, index) => [connection, wayTo(index + 1)]));
   const settings = { isSame: true, look: () => {} };
   const ways: (HubWay | null)[] = [];
-  const app = () => {
+  const appWith = (own: Storage) => {
     const hub = createHubComputers({
-      choice: createHubChoice(kept, () => storage),
+      choice: createHubChoice(kept, () => own),
       machines: () => computers.map((one) => one.summary()),
       onMachines: () => () => {},
       trustedWay: async (connection) => trusted.get(connection),
@@ -200,8 +293,23 @@ export function testHub(names: readonly string[], { isLocal = false } = {}) {
       },
       setHubWay: (way) => ways.push(way),
     });
-    for (const one of computers) hub.follow(one.connection, one.server);
-    return hub;
+    const linked = createLinkedComputers({
+      hub,
+      machines: () => computers.map((one) => one.summary()),
+      storage: () => own,
+    });
+    const stops = computers.flatMap((one) => [
+      hub.follow(one.connection, one.server),
+      linked.follow(one.connection, one.server),
+    ]);
+    const quit = () => {
+      linked.close();
+      hub.close();
+      for (const stop of stops) stop();
+    };
+    return { hub, linked, quit };
   };
-  return { app, hub: app(), kept, computers, trusted, settings, ways };
+  const { hub, linked, quit } = appWith(storage);
+  const app = () => appWith(storage).hub;
+  return { app, appWith, quit, storage, hub, linked, kept, computers, trusted, settings, ways };
 }

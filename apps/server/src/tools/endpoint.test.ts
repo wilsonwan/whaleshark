@@ -259,6 +259,7 @@ test("a client that lists once sees exactly the offered tools on every connectio
     readPage: vi.fn(),
     showPage: vi.fn(),
     offerBuild: vi.fn(),
+    showProof: vi.fn(),
   };
   const change = vi.fn();
   const server = endpoint.serve({
@@ -288,6 +289,7 @@ test("a client that lists once sees exactly the offered tools on every connectio
       "keep_working",
       "show_page",
       "check_page",
+      "show_proof",
       "test_lookup",
       "test_wait",
       "test_turn_wait",
@@ -304,6 +306,7 @@ test("a client that lists once sees exactly the offered tools on every connectio
       "keep_working",
       "show_page",
       "check_page",
+      "show_proof",
     ]);
     const notification = vi.fn();
     client.setNotificationHandler(ToolListChangedNotificationSchema, notification);

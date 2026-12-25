@@ -1,6 +1,7 @@
 import { plainText } from "../git";
 import {
   openSession,
+  sessionOn,
   sessionTitle,
   stateText,
   type Session,
@@ -43,6 +44,17 @@ const taskWords: Record<SubagentItem["status"], string> = {
   stopped: "Stopped",
 };
 
+/** What a subagent on another computer is called is its title, and its description is the agent. */
+export const taskName = ({ on, name, description }: SubagentItem) =>
+  plainText((on ? name : description) || (name ?? "Subagent"));
+
+/** Shows a subagent where all that it did can be read: its session, or its line. */
+export function openTask(source: SessionSource, item: SubagentItem) {
+  const { session } = sessionOn(source.getState(), item.on);
+  if (session) openSession(source, session);
+  else showTask(item.id);
+}
+
 /** The subagents of a session: those that wait for the person, those that run, then the rest. */
 export function subagentEntries(
   { children, tasks }: { children: readonly Session[]; tasks: readonly SubagentItem[] },
@@ -58,10 +70,10 @@ export function subagentEntries(
     })),
     ...tasks.map((item) => ({
       key: item.id,
-      name: plainText(item.description || (item.name ?? "Subagent")),
+      name: taskName(item),
       state: item.status,
       says: taskWords[item.status],
-      open: () => showTask(item.id),
+      open: () => openTask(source, item),
     })),
   ].sort((a, b) => places[a.state] - places[b.state]);
 }

@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { errorCode } from "@whaleshark/protocol";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import { commandById, commands, runCommand } from "../commands/registry";
 import { getLayout } from "../layout/layout";
 import { getToolsTab } from "../shell/tools-tab";
@@ -8,6 +9,8 @@ import { getCommitDraft, resetCommitDrafts } from "./drafts";
 import { createRepository, type MockRepositoryInit } from "./mock-repository";
 import type { MockGitOptions, MockGitSource } from "./mock-source";
 import { openSession, repositoryOf, startGit, showGitTab, startOpen } from "../test/git";
+
+beforeEach(useFastClock);
 
 afterEach(resetCommitDrafts);
 
@@ -57,7 +60,7 @@ async function tooltip(name: string, reason: string) {
   );
 }
 
-test("a row's Stage and Unstage send its paths, show the status returned and move focus to the next row", async () => {
+test("a row's Stage sends its paths, shows the status returned and moves focus to the next row", async () => {
   const { git, user } = await start();
   await user.click(button("Stage package.json"));
   await waitFor(() => expect(active()).toBe("notes.txt, untracked"));
@@ -69,11 +72,16 @@ test("a row's Stage and Unstage send its paths, show the status returned and mov
       name: "notes.txt, added",
     }),
   ).toBeTruthy();
-  await user.click(button("Unstage src/new-name.ts"));
-  await screen.findByRole("list", { name: "Staged, 4" });
   expect(actionCalls(git)).toEqual([
     { action: "stage", session: "s1", params: { paths: ["package.json"] } },
     { action: "stage", session: "s1", params: { paths: ["notes.txt"] } },
+  ]);
+});
+test("a renamed row's Unstage sends both its paths and shows the status returned", async () => {
+  const { git, user } = await start();
+  await user.click(button("Unstage src/new-name.ts"));
+  await screen.findByRole("list", { name: "Staged, 2" });
+  expect(actionCalls(git)).toEqual([
     {
       action: "unstage",
       session: "s1",
@@ -106,7 +114,7 @@ test("a file in both lists is staged and unstaged by each list's own button, and
   ]);
 });
 
-test("the commit box keeps a draft per session, keeps the message on a failure, and commits by Ctrl+Enter or from the menu", async () => {
+test("a commit without a message is refused and says what is missing", async () => {
   const { git, user } = await start();
   expect(field().tagName).toBe("TEXTAREA");
   expect(disabled(commitStep)).toBe(true);
@@ -118,9 +126,12 @@ test("the commit box keeps a draft per session, keeps the message on a failure, 
   expect(actionCalls(git)).toEqual([]);
   expect(disabled(commitStep)).toBe(true);
   await tooltip(commitStep, "Write a commit message");
+});
 
-  await user.clear(field());
-  await user.type(field(), "Subject{Enter}Body");
+test("the commit box keeps a draft per session", async () => {
+  const { user } = await start();
+  await user.click(field());
+  await user.paste("Subject\nBody");
   expect(field().value).toBe("Subject\nBody");
   expect(disabled(commitStep)).toBe(false);
   await openSession("s2");
@@ -132,7 +143,11 @@ test("the commit box keeps a draft per session, keeps the message on a failure, 
   await within(tools()).findByText("main");
   expect(field().value).toBe("Subject\nBody");
   expect(getCommitDraft("s2")).toBe("B");
+});
 
+test("a commit by Ctrl+Enter that fails keeps the message, and the next one from the menu uses it up", async () => {
+  const { git, user } = await start();
+  fireEvent.change(field(), { target: { value: "Subject\nBody" } });
   git.fail({
     action: "commit",
     code: errorCode.gitFailed,
@@ -305,11 +320,13 @@ test("in a list Up, Down, Home and End move between rows, Enter shows the diff, 
 
   await user.keyboard(" ");
   await screen.findByRole("list", { name: "Staged, 4" });
+  await waitFor(() => expect(active()).toBe("package.json, modified"));
   expect(screen.queryByRole("region", { name: /^Diff of/ })).toBeNull();
   const staged = within(screen.getByRole("list", { name: "Staged, 4" }));
   act(() => staged.getByRole("button", { name: "notes.txt, added" }).focus());
   await user.keyboard(" ");
   await screen.findByRole("list", { name: "Staged, 3" });
+  await waitFor(() => expect(activeList()).toBe("Staged, 3"));
   expect(actionCalls(git).map((call) => call.action)).toEqual(["stage", "unstage"]);
   expect(screen.queryByRole("region", { name: /^Diff of/ })).toBeNull();
 

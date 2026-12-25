@@ -408,16 +408,16 @@ function dialogTitled(root: ParentNode, title: string): HTMLElement | null {
 
 function addProjectButton(root: ParentNode): HTMLButtonElement | null {
   return root.querySelector<HTMLButtonElement>(
-    'aside[aria-label="Sidebar"] button[aria-label="Add project"]',
+    'aside[aria-label="Sidebar"] button[aria-label="Add folder"]',
   );
 }
 
 function projectRowShown(root: ParentNode, name: string): boolean {
-  const page = dialogTitled(root, "Projects");
+  const page = dialogTitled(root, "Folders");
   if (!page) return false;
   for (const group of page.querySelectorAll("section[aria-labelledby]")) {
     const heading = page.ownerDocument.getElementById(group.getAttribute("aria-labelledby")!);
-    if (heading?.textContent !== "Projects") continue;
+    if (heading?.textContent !== "Folders") continue;
     return [...group.querySelectorAll("span")].some((span) => span.textContent === name);
   }
   return false;
@@ -716,11 +716,11 @@ async function checkMachines(channel: SmokeChannel, packaged: boolean) {
   await filterSessions([here, overSsh], overSsh);
   await until(() => directoryShown() && copies(overSsh), `the directory of ${overSsh} alone`);
   addProjectButton(document)!.click();
-  const add = () => dialogTitled(document, "Add project");
+  const add = () => dialogTitled(document, "Add folder");
   const elsewhere = `Look elsewhere on ${overSsh}`;
   await until(
     () => !!add() && buttonWithText(add()!, elsewhere)?.disabled === false,
-    "the Add project dialog for the stand-in SSH machine",
+    "the Add folder dialog for the stand-in SSH machine",
   );
   buttonWithText(add()!, elsewhere)!.click();
   const browser = () => dialogTitled(document, elsewhere);
@@ -734,7 +734,7 @@ async function checkMachines(channel: SmokeChannel, packaged: boolean) {
   buttonWithText(browser()!, "Cancel")!.click();
   await until(() => browser() === null, "the remote folder browser to close");
   add()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click();
-  await until(() => add() === null, "the Add project dialog to close");
+  await until(() => add() === null, "the Add folder dialog to close");
   const everyone = "all connections";
   await filterSessions([everyone, here], everyone);
   await until(() => copies(here, overSsh), "both copies under all connections");
@@ -764,12 +764,12 @@ async function checkAddProject(channel: SmokeChannel) {
   if (!folder.endsWith(`/${smokeProjectName}`)) {
     throw new Error(`The smoke check got no ${smokeProjectName} folder, but "${folder}"`);
   }
-  await until(() => addProjectButton(document) !== null, "the sidebar's Add project button");
+  await until(() => addProjectButton(document) !== null, "the sidebar's Add folder button");
   addProjectButton(document)!.click();
-  await until(() => dialogTitled(document, "Add project") !== null, "the Add project dialog");
-  const dialog = dialogTitled(document, "Add project")!;
+  await until(() => dialogTitled(document, "Add folder") !== null, "the Add folder dialog");
+  const dialog = dialogTitled(document, "Add folder")!;
   const field = dialog.querySelector<HTMLInputElement>('input[aria-label^="A folder"]');
-  if (!field) throw new Error("The Add project dialog has no field");
+  if (!field) throw new Error("The Add folder dialog has no field");
   typeInto(field, folder);
   const row = () => buttonWithText(dialog, smokeProjectName);
   await until(() => row()?.disabled === false, "the typed folder to be found");
@@ -777,8 +777,8 @@ async function checkAddProject(channel: SmokeChannel) {
   try {
     await until(
       () =>
-        dialogTitled(document, "Add project") === null &&
-        viewPickerText(document, "new-session", "Project")?.includes(smokeProjectName) === true,
+        dialogTitled(document, "Add folder") === null &&
+        viewPickerText(document, "new-session", "Folder")?.includes(smokeProjectName) === true,
       `a new session in ${smokeProjectName}`,
     );
   } catch (error) {
@@ -788,11 +788,11 @@ async function checkAddProject(channel: SmokeChannel) {
   }
   await untilStill();
   settingsButton(document)!.click();
-  await until(() => settingsPageButton(document, "Projects") !== null, "the settings to open");
-  settingsPageButton(document, "Projects")!.click();
+  await until(() => settingsPageButton(document, "Folders") !== null, "the settings to open");
+  settingsPageButton(document, "Folders")!.click();
   await until(
     () => projectRowShown(document, smokeProjectName),
-    `the Projects page to show a row named ${smokeProjectName}`,
+    `the Folders page to show a row named ${smokeProjectName}`,
   );
 }
 
@@ -1365,16 +1365,16 @@ export function completedWorktreeRow(root: ParentNode) {
 
 const baseList = "Choose a base branch";
 const folderOrWorktree = "Folder or worktree";
-const projectFolder = "In the project folder";
+const projectFolder = "In the folder";
 
 async function checkWorktree() {
   newSessionButton(document)!.click();
   await until(
-    () => viewPickerText(document, "new-session", "Project") !== null,
-    "the project picker",
+    () => viewPickerText(document, "new-session", "Folder") !== null,
+    "the folder picker",
   );
-  if (!viewPickerText(document, "new-session", "Project")?.includes(smokeSessionName))
-    await choosePicker("new-session", "Project", smokeSessionName);
+  if (!viewPickerText(document, "new-session", "Folder")?.includes(smokeSessionName))
+    await choosePicker("new-session", "Folder", smokeSessionName);
   await until(
     () => agentPickerText(document, "new-session")?.includes(smokeAgentName) === true,
     "the fake agent",
@@ -1477,9 +1477,9 @@ async function checkSession(step: SmokeChannel["step"]) {
   await until(() => newSessionButton(document) !== null, "the sidebar's New session button");
   newSessionButton(document)!.click();
   await until(
-    () => viewPickerText(document, "new-session", "Project")?.includes(smokeSessionName) === true,
+    () => viewPickerText(document, "new-session", "Folder")?.includes(smokeSessionName) === true,
     () =>
-      `the project picker to show ${smokeSessionName}, not "${viewPickerText(document, "new-session", "Project")}"`,
+      `the folder picker to show ${smokeSessionName}, not "${viewPickerText(document, "new-session", "Folder")}"`,
   );
   await until(
     () => agentPickerText(document, "new-session")?.includes("Fake agent") === true,
@@ -1488,7 +1488,7 @@ async function checkSession(step: SmokeChannel["step"]) {
   await chooseMode("new-session", "Ask for everything");
   await until(
     () => viewPickerText(document, "new-session", folderOrWorktree) === projectFolder,
-    "the project folder as the first choice",
+    "the folder itself as the first choice",
   );
   step("Model");
   await checkModelStart();
@@ -1509,7 +1509,7 @@ async function checkSession(step: SmokeChannel["step"]) {
   await checkSessionList();
   step("Allow once");
   await sendFromComposer("approval");
-  await answerRequest("Install the packages of this project?", "Allow");
+  await answerRequest("Install the packages for this folder?", "Allow");
   await until(
     () => stepsRan(approvalCommand) === 1 && smokeSessionState(document) === "Done",
     "the approved command to run and the smoke session to be done",
@@ -1635,7 +1635,7 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
     return capture === "passed";
   }, "two 3,200-sample chunks from the fake microphone");
   if (!packaged) await checkSession(channel.step);
-  channel.step("Add project");
+  channel.step("Add folder");
   await checkAddProject(channel);
   channel.step("Dictation");
   await checkDictation();
@@ -1661,9 +1661,9 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
     newSessionButton(document)!.click();
     await until(
       () =>
-        viewPickerText(document, "new-session", "Project")?.includes(smokeSessionName) === true &&
+        viewPickerText(document, "new-session", "Folder")?.includes(smokeSessionName) === true &&
         agentPickerText(document, "new-session")?.includes(smokeAgentName) === true,
-      "the fake parent project and agent",
+      "the fake parent folder and agent",
     );
     await chooseMode("new-session", "Full access");
     await choosePicker("new-session", folderOrWorktree, projectFolder);

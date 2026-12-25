@@ -1,7 +1,8 @@
 import type { HubMember, HubState } from "@whaleshark/protocol";
 import type { MachineSummary } from "../machines";
 import type { NamedComputer } from "./choice";
-import type { HubPicture, JoinProblem } from "./computers";
+import type { JoinProblem } from "./ask";
+import type { HubPicture } from "./computers";
 
 /** A computer that a person can choose as the hub, or why not yet. */
 export interface Candidate {
@@ -60,7 +61,7 @@ export interface Place extends NamedComputer {
 }
 
 /** The names of the computers that joined the hub or could, by their ids. */
-function namesOf(hub: string, known: readonly NamedComputer[], state: HubState | undefined) {
+export function namesOf(hub: string, known: readonly NamedComputer[], state: HubState | undefined) {
   const names = new Map(
     [...(state?.members ?? []), ...known].map(({ computer, name }) => [computer, name]),
   );
@@ -69,7 +70,7 @@ function namesOf(hub: string, known: readonly NamedComputer[], state: HubState |
   return names;
 }
 
-const byName = (a: NamedComputer, b: NamedComputer) => a.name.localeCompare(b.name);
+export const byName = (a: NamedComputer, b: NamedComputer) => a.name.localeCompare(b.name);
 
 /** Every known computer that is not the hub itself and was not removed from it, by name. */
 export function placesOf(

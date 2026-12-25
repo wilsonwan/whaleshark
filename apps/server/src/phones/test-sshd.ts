@@ -3,6 +3,7 @@ import { systemSessionClock, type SessionClock } from "../timeline.ts";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createPrivateKey, createPublicKey, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
 import { createServer } from "node:net";
 import { userInfo } from "node:os";
 import { join } from "node:path";
@@ -17,11 +18,11 @@ import { systemSsh } from "./ssh.ts";
 export const sshdPath = ["/usr/sbin/sshd", "/usr/bin/sshd"].find((path) => existsSync(path));
 
 /** From version 9.8 OpenSSH takes no connection for a while from who often does not sign in. */
-export const withoutPenalties = (() => {
+export function withoutPenalties(): boolean {
   const said = spawnSync("ssh", ["-V"], { encoding: "utf8" }).stderr ?? "";
   const [, major, minor] = /^OpenSSH_(\d+)\.(\d+)/.exec(said) ?? [];
   return !(Number(major) > 9 || (Number(major) === 9 && Number(minor) >= 8));
-})();
+}
 
 /** The command the Android app runs to reach the server. */
 export const attachCommand =
@@ -158,6 +159,13 @@ export class TestSshd {
 
   stop(): void {
     this.#child.kill("SIGKILL");
+  }
+
+  /** Stops it, and waits until its port is free. */
+  async end(): Promise<void> {
+    const ended = once(this.#child, "exit");
+    this.stop();
+    await ended;
   }
 }
 

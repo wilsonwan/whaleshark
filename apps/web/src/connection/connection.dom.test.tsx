@@ -160,7 +160,7 @@ describe("the connection notice", () => {
 });
 
 describe("the sidebar and Projects page", () => {
-  test("an empty directory has an empty Projects page, also after the connection is lost", async () => {
+  test("an empty directory has an empty list of folders, also after the connection is lost", async () => {
     const { fake, user } = await renderOnServer(connectedState(1));
     await act(async () => {
       fake.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [machine("forge", 1)] });
@@ -169,9 +169,9 @@ describe("the sidebar and Projects page", () => {
     act(() => fake.setState(notRunning(true)));
     expect(connectionText()).toBe("Reconnecting");
     await user.keyboard("{Control>}k{/Control}");
-    await user.keyboard("open projects{Enter}");
-    const page = await screen.findByRole("dialog", { name: "Projects" });
-    expect(within(page).getByText("No projects")).toBeTruthy();
+    await user.keyboard("open folders{Enter}");
+    const page = await screen.findByRole("dialog", { name: "Folders" });
+    expect(within(page).getByText("No folders")).toBeTruthy();
   });
 
   test("data held from before a lost connection stays shown", () => {

@@ -495,6 +495,8 @@ internal fun Conversation(
                                 list.requestScrollToItem(counted(page))
                         }
                     ) {
+                        if (works && working?.step?.installsTools == true)
+                            AgentToolsProgress(machine)
                         for (message in onTheirWay) key(message.key) {
                             SendingMessage(message, connected) { controls?.sent = null }
                         }

@@ -9,15 +9,19 @@ import type { DesktopNotifications, Given } from "../desktop";
 import { automationLines, changeLines, display, guestLines, lines } from "./display";
 import { answerGiven, type Offer, offerOf } from "./offer";
 import { noticeField } from "./receive";
+import type { Missions } from "../sessions";
 import { ownKept } from "../saved-settings";
 import { readSavedSetting, watchSavedSettings } from "../saved-settings/store";
 import { notificationChoices, notificationSupport } from "./settings";
+
+/** A coordinator also asks for things that are no request of its session. */
+const coordinates = ({ mission }: Session) => mission !== undefined && mission.part === undefined;
 
 function stillOpen(session: Session | undefined, request: string | undefined): session is Session {
   return (
     !!session?.unread &&
     session.archivedAt === null &&
-    (request === undefined || session.request?.id === request)
+    (request === undefined || session.request?.id === request || coordinates(session))
   );
 }
 
@@ -80,8 +84,12 @@ export function watchNotifications(
     let count = 0;
     const now = Date.now();
     let next = Infinity;
+    for (const machine of followed.keys())
+      for (const { data } of missions(machine)?.snapshot().rows.values() ?? [])
+        count += data.needsYou;
     for (const { sessions } of followed.values()) {
       for (const session of sessions.values()) {
+        if (session.mission) continue;
         if (session.state !== "needs-you" || !session.unread || session.archivedAt !== null)
           continue;
         if (session.snoozedUntil !== null && session.snoozedUntil > now) {
@@ -103,6 +111,11 @@ export function watchNotifications(
   function schedules(machine: string) {
     const source = followed.get(machine)?.source;
     return (source?.forMachine?.(machine) ?? source)?.schedules;
+  }
+
+  function missions(machine: string) {
+    const source = followed.get(machine)?.source;
+    return (source?.forMachine?.(machine) ?? source)?.missions;
   }
 
   /** Whether the automation is gone, or ran again without failing. */
@@ -283,7 +296,8 @@ export function watchNotifications(
         .then(forget, forget);
     }
     if (!readSavedSetting("notify.asked")) show();
-    else if (request === undefined) show(endedWith(session, choice.words));
+    else if (request === undefined || request !== session.request?.id)
+      show(endedWith(session, choice.words));
     else
       void readRequest(source, session.id, request, maxReadMs).then((read) =>
         show(read && askedBy(read), read),
@@ -291,6 +305,17 @@ export function watchNotifications(
   }
 
   const merged = new Map<SessionSource, () => void>();
+  const counted = new Map<Missions, () => void>();
+  function followMissions() {
+    const stores = new Set([...followed.keys()].flatMap((machine) => missions(machine) ?? []));
+    for (const [store, stop] of counted) {
+      if (stores.has(store)) continue;
+      stop();
+      counted.delete(store);
+    }
+    for (const store of stores)
+      if (!counted.has(store)) counted.set(store, store.subscribe(updateBadge));
+  }
   function refresh() {
     const active = new Set<string>();
     for (const source of sources) {
@@ -345,6 +370,7 @@ export function watchNotifications(
         );
       }
     }
+    followMissions();
     closeOld();
     updateBadge();
   }
@@ -402,6 +428,7 @@ export function watchNotifications(
     changes.stop();
     for (const end of ends) end();
     for (const stop of merged.values()) stop();
+    for (const stop of counted.values()) stop();
     for (const entry of followed.values()) entry.stop?.();
     followed.clear();
     closeOld();

@@ -11,6 +11,7 @@ import io.github.wilsonwan.whaleshark.protocol.DeviceList
 import io.github.wilsonwan.whaleshark.protocol.DeviceState
 import io.github.wilsonwan.whaleshark.protocol.EmulatorSettings
 import io.github.wilsonwan.whaleshark.protocol.EmulatorSize
+import io.github.wilsonwan.whaleshark.protocol.MoreVersion
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
@@ -18,8 +19,16 @@ import kotlinx.coroutines.launch
 
 private const val MAX_SHOWN_VERSIONS = 5
 
-/** What the sheet of an emulator holds. Without a [device] it makes a new one. */
-internal class EmulatorForm(val session: String, device: Device?, offered: List<String>) {
+/**
+ * What the sheet of an emulator holds. Without a [device] it makes a new one. The computer has the
+ * versions of Android in [offered], and with [hasMore] the server can install others.
+ */
+internal class EmulatorForm(
+    val session: String,
+    device: Device?,
+    val offered: List<String>,
+    hasMore: Boolean = false,
+) {
     var device by mutableStateOf(device)
     val old = device?.settings
     val versions = (offered.take(MAX_SHOWN_VERSIONS) + listOfNotNull(old?.version)).distinct()
@@ -27,6 +36,9 @@ internal class EmulatorForm(val session: String, device: Device?, offered: List<
         mutableStateOf(
             old ?: EmulatorSettings(EmulatorSize.PHONE, versions.firstOrNull().orEmpty(), null)
         )
+    val canInstall = hasMore && device == null
+    var isChoosingVersion by mutableStateOf(false)
+    var more by mutableStateOf<SessionResult<List<MoreVersion>>?>(null)
     var isDeleting by mutableStateOf(false)
     var isBusy by mutableStateOf(false)
     var problem by mutableStateOf<String?>(null)
@@ -34,12 +46,16 @@ internal class EmulatorForm(val session: String, device: Device?, offered: List<
     val runs
         get() = device?.let { it.state != DeviceState.OFF } == true
 
+    /** The version to install first, or null where the computer has it. */
+    val lacking
+        get() = settings.version.takeIf { canInstall && it !in offered }
+
     val isSame
         get() = settings == old
 }
 
 /** What the person does with the emulators of a computer. It goes on after its page closes. */
-internal class EmulatorDesk(private val machine: MachineSessions, private val book: DeviceBook) {
+internal class EmulatorDesk(val machine: MachineSessions, private val book: DeviceBook) {
     private val calls = machine.actions.devices
     private val busy = mutableStateSetOf<String>()
 
@@ -71,7 +87,14 @@ internal class EmulatorDesk(private val machine: MachineSessions, private val bo
 
     /** Opens the settings of [device], or of a new emulator. */
     fun edit(session: String, device: Device?) {
-        form = EmulatorForm(session, device, book.list?.emulators?.versions.orEmpty())
+        val emulators = book.list?.emulators
+        form =
+            EmulatorForm(
+                session,
+                device,
+                emulators?.versions.orEmpty(),
+                emulators?.hasMore == true && book.list?.setup?.progress == null,
+            )
     }
 
     fun close() {
@@ -90,6 +113,15 @@ internal class EmulatorDesk(private val machine: MachineSessions, private val bo
                     if (result is Success) start(form.session, result.value)
                 }
         }
+
+    /** Installs the version that is [offered], and the server makes the emulator at the end. */
+    fun install(form: EmulatorForm, offered: OfferedTools) {
+        problems.remove(NEW)
+        offered.accept(form.settings) { refusal ->
+            if (this.form !== form) refusal?.let { problems[NEW] = it.message }
+            else if (refusal == null) close()
+        }
+    }
 
     fun delete(form: EmulatorForm) {
         val id = form.device?.id ?: return

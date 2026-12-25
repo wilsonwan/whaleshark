@@ -40,7 +40,7 @@ Some servers are programs that run on the computer. Press **Program** at the top
 the program and its arguments, one on each line. Under **More** you can add variables. Turn on **Keep
 secret** for one that holds a key.
 
-Agents can run this program as you, so add only one that you trust. It runs only in projects that you
+Agents can run this program as you, so add only one that you trust. It runs only in folders that you
 trust.
 
 ## Choose who gets it
@@ -48,8 +48,8 @@ trust.
 A server is on for every session unless you turn it off with its switch. Turning it off keeps its key
 and its sign-in.
 
-Open the server to choose for one agent or one project: **As usual**, **On** or **Off**. **Off** for
-the project or the agent always wins.
+Open the server to choose for one agent or one folder: **As usual**, **On** or **Off**. **Off** for
+the folder or the agent always wins.
 
 ## Use one server on all your computers
 
@@ -88,7 +88,7 @@ Open the server and look under **Computers that can use it**:
 ### Leave it out on one computer
 
 Choose that computer at the top of **MCP servers**. The servers of the hub are under **On the hub**. Turn
-off the switch, or open the server to leave it out for one project or one agent.
+off the switch, or open the server to leave it out for one folder or one agent.
 
 ### Move one you already have
 
@@ -96,7 +96,7 @@ Nothing moves by itself.
 
 1. Open the server and press **Move to the hub…**.
 2. Choose which computers can use it, and press **Move to the hub**.
-3. Enter its key or sign in again. They are not copied. What you chose for agents and projects does not
+3. Enter its key or sign in again. They are not copied. What you chose for agents and folders does not
    move either.
 
 The old one stays on until the one on the hub works for that computer. Then it is switched off, and its row
@@ -120,7 +120,7 @@ Press **Import servers**.
 
 - **From agents** shows the servers in the settings of the agents on that computer. Choose the ones
   you want and press **Import**. The agents keep their own. Each one is off until you turn it on.
-- **From a project** shows the servers in the files of a project. Press one to add a copy.
+- **From a folder** shows the servers in the files of a folder. Press one to add a copy.
 
 ## When a row says something
 
@@ -136,4 +136,4 @@ If the page says that the server is too old, press **Update**.
 ## Sign out or remove
 
 Open the server. **Sign out** ends the sign-in for all agents on that computer. **Remove** also
-deletes its keys and what you chose for agents and projects.
+deletes its keys and what you chose for agents and folders.

@@ -4,6 +4,7 @@ import {
   maxBuildBytes,
   maxFilePageBytes,
   maxPageHtmlBytes,
+  maxReadImageBytes,
   type FileContent,
   type FilesReadResult,
   type ParsedParams,
@@ -12,6 +13,7 @@ import { isSystemError } from "./exit.ts";
 import { outsideFolder, pathRefusal, type FileCall } from "./files-call.ts";
 import type { OpenFile, OpenFileStat } from "./files-system.ts";
 import { MethodError } from "./method-error.ts";
+import { kindOf } from "./attachments/kinds.ts";
 
 const maxCharacterBytes = 4;
 const newline = 0x0a;
@@ -92,6 +94,21 @@ export async function readHtmlFile(call: FileCall, path: string): Promise<string
     } catch {
       throw new MethodError(errorCode.invalidParams, "The page must be valid UTF-8.");
     }
+  });
+}
+
+export async function readPictureFile(call: FileCall, path: string): Promise<Buffer> {
+  if (!isGitPath(path)) throw outsideFolder();
+  return withFile(call, path, async (file, stat) => {
+    if (stat.size > maxReadImageBytes)
+      throw new MethodError(errorCode.invalidParams, "A picture is at most 10 MiB.");
+    const bytes = await readBytes(call, file, 0, Number(stat.size));
+    if (kindOf(bytes).kind !== "image")
+      throw new MethodError(
+        errorCode.invalidParams,
+        "Give a picture as a PNG, JPEG, GIF or WebP file.",
+      );
+    return bytes;
   });
 }
 

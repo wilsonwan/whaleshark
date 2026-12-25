@@ -12,6 +12,8 @@ import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason
 import io.github.wilsonwan.whaleshark.connection.NotInstalledReason
 import io.github.wilsonwan.whaleshark.connection.UnreachableKind
+import io.github.wilsonwan.whaleshark.connection.Way
+import io.github.wilsonwan.whaleshark.connection.WayKind
 import io.github.wilsonwan.whaleshark.machines.PhoneNetwork
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -139,18 +141,13 @@ class HelpResultTest {
     }
 
     @Test
-    fun theCheckStopsAtTheFirstAddressThatWorksAndShowsTheFurthest() = runBlocking {
+    fun everyAddressIsCheckedAndTheFurthestIsShown() = runBlocking {
         val asked = mutableListOf<Address>()
         val help =
-            ConnectionHelp(entry, { online }) { _, address, log ->
-                asked += address
-                log.line("tried $address")
-                if (address == home)
-                    AddressCheck(
-                        home,
-                        CheckStep.Reach,
-                        AttachResult.Unreachable(home, UnreachableKind.TimeOut),
-                    )
+            ConnectionHelp(entry, { online }) { _, way, log ->
+                asked += way.address
+                log.line("tried ${way.address}")
+                if (way.address == home) unreachable(home)
                 else
                     AddressCheck(
                         tailnet,
@@ -162,8 +159,63 @@ class HelpResultTest {
         assertEquals(listOf(home, tailnet), asked)
         assertEquals(tailnet, help.result?.best?.address)
         assertEquals(HelpStep.INSTALL, help.result?.failed)
+        assertEquals(
+            listOf(
+                "workbench.example port 2222 does not answer.",
+                "Tailscale (100.80.1.2) answers.",
+            ),
+            help.result?.answers,
+        )
         assertTrue(help.log.contains("tried workbench.example:2222"))
         assertTrue(help.log.contains("check workbench.example:2222: stopped at Reach: TimeOut"))
+    }
+
+    private fun unreachable(address: Address) =
+        AddressCheck(
+            address,
+            CheckStep.Reach,
+            AttachResult.Unreachable(address, UnreachableKind.TimeOut),
+        )
+
+    @Test
+    fun aLearnedAddressIsShownOnlyWhenItWorks() = runBlocking {
+        val own = entry.copy(addresses = listOf(home))
+        val learned = Address("192.168.1.20", 22)
+        var found =
+            AddressCheck(
+                learned,
+                CheckStep.SignIn,
+                AttachResult.NeedsPerson(NeedsPersonReason.AuthRejected),
+            )
+        val help =
+            ConnectionHelp(
+                own,
+                { online },
+                ways = { givenWays(own) + Way(learned, WayKind.Local, isLearned = true) },
+            ) { _, way, _ ->
+                if (way.isLearned) found else unreachable(way.address)
+            }
+        help.run { null }
+        assertEquals(home, help.result?.best?.address)
+        assertEquals(HelpStep.REACH, help.result?.failed)
+        assertEquals("Local network (192.168.1.20) does not answer.", help.result?.answers?.last())
+
+        found = AddressCheck(learned, null)
+        help.run { null }
+        assertEquals(learned, help.result?.best?.address)
+        assertEquals(null, help.result?.failed)
+        assertEquals("Local network (192.168.1.20) answers.", help.result?.answers?.last())
+        assertTrue(help.log.contains("check workbench.example:2222: stopped at Reach: TimeOut"))
+    }
+
+    @Test
+    fun oneAddressNeedsNoAnswerOfItsOwn() = runBlocking {
+        val help =
+            ConnectionHelp(entry.copy(addresses = listOf(home)), { online }) { _, way, _ ->
+                AddressCheck(way.address, null)
+            }
+        help.run { null }
+        assertEquals(emptyList<String>(), help.result?.answers)
     }
 }
 

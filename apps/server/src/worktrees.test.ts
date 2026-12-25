@@ -37,14 +37,10 @@ import { GitWriter, GitWriteSlots, writeBusyMessage } from "./git-write.ts";
 import { MethodError } from "./method-error.ts";
 import { Projects } from "./projects.ts";
 import { memoryDatabase } from "./test-connection.ts";
+import { endProcessesWith } from "./test-processes.ts";
 import { TestClock } from "./test-sessions.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
-import {
-  killListed,
-  steppedGit as gitSteps,
-  waitForStep,
-  watchedClock,
-} from "./worktree-test-support.ts";
+import { steppedGit as gitSteps, waitForStep, watchedClock } from "./worktree-test-support.ts";
 import {
   fetchTimedOutMessage,
   notARepositoryMessage,
@@ -76,8 +72,8 @@ beforeEach(() => {
   commitAll(env, repo, "first");
 });
 
-afterEach(() => {
-  killListed(pids);
+afterEach(async () => {
+  await endProcessesWith(root);
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -409,7 +405,7 @@ describe("worktrees.bases", () => {
     expect(bases.default).toEqual({ kind: "current" });
     expect(await failure(create(scene, { project }))).toEqual({
       code: errorCode.notFound,
-      message: "The project's folder has no commit yet, so a worktree cannot start from it.",
+      message: "The folder has no commit yet, so a worktree cannot start from it.",
     });
   });
 

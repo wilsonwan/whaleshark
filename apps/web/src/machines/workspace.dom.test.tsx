@@ -70,7 +70,7 @@ test("while the sidebar is limited, the palette offers the other choices and the
   ]);
   await user.keyboard("{Escape}");
   await user.click(button("Settings"));
-  await user.click(button("Projects"));
+  await user.click(button("Folders"));
   const projects = [...document.querySelectorAll<HTMLElement>("[data-project-id]")];
   expect(projects.length).toBeGreaterThan(0);
   expect(
@@ -172,6 +172,8 @@ async function desktopApp() {
     whole: vi.fn(),
     style: vi.fn(),
     shortcuts: vi.fn(),
+    capture: vi.fn(),
+    element: vi.fn(),
     onChange: () => () => {},
   };
   const desktop = { server: a.server, machines: machines.part, pages };
@@ -260,7 +262,7 @@ test("a new session is written while its connection is off, and is shown again a
     expect(button("Send").getAttribute("aria-description")).toBe("Forge is not connected"),
   );
   expect(first.b.waiting()).not.toContain("sessions.start");
-  const chosen = () => screen.getByRole("combobox", { name: "Project" });
+  const chosen = () => screen.getByRole("combobox", { name: "Folder" });
   expect(chosen().textContent).toContain("Same");
   expect(chosen().hasAttribute("data-disabled")).toBe(true);
   expect(screen.getByRole("region", { name: "Connection" }).textContent).toContain("Forge");
@@ -277,7 +279,7 @@ test("a new session is written while its connection is off, and is shown again a
   await desktopApp();
   await waitFor(() => expect(field().value).toBe("Later"));
   expect(newMachine()).toBe(forgeId);
-  expect(screen.getByRole("combobox", { name: "Project" }).textContent).toContain("Same");
+  expect(screen.getByRole("combobox", { name: "Folder" }).textContent).toContain("Same");
 });
 
 test("Git, pull requests, Files, folders, uploads, fresh agents and setup use the owner's part", async () => {

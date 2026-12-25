@@ -1723,3 +1723,30 @@ test("an update made from an older reading is refused and changes nothing", asyn
   await schedules.update({ id, name: "Third", ifUpdatedAt: second.updatedAt });
   expect(schedules.get(id).schedule.name).toBe("Third");
 });
+
+test("only a session that a run started belongs to its automation, and it can be kept in the list", async () => {
+  const { sessions, schedules, start, create, run, directory, db } = setup();
+  const data = (id: string) => directory.get("session", id)!.data;
+  const own = start();
+  const continued = await create(self(own));
+  await run(continued);
+  expect(data(own)).not.toHaveProperty("schedule");
+  expect(() => sessions.keep({ session: own, kept: true })).toThrow(
+    expect.objectContaining({ code: "invalid_params" }),
+  );
+
+  const automation = await create();
+  const session = (await run(automation)).session!;
+  expect(data(session)).toMatchObject({ schedule: automation });
+  expect(data(session)).not.toHaveProperty("kept");
+  sessions.keep({ session, kept: true });
+  expect(data(session)).toMatchObject({ kept: true });
+  const { seq } = directory;
+  sessions.keep({ session, kept: true });
+  expect(directory.seq).toBe(seq);
+  expect(db.prepare("SELECT kept FROM sessions WHERE id=?").get(session)).toEqual({ kept: 1 });
+  schedules.delete(automation);
+  expect(data(session)).toMatchObject({ schedule: automation, kept: true });
+  sessions.keep({ session, kept: false });
+  expect(data(session)).not.toHaveProperty("kept");
+});

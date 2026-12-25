@@ -9,6 +9,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.*
@@ -17,7 +18,13 @@ import org.junit.Test
 /** How a computer without what it needs answers a hand-over. */
 private const val NOT_TAKEN = 22
 
-private class PanelChannel(private val requests: ConcurrentLinkedQueue<Request>) : SshCommand {
+private val emptyDirectory =
+    Json.parseToJsonElement("""{"epoch":"test","seq":1,"reset":true,"entities":[]}""").jsonObject
+
+private class PanelChannel(
+    private val requests: ConcurrentLinkedQueue<Request>,
+    private val answer: (Request) -> JsonObject?,
+) : SshCommand {
     override val stdout = Channel<ByteArray>(Channel.UNLIMITED)
     override val stderr = Channel<ByteArray>(Channel.UNLIMITED)
     private val exit = CompletableDeferred<Int>()
@@ -39,11 +46,9 @@ private class PanelChannel(private val requests: ConcurrentLinkedQueue<Request>)
             val request =
                 (parseMessage(frame.body) as ParsedMessage.Known).message as? Request ?: continue
             requests.add(request)
-            val directory =
-                Json.parseToJsonElement("""{"epoch":"test","seq":1,"reset":true,"entities":[]}""")
-                    .jsonObject
+            val result = answer(request) ?: emptyDirectory
             withContext(Dispatchers.Main) {
-                stdout.send(encodeMessage(Reply.Success(request.id, directory)))
+                stdout.send(encodeMessage(Reply.Success(request.id, result)))
             }
         }
     }
@@ -59,7 +64,11 @@ private class PanelChannel(private val requests: ConcurrentLinkedQueue<Request>)
     override suspend fun probe() = Unit
 }
 
-internal class PanelPeer(private val features: List<String> = emptyList()) : SshConnection {
+internal class PanelPeer(
+    private val features: List<String> = emptyList(),
+    /** Null leaves a request to the reply with an empty directory. */
+    private val answer: (Request) -> JsonObject? = { null },
+) : SshConnection {
     val requests = ConcurrentLinkedQueue<Request>()
     var old = false
     var installed = "1.0.0"
@@ -77,7 +86,7 @@ internal class PanelPeer(private val features: List<String> = emptyList()) : Ssh
     override fun abort() = Unit
 
     override suspend fun run(command: String): SshCommand =
-        PanelChannel(requests).apply {
+        PanelChannel(requests, answer).apply {
             if (command == ATTACH_COMMAND) {
                 if (old) finish(2)
                 else if (missing && installed == "none") {
@@ -256,12 +265,14 @@ class MachineServerPanelTest : ShellFixture() {
         assertNull(panel.current().progress.result as? Outcome.Installed)
     }
 
-    private fun connectAdded() {
+    private fun connectAdded(): Probe? {
         peer.installed = "none"
         peer.missing = true
         added.add("m")
         start()
+        val factsBeforeConnecting = panel.current().offer?.facts
         compose.runOnUiThread { machine.start() }
+        return factsBeforeConnecting
     }
 
     @Test
@@ -352,8 +363,7 @@ class MachineServerPanelTest : ShellFixture() {
     @Test
     fun anAddedConnectionNeverReplacesAServerWithoutAsking() {
         peer.service = "yes"
-        connectAdded()
-        val before = panel.current().offer?.facts
+        val before = connectAdded()
         var view = panel.current()
         awaitState {
             view = panel.current()

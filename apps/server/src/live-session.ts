@@ -1,0 +1,219 @@
+import type { NewsDelivery } from "./missions/link.ts";
+import type {
+  Result,
+  SessionContext,
+  SessionHold,
+  SessionLine,
+  SessionState,
+} from "@whaleshark/protocol";
+import type { AdapterSession, BackgroundWork, ConversationPoint, ModelSwitch } from "./adapter.ts";
+import { SessionBackground } from "./session-background.ts";
+import type { StoredAttachment } from "./attachments/store.ts";
+import type { GoBack } from "./pages/pages.ts";
+import { GivenSecrets } from "./given-secrets.ts";
+import { MethodError } from "./method-error.ts";
+import { TurnRecord } from "./record/turns.ts";
+import type { OpenRequest } from "./requests.ts";
+import type { QueuedEntry, SessionRecord } from "./session-store.ts";
+import { Timeline } from "./timeline.ts";
+import type { RequestFiles } from "./files-together.ts";
+import { RemovedEntries } from "./removed-entries.ts";
+import { LineFeed } from "./session-line.ts";
+import { StepText } from "./session-line-text.ts";
+import type { Head, WentBack } from "./going-back/store.ts";
+import { TimelineFeed } from "./timeline-feed.ts";
+import type { UsageTurn } from "./usage/history.ts";
+
+/** What the server gives an agent as a turn. */
+export type GivenInput =
+  | {
+      kind: "message";
+      automatic?: "limit-reset" | "schedule" | "job-ended" | "watch" | "restart" | "mission";
+      news?: NewsDelivery["news"];
+      watch?: WatchDelivery;
+      automaticId?: string;
+      accepted?: () => void;
+      origin?: QueuedEntry["origin"];
+      report?: string;
+      key?: string;
+      text: string;
+      attachments: readonly StoredAttachment[];
+    }
+  | { kind: "compact" };
+
+/** `own` is a turn that the agent began by itself. */
+export type TurnInput = GivenInput | { kind: "own"; after?: BackgroundWork };
+
+export type SwitchKind = "mode" | "model";
+
+/** Where the conversation ends, and what its agent goes on from. */
+export interface Cut {
+  from: number;
+  head: Head;
+  /** Whether nothing is left in the conversation. */
+  start: boolean;
+  files?: WentBack["files"];
+}
+
+export const cutting = Symbol("cutting");
+
+export interface Switch {
+  kind: SwitchKind;
+  value: string;
+  target: string;
+  run(adapter: AdapterSession): Promise<ModelSwitch>;
+  store(): void;
+  refused(text: string): MethodError;
+}
+
+export interface Turn {
+  browserActions?: AbortController;
+  move?: () => Promise<Result<"sessions.moveToWorktree">>;
+  handover?: number;
+  /** The last point the agent gave in this turn. */
+  point?: ConversationPoint;
+  /** The files may be newer than what the agent knows after its conversation went back. */
+  filesNewer: boolean;
+  /** What a restart cut off, for an agent that is told with the message of someone else. */
+  cutOff?: { text: string; attachments: StoredAttachment[] };
+  /** The go-backs the agent was told of in this turn, by the queued message that told it or `start`. */
+  told: Map<string, GoBack[]>;
+  run?: { id: string; seq: number; time: number };
+  firstSeq: number;
+  compact: boolean;
+  firstChildTurn: boolean;
+  firstTitle?: { title: string; message?: string };
+  stop?: { done: Promise<void>; resolve: () => void; timer: unknown };
+  requests: Map<string, OpenRequest>;
+  requestKeys: Set<string>;
+  /** When it started, moved on by the time it waited for the person. */
+  workingSince: number;
+  askedAt?: number;
+  startedIn?: AdapterSession;
+  /** What an agent of an earlier turn was given and has not reacted to yet. */
+  untaken?: GivenInput;
+  /** What the person wants done instead of what they denied, when their no ends the turn. */
+  instead?: string;
+  /** The agent began it by itself. */
+  own: boolean;
+  suggestion?: string;
+  step: StepText;
+  record: TurnRecord;
+}
+
+export function worksOn(turn: Turn, now: number) {
+  if (turn.requests.size > 0 || turn.askedAt === undefined) return;
+  turn.workingSince += now - turn.askedAt;
+  turn.askedAt = undefined;
+}
+
+/** How long the turn worked by now, without the time it waited for the person. */
+export const worked = ({ workingSince, askedAt = Infinity }: Turn, now: number) =>
+  Math.max(0, Math.min(now, askedAt) - workingSince);
+
+export const scopesOf = (live: Live): RequestScope[] =>
+  [live.replacement ?? live.turn, live.beside].filter((scope) => scope !== undefined);
+
+export const openRequests = (live: Live): OpenRequest[] =>
+  scopesOf(live).flatMap(({ requests }) => [...requests.values()]);
+
+export const worksOrRuns = (live: Live) =>
+  live.turn !== undefined || live.hold !== undefined || live.background.running.length > 0;
+
+export interface WrittenRequest {
+  id: string;
+  seq: number;
+  at: number;
+  line: string;
+  files?: RequestFiles;
+  next: SessionRecord;
+}
+
+export type RequestScope = Pick<Turn, "requests" | "requestKeys" | "stop"> & {
+  record?: TurnRecord;
+};
+
+/** Requests that need no turn, and the state the session has without them while none runs. */
+export type RestingScope = RequestScope & { state: SessionRecord["state"] };
+
+type RecordedUsageTurn = UsageTurn & { record: TurnRecord };
+
+export interface Live {
+  /** The message on its way that takes the place of an earlier one. */
+  replacing?: { key?: string; done: Promise<Record<string, never>> };
+  record: SessionRecord;
+  timeline: Timeline;
+  feed: TimelineFeed;
+  adapter?: AdapterSession;
+  opening?: Promise<AdapterSession | undefined>;
+  generation: number;
+  /** The process of the agent that was opened last. */
+  agentProcess?: number;
+  turn?: Turn;
+  replacement?: RestingScope;
+  /** What asks from the background. */
+  beside?: RestingScope;
+  background: SessionBackground;
+  /** Runs until what ended in the background is no longer written down. */
+  forgetTimer?: unknown;
+  /** How much of what runs in the background is written down. */
+  keptBackground?: number;
+  /** When a turn last ended that the agent did not begin by itself. */
+  restedAt?: number;
+  /** The agent began the turn that ended last by itself. */
+  restsAfterOwnTurn: boolean;
+  usageTurn?: RecordedUsageTurn;
+  pendingResult?: RecordedUsageTurn;
+  drops: number;
+  referenceReported: boolean;
+  idleTimer?: unknown;
+  hops: number;
+  stopVersion: number;
+  switching: Set<SwitchKind>;
+  stoppingSubagents: Map<string, () => void>;
+  /** Whether the last look into its folder found nothing that needs trust. */
+  needsNoTrust?: boolean;
+  /** Why the agent closes when its turn ends, if it does. */
+  closeAfterTurn: string | undefined;
+  takesOnlyItems: boolean;
+  queue: QueuedEntry[];
+  removed: RemovedEntries;
+  unwrittenContext?: { figure: SessionContext; timer: unknown };
+  hold?: SessionHold & { timer: unknown; adapterGeneration: number };
+  secrets: GivenSecrets;
+  pageCalls: Map<unknown, number>;
+  suggestion?: string;
+  line: LineFeed;
+  /** The line of the state its last turn ended in, once read. */
+  restingLine?: { state: SessionState; line: SessionLine | null };
+}
+
+export const watchDelivery = Symbol("watch");
+export interface WatchDelivery {
+  number: string;
+  check: () => void;
+  accepted: (entry?: string, turn?: number) => void;
+}
+export const jobDelivery = Symbol("job-ended");
+export interface JobDelivery {
+  message: () => string;
+  id: string;
+  accepted: () => void;
+  check: () => void;
+}
+
+const automaticCauses = {
+  "limit-reset": "limit_reset",
+  schedule: "schedule",
+  "job-ended": "job",
+  watch: "watch",
+  restart: "restart",
+  mission: "session",
+} as const;
+
+export function causeOf(input: TurnInput) {
+  if (input.kind === "compact") return "compact";
+  if (input.kind === "own") return "background";
+  if (input.automatic) return automaticCauses[input.automatic];
+  return input.origin || input.report !== undefined ? "session" : "message";
+}

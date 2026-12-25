@@ -1,4 +1,3 @@
-import { maxComputerAddresses, type ListedComputer } from "@whaleshark/protocol";
 import { BlockList, isIP, isIPv4, isIPv6 } from "node:net";
 import type { networkInterfaces } from "node:os";
 
@@ -80,12 +79,13 @@ export const wayName = ({ address }: LearnedWay) =>
  * Tailscale is off there, the ones it told before stay.
  */
 export function keptWays(
-  told: ListedComputer["addresses"],
+  told: readonly LearnedWay[],
   before: readonly LearnedWay[],
   accepts: AcceptsWay,
+  max: number,
 ): LearnedWay[] {
   const now = told.filter(accepts).map(({ address, port }) => ({ address, port }));
   const kinds = new Set(now.map(({ address }) => wayKind(address)));
   const missing = before.filter((way) => accepts(way) && !kinds.has(wayKind(way.address)));
-  return [...now, ...missing].slice(0, maxComputerAddresses);
+  return [...now, ...missing].slice(0, max);
 }

@@ -1,5 +1,8 @@
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { encodeDataFrame, encodeDeviceInput, type Device } from "@whaleshark/protocol";
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, onTestFinished, test } from "vite-plus/test";
 import { FakePlatform, item, pixel, tablet } from "../devices/test-platform.ts";
 import { previewJson } from "../given-secrets.ts";
 import { deviceTools } from "./device-tools.ts";
@@ -9,7 +12,9 @@ import { setup as setupSessions } from "./test-session-tools.ts";
 type Setup = Parameters<typeof setupSessions>[0];
 
 async function setup(options: Setup = {}, devices = new FakePlatform()) {
-  const s = setupSessions({ mode: "full-access", devices, ...options });
+  const dataDir = mkdtempSync(join(tmpdir(), "ws-device-tools-"));
+  onTestFinished(() => rmSync(dataDir, { recursive: true }));
+  const s = setupSessions({ mode: "full-access", devices, dataDir, ...options });
   s.sessions.send({ session: s.caller, text: "Test the app" });
   await tick();
   const pass = async (seconds: number) => {
@@ -27,7 +32,7 @@ async function setup(options: Setup = {}, devices = new FakePlatform()) {
     s.peer.connection.receive(
       encodeDataFrame(transfer, encodeDeviceInput({ type: "key", key: "home" })),
     );
-  return { ...s, devices, pass, attach, touch };
+  return { ...s, dataDir, devices, pass, attach, touch };
 }
 
 /** On a computer that has an emulator which is off, beside those that run. */
@@ -78,7 +83,28 @@ describe("the devices tools", () => {
     const answer = await call("device_screenshot", {});
     if (!("picture" in answer)) throw new Error("No picture");
     expect(Buffer.from(answer.picture!, "base64").subarray(0, 3).toString("hex")).toBe("ffd8ff");
-    expect(JSON.parse(answer.text)).toEqual({ device: pixel.id, width: 32, height: 64 });
+    expect(JSON.parse(answer.text)).toEqual({
+      device: pixel.id,
+      width: 32,
+      height: 64,
+      screenshot: expect.stringMatching(/^shot-/),
+    });
+  });
+
+  test("show a screenshot to the person by its id, in the session that took it only", async () => {
+    const { result, call, caller, start, dataDir, sessions } = await setup();
+    const answer = await call("device_screenshot", {});
+    if (!("picture" in answer)) throw new Error("No picture");
+    const { screenshot } = JSON.parse(answer.text) as { screenshot: string };
+    const about = { title: "The empty list", recommend: "Take it." };
+    const shown = { ...about, before: screenshot, after: screenshot };
+    expect(await call("show_proof", shown)).toEqual({ text: "Shown." });
+    const [proof] = readdirSync(join(dataDir, "proofs", caller));
+    const picture = Buffer.from(answer.picture!, "base64");
+    expect(sessions.proofs.picture(caller, proof!, "before")).toEqual(picture);
+    const refused = { error: `not_found: There is no screenshot ${screenshot} any more.` };
+    expect(await call("show_proof", { ...about, picture: screenshot }, start())).toEqual(refused);
+    expect(await result("device_screenshot", {})).not.toMatchObject({ screenshot });
   });
 
   test("keep the newest lines of a long log", async () => {

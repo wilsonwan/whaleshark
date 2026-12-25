@@ -97,7 +97,7 @@ export class ProjectBringer {
     }
     throw new MethodError(
       errorCode.notFound,
-      `There is no folder ${name} where projects usually are on this computer.`,
+      `There is no folder ${name} in the usual places on this computer.`,
     );
   }
 

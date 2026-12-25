@@ -68,7 +68,7 @@ internal class ArchivedSessions(private val machine: MachineSessions) {
 
     fun rows(directory: DirectorySnapshot) =
         ids.mapNotNull { directory.session(it)?.let(directory::sessionRow) }
-            .filter { it.session.archivedAt != null }
+            .filter { it.session.archivedAt != null && it.owner == null }
 
     fun open() {
         showing = true
@@ -171,6 +171,7 @@ internal class ArchivedSessions(private val machine: MachineSessions) {
                 .distinct()
                 .mapNotNull(current::session)
                 .filter { (it.data as? EntityData.Session)?.archivedAt != null }
+                .filter { current.ownerOf(it.id) == null }
                 .sortedWith(newest)
         ids = rows.map { it.id }
     }

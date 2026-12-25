@@ -17,7 +17,7 @@ import type { MachineEntry } from "./entry";
 import { MachineRegistry, type RegistryOptions } from "./machines";
 import { MachineStore, parseStore, storeFileName } from "./store";
 import { entry, temporaryFolder } from "./test-support";
-import { leadsElsewhere, type LearnedWay } from "./ways";
+import { leadsElsewhere, type LearnedWay } from "../../../../packages/ways/src/ways";
 
 const kiln = "1f0e8c52-7a3b-4d69-9c1e-0b2a4d6f8e10";
 const oven = "2f0e8c52-7a3b-4d69-9c1e-0b2a4d6f8e10";

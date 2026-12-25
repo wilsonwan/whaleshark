@@ -342,7 +342,7 @@ describe("on one server", () => {
       for (const path of [folder, `${folder}/src/..`, `${dir}//api`, join(dir, "to-api")]) {
         expect(await refusal(add(client, path)), path).toEqual({
           code: "already_added",
-          message: `${folder} is already the project api`,
+          message: `${folder} is already added, as api`,
         });
       }
       expect(await refusal(add(client, join(dir, "gone")))).toEqual({
@@ -366,7 +366,7 @@ describe("on one server", () => {
       ] as const) {
         expect(await refusal(add(client, path)), path).toEqual({
           code: "not_allowed",
-          message: `${real} is the server's data folder, or inside it, so it cannot be a project`,
+          message: `${real} is the server's data folder, or inside it, so it cannot be added`,
         });
       }
       for (const path of ["projects", "~other/x", `/${"a".repeat(4999)}`, "/a\u0000b"]) {
@@ -449,7 +449,7 @@ describe("on one server", () => {
     }
     expect(
       await refusal(client.client.call("projects.rename", { id: "nobody", name: "x" })),
-    ).toEqual({ code: "not_found", message: 'No project has the id "nobody"' });
+    ).toEqual({ code: "not_found", message: 'No folder has the id "nobody"' });
     await watcher.client.call("ping");
     expect(watcher.events).toHaveLength(1);
     const after = await client.client.call("directory.subscribe", {});

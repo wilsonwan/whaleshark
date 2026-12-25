@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,13 +43,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_PAIR
 import io.github.wilsonwan.whaleshark.protocol.Device
 import io.github.wilsonwan.whaleshark.protocol.DeviceKind
 import io.github.wilsonwan.whaleshark.protocol.DeviceList
+import io.github.wilsonwan.whaleshark.protocol.DeviceSetup
 import io.github.wilsonwan.whaleshark.protocol.DeviceState
 import io.github.wilsonwan.whaleshark.protocol.DeviceTools
 import io.github.wilsonwan.whaleshark.protocol.DeviceUse
@@ -93,7 +97,10 @@ internal fun DeviceListPage(
     val live = book.isLive(connection)
     val list = book.list
     val name = computer.marked()
+    val takesPhones = book.takesPhones(connection)
+    val connectPhone = { book.phones.open(session) }
     val awaited = book.awaited[session]?.takeIf { id -> ready.any { it.id == id } }
+    var isInstalling by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(awaited) { awaited?.let(choose) }
     DisposableEffect(desk) { onDispose { desk.problems.clear() } }
     Page(
@@ -104,7 +111,13 @@ internal fun DeviceListPage(
         detail = { Detail(name) },
     ) {
         val nothing = list.nothing(name)
-        if (nothing != null) Quiet(LineIcons.smartphone, nothing, Modifier.weight(1f))
+        val setup = list?.setup
+        if (setup != null && list.tools == DeviceTools.MISSING)
+            NoTools(book.machine, setup, name, connection)
+        else if (nothing != null)
+            Quiet(LineIcons.smartphone, nothing, Modifier.weight(1f)) {
+                if (takesPhones) Action(CONNECT_PHONE, "connect-phone", onClick = connectPhone)
+            }
         else if (list != null)
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp)
@@ -115,14 +128,23 @@ internal fun DeviceListPage(
                     val open = { choose(device.id) }.takeIf { device in ready }
                     DeviceRow(book, device, live, session, userOf, open)
                 }
-                if (emulators != null && emulators.problem == null) {
-                    if (emulators.versions.isNotEmpty()) {
-                        NavRow("New emulator", "new-emulator", LineIcons.plus, enabled = live) {
-                            desk.edit(session, null)
-                        }
-                        Problem(desk, EmulatorDesk.NEW)
+                val runs = emulators?.takeIf { it.problem == null }
+                val canMake = runs?.versions?.isNotEmpty() == true
+                if (setup?.progress != null)
+                    ToolsProgress(
+                        book.machine,
+                        setup,
+                        Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    )
+                if (canMake || setup != null && setup.progress == null)
+                    NewEmulator(setup, enabled = live) {
+                        if (canMake) desk.edit(session, null) else isInstalling = true
                     }
-                    EmulatorLimit(emulators, name, live, desk::setAtOnce)
+                if (canMake) Problem(desk, EmulatorDesk.NEW)
+                if (takesPhones)
+                    NavRow(CONNECT_PHONE, "connect-phone", LineIcons.cable, onClick = connectPhone)
+                if (runs != null) {
+                    EmulatorLimit(runs, name, live, desk::setAtOnce)
                     Problem(desk, EmulatorDesk.AT_ONCE)
                 }
             }
@@ -130,15 +152,102 @@ internal fun DeviceListPage(
     desk.form
         ?.takeIf { it.session == session }
         ?.let { form ->
-            EmulatorSheet(desk, form, live, form.device?.use?.let { userOf(it) }?.tester)
+            val tester = form.device?.use?.let { userOf(it) }?.tester
+            EmulatorSheet(desk, form, connection.takeIf { live }, name, tester)
         }
+    book.phones.form
+        ?.takeIf { it.session == session }
+        ?.let { form ->
+            val pairs = DEVICE_PAIR in connection?.features.orEmpty()
+            ConnectPhoneSheet(book.phones, form, name, live, pairs)
+        }
+    val lacking = list?.setup?.takeIf { it.version == null && it.progress == null }
+    if (isInstalling && lacking != null)
+        Sheet("Install the Android tools", { isInstalling = false }) {
+            Column(
+                Modifier.weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
+                Arrangement.spacedBy(12.dp),
+                Alignment.CenterHorizontally,
+            ) {
+                MissingTools(book.machine, lacking, name, connection)
+            }
+        }
+}
+
+/** Fills the page of a computer that has no tools for devices. */
+@Composable
+private fun ColumnScope.NoTools(
+    machine: MachineSessions,
+    setup: DeviceSetup,
+    computer: String,
+    connection: Connected?,
+) {
+    if (setup.progress != null) {
+        ToolsProgress(machine, setup, Modifier.padding(horizontal = 20.dp, vertical = 16.dp))
+        return
+    }
+    Column(
+        Modifier.weight(1f)
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 32.dp, vertical = 24.dp),
+        Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            LineIcons.smartphone,
+            contentDescription = null,
+            Modifier.size(32.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            "There are no Android tools on $computer yet",
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.titleMedium,
+        )
+        MissingTools(machine, setup, computer, connection)
+    }
+}
+
+/** The way to a new emulator, or to the tools that the first one needs. */
+@Composable
+private fun NewEmulator(setup: DeviceSetup?, enabled: Boolean, open: () -> Unit) {
+    val problem = setup?.problem?.marked()
+    val version = setup?.version?.marked()
+    NavRow(
+        "New emulator",
+        "new-emulator",
+        detail =
+            when {
+                problem != null -> if (version == null) problem else "Android $version: $problem"
+                setup != null && version == null -> "Needs Google’s tools first"
+                else -> null
+            },
+        enabled = enabled,
+        leading = {
+            Icon(
+                LineIcons.plus,
+                contentDescription = null,
+                Modifier.size(iconSize),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        detailLines = 4,
+        detailColor =
+            if (problem != null) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+        onClick = open,
+    )
 }
 
 /** What stands in place of an empty list, or null when there is something to show. */
 private fun DeviceList?.nothing(computer: String): String? =
     when {
         this == null -> "No device runs on $computer."
-        devices.isNotEmpty() || emulators?.problem != null -> null
+        devices.isNotEmpty() || emulators?.problem != null || setup != null -> null
         tools == DeviceTools.MISSING -> "There are no Android tools on $computer yet."
         tools == DeviceTools.FAILED -> "The Android tools on $computer do not answer."
         emulators == null -> "No device runs on $computer."
@@ -216,12 +325,18 @@ private fun DeviceRow(
     var asked by rememberSaveable { mutableStateOf(false) }
     val asking = asked && user != null
     val waiting = device.waiting(book, userOf)
-    val needsYes = device.state == DeviceState.UNAUTHORIZED
+    val obstacle =
+        when {
+            device.state == DeviceState.UNAUTHORIZED ->
+                "Say yes on the phone to “Allow USB debugging?”"
+            device.needsUsbRules -> "Linux needs the USB rules for Android"
+            else -> null
+        }
     val details =
         when {
             asking -> AnnotatedString("${user.tester} is testing on it. Stop it?")
             waiting != null -> AnnotatedString("Waits $waiting")
-            needsYes -> AnnotatedString("Say yes on the phone to “Allow USB debugging?”")
+            obstacle != null -> AnnotatedString(obstacle)
             else -> device.details(user)
         }
     val emulators = book.list?.emulators
@@ -273,7 +388,7 @@ private fun DeviceRow(
                     if (asking) Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                     else Modifier,
                     color =
-                        if (asking || needsYes)
+                        if (asking || obstacle != null)
                             LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg]
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 5,

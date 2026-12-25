@@ -83,7 +83,8 @@ sealed interface EntityData {
      * [workingSince] is when the turn started, moved on by the time it waited for answers. It is
      * null while no turn works and when an older server sends none. [background] is what the agent
      * runs beside the conversation, with the few that ended last. It is null when there is nothing
-     * and when an older server sends none.
+     * and when an older server sends none. [schedule] is the automation whose run started it, also
+     * when that was deleted, and [kept] says that the person put it among their own sessions.
      */
     data class Session(
         val project: String,
@@ -114,6 +115,7 @@ sealed interface EntityData {
         val workingSince: Long? = null,
         val startedBy: String? = null,
         val schedule: String? = null,
+        val kept: Boolean = false,
         val background: List<SessionBackground>? = null,
         /** Null unless a usage limit stopped the session's last turn. */
         val limitAction: LimitAction? = null,
@@ -489,6 +491,7 @@ internal fun readSession(data: Fields): EntityData.Session {
             data.nullable("schedule") { value, path ->
                 readText(value, path, ProtocolLimits.MAX_ENTITY_ID_LENGTH)
             },
+        kept = data.json["kept"] == JsonPrimitive(true),
         background = readBackground(data),
         limitAction =
             data.nullable("limitWait") { value, path ->

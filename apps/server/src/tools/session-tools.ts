@@ -1,6 +1,7 @@
 import {
   agentIdSchema,
   deliveries,
+  maxMachineNameLength,
   maxTitleInputLength,
   maxMessageAttachments,
   maxAttachmentNameLength,
@@ -40,6 +41,8 @@ import { chooseMode } from "../agent-modes.ts";
 import { cutString } from "../item-size.ts";
 import { ScheduleLimitError } from "../schedules/limits.ts";
 import { MethodError } from "../method-error.ts";
+import { missionLink } from "../missions/link.ts";
+import type { Missions } from "../missions/missions.ts";
 import type { Projects } from "../projects.ts";
 import { CopyError, type Attachments } from "../attachments/attachments.ts";
 import {
@@ -57,6 +60,7 @@ import {
   maxResultBytes,
   textInput,
   type ToolEntry,
+  type ToolOutcome,
   type ToolSessions,
 } from "./catalogue.ts";
 import {
@@ -76,6 +80,7 @@ export interface ConversationMethods {
     "create" | "update" | "visible" | "delete" | "runNow"
   >;
   attachments: Pick<Attachments, "copy" | "check" | "discard">;
+  missions: Missions;
   pin(params: ParsedParams<"sessions.pin"> & SentBy): Result<"sessions.pin">;
   snooze(params: ParsedParams<"sessions.snooze"> & SentBy): Result<"sessions.snooze">;
   archive(params: ParsedParams<"sessions.archive"> & SentBy): Promise<Result<"sessions.archive">>;
@@ -101,7 +106,27 @@ export interface ConversationMethods {
   ): SettingsResult | Promise<SettingsResult>;
 }
 
-export type Conversation = ConversationMethods & ReturnType<Sessions["conversation"]>;
+/** The start was given to this computer. `settled` is called when it began or did not. */
+export interface AtHome {
+  settled: () => void;
+}
+
+/** The computers that the agents of this one may use. */
+export interface ToolComputers {
+  /** Undefined for a call about this computer. */
+  take(
+    tool: string,
+    caller: string,
+    input: unknown,
+    signal: AbortSignal,
+  ): Promise<ToolOutcome | AtHome> | undefined;
+  list(caller: string, signal: AbortSignal): Promise<ToolOutcome>;
+  /** The subagents of a session on other computers, the latest first. */
+  childrenOf(starter: string): { id: string; computer: string; title: string; state: string }[];
+}
+
+export type Conversation = ConversationMethods &
+  ReturnType<Sessions["conversation"]> & { computers?: ToolComputers | undefined };
 
 function toolMessage(name: string, error: MethodError): string {
   if (name.startsWith("schedule_")) {
@@ -122,6 +147,7 @@ function toolMessage(name: string, error: MethodError): string {
       return error.message;
   }
   if (name === "session_move_to_worktree" || name === "worktree_list") return error.message;
+  if (name.startsWith("mission_") && name !== "mission_start_session") return error.message;
   if (
     error instanceof SettingsError ||
     error instanceof ActionError ||
@@ -153,7 +179,7 @@ function toolMessage(name: string, error: MethodError): string {
       return "The agent did not respond in time";
     case errorCode.notFound:
       if (name === "session_list") return "No project has that id";
-      if (name === "session_start" || name === "subagent_start")
+      if (name === "session_start" || name === "subagent_start" || name === "mission_start_session")
         return "The project or worktree base was not found";
       if (name === "session_unqueue") return "The session or queued message was not found";
       if (name === "session_answer") return "The session or request was not found";
@@ -180,10 +206,12 @@ export function tool<Input, Output>(entry: {
   title: string;
   description: string;
   input: z.ZodType<Input>;
-  area?: "subagents" | "settings" | "schedules";
+  area?: "subagents" | "settings" | "schedules" | "projects";
   askFirst?: boolean;
   asksPerson?: boolean;
   needsTurn?: boolean;
+  /** Throws when the session may not call it, also for another computer. */
+  mayCall?: (server: Conversation, caller: string) => void;
   run: (
     server: Conversation,
     caller: string,
@@ -206,8 +234,18 @@ export function tool<Input, Output>(entry: {
     ...(entry.area === "settings" && {
       invalidInput: "invalid_input: The input does not fit this settings tool",
     }),
-    async run({ conversation: server, sessions, session, input, signal, logDetail, started }) {
+    async run({
+      conversation: server,
+      sessions,
+      session,
+      input: given,
+      signal,
+      logDetail,
+      started,
+    }) {
       if (!server) throw new Error("Session tools need the conversation methods");
+      let input = given;
+      let atHome: AtHome | undefined;
       let target: string | undefined;
       const resolved = (id: string) => {
         target ??= id;
@@ -215,6 +253,21 @@ export function tool<Input, Output>(entry: {
       };
       try {
         activeSender({ [sender]: { session, signal } });
+        entry.mayCall?.(server, session);
+        const away = server.computers?.take(entry.name, session, input, signal);
+        const outcome = away && (await away);
+        if (outcome && !("settled" in outcome)) return outcome;
+        if (outcome) {
+          atHome = outcome;
+          input = { ...input, computer: undefined };
+        }
+        if (
+          input &&
+          typeof input === "object" &&
+          "computer" in input &&
+          input.computer !== undefined
+        )
+          throw new ActionError(errorCode.unsupported, "No other computer can be used from here");
         if (
           input &&
           typeof input === "object" &&
@@ -243,7 +296,7 @@ export function tool<Input, Output>(entry: {
           started ?? server.clock.now(),
           sessions,
         );
-        const text = JSON.stringify(result);
+        const text = JSON.stringify(atHome ? { ...result, computer: "this one" } : result);
         return { text };
       } catch (error) {
         if (!(error instanceof MethodError)) {
@@ -278,6 +331,8 @@ export function tool<Input, Output>(entry: {
               ? errorCode.invalidParams
               : Object.values(errorCode).find((value) => value === code),
         };
+      } finally {
+        atHome?.settled();
       }
     },
   });
@@ -323,7 +378,9 @@ export const branchName = (bytes: number) =>
       if (Buffer.byteLength(value) > bytes)
         context.addIssue({ code: "too_big", origin: "string", maximum: bytes, inclusive: true });
     });
+const computerInput = textInput(maxMachineNameLength).optional();
 const startInput = z.strictObject({
+  computer: computerInput,
   text: textInput(maxForwardedMessageLength).regex(/\S/u),
   attachments: paths,
   project: id.optional(),
@@ -336,6 +393,8 @@ const startInput = z.strictObject({
   baseBranch: branchName(maxBaseNameBytes).optional(),
   branch: branchName(maxBranchNameBytes).optional(),
 });
+
+export type StartInput = z.output<typeof startInput>;
 
 export const noScheduleMode = "no permission mode at or below the one that made it";
 
@@ -492,14 +551,14 @@ export function resolveWorktree(
   return { settings, worktree, base };
 }
 
-async function startSession(
+export async function startSession(
   server: Conversation,
   caller: string,
-  input: z.output<typeof startInput>,
+  input: StartInput,
   signal: AbortSignal,
   logDetail: (id: string) => void,
   started: number,
-  child = false,
+  { child = false, place }: { child?: boolean; place?: ReturnType<Missions["reserve"]> } = {},
 ) {
   const from: SentBy = { [sender]: { session: caller, signal, started: logDetail } };
   activeSender(from);
@@ -520,7 +579,8 @@ async function startSession(
     input.title === undefined
       ? undefined
       : cutString(server.scrub(caller, input.title), maxTitleLength);
-  if (!child) countStart(server, caller);
+  if (place) checkDepth(server, caller);
+  else if (!child) countStart(server, caller);
   if (!settings) throw new ActionError(errorCode.notFound, "No project has that id");
   server.adapter(agent);
   server.checkMode(caller, caller);
@@ -562,6 +622,7 @@ async function startSession(
           thinkingLevel,
           ...from,
           ...(worktree && { worktree: { base, branch, hint: title ?? text } }),
+          ...(place && { [missionLink]: place.link }),
         });
         from[sender].check = () => {
           ticket?.check();
@@ -608,7 +669,9 @@ async function startSession(
           ...delivery,
           note: child
             ? "A started turn’s result will arrive without waiting or polling."
-            : "This session belongs to the user. You learn its progress only through session_read and session_wait.",
+            : place
+              ? "You are woken when it ends or needs something. Do not wait or poll."
+              : "This session belongs to the user. You learn its progress only through session_read and session_wait.",
         };
       },
     );
@@ -741,8 +804,8 @@ export const sessionTools = [
     name: "agent_list",
     title: "List agents or models",
     description:
-      "List agents for sessions and subagents on this machine with availability, permission modes and capabilities. Give an agent id to list its models and thinking levels.",
-    input: z.strictObject({ agent: agentIdSchema.optional() }),
+      "List agents for sessions and subagents on this machine, or on the given computer, with availability, permission modes and capabilities. Give an agent id to list its models and thinking levels.",
+    input: z.strictObject({ agent: agentIdSchema.optional(), computer: computerInput }),
     async run(server, caller, { agent }) {
       const clean = (value: string) => server.scrub(caller, value);
       if (agent === undefined) {
@@ -785,6 +848,19 @@ export const sessionTools = [
       return result;
     },
   }),
+  defineTool({
+    name: "computer_list",
+    title: "List the user’s other computers",
+    description:
+      "List the user’s other computers that you may use, with whether each can be reached, your projects it has, its agents and how busy it is. Give a computer to session_start or subagent_start to work there, or any for the one with the most room if the user allows it. The session tools then take the ids of its sessions as usual.",
+    area: "sessions",
+    input: z.strictObject({}),
+    core: false,
+    askFirst: false,
+    needsTurn: false,
+    run: ({ conversation: server, session, signal }) =>
+      server?.computers?.list(session, signal) ?? { text: JSON.stringify({ computers: [] }) },
+  }),
   tool({
     name: "project_list",
     title: "List projects",
@@ -814,9 +890,10 @@ export const sessionTools = [
     name: "session_start",
     title: "Start a session",
     description:
-      "Start a top-level session for the user with a first message and optional attachments by absolute path. Defaults to your project, agent and at most your permissions. Returns the session and whether the message was sent. Read or wait for progress.",
+      "Start a top-level session for the user with a first message and optional attachments by absolute path. Defaults to your project, agent and at most your permissions. With a computer from computer_list it runs there, from your pushed branch or baseBranch; commits you did not push are not copied. Returns the session and whether the message was sent. Read or wait for progress.",
     input: startInput,
     askFirst: true,
+    mayCall: (server, caller) => server.missions.refuseStart(caller),
     run: (server, caller, input, signal, log, started) =>
       startSession(server, caller, input, signal, log, started),
   }),
@@ -824,8 +901,9 @@ export const sessionTools = [
     name: "session_list",
     title: "List sessions",
     description:
-      "List unarchived sessions by latest activity. Filter by project, states or startedByMe. Pass next as offset for another page.",
+      "List unarchived sessions by latest activity. Filter by project, states or startedByMe, or give another computer. Pass next as offset for another page.",
     input: z.strictObject({
+      computer: computerInput,
       project: id.optional(),
       states: z
         .array(z.enum(sessionStates).meta({ maxLength: 16 }))
@@ -858,8 +936,9 @@ export const sessionTools = [
     name: "session_search",
     title: "Search sessions",
     description:
-      "Find sessions by words in the title and project name, including archived sessions. Pass next as cursor for more, even after an empty page.",
+      "Find sessions by words in the title and project name, including archived sessions, here or on the given computer. Pass next as cursor for more, even after an empty page.",
     input: z.strictObject({
+      computer: computerInput,
       query: textInput(200).regex(/\S/u),
       cursor: textInput(200).optional(),
     }),
@@ -1104,11 +1183,11 @@ export const subagentTools = [
     area: "subagents",
     title: "Start a subagent",
     description:
-      "Start a subagent in your project with your permissions or less. It shares your folder unless you request a worktree. Its result arrives as a message. See agent_list for agents and models.",
+      "Start a subagent in your project with your permissions or less. It shares your folder unless you request a worktree. With a computer from computer_list it runs there, from your pushed branch or baseBranch; commits you did not push are not copied. Its result arrives as a message. See agent_list for agents and models.",
     askFirst: true,
     input: startInput.omit({ project: true }),
     run: (server, caller, input, signal, log, started) =>
-      startSession(server, caller, input, signal, log, started, true),
+      startSession(server, caller, input, signal, log, started, { child: true }),
   }),
   tool({
     name: "subagent_read",
@@ -1134,18 +1213,23 @@ export const subagentTools = [
       if (typeof place === "number" || (place && !z.uuid().safeParse(place.id).success))
         throw new ActionError("invalid_input", "The subagent cursor is invalid");
       const rows = server.children(caller, place);
+      const away = place ? [] : (server.computers?.childrenOf(caller) ?? []);
+      const onOthers = away.length ? { onOtherComputers: away } : {};
       const sessions = [];
       let next: string | null = null;
       for (const row of rows) {
         const child = server.session(row.id);
         const found = { ...summary(server, caller, child), archivedAt: child.data.archivedAt };
         const after = encode(row);
-        if (encodedBytes({ sessions: [...sessions, found], next: after }) > maxResultBytes)
-          return { sessions, next };
+        if (
+          encodedBytes({ sessions: [...sessions, found], next: after, ...onOthers }) >
+          maxResultBytes
+        )
+          return { sessions, next, ...onOthers };
         sessions.push(found);
         next = after;
       }
-      return { sessions, next: rows.length === maxArchivedPageSessions ? next : null };
+      return { ...onOthers, sessions, next: rows.length === maxArchivedPageSessions ? next : null };
     },
   }),
   tool({

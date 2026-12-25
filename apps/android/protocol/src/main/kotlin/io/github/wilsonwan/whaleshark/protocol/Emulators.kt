@@ -51,7 +51,7 @@ data class EmulatorSettings(val size: EmulatorSize, val version: String, val mem
 /**
  * The emulators of a computer that has the program for them. Its own [memory] is in bytes. With a
  * [problem] none can start, and without a graphics card they are slow. New ones can have the
- * [versions] of Android, the newest first.
+ * [versions] of Android, the newest first. With [hasMore] the server can install others.
  */
 data class Emulators(
     val atOnce: Int,
@@ -59,9 +59,10 @@ data class Emulators(
     val problem: EmulatorProblem?,
     val isSlow: Boolean,
     val versions: List<String>,
+    val hasMore: Boolean = false,
 )
 
-private inline fun <reified T : Enum<T>> Fields.known(key: String): T? {
+internal inline fun <reified T : Enum<T>> Fields.known(key: String): T? {
     val word = textOrNull(key)
     return enumValues<T>().find { it.name.lowercase().replace('_', '-') == word }
 }
@@ -81,6 +82,7 @@ internal fun readEmulators(f: Fields): Emulators {
                 versions.mapIndexed { at, one -> readText(one, "$path[$at]", MAX_VERSION_LENGTH) }
             }
             .orEmpty(),
+        f.isTrue("hasMoreVersions"),
     )
 }
 
@@ -96,8 +98,8 @@ internal fun readEmulatorSettings(device: Fields): EmulatorSettings? {
 
 internal fun readEmulatorFailure(f: Fields): EmulatorFailure? = f.known("failure")
 
-private fun JsonObjectBuilder.settings(settings: EmulatorSettings) =
-    putJsonObject("settings") {
+internal fun JsonObjectBuilder.settings(settings: EmulatorSettings, key: String = "settings") =
+    putJsonObject(key) {
         put("size", settings.size.name.lowercase())
         put("version", settings.version)
         settings.memory?.let { put("memory", it) }

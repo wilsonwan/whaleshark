@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import { errorCode } from "@whaleshark/protocol";
 import { resetCommitDrafts } from "./drafts";
 import { createRepository, type MockFile, type MockRepositoryInit } from "./mock-repository";
@@ -7,6 +8,8 @@ import type { MockGitSource } from "./mock-source";
 import { sampleGitRepositories } from "./sample-repositories";
 import { openSession, repositoryOf, showGitTab, startGit, startOpen } from "../test/git";
 import { needing, session } from "../test/sessions";
+
+beforeEach(useFastClock);
 
 afterEach(resetCommitDrafts);
 
@@ -33,13 +36,13 @@ async function showRepository(app: App, change: MockRepositoryInit) {
   await app.user.click(button("Refresh"));
 }
 
-test("the Git tab asks for a session; hidden, it reads only the composer's branch; shown, it follows the open session", async () => {
+const alphaBetaAndNone = () => {
   const tabs = ["git"];
   localStorage.setItem(
     "whaleshark.toolTabs",
     JSON.stringify({ "local:s1": { tabs }, "local:s2": { tabs }, "local:s3": { tabs } }),
   );
-  const { git, user } = startGit({
+  return startGit({
     repositories: {
       s1: repositoryOf({ branch: "alpha" }),
       s2: repositoryOf({ branch: "beta" }),
@@ -51,13 +54,21 @@ test("the Git tab asks for a session; hidden, it reads only the composer's branc
       session("s3", { title: "Gamma" }),
     ],
   });
-  const toolsPane = () => screen.getByRole("button", { name: "Tools pane" });
+};
+const toolsPane = () => screen.getByRole("button", { name: "Tools pane" });
+
+test("the Git tab asks for a session, and reads nothing before one is open", async () => {
+  const { git } = alphaBetaAndNone();
   await showGitTab();
   expect(screen.getByRole("tab", { name: "Git" }).getAttribute("aria-selected")).toBe("true");
   expect(screen.getAllByRole("tab")).toHaveLength(1);
   expect(text("Open a session to see its Git status")).toBeTruthy();
   expect(git.calls).toEqual([]);
+});
 
+test("a hidden Git tab reads only the composer's branch, and what it shows once it is shown", async () => {
+  const { git, user } = alphaBetaAndNone();
+  await showGitTab();
   await user.click(toolsPane());
   expect(screen.queryByRole("complementary", { name: "Tools" })).toBeNull();
   await openSession("s1");
@@ -81,11 +92,20 @@ test("the Git tab asks for a session; hidden, it reads only the composer's branc
   expect(
     git.calls.filter((c) => !["account", "writeMessage"].includes(c.action)).map((c) => c.session),
   ).toEqual(["s1", "s1", "s1", "s1", "s1"]);
+});
+
+test("the Git tab follows the open session, also to a folder that is no repository", async () => {
+  const { git } = alphaBetaAndNone();
+  await showGitTab();
+  await openSession("s1");
+  await within(tools()).findByText("alpha");
+  const before = statusReads(git);
+  expect(new Set(before)).toEqual(new Set(["s1"]));
 
   await openSession("s2");
   await within(tools()).findByText("beta");
   expect(screen.queryByText("alpha")).toBeNull();
-  expect(statusReads(git)).toEqual(["s1", "s1", "s1", "s2"]);
+  expect(statusReads(git)).toEqual([...before, "s2"]);
   await openSession("s1");
   await within(tools()).findByText("alpha");
 
@@ -95,8 +115,8 @@ test("the Git tab asks for a session; hidden, it reads only the composer's branc
   expect(within(tools()).queryByRole("textbox", { name: "Commit message" })).toBeNull();
 });
 
-test("the status is read again on focus, on reconnecting, at a turn's end, on Refresh, and after a write only when needed", async () => {
-  const { git, sessions, user } = await startOpen();
+test("the status is read again on focus, on reconnecting and at a turn's end", async () => {
+  const { git, sessions } = await startOpen();
   await loaded();
   expect(statusReads(git)).toHaveLength(1);
 
@@ -122,25 +142,28 @@ test("the status is read again on focus, on reconnecting, at a turn's end, on Re
   expect(await within(tools()).findByText(agentWorking)).toBeTruthy();
   act(() => sessions.put({ sessions: [session("s1", { state: "idle" })] }));
   await waitFor(() => expect(statusReads(git)).toHaveLength(5));
+});
 
+test("the status is read again on Refresh, and after a write only when needed", async () => {
+  const { git, user } = await startOpen();
+  await loaded();
   await user.click(button("Refresh"));
-  await waitFor(() => expect(statusReads(git)).toHaveLength(6));
+  await waitFor(() => expect(statusReads(git)).toHaveLength(2));
 
   await user.click(button("Stage notes.txt"));
   await screen.findByRole("list", { name: "Staged, 4" });
   await user.click(button("Fetch"));
   await screen.findByText("Fetched.");
-  expect(statusReads(git)).toHaveLength(6);
+  expect(statusReads(git)).toHaveLength(2);
 
   git.fail({ action: "fetch", code: "x", message: "No." });
   await user.click(button("Fetch"));
   await screen.findByText("No.");
-  await waitFor(() => expect(statusReads(git)).toHaveLength(7));
+  await waitFor(() => expect(statusReads(git)).toHaveLength(3));
 });
 
-test("the status loads once however many reasons come meanwhile, and its header and notices tell its state", async () => {
-  const app = await startOpen({ options: { hold: ["status"] } });
-  const { git } = app;
+test("the status loads once however many reasons come meanwhile", async () => {
+  const { git } = await startOpen({ options: { hold: ["status"] } });
   expect(await screen.findByText("Loading the Git status")).toBeTruthy();
   act(focusWindow);
   expect(git.pending()).toHaveLength(1);
@@ -149,7 +172,11 @@ test("the status loads once however many reasons come meanwhile, and its header 
   await loaded();
   expect(screen.queryByText("Loading the Git status")).toBeNull();
   await waitFor(() => expect(statusReads(git)).toHaveLength(2));
+});
 
+test("the header tells the branch, its upstream and that there are no commits", async () => {
+  const app = await startOpen();
+  await loaded();
   const cases: [MockRepositoryInit, string, string][] = [
     [{ branch: null }, `Detached at ${"1".repeat(7)}`, "origin/main, 1 ahead"],
     [{ head: null, files: [] }, "main", "origin/main, 1 ahead"],
@@ -176,6 +203,11 @@ test("the status loads once however many reasons come meanwhile, and its header 
 
   await showRepository(app, {});
   await waitFor(() => expect(text("origin/main, 1 ahead")).toBeTruthy());
+});
+
+test("the notices tell what is in progress, which folder shows and what is not listed", async () => {
+  const app = await startOpen();
+  await loaded();
   expect(notices()).not.toMatch(/in progress|working|whole repository|Showing|not UTF-8/);
 
   await showRepository(app, { operation: "cherry-pick" });
@@ -304,14 +336,18 @@ test("the file lists name each file, its kind of change and its folder", async (
   expect(within(list("Conflicts, 1")).getByRole("button", { name: "Stage clash.ts" })).toBeTruthy();
 });
 
-test("not connected from the start says so; a failed read offers Try again; a lost connection keeps the last status and focus with its actions off", async () => {
-  const { git, user } = await startOpen({ options: { connected: false } });
+test("not connected from the start says so until the connection comes", async () => {
+  const { git } = await startOpen({ options: { connected: false } });
   expect(await screen.findByText("Not connected")).toBeTruthy();
   expect(within(tools()).queryByRole("button", { name: "Fetch" })).toBeNull();
   act(() => git.setConnected(true));
   await loaded();
   expect(screen.queryByText("Not connected")).toBeNull();
+});
 
+test("a failed read of the status offers Try again", async () => {
+  const { git, user } = await startOpen();
+  await loaded();
   git.fail({
     action: "status",
     code: errorCode.gitUnavailable,
@@ -325,7 +361,11 @@ test("not connected from the start says so; a failed read offers Try again; a lo
   await loaded();
   expect(screen.queryByText("Git is not installed.")).toBeNull();
   expect(statusReads(git)).toHaveLength(reads + 2);
+});
 
+test("a lost connection keeps the last status and focus with its actions off", async () => {
+  const { git, user } = await startOpen();
+  await loaded();
   const field = screen.getByRole("textbox", { name: "Commit message" });
   await user.click(field);
   await user.type(field, "Half a thought");
@@ -343,9 +383,8 @@ test("not connected from the start says so; a failed read offers Try again; a lo
   expect(button("Fetch").getAttribute("aria-disabled")).toBe("false");
 });
 
-test("the diff loads, follows the status, fails with Try again, and shows the chosen row's side or why its lines are not shown", async () => {
-  const app = await startOpen({ options: { hold: ["diff"] } });
-  const { git, user } = app;
+test("the diff loads and follows the status", async () => {
+  const { git, user } = await startOpen({ options: { hold: ["diff"] } });
   await loaded();
   await user.click(row("Changes, 3", "package.json, modified"));
   expect(await screen.findByText("Loading the diff")).toBeTruthy();
@@ -372,7 +411,11 @@ test("the diff loads, follows the status, fails with Try again, and shows the ch
   await user.click(button("Refresh"));
   expect(await screen.findByText("package.json has no changes here now.")).toBeTruthy();
   expect(screen.queryByRole("region", { name: "Diff of package.json" })).toBeNull();
+});
 
+test("a diff that cannot be read offers Try again", async () => {
+  const { git, user } = await startOpen();
+  await loaded();
   const failure = git.fail({
     action: "diff",
     code: errorCode.gitFailed,
@@ -383,18 +426,26 @@ test("the diff loads, follows the status, fails with Try again, and shows the ch
   failure();
   await user.click(button("Try again"));
   expect(await screen.findByRole("region", { name: "Diff of notes.txt" })).toBeTruthy();
+});
 
-  await showRepository(app, { files: [{ path: "empty.txt", worktree: "" }] });
-  await user.click(await waitFor(() => row("Changes, 1", "empty.txt, untracked")));
+test("an empty file that is added says so", async () => {
+  const app = await startOpen({
+    repositories: { s1: repositoryOf({ files: [{ path: "empty.txt", worktree: "" }] }) },
+  });
+  await loaded();
+  await app.user.click(await waitFor(() => row("Changes, 1", "empty.txt, untracked")));
   expect(await screen.findByText("An empty file is added.")).toBeTruthy();
   expect(within(tools()).queryByText(/has no changes here now/)).toBeNull();
+});
 
-  app.git.edit("s1", (repo) =>
-    Object.assign(repo, createRepository(sampleGitRepositories(["s1"]).s1!)),
-  );
-  await user.click(button("Refresh"));
+async function startSample() {
+  const { user } = await startOpen({ repositories: sampleGitRepositories(["s1"]) });
   await screen.findByRole("list", { name: /^Staged/ });
-  const choose = (rowName: string, listName: RegExp) => user.click(row(listName, rowName));
+  return (rowName: string, listName: RegExp) => user.click(row(listName, rowName));
+}
+
+test("the diff shows the chosen row's side", async () => {
+  const choose = await startSample();
 
   await choose("src/app.ts, modified", /^Staged/);
   const staged = await screen.findByRole("region", { name: "Diff of src/app.ts" });
@@ -408,14 +459,20 @@ test("the diff loads, follows the status, fails with Try again, and shows the ch
     expect(region.textContent).toContain("app line ten, changed");
     expect(region.textContent).not.toContain("app line four, staged");
   });
+});
 
+test("a binary and a very large file say why their lines are not shown", async () => {
+  const choose = await startSample();
   await choose("assets/icon.png, untracked", /^Changes/);
   expect(await screen.findByText("Binary file")).toBeTruthy();
 
   await choose("data/export.json, modified", /^Changes/);
   expect(await screen.findByText("This change is too large to show here.")).toBeTruthy();
   expect(within(tools()).getByText("+12,000 −3,000")).toBeTruthy();
+});
 
+test("a file that is no text and a renamed one say why no lines are shown", async () => {
+  const choose = await startSample();
   await choose("data/notes.txt, modified", /^Changes/);
   expect(
     await screen.findByText("This file is not UTF-8 text, so its lines are not shown."),

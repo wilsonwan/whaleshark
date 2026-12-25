@@ -26,6 +26,7 @@ export {
   type ServerEventMessage,
   type ServerState,
 } from "./server";
+export { reserveTransfer } from "./transfers";
 export type { DesktopZoom } from "./zoom";
 export {
   type BackgroundState,

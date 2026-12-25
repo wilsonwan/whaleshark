@@ -1,7 +1,8 @@
 import { writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ProjectRemoval } from "@whaleshark/protocol";
-import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import { createMockSource, type MockSource } from "../sessions/mock";
 import {
   file,
@@ -18,7 +19,8 @@ import { closeAddProject, openSettings } from "../shell/overlays";
 import { project, session } from "../test/sessions";
 import { getMemory } from "../new-session";
 import { typedParent, typedPlace } from "./FolderDialog";
-import { restoreRealTimers } from "../test/timers";
+
+beforeEach(useFastClock);
 
 function many(count: number): Record<string, TreeEntry> {
   const entries: Record<string, TreeEntry> = {};
@@ -58,14 +60,14 @@ function testSource() {
 
 const elsewhere = /^Look elsewhere on/;
 const dialog = () => screen.getByRole("dialog", { name: elsewhere });
-const addDialog = () => screen.getByRole("dialog", { name: "Add project" });
+const addDialog = () => screen.getByRole("dialog", { name: "Add folder" });
 const lookElsewhere = async (user: ReturnType<typeof renderApp>["user"]) => {
-  const first = within(await screen.findByRole("dialog", { name: "Add project" }));
+  const first = within(await screen.findByRole("dialog", { name: "Add folder" }));
   await user.click(first.getByRole("button", { name: elsewhere }));
 };
 const list = () => within(dialog()).getByRole("listbox");
 const field = () => within(dialog()).getByLabelText<HTMLInputElement>("Folder");
-const addButton = () => within(dialog()).getByRole("button", { name: "Add project" });
+const addButton = () => within(dialog()).getByRole("button", { name: "Add folder" });
 const option = (name: string | RegExp) => within(list()).getByRole("option", { name });
 const optionNames = () =>
   within(list())
@@ -85,7 +87,7 @@ async function settled() {
 
 async function openDialog(source: MockSource = testSource()) {
   const result = renderApp({ source });
-  await result.user.click(screen.getByRole("button", { name: "Add project" }));
+  await result.user.click(screen.getByRole("button", { name: "Add folder" }));
   await lookElsewhere(result.user);
   await settled();
   await browsed("/home/u");
@@ -109,7 +111,7 @@ const closed = () =>
   waitFor(() => expect(screen.queryByRole("dialog", { name: elsewhere })).toBeNull());
 
 describe("opening and closing", () => {
-  test("it opens over Add project on the home folder, and Cancel and Escape lead back there without adding", async () => {
+  test("it opens over Add folder on the home folder, and Cancel and Escape lead back there without adding", async () => {
     const source = testSource();
     const { user } = await openDialog(source);
     expect(field().value).toBe("");
@@ -321,7 +323,7 @@ describe("typing a path", () => {
   test("the followed path follows a connection change during the typing delay, does not browse while disconnected, and stops after the dialog closes", async () => {
     const control = controllableSource(testSource());
     const { user } = renderApp({ source: control.scoped });
-    await user.click(screen.getByRole("button", { name: "Add project" }));
+    await user.click(screen.getByRole("button", { name: "Add folder" }));
     await lookElsewhere(user);
     await browsed("/home/u", "local");
     const listing = vi.spyOn(control.scoped, "listFolder");
@@ -331,36 +333,31 @@ describe("typing a path", () => {
         await Promise.resolve();
         await Promise.resolve();
       });
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      act(() => control.setConnected(false));
-      fireEvent.change(field(), { target: { value: "~/beta/" } });
-      act(() => control.setConnected(true));
-      await advance(300);
-      expect(list().getAttribute("aria-label")).toBe("Folders in /home/u/beta on local");
+    act(() => control.setConnected(false));
+    fireEvent.change(field(), { target: { value: "~/beta/" } });
+    act(() => control.setConnected(true));
+    await advance(300);
+    expect(list().getAttribute("aria-label")).toBe("Folders in /home/u/beta on local");
 
-      fireEvent.click(within(dialog()).getByRole("button", { name: "Home" }));
-      await advance(0);
-      fireEvent.change(field(), { target: { value: "/home/u/alpha/" } });
-      act(() => control.setConnected(false));
-      listing.mockClear();
-      await advance(300);
-      expect(listing).not.toHaveBeenCalled();
-      expect(list().getAttribute("aria-busy")).toBe("false");
-      expect(list().getAttribute("aria-label")).toBe("Folders in /home/u on local");
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Home" }));
+    await advance(0);
+    fireEvent.change(field(), { target: { value: "/home/u/alpha/" } });
+    act(() => control.setConnected(false));
+    listing.mockClear();
+    await advance(300);
+    expect(listing).not.toHaveBeenCalled();
+    expect(list().getAttribute("aria-busy")).toBe("false");
+    expect(list().getAttribute("aria-label")).toBe("Folders in /home/u on local");
 
-      act(() => control.setConnected(true));
-      await advance(300);
-      expect(list().getAttribute("aria-label")).toBe("Folders in /home/u/alpha on local");
+    act(() => control.setConnected(true));
+    await advance(300);
+    expect(list().getAttribute("aria-label")).toBe("Folders in /home/u/alpha on local");
 
-      listing.mockClear();
-      fireEvent.change(field(), { target: { value: "~/beta/inner" } });
-      act(() => closeAddProject());
-      await advance(300);
-      expect(listing).not.toHaveBeenCalled();
-    } finally {
-      restoreRealTimers();
-    }
+    listing.mockClear();
+    fireEvent.change(field(), { target: { value: "~/beta/inner" } });
+    act(() => closeAddProject());
+    await advance(300);
+    expect(listing).not.toHaveBeenCalled();
   });
 
   test("a failed listing shows its message and keeps the field while Up still works, and a relative path is refused", async () => {
@@ -475,9 +472,9 @@ describe("removing a project", () => {
 
   async function openFromSettings(user: ReturnType<typeof renderApp>["user"]) {
     act(() => openSettings("projects"));
-    const projects = await screen.findByRole("dialog", { name: "Projects" });
+    const projects = await screen.findByRole("dialog", { name: "Folders" });
     await user.click(within(projects).getByRole("button", { name: "Actions for Alpha" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Remove project…" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove folder…" }));
     return screen.findByRole("dialog", { name: 'Remove "Alpha"?' });
   }
 
@@ -488,8 +485,8 @@ describe("removing a project", () => {
     act(() => writeSavedSetting("sidebar.grouping", "project"));
     await user.click(await screen.findByRole("button", { name: /^Alpha work/ }));
     let dialog = await openFromSettings(user);
-    expect(within(dialog).getByText(/The project folder on disk is not changed/).textContent).toBe(
-      "The project folder on disk is not changed: /code/alpha",
+    expect(within(dialog).getByText(/The folder on disk is not changed/).textContent).toBe(
+      "The folder on disk is not changed: /code/alpha",
     );
     const list = await within(dialog).findByRole("list", {
       name: "What the removal stops and deletes",
@@ -518,19 +515,19 @@ describe("removing a project", () => {
     );
     expect(remove).not.toHaveBeenCalled();
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Projects" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Folders" })).toBeNull());
 
     await user.click(screen.getByRole("button", { name: "Actions for Alpha" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Remove project…" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove folder…" }));
     dialog = await screen.findByRole("dialog", { name: 'Remove "Alpha"?' });
     await within(dialog).findByRole("list", { name: "What the removal stops and deletes" });
-    await user.click(within(dialog).getByRole("button", { name: "Remove project" }));
+    await user.click(within(dialog).getByRole("button", { name: "Remove folder" }));
     await waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith("a"));
-    expect(await screen.findByText("The project Alpha was removed")).toBeTruthy();
+    expect(await screen.findByText("The folder Alpha was removed from Whaleshark")).toBeTruthy();
     expect(screen.queryByRole("dialog", { name: 'Remove "Alpha"?' })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Alpha work/ })).toBeNull();
     act(() => openSettings("projects"));
-    const projects = await screen.findByRole("dialog", { name: "Projects" });
+    const projects = await screen.findByRole("dialog", { name: "Folders" });
     expect(within(projects).queryByText("Alpha")).toBeNull();
     expect(within(projects).getByText("Beta")).toBeTruthy();
   });

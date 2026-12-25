@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
-import { encodedKey, hubLineText, phoneLineText } from "../phones/key-lines.ts";
+import { encodedKey, computerLineText, phoneLineText } from "../phones/key-lines.ts";
 import { hubTakeCommand } from "../phones/program.ts";
 import { lineCommand } from "./line-command.ts";
 
@@ -26,7 +26,7 @@ function hubLine(publicKey: Uint8Array, line: string) {
   );
   chmodSync(node, 0o755);
   const command = hubTakeCommand({ node, entry: "/m", dataDir: "/my data" }, line);
-  return hubLineText({ id: line, instance: "0a1b2c3d4e5f", publicKey, command });
+  return computerLineText({ kind: "hub", id: line, instance: "0a1b2c3d4e5f", publicKey, command });
 }
 
 const keep = (...lines: string[]) =>

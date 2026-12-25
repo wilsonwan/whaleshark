@@ -2,7 +2,7 @@ import { linux, type Platform } from "../platform";
 import { windowsMissingMessage, type OpenSshGate } from "./openssh";
 import { sshHost } from "./entry";
 import { runLimited, type Spawn } from "./run-limited";
-import { isTailnetHost } from "./ways";
+import { isTailnetHost } from "../../../../packages/ways/src/ways";
 
 export const describeTimeoutMs = 5_000;
 export const describeMaxBytes = 64 * 1024;

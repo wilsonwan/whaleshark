@@ -101,8 +101,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("every shortcut mode starts and stops as set, a hold survives a machine rename, the palette stops a recording in hold mode, and silence sends nothing", async () => {
-  const { source, start, release, finish, tick, send } = await setup([]);
+test("the palette stops a recording in hold mode", async () => {
+  const { tick } = await setup([]);
   writeSavedSetting("dictation.shortcut", "hold");
   await click("Dictate");
   hearing();
@@ -118,16 +118,18 @@ test("every shortcut mode starts and stops as set, a hold survives a machine ren
   writing();
   await tick();
   idle();
-  vi.useFakeTimers();
-  const modes = [
-    ["auto", 299, "d", false],
-    ["auto", 300, "Control", true],
-    ["toggle", 500, "Shift", false],
-    ["hold", 10, "blur", true],
-  ] as const;
-  for (const [mode, ms, key, stops] of modes) {
-    start.mockClear();
-    finish.mockClear();
+});
+
+test.each([
+  ["auto", 299, "d", false],
+  ["auto", 300, "Control", true],
+  ["toggle", 500, "Shift", false],
+  ["hold", 10, "blur", true],
+] as const)(
+  "with the shortcut on %s, letting go after %i ms by %s stops the recording: %s",
+  async (mode, ms, key, stops) => {
+    const { start, finish, tick } = await setup([]);
+    vi.useFakeTimers();
     writeSavedSetting("dictation.shortcut", mode);
     button("Search").focus();
     await press();
@@ -159,9 +161,12 @@ test("every shortcut mode starts and stops as set, a hold survives a machine ren
     await tick();
     idle();
     expect(field().readOnly).toBe(false);
-  }
-  release.mockClear();
-  finish.mockClear();
+  },
+);
+
+test("a hold survives a new name of the machine", async () => {
+  const { source, release, finish, tick } = await setup([]);
+  writeSavedSetting("dictation.shortcut", "hold");
   await press();
   const current = source.getConnection();
   if (current.source !== "server") throw new Error("Expected a server");
@@ -175,6 +180,10 @@ test("every shortcut mode starts and stops as set, a hold survives a machine ren
   expect(finish).toHaveBeenCalledOnce();
   await tick();
   idle();
+});
+
+test("silence sends nothing and says so", async () => {
+  const { tick, send } = await setup([]);
   await click("Dictate");
   await enter();
   await tick();

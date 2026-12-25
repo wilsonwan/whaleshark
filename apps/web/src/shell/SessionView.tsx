@@ -1,6 +1,6 @@
 import { BackgroundPill } from "../background";
 import { ConversationSchedules } from "../schedules";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { WorktreeNotice } from "../worktrees/SessionWorktree";
 import { CopyNotice } from "../worktrees/CopyNotice";
 import { Composer, composerColumn } from "../composer";
@@ -51,7 +51,14 @@ function useMarkSeen(source: SessionSource, session: Session) {
   }, [source, id, unread]);
 }
 
-export function SessionView({ session }: { session: Session }) {
+/** `coordinates` says that it is the chat with the coordinator of a project. */
+export function SessionView({
+  session,
+  coordinates = false,
+}: {
+  session: Session;
+  coordinates?: boolean;
+}) {
   const source = useSource();
   const { machine, id } = session;
   const devicesSession = useMemo(() => ({ machine, id }), [machine, id]);
@@ -61,14 +68,22 @@ export function SessionView({ session }: { session: Session }) {
         <ConversationSchedules.Provider
           value={{ machine: session.machine, store: source.schedules }}
         >
-          <Conversation session={session} />
+          <Conversation session={session} coordinates={coordinates} />
         </ConversationSchedules.Provider>
       </DevicesSession.Provider>
     </ConversationProject.Provider>
   );
 }
 
-function Conversation({ session }: { session: Session }) {
+function ChatPage({ children }: { session: Session; children: ReactNode }) {
+  return (
+    <div data-view="session" className="flex min-h-0 min-w-0 flex-1 flex-col [container-type:size]">
+      {children}
+    </div>
+  );
+}
+
+function Conversation({ session, coordinates }: { session: Session; coordinates: boolean }) {
   const conversing = useConversationSession() === session.id;
   const timeline = useRef<TimelineHandle>(null);
   const said = useRequestArrivals(session);
@@ -78,20 +93,26 @@ function Conversation({ session }: { session: Session }) {
   useEffect(() => visitedProject(source, session.project), [source, session.project]);
   const readAloud = useReadAloud();
   useEffect(() => () => readAloud?.player.leave(session.id), [readAloud, session.id]);
+  const Page = coordinates ? ChatPage : SummaryPage;
   return (
-    <SummaryPage session={session}>
+    <Page session={session}>
       <>
         <Timeline
           key={session.id}
           session={session}
           handle={timeline}
+          foldsEarlier={coordinates}
           beside={<BackgroundPill session={session} />}
         />
         <div className="flex shrink-0 flex-col overflow-hidden [scrollbar-gutter:stable_both-edges]">
           <div data-column className={`${composerColumn} flex flex-col pb-2`}>
             <NextPill session={session} />
             <Fragment key={session.id}>
-              <Composer session={session} onSent={() => timeline.current?.followEnd()}>
+              <Composer
+                session={session}
+                to={coordinates ? "the coordinator" : undefined}
+                onSent={() => timeline.current?.followEnd()}
+              >
                 <WorktreeNotice session={session} />
                 <CopyNotice session={session.id} />
                 {conversing ? null : <PlayerBar session={session.id} />}
@@ -105,6 +126,6 @@ function Conversation({ session }: { session: Session }) {
           ))}
         </div>
       </>
-    </SummaryPage>
+    </Page>
   );
 }
