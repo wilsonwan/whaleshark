@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { GitRepository } from "@whaleshark/protocol";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { goOnAfterMs } from "../cut-off.ts";
@@ -8,7 +11,7 @@ import { tick } from "../tools/test-secrets.ts";
 import { pushedBase } from "./away-start.ts";
 import { awayMs } from "./away-work.ts";
 import { atticId, deskId, lampId, twoComputers } from "./test-two-computers.ts";
-import { maxStartsPerHour } from "./visitors.ts";
+import { lowerAgainMs, maxStartsPerHour } from "./visitors.ts";
 
 type Started = {
   session: { id: string; mode: string };
@@ -51,6 +54,14 @@ function world(options?: Parameters<typeof twoComputers>[0]) {
   const run = () =>
     lamp.sessions.fetch({ session: lamp.caller }).items.findLast(({ kind }) => kind === "subagent");
   return { ...both, start, opened, finish, told, run };
+}
+
+async function stops({ lamp, desk }: ReturnType<typeof world>, session: string) {
+  const stopped = lamp.result("subagent_stop", { session });
+  await tick();
+  desk.clock.advance(stopTimeoutMs);
+  await stopped;
+  expect(desk.data(session).state).toBe("stopped");
 }
 
 test("a subagent on another computer works there, and its end wakes the one that started it", async () => {
@@ -142,6 +153,138 @@ test("the other computer checks the mode itself, and may allow less", async () =
       input: { key: "example.com/api", text: "go", agent: "test", mode: "full-access" },
     }),
   ).toEqual(refusal("not_allowed"));
+});
+
+const full = { lamp: { mode: "full-access" } } as const;
+
+test("a session that gets a lower mode takes its work on another computer with it, and a message that waits there", async () => {
+  const h = world(full);
+  const session = await h.start();
+  expect(h.desk.data(session).mode).toBe("full-access");
+  await h.lamp.result("subagent_send", { session, text: "And the docs" });
+  await h.lamp.sessions.setMode({ session: h.lamp.caller, mode: "ask" });
+  await tick();
+  expect(h.desk.data(session)).toMatchObject({ mode: "ask", state: "working" });
+  expect(h.opened(session).mode).toBe("full-access");
+  await h.finish(session);
+  expect(h.desk.data(session)).toMatchObject({ mode: "ask", state: "working" });
+  await h.lamp.result("subagent_send", { session, text: "And the tests" });
+  await stops(h, session);
+});
+
+test("work that another computer cannot run in a lower mode is stopped there", async () => {
+  const h = world(full);
+  const session = await h.start("subagent_start", { agent: "high" });
+  await h.lamp.sessions.setMode({ session: h.lamp.caller, mode: "ask" });
+  await tick();
+  expect(h.desk.data(session).state).toBe("stopped");
+  expect(h.run()).toMatchObject({ status: "stopped" });
+  expect(await h.lamp.call("subagent_send", { session, text: "Go on" })).toHaveProperty("error");
+  expect(() => h.desk.sessions.send({ session, text: "Go on" })).toThrow();
+  expect(h.desk.data(session).state).toBe("stopped");
+});
+
+test("a lower limit for the work of others counts for what already runs", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "limit-"));
+  onTestFinished(() => rmSync(dataDir, { recursive: true, force: true }));
+  const h = world({ ...full, desk: { mode: "full-access", dataDir } });
+  const session = await h.start();
+  h.desk.peer.request(1, "computerLinks.switch", { hub: deskId, most: "accept-edits" });
+  await tick();
+  expect(h.desk.data(session)).toMatchObject({ mode: "accept-edits", state: "working" });
+  expect(h.desk.data(h.desk.caller).mode).toBe("full-access");
+});
+
+test("an agent stops its subagent on another computer also when that one has a higher mode", async () => {
+  const h = world();
+  const session = await h.start();
+  await h.desk.sessions.setMode({ session, mode: "full-access" });
+  expect(await h.lamp.call("subagent_send", { session, text: "Go on" })).toEqual(
+    refusal("higher permission mode"),
+  );
+  await stops(h, session);
+});
+
+test("work that is busy with another change is lowered as soon as that is over", async () => {
+  const h = world(full);
+  const session = await h.start();
+  h.desk.agent.manual.switches = true;
+  const raised = h.desk.sessions.setMode({ session, mode: "auto" });
+  await tick();
+  await h.lamp.sessions.setMode({ session: h.lamp.caller, mode: "ask" });
+  h.desk.agent.pending.shift()!.settle({ outcome: "switched" });
+  await raised;
+  h.desk.agent.manual.switches = false;
+  expect(h.desk.data(session).mode).toBe("auto");
+  h.desk.clock.advance(lowerAgainMs);
+  await tick();
+  expect(h.desk.data(session).mode).toBe("ask");
+});
+
+test.each(["session_start", "subagent_start"])(
+  "a lower mode reaches the work of %s once the computer that was away is back",
+  async (tool) => {
+    const h = world(full);
+    const session = await h.start(tool);
+    h.breaks();
+    await h.lamp.sessions.setMode({ session: h.lamp.caller, mode: "accept-edits" });
+    await tick();
+    expect(h.desk.data(session).mode).toBe("full-access");
+    h.comesBack();
+    await tick();
+    expect(h.desk.data(session)).toMatchObject({ mode: "accept-edits", state: "working" });
+  },
+);
+
+test("the mode that a person gave the work there stays until its starter may do less", async () => {
+  const h = world();
+  const session = await h.start();
+  await h.desk.sessions.setMode({ session, mode: "full-access" });
+  await h.lamp.result("session_read", { session });
+  h.breaks();
+  h.comesBack();
+  await tick();
+  expect(h.desk.data(session).mode).toBe("full-access");
+  await h.lamp.sessions.setMode({ session: h.lamp.caller, mode: "ask" });
+  await tick();
+  expect(h.desk.data(session).mode).toBe("ask");
+});
+
+test("a session whose new agent has a lower mode takes its work on another computer with it", async () => {
+  const h = world();
+  const session = await h.start("session_start");
+  await h.lamp.sessions.switchAgent(
+    { session: h.lamp.caller, agent: "limited" },
+    { get: async () => ({ state: "ready", version: null }) },
+  );
+  await tick();
+  expect(h.lamp.data(h.lamp.caller).mode).toBe("ask");
+  expect(h.desk.data(session).mode).toBe("ask");
+});
+
+test("an earlier version of the other computer stops the work that it cannot lower", async () => {
+  const h = world(full);
+  h.link.hearsModes = false;
+  const [session, low] = [await h.start(), await h.start("subagent_start", { mode: "ask" })];
+  const asked = h.link.asked.length;
+  await h.lamp.sessions.setMode({ session: h.lamp.caller, mode: "ask" });
+  await tick();
+  h.desk.clock.advance(stopTimeoutMs);
+  await tick();
+  expect(h.desk.data(session).state).toBe("stopped");
+  expect(h.desk.data(low).state).toBe("working");
+  expect(h.link.asked.slice(asked)).toMatchObject([
+    { tool: "session_stop", claim: { mode: "full-access" }, input: { session } },
+    { tool: "agent_list", claim: { mode: "ask" } },
+  ]);
+});
+
+test("an earlier version of the computer that asks lowers its work with its next call", async () => {
+  const h = world(full);
+  const session = await h.start();
+  const claim = { session: h.lamp.caller, mode: "ask", hops: 0, depth: 0 };
+  await h.ask({ tool: "session_read", claim, input: { session } });
+  expect(h.desk.data(session)).toMatchObject({ mode: "ask", state: "working" });
 });
 
 test.each([
@@ -322,6 +465,19 @@ test("a computer that is away says so, and the end is heard when it is back", as
   expect(h.lamp.sessions.queue({ session: h.lamp.caller }).entries).toEqual(queued);
 });
 
+test("a subagent that ended and was archived while its computer was away counts as ended", async () => {
+  const h = world();
+  const session = await h.start();
+  h.breaks();
+  await h.finish(session);
+  await h.desk.sessions.archive({ session, archived: true });
+  h.comesBack();
+  await tick();
+  expect(h.told().at(-1)!.text).toContain("is no longer among the sessions there");
+  expect(h.run()).toMatchObject({ status: "stopped" });
+  expect(h.away.running(h.lamp.caller)).toBe(0);
+});
+
 test("a start whose answer is lost says that nobody knows, and a link that ended ends the wait", async () => {
   const h = world();
   h.link.isAnswerLost = true;
@@ -442,13 +598,28 @@ const repository = (change: Partial<GitRepository> = {}) =>
   }) as GitRepository;
 
 test("work begins at the pushed branch, and what is not pushed is said", () => {
-  expect(pushedBase(repository(), {})).toEqual({ base: "feature/one", missing: undefined });
+  expect(pushedBase(repository(), {}, "origin")).toEqual({
+    base: "feature/one",
+    missing: undefined,
+  });
   const upstream = { name: "origin/main", gone: false as const, ahead: 1, behind: 0 };
   const changed = { ...counts, unstaged: 2, untracked: 1 };
-  expect(pushedBase(repository({ upstream, counts: changed }), {}).missing).toContain(
+  expect(pushedBase(repository({ upstream, counts: changed }), {}, "origin").missing).toContain(
     "1 commit not pushed and 3 changes not committed",
   );
-  expect(() => pushedBase(repository({ upstream: null }), {})).toThrow(/feature is not pushed/);
-  expect(pushedBase(repository({ upstream: null }), { baseBranch: "main" }).base).toBe("main");
-  expect(pushedBase(repository({ upstream: null }), { worktree: false }).base).toBeUndefined();
+  const unpushed = repository({ upstream: null });
+  expect(() => pushedBase(unpushed, {}, "origin")).toThrow(/feature is not pushed/);
+  expect(pushedBase(unpushed, { baseBranch: "main" }, "origin").base).toBe("main");
+  expect(pushedBase(unpushed, { worktree: false }, "origin").base).toBeUndefined();
+});
+
+test("a branch that is pushed only to another remote than that of the project is refused", () => {
+  const upstream = { name: "fork/main", gone: false as const, ahead: 0, behind: 0 };
+  const forked = repository({ branch: "main", upstream });
+  expect(() => pushedBase(forked, {}, "origin")).toThrow(/main is not pushed to origin/);
+  expect(() => pushedBase(forked, {}, undefined)).toThrow(/which remote/);
+  expect(pushedBase(forked, {}, "fork").base).toBe("main");
+  expect(pushedBase(forked, { baseBranch: "main" }, "origin").base).toBe("main");
+  const nested = { ...upstream, name: "team/fork/one" };
+  expect(pushedBase(repository({ upstream: nested }), {}, "team/fork").base).toBe("one");
 });

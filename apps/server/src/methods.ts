@@ -86,6 +86,7 @@ import { Missions } from "./missions/missions.ts";
 import { notificationHandlers } from "./notifications/handlers.ts";
 import { ProjectBringer } from "./bring-project.ts";
 import { SharedProjects } from "./shared-projects.ts";
+import { readRemoteName } from "./project-origins.ts";
 import { projectRepositories } from "./project-repositories.ts";
 import { ProjectIcons } from "./project-icons.ts";
 import { clientProject, Projects } from "./projects.ts";
@@ -614,6 +615,7 @@ function serverHandlers(
     away: {
       caller: (id) => linkedWork.awaySessions.caller(id),
       running: (starter) => linkedWork.awaySessions.running(starter),
+      modeChanged: (id) => linkedWork.awaySessions.modeChanged(id),
     },
     mission: (id, parent) => missions.of(id, parent),
     brief: (id) => missions.brief(id),
@@ -1177,6 +1179,7 @@ function serverHandlers(
     conversation: toolConversation,
     sessions: () => sessions,
     toolSessions: () => sessions,
+    lowerStarted: (starter, limit) => sessions.lowerStartedAway(starter, limit),
     project: async (id) => {
       await shared.ready();
       return projects.get(id);
@@ -1184,6 +1187,7 @@ function serverHandlers(
     projects: () => projects.inOrder(),
     projectWith: (key) => shared.withKey(key),
     repository: async (target) => (await git.status({ target })).repository,
+    remote: (project) => readRemoteName(project, { runGit, clock: sessionClock }),
     hearsGuests: (session) => guests?.hearsGuests(session) ?? false,
     describe: async () => {
       await shared.ready();

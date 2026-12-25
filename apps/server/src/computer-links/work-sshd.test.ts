@@ -26,10 +26,10 @@ function sharedRemote() {
   return { ...env, GIT_SSH_COMMAND: transport, GIT_SSH_VARIANT: "ssh" };
 }
 
-async function copyOn({ app, home }: Joined, env: Record<string, string>) {
+async function copyOn({ app, home }: Joined, env: Record<string, string>, remoteName: string) {
   const path = join(home, "api");
   mkdirSync(path);
-  git(env, path, "clone", "-q", remote, ".");
+  git(env, path, "clone", "-q", "-o", remoteName, remote, ".");
   const { project } = await app.client.call("projects.add", { path });
   await app.client.call("projects.setTrust", { project: project.id, trust: "trusted" });
   await expect
@@ -59,7 +59,7 @@ describe.skipIf(withoutSshd)("Work on a linked computer", { timeout: 90_000 }, (
       setup: "phones-agents",
       env: { ...env, [sinkVariable]: sink.path },
     });
-    const [here, there] = [await copyOn(lamp, env), await copyOn(desk, env)];
+    const [here, there] = [await copyOn(lamp, env, "origin"), await copyOn(desk, env, "github")];
     await press(lamp, hub, { uses: true });
     await press(desk, hub, { takes: true });
     await linkTo(lamp, desk, hub);
@@ -103,6 +103,11 @@ describe.skipIf(withoutSshd)("Work on a linked computer", { timeout: 90_000 }, (
     await expect
       .poll(async () => JSON.stringify(known(await timeline(lamp.app, starter))), slow)
       .toContain("Built there");
+
+    const modeThere = async () => (await entityData(desk.app, "session", id)).mode;
+    expect(await modeThere()).not.toBe("ask");
+    await lamp.app.client.call("sessions.setMode", { session: starter, mode: "ask" });
+    await expect.poll(modeThere, slow).toBe("ask");
 
     const anywhere = { computer: "any", text: "/echo Built anywhere" };
     expect(await call("session_start", anywhere)).toContain("did not let this computer choose");

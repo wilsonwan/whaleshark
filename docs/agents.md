@@ -89,6 +89,9 @@ session starts in the nearest stricter mode the agent has. If it has none as str
 the session yourself. An automation without a mode then fails and says so: choose one for it, or change
 the default.
 
+In Ask for everything and Accept edits, OpenCode works without subagents. It does that work itself, so
+that every question reaches you.
+
 You can change the mode during a session. Press the name of the agent and model.
 
 ### What asking protects

@@ -1,7 +1,13 @@
-import { computerLinksFeature, computerLinksMethods, type MethodName } from "@whaleshark/protocol";
+import {
+  computerLinksFeature,
+  computerLinksMethods,
+  type ComputerLinks,
+  type MethodName,
+  type Params,
+} from "@whaleshark/protocol";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { flush } from "../test/server";
-import { hubFeatures, idOf, memoryStorage, testHub, wayTo } from "../test/hub";
+import { hubFeatures, idOf, memoryStorage, testHub, wayTo, type Computer } from "../test/hub";
 
 const [kiln, lamp, attic] = [idOf(1), idOf(2), idOf(3)];
 
@@ -367,6 +373,50 @@ test("tries a failed link once for each pair of connections, and when the person
   linked.retry([pair]);
   await flush();
   expect(ids(second.links().to)).toEqual([attic]);
+  expect(linked.picture().problems).toEqual([]);
+});
+
+/** The line of Lamp to Attic stands like this from now on. */
+const stands = (second: Computer, state: ComputerLinks["to"][number]["state"]) =>
+  second.tellLinks({ to: second.links().to.map((to) => ({ ...to, state })) });
+
+test.each(["unreachable", "other-key"] as const)(
+  "tells the way again, once for each pair of connections, while a linked computer is %s",
+  async (state) => {
+    const { second, third, trusted } = await linkedPair();
+    const { key } = second.links().to[0]!;
+    second.answers["computerLinks.join"] = () => ({});
+    stands(second, state);
+    await flush();
+    expect(second.of("computerLinks.join")).toHaveLength(1);
+
+    const way = { ...wayTo(3), addresses: [{ address: "192.0.2.99", port: 22 }] };
+    trusted.set(third.connection, way);
+    third.connect();
+    await flush();
+    const joins = second.of("computerLinks.join") as Params<"computerLinks.join">[];
+    expect(joins).toHaveLength(2);
+    expect(joins[1]!.addresses).toContainEqual(way.addresses[0]);
+    expect(second.links().to[0]!.key).toBe(key);
+
+    second.tellLinks({});
+    await flush();
+    expect(second.of("computerLinks.join")).toHaveLength(2);
+  },
+);
+
+test("leaves a line alone that opens again while the app asks", async () => {
+  const { second, third, linked } = await linkedPair();
+  const admit = third.answers["computerLinks.admit"]!;
+  third.answers["computerLinks.admit"] = (params) => {
+    stands(second, "open");
+    return admit(params);
+  };
+  stands(second, "unreachable");
+  third.connect();
+  await flush();
+  expect(third.of("computerLinks.admit")).toHaveLength(2);
+  expect(second.of("computerLinks.join")).toHaveLength(1);
   expect(linked.picture().problems).toEqual([]);
 });
 

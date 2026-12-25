@@ -162,6 +162,7 @@ export class ComputerLinks {
     });
     this.#taker = new Taker({
       run: (computer, asked, signal) => this.#visitors.run(computer, asked, signal),
+      modes: (computer, claims) => this.#visitors.modes(computer, claims),
       all: (computer) => this.#visitors.all(computer),
       dataDir,
       clock,
@@ -183,6 +184,7 @@ export class ComputerLinks {
     caller: (id) =>
       readAwaySession(id)?.role === "from" ? this.#visitors.caller(id) : this.#away.caller(id),
     running: (starter) => this.#away.running(starter),
+    modeChanged: (id) => this.#away.modeChanged(id),
   };
 
   async #describe(): Promise<Described> {
@@ -305,6 +307,7 @@ export class ComputerLinks {
     if (uses || takes || shares) this.#checkHub(hub);
     if (takes && this.#closed !== undefined)
       throw new MethodError(errorCode.notAllowed, this.#closed);
+    const before = this.#store.kept.most;
     this.#store.change({
       hub: this.#options.hub.id,
       ...(uses !== undefined && { uses }),
@@ -314,6 +317,7 @@ export class ComputerLinks {
       ...(turn !== undefined && { turn }),
       ...(atOnce !== undefined && { atOnce: atOnce ?? undefined }),
     });
+    this.#visitors.limitChanged(before);
     void this.#taker.open(this.#store.kept.takes);
     this.#changed();
   }
@@ -435,7 +439,7 @@ export class ComputerLinks {
       hubWay: this.#hubWay,
       network,
       changed: () => {
-        this.#away.lineChanged(computer, this.#lines.get(computer)?.state === "open");
+        this.#away.lineChanged(computer, line.state === "open", line.hasMoved);
         this.#changed();
       },
       said: (message) => this.#away.said(computer, message),

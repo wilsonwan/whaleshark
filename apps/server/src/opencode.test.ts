@@ -315,7 +315,10 @@ test("a switch before first use creates the session in the latest mode in its wo
     expect(JSON.parse(String(reply.content.text))).toMatchObject({
       folder: worktree,
       trusted: false,
-      permissions: [{ action: "*", resource: "*", effect: "ask" }],
+      permissions: [
+        { action: "*", resource: "*", effect: "ask" },
+        { action: "subagent", resource: "*", effect: "deny" },
+      ],
     });
     expect(readFileSync(trusted, "utf8")).toBe(folder);
     const reference = events.find((e) => e.type === "reference")?.reference;

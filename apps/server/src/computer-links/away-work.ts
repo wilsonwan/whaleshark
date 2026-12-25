@@ -29,8 +29,8 @@ import { isWorking, type AwaySessionRow, type AwayStore } from "./away-store.ts"
 import type { PeerAnswer, PeerLine } from "./peer-line.ts";
 import { describedSchema, type Described } from "./describe.ts";
 import { NowhereError, Sharing, type Given } from "./sharing.ts";
-import { visitorTools } from "./visitors.ts";
-import { maxReportLength, type Claim, type News, type Said } from "./wire.ts";
+import { isHigher, visitorTools } from "./visitors.ts";
+import { maxClaimsAtOnce, maxReportLength, type Claim, type News, type Said } from "./wire.ts";
 
 const second = 1000;
 const askMs = 60 * second;
@@ -77,7 +77,7 @@ const idsSchema = z.object({
 export interface LinkedComputer {
   computer: string;
   name: string;
-  line: Pick<PeerLine, "state" | "isOld" | "ask"> | undefined;
+  line: Pick<PeerLine, "state" | "isOld" | "ask" | "tellModes"> | undefined;
   /** Why it cannot be used now, for a person. */
   message: string | undefined;
 }
@@ -97,6 +97,8 @@ export interface AwayWorkOptions {
   project: (id: string) => Promise<StoredProject | undefined>;
   projects: () => StoredProject[];
   repository: (target: { session: string } | { project: string }) => Promise<GitRepository | null>;
+  /** The name of the remote that tells which project it is on every computer. */
+  remote: (project: StoredProject) => Promise<string | undefined>;
   /** Whether a guest may write to a session. */
   hearsGuests: (session: string) => boolean;
 }
@@ -108,6 +110,8 @@ export class AwayWork implements ToolComputers {
   readonly #known = new Map<string, string>();
   /** What came of sessions before the answer to their start. */
   readonly #early = new Map<string, News>();
+  /** The sessions here that asked each computer for something. */
+  readonly #askers = new Map<string, Set<string>>();
   readonly #heard = new Map<string, Set<string>>();
   readonly #breaks = new Map<string, { timer: unknown; isSaid: boolean }>();
 
@@ -262,18 +266,21 @@ export class AwayWork implements ToolComputers {
         this.#end(row, "is no longer among the sessions there: it was archived or removed");
   }
 
-  /** The line to a computer opened or broke. */
-  lineChanged(computer: string, isOpen: boolean): void {
+  /** The line to a computer opened or broke. `hasMoved` when this computer may be why it broke. */
+  lineChanged(computer: string, isOpen: boolean, hasMoved = false): void {
     const { clock, store } = this.#options;
+    this.#heard.delete(computer);
     const broken = this.#breaks.get(computer);
     if (isOpen) {
       this.#open.add(computer);
       this.sharing.look();
       clock.clearTimeout(broken?.timer);
       this.#breaks.delete(computer);
+      const starters = store.working(computer).map(({ starter }) => starter);
+      this.#tellModes(computer, [...(this.#askers.get(computer) ?? []), ...starters]);
       return;
     }
-    if (this.#open.delete(computer)) this.sharing.wentAway(computer);
+    if (this.#open.delete(computer) && !hasMoved) this.sharing.wentAway(computer);
     if (broken) return;
     const mark = { timer: undefined as unknown, isSaid: false };
     this.#breaks.set(computer, mark);
@@ -288,12 +295,55 @@ export class AwayWork implements ToolComputers {
     }, awayMs);
   }
 
+  modeChanged(session: string): void {
+    const asked = [...this.#askers].flatMap(([computer, all]) =>
+      all.has(session) ? computer : [],
+    );
+    for (const computer of new Set([...asked, ...this.#options.store.computersOf(session)]))
+      this.#tellModes(computer, [session]);
+  }
+
+  /** A computer that is away hears it when it is back. */
+  #tellModes(computer: string, sessions: string[]): void {
+    const { linked, conversation } = this.#options;
+    const line = linked().find((one) => one.computer === computer)?.line;
+    if (line?.state !== "open" || line.isOld) return;
+    const claims = [...new Set(sessions)]
+      .filter((session) => conversation().isHere(session))
+      .map((session) => this.#claim(session));
+    for (let from = 0; from < claims.length; from += maxClaimsAtOnce)
+      if (!line.tellModes(claims.slice(from, from + maxClaimsAtOnce)))
+        return void this.#stopHigher(computer, line, claims);
+  }
+
+  /** For a computer that cannot lower its work. It lets a caller stop only what is not above it. */
+  async #stopHigher(
+    computer: string,
+    line: NonNullable<LinkedComputer["line"]>,
+    claims: Claim[],
+  ): Promise<void> {
+    const { signal } = new AbortController();
+    for (const claim of claims) {
+      const above = this.#options.store
+        .working(computer)
+        .filter(
+          ({ starter, news }) => starter === claim.session && isHigher(news.mode, claim.mode),
+        );
+      for (const { session, news } of above) {
+        const asked = { tool: "session_stop", claim: { ...claim, mode: news.mode } };
+        await line.ask({ ...asked, input: { session } }, askMs, signal);
+      }
+      if (above.length) await line.ask({ tool: "agent_list", claim, input: {} }, askMs, signal);
+    }
+  }
+
   /** The person ended the link. */
   unlinked(computer: string): void {
     this.#open.delete(computer);
     this.#options.clock.clearTimeout(this.#breaks.get(computer)?.timer);
     this.#breaks.delete(computer);
     this.#heard.delete(computer);
+    this.#askers.delete(computer);
     for (const row of this.#options.store.working(computer))
       this.#end(
         row,
@@ -413,7 +463,7 @@ export class AwayWork implements ToolComputers {
   }
 
   #ask(
-    { line }: LinkedComputer,
+    { computer, line }: LinkedComputer,
     caller: string,
     tool: string,
     input: unknown,
@@ -421,6 +471,7 @@ export class AwayWork implements ToolComputers {
     signal: AbortSignal,
   ): Promise<PeerAnswer> {
     if (!line) return Promise.resolve({ lost: "away" });
+    this.#askers.set(computer, (this.#askers.get(computer) ?? new Set()).add(caller));
     return line.ask({ tool, claim: this.#claim(caller), input }, limitMs, signal);
   }
 
@@ -520,7 +571,7 @@ export class AwayWork implements ToolComputers {
   }
 
   async #prepare(caller: string, input: StartInput) {
-    const { conversation, project: read, repository } = this.#options;
+    const { conversation, project: read, repository, remote } = this.#options;
     const server = conversation();
     const own = server.session(caller).data.project;
     const id = input.project ?? own;
@@ -528,7 +579,11 @@ export class AwayWork implements ToolComputers {
     const project = await read(id);
     if (!project) throw new ActionError(errorCode.notFound, "No project has that id");
     const target = id === own ? { session: caller } : { project: id };
-    return awayStart(server, caller, input, { project, repository: await repository(target) });
+    return awayStart(server, caller, input, {
+      project,
+      repository: await repository(target),
+      remote: await remote(project),
+    });
   }
 
   async #start(

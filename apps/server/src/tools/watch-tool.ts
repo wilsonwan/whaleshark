@@ -14,6 +14,7 @@ export const watchTool = defineTool({
   core: false,
   needsTurn: true,
   askFirst: true,
+  asksPerson: true,
   invalidInput,
   input: z.strictObject({
     on: z.boolean(),

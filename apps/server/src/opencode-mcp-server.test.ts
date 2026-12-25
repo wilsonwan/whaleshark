@@ -232,7 +232,10 @@ test.each([
   expect(rules().some((r) => r.action === "whaleshark_show_message")).toBe(delivered);
   expect(await play("hello")).toBe("done");
   expect(await play("hello")).toBe("done");
-  expect(rules()).toEqual([{ action: "*", resource: "*", effect: "ask" }]);
+  expect(rules()).toEqual([
+    { action: "*", resource: "*", effect: "ask" },
+    { action: "subagent", resource: "*", effect: "deny" },
+  ]);
   const text =
     (delivered ? "OpenCode dropped" : "OpenCode did not take") +
     " Whaleshark's tools in this session." +

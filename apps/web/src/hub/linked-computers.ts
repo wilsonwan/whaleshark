@@ -91,6 +91,12 @@ function isLinked(links: Links, pair: LinkPair): boolean {
   return !!to && to.state !== "new" && fromOf(links, pair)?.key === to.key;
 }
 
+/** Whether another address or host key, which this app may know, can open the line again. */
+function needsWay(links: Links, pair: LinkPair): boolean {
+  const state = toOf(links, pair)?.state;
+  return state === "unreachable" || state === "other-key";
+}
+
 /**
  * Links the person's computers, so that agents on one may work on another. A computer or a hub that
  * someone took over can say of itself what it likes, so only what the person switched on in this app
@@ -380,7 +386,7 @@ export function createLinkedComputers({ hub, machines, storage }: LinkedComputer
 
   function linkOnce(pair: LinkPair, open: Links) {
     const key = pairKey(pair);
-    if (isLinked(open, pair)) return forgetTry(pair);
+    if (isLinked(open, pair) && !needsWay(open, pair)) return forgetTry(pair);
     const connections = connectionsOf(pair, open);
     if (isWorkingOn(pair) || tried.get(key) === connections || !mayLink(pair, open)) return;
     if (ending.has(key) || ending.has(pairKey(turned(pair)))) return;
@@ -459,7 +465,7 @@ export function createLinkedComputers({ hub, machines, storage }: LinkedComputer
       if (waitMs !== undefined) return { waitMs };
       return problemAt(takes, { message, ...(command !== undefined && { command }) });
     }
-    if (!isStill()) return undefined;
+    if (!isStill() || toOf(openLinks(), pair)?.state === "open") return undefined;
     const joined = await ask(asks, "computerLinks.join", {
       hub: hubId,
       computer: takes,

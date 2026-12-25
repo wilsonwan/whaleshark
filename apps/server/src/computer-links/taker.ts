@@ -38,6 +38,7 @@ export interface TakerOptions {
   /** The person ended the link at the computer that asks. */
   ended: (computer: string) => void;
   run: Visitors["run"];
+  modes: Visitors["modes"];
   /** Where all sessions stand that the computer started. */
   all: Visitors["all"];
 }
@@ -80,7 +81,7 @@ export class Taker {
   }
 
   #accept({ socket, computer, line, rest }: Caller): void {
-    const { clock, log, seen, ended, computerOf, addresses, run, all } = this.#options;
+    const { clock, log, seen, ended, computerOf, addresses, run, modes, all } = this.#options;
     this.#lines.get(computer)?.end();
     const taken = new TakenLine({
       socket,
@@ -89,6 +90,7 @@ export class Taker {
       left: () => ended(computer),
       addresses,
       run: (asked, signal) => run(computer, asked, signal),
+      modes: (claims) => modes(computer, claims),
       all: () => all(computer),
       over: (problem) => {
         if (problem) log(`Ended the line of the linked computer ${computer}: it sent ${problem}`);
@@ -109,6 +111,7 @@ interface TakenLineOptions extends Pick<TakerOptions, "addresses"> {
   isAllowed: () => boolean;
   left: () => void;
   run: (asked: Parameters<Visitors["run"]>[1], signal: AbortSignal) => ReturnType<Visitors["run"]>;
+  modes: (claims: unknown[]) => void;
   all: () => ReturnType<Visitors["all"]>;
   over: (problem?: string) => void;
 }
@@ -160,7 +163,7 @@ class TakenLine {
   }
 
   #take(line: Buffer): void {
-    const { clock, isAllowed, left } = this.#options;
+    const { clock, isAllowed, left, modes } = this.#options;
     const now = clock.now();
     if (now - this.#minute.from >= 60_000) this.#minute = { from: now, lines: 0 };
     if (++this.#minute.lines > maxLinesPerMinute) return this.end("too many lines");
@@ -178,6 +181,8 @@ class TakenLine {
       case "cancel":
         this.#calls.get(asked.id)?.abort();
         return;
+      case "modes":
+        return modes(asked.claims);
       case "end":
         this.end();
         left();

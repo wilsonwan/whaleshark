@@ -32,6 +32,8 @@ export function twoComputers({
   const link = {
     isOpen: true,
     isLinked: true,
+    /** Whether the desk knows the word about modes. */
+    hearsModes: true,
     most: undefined as PermissionMode | undefined,
     claim: undefined as ((claim: Claim) => unknown) | undefined,
     repository: null as GitRepository | null,
@@ -82,7 +84,11 @@ export function twoComputers({
           list: async () => ({ text: "{}" }),
           childrenOf: () => [],
         },
-        awaySessions: { caller: (id) => visitors.caller(id), running: () => 0 },
+        awaySessions: {
+          caller: (id) => visitors.caller(id),
+          running: () => 0,
+          modeChanged: () => {},
+        },
       };
     },
   });
@@ -122,6 +128,10 @@ export function twoComputers({
                     state: link.isOpen ? "open" : "unreachable",
                     isOld: false,
                     ask: (question, _ms, signal) => ask(question, signal),
+                    tellModes: (claims) => {
+                      if (link.hearsModes) visitors.modes(lampId, onWire(claims));
+                      return link.hearsModes;
+                    },
                   },
                 },
               ]
@@ -133,15 +143,19 @@ export function twoComputers({
       });
       return {
         computers: away,
-        awaySessions: { caller: (id) => away.caller(id), running: (id) => away.running(id) },
+        awaySessions: {
+          caller: (id) => away.caller(id),
+          running: (id) => away.running(id),
+          modeChanged: (id) => away.modeChanged(id),
+        },
       };
     },
   });
 
   /** As when a line breaks, and as when the computer is back and tells where everything stands. */
-  function breaks() {
+  function breaks(hasMoved = false) {
     link.isOpen = false;
-    away.lineChanged(deskId, false);
+    away.lineChanged(deskId, false, hasMoved);
   }
   function comesBack() {
     link.isOpen = true;

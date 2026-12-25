@@ -49,6 +49,8 @@ import {
 import { entryText, maxEntryTextBytes } from "./raw-log.ts";
 import { TestClock } from "./test-sessions.ts";
 import { standIn, standInVersion, type StandInFlag } from "./test-setups.ts";
+import { catalogueOf } from "./tools/find-tools.ts";
+import { firstTools } from "./tools/first-tools.ts";
 
 vi.mock(import("@anthropic-ai/claude-agent-sdk"), async (load) => ({ ...(await load()) }));
 vi.setConfig({ testTimeout: 60_000 });
@@ -1618,6 +1620,28 @@ describe("Whaleshark's tools", () => {
       expect(await answer).toMatchObject({ behavior: through ? "allow" : "deny" });
     }
   });
+
+  test.each(["browser_act", "pull_request_merge", "pull_request_watch"])(
+    "%s asks the person itself, so Claude Code does not ask as well",
+    async (name) => {
+      const { asksPerson } = catalogueOf(firstTools());
+      for (const mode of ["ask", "accept-edits"] as const) {
+        const { run, ask } = await openedWithOptions({ tools: { ...tools, asksPerson } }, mode);
+        const answer = ask(
+          "mcp__whaleshark__" + name,
+          {},
+          {
+            signal: new AbortController().signal,
+            toolUseID: "call",
+            requestId: "r",
+            mcpServer: host,
+          },
+        );
+        expect(run.events.filter((e) => e.type === "request")).toEqual([]);
+        expect(await answer).toMatchObject({ behavior: "allow" });
+      }
+    },
+  );
 
   test("in ask, only the dynamic server's pre-allowed tool goes without a request", async () => {
     const { run, ask } = await openedWithOptions({ tools });

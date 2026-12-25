@@ -26,6 +26,8 @@ const some = (count: number, one: string, many: string) => `${count} ${count ===
 export function pushedBase(
   repository: GitRepository | null,
   input: Pick<StartInput, "worktree" | "baseBranch">,
+  /** The remote that both computers have. */
+  remote: string | undefined,
 ): { base: string | undefined; missing: string | undefined } {
   if (input.worktree === false || !repository)
     return {
@@ -34,10 +36,22 @@ export function pushedBase(
     };
   if (input.baseBranch !== undefined) return { base: input.baseBranch, missing: undefined };
   const { branch, upstream, counts } = repository;
+  const what =
+    branch === null ? "What is checked out here" : `The branch ${cutString(branch, 200)}`;
   if (!upstream || upstream.gone)
     throw new ActionError(
       errorCode.notAllowed,
-      `${branch === null ? "What is checked out here" : `The branch ${cutString(branch, 200)}`} is not pushed, so the other computer cannot get it. Push it first, or give a pushed branch as baseBranch.`,
+      `${what} is not pushed, so the other computer cannot get it. Push it first, or give a pushed branch as baseBranch.`,
+    );
+  if (remote === undefined)
+    throw new ActionError(
+      errorCode.notAllowed,
+      "Nobody can tell which remote both computers have: none here is called origin, and there is not exactly one. Give a branch that the other computer can get as baseBranch.",
+    );
+  if (!upstream.name.startsWith(`${remote}/`))
+    throw new ActionError(
+      errorCode.notAllowed,
+      `${what} is not pushed to ${cutString(remote, 200)}, the remote that the other computer gets it from, but to ${cutString(upstream.name, 200)}. Push it there, or give a branch of ${cutString(remote, 200)} as baseBranch.`,
     );
   const files = counts.conflicted + counts.staged + counts.unstaged + counts.untracked;
   const left = [
@@ -45,7 +59,7 @@ export function pushedBase(
     ...(files ? [some(files, "change", "changes") + " not committed"] : []),
   ];
   return {
-    base: upstream.name.slice(upstream.name.indexOf("/") + 1),
+    base: upstream.name.slice(remote.length + 1),
     missing: left.length
       ? `The other computer does not have your latest work: ${left.join(" and ")}. The session there begins at what was pushed.`
       : undefined,
@@ -57,7 +71,11 @@ export function awayStart(
   server: Conversation,
   caller: string,
   input: StartInput,
-  { project, repository }: { project: StoredProject; repository: GitRepository | null },
+  {
+    project,
+    repository,
+    remote,
+  }: { project: StoredProject; repository: GitRepository | null; remote: string | undefined },
 ): AwayStart {
   const { data, mode: ceiling } = server.session(caller);
   const { agent = data.agent, mode, model, thinkingLevel, branch, baseBranch } = input;
@@ -74,7 +92,7 @@ export function awayStart(
       errorCode.notAllowed,
       "Nobody can tell which project of the other computer is the same as this one: it has no address, or is a second copy here",
     );
-  const { base, missing } = pushedBase(repository, input);
+  const { base, missing } = pushedBase(repository, input, remote);
   if (base === undefined && branch !== undefined)
     throw new ActionError("invalid_input", "A branch needs a new worktree");
   return {
