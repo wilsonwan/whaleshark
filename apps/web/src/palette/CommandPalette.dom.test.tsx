@@ -2,15 +2,21 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import type { Entity, Schedule } from "@whaleshark/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { chooseTarget } from "../new-session/start";
+import { Draft, hiddenKeyText, newSessionKey } from "../composer/drafts";
 import { useFastClock } from "../test/fast-clock";
 import { getLayout, toggleSidebar } from "../layout/layout";
 import { createMockSource, type MockOptions } from "../sessions/mock";
-import type { Session } from "../sessions";
+import type { Session, StartOutcome } from "../sessions";
 import { renderApp } from "../test/app";
-import { connectedState, liveSource, onLocal, result } from "../test/server";
+import { deferred } from "../test/agents";
+import { openApp } from "../test/hub-app";
+import { machinesConnected } from "../test/connections";
+import { agent, connectedState, liveSource, machine, onLocal, result } from "../test/server";
 import { minute, project, session } from "../test/sessions";
 import { getAppearance } from "../theme";
 import { useKeptHighlight } from "./kept-highlight";
+import { projectGroups } from "./steps";
 import { byUse, noteCommand, noteSession, openedSessions } from "./recent";
 
 beforeEach(useFastClock);
@@ -490,6 +496,137 @@ describe("session commands", () => {
 });
 
 describe("second steps", () => {
+  async function twoComputers(saved?: string) {
+    const { user, workspace, computers } = openApp(["Kiln", "Lamp"], (all) => {
+      if (saved)
+        new Draft({ machine: all[0]!.connection, session: newSessionKey }).update({ text: saved });
+      for (const one of all) {
+        const name = one.name.toLowerCase();
+        one.answers["directory.subscribe"] = () => ({
+          epoch: "e",
+          seq: 1,
+          reset: true,
+          entities: [
+            machine(one.name, 1),
+            { kind: "project", id: "p1", seq: 1, data: { name, path: "/" + name } },
+          ],
+        });
+        one.answers["agents.list"] = () => ({ agents: [agent("fake", "Fake")] });
+      }
+    });
+    await machinesConnected(workspace.source, 2);
+    const choose = async (folder: string) => {
+      await openPalette(user);
+      await user.paste("new session in");
+      await user.keyboard("{Enter}");
+      await user.paste(folder);
+      await user.keyboard("{Enter}");
+      await closed();
+      expect(screen.getByRole("combobox", { name: "Folder" }).textContent).toContain(folder);
+    };
+    const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    const send = () => user.click(screen.getByRole("button", { name: "Send" }));
+    act(() => chooseTarget(computers[0]!.connection));
+    await screen.findByRole("combobox", { name: "Folder" });
+    const pick = (folder: string) => {
+      const [group] = projectGroups(workspace.source.getState());
+      act(() => group!.choices.find((choice) => choice.title === folder)!.run());
+    };
+    return { user, workspace, computers, choose, pick, box, send };
+  }
+
+  async function pendingStart() {
+    const { user, workspace, computers, choose, pick, box, send } = await twoComputers();
+    const reply = deferred<StartOutcome>();
+    const source = workspace.source.forMachine!(computers[0]!.connection);
+    const startSession = vi.spyOn(source, "startSession").mockReturnValue(reply.promise);
+    await user.click(box());
+    await user.paste("Build");
+    await send();
+    expect(startSession).toHaveBeenCalledTimes(1);
+    return { choose, pick, reply, box, send, startSession, user };
+  }
+
+  test("New session in… keeps the same folder's pending start", async () => {
+    const { choose, pick, box } = await pendingStart();
+    await choose("kiln");
+    expect(box().readOnly).toBe(true);
+    pick("lamp");
+    pick("kiln");
+    expect(box().readOnly).toBe(false);
+  });
+
+  test("New session in… prevents resending a pending draft until it fails", async () => {
+    const { pick, box, send, startSession, reply } = await pendingStart();
+    pick("lamp");
+    pick("kiln");
+    expect(box().readOnly).toBe(false);
+    await send();
+    expect(startSession).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      reply.resolve({ outcome: "not-started", failure: { message: "Unavailable" } });
+    });
+    await send();
+    expect(startSession).toHaveBeenCalledTimes(2);
+  });
+
+  test("New session in… keeps the warning about a masked key with the draft", async () => {
+    const { pick, box, user } = await twoComputers("Use ghp_" + "a1B2".repeat(9));
+    expect(box().value).toBe("Use ghp_••••••••a1B2");
+    expect(screen.getByText(hiddenKeyText)).toBeTruthy();
+    await user.click(screen.getByRole("combobox", { name: "Connection" }));
+    await user.click(await screen.findByRole("option", { name: "Lamp" }));
+    pick("kiln");
+    expect(box().value).toBe("Use ghp_••••••••a1B2");
+    expect(screen.getByText(hiddenKeyText)).toBeTruthy();
+  });
+
+  test("New session in… clears a message sent after switching computers", async () => {
+    const { choose, reply, box, user } = await pendingStart();
+    await choose("lamp");
+    await user.type(box(), "Other");
+    await act(async () => reply.resolve({ outcome: "started", session: "new" }));
+    expect(box().value).toBe("Other");
+    await choose("kiln");
+    expect(box().value).toBe("");
+  });
+
+  test("New session in… clears a sent message while its session is waiting to be listed", async () => {
+    const { choose, reply, box } = await pendingStart();
+    await act(async () => reply.resolve({ outcome: "started", session: "new" }));
+    expect(box().readOnly).toBe(true);
+    await choose("lamp");
+    await choose("kiln");
+    expect(box().value).toBe("");
+  });
+
+  test("New session in… keeps edits made before the earlier start succeeds", async () => {
+    const { choose, reply, box, user } = await pendingStart();
+    await choose("lamp");
+    await choose("kiln");
+    await user.clear(box());
+    await user.type(box(), "Build");
+    await act(async () => reply.resolve({ outcome: "started", session: "new" }));
+    expect(box().value).toBe("Build");
+  });
+
+  test("switching computers through New session in… leaves the first draft ready to send", async () => {
+    const { choose, reply, box, send, startSession, user } = await pendingStart();
+    await choose("lamp");
+    await act(async () => {
+      reply.resolve({
+        outcome: "not-started",
+        failure: { code: "agent_unavailable", message: "Agent unavailable" },
+      });
+    });
+    await choose("kiln");
+    expect(box().readOnly).toBe(false);
+    await user.type(box(), " again");
+    await send();
+    expect(startSession).toHaveBeenCalledTimes(2);
+    expect(startSession).toHaveBeenLastCalledWith(expect.objectContaining({ text: "Build again" }));
+  });
+
   test("New session in… lists projects, Backspace steps back, and choosing one starts there", async () => {
     const { user } = start();
     const dialog = await openPalette(user);

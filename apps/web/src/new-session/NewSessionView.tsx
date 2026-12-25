@@ -80,13 +80,12 @@ import {
   pickMode,
   pickModel,
   remember,
-  selectTarget,
   useMemory,
 } from "./memory";
 import { lastUsed } from "./last-used";
 import { carriedText, modeToStart, startingChoice, useModelsOf, usePreset } from "./starting";
 import { useWorktreeChoice } from "./WorktreeChoice";
-import { automationRequest, chooseTarget, startNewSession } from "./start";
+import { automationRequest, chooseTarget, pendingStart, startNewSession } from "./start";
 import { type Seat, useAutomatic } from "./automatic";
 import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
 
@@ -286,7 +285,8 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     !reason &&
     project !== null &&
     agent !== null &&
-    !starting;
+    !starting &&
+    !pendingStart(inputs);
   const canStart = startable && !isSeeking && (sendable || speaking);
   const conversing = useConversationSession() === beforeSession;
   const startConversation = useStartConversation(beforeSession);
@@ -690,7 +690,7 @@ function NewDictation({
   }, [draft, voice, speech, source, disabled, field, project, agent]);
   const { machineId } = source;
   const openMachine = useCallback(() => {
-    if (machineId && machineId !== newMachine()) selectTarget(machineId);
+    if (machineId && machineId !== newMachine()) chooseTarget(machineId);
   }, [machineId]);
   useBox(draft, field, openMachine);
   useEscapeToCancel(draft);
