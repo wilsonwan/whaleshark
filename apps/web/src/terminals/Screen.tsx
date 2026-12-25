@@ -348,13 +348,14 @@ export default function Screen({
     connection.current = active;
     return active.stop;
   }, [port, attempt, list, context]);
-  const { starting, startFailure } = list.state;
+  const { starting, startFailure, choseWhileStarting } = list.state;
+  const keepsFocusAway = !!startFailure && !choseWhileStarting;
   useLayoutEffect(() => {
     if (!port || starting || message === null) return;
     const focus = context.focus;
     context.focus = undefined;
-    if (!message && !startFailure && focus?.()) connection.current?.focus();
-  }, [port, starting, message, context, startFailure]);
+    if (!message && !keepsFocusAway && focus?.()) connection.current?.focus();
+  }, [port, starting, message, context, keepsFocusAway]);
   useLayoutEffect(() => connection.current?.sync(record), [record]);
   useLayoutEffect(() => connection.current?.theme(), [theme, dark]);
   return (
