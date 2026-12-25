@@ -92,6 +92,18 @@ private const val OLD_SERVER =
 private const val NO_WRITER = "This agent cannot suggest pull request text."
 private const val PLAIN_WORDS = "The agent did not write this suggestion."
 
+private class SentCommit(
+    val before: GitRepository,
+    val files: Set<String>,
+    val message: String,
+    val formMessage: String?,
+) {
+    fun answeredBy(now: GitRepository) = now.complete && !now.truncated && now.head != before.head
+
+    fun madeIn(now: GitRepository) =
+        now.branch == before.branch && now.entries.none { it.path in files }
+}
+
 /**
  * What the person does with the changes of a session: which files, with which words, and how far.
  */
@@ -159,6 +171,9 @@ internal class GitWork(
 
     /** Whether a commit was made here, for a file that has uncommitted changes again. */
     private var committed = false
+
+    private var sending: SentCommit? = null
+    private var unanswered: SentCommit? = null
 
     var draft by mutableStateOf(before.pull?.let(::PullDraft))
         private set
@@ -363,6 +378,7 @@ internal class GitWork(
         }
         listed = repository?.entries.orEmpty().map { it.path }.toSet()
         repository?.let(::compare)
+        repository?.let(::settle)
         if (repository != null) readPull()
         writeWanted()
     }
@@ -372,6 +388,23 @@ internal class GitWork(
         if (!textWanted || !changes.watched || changes.loading || repository == null) return
         textWanted = false
         writeText(false)
+    }
+
+    private fun settle(repository: GitRepository) {
+        val commit = unanswered?.takeIf { it.answeredBy(repository) } ?: return
+        unanswered = null
+        if (commit.madeIn(repository)) {
+            problem = null
+            draft?.run { if (message == commit.formMessage) message = "" }
+            commitMade(commit.message)
+        }
+    }
+
+    private fun commitMade(message: String) {
+        committed = true
+        unanswered = null
+        changes.choosing = false
+        forgetMessage(message)
     }
 
     fun wantMessage() {
@@ -480,11 +513,7 @@ internal class GitWork(
         if (problem != null) return
         val written = message
         run(step, { change(step) }) {
-            if (step == GitStep.COMMIT) {
-                committed = true
-                changes.choosing = false
-                forgetMessage(written)
-            }
+            if (step == GitStep.COMMIT) commitMade(written)
             changes.take(it.status)
             if (step == GitStep.BRANCH) readPull()
             if (thenPush) start(GitStep.PUSH)
@@ -494,13 +523,25 @@ internal class GitWork(
     private suspend fun SessionActions.Writes.change(step: GitStep) =
         when (step) {
             GitStep.COMMIT ->
-                stage() as? SessionResult.Failure ?: send(gitCommit(target, message.trim()))
+                stage() as? SessionResult.Failure
+                    ?: commit(message) { send(gitCommit(target, message.trim())) }
             GitStep.FETCH -> send(gitFetch(target))
             GitStep.PULL -> send(gitPull(target))
             GitStep.PUSH -> send(gitPush(target))
             GitStep.BRANCH -> send(gitStartBranch(target, message.ifBlank { "Changes" }))
             GitStep.PUBLISH -> error("A pull request has its own form")
         }
+
+    private suspend fun <T> commit(
+        text: String,
+        formMessage: String? = null,
+        send: suspend () -> SessionResult<T>,
+    ): SessionResult<T> {
+        sending = repository?.let {
+            SentCommit(it, chosen.map { file -> file.path }.toSet(), text, formMessage)
+        }
+        return send()
+    }
 
     private fun <T> run(
         step: GitStep,
@@ -509,6 +550,7 @@ internal class GitWork(
     ) {
         val connection = machine.connection ?: return
         problem = null
+        sending = null
         running = step
         machine.scope.launch {
             val result =
@@ -521,6 +563,7 @@ internal class GitWork(
                 is SessionResult.Success -> done(result.value)
                 is SessionResult.Failure -> {
                     problem = result.problem()
+                    if (result.replyLost) sending?.let { unanswered = it }
                     changes.load()
                 }
                 null -> problem = GitProblem("$NOT_CONNECTED.")
@@ -630,7 +673,9 @@ internal class GitWork(
             GitStep.PUBLISH,
             {
                 val staged = if (commit != null && !all) stage() else null
-                staged as? SessionResult.Failure ?: send(publishPullRequest(session, plan))
+                staged as? SessionResult.Failure
+                    ?: if (commit == null) send(publishPullRequest(session, plan))
+                    else commit(message, form.message) { send(publishPullRequest(session, plan)) }
             },
         ) {
             published(it, message)
@@ -642,6 +687,7 @@ internal class GitWork(
         draft = null
         publishing = false
         note = null
+        unanswered = null
         forgetMessage(text)
         changes.load()
     }
@@ -673,7 +719,7 @@ internal class GitWork(
                             false,
                             PullCommit(text.trim(), all),
                         )
-                    send(publishPullRequest(session, plan))
+                    commit(text) { send(publishPullRequest(session, plan)) }
                 }
             },
         ) {
