@@ -4,6 +4,7 @@ import {
   type DeviceUse as ShownUse,
 } from "@whaleshark/protocol";
 import type { SessionClock } from "../timeline.ts";
+import { DeviceRefused } from "./platform.ts";
 
 /** How long after the last touch of the person the agent goes on. */
 const personMs = 30_000;
@@ -90,6 +91,14 @@ export class DeviceUses {
     this.#update();
   }
 
+  guard(device: string): () => void {
+    const use = this.#use(device);
+    return () => {
+      if (this.#uses.get(device) !== use)
+        throw new DeviceRefused("This device is not there any more.");
+    };
+  }
+
   /** Forgets the devices that are not there any more. */
   keep(devices: ReadonlySet<string>): void {
     for (const device of this.#uses.keys()) if (!devices.has(device)) this.#uses.delete(device);
@@ -98,7 +107,7 @@ export class DeviceUses {
 
   stop(): void {
     this.#options.clock.clearTimeout(this.#timer);
-    this.#uses.clear();
+    this.keep(new Set());
   }
 
   /** Shows what an agent looks at, when it is the one that uses the device. Never waits. */
@@ -130,9 +139,16 @@ export class DeviceUses {
     work: () => Promise<T>,
   ): Promise<T> {
     const until = this.#options.clock.now() + maxWaitMs;
-    const use = await this.#turn(signal, until, () => this.#claim(device, session));
+    const use = this.#use(device);
+    const check = this.guard(device);
+    const turn = (attempt: () => Use | DeviceBusy) =>
+      this.#turn(signal, until, () => {
+        check();
+        return attempt();
+      });
+    await turn(() => this.#claim(use, session));
     try {
-      await this.#turn(signal, until, () => this.#begin(device, use, act));
+      await turn(() => this.#begin(device, use, act));
       try {
         return await work();
       } finally {
@@ -145,8 +161,7 @@ export class DeviceUses {
     }
   }
 
-  #claim(device: string, session: string): Use | DeviceBusy {
-    const use = this.#use(device);
+  #claim(use: Use, session: string): Use | DeviceBusy {
     const owner = this.#ownerOf(use);
     if (owner !== undefined && owner !== session) return new DeviceBusy(owner);
     if (use.session !== session) use.act = undefined;
@@ -170,13 +185,17 @@ export class DeviceUses {
       signal.throwIfAborted();
       const got = attempt();
       if (!(got instanceof DeviceBusy)) return got;
-      if (this.#options.clock.now() >= until) throw got;
+      const { clock } = this.#options;
+      const left = until - clock.now();
+      if (left <= 0) throw got;
       const next = new Promise<void>((resolve) => {
         const go = () => {
+          clock.clearTimeout(timer);
           this.#waiting.delete(go);
           signal.removeEventListener("abort", go);
           resolve();
         };
+        const timer = clock.setTimeout(go, left);
         this.#waiting.add(go);
         signal.addEventListener("abort", go, { once: true });
       });

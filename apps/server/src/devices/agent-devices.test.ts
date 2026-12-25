@@ -34,7 +34,7 @@ function setup(...devices: Device[]) {
   const check = vi.fn();
   const call = { session: "one", signal: new AbortController().signal, approve, check };
   const last = () => platform.done.at(-1)?.action;
-  return { platform, all, agent, call, folder, approve, check, last };
+  return { clock, platform, all, agent, call, folder, approve, check, last };
 }
 
 describe("an agent finds its device", () => {
@@ -155,6 +155,48 @@ describe("what an agent does", () => {
     expect(platform.done).toEqual([]);
     expect(approve).toHaveBeenLastCalledWith(pixel, undefined);
   });
+});
+
+test("disconnecting the device ends a wait for the person without acting", async () => {
+  const { clock, platform, all, agent, call } = setup();
+  all.uses.touched(pixel.id);
+  const waiting = agent.act(call, { type: "key", key: "home" });
+  await new Promise((resolve) => setImmediate(resolve));
+  clock.advance(1_000);
+  expect(all.uses.of(pixel.id)?.person).toBeDefined();
+  platform.devices = [];
+  platform.tell();
+  clock.advance(60_000);
+  await expect(waiting).rejects.toThrow("not there any more");
+  expect(platform.done).toEqual([]);
+});
+
+test("approval does not transfer to another device with the same id", async () => {
+  const { platform, agent, call, approve } = setup();
+  approve.mockImplementationOnce(async () => {
+    platform.devices = [];
+    platform.tell();
+    platform.devices = [pixel];
+    platform.tell();
+    return true;
+  });
+  await expect(agent.act(call, { type: "key", key: "home" })).rejects.toThrow("not there any more");
+  expect(platform.done).toEqual([]);
+});
+
+test("a touch while the agent checks an approved button prevents the tap", async () => {
+  const { platform, all, agent, call, approve } = setup();
+  platform.items = [item(0, "button", "Add")];
+  await agent.read(call);
+  approve.mockResolvedValueOnce(true);
+  const read = platform.read.bind(platform);
+  vi.spyOn(platform, "read").mockImplementationOnce(async () => {
+    const screen = await read();
+    all.uses.touched(pixel.id);
+    return screen;
+  });
+  await expect(agent.act(call, { type: "tap", ref: 1 })).rejects.toThrow("The person used");
+  expect(platform.done).toEqual([]);
 });
 
 test("a touch of the person makes the refs of the agent old", async () => {
