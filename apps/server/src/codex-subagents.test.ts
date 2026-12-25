@@ -285,6 +285,18 @@ test("a later wait can only fill the report of its own receiver and run", () => 
   expect(h.latest().content.result).toBe("fresh");
 });
 
+test("activity pairs a worker and its waiting child", () => {
+  const h = setup();
+  h.start("worker1");
+  h.call("spawn", ["worker2"], {}, "worker1");
+  h.start("worker2");
+  expect(h.events).toEqual([]);
+  activity(h, "worker1");
+  expect(h.events.filter((e) => e.type === "item-added").map((e) => e.content.depth)).toEqual([
+    1, 2,
+  ]);
+});
+
 test("nested evidence waits for the starter and depth stops at sixteen", () => {
   const h = setup();
   h.start("worker1");
@@ -766,6 +778,70 @@ test("a completed item can open a child and its turn can finish without a start"
   expect(h.revisions()).toHaveLength(2);
 });
 
+test("activity confirms a completed turn that had no start", () => {
+  const h = setup();
+  summary(h);
+  expect(h.revisions()).toEqual([]);
+  activity(h, "worker");
+  expect(h.latest().content).toMatchObject({ status: "done", result: "OK" });
+  h.finish();
+  expect(h.latest().content.status).toBe("done");
+});
+
+test.each([
+  ["wait", "run", "early result"],
+  ["wait", "old", "OK"],
+  ["spawnAgent", "run", "early result"],
+  ["spawnAgent", "old", "OK"],
+])("a %s report for turn %s survives only a matching start", (tool, id, expected) => {
+  const h = setup();
+  summary(h, "worker", { id });
+  h.call("report", ["worker"], snapshot("early result", tool));
+  h.start("worker");
+  activity(h, "worker");
+  summary(h);
+  expect(h.latest().content.result).toBe(expected);
+});
+
+test("completed activity for an earlier turn cannot end a newly paired turn", () => {
+  const h = setup();
+  summary(h, "worker", { id: "old" });
+  activity(h, "worker", "completed");
+  h.start("worker");
+  h.call("spawn", ["worker"]);
+  expect(h.latest().content.status).toBe("running");
+});
+
+test("a wait begun after a turn summary can supply the activity report", () => {
+  const h = setup();
+  summary(h);
+  h.call("report", ["worker"], { tool: "wait" }, "parent", "turn", true);
+  h.call("report", ["worker"], snapshot("done"));
+  activity(h, "worker");
+  expect(h.latest().content.result).toBe("done");
+});
+
+test("activity keeps the parent's earlier wait report before a delayed spawn", () => {
+  const h = setup();
+  h.start("worker");
+  h.end("worker");
+  h.call("report", ["worker"], snapshot("done"));
+  activity(h, "worker");
+  h.call("spawn", ["worker"]);
+  summary(h);
+  expect(h.latest().content).toMatchObject({ status: "done", result: "done" });
+});
+
+test("an empty spawn report leaves room for the activity's final answer", () => {
+  const h = setup();
+  h.start("worker");
+  h.call("spawn", ["worker"], snapshot("", "spawnAgent"));
+  summary(h);
+  expect(h.latest().content.result).toBeNull();
+  activity(h, "worker");
+  expect(h.latest().content.result).toBe("OK");
+});
+
 test("a closing activity can precede the opening or finish a spawn alone", () => {
   const h = setup();
   activity(h, "worker", "completed");
@@ -775,6 +851,48 @@ test("a closing activity can precede the opening or finish a spawn alone", () =>
   const spawn = h.latest();
   activity(h, "other", "completed");
   expect(h.latest()).toMatchObject({ key: spawn.key, content: { status: "done" } });
+});
+
+test.each(["started", "completed"])(
+  "%s activity recovers an early final answer on a paired spawn without a report",
+  (kind) => {
+    const h = setup();
+    h.start("worker");
+    summary(h);
+    h.call("spawn", ["worker"]);
+    const { key, content } = h.latest();
+    expect(content.result).toBeNull();
+    activity(h, "worker", kind);
+    expect(h.latest()).toMatchObject({ key, content: { status: "done", result: "OK" } });
+  },
+);
+
+test("activity recovers an answer received after the spawn was paired", () => {
+  const h = setup();
+  h.start("worker");
+  h.call("spawn", ["worker"]);
+  summary(h);
+  expect(h.latest().content.result).toBeNull();
+  activity(h, "worker");
+  expect(h.latest().content.result).toBe("OK");
+});
+
+test("a spawn inherits a completed activity and its earlier answer", () => {
+  const h = setup();
+  h.start("worker");
+  summary(h);
+  activity(h, "worker", "completed");
+  h.call("spawn", ["worker"]);
+  expect(h.latest().content).toMatchObject({ status: "done", result: "OK" });
+});
+
+test("a paired spawn keeps its report when an activity-backed turn ends", () => {
+  const h = setup();
+  h.start("worker");
+  h.call("spawn", ["worker"], snapshot("report", "spawnAgent"));
+  activity(h, "worker");
+  summary(h);
+  expect(h.latest().content.result).toBe("report");
 });
 
 test("activity fills a paired spawn's fields on the existing row", () => {

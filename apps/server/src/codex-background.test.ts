@@ -74,6 +74,18 @@ test("only what outlives its turn is listed, the oldest first, with when it bega
   ]);
 });
 
+test("the first command stays first when it finishes after eight others", async () => {
+  const { background, start, end, last } = setup();
+  start("long");
+  for (let i = 0; i < 8; i++) start(String(i));
+  await background.turnEnded();
+  for (let i = 0; i < 8; i++) end(String(i));
+  end("long");
+  expect(last()).toHaveLength(8);
+  expect(last()?.[0]).toMatchObject({ text: "run long", end: { how: "done" } });
+  expect(last()?.[1]?.text).toBe("run 1");
+});
+
 test("without the experimental list nothing is known, and a turn without commands asks nothing", async () => {
   const { background, start, lists, asked } = setup(() => {
     throw new Error("Method not found");
