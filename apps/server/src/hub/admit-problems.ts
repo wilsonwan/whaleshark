@@ -1,8 +1,12 @@
 import { keyRefused, keysOff, noSsh } from "../phones/problems.ts";
 
+/** How long an app waits before it asks again when the SSH server takes no connections. */
+const waitMs = 15_000;
+
 export interface AdmitProblem {
   message: string;
   command?: string;
+  waitMs?: number;
 }
 
 type Reason =
@@ -32,6 +36,7 @@ export const admitProblem =
       case "blocked":
         return {
           message: `The SSH server on ${name} takes no new connections for a moment. Wait a minute, then try again.`,
+          waitMs,
         };
       case "not-openssh":
         return {

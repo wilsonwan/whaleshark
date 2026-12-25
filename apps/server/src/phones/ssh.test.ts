@@ -53,6 +53,7 @@ test.each([
   ["debug1: Authentications that can continue: publickey,password\n", "refused"],
   ["debug1: Authentications that can continue: password,keyboard-interactive\n", "no-keys"],
   ["ssh: connect to host 127.0.0.1 port 22: Connection refused\n", "unknown"],
+  ["debug1: kex_exchange_identification: banner line 0: Not allowed at this time\n", "blocked"],
 ])("reads from ssh -v whether a key is taken: %s", (output, expected) => {
   expect(keyCheck(output)).toBe(expected);
 });

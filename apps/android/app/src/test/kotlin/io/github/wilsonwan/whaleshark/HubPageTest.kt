@@ -389,6 +389,19 @@ class HubPageTest : ShellFixture() {
         )
         val problems = hubPlaces(OFFICE, names, open) { "" }.mapNotNull { it.problem?.message }
         assertEquals(setOf("It cannot reach the hub.", "No SSH server."), problems.toSet())
+        val waits =
+            "Waiting for the hub. It takes no new connections for a moment, then this goes on by itself."
+        val waiting =
+            HubPicture(
+                mapOf(
+                    OFFICE to office,
+                    LAMP to state(link = link("new")),
+                    DESK to state(link = link("new", "It tries again by itself.")),
+                ),
+                waiting = setOf(LAMP),
+            )
+        assertEquals(listOf(waits, waits), listOf(LAMP, DESK).map(texts(waiting)::getValue))
+        assertTrue(hubPlaces(OFFICE, names, waiting) { "" }.none { it.retry || it.problem != null })
         assertEquals(
             "Joins when the hub is connected",
             texts(HubPicture(mapOf(DESK to state(link = link("new"))))).getValue(DESK),

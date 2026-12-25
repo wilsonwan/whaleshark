@@ -23,6 +23,8 @@ import io.github.wilsonwan.whaleshark.sessions.MachineLink
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import java.util.Base64
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,7 +47,11 @@ class OwnComputer(
 )
 
 /** Why a computer could not join, and a command that helps. */
-data class JoinProblem(val message: String, val command: String? = null)
+data class JoinProblem(val message: String, val command: String? = null) : NotJoined
+
+private class JoinLater(val waitMs: Long) : NotJoined
+
+sealed interface NotJoined
 
 /** What the open connections tell of the hub, by the computers' ids. */
 data class HubPicture(
@@ -57,6 +63,8 @@ data class HubPicture(
     /** The connected computers that can be reached through a hub, and lead there as the hub. */
     val withReach: Set<String> = emptySet(),
     val joining: Set<String> = emptySet(),
+    /** The computers that join by themselves once the hub can take them. */
+    val waiting: Set<String> = emptySet(),
     val problems: Map<String, JoinProblem> = emptyMap(),
     /** Where the hub leads this phone, or null while it does not. */
     val way: HubRoute? = null,
@@ -72,6 +80,7 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
     val picture: StateFlow<HubPicture> = mutablePicture.asStateFlow()
     private var joining = emptySet<String>()
     private var problems = emptyMap<String, JoinProblem>()
+    private val waiting = mutableMapOf<String, Job>()
 
     /** The two connections that each computer was last joined over. */
     private val tried = mutableMapOf<String, Pair<MachineState, MachineState>>()
@@ -102,6 +111,7 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
                 open.values.filter { it.hasMcp }.mapNotNull { it.own.computer }.toSet(),
                 open.values.filter { it.hasReach }.mapNotNull { it.own.computer }.toSet(),
                 joining,
+                waiting.keys.toSet(),
                 problems,
                 way(),
             )
@@ -120,12 +130,19 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
         val talking = talking()
         cleaned(talking)
         val hub = choice.state.value.used
-        if (hub == null) {
-            problems = emptyMap()
-            tried.clear()
-        } else talking[hub]?.let { joinAll(it, hub, talking - hub) }
+        if (hub == null) forgetTries() else talking[hub]?.let { joinAll(it, hub, talking - hub) }
         reachAll(talking)
         publish()
+    }
+
+    private fun stopWaiting(computer: String) {
+        waiting.remove(computer)?.cancel()
+    }
+
+    private fun forgetTries() {
+        for (computer in waiting.keys.toList()) stopWaiting(computer)
+        problems = emptyMap()
+        tried.clear()
     }
 
     /**
@@ -189,6 +206,7 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
             if (joined && link?.state == HubLink.REACHED) {
                 tried -= computer
                 problems = problems - computer
+                stopWaiting(computer)
                 continue
             }
             val pair = checkNotNull(hub.connected) to checkNotNull(one.connected)
@@ -203,16 +221,30 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
         if (computer in joining) return
         joining = joining + computer
         problems = problems - computer
+        stopWaiting(computer)
         publish()
         scope.launch {
-            val problem = tryToJoin(computer, again)
+            val ended = tryToJoin(computer, again)
             joining = joining - computer
-            if (problem != null) problems = problems + (computer to problem)
+            when (ended) {
+                is JoinProblem -> problems = problems + (computer to ended)
+                is JoinLater -> joinLater(computer, ended.waitMs)
+                null -> Unit
+            }
             look()
         }
     }
 
-    private suspend fun tryToJoin(computer: String, again: Boolean): JoinProblem? {
+    private fun joinLater(computer: String, waitMs: Long) {
+        waiting[computer] = scope.launch {
+            delay(waitMs)
+            waiting -= computer
+            join(computer, again = false)
+        }
+    }
+
+    /** Null when it joined, or when there is nothing more to do. */
+    private suspend fun tryToJoin(computer: String, again: Boolean): NotJoined? {
         val id = choice.state.value.used ?: return null
         val hub = talking()[id] ?: return null
         val one = talking()[computer] ?: return null
@@ -221,7 +253,9 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
             val name = NamedComputer(computer, Hub.nameOf(one.own.name))
             when (val admission = hub.request(Hub.admit(name, key, again))) {
                 HubAdmission.Removed -> null
-                is HubAdmission.Failed -> JoinProblem(admission.message, admission.command)
+                is HubAdmission.Failed ->
+                    admission.waitMs?.let(::JoinLater)
+                        ?: JoinProblem(admission.message, admission.command)
                 is HubAdmission.Admitted -> {
                     val way = hub.own.way()
                     if (way.hostKeys.isEmpty()) return JoinProblem(NO_KEY)
@@ -283,8 +317,7 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
             val hub = NamedComputer(before, nameOf(before))
             choice.leave(before, listOf(hub) + if (computer == null) left else emptyList())
         }
-        problems = emptyMap()
-        tried.clear()
+        forgetTries()
         askedToReach.clear()
         choice.choose(computer)
     }

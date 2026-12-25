@@ -108,7 +108,11 @@ sealed interface HubAdmission {
     /** A person took the computer off the hub before. */
     data object Removed : HubAdmission
 
-    data class Failed(val message: String, val command: String?) : HubAdmission
+    /**
+     * With [waitMs] the reason passes by itself, and the hub can be asked again after that time.
+     */
+    data class Failed(val message: String, val command: String?, val waitMs: Long? = null) :
+        HubAdmission
 }
 
 data class HubNotices(val epoch: String, val seq: Long, val notices: List<KeptHubNotice>)
@@ -216,6 +220,7 @@ object Hub {
                     HubAdmission.Failed(
                         f.text("message", MAX_MESSAGE_LENGTH),
                         f.optionalText("command", MAX_COMMAND_LENGTH),
+                        f.optionalCount("waitMs"),
                     )
                 else -> invalid(f.at("state"), "unexpected state")
             }

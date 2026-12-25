@@ -37,6 +37,8 @@ export interface HubPicture {
   /** The connected computers that a hub can lead to, and that lead to others as the hub. */
   withReach: ReadonlySet<string>;
   joining: ReadonlySet<string>;
+  /** The computers that join by themselves once the hub can take them. */
+  waiting: ReadonlySet<string>;
   problems: ReadonlyMap<string, JoinProblem>;
 }
 
@@ -112,6 +114,7 @@ export function createHubComputers({
   const listeners = new Set<() => void>();
   const joining = new Set<string>();
   const problems = new Map<string, JoinProblem>();
+  const waiting = new Map<string, ReturnType<typeof setTimeout>>();
   /** The two connections that each computer was last joined over. */
   const tried = new Map<string, string>();
   /** The connection over which each computer was last asked to be reached through the hub. */
@@ -159,8 +162,20 @@ export function createHubComputers({
         [...followed.values()].flatMap((one) => (one.hasReach && rowOf(one)?.serverId) || []),
       ),
       joining: new Set(joining),
+      waiting: new Set(waiting.keys()),
       problems: new Map(problems),
     };
+  }
+
+  function stopWaiting(computer: string) {
+    clearTimeout(waiting.get(computer));
+    waiting.delete(computer);
+  }
+
+  function forgetTries() {
+    for (const computer of waiting.keys()) stopWaiting(computer);
+    problems.clear();
+    tried.clear();
   }
 
   function publish() {
@@ -175,10 +190,8 @@ export function createHubComputers({
       choice.cleaned([...open].flatMap(([id, { state }]) => (state.hub === earlier ? [] : [id])));
     const { used } = choice.state();
     const hub = used === null ? undefined : open.get(used);
-    if (used === null) {
-      problems.clear();
-      tried.clear();
-    } else if (hub) joinAll(used, hub, open);
+    if (used === null) forgetTries();
+    else if (hub) joinAll(used, hub, open);
     reachAll(open);
     publish();
   }
@@ -238,6 +251,7 @@ export function createHubComputers({
       if (isMember && link?.state === "reached") {
         tried.delete(computer);
         problems.delete(computer);
+        stopWaiting(computer);
         continue;
       }
       const pair = [hub.machine, hub.connection, one.machine, one.connection].join(" ");
@@ -252,15 +266,27 @@ export function createHubComputers({
     if (joining.has(computer)) return;
     joining.add(computer);
     problems.delete(computer);
+    stopWaiting(computer);
     publish();
     const { used } = choice.state();
     const problem = await tryToJoin(computer, again);
     joining.delete(computer);
-    if (problem && choice.state().used === used) problems.set(computer, problem);
+    if (problem && choice.state().used === used) {
+      if ("waitMs" in problem) joinLater(computer, problem.waitMs);
+      else problems.set(computer, problem);
+    }
     look();
   }
 
-  async function tryToJoin(computer: string, again: boolean): Promise<JoinProblem | undefined> {
+  function joinLater(computer: string, ms: number) {
+    const timer = setTimeout(() => void join(computer), ms);
+    waiting.set(computer, timer);
+  }
+
+  async function tryToJoin(
+    computer: string,
+    again: boolean,
+  ): Promise<JoinProblem | { waitMs: number } | undefined> {
     const { used } = choice.state();
     const open = talking();
     const hub = used === null ? undefined : open.get(used);
@@ -278,7 +304,8 @@ export function createHubComputers({
     const admitted = admission.result;
     if (admitted.state === "removed") return undefined;
     if (admitted.state === "failed") {
-      const { message, command } = admitted;
+      const { message, command, waitMs } = admitted;
+      if (waitMs !== undefined) return { waitMs };
       return { message, ...(command !== undefined && { command }) };
     }
     const way = await wayTo(hub);
@@ -449,8 +476,7 @@ export function createHubComputers({
             : []),
         ]);
       }
-      problems.clear();
-      tried.clear();
+      forgetTries();
       askedToReach.clear();
       choice.choose(computer);
       look();
@@ -458,6 +484,7 @@ export function createHubComputers({
 
     close() {
       for (const stop of stops) stop();
+      forgetTries();
       choice.close();
     },
   };

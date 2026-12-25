@@ -1183,7 +1183,7 @@ The hub is one of the person's computers that collects the notices of the others
 An app that is connected to a computer and to the hub joins the two. It does so only for a hub that its person chose or confirmed on that app, because any server that keeps the settings could write another id there.
 
 1. `hub.key` asks the computer for the public half of its key for this hub. The private half stays in the data folder of that computer and is never sent.
-2. `hub.admit` gives that key to the hub. The hub adds a line for it to `~/.ssh/authorized_keys`, checks that its SSH server takes the key, and answers with its user and addresses. With `failed` it says why it could not, in words for a person.
+2. `hub.admit` gives that key to the hub. The hub adds a line for it to `~/.ssh/authorized_keys`, checks that its SSH server takes the key, and answers with its user and addresses. With `failed` it says why it could not, in words for a person. With `waitMs` beside them, the reason passes by itself: the app asks again after that time, and says that it waits.
 3. `hub.join` tells the computer how to reach the hub. `hostKeys` are only the keys that this app verified and pinned itself, never the ones on the list of computers, which are a claim. When the hub is the computer that the app runs on, these are the keys its own server gives over the local socket. The computer then tries the way at once, and accepts no other key there.
 
 The app puts the address it uses itself first. A later `hub.join` puts its addresses before the ones that are known, of which at most 8 stay, and replaces the host keys.
