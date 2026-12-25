@@ -35,7 +35,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
 
 private val seed = ByteArray(32) { 5 }
 private val onceLine = "once ${Base64.getEncoder().withoutPadding().encodeToString(seed)}\n"
@@ -171,7 +170,6 @@ class LettingInTest {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = ScriptedApp::class, qualifiers = "w400dp-h900dp")
 class LetInTest : ShellFixture() {
     private val hostKey = "ssh-ed25519 $PUBLIC"

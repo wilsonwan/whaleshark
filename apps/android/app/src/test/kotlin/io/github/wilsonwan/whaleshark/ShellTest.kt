@@ -49,7 +49,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
 
 internal class ScriptedHubPhone : HubPhone {
     override var exempt = false
@@ -274,7 +273,6 @@ internal fun SemanticsNodeInteractionsProvider.dismissSheet(title: String? = nul
 }
 
 @RunWith(RobolectricTestRunner::class)
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = ScriptedApp::class, qualifiers = "w400dp-h900dp")
 abstract class ShellFixture(
     @get:Rule

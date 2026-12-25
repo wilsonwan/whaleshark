@@ -23,6 +23,8 @@ import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNativeHardwareRenderer
 
 class RequestPanelTest : ConversationFixture() {
     private fun tag(name: String) = compose.onNodeWithTag(name)
@@ -402,6 +404,7 @@ class RequestPanelTest : ConversationFixture() {
     }
 
     @Test
+    @Config(shadows = [ShadowNativeHardwareRenderer::class])
     fun theFirstLineOfAnEditIsNotCutOff() = runTest {
         open(0)
             .showRequest(
@@ -557,7 +560,7 @@ class RequestPanelTest : ConversationFixture() {
     }
 
     @Test
-    @org.robolectric.annotation.Config(qualifiers = "w904dp-h612dp-land-mdpi")
+    @Config(qualifiers = "w904dp-h612dp-land-mdpi")
     fun aLongExplanationLeavesTheCommandAndBothChoicesVisibleInAShortSplitPane() = runTest {
         val machine = open(0)
         val reason = "The tests start a local test server. ".repeat(20).trim()
@@ -634,7 +637,7 @@ class RequestPanelTest : ConversationFixture() {
     }
 
     @Test
-    @org.robolectric.annotation.Config(qualifiers = "w720dp-h400dp-land")
+    @Config(qualifiers = "w720dp-h400dp-land")
     fun aShortScreenScrollsTheChoicesWithTheRequest() = runTest {
         val machine = open(0)
         machine.showRequest(1, approval("pnpm test"))
@@ -643,7 +646,10 @@ class RequestPanelTest : ConversationFixture() {
     }
 
     @Test
-    @org.robolectric.annotation.Config(qualifiers = "w320dp-h700dp-mdpi")
+    @Config(
+        qualifiers = "w320dp-h700dp-mdpi",
+        shadows = [ShadowNativeHardwareRenderer::class],
+    )
     fun aCompactQuestionKeepsButtonsVisibleUnlessThereIsTooLittleFormSpace() = runTest {
         val machine = open(0)
         machine.showRequest(1, details(44))
