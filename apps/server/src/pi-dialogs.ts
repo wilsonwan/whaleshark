@@ -92,6 +92,7 @@ export class PiDialogs {
     const { question, choices } = parsed;
     const key = "dialog/" + ++this.#next;
     const pending: Pending = { id, choices, expires };
+    if (!this.#open.size) this.#rpc.pauseReplies();
     this.#open.set(key, pending);
     if (timed) {
       const delay = arrived + Math.min(timeout, day) - this.#clock.now();
@@ -113,6 +114,7 @@ export class PiDialogs {
     const pending = this.#open.get(key);
     if (pending) {
       this.#open.delete(key);
+      if (!this.#open.size) this.#rpc.resumeReplies();
       if (pending.timer !== undefined) this.#clock.clearTimeout(pending.timer);
     }
     return pending;

@@ -5,6 +5,8 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
+  existsSync,
+  readFileSync,
   mkdirSync,
   renameSync,
   mkdtempSync,
@@ -353,6 +355,81 @@ test.each([
   });
 });
 
+test("a nonzero update exit keeps the download error unless the installed version changes", async () => {
+  const adapter = adapters[0]!;
+  const version = join(home, "version");
+  writeFileSync(version, "1");
+  adapters[0] = {
+    ...adapter,
+    setup: { ...adapter.setup, install: { ...adapter.setup!.install!, update: ["update"] } },
+    check: async () => ({
+      state: "unknown",
+      version: readFileSync(version, "utf8"),
+      message: "check",
+    }),
+  };
+  const error = "curl: (6) Could not resolve host: example.org";
+  program(`if [[ -e "$HOME/download" ]]; then printf 2 > "$HOME/version"; fi
+echo "${error}" >&2
+exit 6`);
+  const peer = connect();
+  expect(await done(peer, await begin(peer, install))).toMatchObject({
+    state: "failed",
+    check: "unknown",
+    exitCode: 6,
+    reason:
+      "A could not be downloaded. Check the internet connection of this computer, then try again.",
+    log: expect.stringContaining(error),
+  });
+  writeFileSync(join(home, "download"), "");
+  expect(await done(peer, await begin(peer, install))).toMatchObject({
+    state: "succeeded",
+    check: "unknown",
+    exitCode: 6,
+  });
+});
+
+test("a different installation on PATH cannot make a failed update succeed", async () => {
+  const other = join(home, "other");
+  mkdirSync(other);
+  writeFileSync(join(other, "agent"), "#!/bin/bash\necho 2", { mode: 0o700 });
+  const setup = setupAdapter.setup!;
+  adapters[0] = {
+    ...adapters[0],
+    setup: {
+      install: { ...setup.install!, update: ["update"] },
+      signIn: {
+        ...setup.signIn!,
+        program: (env) => ({ command: join(env.PATH, "agent"), args: [] }),
+      },
+    },
+    check: async ({ env }) =>
+      env.PATH === other
+        ? { state: "ready", version: "2" }
+        : { state: "outdated", version: "1", message: "update" },
+  };
+  program(
+    'echo waiting; while [[ ! -e "$HOME/finish" ]]; do /bin/sleep 0.01; done; echo "download failed"; exit 6',
+  );
+  const peer = connect();
+  const run = await begin(peer, install);
+  await waitFor(() => expect(output(peer)).toContain("waiting"));
+  const number = ++id;
+  peer.request(number, "settings.update", {
+    agentPreferences: { a: { env: [{ name: "PATH", value: other }] } },
+  });
+  await waitFor(() =>
+    expect(peer.sent).toContainEqual(expect.objectContaining({ type: "reply", id: number })),
+  );
+  writeFileSync(join(home, "finish"), "");
+  expect(await done(peer, run)).toMatchObject({
+    state: "failed",
+    check: "ready",
+    exitCode: 6,
+    log: expect.stringContaining("download failed"),
+  });
+});
+
 test("an unavailable executable gives a fixed failure", async () => {
   chmodSync(join(home, "agent"), 0o600);
   const peer = connect();
@@ -402,58 +479,80 @@ test("a failed start reply frees the reservation before any program launches", a
   expect(await done(peer, await begin(peer, install))).toMatchObject({ state: "succeeded" });
 });
 
-test("handlers add a provider, accept a private key and list models despite a signed-out default", async () => {
-  const folder = join(home, "custom");
-  mkdirSync(folder);
+test.each(["PI_CODING_AGENT_DIR", "HOME", "relative PI_CODING_AGENT_DIR", "nothing"])(
+  "handlers add a provider, accept a private key and list models despite a signed-out default with saved %s",
+  providerSetup,
+);
+
+async function providerSetup(setting: string) {
+  const relative = setting === "relative PI_CODING_AGENT_DIR";
+  const nothing = setting === "nothing";
+  const name = relative ? "PI_CODING_AGENT_DIR" : nothing ? "HOME" : setting;
+  const agentHome = relative || nothing ? join(home, "agent-home") : home;
+  const custom = nothing ? agentHome : join(agentHome, "custom");
+  const saved = relative ? "custom" : custom;
+  const folder = name === "HOME" ? join(custom, ".pi/agent") : custom;
+  const inherited = name === "HOME" ? join(home, ".pi/agent") : join(home, "inherited");
+  mkdirSync(folder, { recursive: true });
   mkdirSync(join(home, "data"));
   writeFileSync(join(folder, "settings.json"), JSON.stringify({ defaultProvider: "example" }));
   const script = join(home, "stand-in.mjs");
+  program(`case "$*" in
+  --version) echo 1.10.0 ;;
+  "auth check --provider example") exit 1 ;;
+  *--extension*) echo '[]' ;;
+  "auth login studio --api-key")
+    echo "Enter key"
+    read -r key
+    echo "$key"
+    echo yes > "\${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/signed-in" ;;
+  *rpc*) exec "${process.execPath}" "${script}" ;;
+  *) exit 2 ;;
+esac`);
   writeFileSync(
     script,
-    `import {readFileSync,writeFileSync,existsSync} from "node:fs";
+    `import {readFileSync,existsSync} from "node:fs";
  import {createInterface} from "node:readline";
- const args=process.argv.slice(2);
- const folder=process.env.PI_CODING_AGENT_DIR;
- if(args[0]==="--version")console.log("1.10.0");
- else if(args.join(" ")==="auth check --provider example")process.exit(1);
- else if(args.includes("--extension"))console.log("[]");
- else if(args.join(" ")==="auth login studio --api-key"){
- console.log("Enter key");
- process.stdin.once("data",chunk=>{
- process.stdout.write(chunk);
- writeFileSync(folder+"/signed-in","yes");
- process.exit(0);
- });
- }else if(args.includes("rpc")){
+ const folder=process.env.PI_CODING_AGENT_DIR ?? process.env.HOME+"/.pi/agent";
  for await(const line of createInterface({input:process.stdin})){
  const {id,type:command}=JSON.parse(line);
  const models=existsSync(folder+"/signed-in")?JSON.parse(readFileSync(folder+"/models.json")).providers.studio.models.map(model=>({...model,provider:"studio",reasoning:false})):[];
  const data=command==="get_state"?{sessionId:"test"}:{models};
  console.log(JSON.stringify({type:"response",id,command,success:true,data}));
- }
- }else process.exit(2);`,
+ }`,
   );
-  const adapter = piAdapter(() => ({ command: process.execPath, args: [script] }), clock);
+  const adapter = piAdapter(
+    (env) => (env[name] === custom ? { command: join(home, "agent"), args: [] } : undefined),
+    clock,
+  );
   const peer = connect(
     setupHandlers({
       adapters: [adapter],
       home,
       dataDir: join(home, "data"),
       sessionClock: clock,
-      environment: async () => ({ HOME: home, PATH: home, PI_CODING_AGENT_DIR: folder }),
+      environment: async () => ({
+        HOME: agentHome,
+        PATH: home,
+        ...(name !== "HOME" && { PI_CODING_AGENT_DIR: inherited }),
+      }),
     }),
   );
   async function request(method: string, params: Record<string, unknown>) {
     const number = ++id;
     peer.request(number, method, params);
-    return waitFor(() => {
+    const response = await waitFor(() => {
       const reply = peer.sent.find((m): m is Reply => m.type === "reply" && m.id === number);
       if (!reply) throw new Error("Waiting for " + method);
-      expect(reply.error).toBeUndefined();
-      return reply.result!;
+      return reply;
     }, 5000);
+    expect(response.error).toBeUndefined();
+    return response.result!;
   }
   const agent = adapter.id;
+  await request("settings.update", {
+    agentPreferences: { [agent]: { env: nothing ? [] : [{ name, value: saved }] } },
+  });
   expect(
     await request("agents.setupProviders", {
       agent,
@@ -466,6 +565,8 @@ test("handlers add a provider, accept a private key and list models despite a si
       },
     }),
   ).toMatchObject({ providers: [{ id: "studio", removable: true }] });
+  expect(existsSync(inherited)).toBe(false);
+  expect(readFileSync(join(folder, "models.json"), "utf8")).toContain("studio");
   expect(await request("agents.list", {})).toMatchObject({
     agents: [{ state: "signed-out", setup: { signIn: { providerMethods: { canAdd: true } } } }],
   });
@@ -480,11 +581,12 @@ test("handlers add a provider, accept a private key and list models despite a si
   const key = crypto.randomUUID();
   await request("agents.setupInput", { run, text: key });
   expect(await done(peer, run)).toMatchObject({ state: "succeeded", check: "ready" });
+  expect(existsSync(join(folder, "signed-in"))).toBe(true);
   expect(await request("agents.models", { agent })).toMatchObject({
     models: [{ id: "studio/one" }, { id: "studio/two" }],
   });
   expect(JSON.stringify(peer.sent).includes(key)).toBe(false);
-});
+}
 test("a failed key command reports a safe next step without echoing terminal output", async () => {
   program('printf "ready\\n\\033]unfinished"; read -r line; echo "$line"; echo sensitive; exit 1');
   const peer = connect();

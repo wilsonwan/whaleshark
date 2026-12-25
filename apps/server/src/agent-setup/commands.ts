@@ -36,9 +36,14 @@ function updater(setup: Setup, env: AgentEnvironment, state: AgentState) {
   return program && args && usable(program, args) ? { program, args } : undefined;
 }
 
-export function setupOffer(setup: Setup, env: AgentEnvironment, state: AgentState) {
+export function setupOffer(
+  setup: Setup,
+  env: AgentEnvironment,
+  state: AgentState,
+  signInEnv = env,
+) {
   const { install, signIn } = setup;
-  const program = signIn?.program(env);
+  const program = signIn?.program(signInEnv);
   const update = updater(setup, env, state);
   return agentSetupSchema.parse({
     install: install

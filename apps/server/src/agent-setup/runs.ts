@@ -9,8 +9,8 @@ import {
   type Result,
   type SetupRun,
 } from "@whaleshark/protocol";
-import type { AgentAdapter, AgentCheck } from "../adapter.ts";
-import type { AgentChecks } from "../agent-checks.ts";
+import type { AgentAdapter } from "../adapter.ts";
+import type { AgentChecks, CheckedAgent, SignInEnvironment } from "../agent-checks.ts";
 import type { AgentEnvironments } from "../agent-environment.ts";
 import { findProgram, pathFolders } from "../agent-program.ts";
 import type { Transfers } from "../connection.ts";
@@ -19,13 +19,7 @@ import { providerName } from "../provider-names.ts";
 import type { Call } from "../methods.ts";
 import type { Sessions } from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
-import {
-  installEnvironment,
-  setupEnvironment,
-  setupMessage,
-  setupProgram,
-  unsupported,
-} from "./commands.ts";
+import { installEnvironment, setupMessage, setupProgram, unsupported } from "./commands.ts";
 import { installed, installFailure } from "./failure.ts";
 import { InstallProcess } from "./install-process.ts";
 import { SetupOutput } from "./output.ts";
@@ -37,6 +31,7 @@ type Start = ParsedParams<"agents.setupStart">;
 interface Options {
   sessions: Pick<Sessions, "adapter" | "hasRunningTurn" | "reopenAgents">;
   checks: Pick<AgentChecks, "get" | "forget" | "saw">;
+  signInEnvironment: SignInEnvironment;
   environments: Pick<AgentEnvironments, "get">;
   log: (line: string) => void;
   home: string;
@@ -54,6 +49,7 @@ interface Active {
   env: Record<string, string>;
   /** Whether it replaces an agent that is there, which no session may be using. */
   update: boolean;
+  previous: CheckedAgent;
   /** Whether its starter has the reply. */
   admitted?: boolean;
   ending?: boolean;
@@ -129,13 +125,13 @@ export class AgentSetups {
 
   #managing = new Set<string>();
   async providers(params: ParsedParams<"agents.setupProviders">) {
-    const { sessions, environments, home, dataDir, checks, models } = this.#options;
+    const { sessions, environments, signInEnvironment, dataDir, checks, models } = this.#options;
     const { agent, action } = params;
     const signIn = sessions.adapter(agent).setup?.signIn;
     const providers = signIn?.providers;
     if (!providers || (!providers.canAdd && action !== "list")) throw unsupported("signIn");
-    const env = setupEnvironment(await environments.get(), home);
-    const program = signIn.program(env);
+    const { env, lookup } = signInEnvironment(agent, await environments.get());
+    const program = signIn.program(lookup);
     if (!program) throw unsupported("signIn");
     if (
       this.#managing.has(agent) ||
@@ -174,7 +170,8 @@ export class AgentSetups {
     const install = action === "install";
     if (install ? !adapter.setup?.install?.command : !adapter.setup?.signIn)
       throw unsupported(action);
-    const [{ state }, environment] = await Promise.all([checks.get(adapter), environments.get()]);
+    const [previous, environment] = await Promise.all([checks.get(adapter), environments.get()]);
+    const { state } = previous;
     if (install && (state === "ready" || state === "signed-out"))
       throw new MethodError(
         errorCode.invalidParams,
@@ -185,10 +182,9 @@ export class AgentSetups {
         errorCode.agentUnavailable,
         setupMessage(adapter.name, "Install ", " first."),
       );
-    const program = setupProgram(adapter, params, environment, state);
-    const env = install
-      ? installEnvironment(environment, home, program.env)
-      : setupEnvironment(environment, home);
+    const signIn = install ? undefined : this.#options.signInEnvironment(agent, environment);
+    const program = setupProgram(adapter, params, signIn?.lookup ?? environment, state);
+    const env = signIn?.env ?? installEnvironment(environment, home, program.env);
     if (this.#closed || !this.#peers.has(call.transfers))
       throw new MethodError(errorCode.notAllowed, "The connection has closed.");
     const others = [...this.#active.values()];
@@ -219,6 +215,7 @@ export class AgentSetups {
       program,
       env,
       update: state !== "missing",
+      previous,
       privateInput: params.apiKey,
       owner: call.transfers,
     };
@@ -365,7 +362,14 @@ export class AgentSetups {
     this.#options.models.forget(adapter.id);
     if (this.#closed) return;
     const stopped = install && (outcome === "stopped" || !output);
-    const succeeded = install ? installed(check) && !refusal && !outcome : exitCode === 0;
+    const changedVersion =
+      active.previous.executable !== undefined &&
+      active.previous.executable === check.executable &&
+      active.previous.version !== null &&
+      check.version !== active.previous.version;
+    const succeeded = install
+      ? installed(check) && !refusal && !outcome && (!update || exitCode === 0 || changedVersion)
+      : exitCode === 0;
     if (succeeded && !outcome)
       this.#reopen(adapter.id, install ? "its agent was updated" : "its agent was signed in");
     const state = stopped
@@ -423,7 +427,7 @@ export class AgentSetups {
     adapter: AgentAdapter,
     patient: boolean,
     signedIn: boolean,
-  ): Promise<AgentCheck> {
+  ): Promise<CheckedAgent> {
     const { checks } = this.#options;
     checks.forget(adapter.id);
     if (signedIn) checks.saw(adapter.id, "signed-in");

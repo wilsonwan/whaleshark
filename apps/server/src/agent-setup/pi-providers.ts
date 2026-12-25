@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { errorCode, setupProviderList, type ParsedParams } from "@whaleshark/protocol";
@@ -106,7 +106,7 @@ export async function piProviders(
   env: AgentEnvironment,
   dataDir: string,
 ) {
-  const folder = resolve(env.HOME, piFolder(env));
+  const folder = piFolder(env);
   const path = join(folder, "models.json");
   const ownedPath = join(dataDir, "pi-providers.json");
   const options = {

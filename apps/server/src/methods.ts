@@ -23,11 +23,18 @@ import { keepVariables, leavesOutVariables } from "./older-phones.ts";
 import { freemem, homedir, totalmem, userInfo } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
+import { piEnvironment, piFolder } from "./pi-program.ts";
+import { setupEnvironment } from "./agent-setup/commands.ts";
 import { AgentSetups } from "./agent-setup/runs.ts";
 import { AgentChecks } from "./agent-checks.ts";
 import { AgentModels, agentsWithOtherModels } from "./agent-models.ts";
 import { AgentModes, checkAdapterModes } from "./agent-modes.ts";
-import { AgentEnvironments, userShell, type EnvironmentReader } from "./agent-environment.ts";
+import {
+  AgentEnvironments,
+  userShell,
+  type EnvironmentReader,
+  type AgentEnvironment,
+} from "./agent-environment.ts";
 import { Attachments, type AttachmentLimits, type WriteBytes } from "./attachments/attachments.ts";
 import { agentRecordsFolder, type AgentProcessRecorder } from "./agent-records.ts";
 import { BrowserShares } from "./browser-shares.ts";
@@ -479,7 +486,24 @@ function serverHandlers(
     log: parts.log,
   });
   const readVariables = (agent: string) => variables.values(agent);
+  const signInEnvironment = (agent: string, inherited: AgentEnvironment) => {
+    const saved: Record<string, string> = {};
+    for (const row of settings.values.agentPreferences?.[agent]?.env ?? []) {
+      if ("value" in row) saved[row.name] = row.value;
+    }
+    const filtered = setupEnvironment(
+      { ...inherited, ...saved },
+      saved.HOME ?? inherited.HOME ?? parts.home,
+    );
+    const lookup = agent === "pi" ? piEnvironment(filtered) : filtered;
+    const env = { ...lookup, HOME: saved.HOME ?? parts.home };
+    return {
+      lookup,
+      env: agent === "pi" ? { ...env, PI_CODING_AGENT_DIR: piFolder(lookup) } : env,
+    };
+  };
   const checks = new AgentChecks({
+    signInEnvironment,
     adapters: options.adapters,
     modes,
     environment: () => environments.get(),
@@ -1106,6 +1130,7 @@ function serverHandlers(
     rawLog.close();
   });
   const setups = new AgentSetups({
+    signInEnvironment,
     models,
     dataDir: parts.dataDir,
     checks,

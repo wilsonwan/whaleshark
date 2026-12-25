@@ -2,7 +2,7 @@ import { thinkingLevelIdSchema } from "@whaleshark/protocol";
 import { modelParts } from "./pi-models.ts";
 import { constants, closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import type { AgentCheck, AdapterOpenOptions, CheckOptions } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { findProgram, pathFolders } from "./agent-program.ts";
@@ -36,7 +36,13 @@ export function installedPi(env: AgentEnvironment): PiProgram | undefined {
 export function piFolder(env: AgentEnvironment): string {
   const folder = env.PI_CODING_AGENT_DIR;
   if (!folder) return join(home(env), ".pi/agent");
-  return folder.startsWith("~/") ? join(home(env), folder.slice(2)) : folder;
+  return folder.startsWith("~/") ? join(home(env), folder.slice(2)) : resolve(home(env), folder);
+}
+
+export function piEnvironment(env: AgentEnvironment): AgentEnvironment {
+  const folder = env.PI_CODING_AGENT_DIR;
+  if (!folder || isAbsolute(folder)) return env;
+  return { ...env, PI_CODING_AGENT_DIR: piFolder(env) };
 }
 
 const checkTimeoutMs = 9000;
