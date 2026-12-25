@@ -14,6 +14,7 @@ import {
   maxPageItems,
   permissionModeSchema,
   planStepSchema,
+  readAwaySession,
   maxPlanSteps,
   worktreeStateSchema,
   type PermissionMode,
@@ -35,7 +36,10 @@ export interface SessionRecord {
   schedule?: string;
   /** The person put it among their sessions, though a run of `schedule` started it. */
   kept?: boolean;
+  /** A session of this server, or the `awaySessionId` of one on another computer. */
   startedBy?: string | null;
+  /** How deep the session on the other computer is that started this one. */
+  awayDepth?: number;
   parent?: string | null;
   archiveGroup?: string | null;
   id: string;
@@ -243,6 +247,8 @@ const sessionAndWorktreeColumns = `${sessionColumns
   .concat(
     "earlier_agents",
     "started_by",
+    "started_away",
+    "started_away_depth",
     "parent_id",
     "archive_group",
     "pending_handover",
@@ -296,7 +302,13 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     archiveGroup: typeof row.archive_group === "string" ? row.archive_group : null,
     ...(typeof row.schedule_id === "string" && { schedule: row.schedule_id }),
     ...(row.kept === 1 && { kept: true }),
-    startedBy: typeof row.started_by === "string" ? row.started_by : null,
+    startedBy:
+      typeof row.started_by === "string"
+        ? row.started_by
+        : typeof row.started_away === "string"
+          ? row.started_away
+          : null,
+    ...(row.started_away_depth !== null && { awayDepth: Number(row.started_away_depth) }),
     title: String(row.title),
     state: String(row.state) as SessionState,
     created: Number(row.created),
@@ -444,7 +456,7 @@ export class SessionStore {
     this.db = db;
     this.links = new LinkStore(db);
     this.#insertSession = db.prepare(
-      "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level, started_by, parent_id, schedule_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level, started_by, started_away, started_away_depth, parent_id, schedule_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     this.#updateSession = db.prepare(
       "UPDATE sessions SET state = ?, last_activity = ?, seq = ?, title = ?, title_by_user = ?, unread_by = ?, unread_seq = ?, pinned_at = ?, snoozed_until = ?, archived_at = ?, archive_group = ?, continue_at = ?, continue_count = ?, kept = ? WHERE id = ?",
@@ -642,6 +654,7 @@ export class SessionStore {
   }
 
   insertSession(session: SessionRecord): void {
+    const isAway = !!session.startedBy && !!readAwaySession(session.startedBy);
     this.#insertSession.run(
       session.id,
       session.project,
@@ -654,10 +667,18 @@ export class SessionStore {
       session.mode,
       session.model,
       session.thinkingLevel,
-      session.startedBy ?? null,
+      isAway ? null : (session.startedBy ?? null),
+      isAway ? session.startedBy! : null,
+      session.awayDepth ?? null,
       session.parent ?? null,
       session.schedule ?? null,
     );
+  }
+
+  hasForgeItem(session: string): boolean {
+    return !!this.db
+      .prepare("SELECT 1 FROM session_forge_items WHERE session_id = ? LIMIT 1")
+      .get(session);
   }
 
   setForgeItem(

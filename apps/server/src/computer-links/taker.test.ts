@@ -31,6 +31,8 @@ beforeEach(async () => {
     seen: () => {},
     addresses: async () => addresses,
     ended: (computer) => left.push(computer),
+    run: async () => ({ text: "{}" }),
+    all: () => ({ news: [], isWhole: true }),
   });
   await taker.open(true);
 });

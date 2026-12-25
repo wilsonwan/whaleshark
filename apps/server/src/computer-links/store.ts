@@ -3,6 +3,7 @@ import { join } from "node:path";
 import {
   computerLinksMethods,
   maxHubMembers,
+  permissionModeSchema,
   phonePublicKeySchema,
   serverIdSchema,
 } from "@whaleshark/protocol";
@@ -42,6 +43,8 @@ const keptSchema = z.object({
   hub: serverIdSchema.nullable(),
   uses: z.boolean(),
   takes: z.boolean(),
+  /** The highest permission mode for the work of others here. Without it, theirs counts. */
+  most: permissionModeSchema.optional(),
   to: z.array(toSchema).max(maxHubMembers),
   from: z.array(fromSchema).max(maxHubMembers),
   out: z.array(serverIdSchema).max(maxHubMembers),

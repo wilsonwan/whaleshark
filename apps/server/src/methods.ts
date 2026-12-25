@@ -66,6 +66,8 @@ import { wayLauncher } from "./guests/way/launch.ts";
 import { foldersOf } from "./guests/folders.ts";
 import { Hider } from "./guests/hide.ts";
 import { unitLauncher, type Launcher } from "./guests/launch.ts";
+import { AwayStore } from "./computer-links/away-store.ts";
+import { describe } from "./computer-links/describe.ts";
 import { ComputerLinks } from "./computer-links/index.ts";
 import { Hub } from "./hub/index.ts";
 import { readServerId, type Machine } from "./machine.ts";
@@ -138,7 +140,7 @@ import { Terminals } from "./terminals/terminals.ts";
 import { ConversationSearch } from "./search/search.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 import type { ToolEntry } from "./tools/catalogue.ts";
-import type { ConversationMethods } from "./tools/session-tools.ts";
+import type { Conversation, ConversationMethods } from "./tools/session-tools.ts";
 import type { ToolsEndpoint } from "./tools/endpoint.ts";
 import { catalogueOf } from "./tools/find-tools.ts";
 
@@ -514,32 +516,34 @@ function serverHandlers(
     fail: parts.fail,
     ...options.attachments,
   });
+  const toolConversation = (): Conversation => ({
+    ...sessions.conversation(),
+    computers: computerLinks.computers,
+    schedules,
+    projects,
+    agents: conversation()["agents.list"],
+    models: conversation()["agents.models"],
+    start: conversation()["sessions.start"],
+    send: conversation()["sessions.send"],
+    attachments,
+    rename: conversation()["sessions.rename"],
+    pin: conversation()["sessions.pin"],
+    snooze: conversation()["sessions.snooze"],
+    archive: conversation()["sessions.archive"],
+    setModel: conversation()["sessions.setModel"],
+    queue: conversation()["sessions.queue"],
+    unqueue: conversation()["sessions.unqueue"],
+    stop: conversation()["sessions.stop"],
+    answer: conversation()["sessions.answer"],
+    readSettings: (from, names) => settings.read(sessions.settingsScrub(from), names),
+    updateSettings: (from, values) => settings.update(sessions.settingsCaller(from), values),
+  });
   const sessionTools = parts.tools.serve({
     catalogue: catalogueOf(options.tools),
     browser: () => browser,
     visuals: () => visuals,
     forge: () => toolForge,
-    conversation: () => ({
-      ...sessions.conversation(),
-      schedules,
-      projects,
-      agents: conversation()["agents.list"],
-      models: conversation()["agents.models"],
-      start: conversation()["sessions.start"],
-      send: conversation()["sessions.send"],
-      attachments,
-      rename: conversation()["sessions.rename"],
-      pin: conversation()["sessions.pin"],
-      snooze: conversation()["sessions.snooze"],
-      archive: conversation()["sessions.archive"],
-      setModel: conversation()["sessions.setModel"],
-      queue: conversation()["sessions.queue"],
-      unqueue: conversation()["sessions.unqueue"],
-      stop: conversation()["sessions.stop"],
-      answer: conversation()["sessions.answer"],
-      readSettings: (from, names) => settings.read(sessions.settingsScrub(from), names),
-      updateSettings: (from, values) => settings.update(sessions.settingsCaller(from), values),
-    }),
+    conversation: () => toolConversation(),
     terminals: () => terminals,
     devices: () => agentDevices,
     screenshots: () => screenshots,
@@ -596,6 +600,10 @@ function serverHandlers(
     },
     archivedCount: (count) => parts.machine.setArchivedSessions(count),
     shared: (id) => guests?.shared(id),
+    away: {
+      caller: (id) => computerLinks.awaySessions.caller(id),
+      running: (starter) => computerLinks.awaySessions.running(starter),
+    },
     archived: (id) => {
       browser.withdraw(id);
       forwards.cancel(id);
@@ -1132,6 +1140,30 @@ function serverHandlers(
     addresses: () => others.addresses(),
     displayName: () => settings.values.displayName,
     account: options.phones,
+    work: {
+      store: new AwayStore(parts.db),
+      conversation: toolConversation,
+      sessions: () => sessions,
+      toolSessions: () => sessions,
+      project: async (id) => {
+        await shared.ready();
+        return projects.get(id);
+      },
+      projects: () => projects.inOrder(),
+      projectWith: (key) => shared.withKey(key),
+      repository: async (target) => (await git.status({ target })).repository,
+      hearsGuests: (session) => guests?.hearsGuests(session) ?? false,
+      describe: async () => {
+        await shared.ready();
+        const { agents } = await toolConversation().agents();
+        const working = sessions
+          .conversation()
+          .active()
+          .filter(({ data }) => data.state === "working");
+        return describe(projects.inOrder(), agents, working.length);
+      },
+      observe: (changed) => parts.directory.observeSessions({ changed, log: parts.log }),
+    },
   });
   hub.useLinks(computerLinks);
   parts.onStop(() => computerLinks.stop());

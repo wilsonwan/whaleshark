@@ -1,8 +1,10 @@
 import { agentIdSchema, agentText } from "./agent-identity.ts";
 import { z } from "zod";
 import { messageAttachmentsSchema } from "./attachments.ts";
+import { maxAwaySessionLength } from "./away-sessions.ts";
 import { buildItemSchema } from "./builds.ts";
 import { proofItemSchema } from "./proofs.ts";
+import { maxMachineNameLength, serverIdSchema } from "./server-id.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
 
@@ -482,6 +484,14 @@ export const subagentSchema = z
     error: displayText(subagentLimits.error).optional(),
     duration: safeCount().nullable(),
     depth: z.int().min(1).max(subagentLimits.depth).nullable(),
+    /** The computer that it works on and its session there. Absent for one on this computer. */
+    on: z
+      .object({
+        computer: serverIdSchema,
+        name: boundedText(maxMachineNameLength),
+        session: boundedText(maxAwaySessionLength),
+      })
+      .optional(),
   })
   .refine(
     (item) =>

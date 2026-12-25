@@ -11,9 +11,13 @@ import {
   readAsked,
   readGreeting,
   silentMs,
+  toolsVersion,
   written,
+  type Asked,
+  type News,
   type Said,
 } from "./wire.ts";
+import type { Visitors } from "./visitors.ts";
 
 const greetingMs = 10_000;
 /** The most lines that one computer may send in a minute. More of them end its line. */
@@ -33,6 +37,9 @@ export interface TakerOptions {
   addresses: () => Promise<ListedComputer["addresses"]>;
   /** The person ended the link at the computer that asks. */
   ended: (computer: string) => void;
+  run: Visitors["run"];
+  /** Where all sessions stand that the computer started. */
+  all: Visitors["all"];
 }
 
 /** Where the computers arrive whose agents may use this one. */
@@ -63,12 +70,17 @@ export class Taker {
     this.#lines.get(computer)?.leave();
   }
 
+  /** Lost when the computer is away: it hears where all its sessions stand when it comes back. */
+  tell(computer: string, news: News): void {
+    this.#lines.get(computer)?.tell(news);
+  }
+
   isHere(computer: string): boolean {
     return this.#lines.has(computer);
   }
 
   #accept({ socket, computer, line, rest }: Caller): void {
-    const { clock, log, seen, ended, computerOf, addresses } = this.#options;
+    const { clock, log, seen, ended, computerOf, addresses, run, all } = this.#options;
     this.#lines.get(computer)?.end();
     const taken = new TakenLine({
       socket,
@@ -76,6 +88,8 @@ export class Taker {
       isAllowed: () => computerOf(line) === computer,
       left: () => ended(computer),
       addresses,
+      run: (asked, signal) => run(computer, asked, signal),
+      all: () => all(computer),
       over: (problem) => {
         if (problem) log(`Ended the line of the linked computer ${computer}: it sent ${problem}`);
         if (this.#lines.get(computer) !== taken) return;
@@ -94,13 +108,17 @@ interface TakenLineOptions extends Pick<TakerOptions, "addresses"> {
   clock: SessionClock;
   isAllowed: () => boolean;
   left: () => void;
+  run: (asked: Parameters<Visitors["run"]>[1], signal: AbortSignal) => ReturnType<Visitors["run"]>;
+  all: () => ReturnType<Visitors["all"]>;
   over: (problem?: string) => void;
 }
 
 class TakenLine {
   readonly #options: TakenLineOptions;
   readonly #reader = new LineReader(maxLinkLineBytes);
-  #isGreeted = false;
+  readonly #calls = new Map<number, AbortController>();
+  /** What both understand, once the other one said its first line. */
+  #version = 0;
   #isOver = false;
   #told = "";
   #watch: unknown;
@@ -135,6 +153,8 @@ class TakenLine {
     this.#isOver = true;
     const { socket, clock, over } = this.#options;
     clock.clearTimeout(this.#watch);
+    for (const call of this.#calls.values()) call.abort();
+    this.#calls.clear();
     socket.destroySoon();
     over(problem);
   }
@@ -146,21 +166,53 @@ class TakenLine {
     if (++this.#minute.lines > maxLinesPerMinute) return this.end("too many lines");
     if (!isAllowed()) return this.end();
     this.#expect(silentMs);
-    if (!this.#isGreeted) {
-      const version = readGreeting(line);
-      if (version === undefined) return this.end("something else than its first line");
-      this.#isGreeted = true;
-      this.#send({ is: "open", link: Math.min(version, linkVersion) });
-      return void this.#tellAddresses();
-    }
+    if (!this.#version) return this.#greet(readGreeting(line));
     const asked = readAsked(line);
     if (!asked) return this.end("a word that is not known");
-    if (asked.do === "here") {
-      this.#send({ is: "here" });
-      return void this.#tellAddresses();
+    switch (asked.do) {
+      case "here":
+        this.#send({ is: "here" });
+        return void this.#tellAddresses();
+      case "ask":
+        return this.#ask(asked);
+      case "cancel":
+        this.#calls.get(asked.id)?.abort();
+        return;
+      case "end":
+        this.end();
+        left();
     }
-    this.end();
-    left();
+  }
+
+  tell(news: News): void {
+    if (this.#version >= toolsVersion) this.#send({ is: "news", news });
+  }
+
+  #greet(version: number | undefined): void {
+    if (version === undefined) return this.end("something else than its first line");
+    this.#version = Math.min(version, linkVersion);
+    this.#send({ is: "open", link: this.#version });
+    void this.#tellAddresses();
+    if (this.#version < toolsVersion) return;
+    const { news, isWhole } = this.#options.all();
+    for (const one of news) this.tell(one);
+    if (isWhole) this.#send({ is: "told", count: news.length });
+  }
+
+  #ask({ id, ...asked }: Extract<Asked, { do: "ask" }>): void {
+    if (this.#calls.has(id)) return this.end("the number of a call that runs");
+    const call = new AbortController();
+    this.#calls.set(id, call);
+    void this.#options.run(asked, call.signal).then((outcome) => {
+      if (this.#calls.get(id) !== call) return;
+      this.#calls.delete(id);
+      if (!this.#options.isAllowed()) return this.end();
+      this.#send(
+        "error" in outcome
+          ? { is: "refusal", id, error: outcome.error }
+          : { is: "answer", id, text: outcome.text },
+      );
+    });
   }
 
   async #tellAddresses(): Promise<void> {

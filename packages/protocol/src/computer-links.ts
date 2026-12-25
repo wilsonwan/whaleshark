@@ -9,6 +9,7 @@ import {
 import { maxMachineNameLength, serverIdSchema } from "./directory.ts";
 import { maxHubMembers, maxHubWaitMs } from "./hub.ts";
 import { boundedText, safeCount } from "./messages.ts";
+import { permissionModeSchema } from "./permissions.ts";
 import { phonePublicKeySchema } from "./phones.ts";
 
 /** A server that announces it can let its agents use other computers of the hub, or take their work. */
@@ -29,6 +30,8 @@ const linkStateSchema = z.object({
   uses: z.boolean(),
   /** Whether this computer takes work from others. */
   takes: z.boolean(),
+  /** The highest permission mode for the work of others here. Absent while theirs counts. */
+  most: permissionModeSchema.optional(),
   /** Why this computer can take no work, in one line for a person. */
   closed: plainNameSchema(300).optional(),
   /** The computers that the agents of this one may use. */
@@ -64,6 +67,8 @@ export const computerLinksMethods = {
       hub: serverIdSchema,
       uses: z.boolean().optional(),
       takes: z.boolean().optional(),
+      /** Null when the mode of the other computer's agent counts again. */
+      most: permissionModeSchema.nullable().optional(),
     }),
     result: z.object({}),
   },

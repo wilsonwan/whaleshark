@@ -300,6 +300,11 @@ export class Guests {
     return notice;
   }
 
+  /** Whether a link lets someone suggest a message to the session. */
+  hearsGuests(session: string): boolean {
+    return [...this.#live.values()].some(({ link }) => link.session === session && link.suggest);
+  }
+
   shared(session: string): { links: number; watching: number } | undefined {
     const { links, watching } = this.#lending.shared(session);
     const of = [...this.#live.values()].filter(
