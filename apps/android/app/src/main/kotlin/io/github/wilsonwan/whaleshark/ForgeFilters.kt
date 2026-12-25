@@ -41,29 +41,23 @@ private fun Options(
 @Composable
 private fun FilterField(
     label: String,
-    value: String?,
+    value: () -> String?,
     suggestions: List<String> = emptyList(),
     more: Boolean = false,
     change: (String?) -> Unit,
 ) {
-    val field = remember { TextFieldState(value.orEmpty()) }
-    val latestChange by rememberUpdatedState(change)
-    val latestValue by rememberUpdatedState(value)
-    LaunchedEffect(value) {
-        if (field.text.toString() != value.orEmpty())
-            field.setTextAndPlaceCursorAtEnd(value.orEmpty())
-    }
-    LaunchedEffect(field) {
-        snapshotFlow { field.text.toString() }
-            .collect { input ->
-                if (input != latestValue.orEmpty()) latestChange(input.ifEmpty { null })
-            }
+    val shown = value().orEmpty()
+    val field = remember { TextFieldState(shown) }
+    LaunchedEffect(shown) {
+        val latest = value().orEmpty()
+        if (field.text.toString() != latest) field.setTextAndPlaceCursorAtEnd(latest)
     }
     OutlinedTextField(
         field,
         Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("field-$label").semantics {
             contentDescription = label
         },
+        inputTransformation = { change(asCharSequence().toString().ifEmpty { null }) },
         outputTransformation = {
             for (i in length - 1 downTo 0) {
                 val c = charAt(i)
@@ -115,13 +109,13 @@ internal fun ForgeFilters(
             Arrangement.spacedBy(8.dp),
         ) {
             if (tab == ForgeTab.RUNS) {
-                FilterField("Branch", filter.branch) { filter = filter.copy(branch = it) }
-                FilterField("PR number", number) {
+                FilterField("Branch", { filter.branch }) { filter = filter.copy(branch = it) }
+                FilterField("PR number", { number }) {
                     number = it.orEmpty()
                     filter = filter.copy(pullRequest = it?.toIntOrNull())
                 }
                 ForgeQuiet("Choose either a branch or a PR.")
-                FilterField("Event", filter.event) { filter = filter.copy(event = it) }
+                FilterField("Event", { filter.event }) { filter = filter.copy(event = it) }
                 Options(
                     "Status",
                     listOf("queued", "running", "completed", "failed", "passed"),
@@ -129,7 +123,7 @@ internal fun ForgeFilters(
                 ) {
                     filter = filter.copy(status = it)
                 }
-                FilterField("Actor", filter.actor) { filter = filter.copy(actor = it) }
+                FilterField("Actor", { filter.actor }) { filter = filter.copy(actor = it) }
             } else {
                 Options(
                     "State",
@@ -148,7 +142,7 @@ internal fun ForgeFilters(
                 Chip("Me as author", "author-me", selected = filter.author == "@me") {
                     filter = filter.copy(author = "@me")
                 }
-                FilterField("Author", filter.author, people, more) {
+                FilterField("Author", { filter.author }, people, more) {
                     filter = filter.copy(author = it)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -159,7 +153,7 @@ internal fun ForgeFilters(
                         filter = filter.copy(assignee = "none")
                     }
                 }
-                FilterField("Assignee", filter.assignee, people, more) {
+                FilterField("Assignee", { filter.assignee }, people, more) {
                     filter = filter.copy(assignee = it)
                 }
                 val slots = labelSlots
@@ -167,7 +161,7 @@ internal fun ForgeFilters(
                 for (i in 0 until shown) {
                     FilterField(
                         "Label ${i+1}",
-                        slots.getOrNull(i),
+                        { labelSlots.getOrNull(i) },
                         choices?.labels?.items.orEmpty().map { it.name },
                         choices?.labels?.more == true,
                     ) { name ->
@@ -183,7 +177,7 @@ internal fun ForgeFilters(
                     }
                 FilterField(
                     "Milestone",
-                    filter.milestone,
+                    { filter.milestone },
                     choices?.milestones?.items.orEmpty().map { it.title },
                     choices?.milestones?.more == true,
                 ) {
