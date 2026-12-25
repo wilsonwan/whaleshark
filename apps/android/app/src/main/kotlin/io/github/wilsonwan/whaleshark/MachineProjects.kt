@@ -62,6 +62,7 @@ internal class RemovalDialog(val id: String, val epoch: String) {
     var removing by mutableStateOf(false)
     val confirmed
         get() = removing || inBatch
+
     var error by mutableStateOf<String?>(null)
     var counted: Map<String, Long>? = null
 }
@@ -242,8 +243,9 @@ internal class MachineProjects(private val machine: MachineSessions) {
         count(dialog, connection)
     }
 
-    fun selection(sheet: ProjectEditor, id: String) =
-        removal?.takeIf { it === sheet.removals[this] && it.id == id && current(it) }
+    fun selection(sheet: ProjectEditor, id: String) = removal?.takeIf {
+        it === sheet.removals[this] && it.id == id && current(it)
+    }
 
     private fun current(dialog: RemovalDialog) =
         (removal === dialog || dialog.confirmed) &&

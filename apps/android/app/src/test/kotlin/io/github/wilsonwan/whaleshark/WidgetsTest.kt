@@ -373,13 +373,14 @@ class WidgetFeedTest : ShellFixture() {
     fun changingComputersRestoresRowsThatDidNotFitInTheWidgetFile() = runTest {
         val manager = shadowOf(AppWidgetManager.getInstance(app))
         val id = manager.createWidget(SessionsWidget::class.java, R.layout.widget_sessions)
-        val running = (1..MOST_WIDGET_ROWS).map {
-            val base = FakeMachine.session("s$it")
-            val data = base.getValue("data").jsonObject.toMutableMap()
-            data["state"] = JsonPrimitive("working")
-            data["title"] = JsonPrimitive("山".repeat(100))
-            JsonObject(base + ("data" to JsonObject(data)))
-        }
+        val running =
+            (1..MOST_WIDGET_ROWS).map {
+                val base = FakeMachine.session("s$it")
+                val data = base.getValue("data").jsonObject.toMutableMap()
+                data["state"] = JsonPrimitive("working")
+                data["title"] = JsonPrimitive("山".repeat(100))
+                JsonObject(base + ("data" to JsonObject(data)))
+            }
         val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()) + running)
         fake.connect()
         supply(fake)

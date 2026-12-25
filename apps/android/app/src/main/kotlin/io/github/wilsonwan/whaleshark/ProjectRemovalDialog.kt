@@ -130,9 +130,12 @@ internal fun RemoveJoinedDialog(
         val id = project.on(machine.entry.id)?.id ?: return@mapNotNull null
         machine.sessions?.projects?.let { Triple(machine, it, id) }
     }
-    val asked = places.mapNotNull { (_, projects, id) ->
-        projects.selection(sheet, id)?.let { projects to it }
-    }.toMap()
+    val asked =
+        places
+            .mapNotNull { (_, projects, id) ->
+                projects.selection(sheet, id)?.let { projects to it }
+            }
+            .toMap()
     for ((projects, dialog) in sheet.removals) {
         if (asked[projects] !== dialog)
             SideEffect {
@@ -143,7 +146,9 @@ internal fun RemoveJoinedDialog(
     val removing = asked.values.any { it.inBatch }
     val counted = places.all { (machine, projects) ->
         val dialog = asked[projects] ?: return@all true
-        dialog.shown != null && !dialog.busy && key(machine.entry.id) { machine.state() } is Connected
+        dialog.shown != null &&
+            !dialog.busy &&
+            key(machine.entry.id) { machine.state() } is Connected
     }
     fun close() {
         if (!removing) sheet.closeRemovals()

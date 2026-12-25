@@ -172,8 +172,9 @@ internal fun ProjectPage(
     }
     if (sheet.removing) RemoveJoinedDialog(projects, sheet, project, machines)
     else
-        projects.selection(sheet, sheet.id)
-            ?.let { RemoveProjectDialog(projects, it, data, connection) }
+        projects.selection(sheet, sheet.id)?.let {
+            RemoveProjectDialog(projects, it, data, connection)
+        }
 }
 
 @Composable
