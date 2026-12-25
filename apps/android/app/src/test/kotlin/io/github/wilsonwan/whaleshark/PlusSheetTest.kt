@@ -95,7 +95,7 @@ class PlusSheetTest : ConversationFixture() {
     }
 
     @Test
-    fun anUnsavedPromptIsStillThereAfterTheSheetClosed() = runTest {
+    fun aPromptThatIsWrittenStaysWhenTheSheetClosesAndBackDropsIt() = runTest {
         prompts.save("Review", "Look for mistakes", "kept")
         open(1)
         settle()
@@ -103,30 +103,33 @@ class PlusSheetTest : ConversationFixture() {
             tap("attach")
             tap("add-prompt")
         }
+        fun closeSheet() {
+            compose
+                .onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss))
+                .performSemanticsAction(SemanticsActions.Dismiss)
+            settle()
+            tag("prompts-back").assertDoesNotExist()
+        }
         openPrompts()
-        tap("new-prompt")
-        tag("prompt-text").performTextInput("Read every file")
-        tap("prompts-back")
         tap("change-kept")
         tag("prompt-text").performTextReplacement("Look for slow parts")
-        tag("close-sheet").assertDoesNotExist()
-        compose
-            .onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss))
-            .performSemanticsAction(SemanticsActions.Dismiss)
-        settle()
-        tag("prompt-text").assertDoesNotExist()
-
+        closeSheet()
         openPrompts()
-        tap("change-kept")
         tag("prompt-text").assertTextContains("Look for slow parts")
-        tap("save-prompt")
-        assertEquals("Look for slow parts", prompts.all.value.single().text)
+        tap("prompts-back")
+        tap("change-kept")
+        tag("prompt-text").assertTextContains("Look for mistakes")
+        closeSheet()
+        openPrompts()
+        tag("prompt-kept").assertExists()
         tap("new-prompt")
-        tag("prompt-text").assertTextContains("Read every file")
+        tag("prompt-text").performTextInput("Read every file")
         tag("prompt-name").performTextInput("Read")
+        closeSheet()
+        openPrompts()
         tap("save-prompt")
-        tap("new-prompt")
-        tag("prompt-text").assert(hasText("Read every file").not())
+        tag("prompts").assertExists()
+        assertEquals(listOf("Read", "Review"), prompts.all.value.map { it.name })
     }
 
     @Test

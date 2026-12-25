@@ -9,7 +9,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.retain.retain
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +27,11 @@ internal class EditedPrompt(val id: String?, name: String, text: String) {
     var text by mutableStateOf(text)
     var problem by mutableStateOf<String?>(null)
 
+    private val beginning = name to text
+
+    val changed
+        get() = name to text != beginning
+
     val complete
         get() = name.isNotBlank() && text.isNotBlank()
 
@@ -35,52 +39,43 @@ internal class EditedPrompt(val id: String?, name: String, text: String) {
         problem = if (id == null) prompts.save(name, text) else prompts.save(name, text, id)
         return problem == null
     }
-}
 
-/** The prompts that are being written, each until it is saved. */
-internal class UnsavedPrompts {
-    private data class Beginning(val id: String?, val name: String, val text: String)
-
-    private val begun = mutableMapOf<Beginning, EditedPrompt>()
-
-    /** What was written since the same beginning, or a prompt that begins with these words. */
-    fun open(id: String?, name: String, text: String) =
-        begun.getOrPut(Beginning(id, name, text)) { EditedPrompt(id, name, text) }
-
-    fun new(text: String) = open(null, SavedPrompts.nameFor(text), text)
-
-    fun saved(prompt: EditedPrompt) {
-        begun.values.remove(prompt)
+    companion object {
+        fun of(text: String) = EditedPrompt(null, SavedPrompts.nameFor(text), text)
     }
 }
 
-/** The saved prompts. A new one begins with the [text] of the box. */
+/**
+ * The saved prompts. A new one begins with the [text] of the box. A changed form that is open when
+ * the sheet closes is there again the next time.
+ */
 @Composable
 internal fun PromptSheet(text: String, close: () -> Unit, pick: (String) -> Unit) {
     val prompts = LocalSharers.current.settings.prompts
-    val unsaved = (LocalPromptKeeper.current ?: retain { PromptKeeper() }).unsaved
-    var edited by retain { mutableStateOf<EditedPrompt?>(null) }
+    val keeper = checkNotNull(LocalPromptKeeper.current)
+    var edited by keeper::edited
+    val leave = {
+        if (edited?.changed == false) edited = null
+        close()
+    }
     val title =
         when {
             edited == null -> "Saved prompts"
             edited?.id == null -> "New prompt"
             else -> "Change prompt"
         }
-    Sheet(title, close, heading = false, middle = true) {
+    Sheet(title, leave, heading = false, middle = true) {
         BackHandler(edited != null) { edited = null }
         val shown = edited
         if (shown == null) {
             SheetHeader(title, LineIcons.x, "Close", "close-sheet", close)
-            PromptList(prompts, unsaved, text, { edited = it }) {
+            PromptList(prompts, text, { edited = it }) {
                 close()
                 pick(it.text)
             }
         } else {
             SheetHeader(title, LineIcons.arrowLeft, "Back", "prompts-back") { edited = null }
-            PromptFields(shown, prompts) {
-                unsaved.saved(shown)
-                edited = null
-            }
+            PromptFields(shown, prompts) { edited = null }
         }
     }
 }
@@ -88,7 +83,6 @@ internal fun PromptSheet(text: String, close: () -> Unit, pick: (String) -> Unit
 @Composable
 private fun ColumnScope.PromptList(
     prompts: SavedPrompts,
-    unsaved: UnsavedPrompts,
     text: String,
     edit: (EditedPrompt) -> Unit,
     pick: (SavedPrompt) -> Unit,
@@ -115,12 +109,7 @@ private fun ColumnScope.PromptList(
                     prompts.restore(prompt)
                 }
             else
-                PromptRow(
-                    Modifier.animateItem(),
-                    prompt,
-                    { edit(unsaved.open(prompt.id, prompt.name, prompt.text)) },
-                    { pick(prompt) },
-                ) {
+                PromptRow(Modifier.animateItem(), prompt, edit, { pick(prompt) }) {
                     removed += prompt
                     prompts.remove(prompt.id)
                     scope.launch {
@@ -133,7 +122,7 @@ private fun ColumnScope.PromptList(
             SheetRow(
                 if (text.isBlank()) "New prompt" else "Save the text in the box",
                 "new-prompt",
-                opens { edit(unsaved.new(text)) },
+                opens { edit(EditedPrompt.of(text)) },
                 Modifier.animateItem(),
                 icon = { SheetIcon(LineIcons.plus) },
             )
@@ -145,7 +134,7 @@ private fun ColumnScope.PromptList(
 private fun PromptRow(
     modifier: Modifier,
     prompt: SavedPrompt,
-    edit: () -> Unit,
+    edit: (EditedPrompt) -> Unit,
     pick: () -> Unit,
     remove: () -> Unit,
 ) {
@@ -166,8 +155,9 @@ private fun PromptRow(
                     "Change $name",
                     "change-${prompt.id}",
                     tint = muted,
-                    onClick = edit,
-                )
+                ) {
+                    edit(EditedPrompt(prompt.id, prompt.name, prompt.text))
+                }
                 IconAction(LineIcons.x, "Remove $name", "remove-${prompt.id}", tint = muted) {
                     remove()
                 }
@@ -227,11 +217,12 @@ private fun ColumnScope.PromptFields(
 
 /** Makes a prompt of a message that stands in the conversation. */
 internal class PromptKeeper {
-    val unsaved = UnsavedPrompts()
+    /** The form among the saved prompts. */
+    var edited by mutableStateOf<EditedPrompt?>(null)
     private var offered by mutableStateOf<EditedPrompt?>(null)
 
     fun keep(text: String) {
-        offered = unsaved.new(text)
+        offered = EditedPrompt.of(text)
     }
 
     @Composable
@@ -240,10 +231,7 @@ internal class PromptKeeper {
         val close = { offered = null }
         Sheet("Save as prompt", close, heading = false, middle = true) {
             SheetHeader("Save as prompt", LineIcons.x, "Close", "close-sheet", close)
-            PromptFields(shown, LocalSharers.current.settings.prompts) {
-                unsaved.saved(shown)
-                close()
-            }
+            PromptFields(shown, LocalSharers.current.settings.prompts, close)
         }
     }
 }
