@@ -345,7 +345,7 @@ export class Keeper {
     let isIn = false;
     try {
       const taken = await ssh.accepts(server, own, user, line, signal);
-      if (taken === "no-keys" || taken === "refused") return problem(taken);
+      if (taken === "no-keys" || taken === "refused" || taken === "blocked") return problem(taken);
       this.#checkStill(computer);
       const now = clock.now();
       db.prepare(

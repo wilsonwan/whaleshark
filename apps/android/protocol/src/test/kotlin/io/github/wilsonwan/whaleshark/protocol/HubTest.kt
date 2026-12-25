@@ -70,13 +70,15 @@ class HubTest {
             Hub.changed(Event(Hub.CHANGED, example))
         )
         assertNull(Hub.changed(Event(Hub.CHANGED, JsonObject(emptyMap()))))
-        val (admitted, removed, failed) =
+        val (admitted, removed, failed, waits) =
             results("hub.admit").map {
                 Hub.admit(lamp, "", again = false).method.result(it)
             }
         assertEquals("sam", (admitted as HubAdmission.Admitted).user)
         assertEquals(HubAdmission.Removed, removed)
         assertNotNull((failed as HubAdmission.Failed).command)
+        assertNull(failed.waitMs)
+        assertEquals(15_000L, (waits as HubAdmission.Failed).waitMs)
     }
 
     @Test

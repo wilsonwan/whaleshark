@@ -363,6 +363,21 @@ test("what waits, and an end that came while the server was off, survive a resta
   );
 });
 
+test("a computer that the hub's SSH server holds off waits, and says so", async () => {
+  const lamp = await joined();
+  lamp.answers.push("blocked");
+  lamp.session({});
+  lamp.session(failed());
+  await pass(lamp);
+  expect(lamp.state().link).toMatchObject({
+    state: "new",
+    message: expect.stringContaining("It tries again by itself"),
+  });
+  await pass(lamp, retryMs[0]! + 1000);
+  expect(lamp.state().link).toMatchObject({ state: "reached" });
+  expect(lamp.state().link).not.toHaveProperty("message");
+});
+
 test("a computer that was refused stops asking until it has something", async () => {
   const lamp = await joined();
   lamp.answers.push("gone");
@@ -800,6 +815,25 @@ test("a computer that cannot be the hub of others says so before and leaves no l
     expect(failure).toMatchObject({ state: "failed" });
     expect(failure.message).toContain(words);
     expect(failure.message).not.toContain("phone");
+    expect(kiln.keys()).toBe("");
+    expect(kiln.state().members).toEqual([]);
+  }
+});
+
+test("a hub that cannot ask its SSH server for a moment says when to ask again", async () => {
+  const params = { computer: lampId, name: "Lamp", key: publicKey(1) };
+  for (const ssh of [
+    { find: async () => "blocked" as const },
+    { scan: async () => [] },
+    { accepts: async () => "blocked" as const },
+  ]) {
+    const kiln = computer(thirdId, { ssh: { ...takesAll, ...ssh } });
+    kiln.choose(thirdId);
+    expect(await client(kiln.hub).call("hub.admit", params)).toMatchObject({
+      state: "failed",
+      message: expect.stringContaining("takes no new connections for a moment"),
+      waitMs: 15_000,
+    });
     expect(kiln.keys()).toBe("");
     expect(kiln.state().members).toEqual([]);
   }

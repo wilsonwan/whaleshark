@@ -782,6 +782,11 @@ const hubExamples = {
         message: "No SSH server is running on Kiln. Run this command there, then try again.",
         command: "sudo systemctl enable --now ssh",
       },
+      {
+        state: "failed",
+        message: "The SSH server on Kiln takes no new connections for a moment.",
+        waitMs: 15000,
+      },
     ],
   },
   "hub.join": {

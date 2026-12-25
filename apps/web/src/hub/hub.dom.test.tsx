@@ -102,6 +102,25 @@ test("says why a computer cannot reach the hub, with what helps", async () => {
   await waitFor(() => expect(computers[1]!.of("hub.join")).toHaveLength(before + 1));
 });
 
+test("says that a computer waits while the hub takes no connections, not that it failed", async () => {
+  const { user, page, computers } = await openHub(["Shelf", "Desk", "Lamp"]);
+  computers[0]!.answers["hub.admit"] = () => ({
+    state: "failed",
+    message: "Wait a minute, then try again.",
+    waitMs: 60_000,
+  });
+  await user.click(page.getByRole("button", { name: "Choose Shelf" }));
+  expect(await row("Desk").findByText(/^Waiting for the hub\./)).toBeTruthy();
+  expect(page.queryByText(/then try again|Could not join/)).toBeNull();
+  expect(page.queryByRole("button", { name: "Try again with Desk" })).toBeNull();
+
+  const { key } = computers[2]!.hub().link!;
+  await act(async () =>
+    computers[2]!.tell({ link: { key: key!, state: "new", message: "It tries again by itself." } }),
+  );
+  expect(row("Lamp").getByText(/^Waiting for the hub\./)).toBeTruthy();
+});
+
 test("offers only the switch while this app shares no settings", async () => {
   writeSavedSetting("sameEverywhere", false);
   const { user, page } = await openHub(["Shelf"]);

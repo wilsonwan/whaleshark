@@ -235,13 +235,16 @@ export async function atEachAddress<S extends string>(
   signal: AbortSignal,
 ): Promise<S | "unreachable"> {
   let failure: S | "unreachable" = "unreachable";
+  let left = addresses;
   for (const seconds of addresses.length > 1 ? [quickSeconds, patientSeconds] : [patientSeconds]) {
-    for (const address of addresses) {
+    const silent: Address[] = [];
+    for (const address of left) {
       const { state, wasOpen } = await attempt(address, seconds);
       if (signal.aborted || wasOpen || !telling.includes(state)) return state;
+      if (state === "unreachable") silent.push(address);
       if (telling.indexOf(state) < telling.indexOf(failure)) failure = state;
     }
-    if (failure !== "unreachable") return failure;
+    left = silent;
   }
   return failure;
 }

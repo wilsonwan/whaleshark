@@ -1,5 +1,5 @@
 import { hubMethods } from "@whaleshark/protocol";
-import { expect, test } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { flush } from "../test/server";
 import { idOf, testHub, wayTo } from "../test/hub";
 
@@ -114,6 +114,40 @@ test("asks once for each pair of connections, and again when the person says so"
   desk!.connect();
   await flush();
   expect(shelf!.of("hub.admit")).toHaveLength(3);
+});
+
+const waits = { state: "failed", message: "Wait a minute.", waitMs: 20 };
+
+test("waits when the hub says so, and joins by itself", async () => {
+  const all = testHub(["Shelf", "Desk"]);
+  const [shelf, desk] = all.computers;
+  const admit = shelf!.answers["hub.admit"]!;
+  shelf!.answers["hub.admit"] = () => waits;
+  await flush();
+  await all.hub.choose(shelf!.id);
+  await expect.poll(() => shelf!.of("hub.admit").length).toBeGreaterThan(2);
+  await expect.poll(() => [...all.hub.picture().waiting]).toEqual([desk!.id]);
+  expect(all.hub.picture().problems.size).toBe(0);
+  shelf!.answers["hub.admit"] = admit;
+  await expect.poll(() => memberIds(shelf!.hub())).toEqual([desk!.id]);
+  await flush();
+  expect(all.hub.picture().waiting.size).toBe(0);
+});
+
+test("stops waiting for a hub that is turned off", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const all = testHub(["Shelf", "Desk"]);
+  const [shelf] = all.computers;
+  shelf!.answers["hub.admit"] = () => waits;
+  await vi.advanceTimersByTimeAsync(0);
+  await all.hub.choose(shelf!.id);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(all.hub.picture().waiting.size).toBe(1);
+  await all.hub.choose(null);
+  expect(all.hub.picture().waiting.size).toBe(0);
+  await vi.advanceTimersByTimeAsync(10 * waits.waitMs);
+  expect(shelf!.of("hub.admit")).toHaveLength(1);
 });
 
 test("a removed computer stays away until the person adds it, also from the next hub", async () => {

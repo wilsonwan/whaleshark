@@ -116,6 +116,9 @@ internal fun hubNames(hub: String, known: List<NamedComputer>, state: HubState?)
         .map { (computer, name) -> NamedComputer(computer, name) }
         .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
 
+private const val WAITING_FOR_HUB =
+    "Waiting for the hub. It takes no new connections for a moment, then this goes on by itself."
+
 private fun place(
     computer: NamedComputer,
     hub: HubState?,
@@ -132,6 +135,8 @@ private fun place(
         id in picture.joining -> HubPlace(computer, "Joining…", member = isMember)
         problem != null ->
             HubPlace(computer, "Could not join", problem, retry = true, member = isMember)
+        id in picture.waiting || (link?.state == HubLink.NEW && link.message != null) ->
+            HubPlace(computer, WAITING_FOR_HUB, member = isMember)
         id in picture.old ->
             HubPlace(computer, "Its server is too old to join", member = isMember, old = true)
         link != null && link.state != HubLink.NEW && link.state != HubLink.REACHED ->
