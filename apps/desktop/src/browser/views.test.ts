@@ -1123,7 +1123,7 @@ async function filmed(began: Promise<void> = Promise.resolve()) {
     close: vi.fn<() => void>(),
   };
   filmPage.mockReturnValue(page);
-  const line = { send: async () => {}, ended: vi.fn<FilmedLine["ended"]>() };
+  const line = { send: async () => {}, stopped: vi.fn(), ended: vi.fn<FilmedLine["ended"]>() };
   const begin = (signal?: AbortSignal) => guest.film(line, signal)!;
   const isHeld = () => page.hold.mock.lastCall?.[0];
   return { ...guest, page, line, begin, isHeld, flushed: () => done.resolve() };
@@ -1153,7 +1153,7 @@ test("the page that is shared for use is filmed in the pixels of its screen, and
 
 test("a page that is shared for reading only is never filmed", async () => {
   const { film } = await shown();
-  expect(film({ send: async () => {}, ended: vi.fn() })).toBeUndefined();
+  expect(film({ send: async () => {}, stopped: vi.fn(), ended: vi.fn() })).toBeUndefined();
   expect(filmPage).not.toHaveBeenCalled();
 });
 
@@ -1171,6 +1171,32 @@ test("one press of the person stops the film, whatever the page shows by then", 
   await tick();
   expect(line.ended).toHaveBeenCalledExactlyOnceWith("person");
   expect(b.last().sharing).toBe("shared");
+});
+
+test("the person's stop takes precedence while the agent's last pictures are sent", async () => {
+  const { b, page, line, begin, flushed } = await filmed();
+  const end = await begin();
+  end();
+  await b.command("stopFilm");
+  expect(line.stopped).toHaveBeenCalledOnce();
+  expect(page.finish).toHaveBeenCalledOnce();
+  expect(line.ended).not.toHaveBeenCalled();
+  flushed();
+  await tick();
+  expect(line.ended).toHaveBeenCalledExactlyOnceWith("person");
+});
+
+test("stop reaches the share before unsharing can discard the last pictures", async () => {
+  const { b, line, begin, flushed } = await filmed();
+  await begin();
+  await b.command("stopFilm");
+  expect(line.stopped).toHaveBeenCalledOnce();
+  await b.command("unshare");
+  await b.command("share", { agent: "fixture", actions: true });
+  flushed();
+  await tick();
+  expect(b.last().sharing).toBe("shared");
+  expect(line.ended).not.toHaveBeenCalled();
 });
 
 test("a press on stop while the film begins counts too", async () => {

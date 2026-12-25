@@ -48,7 +48,7 @@ interface Slot {
 }
 interface Film {
   page: PageFilm;
-  isEnding: boolean;
+  ending?: BrowserFilmEnding;
   finish: (reason: BrowserFilmEnding) => void;
 }
 interface View {
@@ -135,7 +135,7 @@ export function browsers(
       state: row.state,
       sharing: row.sharing,
       actions: row.actions,
-      filming: row.film && !row.film.isEnding ? true : undefined,
+      filming: row.film && !row.film.ending ? true : undefined,
       address: row.address,
       title: row.title,
       back: active && !!historyAddress(row, -1),
@@ -314,25 +314,28 @@ export function browsers(
     const size = { width: width * scaleFactor, height: height * scaleFactor };
     const page = filmPage(wc, size, line, () => film.finish("failed"));
     const finish = async (reason: BrowserFilmEnding) => {
-      if (film.isEnding) return;
-      film.isEnding = true;
+      const pending = film.ending;
+      if (pending && !(pending === "asked" && reason === "person")) return;
+      film.ending = reason;
+      if (reason === "person") line.stopped();
+      if (pending) return;
       if (current(row)) send(row);
       await page.finish();
       if (row.film !== film) return;
       row.film = undefined;
-      line.ended(reason);
+      line.ended(film.ending);
     };
-    const film: Film = { page, isEnding: false, finish: (reason) => void finish(reason) };
+    const film: Film = { page, finish: (reason) => void finish(reason) };
     row.film = film;
     send(row);
     const isBegun = await page.began.then(
       () => true,
       () => false,
     );
-    if (isBegun && !film.isEnding && row.film === film && !signal.aborted)
+    if (isBegun && !film.ending && row.film === film && !signal.aborted)
       return () => film.finish("asked");
     page.close();
-    if (film.isEnding) throw new BrowserReadError("not_allowed");
+    if (film.ending) throw new BrowserReadError("not_allowed");
     if (row.film === film) row.film = undefined;
     if (current(row)) send(row);
     throw new BrowserReadError();

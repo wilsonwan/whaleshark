@@ -13,8 +13,8 @@ import type { ClientRequester } from "./connection.ts";
 import { MethodError } from "./method-error.ts";
 import {
   RecordingRefused,
+  type BrowserFilmTarget,
   type Filmed,
-  type FilmTarget,
   type RecordingEnd,
 } from "./recordings/recordings.ts";
 import type { Sessions } from "./sessions.ts";
@@ -26,6 +26,7 @@ interface Share {
   actions: boolean;
   document?: string;
   pending?: AbortController;
+  awaitingEnd?: { transfer: number; stoppedByPerson: () => void };
   film?: { transfer: number; end: (why?: RecordingEnd) => void };
 }
 
@@ -173,7 +174,7 @@ export class BrowserShares {
   /** Films the page that is shared for use, until the target is told that it ended or `stop`. */
   film(
     session: string,
-    target: FilmTarget,
+    target: BrowserFilmTarget,
     signal: AbortSignal,
     approve: (active: AbortSignal) => Promise<unknown>,
     check: () => void,
@@ -214,6 +215,7 @@ export class BrowserShares {
         requested.ask();
         requested.close();
         isOver();
+        if (why === "person") target.stoppedByPerson();
         if (why) target.ended(why);
       };
       const film = { transfer: requested.transfer, end };
@@ -226,7 +228,11 @@ export class BrowserShares {
         throw error;
       }
       return {
-        stop: () => end(),
+        stop: () => {
+          if (route.film !== film) return;
+          route.awaitingEnd = { transfer: film.transfer, stoppedByPerson: target.stoppedByPerson };
+          end();
+        },
         poster: async () => {
           if (route.film === film) requested.ask();
           await over;
@@ -240,9 +246,14 @@ export class BrowserShares {
     { transfer, reason }: ParsedParams<"browser.filmEnded">,
     requester?: ClientRequester,
   ): Record<string, never> {
-    for (const route of this.#routes.values())
-      if (route.requester === requester && route.film?.transfer === transfer)
-        route.film.end(filmEnds[reason]);
+    for (const route of this.#routes.values()) {
+      if (route.requester !== requester) continue;
+      if (route.film?.transfer === transfer) route.film.end(filmEnds[reason]);
+      else if (route.awaitingEnd?.transfer === transfer) {
+        if (reason === "person") route.awaitingEnd.stoppedByPerson();
+        route.awaitingEnd = undefined;
+      }
+    }
     return {};
   }
 
