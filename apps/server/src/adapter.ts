@@ -417,8 +417,9 @@ export type ConversationPoint = { before: string } | { after: string };
 
 export type SubagentStop = { outcome: "stopped" } | { outcome: "failed"; text: string };
 
+/** `notice` tells people what the agent had to stop for the switch. */
 export type ModeSwitch =
-  | { outcome: "switched" }
+  | { outcome: "switched"; notice?: string }
   | { outcome: "refused"; text: string }
   | { outcome: "failed"; text: string };
 

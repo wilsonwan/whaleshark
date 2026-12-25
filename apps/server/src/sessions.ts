@@ -1199,21 +1199,27 @@ export class Sessions implements ToolSessions {
   }
 
   #switchMode(live: Live, mode: PermissionMode, loweringChild = false) {
+    let notice: string | undefined;
     return this.#switch(live, {
       kind: "mode",
       value: mode,
       target: `the mode ${mode}`,
       run: async (adapter) => {
-        if (!loweringChild) return adapter.setMode(mode);
         const text = "The agent could not lower the subagent’s permission mode";
         try {
           const result = await adapter.setMode(mode);
-          return result.outcome === "switched" ? result : { outcome: result.outcome, text };
-        } catch {
+          if (result.outcome === "switched") notice = result.notice;
+          else if (loweringChild) return { outcome: result.outcome, text };
+          return result;
+        } catch (error) {
+          if (!loweringChild) throw error;
           return { outcome: "failed", text };
         }
       },
-      store: () => this.#storeMode(live, mode),
+      store: () => {
+        this.#storeMode(live, mode);
+        if (notice) this.#notice(live, notice);
+      },
       refused: (text) => {
         this.#options.modes.narrow(live.record.agent, mode, text);
         return new MethodError(errorCode.modeUnavailable, text);

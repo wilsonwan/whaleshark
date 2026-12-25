@@ -229,6 +229,7 @@ async function serve() {
     }
     if (pathname === "/api/provider") return json({ data: [{ id: "test", name: "Test Cloud" }] });
     if (pathname === "/api/command") return json({ data: commands });
+    if (req.method === "GET" && pathname === "/api/session") return json({ data: [], cursor: {} });
     if (pathname === `/api/experimental/session/${session?.id}/context/usage`)
       return json({
         data: {
