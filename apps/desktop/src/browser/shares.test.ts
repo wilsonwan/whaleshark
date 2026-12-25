@@ -5,6 +5,7 @@ import {
   type BrowserReadParams,
   type BrowserReadResult,
 } from "@whaleshark/protocol";
+import type { FilmedLine } from "./shares";
 import { ServerConnection } from "../server-connection";
 import { FakeSocket } from "../fake-socket";
 
@@ -323,5 +324,83 @@ test("a text-only share refuses outline before calling the installed reader", as
   await settle();
   expect(peer.read).not.toHaveBeenCalled();
   expect(peer.socket.received.at(-1)).toMatchObject({ error: { code: "not_allowed" } });
+  peer.connection.close();
+});
+
+async function filming(features = ["clientRequests", "browserActions", "browserFilm"]) {
+  const peer = await setup(features);
+  await peer.agents(true);
+  const act = vi.fn();
+  const finish = vi.fn<() => void>();
+  const film = vi.fn(async (_line: FilmedLine, _signal: AbortSignal) => finish);
+  const stop = peer.connection.browser!(session, "fixture", peer.read, peer.update, act, film)!;
+  const { generation } = peer.params();
+  peer.reply({});
+  await settle();
+  const ask = async (id: number, transfer: number, owned = generation) => {
+    peer.socket.send({
+      type: "request",
+      id,
+      method: "browser.film",
+      params: { session, generation: owned, transfer },
+    });
+    await settle();
+    return peer.socket.received.at(-1);
+  };
+  return { ...peer, ask, film, finish, stop, line: () => film.mock.lastCall![0] };
+}
+
+test("a film goes to its transfer, and ends when the agent asks and when the page ends it", async () => {
+  const peer = await filming();
+  expect(await peer.ask(1, 5_000, "0".repeat(32))).toMatchObject({
+    error: { code: "browser_not_shared" },
+  });
+  expect(await peer.ask(2, 5_000)).toEqual({ type: "reply", id: 2, result: {} });
+  await peer.line().send(new Uint8Array([1, 2]));
+  expect(peer.socket.frames).toEqual([{ transfer: 5_000, data: new Uint8Array([1, 2]) }]);
+  const end = (transfer: number) =>
+    peer.socket.send({ type: "event", name: "browser.endFilm", data: { transfer } });
+  end(4_999);
+  expect(peer.finish).not.toHaveBeenCalled();
+  end(5_000);
+  expect(peer.finish).toHaveBeenCalledOnce();
+  peer.line().ended("asked");
+  peer.line().ended("person");
+  expect(peer.last()).toMatchObject({
+    method: "browser.filmEnded",
+    params: { transfer: 5_000, reason: "asked" },
+  });
+  expect(peer.socket.requests().filter(({ method }) => method === "browser.filmEnded")).toEqual([
+    peer.last(),
+  ]);
+  await peer.line().send(new Uint8Array([3]));
+  expect(peer.socket.frames).toHaveLength(1);
+  peer.connection.close();
+});
+
+test("no picture leaves the app once the person shares no more", async () => {
+  const peer = await filming();
+  await peer.ask(1, 5_000);
+  peer.stop();
+  await peer.line().send(new Uint8Array([1]));
+  peer.line().ended("person");
+  expect(peer.socket.frames).toEqual([]);
+  expect(peer.last().method).toBe("browser.announce");
+  peer.connection.close();
+});
+
+test("a film that does not begin tells no reason of its own", async () => {
+  const peer = await filming();
+  peer.film.mockRejectedValueOnce(new Error("private"));
+  const answer = await peer.ask(1, 5_000);
+  expect(answer).toMatchObject({ error: { code: "browser_unavailable" } });
+  expect(JSON.stringify(answer)).not.toContain("private");
+  peer.connection.close();
+});
+
+test("a server that did not offer films cannot ask for one", async () => {
+  const peer = await filming(["clientRequests", "browserActions"]);
+  expect(await peer.ask(1, 5_000)).toMatchObject({ error: { code: "unsupported" } });
+  expect(peer.film).not.toHaveBeenCalled();
   peer.connection.close();
 });

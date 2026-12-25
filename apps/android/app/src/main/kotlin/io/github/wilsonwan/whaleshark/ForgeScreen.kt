@@ -266,7 +266,9 @@ internal fun ForgeScreen(
             ) {
                 if (!frame.wide || whole) {
                     status()
-                    ForgeStatus(store, view, Part.ACCOUNT, online)
+                    Column(Modifier.padding(horizontal = pageEdge)) {
+                        ForgeStatus(store, view, Part.ACCOUNT, online)
+                    }
                 }
                 actions()
                 if (view.form == null) {
@@ -306,6 +308,8 @@ private fun ForgeHint(tab: ForgeTab) =
     }
 
 private val hintSize = Modifier.fillMaxHeight()
+
+internal val pageEdge = 20.dp
 
 /** The tab's items as they read inside a sentence. */
 internal val ForgeTab.items

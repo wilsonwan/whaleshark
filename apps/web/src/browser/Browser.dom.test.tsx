@@ -510,6 +510,43 @@ test("a pending share can always be turned off and the renderer cannot choose a 
   expect(screen.getByText(/Could not start sharing/)).toBeTruthy();
 });
 
+test("the pane says that the page is recorded, and one press stops it", async () => {
+  let emit!: (event: unknown) => void;
+  const request = vi.fn(async (args: { action: string }) =>
+    args.action === "list" ? snapshot : undefined,
+  );
+  const { user } = await startPane({
+    request,
+    onChange: () => {},
+    onView(fn: typeof emit) {
+      emit = fn;
+    },
+  });
+  const current = {
+    ...target,
+    view: 1,
+    load: 2,
+    state: "loaded",
+    title: "",
+    address: "http://127.0.0.1:5173/",
+    back: false,
+    forward: false,
+    sharing: "shared",
+    actions: true,
+  };
+  act(() => emit(current));
+  expect(screen.queryByText("Recording")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Stop recording" })).toBeNull();
+  act(() => emit({ ...current, filming: true }));
+  expect(screen.getByText("Recording").getAttribute("role")).toBe("status");
+  await user.click(button("Stop recording"));
+  expect(request).toHaveBeenLastCalledWith({ ...target, action: "stopFilm", view: 1, load: 2 });
+  act(() => emit({ ...current, filming: "yes" }));
+  expect(screen.getByText("Recording")).toBeTruthy();
+  act(() => emit(current));
+  expect(screen.queryByText("Recording")).toBeNull();
+});
+
 test("sample sharing starts off, stays marked across tab switches until Space turns it off, and a change of mode or agent ends it for good", async () => {
   const { user, workspace } = await start(undefined, "s06");
   const toggle = () => screen.getByRole("switch", { name: "Share with agent" });

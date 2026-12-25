@@ -141,14 +141,15 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                 onClick = store::refresh,
             )
     }
-    if (view.form == null) {
-        view.anchor?.let {
-            Box(Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState())) {
-                Announcement(it.label())
+    if (view.form == null)
+        Column(Modifier.padding(horizontal = pageEdge)) {
+            view.anchor?.let {
+                Box(Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState())) {
+                    Announcement(it.label())
+                }
             }
+            Status()
         }
-        Status()
-    }
     if (view.full) {
         val forms by store.work.drafts.collectAsState()
         AlertDialog(
@@ -303,15 +304,19 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
     }
 }
 
-private class FormInput(val store: ForgeStore, val key: FormKey, val visit: Long) {
+private class FormInput(val store: ForgeStore, val form: ForgeForm, val visit: Long) {
+    private val key
+        get() = form.key
+
+    fun latest() = store.state.value.takeIf { it.visit == visit }?.form?.takeIf { it.key == key }
+
     fun readOnly(tag: String) =
         store.state.value.form?.sent == true ||
             tag.startsWith("pending-") && store.work.pending.value.any { it.conflicts(key.place) }
 
     fun apply(change: ForgeForm.() -> ForgeForm) {
-        val current = store.state.value
-        val form = current.form ?: return
-        if (current.visit == visit && form.key == key) store.update(form, form.change())
+        val form = latest() ?: return
+        store.update(form, form.change())
     }
 }
 
@@ -320,15 +325,16 @@ private fun WriteField(
     input: FormInput,
     label: String,
     tag: String,
-    value: String,
+    read: ForgeForm.() -> String,
     limit: Int,
     lines: Boolean = false,
     change: ForgeForm.(String) -> ForgeForm,
 ) {
-
+    val value = input.form.read()
     val state = remember { TextFieldState(value) }
     LaunchedEffect(value) {
-        if (state.text.toString() != value) state.setTextAndPlaceCursorAtEnd(value)
+        val latest = input.latest()?.read() ?: return@LaunchedEffect
+        if (state.text.toString() != latest) state.setTextAndPlaceCursorAtEnd(latest)
     }
     OutlinedTextField(
         state,
@@ -374,7 +380,7 @@ private fun WriteField(
 
 @Composable
 private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: Boolean) {
-    val input = FormInput(store, form.key, view.visit)
+    val input = FormInput(store, form, view.visit)
     fun edit(next: ForgeForm) = store.update(form, next)
     val action = form.action
     val pull = view.selection.pull?.takeIf { form.place.tab == ForgeTab.PULLS }
@@ -486,7 +492,7 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
                         input,
                         "Pending comment ${i+1}",
                         tag,
-                        pending.line.body,
+                        { lines.getOrNull(i)?.line?.body.orEmpty() },
                         ProtocolLimits.MAX_FORGE_COMMENT_LENGTH,
                         true,
                     ) { text ->
@@ -540,7 +546,7 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
             input,
             if (merge) "Merge title (optional)" else "Title",
             "title",
-            form.title,
+            { title },
             256,
         ) {
             copy(title = it)
@@ -591,7 +597,7 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
                     else -> "Body"
                 },
                 "body",
-                form.body,
+                { body },
                 if (comment) ProtocolLimits.MAX_FORGE_COMMENT_LENGTH else 65536,
                 true,
             ) {
@@ -630,8 +636,8 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
                 ForgeOperation.ADD -> "Child issue"
                 else -> "Duplicate of"
             }
-        WriteField(input, label, "number", form.related, 10) { copy(related = it) }
-        WriteField(input, "Search issues", "search", form.searches["issue"].orEmpty(), 256) {
+        WriteField(input, label, "number", { related }, 10) { copy(related = it) }
+        WriteField(input, "Search issues", "search", { searches["issue"].orEmpty() }, 256) {
             copy(searches = searches + ("issue" to it))
         }
         Action("Search issues", "find-issue", enabled = enabled) { store.related(form) }
@@ -672,11 +678,17 @@ private fun Choices(
             )
         edit(if (people) next.copy(assignees = values) else next.copy(labels = values))
     }
-    WriteField(input, "Find ${field.label.lowercase()}", "find-$field", query, max) {
+    WriteField(
+        input,
+        "Find ${field.label.lowercase()}",
+        "find-$field",
+        { searches[field.name].orEmpty() },
+        max,
+    ) {
         copy(searches = searches + (field.name to it))
     }
     if (milestone) {
-        WriteField(input, "Milestone number", "milestone", form.milestone, 10) {
+        WriteField(input, "Milestone number", "milestone", { this.milestone }, 10) {
             copy(milestone = it)
         }
         LazyRow {

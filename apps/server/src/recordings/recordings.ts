@@ -21,6 +21,7 @@ import {
 import { z } from "zod";
 import { preparePrivateFolder } from "../backup.ts";
 import type { AgentDevices } from "../devices/agent-devices.ts";
+import type { FilmSink } from "../devices/devices.ts";
 import type { ScreenSize } from "../devices/scrcpy-stream.ts";
 import {
   createPartial,
@@ -45,8 +46,32 @@ const wordMs = 400;
 const charactersPerWord = 6;
 const shortestSentenceMs = 1_000;
 
-/** What ended a recording before the agent did. */
-export type RecordingEnd = "time" | "size" | "device" | "turn";
+/**
+ * What ended a recording before the agent did. For the browser: the person pressed stop, it is
+ * shared no more, the desktop app is gone, or it gave no more pictures.
+ */
+export type RecordingEnd =
+  | "time"
+  | "size"
+  | "device"
+  | "turn"
+  | "person"
+  | "share"
+  | "app"
+  | "browser";
+
+/** Takes what is filmed. */
+export interface FilmTarget extends Pick<FilmSink, "size" | "picture"> {
+  /** The last call, and not after the film was stopped. */
+  ended(why: RecordingEnd): void;
+}
+
+/** A film that runs. */
+export interface Filmed {
+  stop(): void;
+  /** A JPEG of its last moment. It may end the film. */
+  poster(): Promise<Buffer | undefined>;
+}
 
 interface Video extends ScreenSize {
   /** In bytes. */
@@ -111,13 +136,12 @@ interface Running {
   times: PictureTimes;
   size: ScreenSize | undefined;
   needsFull: boolean;
-  device: string | undefined;
   startedAt: number | undefined;
   sentences: ProofSentence[];
   /** What goes on when it begins or ends. */
   waiting: Set<() => void>;
   timer: unknown;
-  stopFilm: () => void;
+  film: Filmed | undefined;
   state: "open" | "closing" | "written" | "dropped";
   finished: Promise<Recording> | undefined;
 }
@@ -128,12 +152,14 @@ export function spokenMs(text: string): number {
   return Math.max(shortestSentenceMs, Math.round(words * wordMs));
 }
 
-/** The videos that agents make of devices. One that nobody took is kept for a day. */
+/** The videos that agents make. One that nobody took is kept for a day. */
 export class Recordings {
   readonly #options: RecordingsOptions;
   readonly #folder: string;
   /** Each until the agent was told how it ended. */
   readonly #running = new Map<string, Running>();
+  /** Whose film of the browser the person stopped in the turn that runs. */
+  readonly #stoppedByPerson = new Set<string>();
   #stopPrune?: () => void;
 
   constructor(options: RecordingsOptions) {
@@ -160,32 +186,66 @@ export class Recordings {
     device: string | undefined,
     signal: AbortSignal,
   ): Promise<{ device: Device; before: Recording | undefined }> {
+    let filmed: Device | undefined;
+    const before = await this.#start(
+      session,
+      async (target) => {
+        const { devices } = this.#options;
+        const { device: found, stop } = await devices().film(
+          { session, device },
+          { ...target, ended: () => target.ended("device") },
+        );
+        filmed = found;
+        return { stop, poster: () => devices().poster(found.id) };
+      },
+      "The device sent no picture of its screen. A phone sends none while its screen is off.",
+      signal,
+    );
+    return { device: filmed!, before };
+  }
+
+  /** The same for the browser that a person shares, which `film` begins to film. */
+  async startBrowser(
+    session: string,
+    film: (target: FilmTarget) => Promise<Filmed>,
+    signal: AbortSignal,
+  ): Promise<Recording | undefined> {
+    if (this.#stoppedByPerson.has(session))
+      throw new RecordingRefused(
+        "The person stopped the film of the browser. Do not film it again in this turn, unless they ask for it in a new message.",
+      );
+    return this.#start(
+      session,
+      film,
+      "The browser sent no picture of its page. It sends none while the person does not see the page.",
+      signal,
+    );
+  }
+
+  async #start(
+    session: string,
+    film: (target: FilmTarget) => Promise<Filmed>,
+    noPicture: string,
+    signal: AbortSignal,
+  ): Promise<Recording | undefined> {
     const earlier = this.#running.get(session);
     if (earlier && !earlier.finished)
       throw new RecordingRefused("A recording of yours runs already. End it with record_stop.");
     const running = this.#open(session);
     try {
-      const { device: found, stop } = await this.#options.devices().film(
-        { session, device },
-        {
-          size: (size) => {
-            running.size = size;
-            running.needsFull = true;
-          },
-          picture: (picture) => this.#take(running, picture),
-          ended: () => this.#end(running, "device"),
+      running.film = await film({
+        size: (size) => {
+          running.size = size;
+          running.needsFull = true;
         },
-      );
-      running.stopFilm = stop;
-      running.device = found.id;
-      if (running.state !== "open") stop();
+        picture: (picture) => this.#take(running, picture),
+        ended: (why) => this.#end(running, why),
+      });
+      if (running.state !== "open") running.film.stop();
       else if (running.startedAt === undefined) await this.#wait(running, firstPictureMs, signal);
       signal.throwIfAborted();
-      if (running.startedAt === undefined)
-        throw new RecordingRefused(
-          "The device sent no picture of its screen. A phone sends none while its screen is off.",
-        );
-      return { device: found, before: await earlier?.finished?.catch(() => undefined) };
+      if (running.startedAt === undefined) throw new RecordingRefused(noPicture);
+      return await earlier?.finished?.catch(() => undefined);
     } catch (error) {
       this.#drop(running);
       if (this.#running.get(session) === running) this.#running.delete(session);
@@ -246,6 +306,7 @@ export class Recordings {
   turnEnded(session: string): void {
     const running = this.#running.get(session);
     if (running) this.#end(running, "turn");
+    this.#stoppedByPerson.delete(session);
   }
 
   /** The files of a recording of that session, which stay where they are until `forget`. */
@@ -277,6 +338,7 @@ export class Recordings {
       const running = this.#running.get(session);
       if (running) this.#drop(running);
       this.#running.delete(session);
+      this.#stoppedByPerson.delete(session);
       this.#remove(this.#folderOf(session));
     }
   }
@@ -312,12 +374,11 @@ export class Recordings {
       times: new PictureTimes(clock),
       size: undefined,
       needsFull: true,
-      device: undefined,
       startedAt: undefined,
       sentences: [],
       waiting: new Set(),
       timer: undefined,
-      stopFilm: () => {},
+      film: undefined,
       state: "open",
       finished: undefined,
     };
@@ -383,6 +444,7 @@ export class Recordings {
   /** Ends it before the agent does. */
   #end(running: Running, why: RecordingEnd): void {
     if (running.state !== "open") return;
+    if (why === "person") this.#stoppedByPerson.add(running.session);
     if (running.startedAt === undefined) this.#drop(running);
     else this.#finish(running, why).catch(() => {});
   }
@@ -413,7 +475,7 @@ export class Recordings {
     const { clock, log } = this.#options;
     const poster = await this.#poster(running);
     if (running.state === "dropped") throw new RecordingRefused("The recording was removed.");
-    running.stopFilm();
+    running.film?.stop();
     try {
       const size = writer.end(duration);
       const sentences = running.sentences.filter(({ at }) => at < duration);
@@ -440,15 +502,13 @@ export class Recordings {
   }
 
   /** The film goes on meanwhile, as a device answers only while it is followed. */
-  async #poster({ device }: Running): Promise<Buffer | undefined> {
-    const { clock, devices } = this.#options;
+  async #poster({ film }: Running): Promise<Buffer | undefined> {
+    const { clock } = this.#options;
     let timer: unknown;
     const late = new Promise<undefined>((resolve) => {
       timer = clock.setTimeout(() => resolve(undefined), posterMs);
     });
-    const taken = devices()
-      .poster(device!)
-      .catch(() => undefined);
+    const taken = film?.poster().catch(() => undefined);
     const poster = await Promise.race([taken, late]);
     clock.clearTimeout(timer);
     return poster;
@@ -459,7 +519,7 @@ export class Recordings {
     if (running.state === "written" || running.state === "dropped") return;
     running.state = "dropped";
     this.#options.clock.clearTimeout(running.timer);
-    running.stopFilm();
+    running.film?.stop();
     closeSync(running.fd);
     this.#remove(this.#fileOf(running, "partial"));
     this.#remove(this.#fileOf(running, "poster"));

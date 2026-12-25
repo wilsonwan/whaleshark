@@ -3,9 +3,13 @@ package io.github.wilsonwan.whaleshark.forge
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.MachineLink
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 enum class ForgeOperation(
     val label: String,
@@ -104,6 +108,10 @@ data class ForgeForm(
     internal val protectedWrites: Set<List<Byte>> = emptySet(),
     internal val draftId: Long = 0,
 ) {
+    /** Whether the person wrote or chose something here, and did not only open the form. */
+    internal val touched
+        get() = revision != draftId || lines.isNotEmpty()
+
     val needsDraft
         get() = action.draft && !(place.tab == ForgeTab.PULLS && action == ForgeOperation.CLOSE)
 
@@ -144,6 +152,8 @@ data class ForgeForm(
                 }
 
     fun problem(issue: ForgeDetail?): String? {
+        if (sent)
+            return "This change may have happened. Check the issues before starting a new draft."
         for ((field, error) in refusals) {
             if (
                 action == ForgeOperation.CLOSE &&
@@ -255,7 +265,29 @@ internal constructor(
 class ForgeWork {
     private val entries = MutableStateFlow<Map<FormKey, ForgeForm>>(emptyMap())
     val drafts = entries.asStateFlow()
-    internal val recent = mutableSetOf<Pair<FormKey, kotlinx.serialization.json.JsonObject>>()
+
+    private class Away(val row: JsonObject, private val form: ForgeForm? = null) {
+        val machine
+            get() = row.machine
+
+        val aside
+            get() = row["aside"] == JsonPrimitive(true)
+
+        fun aside(aside: Boolean) = Away(JsonObject(row + ("aside" to JsonPrimitive(aside))), form)
+
+        fun at(link: MachineLink, epoch: String) =
+            if (form == null) row.form(link, epoch)
+            else
+                form.copy(
+                    key = form.key.copy(place = form.place.copy(machine = link, epoch = epoch))
+                )
+    }
+
+    private val away = MutableStateFlow<List<Away>>(emptyList())
+    private val dispatched = mutableMapOf<Place, ForgeForm>()
+    private val unanswered = mutableMapOf<FormKey, ForgeForm>()
+    private val names = mutableMapOf<MachineLink, String>()
+    internal val recent = mutableSetOf<Pair<FormKey, JsonObject>>()
 
     internal fun reversed(key: FormKey): Boolean {
         if (key.place.tab != ForgeTab.PULLS) return false
@@ -314,27 +346,132 @@ class ForgeWork {
     }
 
     fun discard(form: ForgeForm) {
-        if (entries.value[form.key] === form) entries.value = entries.value - form.key
+        if (entries.value[form.key] !== form) return
+        entries.value = entries.value - form.key
+        if (form.lines.isNotEmpty()) names.keys.toList().forEach { retire(it) }
     }
 
-    internal fun start(place: Place) {
-        sending.value += place
+    /** Puts the reviews of this project for another sign-in or repository away until it is back. */
+    internal fun matchReviews(place: Place) {
+        val name = names[place.machine] ?: return
+        fun ours(other: Place) =
+            other.machine === place.machine && other.projectPath == place.projectPath
+        fun back(waiting: Away) =
+            waiting.aside &&
+                waiting.machine == name &&
+                waiting.at(place.machine, place.epoch)?.place?.let {
+                    ours(it) && it.destination == place.destination
+                } == true
+        val stray =
+            entries.value.values.filter {
+                it.lines.isNotEmpty() && ours(it.place) && it.place.destination != place.destination
+            }
+        if (stray.isEmpty() && away.value.none(::back)) return
+        away.value =
+            away.value.map { if (back(it)) it.aside(false) else it } +
+                stray.mapNotNull { putAway(it)?.aside(true) }
+        entries.value = entries.value - stray.map { it.key }.toSet()
+        names.keys.toList().forEach { retire(it) }
+    }
+
+    internal fun start(form: ForgeForm) {
+        dispatched[form.place] = form
+        sending.value += form.place
     }
 
     internal fun finish(place: Place) {
+        dispatched -= place
         sending.value -= place
     }
 
+    internal fun unanswered(form: ForgeForm) {
+        unanswered[form.key] = form
+    }
+
+    /** Tells of each change of what [kept] gives. */
+    val changes: Flow<Unit> = combine(entries, away, sending) { _, _, _ -> }
+
+    /** Every form with something in it, to keep on the phone and give to [load] again. */
+    fun kept() = (away.value + entries.value.values.mapNotNull(::putAway)).map { it.row }
+
+    private fun putAway(form: ForgeForm): Away? {
+        val name = names[form.place.machine]?.takeIf { form.touched } ?: return null
+        val safe = form.perhapsSent()
+        return Away(safe.kept(name), safe)
+    }
+
+    private fun ForgeForm.perhapsSent(): ForgeForm {
+        val last =
+            dispatched[place]?.takeIf { it.key == key }
+                ?: unanswered[key]?.takeIf { it.draftId == draftId }
+                ?: return this
+        val same = copy(revision = last.revision) == last
+        return when {
+            same || lines.isNotEmpty() -> copy(sent = true)
+            place.tab == ForgeTab.PULLS ->
+                copy(protectedWrites = protectedWrites + setOf(last.fingerprint()))
+            else -> this
+        }
+    }
+
+    fun load(kept: List<JsonObject>) {
+        away.value = kept.filter { it.machine != null }.map { Away(it) } + away.value
+        names.keys.toList().forEach { retire(it) }
+    }
+
+    /** Brings the forms of [name] to [machine], its connection from now on. */
+    fun follow(machine: MachineLink, name: String) {
+        names[machine] = name
+        retire(machine)
+    }
+
+    fun removeMachine(name: String) {
+        away.value = away.value.filterNot { it.machine == name }
+    }
+
+    /** Moves the forms of [machine] to the current epoch, and drops those of projects that left. */
     fun retire(machine: MachineLink, removed: Boolean = false) {
-        entries.value =
-            entries.value.filterKeys {
-                it.place.machine !== machine || !removed && it.place.current()
-            }
+        val epoch = if (removed) null else machine.directory.snapshot.value.cursor?.epoch
+        val (its, others) = entries.value.entries.partition { it.key.place.machine === machine }
+        val old = its.map { it.value }.filterNot { !removed && it.place.current() }
+        away.value += old.mapNotNull(::putAway)
+        val staying = (others + its).map { it.toPair() }.toMap() - old.map { it.key }.toSet()
+        entries.value = if (epoch == null) staying else staying + returning(machine, epoch, staying)
+        unanswered.keys.removeAll { it.place.machine === machine && !it.place.current() }
         mergeMethods.keys.removeAll { it.machine === machine && (removed || !it.current()) }
         if (removed) {
             sending.value = sending.value.filterNot { it.machine === machine }.toSet()
+            dispatched.keys.removeAll { it.machine === machine }
             cooling.value -= machine
+            names -= machine
         }
+    }
+
+    private fun returning(
+        machine: MachineLink,
+        epoch: String,
+        staying: Map<FormKey, ForgeForm>,
+    ): Map<FormKey, ForgeForm> {
+        val name = names[machine]
+        if (away.value.none { it.machine == name }) return emptyMap()
+        var reviewing = staying.values.any { it.lines.isNotEmpty() }
+        val back = mutableMapOf<FormKey, ForgeForm>()
+        away.value =
+            away.value.filter { waiting ->
+                if (waiting.machine != name) return@filter true
+                val form =
+                    waiting.at(machine, epoch)?.takeIf { it.place.current() } ?: return@filter false
+                val review = form.lines.isNotEmpty()
+                val own = staying[form.key]
+                val inUse =
+                    form.key in back ||
+                        own != null && (own.touched || stores.any { it.state.value.form === own })
+                if (waiting.aside || inUse || review && reviewing) return@filter true
+                reviewing = reviewing || review
+                back[form.key] = form.copy(draftId = ++version, revision = ++version)
+                false
+            }
+        return back
     }
 }
 

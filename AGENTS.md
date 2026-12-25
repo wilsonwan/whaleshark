@@ -32,6 +32,7 @@ All changes in this repository are made by AI coding agents. This file is the ro
 - Run commands from the repository root through `pnpm`. The root `package.json` defines them.
 - Before you open a pull request, `pnpm lint` must pass, and the tests of what you changed and of what uses it. Name them to `pnpm test`, for example `pnpm test apps/web/src/composer`. CI runs everything.
 - A pull request is ready when its checks on GitHub are green. Look at a failed one before you run it again.
+- Run `pnpm lint` and the named tests at the same time. For the server, name tests by prefix, for example `pnpm test apps/server/src/forge-`: imports cannot tell which tests a change needs.
 - `pnpm check`, which is `pnpm lint` and every test, also enforces this repository's mechanical rules: the lint rules in the root `vite.config.ts` and the repository rule tests under `scripts/`. A failure says what the rule is. Fix the cause; change a rule or its test only when the owner says to.
 - `pnpm check` leaves out a second group of slower tests, `*.deep.test.ts`. When you change code that has such a file beside it, also run `pnpm test:deep` with its path.
 - When a change can affect how the apps are built or how they start, also run `pnpm build` and then `pnpm smoke`. If `pnpm smoke` cannot start on the machine, say so in the pull request.
@@ -56,6 +57,7 @@ All changes in this repository are made by AI coding agents. This file is the ro
 - An app in `apps/` ships to users. A package in `packages/` is code that two or more apps use. Create a package only when a second app needs the code.
 - Shared code moves to a package.
 - Do not add a folder for a part that has no code yet.
+- A new protocol feature is announced in `packages/protocol/src/version.ts`. Add its name by hand to the full list of each side that announces it: `version.test.ts` for the server, `client.test.ts` for the apps, and `AnnouncedFeatures.kt` for the phone.
 - The web app runs in a plain browser. Anything that needs the desktop shell is reached through an interface the web app can run without.
 
 ### Comments

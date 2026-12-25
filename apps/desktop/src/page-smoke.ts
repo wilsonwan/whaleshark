@@ -1,3 +1,4 @@
+import { filmSmoke } from "./browser/film-smoke";
 import { browserSmoke } from "./browser/smoke";
 import { livePageSmoke } from "./page-live-smoke";
 import { pageShell, type Profile } from "./page-shell";
@@ -382,6 +383,7 @@ async function run() {
   watched = [];
   profiles.all.partition.protocol.unhandle(pageScheme);
   await livePageSmoke(step);
+  await filmSmoke(step);
   await browserSmoke(win, dns.tcp, step);
   dns.close();
   console.log("Agent page checks passed");

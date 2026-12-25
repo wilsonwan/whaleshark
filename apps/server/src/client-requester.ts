@@ -1,14 +1,18 @@
+import { randomInt } from "node:crypto";
 import {
   browserDeadlineMs,
+  browserFilmFeature,
   BrowserReadError,
   checkedBrowserResult,
   clientMethods,
   encodeMessage,
   maxBrowserCalls,
   maxBrowserMessageBytes,
+  maxUploadTransfer,
   readFailureCode,
   type BrowserActParams,
   type BrowserActResult,
+  type BrowserFilmParams,
   type BrowserReadParams,
   type BrowserReadResult,
   type Reply,
@@ -18,7 +22,18 @@ import {
   type VisualCheckParams,
   type VisualCheckResult,
 } from "@whaleshark/protocol";
-import type { Clock } from "./connection.ts";
+import type { Clock, Transfers } from "./connection.ts";
+
+export type FilmedShare = Omit<BrowserFilmParams, "transfer">;
+
+export interface RequestedFilm {
+  transfer: number;
+  began: Promise<unknown>;
+  /** Asks the client to end the film. It sends its last picture before it says that it did. */
+  ask(): void;
+  /** Takes no more data of it. */
+  close(): void;
+}
 
 export interface ClientRequester {
   readonly features: readonly string[];
@@ -28,6 +43,8 @@ export interface ClientRequester {
     dispatched?: () => void,
   ): Promise<BrowserActResult>;
   read(params: BrowserReadParams, signal: AbortSignal): Promise<BrowserReadResult>;
+  /** `take` gets the data of the film, each valid only during the call. */
+  film?(share: FilmedShare, take: (data: Uint8Array) => void, signal: AbortSignal): RequestedFilm;
   checkVisual?(params: VisualCheckParams, signal: AbortSignal): Promise<VisualCheckResult>;
 }
 
@@ -42,12 +59,19 @@ export class ClientRequests implements ClientRequester {
   readonly features: readonly string[];
   #clock: Clock;
   #write: (data: Uint8Array) => boolean;
+  #transfers: Pick<Transfers, "open" | "close">;
   #pending = new Map<number, Wait>();
   #next = 0;
   #closed = false;
 
-  constructor(features: readonly string[], clock: Clock, write: (data: Uint8Array) => boolean) {
+  constructor(
+    features: readonly string[],
+    clock: Clock,
+    write: (data: Uint8Array) => boolean,
+    transfers: Pick<Transfers, "open" | "close">,
+  ) {
     this.features = features;
+    this.#transfers = transfers;
     this.#clock = clock;
     this.#write = write;
   }
@@ -78,6 +102,25 @@ export class ClientRequests implements ClientRequester {
     );
   }
 
+  film(share: FilmedShare, take: (data: Uint8Array) => void, signal: AbortSignal): RequestedFilm {
+    if (this.#closed || !this.features.includes(browserFilmFeature)) throw new BrowserReadError();
+    let transfer: number;
+    do transfer = randomInt(maxUploadTransfer + 1, maxUploadTransfer * 2);
+    while (!this.#transfers.open(transfer, () => {}, take));
+    const begin = async () =>
+      this.#request("browser.film", { ...share, transfer }, signal, (value) =>
+        clientMethods["browser.film"].result.safeParse(value).success ? true : undefined,
+      );
+    return {
+      transfer,
+      began: begin(),
+      ask: () => {
+        this.#write(encodeMessage({ type: "event", name: "browser.endFilm", data: { transfer } }));
+      },
+      close: () => this.#transfers.close(transfer),
+    };
+  }
+
   async checkVisual(input: VisualCheckParams, signal: AbortSignal): Promise<VisualCheckResult> {
     return this.#request(
       "visual.check",
@@ -89,7 +132,7 @@ export class ClientRequests implements ClientRequester {
 
   #request<T>(
     method: keyof typeof clientMethods,
-    params: BrowserReadParams | BrowserActParams | VisualCheckParams,
+    params: BrowserReadParams | BrowserActParams | BrowserFilmParams | VisualCheckParams,
     signal: AbortSignal,
     check: (value: unknown) => T | undefined,
     dispatched?: () => void,

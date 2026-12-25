@@ -45,6 +45,16 @@ A desktop with a browser reader and a carrier that reports unsent bytes offers `
 - Each connection supports four shares and four simultaneous browser calls, one per pane. Both peers enforce a 15-second deadline starting at dispatch, after any one-use person approval. The server cancels outstanding work with `browser.cancel` carrying `{ id }`. This event only affects the matching reverse call. A missing share gives `browser_not_shared`, an inaccessible view gives `browser_unavailable`, excess calls give `limit_reached` and expiry gives `timed_out`.
 - Each browser message fits in 16 KiB including framing. A browser result fits in 8 KiB of JSON with at most 6,000 characters of text, 2,048 of URL and 120 of title. The reader examines at most 5,000 nodes and 1 MiB of UTF-8 text, including skipped offsets.
 
+### Films of a shared browser
+
+A desktop that can film the page it shares offers `browserFilm` next to `browserActions`. When both peers offer it, the server may call `browser.film` with `{ session, generation, transfer }` for a page that is shared with `actions: true`.
+
+- The server chooses a free transfer number from 2,147,483,648 on, so that it never meets one of an upload. An empty reply says that the film began.
+- The desktop then sends data frames on that transfer, with the same content as the [pictures of a device](#devices): a size, pictures in H.264, and now and then a picture that is a JPEG. The size stays the same for the whole film. A JPEG shows the page for the card of the film. The server keeps the newest one.
+- The film ends when the server sends `browser.endFilm` with `{ transfer }`, when the person stops it, or when it fails. The desktop sends what it still has, and then calls `browser.filmEnded` with `{ transfer, reason }`. The reason is `asked`, `person` or `failed`.
+- When the page is shared no more, and when the connection ends, the film ends at once and no `browser.filmEnded` follows.
+- A desktop sends no picture of a page that `browser.read` could not read at that moment.
+
 ### Checks of a visual
 
 An app that can draw a page of a session out of sight, and whose carrier reports unsent bytes, offers `visualChecks` in its hello. When both peers offer it, the server may call `visual.check` with `{ session, page, width, pictureHeight, scheme }`, whether or not `clientRequests` is in use. The app reads the page with `pages.read` and draws it with the protections and the style a visual has, without showing it.
@@ -2568,7 +2578,7 @@ A terminal has `id` (1 to 64 ASCII letters, digits and hyphens), `target`, `name
 Kind `0x02`. Its body is a transfer number, 4 bytes unsigned big-endian, from 1 to 4,294,967,295, then 1 to 1,048,576 bytes of data. A frame whose body is shorter than 5 bytes, has a transfer of 0, or holds more than 1,048,576 bytes of data is invalid. A receiver that does not know the kind skips it, as for any unknown kind. `encodeDataFrame` and `decodeDataBody` in `src/frame.ts` write and read it.
 
 - A client chooses a transfer number. It is unique among the connection's open transfers, and may be used again once its transfer ends. Two attaches on one connection with the same number, or an attach and an upload, the second is `invalid_params`.
-- The server sends data frames, and the client receives them. A server also takes a data frame from a client, on the transfer of an upload, see [Attachments](#attachments), and on the transfer of a [device](#devices). It skips any other data frame it receives, and one from a client on a terminal's transfer.
+- The server sends data frames, and the client receives them. A server also takes a data frame from a client, on the transfer of an upload, see [Attachments](#attachments), on the transfer of a [device](#devices) and on the transfer of a [film of a browser](#films-of-a-shared-browser). It skips any other data frame it receives, and one from a client on a terminal's transfer.
 - `ClientConnection` calls its `onData(transfer, data)` option with each data frame, in order with the events. A client without it skips data frames. With it, an invalid data frame is a protocol error.
 
 ### Attaching

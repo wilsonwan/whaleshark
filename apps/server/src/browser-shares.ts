@@ -1,5 +1,7 @@
 import {
   BrowserReadError,
+  browserFilmFeature,
+  DevicePictures,
   errorCode,
   maxBrowserCalls,
   type BrowserActInput,
@@ -9,6 +11,12 @@ import {
 } from "@whaleshark/protocol";
 import type { ClientRequester } from "./connection.ts";
 import { MethodError } from "./method-error.ts";
+import {
+  RecordingRefused,
+  type Filmed,
+  type FilmTarget,
+  type RecordingEnd,
+} from "./recordings/recordings.ts";
 import type { Sessions } from "./sessions.ts";
 import type { SessionClock } from "./timeline.ts";
 
@@ -18,7 +26,20 @@ interface Share {
   actions: boolean;
   document?: string;
   pending?: AbortController;
+  film?: { transfer: number; end: (why?: RecordingEnd) => void };
 }
+
+/** What the end of a film that the client tells means for the recording. */
+const filmEnds = { asked: undefined, person: "person", failed: "browser" } as const;
+
+/** Why the agent cannot film, for the agent. */
+const noFilm = {
+  readOnly:
+    "The person lets you read the browser but not use it, so you cannot film it. Ask them to share it again so that you can use it.",
+  tooOld:
+    "The desktop app of the person is too old to film its browser. Ask them to update Whaleshark on the computer where they share it.",
+  ending: "The film before this one is still ending. Try again in a moment.",
+} as const;
 
 const minute = 60_000;
 
@@ -87,6 +108,7 @@ export class BrowserShares {
     if (!route) return;
     this.#routes.delete(session);
     route.pending?.abort(new BrowserReadError(reason));
+    route.film?.end(reason === errorCode.browserUnavailable ? "app" : "share");
     this.#notice(session, false);
   }
 
@@ -146,6 +168,82 @@ export class BrowserShares {
         route.document = undefined;
       return result;
     });
+  }
+
+  /** Films the page that is shared for use, until the target is told that it ended or `stop`. */
+  film(
+    session: string,
+    target: FilmTarget,
+    signal: AbortSignal,
+    approve: (active: AbortSignal) => Promise<unknown>,
+    check: () => void,
+  ): Promise<Filmed> {
+    return this.#withShare(session, signal, async (route, active) => {
+      const { actions, requester, generation } = route;
+      if (!actions) throw new RecordingRefused(noFilm.readOnly);
+      if (!requester.film || !requester.features.includes(browserFilmFeature))
+        throw new RecordingRefused(noFilm.tooOld);
+      if (route.film) throw new RecordingRefused(noFilm.ending);
+      await approve(active);
+      active.throwIfAborted();
+      check();
+      const pictures = new DevicePictures();
+      let isOver = () => {};
+      const over = new Promise<void>((resolve) => {
+        isOver = resolve;
+      });
+      let poster: Buffer | undefined;
+      const requested = requester.film(
+        { session, generation },
+        (data) => {
+          try {
+            const got = pictures.receive(data);
+            if (!got) return;
+            if ("width" in got) target.size(got);
+            else if (got.isImage) poster = Buffer.from(got.bytes);
+            else target.picture(got);
+          } catch {
+            end("browser");
+          }
+        },
+        active,
+      );
+      const end = (why?: RecordingEnd) => {
+        if (route.film !== film) return;
+        route.film = undefined;
+        requested.ask();
+        requested.close();
+        isOver();
+        if (why) target.ended(why);
+      };
+      const film = { transfer: requested.transfer, end };
+      route.film = film;
+      try {
+        await requested.began;
+        active.throwIfAborted();
+      } catch (error) {
+        end();
+        throw error;
+      }
+      return {
+        stop: () => end(),
+        poster: async () => {
+          if (route.film === film) requested.ask();
+          await over;
+          return poster;
+        },
+      };
+    });
+  }
+
+  filmEnded(
+    { transfer, reason }: ParsedParams<"browser.filmEnded">,
+    requester?: ClientRequester,
+  ): Record<string, never> {
+    for (const route of this.#routes.values())
+      if (route.requester === requester && route.film?.transfer === transfer)
+        route.film.end(filmEnds[reason]);
+    return {};
   }
 
   async #withShare<T>(

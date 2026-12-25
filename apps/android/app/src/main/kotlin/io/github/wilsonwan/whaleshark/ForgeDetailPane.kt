@@ -230,15 +230,19 @@ internal fun ForgeDetailPane(
     }
     if (selection.log != null) {
         Column(Modifier.fillMaxSize()) {
-            ForgeStatus(store, view, Part.RUN, enabled)
-            ForgeStatus(store, view, Part.DETAIL, enabled)
+            Column(Modifier.padding(horizontal = pageEdge)) {
+                ForgeStatus(store, view, Part.RUN, enabled)
+                ForgeStatus(store, view, Part.DETAIL, enabled)
+            }
             LogPane(store, view, interactive)
         }
         return
     }
     if (selection.path != null) {
         Column(Modifier.fillMaxSize()) {
-            ForgeStatus(store, view, Part.DETAIL, enabled)
+            Column(Modifier.padding(horizontal = pageEdge)) {
+                ForgeStatus(store, view, Part.DETAIL, enabled)
+            }
             DiffPane(store, view, interactive, diffPosition) { ThreadCard(it) }
         }
         return
@@ -252,7 +256,7 @@ internal fun ForgeDetailPane(
         LazyColumn(
             Modifier.fillMaxSize().testTag("forge-detail"),
             state = position,
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(horizontal = pageEdge, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item {

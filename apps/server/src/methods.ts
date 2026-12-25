@@ -1608,6 +1608,7 @@ function serverHandlers(
       return {};
     },
     "browser.announce": (params, call) => browser.announce(params, call.requester),
+    "browser.filmEnded": (params, call) => browser.filmEnded(params, call.requester),
     "pages.list": (params) => sessions.pages.list(params),
     "pages.read": (params) => sessions.pages.read(params),
     "pages.restore": (params) => sessions.pages.restore(params),
