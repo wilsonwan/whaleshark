@@ -18,6 +18,7 @@ import {
   checkPi,
   installedPi,
   piArguments,
+  piEnvironment,
   piFolder,
   piVersion,
   refreshPiModels,
@@ -76,23 +77,27 @@ export function piAdapter(
       commands: true,
     },
     skills: piSkills(piFolder),
-    async title(options) {
+    async title(input) {
+      const options = { ...input, env: piEnvironment(input.env) };
       const checked = await piVersion(locate(options.env), options.env, clock, options.signal);
       if (checked.state !== "ready") throw new Error(checked.message);
       return piTitle(checked.program, options, clock);
     },
-    async branchName(options) {
+    async branchName(input) {
+      const options = { ...input, env: piEnvironment(input.env) };
       const checked = await piVersion(locate(options.env), options.env, clock, options.signal);
       if (checked.state !== "ready") throw new Error(checked.message);
       return piBranchName(checked.program, options, clock);
     },
-    async listModels(options) {
+    async listModels(input) {
+      const options = { ...input, env: piEnvironment(input.env) };
       const program = locate(options.env);
       if (!program) throw new Error("Pi is not installed.");
       await refreshPiModels(program, options, clock);
       return listPiModels(program, options, clock);
     },
-    async check(options) {
+    async check(input) {
+      const options = { ...input, env: piEnvironment(input.env) };
       const program = locate(options.env);
       const checked = await checkPi(program, options, clock);
       if (!program || (checked.state !== "ready" && checked.state !== "signed-out")) return checked;
@@ -107,7 +112,8 @@ export function piAdapter(
         ? checked
         : { state: "signed-out", version, message: "You are not signed in to Pi." };
     },
-    async open(open) {
+    async open(input) {
+      const open = { ...input, env: piEnvironment(input.env) };
       const checked = await piVersion(locate(open.env), open.env, clock);
       if (checked.state !== "ready") throw new Error(checked.message);
       const { program, version } = checked;

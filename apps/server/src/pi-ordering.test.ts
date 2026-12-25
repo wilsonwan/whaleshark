@@ -532,7 +532,9 @@ test.each(["stop", "settle", "close", "exit"])(
 test("a dialog sharing a command id neither consumes the reply nor takes a command number", () => {
   const f = fixture();
   f.pi.start("first");
-  const { key } = ask(f, { id: "1" });
+  const { key } = ask(f, { id: "1", timeout: undefined });
+  f.clock.advance(30001);
+  expect(f.closed()).toBe(0);
   f.pi.answer(key, { kind: "question", answers: [written] });
   f.reply(0, initial);
   expect(f.commands.slice(1)).toMatchObject([
@@ -543,6 +545,20 @@ test("a dialog sharing a command id neither consumes the reply nor takes a comma
   f.reply(3, initial);
   f.clock.advance(30001);
   expect(f.closed()).toBe(0);
+});
+
+test("the prompt deadline resumes only after the last question expires", () => {
+  const f = fixture();
+  f.pi.start("first");
+  f.reply(0, initial);
+  f.clock.advance(1000);
+  const { key } = ask(f, { timeout: 0 });
+  ask(f, { id: "second", timeout: 40000 });
+  f.pi.answer(key, { kind: "question", answers: null });
+  f.clock.advance(40000 + 28999);
+  expect(f.closed()).toBe(0);
+  f.clock.advance(1);
+  expect(f.closed()).toBe(1);
 });
 
 test("control characters in a choice are hidden but its original value goes back to Pi", () => {
