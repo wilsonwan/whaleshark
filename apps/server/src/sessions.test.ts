@@ -3946,7 +3946,10 @@ describe("the follow-up queue", () => {
       next.sessions.send({ session: id, text: "again" });
       await tick();
       await ends(next);
-      expect(next.last().turns).toEqual(["again", "steer"]);
+      expect(next.last().turns).toEqual([
+        expect.stringMatching(/^\[From Whaleshark.*reached you:\n\ngo\n\nagain$/s),
+        "steer",
+      ]);
     });
 
     test("a turn that ended normally before the next one started is not settled again at the next start, and nothing is sent", async () => {

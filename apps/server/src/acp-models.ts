@@ -143,6 +143,14 @@ export class AcpModels {
     return effective(this.#state);
   }
 
+  /**
+   * For a conversation that was opened again without a chosen level: the agent does not say which
+   * level is the default of its model, so the level that the conversation was left with stands for it.
+   */
+  keepLevel() {
+    if (this.#hooks.sessionModelDefaults) this.#selectedDefault = effective(this.#state);
+  }
+
   observe(answer: unknown, fresh = false) {
     const state = modelOptions(answer, this.#clean);
     this.#state = state;

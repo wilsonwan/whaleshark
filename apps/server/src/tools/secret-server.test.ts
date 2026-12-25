@@ -232,7 +232,7 @@ describe("how it ends", () => {
       outcome: "interrupted",
     });
     await expectLog(server, `Closed the secret ${request} in session ${session} as cancelled`);
-    expect(await entityData(later, "session", session)).toMatchObject({ state: "stopped" });
+    expect(await entityData(later, "session", session)).toMatchObject({ state: "working" });
     expect(await refusal(give(later, session, request, "late-value-for-test"))).toMatchObject({
       code: errorCode.requestClosed,
     });
