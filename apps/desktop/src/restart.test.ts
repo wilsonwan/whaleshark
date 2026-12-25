@@ -4,6 +4,7 @@ import {
   closeSync,
   copyFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -18,6 +19,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { ownArguments, outsideImage, passedOnArguments, Successor } from "./restart";
 import { until } from "./ssh/test-support";
+import { linuxImage } from "./update/installation";
 import { keptPath } from "./update/images";
 
 let root: string;
@@ -123,7 +125,7 @@ test("a new app that ends or is not there is an error, and another try is possib
 });
 
 /** Runs the package's `AppRun` with a stand-in for the app that says which version it is. */
-function appRun() {
+function appRun(path = process.env.PATH) {
   const mount = join(root, "mount");
   mkdirSync(mount);
   copyFileSync(join(import.meta.dirname, "../AppRun"), join(mount, "AppRun"));
@@ -132,11 +134,25 @@ function appRun() {
   script(image, "echo image\n");
   return (...args: string[]) =>
     execFileSync(join(mount, "AppRun"), args, {
-      env: { PATH: process.env.PATH, APPIMAGE: image },
+      env: { PATH: path, APPIMAGE: image },
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
 }
+
+test.each([true, false])(
+  "repeated starts leave a personal backup alone with a stale marker: %s",
+  (stale) => {
+    const run = appRun();
+    const kept = keptPath(image);
+    script(kept, "echo mine\n");
+    if (stale) linkSync(image, kept + ".identity");
+    const backup = readFileSync(kept);
+    expect(run()).toMatch(/^new/);
+    expect(run()).toMatch(/^new/);
+    expect(readFileSync(kept)).toEqual(backup);
+  },
+);
 
 test("the second start of a new version that never showed its window brings the one before back", () => {
   const run = appRun();
@@ -144,6 +160,7 @@ test("the second start of a new version that never showed its window brings the 
   expect(readdirSync(root).sort()).toEqual(["an image", "mount"]);
   const kept = keptPath(image);
   script(kept, 'echo before "$@"\n');
+  linkSync(kept, kept + ".identity");
   const [, pid] = run().split(" ");
   expect(readFileSync(kept + ".tried", "utf8")).toBe(pid + "\n");
   writeFileSync(kept + ".tried", String(process.pid));
@@ -155,9 +172,24 @@ test("the second start of a new version that never showed its window brings the 
   expect(readFileSync(image, "utf8")).toContain("before");
 });
 
+test("an interruption just after rollback leaves the older image updatable without a retry file", () => {
+  const run = appRun(`${root}:${process.env.PATH}`);
+  const kept = keptPath(image);
+  script(kept, "echo previous\n");
+  linkSync(kept, kept + ".identity");
+  writeFileSync(kept + ".tried", "2147483647");
+  script(join(root, "mv"), 'command -p mv "$@" && exit 1\n');
+  run();
+  expect(readFileSync(image, "utf8")).toContain("previous");
+  expect(() => linuxImage(image, process.getuid!())).not.toThrow();
+  expect(existsSync(kept + ".identity")).toBe(false);
+  expect(existsSync(kept + ".tried")).toBe(false);
+});
+
 test("an update cut short before the new version was in place leaves one file", () => {
   const run = appRun();
-  execFileSync("ln", [image, keptPath(image)]);
+  linkSync(image, keptPath(image));
+  linkSync(image, keptPath(image) + ".identity");
   expect(run()).toMatch(/^new/);
   expect(readdirSync(root).sort()).toEqual(["an image", "mount"]);
 });

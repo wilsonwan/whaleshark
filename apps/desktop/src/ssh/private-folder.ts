@@ -16,8 +16,17 @@ export interface PrivateFolderOptions {
 
 export function privateFolderPath({ env, uid, tmpdir, instance }: PrivateFolderOptions): string {
   const runtime = env.XDG_RUNTIME_DIR;
-  if (runtime !== undefined && isAbsolute(runtime)) return join(runtime, `whaleshark-${instance}`);
-  return join(tmpdir, `whaleshark-${uid}-${instance}`);
+  const temporaryName = `whaleshark-${uid}-${instance}`;
+  const folder =
+    runtime && isAbsolute(runtime)
+      ? join(runtime, `whaleshark-${instance}`)
+      : join(tmpdir, temporaryName);
+  if (
+    instance !== "app" &&
+    Buffer.byteLength(join(folder, "0123456789ab-0.ctl")) > maxControlPathBytes
+  )
+    return join("/tmp", temporaryName);
+  return folder;
 }
 
 export type PrivateFolderResult = { ok: true } | { ok: false; message: string };

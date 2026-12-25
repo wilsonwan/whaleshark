@@ -7,28 +7,45 @@ import type {
 } from "electron";
 import { pathToFileURL } from "node:url";
 import { EventEmitter } from "node:events";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  copyFileSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { startupSwitch } from "./server-channels";
+import { identity, linuxImage } from "./update/installation";
+import { keptPath, lastingName } from "./update/images";
+import { UpdateStore } from "./update/store";
 import { instanceFor } from "./instance";
 import { setStandIn, standInReady, writeStandInSsh } from "./ssh/stand-in";
 import { MachineStore } from "./ssh/store";
-import { entry, isAlive, temporaryFolder, until } from "./ssh/test-support";
+import { entry, helper, isAlive, temporaryFolder, until } from "./ssh/test-support";
 
 let root: string;
 let remove: () => Promise<void>;
 let bin: string;
 let userData: string;
 const app = Object.assign(new EventEmitter(), {
-  commandLine: { getSwitchValue: () => "", hasSwitch: () => false, appendSwitch: vi.fn() },
+  commandLine: {
+    getSwitchValue: () => "",
+    hasSwitch: (_name: string): boolean => false,
+    appendSwitch: vi.fn(),
+  },
   requestSingleInstanceLock: () => true,
   setAppUserModelId: vi.fn(),
   setDesktopName: vi.fn(),
   setPath: (_key: string, path: string) => {
     userData = path;
   },
-  getVersion: () => "0.0.0",
+  getAppPath: () => root,
+  getVersion: (): string => "0.0.0",
   getPath: (key: string) => (key === "appData" ? join(root, "app") : userData),
   isPackaged: false,
   isReady: () => false,
@@ -53,6 +70,8 @@ const showMessageBox =
 const windowEvents = new EventEmitter();
 const display = { workArea: { x: 0, y: 0, width: 1440, height: 900 } };
 const maximize = vi.fn();
+const trayMenu = vi.fn<(items: { label: string; click(): void }[]) => void>();
+const isMaximized = vi.fn(() => true);
 const loadFile = vi.fn<(file: string) => void>();
 const setPermissionCheckHandler = vi.fn<Session["setPermissionCheckHandler"]>();
 const reload = vi.fn();
@@ -67,6 +86,12 @@ const contents = Object.assign(new EventEmitter(), {
 });
 vi.mock("electron", () => ({
   app,
+  Tray: class extends EventEmitter {
+    setToolTip = vi.fn();
+    setContextMenu = trayMenu;
+    destroy = vi.fn();
+  },
+  nativeImage: { createFromPath: () => ({ resize: vi.fn() }) },
   BrowserWindow: class {
     static getAllWindows = getAllWindows;
     constructor(options: BrowserWindowConstructorOptions) {
@@ -76,7 +101,7 @@ vi.mock("electron", () => ({
     once = windowEvents.once.bind(windowEvents);
     isDestroyed = () => false;
     getNormalBounds = () => ({ x: 30, y: 40, width: 900, height: 700 });
-    isMaximized = () => true;
+    isMaximized = isMaximized;
     isFullScreen = () => false;
     isMinimized = () => false;
     isVisible = () => true;
@@ -151,6 +176,28 @@ async function startApp(): Promise<number> {
   return standInReady(bin)[0]!;
 }
 
+test("two data directories can each listen for SSH prompts", async () => {
+  async function listen(data: string) {
+    process.argv[process.argv.length - 1] = `--data-dir=${join(root, data)}`;
+    const prompts = await import("./ssh/askpass-server");
+    const { AskpassServer } = prompts;
+    let prepared: Promise<boolean> | undefined;
+    vi.spyOn(prompts, "AskpassServer").mockImplementation(
+      class extends AskpassServer {
+        override listen(folder: string, executable: string) {
+          prepared = super.listen(folder, executable, helper);
+          return prepared;
+        }
+      },
+    );
+    await import("./main");
+    return prepared;
+  }
+  expect(await listen("first")).toBe(true);
+  vi.resetModules();
+  expect(await listen("second")).toBe(true);
+});
+
 test("quitting the app ends its ssh", async () => {
   setStandIn(bin, { hang: true });
   const pid = await startApp();
@@ -176,6 +223,76 @@ async function startPackaged() {
   );
   await import("./main");
 }
+
+function pendingImage() {
+  const path = join(root, "pin.AppImage");
+  const kept = keptPath(path);
+  writeFileSync(kept, "#!/bin/sh\necho previous\n", { mode: 0o700 });
+  writeFileSync(path, "new", { mode: 0o700 });
+  const store = new UpdateStore(join(root, "app", "whaleshark"));
+  mkdirSync(store.folder, { recursive: true });
+  const id = (file: string) => identity(lstatSync(file, { bigint: true }));
+  store.save({
+    attempt: {
+      pending: true,
+      version: "1.2.3",
+      digest: "a".repeat(64),
+      name: ".whaleshark-12345678-1234-1234-1234-123456789abc.part",
+      original: id(kept),
+      file: id(path),
+      directory: id(root),
+    },
+  });
+  vi.stubEnv("APPIMAGE", path);
+  return { path, kept, temp: join(root, store.read().attempt!.name) };
+}
+
+test("opening the new name after interrupted placement removes only its temporary link", async () => {
+  const { path, kept, temp } = pendingImage();
+  const image = join(root, lastingName);
+  const original = join(root, "Whaleshark-1.2.2-x86_64.AppImage");
+  renameSync(kept, original);
+  renameSync(path, temp);
+  linkSync(temp, image);
+  vi.stubEnv("APPIMAGE", image);
+  vi.spyOn(app, "getVersion").mockReturnValue("1.2.3");
+  await startPackaged();
+  expect(lstatSync(temp, { throwIfNoEntry: false })).toBeUndefined();
+  expect(() => linuxImage(image, process.getuid!())).not.toThrow();
+  expect(readFileSync(original, "utf8")).toContain("previous");
+});
+
+test.each(["placement", "rollback"])(
+  "an interruption during %s leaves the original updatable",
+  async (step) => {
+    const { path, kept, temp } = pendingImage();
+    if (step === "placement") {
+      renameSync(path, temp);
+      linkSync(kept, path);
+    } else {
+      linkSync(kept, kept + ".identity");
+      renameSync(kept, path);
+    }
+    await startPackaged();
+    expect(() => linuxImage(path, process.getuid!())).not.toThrow();
+  },
+);
+
+test("a failed handoff from an older updater rolls back on the next launch", async () => {
+  const { path, kept } = pendingImage();
+  vi.spyOn(app, "getVersion").mockReturnValue("1.2.3");
+  const launcher = join(root, "AppRun");
+  copyFileSync(join(import.meta.dirname, "../AppRun"), launcher);
+  writeFileSync(join(root, "whaleshark"), "#!/bin/sh\necho new\n", { mode: 0o700 });
+  const run = (...args: string[]) =>
+    execFileSync("sh", [launcher, ...args], { encoding: "utf8" }).trim();
+  expect(run("--takes-over=token")).toBe("new");
+  await startPackaged();
+  expect(readFileSync(kept + ".tried", "utf8")).toBe(process.pid + "\n");
+  writeFileSync(kept + ".tried", "2147483647");
+  expect(run()).toBe("previous");
+  expect(() => linuxImage(path, process.getuid!())).not.toThrow();
+});
 
 test("the packaged default instance refreshes its menu entry on startup", async () => {
   await startPackaged();
@@ -224,6 +341,44 @@ test("the window opens again where it was closed", async () => {
     expect.objectContaining({ x: 30, y: 40, width: 900, height: 700 }),
   );
   expect(maximize).toHaveBeenCalledOnce();
+});
+
+test("quitting from the tray before first show keeps the maximised window", async () => {
+  const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+  try {
+    Object.defineProperty(process, "platform", { ...original, value: "win32" });
+    vi.stubEnv("SystemRoot", "");
+    vi.spyOn(app, "whenReady").mockResolvedValue();
+    const switches = vi
+      .spyOn(app.commandLine, "hasSwitch")
+      .mockImplementation((name) => name === "in-background");
+    const folder = join(root, "app", "whaleshark");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "window-place"), "30,40,900,700,maximised");
+    writeFileSync(join(folder, "background.json"), JSON.stringify({ on: true }));
+    isMaximized.mockReturnValue(false);
+    await startPackaged();
+    expect(openWindow).toHaveBeenCalledWith(expect.objectContaining({ show: false }));
+    expect(maximize).not.toHaveBeenCalled();
+    const quit = vi.spyOn(app, "quit");
+    showMessageBox.mockResolvedValueOnce({ response: 1 });
+    trayMenu.mock.calls[0]![0].find((item) => item.label === "Quit")!.click();
+    await until(() => quit.mock.calls.length === 1, "the confirmed quit");
+    app.emit("before-quit");
+    windowEvents.emit("close", {});
+    app.emit("will-quit");
+    windowEvents.removeAllListeners();
+    contents.removeAllListeners();
+    app.removeAllListeners();
+    vi.resetModules();
+    switches.mockReturnValue(false);
+    await startPackaged();
+    expect(openWindow).toHaveBeenLastCalledWith(expect.objectContaining({ show: true }));
+    expect(maximize).toHaveBeenCalledOnce();
+  } finally {
+    isMaximized.mockReturnValue(true);
+    Object.defineProperty(process, "platform", original);
+  }
 });
 
 test("starting the app again shows its own window, also when another comes first", async () => {

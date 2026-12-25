@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { Updates, type UpdateState } from "./controller";
 import { linuxImage } from "./installation";
-import { forgetKept, keptPath, lastingName, NotStarted, recover } from "./images";
+import { forgetKept, keptPath, lastingName, NotStarted, prepareBackup, recover } from "./images";
 import { UpdateStore } from "./store";
 import { Unsigned, type releaseFeed } from "./feed";
 import { Unreadable } from "./requests";
@@ -37,6 +37,7 @@ vi.mock("node:fs", async (original) => {
   return {
     ...fs,
     linkSync: vi.fn(fs.linkSync),
+    renameSync: vi.fn(fs.renameSync),
     openSync: vi.fn(fs.openSync),
     unlinkSync: vi.fn(fs.unlinkSync),
   };
@@ -959,11 +960,10 @@ test("a name without a version keeps its path, and the version before goes once 
   await updates.download(version, 1);
   expect(restart).toHaveBeenCalledExactlyOnceWith(path);
   expect(updates.snapshot().kind).toBe("ready");
+  writeFileSync(keptPath(path) + ".tried", "1");
   const after = await launch(path, version);
   expect(after.updates.snapshot().problem).toBeUndefined();
   expect(refresh).toHaveBeenCalledOnce();
-  writeFileSync(keptPath(path) + ".tried", "1");
-  forgetKept(path, process.getuid!());
   expect(images()).toEqual(["my-pin.AppImage"]);
   forgetKept(path, process.getuid!());
   expect(() => linuxImage(path, process.getuid!())).not.toThrow();
@@ -999,6 +999,92 @@ test.each(["my-pin.AppImage", "a versioned name"])(
     expect(updates.snapshot().kind).toBe("ready");
   },
 );
+
+test("a failed rollback rename leaves the backup identified for the next launch", async () => {
+  const path = pin();
+  const { updates } = await launch(path);
+  await updates.check();
+  restart.mockImplementationOnce(() => {
+    vi.mocked(renameSync).mockImplementationOnce(() => {
+      throw Error("rename failed");
+    });
+    throw new NotStarted();
+  });
+  await updates.download(version, 1);
+  expect(readFileSync(path)).toEqual(bytes);
+  expect(readFileSync(keptPath(path), "utf8")).toBe("previous");
+  expect(lstatSync(keptPath(path) + ".identity").ino).toBe(lstatSync(keptPath(path)).ino);
+});
+
+test("ordinary startup leaves a personal backup alone", () => {
+  const path = pin();
+  writeFileSync(keptPath(path), "mine", { mode: 0o600 });
+  forgetKept(path, process.getuid!());
+  expect(readFileSync(keptPath(path), "utf8")).toBe("mine");
+});
+
+test("an interruption between backup unlinks keeps the pending attempt for the next start", async () => {
+  const path = pin();
+  const { updates } = await launch(path);
+  await updates.check();
+  await updates.download(version, 1);
+  const kept = keptPath(path);
+  const unlink = vi.mocked(unlinkSync).getMockImplementation()!;
+  vi.mocked(unlinkSync).mockImplementation((file) => {
+    if (file === kept) throw Error("interrupted");
+    unlink(file);
+  });
+  const after = await launch(path, version);
+  expect(after.updates.snapshot().problem).toBe("interrupted");
+  expect(existsSync(kept + ".identity")).toBe(false);
+  expect(readFileSync(kept, "utf8")).toBe("previous");
+  expect(store.read().attempt?.pending).toBe(true);
+  vi.mocked(unlinkSync).mockImplementation(unlink);
+  prepareBackup(path, store, version);
+  await launch(path, version);
+  expect(images()).toEqual(["my-pin.AppImage"]);
+  expect(store.read().installed).toBe(version);
+});
+
+test("a pending update from an older app identifies its backup by the saved original", async () => {
+  const path = pin();
+  const { updates } = await launch(path);
+  await updates.check();
+  await updates.download(version, 1);
+  unlinkSync(keptPath(path) + ".identity");
+  await launch(path, version);
+  forgetKept(path, process.getuid!());
+  expect(images()).toEqual(["my-pin.AppImage"]);
+});
+
+test.each([true, false])(
+  "a personal backup survives cleanup with identity marker: %s",
+  async (marked) => {
+    const path = pin();
+    const { updates } = await launch(path);
+    await updates.check();
+    await updates.download(version, 1);
+    expect(readFileSync(keptPath(path), "utf8")).toBe("previous");
+    const mine = join(root, "mine");
+    writeFileSync(mine, "mine", { mode: 0o600 });
+    renameSync(mine, keptPath(path));
+    if (!marked) unlinkSync(keptPath(path) + ".identity");
+    await launch(path, version);
+    forgetKept(path, process.getuid!());
+    expect(readFileSync(keptPath(path), "utf8")).toBe("mine");
+  },
+);
+
+test("an update refuses to replace a personal backup", async () => {
+  const path = pin();
+  writeFileSync(keptPath(path), "mine", { mode: 0o600 });
+  const { updates } = await launch(path);
+  await updates.check();
+  await updates.download(version, 1);
+  expect(readFileSync(keptPath(path), "utf8")).toBe("mine");
+  expect(readFileSync(path, "utf8")).toBe("previous");
+  expect(restart).not.toHaveBeenCalled();
+});
 
 test("something else under the name for the version before stops the update", async () => {
   const path = pin();
