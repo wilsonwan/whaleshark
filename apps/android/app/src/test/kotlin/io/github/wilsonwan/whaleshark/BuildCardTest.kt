@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onNodeWithText
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.MAX_BUILD_PART_BYTES
@@ -151,6 +152,12 @@ class BuildCardTest : ShellFixture() {
 
     private fun count(name: String) =
         compose.onAllNodes(hasTestTag(name)).fetchSemanticsNodes().size
+
+    private fun canInstall() =
+        compose
+            .onAllNodes(hasTestTag("install-build") and isEnabled())
+            .fetchSemanticsNodes()
+            .isNotEmpty()
 
     private fun line(text: String) = tag("build-line").assertTextEquals(text)
 
@@ -338,7 +345,7 @@ class BuildCardTest : ShellFixture() {
         assertEquals(null, found.await())
         assertTrue(known.all.isEmpty())
         installs.answered(1, BuildAnswer.Cancelled)
-        until { count("install-build") == 1 && !installs.closing }
+        until { canInstall() && !installs.closing }
         assertEquals(1, count("build-closes"))
         tap("install-build")
         until { phone.committed.size == 2 }
