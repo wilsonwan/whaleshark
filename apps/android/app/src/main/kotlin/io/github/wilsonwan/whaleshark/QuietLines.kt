@@ -58,7 +58,10 @@ internal val lineLimit: Int
 internal fun cutOf(endsWithPath: Boolean, lines: Int = lineLimit) =
     if (endsWithPath && lines == 1) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis
 
-/** One grey line between the messages, with an arrow when it [opens] what stands behind it. */
+/**
+ * One grey line between the messages, with an arrow when it [opens] what stands behind it. Without
+ * [open] it only tells.
+ */
 @Composable
 internal fun QuietLine(
     text: String,
@@ -70,14 +73,17 @@ internal fun QuietLine(
     problem: Boolean = false,
     endsWithPath: Boolean = false,
     end: @Composable RowScope.() -> Unit = {},
-    open: () -> Unit,
+    open: (() -> Unit)?,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val name = remember(label, hidden) { if (hidden) revealHidden(label).text else label }
     Row(
         Modifier.heightIn(min = touchTarget)
             .clip(MaterialTheme.shapes.small)
-            .clickable(role = Role.Button, onClick = open)
+            .then(
+                if (open == null) Modifier
+                else Modifier.clickable(role = Role.Button, onClick = open)
+            )
             .testTag(tag)
             .semantics(mergeDescendants = true) { contentDescription = name },
         Arrangement.spacedBy(8.dp),
@@ -94,7 +100,7 @@ internal fun QuietLine(
             style = quietText,
         )
         end()
-        if (opens)
+        if (opens && open != null)
             Icon(
                 LineIcons.chevronRight,
                 contentDescription = null,

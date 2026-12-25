@@ -27,7 +27,7 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 internal const val OWN_SETTINGS = "Its own settings and hooks"
 internal const val OWN_SETTINGS_WORDS =
-    "When this is allowed, an agent that starts here runs the commands, hooks and MCP servers that the project brings along."
+    "When this is allowed, an agent that starts here runs the commands, hooks and MCP servers that the folder brings along."
 
 /** A computer that is connected and has the project. */
 internal class StartPlace(
@@ -204,7 +204,7 @@ private fun PlaceStart(
         offers.observe(lead.connection, lead.project.id)
     }
     val worktree = offers.bases?.worktreeByDefault ?: return
-    val names = mapOf(false to "The project folder", true to "A new worktree")
+    val names = mapOf(false to "The folder", true to "A new worktree")
     StartRow(
         "Work in",
         "project-place",

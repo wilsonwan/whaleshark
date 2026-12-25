@@ -33,7 +33,7 @@ import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
-private const val PROJECT_FOLDER = "Project folder"
+private const val PROJECT_FOLDER = "Folder"
 private const val NEW_WORKTREE = "New worktree"
 
 @Composable
@@ -120,10 +120,10 @@ private fun FolderNote(bases: Bases?) {
     Text(
         when {
             branch != null ->
-                "The agent works directly in the project's folder, on the branch that is checked out there: ${branch.oneLine()}."
+                "The agent works directly in the folder, on the branch that is checked out there: ${branch.oneLine()}."
             commit != null ->
-                "The agent works directly in the project's folder, on the commit that is checked out there: $commit."
-            else -> "The agent works directly in the project's folder."
+                "The agent works directly in the folder, on the commit that is checked out there: $commit."
+            else -> "The agent works directly in the folder."
         },
         Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 24.dp),
         color = MaterialTheme.colorScheme.onSurfaceVariant,

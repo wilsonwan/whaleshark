@@ -239,6 +239,7 @@ private fun ConversationBody(
     val subagents =
         if (sessions == null || book == null) null
         else subagentsShown(directory, id, sessions, book, connection, agent?.stopSubagent == true)
+    val doors = LocalProjectDoors.current
     var subagentsView by remember { mutableStateOf<SubagentsView?>(null) }
     val background =
         if (sessions == null || row == null || subagents == null) null
@@ -416,6 +417,10 @@ private fun ConversationBody(
                         subagentsView = null
                         openSession(it)
                     },
+                    { computer, session ->
+                        subagentsView = null
+                        doors?.session?.invoke(computer.connection, session)
+                    },
                 ) {
                     subagentsView = null
                 }
@@ -539,8 +544,20 @@ private fun subagentsShown(
             .value
     val children = remember(directory, id) { directory.subagents(id) }
     val runs = rememberRuns(timeline, book)
-    return remember(children, runs, book, timeline, connection, stopsTasks) {
-        SubagentsShown(children, runs, book, sessions.agents, timeline, connection, stopsTasks)
+    val places = remember(runs) { runs.mapNotNullTo(LinkedHashSet()) { it.content.on } }
+    val computers =
+        places.mapNotNull { on -> key(on) { knownComputer(on) }?.let { on to it } }.toMap()
+    return remember(children, runs, book, timeline, connection, stopsTasks, computers) {
+        SubagentsShown(
+            children,
+            runs,
+            book,
+            sessions.agents,
+            timeline,
+            connection,
+            stopsTasks,
+            computers,
+        )
     }
 }
 

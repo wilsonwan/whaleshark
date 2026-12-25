@@ -126,11 +126,11 @@ internal fun Detail(
 @Composable
 internal fun Folder(path: String) {
     val context = LocalContext.current
-    Detail("Folder", path) {
-        IconAction(LineIcons.copy, "Copy folder", "copy-folder") {
+    Detail("Path", path) {
+        IconAction(LineIcons.copy, "Copy path", "copy-folder") {
             context
                 .getSystemService(ClipboardManager::class.java)
-                .setPrimaryClip(ClipData.newPlainText("Folder", path))
+                .setPrimaryClip(ClipData.newPlainText("Path", path))
         }
     }
 }

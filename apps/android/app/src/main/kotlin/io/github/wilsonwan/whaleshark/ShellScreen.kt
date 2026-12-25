@@ -473,7 +473,7 @@ internal fun ShellScreen(shell: Shell) {
                         if (session != removed.session) return@LaunchedEffect
                         session = null
                         shell.message.value =
-                            "The project ${removed.projectName.marked()} was removed."
+                            "The folder ${removed.projectName.marked()} was removed from Whaleshark."
                     }
                     val left =
                         sessions?.rowActions?.done?.takeIf {
@@ -705,6 +705,7 @@ internal fun ShellScreen(shell: Shell) {
                             key(showing.sessions) {
                                 ArchivePane(
                                     showing.source(),
+                                    sources.across(),
                                     all.size > 1,
                                     opened.takeIf { selected == showing.entry.id },
                                     {

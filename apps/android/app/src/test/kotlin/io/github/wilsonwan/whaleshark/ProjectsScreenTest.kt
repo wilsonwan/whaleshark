@@ -135,7 +135,7 @@ class ProjectsScreenTest : ShellFixture() {
     @Test
     fun permissionAndEmptyDirectory() = runTest {
         openProjects()
-        compose.onNodeWithText("No projects on office yet.").assertExists()
+        compose.onNodeWithText("No folders on office yet.").assertExists()
         val saved = shell.machines.value!!.single()
         SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
             .write(listOf(saved.entry.copy(addresses = listOf(Address("192.168.1.3", 22)))))
@@ -143,7 +143,7 @@ class ProjectsScreenTest : ShellFixture() {
         assertNull(shell.machines.value!!.single().sessions)
         compose.onNodeWithText("Needs access to your local network").assertExists()
         tag("add-project").assertIsNotEnabled()
-        compose.onNodeWithText("No projects on office yet.").assertDoesNotExist()
+        compose.onNodeWithText("No folders on office yet.").assertDoesNotExist()
     }
 
     private fun openFolders() {
@@ -255,7 +255,7 @@ class ProjectsScreenTest : ShellFixture() {
         assertEquals(JsonPrimitive("/added"), fake.params("projects.add").single()["path"])
         gate.complete(Unit)
         testScheduler.runCurrent()
-        tag("new-project").assertContentDescriptionEquals("Project: added").performClick()
+        tag("new-project").assertContentDescriptionEquals("Folder: added").performClick()
         tag("new-project-added-2").assertExists()
         assertTrue(fake.params("projects.setTrust").isEmpty())
     }
@@ -282,7 +282,7 @@ class ProjectsScreenTest : ShellFixture() {
         tap("back")
         openFolders()
         testScheduler.runCurrent()
-        compose.onNodeWithText("/home is already a project.").assertExists()
+        compose.onNodeWithText("/home is already added.").assertExists()
         tag("folder-add").assertIsNotEnabled()
         tag("folder-open").assertIsEnabled()
         assertEquals(1, fake.params("projects.add").size)
@@ -370,7 +370,7 @@ class ProjectsScreenTest : ShellFixture() {
         testScheduler.runCurrent()
         tap("folder-add")
         testScheduler.runCurrent()
-        compose.onNodeWithText("/home is already a project.").assertExists()
+        compose.onNodeWithText("/home is already added.").assertExists()
         tag("folder-open").assertDoesNotExist()
         fake.change(FakeMachine.project("wrong", "Moved", "/home"))
         testScheduler.runCurrent()
@@ -414,7 +414,7 @@ class ProjectsScreenTest : ShellFixture() {
         tap("remove-project")
         testScheduler.runCurrent()
         compose.onNodeWithText("Remove \"Demo\"?").assertExists()
-        compose.onNodeWithText("The project folder on disk is not changed: /demo").assertExists()
+        compose.onNodeWithText("The folder on disk is not changed: /demo").assertExists()
         compose.onNodeWithText("1 session will be deleted, archived ones included").assertExists()
         compose
             .onNodeWithText("1 worktree will be kept on disk because it has unsaved work:")

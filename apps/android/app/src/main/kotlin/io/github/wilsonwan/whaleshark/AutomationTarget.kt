@@ -85,7 +85,7 @@ internal class AutomationTarget(
             return when {
                 wasUntouched -> null
                 draft.continues -> "Choose a session.".takeIf { session == null }
-                project == null -> "Choose a project."
+                project == null -> "Choose a folder."
                 choices.connection == null -> "Loading agents."
                 agent == null || agent.state != AgentState.READY -> "Choose an agent that can run."
                 !choice.offeredBy((choices.read as? SessionResult.Success)?.value) ->

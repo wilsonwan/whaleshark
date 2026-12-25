@@ -104,7 +104,7 @@ internal fun McpImportPage(
             Segments(
                 listOf(
                     Segment("From agents", "mcp-from-agents"),
-                    Segment("From a project", "mcp-from-project"),
+                    Segment("From a folder", "mcp-from-project"),
                 ),
                 if (search.project) 1 else 0,
                 side,
@@ -202,15 +202,15 @@ private fun FromProject(
     val projects = directory.projects()
     val files = search.files
     Caption(
-        "Whaleshark never starts servers from a project's files. Adding one makes a copy of your own.",
+        "Whaleshark never starts servers from the files in a folder. Adding one makes a copy of your own.",
         side,
     )
     if (projects.isEmpty()) {
-        Quiet(LineIcons.folder, "There are no projects on ${sessions.name}.")
+        Quiet(LineIcons.folder, "There are no folders on ${sessions.name}.")
         return
     }
     if (files == null) {
-        Group("Choose a project")
+        Group("Choose a folder")
         for (project in projects) NavRow(
             project.data.name.marked(),
             "mcp-project-${project.id}",
@@ -222,7 +222,7 @@ private fun FromProject(
         return
     }
     val name = projects.find { it.id == files.first }?.data?.name?.marked().orEmpty()
-    Box(side) { Action("Choose another project", "mcp-other-project") { search.files = null } }
+    Box(side) { Action("Choose another folder", "mcp-other-project") { search.files = null } }
     if (files.second.none { it.reason != null || !it.servers.isNullOrEmpty() })
         Quiet(LineIcons.plug, "No servers are in the files of $name.")
     for (file in files.second) {

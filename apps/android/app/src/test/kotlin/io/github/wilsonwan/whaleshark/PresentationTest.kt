@@ -118,7 +118,7 @@ class PresentationTest {
             mapOf(
                 "approval" to "Asks for an approval",
                 "question" to "Has a question for you",
-                "trust" to "Asks if you trust the project",
+                "trust" to "Asks if you trust the folder",
                 "secret" to "Asks for a secret",
                 "other" to "Needs you",
                 null to "Needs you",
@@ -159,7 +159,7 @@ class PresentationTest {
         val rows = directory.sessions()
         assertEquals(listOf("a", "b", "old"), rows.map { it.id })
         assertEquals(
-            "\u2068New session\u2069, Unknown project, agent, Working",
+            "\u2068New session\u2069, Unknown folder, agent, Working",
             rows.first().label("agent"),
         )
         assertEquals(

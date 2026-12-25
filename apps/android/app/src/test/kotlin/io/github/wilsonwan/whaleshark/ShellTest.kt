@@ -1242,7 +1242,7 @@ class ShellTest : ShellFixture() {
         tap("new-project-other")
         tap("message")
         tag("message").assertIsFocused()
-        tag("new-project").assertContentDescriptionEquals("Project: Other")
+        tag("new-project").assertContentDescriptionEquals("Folder: Other")
     }
 
     @Test
@@ -1271,7 +1271,7 @@ class ShellTest : ShellFixture() {
         servers.getValue("two").change(FakeMachine.project())
         testScheduler.runCurrent()
         awaitTag("new-project")
-        tag("new-project").assertContentDescriptionEquals("Project: Demo")
+        tag("new-project").assertContentDescriptionEquals("Folder: Demo")
         tag("message").assertIsNotFocused().performClick()
         tag("message").assertIsFocused()
         tag("model").assertIsDisplayed()

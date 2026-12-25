@@ -559,7 +559,7 @@ class SessionActions(
                                 connection !== client.online -> client.disconnected()
                                 !projectCurrent(result.value.data.project) ->
                                     Failure(
-                                        "The session project changed. Check the session before sending."
+                                        "The folder of the session changed. Check the session before sending."
                                     )
                                 attachments.isNotEmpty() && !eligible() ->
                                     Failure(

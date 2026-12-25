@@ -28,7 +28,7 @@ private const val MOST_MATCHES = 20
 /** Lines the rows up with the titles of their groups. */
 private val roomUnderGroups =
     RowRoom(PaddingValues(horizontal = 8.dp), PaddingValues(horizontal = 12.dp))
-private const val ALREADY = "Already a project"
+private const val ALREADY = "Already added"
 private val margin = Modifier.padding(horizontal = 16.dp)
 
 /** What a typed text asks for. */

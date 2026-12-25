@@ -85,7 +85,7 @@ private fun EntityData.Session.sentence() =
             when (request?.kind) {
                 "approval" -> "Asks for an approval"
                 "question" -> "Has a question for you"
-                "trust" -> "Asks if you trust the project"
+                "trust" -> "Asks if you trust the folder"
                 "secret" -> "Asks for a secret"
                 else -> "Needs you"
             }
@@ -191,7 +191,7 @@ internal fun DirectorySnapshot.sessionRow(entity: Entity): SessionRow? {
     return SessionRow(
         entity.id,
         session,
-        project?.name?.oneLine() ?: "Unknown project",
+        project?.name?.oneLine() ?: "Unknown folder",
         project?.path,
         if (session.archivedAt == null && session.pullRequest != null) entity.seq else 0,
         run = runOf(entity.id),

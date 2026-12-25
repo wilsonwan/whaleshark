@@ -238,7 +238,7 @@ internal fun WordListPage(machine: Machine?, machines: List<Machine>, back: (() 
                             projects.map { PickEntry(it.id, it.data.name.oneLine()) },
                         chosen?.id.orEmpty(),
                         if (chosen == null) "Words that dictation should spell right"
-                        else "Used first when you dictate in this project",
+                        else "Used first when you dictate in this folder",
                     ) {
                         project = it.ifEmpty { null }
                     }

@@ -257,7 +257,7 @@ class ConversationTest {
                 788 to "This item needs a newer version of the app.",
                 789 to "This item needs a newer version of the app.",
                 80 to "You: Continue where you stopped.",
-                81 to "Subagent: Check the build, Running",
+                81 to "Subagent: general-purpose, Lamp, Running",
                 82 to "Subagent: Check the build",
                 83 to "Subagent: Check the build, Failed",
                 84 to "Subagent: Check the build, Stopped",

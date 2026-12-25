@@ -85,7 +85,7 @@ class ProjectPageTest : ComputersFixture() {
         val all = shown("laptop" to listOf(atlas("a"), FakeMachine.settings()))
         val laptop = all.getValue("laptop")
         scrollTo("project-permissions").assertTextContains("Ask for everything")
-        scrollTo("project-place").assertTextContains("The project folder")
+        scrollTo("project-place").assertTextContains("The folder")
         scrollTo("project-trust").assertTextContains("Ask first")
         assertControls()
         open("project-agent")

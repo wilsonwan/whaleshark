@@ -122,7 +122,9 @@ internal fun conversationRows(
                 )
             }
             body is ItemContent.Subagent -> {
-                val beside = following { it is ItemContent.Subagent }
+                val beside =
+                    if (body.on != null) listOf(items[index++])
+                    else following { it is ItemContent.Subagent && it.on == null }
                 val anchor = beside.firstOrNull { subagentsKey(it.id) in previousKeys } ?: item
                 add(
                     ConversationRow(

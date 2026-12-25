@@ -71,7 +71,7 @@ internal fun KeyPasteDialog(input: MessageInput) {
                 Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    "It's saved encrypted as a secret variable of this project instead of going into the chat. The message gets $reference, and agents here can use it from their next run."
+                    "It's saved encrypted as a secret variable of this folder instead of going into the chat. The message gets $reference, and agents here can use it from their next run."
                 )
                 Text(
                     shown.match.masked,

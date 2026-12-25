@@ -309,7 +309,7 @@ class HomePaneTest : ShellFixture() {
     @Test
     fun theListFollowsTimeAndTheDirectory() {
         show(source("saved"))
-        compose.onNodeWithText("Add a project on saved to start a session.").assertIsDisplayed()
+        compose.onNodeWithText("Add a folder on saved to start a session.").assertIsDisplayed()
         tap("first-project")
         assertEquals(listOf("add saved"), events)
         fun change(snoozed: Long?) {

@@ -10,7 +10,7 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 
-private const val UNKNOWN_CLONE = "The clone outcome is unknown. Check Projects for recent clones."
+private const val UNKNOWN_CLONE = "The clone outcome is unknown. Check Folders for recent clones."
 
 /** The clone that was just started, until it is a project, failed or was cancelled. */
 @Composable
@@ -60,7 +60,7 @@ internal fun FollowedClone(
         if (lost) Action("Back", "clone-back") { finder.follow(null) }
         else if (state !is CloneState.Failed)
             Text(
-                "You can leave this page. The clone goes on, and the project is chosen for a new session when it is done.",
+                "You can leave this page. The clone goes on, and the folder is chosen for a new session when it is done.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )

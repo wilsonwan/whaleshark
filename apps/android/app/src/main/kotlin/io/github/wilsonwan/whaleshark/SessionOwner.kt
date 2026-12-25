@@ -1,6 +1,9 @@
 package io.github.wilsonwan.whaleshark
 
+import io.github.wilsonwan.whaleshark.hub.SessionAt
+import io.github.wilsonwan.whaleshark.protocol.AwaySession
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.EntityData
 
 /** What a session belongs to instead of the lists of the person's sessions. */
 internal sealed interface SessionOwner
@@ -11,3 +14,55 @@ internal sealed interface SessionOwner
  */
 internal fun DirectorySnapshot.ownerOf(id: String): SessionOwner? =
     runOf(id)?.takeUnless { it.kept }
+
+private const val MAX_COMPUTERS = 8
+
+/**
+ * The sessions of all computers that the app knows, also of those that a filter hides, by the
+ * connection. [computers] has the server ids that are known.
+ */
+internal data class SessionsAcross(
+    private val directories: Map<String, DirectorySnapshot> = emptyMap(),
+    private val computers: Map<String, String> = emptyMap(),
+) {
+    private fun starterOf(at: SessionAt): SessionAt? {
+        val session = directories[at.connection]?.session(at.session)?.data as? EntityData.Session
+        val starter = session?.startedBy?.let(AwaySession::ofStarter) ?: return null
+        return computers
+            .filter { (id, computer) -> computer == starter.computer && id != at.connection }
+            .map { (id) -> SessionAt(id, starter.session) }
+            .find { directories[it.connection]?.session(it.session) != null }
+    }
+
+    /**
+     * The sessions above [at], the nearest first: its parents, then the one on another computer
+     * that started the eldest, and so on. Null when they lead back to themselves or over more than
+     * [MAX_COMPUTERS] computers.
+     */
+    fun above(at: SessionAt): List<SessionAt>? {
+        val way = mutableListOf<SessionAt>()
+        var here = at
+        repeat(MAX_COMPUTERS) {
+            val directory = directories[here.connection] ?: return way
+            val parents = parents(here.session, directory::parentOf) ?: return null
+            val eldest = parents.map { SessionAt(here.connection, it) }.also { way += it }
+            val starter = starterOf(eldest.lastOrNull() ?: here) ?: return way
+            if (starter == at || starter in way) return null
+            way += starter
+            here = starter
+        }
+        return null
+    }
+
+    /** What [at] belongs to: that of the eldest session above it, on whatever computer that is. */
+    fun ownerOf(at: SessionAt): SessionOwner? {
+        val eldest = above(at)?.lastOrNull() ?: at
+        return directories[eldest.connection]?.ownerOf(eldest.session)
+    }
+}
+
+internal fun List<HomeSource>.across() =
+    SessionsAcross(
+        associate { it.id to it.directory },
+        buildMap { for (source in this@across) source.computer?.let { put(source.id, it) } },
+    )

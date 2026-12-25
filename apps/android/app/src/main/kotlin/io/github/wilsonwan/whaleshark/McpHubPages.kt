@@ -291,7 +291,7 @@ private fun LeaveOut(sessions: MachineSessions, place: McpHub, row: McpHubRow, f
         }
     }
     Choices("By agent", agents)
-    Choices("By project", projects)
+    Choices("By folder", projects)
     val who = (agents + projects).find { it.key == sheet } ?: return
     val out = place.leavesOut(row.id, who.scope, who.id)
     val close = { sheet = null }
@@ -471,7 +471,7 @@ internal fun McpToHubPage(
             if (!place.isHub) {
                 for (need in server.transport.staysBehind()) Line(need)
                 Line(
-                    "Every session on the computers below gets it. What you chose here for projects and agents does not move."
+                    "Every session on the computers below gets it. What you chose here for folders and agents does not move."
                 )
                 OutlinedTextField(
                     name,

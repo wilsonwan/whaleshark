@@ -118,6 +118,6 @@ class UntrustedEndTest : ConversationFixture() {
         fake.change(FakeMachine.project(trust = "trusted"))
         settle()
         tag("trust-later").assertDoesNotExist()
-        compose.onNodeWithText("This project is trusted now.").assertExists()
+        compose.onNodeWithText("This folder is trusted now.").assertExists()
     }
 }

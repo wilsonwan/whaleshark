@@ -597,7 +597,7 @@ private fun Breakdown(state: UsageState, reports: List<UsageReport>) {
     val most = rows.maxOfOrNull(::size)?.coerceAtLeast(1.0) ?: 1.0
     val agents = reports.flatMap { report -> report.trend.orEmpty().map { it.agent } }.distinct()
     var choosing by remember { mutableStateOf(false) }
-    val groups = listOf("Model", "Project", "Session")
+    val groups = listOf("Model", "Folder", "Session")
     Section(Modifier.testTag("usage-breakdown")) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { CardTitle("Breakdown") }
@@ -613,7 +613,7 @@ private fun Breakdown(state: UsageState, reports: List<UsageReport>) {
                 }
                 RoundMenu(choosing, { choosing = false }) {
                     groups.forEachIndexed { i, group ->
-                        MenuItem(group, null, "usage-by-${group.lowercase()}") {
+                        MenuItem(group, null, "usage-by-${UsageGroup.entries[i].wire}") {
                             choosing = false
                             state.by = UsageGroup.entries[i]
                         }

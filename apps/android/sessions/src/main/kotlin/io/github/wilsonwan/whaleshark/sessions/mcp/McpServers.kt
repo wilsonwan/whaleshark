@@ -175,7 +175,7 @@ class McpServers(private val link: MachineLink, private val actions: SessionActi
     suspend fun repositoryFiles(source: Connected, project: String) =
         actions
             .mcp(source, mcpRepositoryFiles(project), scanTime)
-            .read("Could not read the project's files. Try again.")
+            .read("Could not read the folder's files. Try again.")
 
     private fun <T> SessionResult<T>.read(lost: String): SessionResult<T> =
         when {

@@ -128,7 +128,7 @@ internal fun McpPage(
                     NavRow(
                         "Import servers",
                         "mcp-import",
-                        "From the settings of your agents, or from a project",
+                        "From the settings of your agents, or from a folder",
                         enabled = connected,
                         trailing = { RowEnd() },
                     ) {
@@ -236,7 +236,7 @@ private fun RemoveDialog(
         title = { Text("Remove ${server.name}?") },
         text = {
             Text(
-                "Its saved keys and your choices by project and agent are deleted too. Sessions lose it at once."
+                "Its saved keys and your choices by folder and agent are deleted too. Sessions lose it at once."
             )
         },
         confirmButton = {
@@ -445,11 +445,11 @@ private fun WhoGetsIt(
     if (agents.isNotEmpty()) Group("By agent")
     for (agent in agents) Choice(agent)
     if (projects.isNotEmpty()) {
-        Group("By project")
+        Group("By folder")
         for (project in projects) if (project.scope to project.id in chosen) Choice(project)
         if (projects.any { it.scope to it.id !in chosen })
             NavRow(
-                "Choose for a project",
+                "Choose for a folder",
                 "mcp-pick-project",
                 enabled = free,
                 trailing = { RowEnd() },
@@ -459,12 +459,12 @@ private fun WhoGetsIt(
     }
     if (agents.isNotEmpty() || projects.isNotEmpty())
         Caption(
-            "Off for the project or the agent always wins. Trust and permissions still apply.",
+            "Off for the folder or the agent always wins. Trust and permissions still apply.",
             Modifier.padding(horizontal = besideRow, vertical = 8.dp),
         )
     val close = { sheet = null }
     if (sheet == PICK_PROJECT)
-        Sheet("Choose a project", close) {
+        Sheet("Choose a folder", close) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
                 for (project in projects) if (project.scope to project.id !in chosen)
                     Option(project.name, "mcp-pick-${project.id}", false) { sheet = project.key }

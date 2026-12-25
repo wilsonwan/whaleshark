@@ -74,7 +74,7 @@ class SettingsScreenTest : ShellFixture() {
             .assertTextContains(if (compose.activity.notifications.allowed) "On" else "Off")
         tag("settings-search").assertDoesNotExist()
         tap("settings-search-open")
-        tag("settings-search").performTextInput("proj")
+        tag("settings-search").performTextInput("fold")
         tag("settings-projects").assertExists()
         tag("settings-mcp").assertDoesNotExist()
         tag("settings-search").performTextReplacement("nothing like this")

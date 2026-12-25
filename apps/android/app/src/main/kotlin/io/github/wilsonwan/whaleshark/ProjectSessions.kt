@@ -37,7 +37,7 @@ internal fun JoinedProject.sessions(sources: List<HomeSource>, now: Long): List<
                 .filter { it.session.project == id }
                 .map { HomeRow(source.id, it) }
     }
-    return homeList(rows, now).all
+    return homeList(rows, now, across = sources.across()).all
 }
 
 @Composable
@@ -84,6 +84,7 @@ internal fun LazyListScope.projectSessions(
             showConnection = several,
             showProject = false,
             openPlace = { session, to -> doors?.place?.invoke(row.connection, session, to) },
+            starter = row.starter,
         ) {
             doors?.session?.invoke(row.connection, it)
         }
