@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect, isIP, isIPv6 } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
+import { phoneSshPort } from "@whaleshark/protocol";
 import { candidates, routes, tailscaleSshKeys } from "./addresses.ts";
 import { hostKeys, validKey, type Key, type Reachable } from "./code.ts";
 import { KeptAnswers } from "./kept-answers.ts";
@@ -273,8 +274,23 @@ async function expiry({ software }: SshServer, time: number) {
   return local;
 }
 
+interface SystemSshOptions {
+  /** A time in milliseconds that never goes back. */
+  now?: () => number;
+  /**
+   * The port of an SSH server that can come back at any time with another host key, so that no
+   * answer of it is kept. The one that Whaleshark sets up for phones starts anew for each
+   * connection, and OpenSSH holds nothing against an address then.
+   */
+  unkeptPort?: number;
+}
+
 /** The SSH programs and the network of this computer. */
-export function createSystemSsh(now = () => performance.now()): Ssh {
+export function createSystemSsh({
+  now = () => performance.now(),
+  unkeptPort = phoneSshPort,
+}: SystemSshOptions = {}): Ssh {
+  const keepMs = ({ port }: Pick<Endpoint, "port">, ms: number) => (port === unkeptPort ? 0 : ms);
   const servers = new KeptAnswers<Awaited<ReturnType<Ssh["find"]>>>(now);
   const keys = new KeptAnswers<Awaited<ReturnType<Scan>>>(now);
   const checks = new KeptAnswers<KeyCheck>(now);
@@ -282,14 +298,14 @@ export function createSystemSsh(now = () => performance.now()): Ssh {
     keys.get(
       `${endpoint.host} ${endpoint.port}`,
       () => scan(endpoint, signal),
-      (found) => (found === "missing" || !found.length ? 0 : keptMs),
+      (found) => (found === "missing" || !found.length ? 0 : keepMs(endpoint, keptMs)),
     );
   return {
     find: (port, signal) =>
       servers.get(
         String(port),
         () => find(port, signal),
-        (server) => (typeof server === "object" ? keptMs : 0),
+        (server) => (typeof server === "object" ? keepMs(server, keptMs) : 0),
       ),
     scan: keptScan,
     reachable: (port, signal) => reachable(keptScan, port, signal),
@@ -298,8 +314,8 @@ export function createSystemSsh(now = () => performance.now()): Ssh {
         `${server.host} ${server.port} ${user}`,
         () => accepts(server, own, user, line, signal),
         (check) => {
-          if (check === "accepted") return keptMs;
-          return check === "refused" || check === "no-keys" ? keptRefusalMs : 0;
+          if (check === "accepted") return keepMs(server, keptMs);
+          return check === "refused" || check === "no-keys" ? keepMs(server, keptRefusalMs) : 0;
         },
       ),
     expiry,
