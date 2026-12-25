@@ -1,4 +1,9 @@
-import { errorCode, maxProofSentenceLength, proofSentenceSchema } from "@whaleshark/protocol";
+import {
+  BrowserReadError,
+  errorCode,
+  maxProofSentenceLength,
+  proofSentenceSchema,
+} from "@whaleshark/protocol";
 import { z } from "zod";
 import {
   RecordingRefused,
@@ -8,12 +13,17 @@ import {
 } from "../recordings/recordings.ts";
 import { defineTool, type ToolCall, type ToolEntry, type ToolOutcome } from "./catalogue.ts";
 import { deviceInput, failure, problemOf } from "./device-tools.ts";
+import { ActionRefused, personPermission } from "./person-permission.ts";
 
 const ends: Record<RecordingEnd, string> = {
   time: "It ended by itself after 3 minutes, the most that one may take.",
   size: "It ended by itself because its file reached the most that one may have.",
   device: "It ended by itself because the device showed its screen no more.",
   turn: "It ended with your turn.",
+  person: "The person stopped it. Do not film the browser again unless they ask for it.",
+  share: "It ended by itself because the person shares the browser with you no more.",
+  app: "It ended by itself because the desktop app that shares the browser disconnected.",
+  browser: "It ended by itself because the browser showed its page no more.",
 };
 
 const seconds = (ms: number) => Math.round(ms / 100) / 10;
@@ -39,24 +49,55 @@ function recordTool<Input>(
     needsTurn: true,
     async run(call): Promise<ToolOutcome> {
       const { recordings } = call;
-      if (!recordings) return failure(errorCode.unsupported, "This server records no devices.");
+      if (!recordings) return failure(errorCode.unsupported, "This server makes no recordings.");
       try {
         return { text: JSON.stringify(await entry.run(recordings, call)) };
       } catch (error) {
         if (error instanceof RecordingRefused) return failure(errorCode.failed, error.message);
+        if (error instanceof BrowserReadError) return { error: error.message, code: error.code };
         return problemOf(error, call, entry.name);
       }
     },
   });
 }
 
+async function startBrowser(recordings: Recordings, call: ToolCall<unknown>) {
+  const { browser, session, signal } = call;
+  if (!browser) throw new BrowserReadError();
+  const permission = personPermission(call, {
+    tool: "record_start",
+    title: "Let the agent film the browser that you share?",
+    shown: { films: "The page in the browser, for at most 3 minutes" },
+  });
+  if (!permission) throw new ActionRefused();
+  const before = await recordings.startBrowser(
+    session,
+    (target) =>
+      browser.film(session, target, permission.signal, permission.approve, permission.check),
+    signal,
+  );
+  return { browser: true, recording: "runs", ...(before && { earlier: shown(before) }) };
+}
+
 const start = recordTool({
   name: "record_start",
-  title: "Record a device",
+  title: "Record a device or the browser",
   description:
-    "Begin a video of a device's screen, to show the person what you built with show_proof. Record what moves or takes several steps; for anything else a picture is better. First bring the app to the place where the change begins, and know each step that you will take. Then, for each step: say one sentence with record_say, and do it with the device tools. Everything on the screen is in the video, so show nothing private. Keep it under a minute and only on what changed; it ends by itself after 3 minutes, and with your turn. End it with record_stop. Returns once the video runs. Name a real phone only when the person wants it to be used.",
-  input: z.strictObject({ device: deviceInput }),
-  async run(recordings, { session, input, signal }) {
+    "Begin a video of a device's screen, or with browser of the page in the browser that the person shares with you, to show the person what you built with show_proof. Record what moves or takes several steps; for anything else a picture is better. First bring the app to the place where the change begins, and know each step that you will take. Then, for each step: say one sentence with record_say, and do it with the device tools or browser_act. Everything on the screen is in the video, so show nothing private. A film of the browser may show private things, so film only what proves the work. Keep it under a minute and only on what changed; it ends by itself after 3 minutes, and with your turn. End it with record_stop. Returns once the video runs. Name a real phone only when the person wants it to be used.",
+  input: z
+    .strictObject({
+      device: deviceInput,
+      browser: z
+        .literal(true)
+        .optional()
+        .describe(
+          "Films the shared browser and no device. The person has to share it so that you can use it.",
+        ),
+    })
+    .refine(({ device, browser }) => !device || !browser, { path: ["browser"] }),
+  async run(recordings, call) {
+    const { session, input, signal } = call;
+    if (input.browser) return startBrowser(recordings, call);
     const { device, before } = await recordings.start(session, input.device, signal);
     return {
       device: device.id,

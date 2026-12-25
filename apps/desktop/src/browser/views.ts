@@ -4,13 +4,16 @@ import {
   browserDeadlineMs,
   type BrowserActInput,
   type BrowserActResult,
+  type BrowserFilmEnding,
   type BrowserReadResult,
 } from "@whaleshark/protocol";
 import { readPage, metadata, perform, settled, documentCurrent, discard } from "./reader";
 import {
+  screen,
   session,
   type BrowserWindow,
   type WebContents,
+  type WebContentsView,
   type Session,
   type Rectangle,
 } from "electron";
@@ -20,6 +23,8 @@ import { placeView, shortcuts } from "../view-placement";
 import { browserChannels } from "../server-channels";
 import { positive, targetValid, type Target, type Forwards } from "./forwards";
 import { bounded, destination } from "./address";
+import { filmPage, type PageFilm } from "./film";
+import type { FilmedLine } from "./shares";
 import { newWindows } from "./new-window";
 import { guard, keepDocument, pin, requests, sink } from "./network";
 
@@ -41,6 +46,11 @@ interface Slot {
   busy: boolean;
   broken: boolean;
 }
+interface Film {
+  page: PageFilm;
+  isEnding: boolean;
+  finish: (reason: BrowserFilmEnding) => void;
+}
 interface View {
   target: Target;
   choice: Choice;
@@ -54,6 +64,7 @@ interface View {
   title: string;
   timer?: ReturnType<typeof setTimeout>;
   wc?: WebContents;
+  shown?: WebContentsView;
   presses?: ReturnType<typeof newWindows>;
   placement?: ReturnType<typeof placeView>;
   sharing?: "starting" | "shared" | "stopped" | "failed";
@@ -65,6 +76,7 @@ interface View {
     navigation: (url: string) => void;
   };
   withdraw?: () => void;
+  film?: Film;
   reading?: { cancel: () => void; timer: ReturnType<typeof setTimeout> };
   retire: () => void;
 }
@@ -123,13 +135,19 @@ export function browsers(
       state: row.state,
       sharing: row.sharing,
       actions: row.actions,
+      filming: row.film && !row.film.isEnding ? true : undefined,
       address: row.address,
       title: row.title,
       back: active && !!historyAddress(row, -1),
       forward: active && !!historyAddress(row, 1),
     };
   }
+  /** The film holds what the agent could not read now. */
+  function holdFilm(row: View, isHidden = false) {
+    row.film?.page.hold(isHidden || !readable(row));
+  }
   function send(row: View, shortcut?: number | "escape") {
+    holdFilm(row);
     if (!win.isDestroyed() && !win.webContents.isDestroyed())
       win.webContents.send(browserChannels.view, { ...snapshot(row), shortcut });
   }
@@ -286,6 +304,39 @@ export function browsers(
       placed();
     });
   }
+  async function film(row: View, line: FilmedLine, signal: AbortSignal) {
+    if (!row.actions || row.sharing !== "shared") throw new BrowserReadError("browser_not_shared");
+    if (row.film) throw new BrowserReadError("limit_reached");
+    const { wc, shown } = row;
+    if (!wc || !shown) throw new BrowserReadError();
+    const { scaleFactor } = screen.getDisplayMatching(win.getBounds());
+    const { width, height } = shown.getBounds();
+    const size = { width: width * scaleFactor, height: height * scaleFactor };
+    const page = filmPage(wc, size, line, () => film.finish("failed"));
+    const finish = async (reason: BrowserFilmEnding) => {
+      if (film.isEnding) return;
+      film.isEnding = true;
+      if (current(row)) send(row);
+      await page.finish();
+      if (row.film !== film) return;
+      row.film = undefined;
+      line.ended(reason);
+    };
+    const film: Film = { page, isEnding: false, finish: (reason) => void finish(reason) };
+    row.film = film;
+    send(row);
+    const isBegun = await page.began.then(
+      () => true,
+      () => false,
+    );
+    if (isBegun && !film.isEnding && row.film === film && !signal.aborted)
+      return () => film.finish("asked");
+    page.close();
+    if (film.isEnding) throw new BrowserReadError("not_allowed");
+    if (row.film === film) row.film = undefined;
+    if (current(row)) send(row);
+    throw new BrowserReadError();
+  }
   function share(row: View, agent: string, actions?: true) {
     if (row.withdraw || !readable(row)) return;
     row.sharing = "starting";
@@ -304,10 +355,13 @@ export function browsers(
           row.actions = undefined;
           row.action?.cancel("browser_not_shared");
           row.reading?.cancel();
+          row.film?.page.close();
+          row.film = undefined;
         }
         if (current(row)) send(row);
       },
       actions ? ({ input }, signal) => act(row, input, signal) : undefined,
+      actions ? (line, signal) => film(row, line, signal) : undefined,
     );
     if (!row.withdraw) {
       row.actions = undefined;
@@ -412,6 +466,7 @@ export function browsers(
       () => report(row, "blocked"),
     );
     const view = isolatedView(partition);
+    row.shown = view;
     const wc = (row.wc = view.webContents);
     let failed: number | undefined;
     guard(
@@ -429,6 +484,7 @@ export function browsers(
       },
       () => {
         row.reading?.cancel();
+        holdFilm(row, true);
         if (!row.pending) row.action?.cancel();
       },
     );
@@ -621,6 +677,10 @@ export function browsers(
     }
     if (action === "load" && count === 6 && positive(connection) && bounded(text))
       return open(target, connection, text);
+    if (action === "stopFilm") {
+      if (row && row.view === view && count === 6) row.film?.finish("person");
+      return;
+    }
     if (action === "share" || action === "unshare") {
       if (!row || row.view !== view || !positive(load)) return;
       if (action === "unshare") {
@@ -647,6 +707,7 @@ export function browsers(
         live.set(id, row);
       }
       row.placement?.place(rect);
+      holdFilm(row);
       if (rect) row.action?.placed();
       return;
     }
@@ -699,10 +760,16 @@ export function browsers(
     for (const row of live.values()) {
       row.reading?.cancel();
       row.action?.cancel();
+      holdFilm(row, true);
     }
+  }
+  function reveal() {
+    for (const row of live.values()) holdFilm(row);
   }
   win.on("hide", hide);
   win.on("minimize", hide);
+  win.on("show", reveal);
+  win.on("restore", reveal);
   win.on("closed", close);
   return { open, sync, request, close };
 }

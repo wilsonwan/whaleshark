@@ -260,9 +260,15 @@ You can also ask for one. The desktop app and the phone app both show the cards.
 3. Press **Send my notes**. The agent gets them as one message, with a picture of each marked place when
    it can take pictures. If nothing should change, press **Take it**.
 
-A video shows the screen of an Android device while the agent uses it, for at most 3 minutes. What the
+A video shows the screen of an Android device, or the page in the browser that you share, while the
+agent uses it, for at most 3 minutes. What the
 agent says about it is below the picture. The button at the end of the line of time reads it aloud with
 your voice for **Read aloud**, and the video waits for a sentence that takes longer.
+
+The agent can film the browser only while you share it with **Share with agent** and let it use the page.
+Everything on the page is in the film, and nothing else of the app or of your screen. While it films, the
+browser says **Recording** in red. Press **Stop** beside it to end the film. The agent then does not film
+the browser again before your next message. The film also ends when you stop sharing.
 
 Notes that you have not sent stay while the window is open. The pictures and videos stay on the computer of the
 session and are deleted with it. When all of them take more than 2 GiB, the oldest are removed first.

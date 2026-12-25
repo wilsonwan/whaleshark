@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { entityIdSchema } from "./directory.ts";
 import { jsonObject, safeCount, type ReplyError } from "./messages.ts";
+import { transferSchema } from "./terminals.ts";
 import { visualCheck } from "./visual-check.ts";
 
 export const maxBrowserMessageBytes = 16 * 1024;
@@ -192,8 +193,14 @@ export const clientMethods = {
     params: z.strictObject({ ...share, input: browserActInput }),
     result: bounded.pipe(z.object({ ...metadata, changed: z.boolean() })),
   },
+  /** Its pictures come on the transfer, in the frames that `encodeDevicePicture` makes. */
+  "browser.film": {
+    params: z.object({ ...share, transfer: transferSchema }),
+    result: bounded.pipe(z.object({})),
+  },
   "visual.check": visualCheck,
 };
+export type BrowserFilmParams = z.output<(typeof clientMethods)["browser.film"]["params"]>;
 export type BrowserActParams = z.output<(typeof clientMethods)["browser.act"]["params"]>;
 export type BrowserActResult = z.output<(typeof clientMethods)["browser.act"]["result"]>;
 export type BrowserReadParams = z.output<(typeof clientMethods)["browser.read"]["params"]>;

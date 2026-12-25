@@ -9,7 +9,7 @@ import { Forwards, type Target } from "./forwards";
 import type { Server } from "node:net";
 import { platformFor } from "../platform";
 import type { ServerConnection } from "../server-connection";
-import type { BrowserShares } from "./shares";
+import type { BrowserShares, FilmedLine, Filmer } from "./shares";
 import type { MachineRegistry } from "../ssh/machines";
 
 const origin = "http://127.0.0.1:5050";
@@ -59,6 +59,7 @@ class Native {
   setBackgroundColor = vi.fn();
   setVisible = vi.fn();
   setBounds = vi.fn();
+  getBounds = () => ({ x: 0, y: 0, width: 960, height: 540 });
   options: unknown;
   constructor(options: unknown) {
     this.options = options;
@@ -88,6 +89,7 @@ function partition() {
 const fromPartition = vi.fn((_name: string) => partition());
 vi.mock("electron", () => ({
   app: { isPackaged: true },
+  screen: { getDisplayMatching: () => ({ scaleFactor: 2 }) },
   get WebContentsView() {
     return Native;
   },
@@ -96,6 +98,11 @@ vi.mock("electron", () => ({
 vi.mock("./network", async (original) => ({
   ...(await original<typeof import("./network")>()),
   sink: async () => ({ port: 5000, close: vi.fn() }),
+}));
+
+const filmPage = vi.fn<typeof import("./film").filmPage>();
+vi.mock("./film", () => ({
+  filmPage: (...args: Parameters<typeof filmPage>) => filmPage(...args),
 }));
 
 const cleanups: (() => void)[] = [];
@@ -117,6 +124,7 @@ function fakeWindow() {
     isVisible: (): boolean => true,
     isMinimized: () => false,
     getContentSize: () => [100, 100],
+    getBounds: () => ({ x: 0, y: 0, width: 100, height: 100 }),
     contentView: { addChildView: vi.fn((_view: Native) => {}), removeChildView: vi.fn() },
   });
   return win;
@@ -124,6 +132,7 @@ function fakeWindow() {
 function sharing() {
   let read!: BrowserShares["read"];
   let act: BrowserShares["act"] | undefined;
+  let film: Filmer | undefined;
   const withdraw = vi.fn();
   const browser: NonNullable<ServerConnection["browser"]> = (
     _session,
@@ -131,8 +140,10 @@ function sharing() {
     handler,
     update,
     actor,
+    filmer,
   ) => {
     act = actor;
+    film = filmer;
     read = handler;
     queueMicrotask(() => update("shared"));
     return () => {
@@ -145,6 +156,7 @@ function sharing() {
     withdraw,
     act: (input: BrowserActInput, signal = new AbortController().signal) =>
       act?.({ input, generation: "1".repeat(32), session: target.session }, signal),
+    film: (line: FilmedLine, signal = new AbortController().signal) => film?.(line, signal),
     read: (signal = new AbortController().signal) =>
       read({ from: 0, part: "text", generation: "1".repeat(32), session: target.session }, signal),
   };
@@ -1100,3 +1112,130 @@ test("a person's press on such a link while an agent acts ends the action like a
   expect(wc.loadURL).toHaveBeenLastCalledWith(origin + "/three");
   quiet.resolve(true);
 });
+
+async function filmed(began: Promise<void> = Promise.resolve()) {
+  const guest = await shown(true);
+  const done = defer();
+  const page = {
+    began,
+    hold: vi.fn<(isHeld: boolean) => void>(),
+    finish: vi.fn(() => done.promise),
+    close: vi.fn<() => void>(),
+  };
+  filmPage.mockReturnValue(page);
+  const line = { send: async () => {}, ended: vi.fn<FilmedLine["ended"]>() };
+  const begin = (signal?: AbortSignal) => guest.film(line, signal)!;
+  const isHeld = () => page.hold.mock.lastCall?.[0];
+  return { ...guest, page, line, begin, isHeld, flushed: () => done.resolve() };
+}
+
+test("the page that is shared for use is filmed in the pixels of its screen, and marked until the agent ends it", async () => {
+  const { b, wc, page, line, begin, flushed } = await filmed();
+  const end = await begin();
+  expect(filmPage).toHaveBeenCalledExactlyOnceWith(
+    wc,
+    { width: 1920, height: 1080 },
+    line,
+    expect.any(Function),
+  );
+  expect(b.last().filming).toBe(true);
+  await expect(begin()).rejects.toMatchObject({ code: "limit_reached" });
+  end();
+  expect(page.finish).toHaveBeenCalledOnce();
+  expect(b.last().filming).toBeUndefined();
+  expect(line.ended).not.toHaveBeenCalled();
+  flushed();
+  await tick();
+  expect(line.ended).toHaveBeenCalledExactlyOnceWith("asked");
+  await begin();
+  expect(filmPage).toHaveBeenCalledTimes(2);
+});
+
+test("a page that is shared for reading only is never filmed", async () => {
+  const { film } = await shown();
+  expect(film({ send: async () => {}, ended: vi.fn() })).toBeUndefined();
+  expect(filmPage).not.toHaveBeenCalled();
+});
+
+test("one press of the person stops the film, whatever the page shows by then", async () => {
+  const { b, wc, page, line, begin, flushed } = await filmed();
+  await begin();
+  wc.emit("did-navigate-in-page", {}, wc.url, true);
+  const { view } = b.last();
+  await b.request({ ...target, view: view + 1, load: 1, action: "stopFilm" });
+  await b.request({ ...target, view, load: 1, action: "stopFilm", extra: 1 });
+  expect(page.finish).not.toHaveBeenCalled();
+  await b.request({ ...target, view, load: 1, action: "stopFilm" });
+  expect(b.last().filming).toBeUndefined();
+  flushed();
+  await tick();
+  expect(line.ended).toHaveBeenCalledExactlyOnceWith("person");
+  expect(b.last().sharing).toBe("shared");
+});
+
+test("a press on stop while the film begins counts too", async () => {
+  const start = defer();
+  const { b, page, line, begin, flushed } = await filmed(start.promise);
+  const refused = expect(begin()).rejects.toMatchObject({ code: "not_allowed" });
+  await b.command("stopFilm");
+  start.resolve();
+  await refused;
+  expect(page.close).toHaveBeenCalledOnce();
+  flushed();
+  await tick();
+  expect(line.ended).toHaveBeenCalledExactlyOnceWith("person");
+});
+
+test("a film that cannot begin or was called off leaves no mark", async () => {
+  const { b, page, line, begin } = await filmed();
+  await expect(begin(AbortSignal.abort())).rejects.toMatchObject({ code: "browser_unavailable" });
+  filmPage.mockReturnValue({ ...page, began: Promise.reject(new Error("private")) });
+  await expect(begin()).rejects.toMatchObject({ code: "browser_unavailable" });
+  expect(page.close).toHaveBeenCalledTimes(2);
+  expect(b.last().filming).toBeUndefined();
+  expect(line.ended).not.toHaveBeenCalled();
+});
+
+test("a film that fails says so", async () => {
+  const { line, begin, flushed } = await filmed();
+  await begin();
+  filmPage.mock.lastCall![3]();
+  flushed();
+  await tick();
+  expect(line.ended).toHaveBeenCalledExactlyOnceWith("failed");
+});
+
+test("what the agent could not read is not filmed", async () => {
+  const { b, wc, begin, isHeld } = await filmed();
+  await begin();
+  await b.command("place", { rect: null });
+  expect(isHeld()).toBe(true);
+  await b.command("place", { rect });
+  expect(isHeld()).toBe(false);
+  b.win.emit("minimize");
+  expect(isHeld()).toBe(true);
+  b.win.emit("restore");
+  expect(isHeld()).toBe(false);
+  await b.command("reload");
+  expect(isHeld()).toBe(true);
+  wc.finish();
+  await b.command("place", { rect });
+  expect(isHeld()).toBe(false);
+});
+
+test.each(["off", "dismiss", "disconnect", "route", "crash", "quit"])(
+  "a film ends at once with the share (%s)",
+  async (reason) => {
+    const { b, wc, page, line, begin } = await filmed();
+    await begin();
+    if (reason === "off") await b.command("unshare");
+    if (reason === "dismiss") await b.command("dismiss");
+    if (reason === "disconnect") b.disconnect();
+    if (reason === "route") b.route.abort();
+    if (reason === "crash") wc.emit("render-process-gone");
+    if (reason === "quit") b.close();
+    expect(page.close).toHaveBeenCalledOnce();
+    expect(line.ended).not.toHaveBeenCalled();
+    if (reason === "off") expect(b.last().filming).toBeUndefined();
+  },
+);

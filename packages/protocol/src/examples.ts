@@ -16,6 +16,14 @@ const announce = {
   result: [{}, {}, {}],
 };
 const cancel = [{ id: 2 }];
+const filmEnded = {
+  params: [
+    { transfer: 2147483650, reason: "asked" },
+    { transfer: 2147483650, reason: "person" },
+  ],
+  result: [{}, {}],
+};
+const endFilm = [{ transfer: 2147483650 }];
 const documentHandle = "a".repeat(32);
 const elementHandle = "b".repeat(32);
 export const clientMethodExamples = {
@@ -52,6 +60,7 @@ export const clientMethodExamples = {
       { state: "unresponsive", scheme: "light", errors: [{ text: "Slow" }], moreErrors: 3 },
     ],
   },
+  "browser.film": { params: [{ ...share, transfer: 2147483650 }], result: [{}] },
   "browser.act": {
     params: [
       { ...share, input: { document: documentHandle, action: "click", ref: elementHandle } },
@@ -6740,7 +6749,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     {
       type: "hello",
       protocol: 1,
-      features: ["clientRequests", "browserActions"],
+      features: ["clientRequests", "browserActions", "browserFilm"],
       app: { name: "desktop", version: "1" },
     },
     {
@@ -6765,6 +6774,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
   ],
   request: [
     ...requests("browser.announce", 3400, announce.params),
+    ...requests("browser.filmEnded", 3410, filmEnded.params),
     {
       type: "request",
       method: "browser.read",
@@ -6995,6 +7005,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
   ],
   reply: [
     ...replies(3400, announce.result),
+    ...replies(3410, filmEnded.result),
     ...replies(3, clientMethodExamples["browser.act"].result),
     ...replies(1, clientMethodExamples["browser.read"].result),
     ...replies(4, clientMethodExamples["visual.check"].result),
@@ -7290,6 +7301,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
   ],
   event: [
     ...cancel.map((data) => ({ type: "event", name: "browser.cancel", data })),
+    ...endFilm.map((data) => ({ type: "event", name: "browser.endFilm", data })),
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
     ...notificationsSent.map((data) => ({ type: "event", name: "notifications.sent", data })),
     ...timelineChanged.map((data) => ({ type: "event", name: "timeline.changed", data })),
@@ -8292,6 +8304,7 @@ export const methodExamples: Record<
   "pages.read": pagesRead,
   "pages.restore": pagesRestore,
   "browser.announce": announce,
+  "browser.filmEnded": filmEnded,
   "usage.limits": usageLimits,
   "usage.spendReset": usageSpendReset,
   "usage.report": usageReport,
@@ -8306,6 +8319,7 @@ export const methodExamples: Record<
 
 export const eventExamples: Record<EventName, readonly unknown[]> = {
   "browser.cancel": cancel,
+  "browser.endFilm": endFilm,
   "directory.changed": [
     ...directoryChanged,
     ...childDirectory,

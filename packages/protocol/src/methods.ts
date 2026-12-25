@@ -1,3 +1,4 @@
+import { browserEndFilm, browserFilmEnded } from "./browser-film.ts";
 import { browserAnnounce, browserCancel } from "./client-methods.ts";
 import { setupMethods, setupEvents } from "./agent-setup.ts";
 import { forgeSignInEvents, forgeSignInMethods } from "./forge-sign-in.ts";
@@ -276,6 +277,7 @@ export interface MethodSpec {
  */
 export const methods = {
   "browser.announce": browserAnnounce,
+  "browser.filmEnded": browserFilmEnded,
   ...mcpMethods,
   ...agentVariableMethods,
   ...projectVariableMethods,
@@ -641,6 +643,7 @@ export interface EventSpec {
 /** A client checks each event's data against its entry, and ignores an event that is not here. */
 export const events = {
   "browser.cancel": browserCancel,
+  "browser.endFilm": browserEndFilm,
   ...setupEvents,
   ...forgeSignInEvents,
   ...cloneEvents,

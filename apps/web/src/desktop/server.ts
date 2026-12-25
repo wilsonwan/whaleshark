@@ -630,7 +630,12 @@ export function readServers(
         return link.state;
       },
       request(method, params, options) {
-        if (method === "browser.announce" || method === "pages.read" || !isMethodName(method))
+        if (
+          method === "browser.announce" ||
+          method === "browser.filmEnded" ||
+          method === "pages.read" ||
+          !isMethodName(method)
+        )
           return Promise.resolve(invalidOutcome);
         return send(method, (link, connection) =>
           raw.request!(method, params, options, link.id, connection, undefined),

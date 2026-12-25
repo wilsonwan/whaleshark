@@ -9,6 +9,7 @@ export * from "./proofs.ts";
 export * from "./proof-video.ts";
 export * from "./device-tools.ts";
 export * from "./emulators.ts";
+export * from "./browser-film.ts";
 export * from "./client-methods.ts";
 export * from "./agent-setup.ts";
 export * from "./attachments.ts";

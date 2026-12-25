@@ -8,6 +8,7 @@ import {
   guestsOutsideFeature,
 } from "./guests.ts";
 import { changeNoticesFeature } from "./notifications.ts";
+import { browserFilmFeature } from "./browser-film.ts";
 import { computerLinksFeature } from "./computer-links.ts";
 import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
 import { missionsFeature } from "./missions.ts";
@@ -221,6 +222,8 @@ export const androidAppName = "whaleshark-android";
  * `keep-runs`: `sessions.keep` puts a session that a run started among the sessions of the person.
  * `missions`: it keeps streams of work with a coordinator, with the `missions.*` methods and the
  * directory entity `mission`. A client that announces it shows their sessions inside them.
+ * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
+ * shared for use, with the client method `browser.film`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -228,6 +231,7 @@ export const serverFeatures: readonly string[] = [
   "schedule-checks",
   "clientRequests",
   "browserActions",
+  browserFilmFeature,
   "project-icons",
   "dictation-engines",
   "audio-attachments",

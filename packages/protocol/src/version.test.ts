@@ -9,6 +9,7 @@ describe("compatibility", () => {
       "schedule-checks",
       "clientRequests",
       "browserActions",
+      "browserFilm",
       "project-icons",
       "dictation-engines",
       "audio-attachments",

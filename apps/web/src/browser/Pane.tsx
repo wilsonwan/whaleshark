@@ -6,6 +6,7 @@ import { placeNative } from "../shell/place-native";
 import { overlayOpen } from "../shell/overlays";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import { useSource } from "../sessions";
+import { Button } from "../ui/Button";
 import { Switch } from "../ui/Switch";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
@@ -238,16 +239,38 @@ export function Pane({
             }}
           />
         </div>
-        <Switch
-          label="Share with agent"
-          checked={on}
-          disabled={!on && !!reason}
-          aria-describedby={description}
-          onCheckedChange={(checked) => {
-            if (view && (!checked || !reason))
-              pane?.share(view, checked ? agent : null, checked && actions);
-          }}
-        />
+        <div className="flex min-h-7 items-center justify-between gap-2">
+          <Switch
+            label="Share with agent"
+            checked={on}
+            disabled={!on && !!reason}
+            aria-describedby={description}
+            onCheckedChange={(checked) => {
+              if (view && (!checked || !reason))
+                pane?.share(view, checked ? agent : null, checked && actions);
+            }}
+          />
+          <div className="flex items-center gap-1 text-error">
+            <p role="status" className="flex items-center gap-1.5">
+              {view?.filming && (
+                <>
+                  <span aria-hidden className="size-2 rounded-full bg-error" />
+                  Recording
+                </>
+              )}
+            </p>
+            {view?.filming && (
+              <Button
+                variant="quiet"
+                size="small"
+                aria-label="Stop recording"
+                onClick={() => pane?.control(view, "stopFilm")}
+              >
+                Stop
+              </Button>
+            )}
+          </div>
+        </div>
         <div id={description} className="text-small text-muted">
           {(on ? view.actions : actions) ? (
             <>

@@ -1,3 +1,4 @@
+import { browserEndFilm, browserFilmFeature } from "./browser-film.ts";
 import {
   browserAnnounce,
   browserCancel,
@@ -10,6 +11,7 @@ import {
   maxBrowserMessageBytes,
   type BrowserActParams,
   type BrowserActResult,
+  type BrowserFilmParams,
   type BrowserReadParams,
   type BrowserReadResult,
 } from "./client-methods.ts";
@@ -116,6 +118,12 @@ export type KnownEvent = {
 export interface ClientOptions {
   browserAct?(params: BrowserActParams, signal: AbortSignal): Promise<BrowserActResult>;
   browserRead?(params: BrowserReadParams, signal: AbortSignal): Promise<BrowserReadResult>;
+  /** Counts only together with `browserAct`. */
+  browserFilm?: {
+    /** Resolves once the film began. */
+    begin(params: BrowserFilmParams, signal: AbortSignal): Promise<void>;
+    end(transfer: number): void;
+  };
   /** Whether `onEvent` handles the `grown` items of a `timeline.changed` event. */
   grownItems?: boolean;
   /** Draws a visual out of sight. Rejects when the app cannot draw it now. */
@@ -236,6 +244,7 @@ export class ClientConnection {
     if (options.browserRead && unsentBytes) {
       this.hello.features.push("clientRequests");
       if (options.browserAct) this.hello.features.push("browserActions");
+      if (options.browserAct && options.browserFilm) this.hello.features.push(browserFilmFeature);
     }
     if (options.visualCheck && unsentBytes) this.hello.features.push("visualChecks");
     if (options.grownItems) this.hello.features.push(grownItemsFeature);
@@ -392,17 +401,12 @@ export class ClientConnection {
     const write = async () => {
       const { bytes } = file;
       for (let offset = 0; offset < bytes.length;) {
-        if (settled) return;
+        if (settled || this.#end) return;
         if (unsentBytes() >= maxUploadUnsentBytes) {
-          await new Promise<void>((resolve) => {
-            const release = () => {
-              this.#drainWaiters.delete(release);
-              wake = undefined;
-              resolve();
-            };
-            wake = release;
-            this.#drainWaiters.add(release);
-          });
+          const drained = this.#untilDrained();
+          wake = drained.stop;
+          await drained.done;
+          wake = undefined;
           continue;
         }
         const end = Math.min(offset + maxDataBytes, bytes.length);
@@ -420,6 +424,37 @@ export class ClientConnection {
    */
   sendData(transfer: number, data: Uint8Array): void {
     if (this.#opened && !this.#end) this.#write(encodeDataFrame(transfer, data));
+  }
+
+  /**
+   * The same once at most `unsent` bytes wait before it, so that it holds up little else. Resolves
+   * without sending when the signal is aborted or the connection ended.
+   */
+  async sendDataAfter(
+    unsent: number,
+    transfer: number,
+    data: Uint8Array,
+    signal: AbortSignal,
+  ): Promise<void> {
+    while (!this.#end && !signal.aborted && (this.#options.unsentBytes?.() ?? 0) > unsent) {
+      const drained = this.#untilDrained();
+      signal.addEventListener("abort", drained.stop, { once: true });
+      await drained.done;
+      signal.removeEventListener("abort", drained.stop);
+    }
+    if (!signal.aborted) this.sendData(transfer, data);
+  }
+
+  #untilDrained(): { done: Promise<void>; stop: () => void } {
+    let stop = () => {};
+    const done = new Promise<void>((resolve) => {
+      stop = () => {
+        this.#drainWaiters.delete(stop);
+        resolve();
+      };
+      this.#drainWaiters.add(stop);
+    });
+    return { done, stop };
   }
 
   /** The carrier's owner calls it when the carrier sent what it held, so waiting uploads write on. */
@@ -541,6 +576,11 @@ export class ClientConnection {
           if (parsed.success) this.#reads.get(parsed.data.id)?.cancel();
           return;
         }
+        if (message.name === "browser.endFilm") {
+          const parsed = browserEndFilm.data.safeParse(message.data);
+          if (parsed.success) this.#options.browserFilm?.end(parsed.data.transfer);
+          return;
+        }
         const schema = eventDataSchema(message.name);
         if (!schema) return;
         const parsed = schema.safeParse(message.data);
@@ -589,7 +629,9 @@ export class ClientConnection {
     let session: string;
     let run: (
       signal: AbortSignal,
-    ) => Promise<BrowserReadResult | BrowserActResult | VisualCheckResult | undefined>;
+    ) => Promise<
+      BrowserReadResult | BrowserActResult | VisualCheckResult | Record<string, never> | undefined
+    >;
     if (visual) {
       const parsed = clientMethods[method].params.safeParse(params);
       if (!parsed.success) return fail(errorCode.invalidParams);
@@ -607,6 +649,16 @@ export class ClientConnection {
         clientMethods[method].result.safeParse(
           await this.#options.browserAct?.(parsed.data, signal),
         ).data;
+    } else if (method === "browser.film") {
+      const film = this.#options.browserFilm;
+      if (!film || !this.#features.includes(browserFilmFeature)) return fail("unsupported");
+      const parsed = clientMethods[method].params.safeParse(params);
+      if (!parsed.success) return fail(errorCode.invalidParams);
+      session = parsed.data.session;
+      run = async (signal) => {
+        await film.begin(parsed.data, signal);
+        return {};
+      };
     } else if (method === "browser.read") {
       const parsed = clientMethods[method].params.safeParse(params);
       if (!parsed.success) return fail(errorCode.invalidParams);
@@ -709,6 +761,7 @@ export class ClientConnection {
     if (this.#end) return;
     this.#end = end;
     for (const read of this.#reads.values()) read.cancel();
+    for (const wake of this.#drainWaiters) wake();
     this.#streams?.close();
     if (closeCarrier) this.#options.close(cause);
     const error = new CallError({ kind: "ended", end });
