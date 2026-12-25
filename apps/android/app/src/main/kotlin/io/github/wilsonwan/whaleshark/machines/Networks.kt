@@ -6,6 +6,11 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import io.github.wilsonwan.whaleshark.connection.Vpn
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** With [online] false the first network is a change too. */
 internal class DefaultNetworkChanges<N : Any>(
@@ -49,6 +54,29 @@ internal class DefaultNetworkWatcher(
 
     override fun close() = connectivity.unregisterNetworkCallback(callback)
 }
+
+private val NetworkCapabilities.isCostly
+    get() =
+        hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+            !hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+
+/** Whether the phone is on mobile data or a network that counts what is used, now and later. */
+internal fun ConnectivityManager.costly(): Flow<Boolean> = callbackFlow {
+    val callback =
+        object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(
+                network: Network,
+                capabilities: NetworkCapabilities,
+            ) {
+                trySend(capabilities.isCostly)
+            }
+        }
+    trySend(getNetworkCapabilities(activeNetwork)?.isCostly == true)
+    registerDefaultNetworkCallback(callback)
+    awaitClose { unregisterNetworkCallback(callback) }
+}
+    .conflate()
+    .distinctUntilChanged()
 
 internal val anyVpn: NetworkRequest =
     NetworkRequest.Builder()

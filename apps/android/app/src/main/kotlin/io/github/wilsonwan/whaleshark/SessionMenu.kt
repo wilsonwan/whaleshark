@@ -55,6 +55,8 @@ internal enum class MenuStep(val title: String?) {
 internal class OpenSessionMenu(
     val controls: ComposerState?,
     val nextRequest: NextRequest?,
+    /** Null while there is no device to see. */
+    val device: DeviceWay?,
     /** Null when the session has no subagents. */
     val subagents: (() -> Unit)?,
     /** Null where the agent or the server cannot have one. */
@@ -200,6 +202,12 @@ private fun ColumnScope.Main(
                 ) {
                     visit(SessionView.LINKED)
                 }
+            inside?.device?.let { way ->
+                MenuRow(way.label, LineIcons.smartphone, "session-device") {
+                    dismiss()
+                    way.open()
+                }
+            }
             inside?.subagents?.let { show ->
                 MenuRow("Subagents", LineIcons.bot, "menu-subagents") {
                     dismiss()

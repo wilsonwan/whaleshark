@@ -11,6 +11,8 @@ import io.github.wilsonwan.whaleshark.protocol.ClientConnection
 import io.github.wilsonwan.whaleshark.protocol.Computers
 import io.github.wilsonwan.whaleshark.protocol.ConnectionEnd
 import io.github.wilsonwan.whaleshark.protocol.ConnectionState
+import io.github.wilsonwan.whaleshark.protocol.DEVICES
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.FILE_NAMES
@@ -145,6 +147,8 @@ internal class ProtocolSession(
             QUEUE_EDITS,
             TERMINAL_READ,
             QUEUE_ACTIONS,
+            DEVICES,
+            DEVICE_USE,
             MESSAGE_KEYS,
             SKILLS,
             visuals?.let { VisualChecks.FEATURE },
@@ -266,6 +270,8 @@ internal class ProtocolSession(
             }
         else client.call(method, params)
     }
+
+    fun sendData(transfer: Long, data: ByteArray) = client.sendData(transfer, data)
 
     suspend fun upload(upload: Upload) = withCall {
         val transfer = transfers.incrementAndGet()

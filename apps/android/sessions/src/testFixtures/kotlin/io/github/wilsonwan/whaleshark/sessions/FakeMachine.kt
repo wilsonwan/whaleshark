@@ -273,6 +273,7 @@ class FakeMachine(
     }
     val files = ScriptedFiles()
     val terminals = ScriptedTerminals(this)
+    val devices = ScriptedDevices(this)
     val usage = ScriptedUsage()
     val schedules = ScriptedSchedules()
     val forge by lazy { ScriptedForge() }
@@ -565,6 +566,13 @@ class FakeMachine(
             callOn(connection, request.method.name, request.params)
         }
 
+    /** What the app sent as data, with its transfer. */
+    val sentData = mutableListOf<Pair<Long, ByteArray>>()
+
+    override fun sendData(connection: MachineState.Connected, transfer: Long, data: ByteArray) {
+        sentData += transfer to data
+    }
+
     /** The sessions and ports that a page connected to. */
     val openedPorts = mutableListOf<Pair<String, Int>>()
 
@@ -642,10 +650,11 @@ class FakeMachine(
     }
 
     /** Sends [text] in a data frame of [transfer], as a terminal prints it. */
-    suspend fun print(transfer: Long, text: String) {
+    suspend fun print(transfer: Long, text: String) = deliver(transfer, text.encodeToByteArray())
+
+    suspend fun deliver(transfer: Long, data: ByteArray) {
         val client = peer ?: return
-        val body = ByteBuffer.allocate(4 + text.encodeToByteArray().size)
-        body.putInt(transfer.toInt()).put(text.encodeToByteArray())
+        val body = ByteBuffer.allocate(4 + data.size).putInt(transfer.toInt()).put(data)
         client.receive(encodeFrame(DATA_KIND, body.array()))
         passOn()
     }

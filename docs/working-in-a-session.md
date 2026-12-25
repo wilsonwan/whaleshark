@@ -288,10 +288,12 @@ when you close it. If the phone asks for it, update **Android System WebView** i
 The page comes through the connection that the app already has. **Allow port forwarding** in the
 settings of the computer turns this off.
 
-## Use an Android emulator on the desktop
+## Use an Android emulator
 
 You can see and use the Android emulators of the session's computer beside the conversation, also when
 that computer is somewhere else.
+
+On the desktop:
 
 1. Open the tools pane and choose **Device**. If one emulator runs, you see its screen at once.
    Otherwise choose one from the list, or press **Start** beside one that is off. It shows when it is
@@ -303,6 +305,14 @@ that computer is somewhere else.
 4. Press the name above the screen to see the list again.
 5. Choose **Open in a window of its own** to put the device beside other programs. It stays there
    when you go to another session. **Back beside the conversation** brings it back.
+
+On the phone, you can look at an emulator that runs for now, but not touch or start one:
+
+1. Open the menu of the session and choose **Device**, or press the small phone next to what the agent
+   does. It shows the emulator that the agent of the session uses. If none is in use and several run,
+   you choose one from the list.
+2. On an unfolded phone, the conversation stays beside it. When the emulator is held sideways, it fills
+   the whole screen of a phone. Press the screen to see the way back.
 
 The list has the emulators that Android Studio or its tools made on that computer, and those that you
 made here. Whaleshark never changes or removes one of Android Studio. Emulators start without a window on that computer. One runs at a time, as each needs
@@ -321,15 +331,15 @@ Android begins empty: the apps and data on it are deleted.
 Emulators need a computer with macOS, or with Linux and an Intel or AMD processor. If Linux keeps them
 locked, the list shows the command that unlocks them.
 
-On a slow connection, or when the computer is very busy, the picture becomes smaller so that it stays in
-time. Nothing is sent while nobody looks.
+On a slow connection, on mobile data, or when the computer is very busy, the picture becomes smaller so
+that it stays in time. Nothing is sent while nobody looks.
 
 Agents can use the emulator too. Ask one to try your app: it starts an emulator, installs and opens the app, taps and types,
 reads the screen and the log, and looks at pictures of it. In the modes **Ask for everything** and
 **Accept edits** it asks you before each action. One agent at a time uses an emulator, and another one waits.
 
 The line under the emulator says what the agent does there. You always come first: when you touch the
-emulator, the agent waits. Press **Give back** to let it go on. It also goes on by itself 30 seconds
+emulator, the agent waits. On the desktop, press **Give back** to let it go on. It also goes on by itself 30 seconds
 after your last touch. It still sees the screen meanwhile.
 
 ## Worktrees

@@ -19,4 +19,6 @@
     <color name="look_box_dark">#1C212A</color>
     <color name="look_box_line_light">#E3E7EE</color>
     <color name="look_box_line_dark">#2B313C</color>
+    <color name="look_stage_light">#D3DAE5</color>
+    <color name="look_stage_dark">#2A303B</color>
 </resources>

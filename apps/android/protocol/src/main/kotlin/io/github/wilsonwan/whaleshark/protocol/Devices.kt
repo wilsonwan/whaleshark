@@ -1,0 +1,276 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import java.nio.ByteBuffer
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/** Feature of servers that show the devices of their computer. */
+const val DEVICES = "devices"
+
+/** Feature of servers that say which agent acts on a device. */
+const val DEVICE_USE = "device-use"
+
+enum class DeviceKind {
+    EMULATOR,
+    PHONE,
+}
+
+enum class DevicePlatform {
+    ANDROID,
+    IOS,
+}
+
+enum class DeviceState {
+    OFF,
+    STARTING,
+    READY,
+    /** The person has yet to allow it on the device. */
+    UNAUTHORIZED,
+    OFFLINE,
+}
+
+enum class DeviceTools {
+    READY,
+    /** The computer has no tools for devices. */
+    MISSING,
+    FAILED,
+}
+
+/** The best that the server may send. It can send less. */
+enum class DeviceQuality {
+    HIGH,
+    LOW,
+    /** Whole images, at most one a second. */
+    STILL,
+}
+
+enum class DeviceEnding {
+    /** The device stopped or was unplugged. */
+    GONE,
+    /** Its picture cannot be had. */
+    FAILED,
+}
+
+/** What an agent does with a device. */
+enum class DeviceAct {
+    LOOK,
+    TAP,
+    HOLD,
+    SWIPE,
+    TYPE,
+    KEY,
+    TURN,
+    INSTALL,
+    OPEN,
+    LOG,
+    START,
+    STOP,
+}
+
+/**
+ * The agent of [session] acts on a device, and no other agent does so meanwhile. [act] is null
+ * between two actions and for one that this version does not know.
+ */
+data class DeviceUse(val session: String, val act: DeviceAct?, val person: PersonOnDevice?)
+
+/**
+ * A person uses the device, so the agent waits. [goesOnIn] is the number of seconds until the agent
+ * goes on, once they are few.
+ */
+data class PersonOnDevice(val goesOnIn: Int?)
+
+/** [version] is that of its system, where it is known. */
+data class Device(
+    val id: String,
+    val name: String,
+    val kind: DeviceKind,
+    val platform: DevicePlatform,
+    val version: String?,
+    val state: DeviceState,
+    val use: DeviceUse?,
+)
+
+/** The [devices] are in the order to show them. */
+data class DeviceList(val tools: DeviceTools, val devices: List<Device>)
+
+/** What an event says of the devices. */
+sealed interface DeviceChange {
+    data class Changed(val list: DeviceList) : DeviceChange
+
+    /** The last of a [transfer] that this app did not detach. */
+    data class Ended(val transfer: Long, val ending: DeviceEnding) : DeviceChange
+}
+
+private const val MAX_DEVICES = 64
+private const val MAX_DEVICE_ID_LENGTH = 128
+private const val MAX_DEVICE_NAME_LENGTH = 100
+private const val MAX_DEVICE_VERSION_LENGTH = 32
+private const val MAX_DEVICE_COUNTDOWN = 10
+
+private inline fun <reified T : Enum<T>> Fields.wire(key: String): T {
+    val word = string(key)
+    return enumValues<T>().find { it.name.lowercase() == word } ?: invalid(at(key), "unknown value")
+}
+
+private fun readPerson(f: Fields) =
+    PersonOnDevice(
+        f.optional("goesOnIn") { value, path ->
+            readCount(value, path).takeIf { it in 1..MAX_DEVICE_COUNTDOWN }?.toInt()
+                ?: invalid(path, "expected an integer from 1 to $MAX_DEVICE_COUNTDOWN")
+        }
+    )
+
+private fun readUse(f: Fields): DeviceUse {
+    val act = (f.json["act"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+    return DeviceUse(
+        f.string("session"),
+        DeviceAct.entries.find { it.name.lowercase() == act },
+        f.optional("person") { value, path -> readPerson(Fields(readObject(value, path), path)) },
+    )
+}
+
+private fun readDevice(f: Fields) =
+    Device(
+        f.text("id", MAX_DEVICE_ID_LENGTH),
+        f.text("name", MAX_DEVICE_NAME_LENGTH),
+        f.wire("kind"),
+        f.wire("platform"),
+        f.optional("version") { value, path -> readText(value, path, MAX_DEVICE_VERSION_LENGTH) },
+        f.wire("state"),
+        f.optional("use") { value, path -> readUse(Fields(readObject(value, path), path)) },
+    )
+
+private fun readDevices(f: Fields) =
+    DeviceList(f.wire("tools"), f.list("devices", max = MAX_DEVICES, read = ::readDevice))
+
+object DeviceMethods {
+    val list = SessionMethod("devices.list", ::readDevices)
+    val unwatch = SessionMethod("devices.unwatch") { Unit }
+    val attach = SessionMethod("devices.attach") { Unit }
+    val detach = SessionMethod("devices.detach") { Unit }
+}
+
+internal val deviceReaders =
+    mapOf<String, (Fields) -> KnownEvent>(
+        "devices.changed" to
+            {
+                KnownEvent.DevicesChanged(DeviceChange.Changed(readDevices(it)))
+            },
+        "devices.ended" to
+            {
+                KnownEvent.DevicesChanged(DeviceChange.Ended(it.transfer(), it.wire("reason")))
+            },
+    )
+
+/** What [event] says of the devices, or null when it is about something else. */
+fun readDeviceChange(event: Event): DeviceChange? =
+    (deviceReaders[event.name]?.invoke(Fields(event.data, "data")) as? KnownEvent.DevicesChanged)
+        ?.change
+
+/** With [watch] each later list comes as an event, until [unwatchDevices]. */
+fun listDevices(watch: Boolean) =
+    SessionCall(DeviceMethods.list, buildJsonObject { if (watch) put("watch", true) })
+
+fun unwatchDevices() = SessionCall(DeviceMethods.unwatch, buildJsonObject {})
+
+/** [transfer] is a number that no other transfer of the connection has, uploads included. */
+fun attachDevice(id: String, transfer: Long, quality: DeviceQuality) =
+    SessionCall(
+        DeviceMethods.attach,
+        buildJsonObject {
+            put("device", id)
+            transfer(transfer)
+            put("quality", quality.name.lowercase())
+        },
+    )
+
+fun detachDevice(transfer: Long) =
+    SessionCall(DeviceMethods.detach, buildJsonObject { transfer(transfer) })
+
+/** What the frames of a device's transfer make together. */
+sealed interface DeviceImage {
+    /** The pictures after it have this size in pixels, and the first of them is a full one. */
+    data class Size(val width: Int, val height: Int) : DeviceImage
+
+    /**
+     * An access unit of H.264 in Annex B form, or with [isFile] a whole PNG or JPEG. One that
+     * [isFull] can be drawn without those before it. The [time] is in milliseconds, for the
+     * distance between two pictures.
+     */
+    class Picture(
+        val isFull: Boolean,
+        val isFile: Boolean,
+        val time: Long,
+        val bytes: ByteArray,
+    ) : DeviceImage
+}
+
+private const val SIZE_FRAME = 1
+private const val PICTURE_FRAME = 2
+private const val MORE_FRAME = 3
+private const val FULL_FLAG = 1
+private const val FILE_FLAG = 2
+private const val SIZE_LENGTH = 5
+private const val PICTURE_HEADER = 10
+private const val MAX_PICTURE_BYTES = 16 * 1024 * 1024
+
+/** Puts the pictures of one transfer together from its frames. */
+class DeviceImages {
+    private class Begun(val flags: Int, val time: Long, size: Int) {
+        val bytes: ByteBuffer = ByteBuffer.allocate(size)
+    }
+
+    private var begun: Begun? = null
+
+    /**
+     * What is complete with this frame, or null. Throws an [IllegalStateException] when the frame
+     * does not follow from those before it.
+     */
+    fun receive(frame: ByteArray): DeviceImage? {
+        val data = ByteBuffer.wrap(frame)
+        when (frame.firstOrNull()?.toInt()) {
+            SIZE_FRAME -> {
+                if (frame.size < SIZE_LENGTH) return null
+                val size = DeviceImage.Size(data.unsigned(1), data.unsigned(3))
+                return size.takeIf { it.width > 0 && it.height > 0 }
+            }
+            PICTURE_FRAME -> {
+                if (frame.size <= PICTURE_HEADER) return null
+                check(begun == null) { "A picture began inside another" }
+                val size = data.getInt(6)
+                check(size in 1..MAX_PICTURE_BYTES) { "A picture has a wrong size" }
+                begun = Begun(frame[1].toInt(), data.getInt(2).toLong() and 0xffffffff, size)
+                data.position(PICTURE_HEADER)
+            }
+            MORE_FRAME -> data.position(1)
+            else -> return null
+        }
+        val picture = checkNotNull(begun) { "A part of a picture came without its picture" }
+        check(data.remaining() <= picture.bytes.remaining()) { "A picture is longer than its size" }
+        picture.bytes.put(data)
+        if (picture.bytes.hasRemaining()) return null
+        begun = null
+        return DeviceImage.Picture(
+            picture.flags and FULL_FLAG != 0,
+            picture.flags and FILE_FLAG != 0,
+            picture.time,
+            picture.bytes.array(),
+        )
+    }
+
+    private fun ByteBuffer.unsigned(at: Int) = getShort(at).toInt() and 0xffff
+}
+
+/** What the app sends on the transfer of a device. */
+object DeviceAnswers {
+    private const val CONFIRM: Byte = 1
+    private const val RENEW: Byte = 2
+
+    /** [received] counts every byte of data that arrived on the transfer. */
+    fun confirm(received: Long): ByteArray =
+        ByteBuffer.allocate(5).put(CONFIRM).putInt(received.toInt()).array()
+
+    /** Asks for a full picture, as the app lost its place. */
+    fun renew() = byteArrayOf(RENEW)
+}
