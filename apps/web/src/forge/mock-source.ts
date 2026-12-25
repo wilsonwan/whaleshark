@@ -324,6 +324,10 @@ export function createMockForgeSource(
   let lastIssue = 159;
   type Handlers = { [K in Read | Write]: (p: Request<K>) => Outcome<Reply<K>> };
   const threads = new Map<number, ForgeThread[]>();
+  const requested = new Map<number, string[]>();
+  function waiting(n: number) {
+    return requested.get(n) ?? (pull(n).review === "required" ? [author.login] : []);
+  }
   const reviews = new Map<number, ForgePullRequest["reviews"]>();
   function pullThreads(number: number) {
     const found = threads.get(number);
@@ -417,6 +421,15 @@ export function createMockForgeSource(
       target.resolved = resolved;
       updatePull(number, {});
       return ok({ thread: { id: thread, resolved } });
+    },
+    requestReviews: ({ number, reviewers, teams, remove }) => {
+      const names = new Set(waiting(number));
+      for (const name of [...reviewers, ...teams.map((t) => "/" + t)]) {
+        if (remove) names.delete(name);
+        else names.add(name);
+      }
+      requested.set(number, [...names]);
+      return ok({ accepted: true });
     },
     setDraft: ({ number, draft }) => {
       if (pull(number).state !== (draft ? "open" : "draft")) return conflict();
@@ -532,11 +545,15 @@ export function createMockForgeSource(
     rerunRun: ({ run, failedOnly }) => changeRun(run, false, failedOnly),
     cancelRun: ({ run }) => changeRun(run, true),
     account: () => ok({ state: "signed-in", login: author.login }),
-    choices: () =>
+    choices: ({ reviewers }) =>
       ok({
+        ...(reviewers ? { teams: { items: [{ slug: "web" }], more: false } } : {}),
         labels: { items: labels, more: false },
         milestones: { items: [milestone], more: false },
-        assignable: { items: [author], more: false },
+        assignable: {
+          items: reviewers ? [author, { login: "lee" }, { login: "sky" }] : [author],
+          more: false,
+        },
       }),
     issues: (p) => page(ordered([...issues.values()], p.filter).map(summary), p),
     pullRequests: (p) =>
@@ -630,11 +647,21 @@ export function createMockForgeSource(
           ],
           commitsTotal: 1,
           reviews: reviews.get(n) ?? [],
-          requestedReviewers: row.review === "required" ? [author] : [],
+          requestedReviewers: waiting(n)
+            .filter((name) => !name.startsWith("/"))
+            .map((login) => ({ login })),
+          requestedTeams: waiting(n)
+            .filter((name) => name.startsWith("/"))
+            .map((name) => ({ slug: name.slice(1) })),
           threads: pullThreads(n).slice(-100),
           threadsMore: pullThreads(n).length > 100,
           mergeMethods: ["merge", "squash", "rebase"],
-          viewer: { canEdit: true, canMerge: row.state === "open", canReview: true },
+          viewer: {
+            canEdit: true,
+            canMerge: row.state === "open",
+            canReview: true,
+            canRequestReviews: row.state === "open" || row.state === "draft",
+          },
         },
       });
     },
@@ -787,6 +814,7 @@ export function createMockForgeSource(
     review: checked("review"),
     reply: checked("reply"),
     resolveThread: checked("resolveThread"),
+    requestReviews: checked("requestReviews"),
     setDraft: checked("setDraft"),
     updateBranch: checked("updateBranch"),
     merge: checked("merge"),

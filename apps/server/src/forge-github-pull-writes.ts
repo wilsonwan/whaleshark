@@ -10,6 +10,7 @@ import type { Forge, ForgeRepository, ForgeWriteRequest } from "./forge.ts";
 import { withFooter } from "./forge-bodies.ts";
 import { pathOf, record } from "./forge-github-fields.ts";
 import {
+  canWrite,
   allowedMethods,
   comment,
   commentBody,
@@ -27,9 +28,9 @@ import { MethodError } from "./method-error.ts";
 
 const pullTarget = `query PullTarget($owner:String!,$name:String!,$number:Int!) {
   repository(owner:$owner,name:$name) {
-    nameWithOwner mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
+    nameWithOwner viewerPermission mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
     issueOrPullRequest(number:$number) {
-      __typename ... on PullRequest { id number headRefOid baseRefName updatedAt }
+      __typename ... on PullRequest { id number state viewerDidAuthor author { login } headRefOid baseRefName updatedAt }
     }
   }
 }`;
@@ -123,7 +124,7 @@ export abstract class GitHubPullWrites extends GitHubWrites {
             errorCode.invalidParams,
             "This repository does not allow the selected merge method.",
           );
-        return { pull, pullRequestId: id(pull.id), path };
+        return { write: canWrite(repository), pull, pullRequestId: id(pull.id), path };
       },
       { query: pullTarget, variables: { owner: repo.owner, name: repo.name, number: n } },
     );
@@ -321,6 +322,44 @@ export abstract class GitHubPullWrites extends GitHubWrites {
     request: ForgeWriteRequest,
   ) {
     return this.#change(repo, n, request, "editPullRequest", input);
+  }
+
+  async requestReviews(
+    repo: ForgeRepository,
+    n: number,
+    { reviewers, teams, remove }: Parameters<Forge["requestReviews"]>[2],
+    request: ForgeWriteRequest,
+  ) {
+    const { pull, path, write } = await this.#target(repo, n, request);
+    if (pull.state !== "OPEN" || (!write && pull.viewerDidAuthor !== true))
+      throw new MethodError(
+        errorCode.forgeConflict,
+        "You can no longer change review requests on this pull request.",
+      );
+    const author = pull.author == null ? null : record(pull.author).login;
+    if (
+      !remove &&
+      typeof author === "string" &&
+      reviewers.some((login) => login.toLowerCase() === author.toLowerCase())
+    )
+      throw new MethodError(errorCode.invalidParams, "The author cannot review this pull request.");
+    return this.runner.api(
+      request,
+      "requestReviews",
+      path + "/requested_reviewers",
+      (json) => {
+        const result = record(json);
+        if (
+          result.number !== n ||
+          typeof result.url !== "string" ||
+          result.url.toLowerCase() !== ("https://api.github.com/" + path).toLowerCase()
+        )
+          invalid();
+        return { accepted: true as const };
+      },
+      { reviewers, team_reviewers: teams },
+      this.mutation(repo, request, remove ? "DELETE" : "POST", remove ? 200 : 201),
+    );
   }
 
   setDraft(repo: ForgeRepository, n: number, draft: boolean, request: ForgeWriteRequest) {

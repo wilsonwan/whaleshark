@@ -321,6 +321,7 @@ object SessionMethods {
                 PullWrites.review,
                 PullWrites.resolveThread,
                 PullWrites.editPullRequest,
+                PullWrites.requestReviews,
                 PullWrites.setDraft,
                 PullWrites.updateBranch,
                 PullWrites.merge,

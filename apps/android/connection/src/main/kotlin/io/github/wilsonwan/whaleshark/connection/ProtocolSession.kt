@@ -163,6 +163,7 @@ internal class ProtocolSession(
             GITHUB_SIGN_IN,
             GITHUB_TOOL,
             NEW_FOLDER,
+            "review-requests",
             GITHUB_REPOSITORIES,
             SHARED_PROJECTS,
             PROJECT_PLACES,

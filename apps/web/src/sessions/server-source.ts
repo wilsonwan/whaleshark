@@ -1727,7 +1727,7 @@ export function createServerSource(
   }
 
   return {
-    forge: (project) => createForgeServerSource(server, project),
+    forge: (project) => createForgeServerSource(server, project, announces),
     get cursor() {
       return cursor;
     },

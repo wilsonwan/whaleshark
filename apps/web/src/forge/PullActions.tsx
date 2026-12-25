@@ -465,6 +465,26 @@ export function PullActions({
         value={{
           disabled,
           login: checks.login,
+          owner: checks.repository.owner,
+          requestReviews:
+            active && p.viewer.canRequestReviews
+              ? (names, remove, done) =>
+                  send({
+                    success: "",
+                    send: async () => {
+                      const result = await forge.requestReviews({
+                        ...destination,
+                        remove,
+                        reviewers: names.filter((name) => !name.includes("/")),
+                        teams: names
+                          .filter((name) => name.includes("/"))
+                          .map((name) => name.split("/")[1]!),
+                      });
+                      if (result.ok) done?.();
+                      return result;
+                    },
+                  })
+              : undefined,
           comment: () => start("pullComment"),
           commentWaits: textWaits(entry, "pullComment"),
           rerunFailed: (run) =>

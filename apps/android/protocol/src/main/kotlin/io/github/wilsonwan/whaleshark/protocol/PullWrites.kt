@@ -28,6 +28,8 @@ data class ThreadState(val id: String, val resolved: Boolean)
 
 data class Resolved(val thread: ThreadState) : ForgeChange
 
+data class ReviewRequestsChanged(val accepted: Boolean) : ForgeChange
+
 data class Updating(val accepted: Boolean) : ForgeChange
 
 data class Merged(val merged: Boolean, val commit: String?) : ForgeChange
@@ -64,6 +66,8 @@ object PullWrites {
             }
         }
     val editPullRequest = SessionMethod("forge.editPullRequest", ::changed)
+    val requestReviews =
+        SessionMethod("forge.requestReviews") { ReviewRequestsChanged(it.confirm("accepted")) }
     val setDraft = SessionMethod("forge.setDraft", ::changed)
     val updateBranch = SessionMethod("forge.updateBranch") { Updating(it.confirm("accepted")) }
     val merge =
@@ -90,6 +94,7 @@ object PullWrites {
             review,
             resolveThread,
             editPullRequest,
+            requestReviews,
             setDraft,
             updateBranch,
             merge,
@@ -170,6 +175,24 @@ fun ForgeDestination.editPull(number: Int, updatedAt: Long, title: String?, body
         require(updatedAt in 0..MAX_SAFE_INTEGER && (title != null || body != null))
         put("expectedUpdatedAt", updatedAt)
         description(title, body, "body")
+    }
+
+fun ForgeDestination.requestReviews(
+    number: Int,
+    reviewers: List<String>,
+    teams: List<String>,
+    remove: Boolean,
+) =
+    call(PullWrites.requestReviews, number) {
+        require(reviewers.size + teams.size in 1..20)
+        fun names(key: String, values: List<String>, limit: Int) {
+            require(values.distinctBy { it.lowercase() }.size == values.size)
+            require(values.all { it.length <= limit && it.matches(Regex("[a-zA-Z0-9_-]+")) })
+            putJsonArray(key) { values.forEach { add(it) } }
+        }
+        names("reviewers", reviewers, 39)
+        names("teams", teams, 100)
+        put("remove", remove)
     }
 
 fun ForgeDestination.setDraft(number: Int, draft: Boolean) =

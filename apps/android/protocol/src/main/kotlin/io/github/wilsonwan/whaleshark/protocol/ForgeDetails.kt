@@ -51,7 +51,12 @@ data class ForgeCheck(
     val completedAt: Long? = null,
 )
 
-data class PullViewer(val canEdit: Boolean, val canMerge: Boolean, val canReview: Boolean)
+data class PullViewer(
+    val canEdit: Boolean,
+    val canMerge: Boolean,
+    val canReview: Boolean,
+    val canRequestReviews: Boolean = false,
+)
 
 data class PullDetail(
     val summary: ForgePull,
@@ -69,6 +74,7 @@ data class PullDetail(
     val threadsMore: Boolean,
     val mergeMethods: List<String>,
     val viewer: PullViewer,
+    val requestedTeams: List<ForgeTeam> = emptyList(),
 )
 
 data class PullResult(val repository: ForgeRepository, val pull: PullDetail)
@@ -153,7 +159,12 @@ internal fun readPullRequestResult(f: Fields): PullResult {
                 viewer.boolean("canEdit"),
                 viewer.boolean("canMerge"),
                 viewer.boolean("canReview"),
+                viewer.optional("canRequestReviews", ::readBoolean) ?: false,
             ),
+            p.optional("requestedTeams") { _, _ ->
+                    p.list("requestedTeams", max = 100, read = ::readForgeTeam)
+                }
+                .orEmpty(),
         ),
     )
 }

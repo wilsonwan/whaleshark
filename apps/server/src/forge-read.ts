@@ -393,8 +393,19 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       return {};
     },
     "forge.choices": async (params: ParsedParams<"forge.choices">) => {
-      const { forge, repo, read } = await resolve(params);
-      return read(["forge.choices"], (request) => forge.listChoices(repo, request));
+      const { forge, repo, read, binding } = await resolve(params);
+      if (!params.reviewers)
+        return read(["forge.choices"], (request) => forge.listChoices(repo, request));
+      const key = binding("forge.choices");
+      const { after, position } = cursors.open(key, params.cursor);
+      const page = await read(["forge.choices", "reviews", after, position], (request) =>
+        forge.listChoices(repo, request, true, after ?? undefined, position),
+      );
+      const next =
+        page.next || page.teams?.more
+          ? cursors.issue(key, page.next ?? "", page.teams?.more ? position + 5 : 0)
+          : undefined;
+      return { ...page, next: next ?? undefined };
     },
   };
 }

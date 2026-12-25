@@ -29,6 +29,9 @@ enum class ForgeOperation(
     ALL("Rerun all jobs", draft = false),
     FAILED("Rerun failed jobs", draft = false),
     CANCEL("Cancel run", true, false),
+    ASK("Ask for a review"),
+    AGAIN("Ask again", draft = false),
+    WITHDRAW("Take back", draft = false),
     REVIEW("Review"),
     LINE("Add single comment"),
     REPLY("Reply"),
@@ -107,6 +110,7 @@ data class ForgeForm(
     val sent: Boolean = false,
     internal val protectedWrites: Set<List<Byte>> = emptySet(),
     internal val draftId: Long = 0,
+    val reviewers: List<String> = emptyList(),
 ) {
     /** Whether the person wrote or chose something here, and did not only open the form. */
     internal val touched
@@ -395,6 +399,7 @@ class ForgeWork {
     fun kept() = (away.value + entries.value.values.mapNotNull(::putAway)).map { it.row }
 
     private fun putAway(form: ForgeForm): Away? {
+        if (form.action == ForgeOperation.ASK) return null
         val name = names[form.place.machine]?.takeIf { form.touched } ?: return null
         val safe = form.perhapsSent()
         return Away(safe.kept(name), safe)
