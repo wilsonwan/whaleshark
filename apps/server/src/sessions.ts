@@ -2362,7 +2362,8 @@ export class Sessions implements ToolSessions {
 
   #turns(live: Live): Turns {
     const { id, reference, copyOf } = live.record;
-    const turns = this.#points.turns(id);
+    const switchedAt = this.#points.switchedAt(id);
+    const turns = this.#points.turns(id, switchedAt);
     const now = live.turn
       ? undefined
       : copyOf
@@ -2372,8 +2373,8 @@ export class Sessions implements ToolSessions {
           : { copyOf: { reference } };
     return {
       turns,
-      whole: turns.length > 0 && this.#points.startsWith(id, turns[0]!.turn),
-      switchedAt: this.#points.switchedAt(id),
+      whole: turns.length > 0 && this.#points.startsWith(id, turns[0]!.turn, switchedAt),
+      switchedAt,
       ...(now && { now }),
     };
   }
@@ -2388,7 +2389,7 @@ export class Sessions implements ToolSessions {
     const at = new Map(all.turns.map(({ turn }, index) => [turn, index]));
     const archived = live.record.archivedAt !== null;
     const running = live.turn?.firstSeq;
-    const messages = this.#points.messages(session, maxSessionPoints);
+    const messages = this.#points.messages(session, maxSessionPoints, all.switchedAt);
     const points = await Promise.all(
       messages.map(async ({ turn, item }) => {
         const index = at.get(turn)!;

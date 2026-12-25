@@ -75,12 +75,13 @@ export class PointStore {
     this.db = db;
   }
 
-  /** The turns of the session's agent that are still in the conversation, oldest first. */
-  turns(session: string): TurnPoint[] {
+  /** The turns after a `seq` that are still in the conversation, oldest first. */
+  turns(session: string, after: number): TurnPoint[] {
     return this.db
-      .prepare(`SELECT * FROM turn_points WHERE session_id = ?1 AND left_at IS NULL
-        AND turn > ${lastSwitch} ORDER BY turn`)
-      .all(session)
+      .prepare(
+        "SELECT * FROM turn_points WHERE session_id = ? AND left_at IS NULL AND turn > ? ORDER BY turn",
+      )
+      .all(session, after)
       .map(turnPoint);
   }
 
@@ -94,19 +95,24 @@ export class PointStore {
       .map(turnPoint);
   }
 
-  /** Whether the first of these turns is also the first that the session's agent ever had. */
-  startsWith(session: string, turn: number): boolean {
+  /** Whether no message and no compaction lies between a `seq` and a turn. */
+  startsWith(session: string, turn: number, after: number): boolean {
     return (
       this.db
-        .prepare(`SELECT 1 FROM timeline_items WHERE session_id = ?1 AND seq < ?2
-          AND seq > ${lastSwitch} AND json_extract(body, '$.kind') IN ('user', 'compaction')`)
-        .get(session, turn) === undefined
+        .prepare(`SELECT 1 FROM timeline_items WHERE session_id = ? AND seq < ?
+          AND seq > ? AND json_extract(body, '$.kind') IN ('user', 'compaction')`)
+        .get(session, turn, after) === undefined
     );
   }
 
   /** The `seq` of the last change of agent, or 0. */
   switchedAt(session: string): number {
-    return Number(this.db.prepare(`SELECT ${lastSwitch} AS seq`).get(session)?.seq);
+    const row = this.db
+      .prepare(`SELECT max(seq) AS seq FROM timeline_items
+        WHERE session_id = ?1 AND json_extract(body, '$.kind') = 'agent-switch'
+          AND (SELECT earlier_agents FROM sessions WHERE id = ?1) IS NOT NULL`)
+      .get(session);
+    return Number(row?.seq ?? 0);
   }
 
   begin(session: string, turn: number, at: number): void {
@@ -182,16 +188,16 @@ export class PointStore {
       .map((row) => JSON.parse(String(row.folder)) as Folder);
   }
 
-  /** The person's messages that started the newest turns, oldest first. */
-  messages(session: string, limit: number): { turn: number; item: string }[] {
+  /** The person's messages that started the newest turns after a `seq`, oldest first. */
+  messages(session: string, limit: number, after: number): { turn: number; item: string }[] {
     return this.db
       .prepare(`SELECT p.turn, i.id FROM turn_points p
         JOIN timeline_items i ON i.session_id = p.session_id AND i.seq = p.turn
-        WHERE p.session_id = ?1 AND p.left_at IS NULL AND p.turn > ${lastSwitch}
+        WHERE p.session_id = ?1 AND p.left_at IS NULL AND p.turn > ?3
           AND json_extract(i.body, '$.kind') = 'user'
           AND json_extract(i.body, '$.automatic') IS NULL AND json_extract(i.body, '$.from') IS NULL
         ORDER BY p.turn DESC LIMIT ?2`)
-      .all(session, limit)
+      .all(session, limit, after)
       .map((row) => ({ turn: Number(row.turn), item: String(row.id) }))
       .reverse();
   }
@@ -345,6 +351,3 @@ export class PointStore {
       .run(from, to);
   }
 }
-
-const lastSwitch = `(SELECT ifnull(max(seq), 0) FROM timeline_items
-  WHERE session_id = ?1 AND json_extract(body, '$.kind') = 'agent-switch')`;
