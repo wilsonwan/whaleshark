@@ -125,7 +125,8 @@ test("a commit without a message is refused and says what is missing", async () 
 
 test("the commit box keeps a draft per session", async () => {
   const { user } = await start();
-  await user.type(field(), "Subject{Enter}Body");
+  await user.click(field());
+  await user.paste("Subject\nBody");
   expect(field().value).toBe("Subject\nBody");
   expect(disabled(commitStep)).toBe(false);
   await openSession("s2");
