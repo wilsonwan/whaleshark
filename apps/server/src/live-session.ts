@@ -88,6 +88,7 @@ export interface Turn {
   /** When it started, moved on by the time it waited for the person. */
   workingSince: number;
   askedAt?: number;
+  preparing: boolean;
   startedIn?: AdapterSession;
   /** What an agent of an earlier turn was given and has not reacted to yet. */
   untaken?: GivenInput;

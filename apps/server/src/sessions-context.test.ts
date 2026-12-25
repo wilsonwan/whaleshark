@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
 import { ClaudeCodeMapping } from "./claude-code-mapping.ts";
+import { goOnAfterMs } from "./cut-off.ts";
 import { contextIntervalMs } from "./sessions.ts";
 import { batchMs } from "./timeline.ts";
 import {
@@ -169,6 +170,23 @@ describe("compacting a session", () => {
       status: "done",
     });
     expect(logs).toContain(`A auto compaction of session ${id} ended as done`);
+  });
+
+  test("a crash before the first manual compaction item starts no turn on restart", async () => {
+    const first = await done();
+    first.report({ type: "reference", reference: "ref-one" });
+    first.sessions.compact({ session: first.id });
+    await tick();
+    expect(first.last().compactions).toBe(1);
+    const next = setup({ db: first.db });
+    next.sessions.goOnAfterRestart();
+    next.clock.advance(goOnAfterMs);
+    await tick();
+    expect(next.opened).toHaveLength(0);
+    expect(next.state(first.id)).toBe("stopped");
+    next.sessions.send({ session: first.id, text: "More" });
+    await tick();
+    expect(next.last().turns).toEqual(["More"]);
   });
 
   test("a compaction cut by a crash is cancelled at the next start, and nothing compacts again", async () => {

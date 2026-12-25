@@ -812,7 +812,8 @@ export class Sessions implements ToolSessions {
         if (record.wentBack)
           this.#points.setWentBack(record.id, { ...record.wentBack, sent: false });
         const canGoOn = record.reference !== undefined || !!this.#lastTurn(record.id).message;
-        if (canGoOn && !compactions.includes("manual"))
+        const compacted = this.#cutOff.endCompaction(record.id);
+        if (canGoOn && !compacted && !compactions.includes("manual"))
           this.#cutOff.setTurn(record.id, this.#cutOff.isStopping(record.id) ? "told" : "goes-on");
         if (record.parent) {
           const parent = this.#store.session(record.parent)!;
@@ -2116,6 +2117,7 @@ export class Sessions implements ToolSessions {
     const titles: string[] = [];
     let count = 0;
     try {
+      this.#markStopping(tree);
       const running = tree.flatMap((id) => {
         const live = this.#find(id);
         return live && worksOrRuns(live) ? [{ id, depth: this.#depth(live.record) }] : [];
@@ -2150,6 +2152,15 @@ export class Sessions implements ToolSessions {
     this.#ceiling(caller, this.#mode(live));
   }
 
+  #markStopping(ids: readonly string[]) {
+    inTransaction(this.#options.db, () => {
+      for (const id of ids) {
+        const turn = this.#find(id)?.turn;
+        if (turn && !turn.compact) this.#cutOff.setTurn(id, "stopping");
+      }
+    });
+  }
+
   async #stopOne(live: Live) {
     const turn = live.turn;
     if (turn === undefined && live.hold !== undefined) {
@@ -2172,7 +2183,6 @@ export class Sessions implements ToolSessions {
       const done = new Promise<void>((settled) => (resolve = settled));
       const timer = this.#clock.setTimeout(() => this.#stopTimedOut(live, turn), stopTimeoutMs);
       turn.stop = { done, resolve, timer };
-      this.#cutOff.setTurn(live.record.id, "stopping");
       try {
         live.adapter?.interrupt();
       } catch (error) {
@@ -2210,6 +2220,7 @@ export class Sessions implements ToolSessions {
           this.#starting.delete(start);
         }
       }
+      this.#markStopping(ids);
       const running = ids.flatMap((id) => {
         const live = this.#find(id);
         if (!live) return [];
@@ -3988,6 +3999,7 @@ export class Sessions implements ToolSessions {
     let outcome: TurnOutcome | undefined;
     let opened = live.adapter;
     const isNew = !opened && live.record.reference === undefined && !live.record.copyOf;
+    turn.preparing = false;
     turn.untaken = opened && input;
     try {
       if (opened === undefined) {
@@ -4210,6 +4222,7 @@ export class Sessions implements ToolSessions {
         this.#noteEnded(live, "The agent ended, and with it what ran in the background");
         this.#cancelIdle(live);
         this.#forgetAdapter(live);
+        if (turn?.preparing && !turn.stop) return;
         if (turn && untaken && !turn.stop) return this.#restart(live, turn, untaken);
         if (turn) {
           this.#settle(
@@ -4990,6 +5003,7 @@ export class Sessions implements ToolSessions {
       }
       if (state === "stopped") live.timeline.stopSubagents(now);
       ended = live.timeline.settle(now, turnEnd);
+      if (turn.compact) this.#cutOff.endCompaction(next.id);
       this.#releaseWatch(live, turn.firstSeq);
       if (this.#keepsPoints(live)) {
         const { reference } = next;
@@ -5317,7 +5331,7 @@ export class Sessions implements ToolSessions {
           };
         }
       }
-      this.#cutOff.turnBegins(next.id, { goesOn, told: !!told });
+      this.#cutOff.turnBegins(next.id, { goesOn, told: !!told, compact: input.kind === "compact" });
       if (input.kind === "own") {
         const text = live.secrets.scrub(ownTurnText(input.after));
         const notice = { kind: "notice", text, startsTurn: true } as const;
@@ -5406,6 +5420,7 @@ export class Sessions implements ToolSessions {
     const turn: Turn = {
       run,
       firstSeq,
+      preparing: input.kind !== "own",
       compact: input.kind === "compact",
       own: input.kind === "own",
       firstChildTurn: !!starting,
@@ -5640,7 +5655,8 @@ export class Sessions implements ToolSessions {
   }
 
   #taken(live: Live, key: unknown): void {
-    if (live.turn === undefined) return this.#drop(live, "a taken message while no turn runs");
+    const { turn } = live;
+    if (turn === undefined) return this.#drop(live, "a taken message while no turn runs");
     const entry = live.queue.find(
       (queued) => queued.id === key && (queued.kind === "steer" || queued.kind === "pending"),
     );
@@ -5653,7 +5669,8 @@ export class Sessions implements ToolSessions {
     const next: SessionRecord = { ...live.record };
     live.timeline.commit(() => {
       this.#store.removeEntry(live.record.id, entry.id);
-      this.pages.told(live.turn?.told.get(entry.id));
+      if (entry.watch) this.#releaseWatch(live, entry.id, turn.firstSeq);
+      this.pages.told(turn.told.get(entry.id));
       this.#options.attachments.send(ids(attachments), now);
       live.timeline.addNow(
         entry.id,
