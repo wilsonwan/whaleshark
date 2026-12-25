@@ -90,6 +90,23 @@ export function forgePullWrites(
       const { forge, repo, request, summary } = await item({ target, repository, login, number });
       return summary(await forge.editPullRequest(repo, number, input, request), false);
     },
+    "forge.requestReviews": async ({
+      number,
+      reviewers,
+      teams,
+      remove,
+      ...destination
+    }: ParsedParams<"forge.requestReviews">) => {
+      const { forge, repo, request, sessions } = await item({ ...destination, number });
+      const result = await forge.requestReviews(
+        repo,
+        number,
+        { reviewers, teams, remove },
+        request,
+      );
+      sessions(true);
+      return result;
+    },
     "forge.setDraft": async (params: ParsedParams<"forge.setDraft">) => {
       const { forge, repo, request, summary } = await item(params);
       return summary(await forge.setDraft(repo, params.number, params.draft, request), true);

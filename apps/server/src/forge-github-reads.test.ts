@@ -176,6 +176,15 @@ test("authors cannot review their own open pull requests", async () => {
   });
   const result = await gh.forge.readPullRequestFull(repository, 42, gh.request());
   expect(result.viewer.canReview).toBe(false);
+  for (const viewerDidAuthor of [true, false]) {
+    gh.answer(none, {
+      Pull: repo({ viewerPermission: "READ", issueOrPullRequest: { ...pull, viewerDidAuthor } }),
+      Threads: threads(),
+      Bodies: answer({ nodes: [comment] }),
+    });
+    const detail = await gh.forge.readPullRequestFull(repository, 42, gh.request());
+    expect(detail.viewer.canRequestReviews).toBe(viewerDidAuthor);
+  }
 });
 
 test("a pull request names the issues it closes and an issue the pull requests that close it, in this repository only", async () => {
@@ -346,7 +355,10 @@ test("the last 100 commits, checks across three pages and unresolved threads fro
       400,
     ),
     latestReviews: connection(Array(50).fill({ author, state: "APPROVED", submittedAt: date })),
-    reviewRequests: connection(Array(21).fill({ requestedReviewer: author })),
+    reviewRequests: connection([
+      ...Array(21).fill({ requestedReviewer: author }),
+      { requestedReviewer: { slug: "web" } },
+    ]),
   };
   const old = { ...thread, id: "old", isResolved: true, comments: connection() };
   gh.answer(none, {
@@ -380,6 +392,8 @@ test("the last 100 commits, checks across three pages and unresolved threads fro
   expect(result.commits[0]).toMatchObject({ headline: points(300), id: sha, author });
   expect(result.reviews).toHaveLength(50);
   expect(result.requestedReviewers).toHaveLength(20);
+  expect(result.requestedTeams).toEqual([{ slug: "web" }]);
+  expect(result.viewer.canRequestReviews).toBe(true);
   expect(result.threads).toHaveLength(100);
   expect(result.threads[0]).toMatchObject({
     resolved: false,
@@ -407,7 +421,8 @@ test("choices page people and labels independently and keep 100 milestones of ea
   expect(result.labels.items).toHaveLength(500);
   expect(result.assignable.items).toHaveLength(500);
   expect(result.milestones.items).toHaveLength(200);
-  for (const group of Object.values(result)) expect(group.more).toBe(true);
+  for (const group of [result.labels, result.milestones, result.assignable])
+    expect(group.more).toBe(true);
   expect(result.milestones.items[100]).toMatchObject({ state: "closed", dueOn: Date.parse(date) });
   gh.answer(
     {},
@@ -429,4 +444,56 @@ test("choices page people and labels independently and keep 100 milestones of ea
     people: "next",
     first: false,
   });
+});
+
+test("review choices include repository teams only for organizations", async () => {
+  const gh = standIn(root);
+  for (const kind of ["User", "Organization", "Hidden"]) {
+    gh.answer(
+      {},
+      {
+        Choices: repo({
+          owner: { __typename: kind === "Hidden" ? "Organization" : kind },
+          assignableUsers: connection([author]),
+          labels: connection(),
+          open: connection(),
+          closed: connection(),
+        }),
+        "repos/acme/widget/teams?per_page=100&page=1":
+          kind === "Hidden" ? { status: 404 } : { status: 200, json: [{ slug: "web" }] },
+      },
+    );
+    const result = await gh.forge.listChoices(repository, gh.request(), true);
+    expect(result.assignable.items).toEqual([author]);
+    expect(result.teams?.items).toEqual(kind === "Organization" ? [{ slug: "web" }] : undefined);
+  }
+});
+
+test("continue reviewer logins and teams past five pages", async () => {
+  const gh = standIn(root);
+  const pages = Array.from({ length: 5 }, (_, i) =>
+    repo({
+      owner: { __typename: "Organization" },
+      labels: connection(),
+      open: connection(),
+      closed: connection(),
+      assignableUsers: connection(Array(100).fill(author), "people" + i),
+    }),
+  );
+  const path = "repos/acme/widget/teams?per_page=100&page=";
+  gh.answer(none, {
+    Choices: [...pages, repo({ assignableUsers: connection([{ login: "sky" }]) })],
+    ...Object.fromEntries(
+      pages.map((_, i) => [path + (i + 1), { json: Array(100).fill({ slug: "early" }) }]),
+    ),
+    [path + 6]: { json: [{ slug: "later" }] },
+  });
+  const first = await gh.forge.listChoices(repository, gh.request(), true);
+  expect(first.next).toBe("people4");
+  expect(first.teams?.more).toBe(true);
+  const last = await gh.forge.listChoices(repository, gh.request(), true, first.next, 5);
+  expect(JSON.parse(gh.api().at(-2)!.input).variables.people).toBe("people4");
+  expect(last.assignable.items).toEqual([{ login: "sky" }]);
+  expect(last.teams?.items).toEqual([{ slug: "later" }]);
+  expect(last.next).toBeUndefined();
 });

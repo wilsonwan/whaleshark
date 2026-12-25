@@ -113,6 +113,7 @@ const issueReplies = [
 ] as const;
 
 const pullWrites = [
+  "requestReviews",
   "pullTarget",
   "threadTarget",
   "addLineComment",

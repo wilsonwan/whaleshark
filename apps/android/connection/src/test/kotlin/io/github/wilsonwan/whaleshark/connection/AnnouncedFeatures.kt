@@ -36,6 +36,7 @@ internal val announcedFeatures =
         "github-sign-in",
         "github-tool",
         "new-folder",
+        "review-requests",
         "github-repositories",
         "shared-projects",
         "project-places",

@@ -6441,6 +6441,10 @@ const pullWriteExamples = {
     ],
     result: [{ pullRequest: pullSummary }],
   },
+  "forge.requestReviews": {
+    params: [{ ...existingPull, reviewers: ["river"], teams: ["web"], remove: false }],
+    result: [{ accepted: true }],
+  },
   "forge.setDraft": {
     params: [{ ...existingPull, draft: true }],
     result: [{ pullRequest: pullSummary }],

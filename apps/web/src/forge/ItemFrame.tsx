@@ -48,11 +48,13 @@ export function FormPlace({ comment, children }: { comment: boolean; children: R
   return comment && slot ? createPortal(children, slot) : children;
 }
 
-export type EditField = "reviewers" | "assignees" | "labels" | "milestone" | "subIssue";
+export type EditField = "assignees" | "labels" | "milestone" | "subIssue";
 export interface ItemEdits {
   disabled?: boolean;
   login?: string;
   edit?: Partial<Record<EditField, () => void>>;
+  requestReviews?: (names: string[], remove: boolean, done?: () => void) => void;
+  owner?: string;
   rerunFailed?: (run: string) => void;
   /** Opens the comment form. */
   comment?: () => void;

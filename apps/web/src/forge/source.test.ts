@@ -47,6 +47,7 @@ const pullRequests = {
   review: { ...pull, event: "comment", commit: head, body: "A review", comments: [line] },
   reply: { ...pull, thread: "t101", body: "Answer" },
   resolveThread: { ...pull, thread: "t101", resolved: true },
+  requestReviews: { ...pull, reviewers: ["lee"], teams: ["web"], remove: false },
   setDraft: { ...pull, draft: true },
   updateBranch: { ...pull, number: 108, expectedHead: head },
   merge: { ...pull, expectedHead: head, method: "squash", title: "Title", message: "Details" },
@@ -96,7 +97,8 @@ test.each(Object.keys(requests) as (Read | Write)[])(
     const fake = fakeServer(connectedState(1));
     const source = createMockSource({ projects: [sampleProject(project)], sessions: [] });
     const machine = "123456abcdef";
-    source.forge = (id) => createForgeServerSource(fake.server, id);
+    source.forge = (id) =>
+      createForgeServerSource(fake.server, id, (feature) => feature === "review-requests");
     const part = {
       source,
       name: "Build",
@@ -151,6 +153,17 @@ test.each(Object.keys(requests) as (Read | Write)[])(
     await check(key, requests[key]);
   },
 );
+
+test("an older connection cannot offer review requests even on a writable pull", async () => {
+  const fake = fakeServer(connectedState(1));
+  const source = createForgeServerSource(fake.server, project, () => false);
+  const sample = await createMockForgeSource(project).pullRequest({ number: 100 });
+  if (!sample.ok) throw Error();
+  const pending = source.pullRequest({ number: 100 });
+  fake.replyTo("forge.pullRequest", result(sample.value));
+  const reply = await pending;
+  expect(reply.ok && reply.value.pullRequest.viewer.canRequestReviews).toBe(false);
+});
 
 test("routes opaque projects and linked ids once, rejecting malformed and retired routes", async () => {
   const controller = new AbortController();

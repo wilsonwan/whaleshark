@@ -228,6 +228,7 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                             store.cancelForm(true)
                         }
                     }
+                    if (form.action == ForgeOperation.ASK) Spacer(Modifier.height(12.dp))
                     Row {
                         Action("Cancel", "write-dismiss") { store.cancelForm() }
                         Box(Modifier.focusRequester(submitFocus)) {
@@ -551,6 +552,59 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
         ) {
             copy(title = it)
         }
+    if (action == ForgeOperation.ASK && pull != null) {
+        ForgeStatus(store, view, Part.CHOICES, enabled)
+        val query = form.searches["reviewer"].orEmpty()
+        WriteField(
+            input,
+            "Find people or teams",
+            "reviewer",
+            { searches["reviewer"].orEmpty() },
+            150,
+        ) {
+            copy(searches = searches + ("reviewer" to it))
+        }
+        val owner = form.place.destination.repository.owner
+        val names =
+            view.choices?.assignable?.items.orEmpty().map { it.login } +
+                view.choices?.teams?.items.orEmpty().map { "$owner/${it.slug}" }
+        Spacer(Modifier.height(8.dp))
+        for (name in form.reviewers) {
+            ReviewerRow(name) {
+                IconAction(LineIcons.x, "Remove $name", "remove-$name", enabled = enabled) {
+                    edit(form.copy(reviewers = form.reviewers - name))
+                }
+            }
+        }
+        val matches =
+            names.filter { name ->
+                name.contains(query.trim(), true) &&
+                    pull.available(name) &&
+                    form.reviewers.none { it.equals(name, true) }
+            }
+        if (form.reviewers.isNotEmpty()) Spacer(Modifier.height(8.dp))
+        LazyColumn(Modifier.heightIn(max = 240.dp)) {
+            items(matches, key = { it }) { name ->
+                ReviewerRow(
+                    name,
+                    Modifier.testTag("choose-$name").clickable(
+                        enabled = enabled && form.reviewers.size < 20,
+                        role = Role.Button,
+                    ) {
+                        edit(form.copy(reviewers = form.reviewers + name, searches = emptyMap()))
+                    },
+                )
+            }
+        }
+        if (view.choices?.next != null)
+            Action(
+                "Load more",
+                "more-reviewers",
+                enabled = enabled && Part.CHOICES !in view.busy,
+            ) {
+                store.choices(more = true)
+            }
+    }
     if (action == ForgeOperation.CLOSE) {
         Text("The optional comment posts first.")
         for (reason in listOf("completed", "not-planned", "duplicate")) Action(
@@ -765,6 +819,8 @@ internal class ForgeControl(val action: ForgeOperation, val child: Int? = null) 
 internal fun Browser.controls(): List<ForgeControl> = buildList {
     if (anchor != null) add(ForgeControl(ForgeOperation.LINE))
     for (action in ForgeOperation.entries.filter(::offers)) {
+        if (action in setOf(ForgeOperation.ASK, ForgeOperation.AGAIN, ForgeOperation.WITHDRAW))
+            continue
         if (action == ForgeOperation.REMOVE)
             for (child in detail?.subIssueItems.orEmpty()) add(ForgeControl(action, child.number))
         else add(ForgeControl(action))
@@ -832,6 +888,9 @@ internal val ForgeOperation.icon
             ForgeOperation.ALL,
             ForgeOperation.FAILED -> LineIcons.refreshCw
             ForgeOperation.CANCEL -> LineIcons.square
+            ForgeOperation.WITHDRAW -> LineIcons.x
+            ForgeOperation.AGAIN,
+            ForgeOperation.ASK,
             ForgeOperation.REVIEW -> LineIcons.circleCheck
             ForgeOperation.RESOLVE,
             ForgeOperation.READY -> LineIcons.check
@@ -937,5 +996,29 @@ internal fun ForgeBar(
                 look = Look.FILLED,
                 onClick = start,
             )
+    }
+}
+
+@Composable
+internal fun ReviewerRow(
+    name: String,
+    modifier: Modifier = Modifier,
+    action: @Composable () -> Unit = {},
+) {
+    Row(
+        modifier.fillMaxWidth().heightIn(min = touchTarget),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Disc(true, fillColor(), 24.dp) {
+            Text(
+                name.take(1).uppercase(),
+                Modifier.clearAndSetSemantics {},
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+        Text(name.forgePlain(), Modifier.weight(1f))
+        action()
     }
 }

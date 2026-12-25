@@ -287,6 +287,10 @@ class SessionExamplesTest {
                                     it.name == "summary" &&
                                         (value is PullDetail || value is RunDetail) -> fields
                                 value is PullResult && it.name == "pull" -> fields["pullRequest"]
+                                value is PullViewer && it.name == "canRequestReviews" ->
+                                    fields[it.name] ?: JsonPrimitive(false)
+                                value is PullDetail && it.name == "requestedTeams" ->
+                                    fields[it.name] ?: JsonArray(emptyList())
                                 value is PullDetail && it.name == "checks" ->
                                     fields.obj("checks")["items"]
                                 value is PullDetail && it.name == "truncated" ->
@@ -1058,6 +1062,7 @@ class SessionExamplesTest {
                 "forge.review",
                 "forge.resolveThread",
                 "forge.editPullRequest",
+                "forge.requestReviews",
                 "forge.setDraft",
                 "forge.updateBranch",
                 "forge.merge",
@@ -1678,6 +1683,7 @@ class SessionExamplesTest {
                 "forge.review",
                 "forge.resolveThread",
                 "forge.editPullRequest",
+                "forge.requestReviews",
                 "forge.setDraft",
                 "forge.updateBranch",
                 "forge.merge",
@@ -1790,6 +1796,7 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
         "forge.review",
         "forge.resolveThread",
         "forge.editPullRequest",
+        "forge.requestReviews",
         "forge.setDraft",
         "forge.updateBranch",
         "forge.merge",
@@ -1841,6 +1848,8 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
                     d.resolveThread(number(), p.str("thread"), p.flag("resolved"))
                 "forge.editPullRequest" ->
                     d.editPull(number(), p.num("expectedUpdatedAt"), value("title"), value("body"))
+                "forge.requestReviews" ->
+                    d.requestReviews(number(), names("reviewers"), names("teams"), p.flag("remove"))
                 "forge.setDraft" -> d.setDraft(number(), p.flag("draft"))
                 "forge.updateBranch" -> d.updateBranch(number(), p.str("expectedHead"))
                 "forge.merge" ->

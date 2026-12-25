@@ -1,5 +1,7 @@
 import type { ForgeIssue, ForgePullRequest } from "@whaleshark/protocol";
 import {
+  RotateCw,
+  X,
   CircleCheck,
   CircleDot,
   GitMerge,
@@ -7,17 +9,20 @@ import {
   GitPullRequestClosed,
   GitPullRequestDraft,
 } from "lucide-react";
-import { useContext } from "react";
+import { Button } from "../ui/Button";
+import { Input } from "../ui/Input";
+import { useContext, useState, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { Copy } from "lucide-react";
 import { IconButton } from "../ui/IconButton";
 import { showView } from "../history/history";
 import { linkColors } from "../ui/github";
-import { useForge } from "./reads";
+import { useForge, useRead } from "./reads";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import { DetailSection } from "../ui/ItemColumns";
 import { ItemEdits, type EditField } from "./ItemFrame";
 import type { Row } from "./navigation";
+import { Row as Choice } from "../ui/Row";
 import { Avatar } from "./Avatar";
 
 const stateNames: Record<string, string> = {
@@ -74,7 +79,18 @@ export function useWho() {
   return (login: string | undefined) => (login && login === me ? "You" : (login ?? "ghost"));
 }
 
-function Person({ login, note }: { login: string; note?: string }) {
+function Person({
+  login,
+  note,
+  remove,
+  children,
+}: {
+  login: string;
+  note?: string;
+  remove?: boolean;
+  children?: ReactNode;
+}) {
+  const { requestReviews, disabled } = useContext(ItemEdits);
   const who = useWho();
   return (
     <span className="flex min-w-0 items-center gap-2 text-small">
@@ -82,7 +98,16 @@ function Person({ login, note }: { login: string; note?: string }) {
       <span className="min-w-0 truncate" title={login}>
         <Revealed controls text={who(login)} />
       </span>
+      {children}
       {note && <span className="ml-auto shrink-0 text-muted">{note}</span>}
+      {remove !== undefined && requestReviews && (
+        <IconButton
+          icon={remove ? <X /> : <RotateCw />}
+          disabled={disabled}
+          label={(remove ? "Take back request for " : "Ask again for ") + login}
+          onClick={() => requestReviews([login], remove)}
+        />
+      )}
     </span>
   );
 }
@@ -93,8 +118,142 @@ const reviewNotes = {
   dismissed: "Dismissed",
 } as const;
 
+function ReviewPicker({ pull, waiting }: { pull: ForgePullRequest; waiting: string[] }) {
+  const { owner, requestReviews, disabled } = useContext(ItemEdits);
+  const load = useRead();
+  const [open, show] = useState(false);
+  const [names, setNames] = useState<string[]>([]);
+  const [next, setNext] = useState<string>();
+  function read(cursor?: string) {
+    load.read(
+      (f) => f.choices({ reviewers: true, cursor }),
+      (page) => {
+        const found = [
+          ...page.assignable.items.map((p) => p.login),
+          ...(page.teams?.items ?? []).map((t) => owner + "/" + t.slug),
+        ];
+        setNames((previous) => [...new Set(cursor ? [...previous, ...found] : found)]);
+        setNext(page.next);
+      },
+    );
+  }
+  const [query, search] = useState("");
+  const [selected, select] = useState<string[]>([]);
+  const field = useRef<HTMLInputElement>(null);
+  const results = useRef<HTMLDivElement>(null);
+  function move(event: KeyboardEvent) {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const rows = [
+      ...(results.current?.querySelectorAll<HTMLButtonElement>("button:enabled") ?? []),
+    ];
+    if (!rows.length) return;
+    event.preventDefault();
+    const at = rows.findIndex((row) => row === event.target);
+    const next = event.key === "ArrowDown" ? at + 1 : at < 0 ? rows.length - 1 : at - 1;
+    (rows[next] ?? field.current)?.focus();
+  }
+  function close() {
+    show(false);
+    select([]);
+    search("");
+    setNames([]);
+    setNext(undefined);
+    load.cancel();
+  }
+  if (!requestReviews) return null;
+  if (!open)
+    return (
+      <Button
+        className="self-start"
+        size="small"
+        variant="quiet"
+        disabled={disabled}
+        onClick={() => {
+          show(true);
+          read();
+        }}
+      >
+        Ask for a review
+      </Button>
+    );
+  const excluded = new Set(
+    [...waiting, ...selected, pull.author?.login].map((name) => name?.toLowerCase()),
+  );
+  return (
+    <fieldset
+      data-forge-form=""
+      disabled={disabled}
+      className="mt-1 flex w-full min-w-0 flex-col gap-2"
+    >
+      <Input
+        ref={field}
+        onKeyDown={move}
+        aria-label="Find people or teams"
+        placeholder="Find people or teams"
+        value={query}
+        onChange={(e) => search(e.currentTarget.value)}
+      />
+      {load.status}
+      {selected.map((name) => (
+        <Person key={name} login={name}>
+          <IconButton
+            className="ml-auto"
+            icon={<X />}
+            label={"Remove " + name}
+            tooltip="Remove"
+            onClick={() => select(selected.filter((n) => n !== name))}
+          />
+        </Person>
+      ))}
+      <div
+        ref={results}
+        onKeyDown={move}
+        className="flex max-h-40 flex-col gap-1 overflow-y-auto empty:hidden"
+      >
+        {names
+          .filter(
+            (name) =>
+              !excluded.has(name.toLowerCase()) &&
+              name.toLowerCase().includes(query.trim().toLowerCase()),
+          )
+          .map((name) => (
+            <Choice
+              title={<Person login={name} />}
+              className="shrink-0 px-0! has-focus-visible:bg-hover [&_button]:after:-outline-offset-2"
+              key={name}
+              disabled={selected.length >= 20}
+              onClick={() => {
+                select([...selected, name]);
+                search("");
+                field.current?.focus();
+              }}
+            />
+          ))}
+      </div>
+      {next && (
+        <Button size="small" variant="quiet" disabled={load.busy} onClick={() => read(next)}>
+          Load more reviewers
+        </Button>
+      )}
+      <div className="mt-1 flex flex-wrap gap-1">
+        <Button
+          size="small"
+          variant="primary"
+          disabled={disabled || !selected.length || selected.some((n) => waiting.includes(n))}
+          onClick={() => requestReviews(selected, false, close)}
+        >
+          Ask for a review
+        </Button>
+        <Button variant="quiet" size="small" onClick={close}>
+          Cancel
+        </Button>
+      </div>
+    </fieldset>
+  );
+}
+
 export function PeopleDetails({ row }: { row: ForgeIssue | ForgePullRequest }) {
-  const { edit, disabled } = useContext(ItemEdits);
+  const { edit, disabled, requestReviews, owner } = useContext(ItemEdits);
   const pencil = (field: EditField, label: string) => ({
     label,
     run: edit?.[field],
@@ -104,23 +263,36 @@ export function PeopleDetails({ row }: { row: ForgeIssue | ForgePullRequest }) {
   const latest = new Map<string, string>();
   for (const r of reviewed) if (r.author) latest.set(r.author.login, reviewNotes[r.state]);
   const unmerged = row.state === "open" || row.state === "draft";
-  const waiting = "requestedReviewers" in row && unmerged ? row.requestedReviewers : [];
+  const waiting =
+    "requestedReviewers" in row && unmerged
+      ? [
+          ...row.requestedReviewers.map((r) => r.login),
+          ...(row.requestedTeams ?? []).map((t) => owner + "/" + t.slug),
+        ]
+      : [];
   return (
     <>
       {"requestedReviewers" in row && (
-        <DetailSection
-          title="Reviewers"
-          empty={!waiting.length && !latest.size}
-          edit={pencil("reviewers", "Edit reviewers")}
-        >
+        <DetailSection title="Reviewers" empty={!requestReviews && !waiting.length && !latest.size}>
           {waiting.map((r) => (
-            <Person key={r.login} login={r.login} note="Waiting" />
+            <Person key={r} login={r} note="Waiting" remove />
           ))}
           {[...latest]
             .filter(([login]) => !row.requestedReviewers.some((r) => r.login === login))
             .map(([login, note]) => (
-              <Person key={login} login={login} note={note} />
+              <Person
+                key={login}
+                login={login}
+                note={note}
+                remove={
+                  login.toLowerCase() !== row.author?.login.toLowerCase() &&
+                  /^[a-zA-Z0-9_-]+$/.test(login)
+                    ? false
+                    : undefined
+                }
+              />
             ))}
+          {requestReviews && <ReviewPicker key={row.number} pull={row} waiting={waiting} />}
         </DetailSection>
       )}
       <DetailSection

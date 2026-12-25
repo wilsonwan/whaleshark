@@ -187,8 +187,8 @@ export function Filters({ fields, change }: { fields: Fields; change: (fields: F
         <>
           {load.status && <div className="col-span-2">{load.status}</div>}
           {choices &&
-            Object.entries(choices).map(([key, list]) =>
-              list.more ? (
+            (["labels", "milestones", "assignable"] as const).map((key) =>
+              choices[key].more ? (
                 <p key={key} className="col-span-2 text-small text-muted">
                   More {key === "assignable" ? "people" : key} are available.
                 </p>

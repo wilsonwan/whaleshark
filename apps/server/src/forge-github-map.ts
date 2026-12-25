@@ -83,6 +83,19 @@ export function next(value: unknown) {
   return cursor;
 }
 
+export function canWrite(repo: Node) {
+  return (
+    repo.viewerPermission === "WRITE" ||
+    repo.viewerPermission === "MAINTAIN" ||
+    repo.viewerPermission === "ADMIN"
+  );
+}
+
+export function team(value: unknown) {
+  const { slug } = record(value);
+  return typeof slug === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(slug) ? { slug } : invalid();
+}
+
 export function person(value: unknown): ForgePerson {
   const login = loginSchema.safeParse(record(value).login);
   return login.success ? { login: login.data } : invalid();
@@ -393,11 +406,17 @@ export function pullDetail(
     commitsTotal: count(record(data.commits).totalCount),
     reviews,
     requestedReviewers,
+    requestedTeams: nodes(data.reviewRequests, 100).flatMap(({ requestedReviewer }) => {
+      const group = nullable(requestedReviewer, team);
+      return group ? [group] : [];
+    }),
     threads: [],
     threadsMore: false,
     commentPage: conversation(data.comments),
     viewer: {
       canEdit: flag(data.viewerCanUpdate),
+      canRequestReviews:
+        (write || flag(data.viewerDidAuthor)) && (pull.state === "open" || pull.state === "draft"),
       canMerge: write && pull.state === "open",
       canReview:
         !flag(data.viewerDidAuthor) &&

@@ -212,6 +212,31 @@ test("send only selected edit, state and merge fields and confirm the returned s
   expect(api()).toHaveLength(30);
 });
 
+test("ask people and teams together and take back just one request", async () => {
+  const { client, gh, script, params, changes } = fresh();
+  const endpoint = path + "/requested_reviewers";
+  const json = { url: "https://api.github.com/" + path, number: 42 };
+  gh.answer(none, {
+    ...script,
+    ["POST " + endpoint]: { status: 201, json },
+    ["DELETE " + endpoint]: { status: 200, json },
+  });
+  for (const remove of [false, true]) {
+    expect(
+      await client.call("forge.requestReviews", {
+        ...params,
+        remove,
+        reviewers: remove ? [] : ["sky", "lee"],
+        teams: ["web"],
+      }),
+    ).toEqual({ accepted: true });
+  }
+  expect(changes()).toEqual([
+    { method: "POST", endpoint, body: { reviewers: ["sky", "lee"], team_reviewers: ["web"] } },
+    { method: "DELETE", endpoint, body: { reviewers: [], team_reviewers: ["web"] } },
+  ]);
+});
+
 test("review, resolve and squash refresh both linked directory rows inside the ordinary interval", async () => {
   const { gh, client, peer, params, script } = fresh();
   const sessions: string[] = [];

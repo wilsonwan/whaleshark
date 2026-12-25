@@ -69,6 +69,8 @@ export function pullTerms(p: ForgePullRequest) {
     p.autoMerge,
     p.mergeMethods,
     p.viewer,
+    p.requestedReviewers,
+    p.requestedTeams,
     p.locked,
     p.cut,
     p.commits.find((c) => c.id === p.headCommit)?.headline,

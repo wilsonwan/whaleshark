@@ -61,6 +61,7 @@ export function checkedSource(
   }
   return {
     ...forge,
+    choices: (p) => checked(() => forge.choices(p)),
     changedFiles: (p) => checked(() => forge.changedFiles(p)),
     fileDiff: (p) => checked(() => forge.fileDiff(p)),
     comments: (p) => checked(() => forge.comments(p)),

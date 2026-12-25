@@ -86,7 +86,7 @@ export const queries = {
         closingIssuesReferences(first:10) { totalCount nodes { ${related} ${repo} } }
         commits(last:100) { totalCount nodes { commit { oid messageHeadline author { user { login } } committedDate } } }
         latestReviews(last:50) { nodes { author { login } state submittedAt } }
-        reviewRequests(first:100) { nodes { requestedReviewer { ... on User { login } } } }
+        reviewRequests(first:100) { nodes { requestedReviewer { ... on Team { slug } ... on User { login } } } }
       } }
     }
   }`,
@@ -126,6 +126,7 @@ export const queries = {
   }`,
   choices: `query Choices(${location}, $labels:String, $people:String, $getLabels:Boolean!, $getPeople:Boolean!, $first:Boolean!) {
     ${repository} {
+      owner { __typename }
       labels(first:100, after:$labels) @include(if:$getLabels) { ${page} nodes { ${label} } }
       assignableUsers(first:100, after:$people) @include(if:$getPeople) { ${page} nodes { login } }
       open: milestones(first:100, states:[OPEN]) @include(if:$first) { ${page} nodes { ${milestone} } }

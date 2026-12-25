@@ -13,6 +13,8 @@ const number = z
   .positive()
   .max(2 ** 31 - 1);
 const login = boundedText(39).refine((value) => !/\p{Cc}/u.test(value));
+const teamSlug = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
+const teams = z.array(z.object({ slug: teamSlug }));
 const person = z.object({ login });
 const author = person.nullable();
 const label = z.object({
@@ -135,10 +137,16 @@ const pullRequest = pullSummary.extend({
   commitsTotal: safeCount(),
   reviews: z.array(latestReview).max(50),
   requestedReviewers: z.array(person).max(20),
+  requestedTeams: teams.max(100).optional(),
   threads: z.array(thread).max(100),
   threadsMore: z.boolean(),
   mergeMethods: z.array(mergeMethod).max(3),
-  viewer: z.object({ canEdit: z.boolean(), canMerge: z.boolean(), canReview: z.boolean() }),
+  viewer: z.object({
+    canEdit: z.boolean(),
+    canMerge: z.boolean(),
+    canReview: z.boolean(),
+    canRequestReviews: z.boolean().optional(),
+  }),
 });
 
 const target = gitTargetSchema.refine(({ project, session }) => noNul(project ?? session ?? ""));
@@ -394,6 +402,22 @@ export const forgeMethods = {
       .refine(({ title, body }) => title !== undefined || body !== undefined),
     changedPull,
   ),
+  "forge.requestReviews": write(
+    existing
+      .extend({
+        reviewers: z
+          .array(login.refine((name) => /^[a-zA-Z0-9_-]+$/.test(name)))
+          .max(20)
+          .refine(distinct),
+        teams: z.array(teamSlug).max(20).refine(distinct),
+        remove: z.boolean(),
+      })
+      .refine(
+        ({ reviewers, teams }) =>
+          reviewers.length + teams.length > 0 && reviewers.length + teams.length <= 20,
+      ),
+    z.object({ accepted: z.literal(true) }),
+  ),
   "forge.setDraft": write(existing.extend({ draft: z.boolean() }), changedPull),
   "forge.updateBranch": write(
     existing.extend({ expectedHead: headCommit }),
@@ -530,8 +554,12 @@ export const forgeMethods = {
     result: z.object({ comment }),
   },
   "forge.choices": {
-    params: z.object({ target, refresh }),
+    params: z
+      .object({ target, refresh, reviewers: z.boolean().optional(), cursor: cursor.optional() })
+      .refine((p) => !p.cursor || p.reviewers === true),
     result: z.object({
+      next: cursor.optional(),
+      teams: z.object({ items: teams.max(500), more: z.boolean() }).optional(),
       labels: z.object({ items: z.array(label).max(500), more: z.boolean() }),
       milestones: z.object({ items: milestones, more: z.boolean() }),
       assignable: z.object({ items: z.array(person).max(500), more: z.boolean() }),

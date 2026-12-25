@@ -429,7 +429,13 @@ class ForgeStore(
         view = view.copy(anchor = null)
     }
 
-    fun begin(action: ForgeOperation, shown: Browser, child: Int? = null, thread: String? = null) {
+    fun begin(
+        action: ForgeOperation,
+        shown: Browser,
+        child: Int? = null,
+        thread: String? = null,
+        reviewer: String? = null,
+    ) {
         val here = place() ?: return
         if (
             view !== shown ||
@@ -461,6 +467,9 @@ class ForgeStore(
                                 pull.summary.title,
                                 if (pull.cut) "" else pull.body,
                             )
+                        ForgeOperation.AGAIN,
+                        ForgeOperation.WITHDRAW ->
+                            ForgeForm(key, reviewers = listOf(reviewer ?: return))
                         ForgeOperation.LINE -> ForgeForm(key, commit = head, anchor = view.anchor)
                         ForgeOperation.MERGE ->
                             ForgeForm(
@@ -532,6 +541,7 @@ class ForgeStore(
                         ForgeOperation.CREATE,
                         ForgeOperation.LABELS,
                         ForgeOperation.ASSIGNEES,
+                        ForgeOperation.ASK,
                         ForgeOperation.MILESTONE,
                     )
         )
@@ -836,6 +846,7 @@ class ForgeStore(
                 is AcceptedRun ->
                     if (form.action == ForgeOperation.CANCEL) "Cancellation request accepted."
                     else "Rerun request accepted."
+                is ReviewRequestsChanged -> null
                 is Updating -> "Updating the branch on GitHub."
                 is Merged -> "PR merged." + (change.commit?.let { " $it" } ?: "")
                 is Automatic ->
@@ -1010,6 +1021,7 @@ class ForgeStore(
                             ForgeOperation.CREATE,
                             ForgeOperation.LABELS,
                             ForgeOperation.ASSIGNEES,
+                            ForgeOperation.ASK,
                             ForgeOperation.MILESTONE,
                         ))
         )
@@ -1074,15 +1086,28 @@ class ForgeStore(
         if (view.tab != ForgeTab.RUNS) filter(view.list.filter.copy(query = text), !immediate)
     }
 
-    fun choices(refresh: Boolean = false) {
+    fun choices(refresh: Boolean = false, more: Boolean = false) {
         if (view.tab == ForgeTab.RUNS || view.login == null || Part.CHOICES in view.busy) return
-        if (refresh || view.choices == null)
+        val reviewers = view.form?.action == ForgeOperation.ASK
+        val previous = if (more && reviewers) view.choices else null
+        if (more && previous?.next == null) return
+        if (refresh || view.choices == null || reviewers)
             read(
                 Part.CHOICES,
-                forgeChoices(target, true.takeIf { refresh }),
-                { choices(refresh) },
-            ) {
-                view = view.copy(choices = it)
+                forgeChoices(target, true.takeIf { refresh }, reviewers, previous?.next),
+                { choices(refresh, more) },
+            ) { page ->
+                if (previous == null) view = view.copy(choices = page)
+                else {
+                    val people = previous.assignable.items + page.assignable.items
+                    val teams = previous.teams?.items.orEmpty() + page.teams?.items.orEmpty()
+                    val combined =
+                        page.copy(
+                            assignable = page.assignable.copy(items = people.distinct()),
+                            teams = ForgeTeams(teams.distinct(), page.teams?.more == true),
+                        )
+                    view = view.copy(choices = combined)
+                }
             }
     }
 
@@ -1366,7 +1391,12 @@ class ForgeStore(
                         page()
                         return@read
                     }
-                    val pull = result.pull
+                    val pull =
+                        if ("review-requests" in connection?.features.orEmpty()) result.pull
+                        else
+                            result.pull.copy(
+                                viewer = result.pull.viewer.copy(canRequestReviews = false)
+                            )
                     if (pull.summary.key != id) {
                         problem(Part.DETAIL, "The PR number changed.") { loadItem(true) }
                         return@read

@@ -77,6 +77,7 @@ function fixture() {
     review: async () => ({ state: "approved", submittedAt: 0 }),
     setThreadResolved: async (_repo, _n, id, resolved) => ({ id, resolved }),
     editPullRequest: async () => pull,
+    requestReviews: async () => ({ accepted: true }),
     setDraft: async () => pull,
     updateBranch: async () => ({ accepted: true }),
     merge: async () => ({ merged: true, commit: null }),
@@ -186,6 +187,7 @@ test("each write reaches the selected forge once on the request used to check th
     "review",
     "setThreadResolved",
     "editPullRequest",
+    "requestReviews",
     "setDraft",
     "updateBranch",
     "merge",
@@ -226,6 +228,7 @@ test("each write reaches the selected forge once on the request used to check th
     await write["forge.review"]({ ...item, commit, event: "approve", body: "", comments: [] });
     await write["forge.resolveThread"]({ ...item, thread: "t", resolved: true });
     await write["forge.editPullRequest"]({ ...item, body: "", expectedUpdatedAt: 0 });
+    await write["forge.requestReviews"]({ ...item, reviewers: ["sky"], teams: [], remove: false });
     await write["forge.setDraft"]({ ...item, draft: true });
     await write["forge.updateBranch"]({ ...item, expectedHead: commit });
     await write["forge.merge"]({ ...item, method: "merge", expectedHead: commit });
@@ -614,6 +617,29 @@ test("cancelling a log read during account resolution prevents download", async 
     expect(download).not.toHaveBeenCalled();
   } finally {
     await logs.close();
+    db.close();
+  }
+});
+
+test("review choices continue teams alone without restarting people or reusing the first page", async () => {
+  const { db, read, forge } = fixture();
+  try {
+    const choices = vi.spyOn(forge, "listChoices");
+    const page = methods["forge.choices"].result.parse(methodExamples["forge.choices"].result[0]);
+    choices
+      .mockResolvedValueOnce({ ...page, teams: { items: [], more: true } })
+      .mockResolvedValueOnce({ ...page, teams: { items: [{ slug: "last" }], more: false } });
+    const params = { target, reviewers: true };
+    const first = await read["forge.choices"](params);
+    expect(first.next).toBeTruthy();
+    const last = await read["forge.choices"]({ ...params, cursor: first.next });
+    expect(choices.mock.calls[1]?.slice(2)).toEqual([true, "", 5]);
+    expect(last.teams?.items).toEqual([{ slug: "last" }]);
+    expect(last.next).toBeUndefined();
+    await expect(read["forge.choices"]({ ...params, cursor: "bad" })).rejects.toMatchObject({
+      code: "invalid_params",
+    });
+  } finally {
     db.close();
   }
 });

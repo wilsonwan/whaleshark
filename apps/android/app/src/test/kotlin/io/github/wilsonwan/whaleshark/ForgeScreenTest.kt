@@ -18,7 +18,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 class ForgeScreenTest : ShellFixture() {
-    private suspend fun TestScope.browser(): FakeMachine {
+    private suspend fun TestScope.browser(reviewRequests: Boolean = false): FakeMachine {
         val fake =
             FakeMachine(
                 backgroundScope,
@@ -31,6 +31,7 @@ class ForgeScreenTest : ShellFixture() {
                     },
                 ),
             )
+        if (reviewRequests) fake.features += "review-requests"
         fake.connect()
         supply(fake)
         openSavedMachine()
@@ -1729,10 +1730,13 @@ class ForgeScreenTest : ShellFixture() {
                     pull.changed {
                         put("state", "open")
                         put("mergeable", "behind")
+                        if ("review-requests" in fake.features)
+                            putJsonObject("author") { put("login", "fern") }
                         put(
                             "viewer",
                             pull.getValue("viewer").jsonObject.changed {
                                 put("canReview", canReview)
+                                put("canRequestReviews", "review-requests" in fake.features)
                             },
                         )
                     },
@@ -1892,6 +1896,89 @@ class ForgeScreenTest : ShellFixture() {
         op("write-REOPEN")
         flush()
         assertEquals(2, fake.params("forge.setPullRequestState").size)
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun askForAReviewOnlyAfterChoosingPeopleAndTeams() = runTest {
+        val fake = browser(reviewRequests = true)
+        pullScreen(fake)
+        val choices = fake.forge.example("choices")
+        fake.forge.enqueue(
+            "choices",
+            choices.changed {
+                putJsonObject("assignable") {
+                    putJsonArray("items") { addJsonObject { put("login", "sky") } }
+                    put("more", true)
+                }
+                putJsonObject("teams") {
+                    putJsonArray("items") { addJsonObject { put("slug", "mobile") } }
+                    put("more", true)
+                }
+                put("next", "later")
+            },
+            choices.changed {
+                putJsonObject("teams") {
+                    putJsonArray("items") { addJsonObject { put("slug", "web") } }
+                    put("more", false)
+                }
+            },
+        )
+        tag("forge-detail").performScrollToNode(hasTestTag("write-ASK"))
+        tap("write-ASK")
+        flush()
+        tag("choose-acme/mobile").assertExists()
+        fill("reviewer", "sk")
+        tag("choose-acme/mobile").assertDoesNotExist()
+        tap("choose-sky")
+        flush()
+        tag("choose-acme/mobile").assertExists()
+        fill("reviewer", "web")
+        tap("more-reviewers")
+        flush()
+        assertEquals(JsonPrimitive("later"), fake.params("forge.choices").last()["cursor"])
+        tag("choose-acme/mobile").assertDoesNotExist()
+        tap("choose-acme/web")
+        flush()
+        tag("remove-sky").assertContentDescriptionEquals("Remove sky")
+        tag("remove-acme/web").assertContentDescriptionEquals("Remove acme/web")
+        tag("choose-sky").assertDoesNotExist()
+        tap("remove-sky")
+        flush()
+        tag("remove-sky").assertDoesNotExist()
+        tap("choose-sky")
+        flush()
+        tag("choose-acme/mobile").assertExists()
+        assertTrue(fake.params("forge.requestReviews").isEmpty())
+        fake.forge.enqueue("requestReviews", fake.forge.example("requestReviews"))
+        tap("write-submit")
+        flush()
+        val sent = fake.params("forge.requestReviews").single()
+        assertEquals(JsonPrimitive("sky"), sent.getValue("reviewers").jsonArray.single())
+        assertEquals(JsonPrimitive("web"), sent.getValue("teams").jsonArray.single())
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun takeBackPendingRequestsAndAskPastReviewersAgain() = runTest {
+        val fake = browser(reviewRequests = true)
+        pullScreen(fake)
+        val accepted = fake.forge.example("requestReviews")
+        fake.forge.enqueue("requestReviews", accepted, accepted)
+        for ((name, label) in listOf("brook" to "Take back", "river" to "Ask again")) {
+            val button = "reviewer-$name"
+            tag("forge-detail").performScrollToNode(hasTestTag(button))
+            tag(button).assertTextContains(label)
+            tap(button)
+            flush()
+            val sent = fake.params("forge.requestReviews").last()
+            assertEquals(JsonPrimitive(42), sent["number"])
+            assertEquals(JsonPrimitive(name), sent.getValue("reviewers").jsonArray.single())
+            assertTrue(sent.getValue("teams").jsonArray.isEmpty())
+            assertEquals(JsonPrimitive(name == "brook"), sent["remove"])
+        }
+        assertEquals(2, fake.params("forge.requestReviews").size)
     }
 
     @Test

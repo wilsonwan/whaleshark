@@ -3,7 +3,11 @@ import type { DesktopServer } from "../desktop/server";
 import { appFailures, failed, ok, type Outcome } from "../sessions";
 import type { ForgeSource, Read, Write } from "./source";
 
-export function createForgeServerSource(server: DesktopServer, project: string): ForgeSource {
+export function createForgeServerSource(
+  server: DesktopServer,
+  project: string,
+  announces: (feature: string) => boolean = () => false,
+): ForgeSource {
   const target = { project };
   async function request<M extends `forge.${Read | Write}`>(
     method: M,
@@ -36,6 +40,7 @@ export function createForgeServerSource(server: DesktopServer, project: string):
     review: (p) => request("forge.review", { ...p, target }, true),
     reply: (p) => request("forge.reply", { ...p, target }, true),
     resolveThread: (p) => request("forge.resolveThread", { ...p, target }, true),
+    requestReviews: (p) => request("forge.requestReviews", { ...p, target }, true),
     setDraft: (p) => request("forge.setDraft", { ...p, target }, true),
     updateBranch: (p) => request("forge.updateBranch", { ...p, target }, true),
     merge: (p) => request("forge.merge", { ...p, target }, true),
@@ -56,7 +61,23 @@ export function createForgeServerSource(server: DesktopServer, project: string):
     issues: (p) => request("forge.issues", { ...p, target }),
     issue: (p) => request("forge.issue", { ...p, target }),
     pullRequests: (p) => request("forge.pullRequests", { ...p, target }),
-    pullRequest: (p) => request("forge.pullRequest", { ...p, target }),
+    async pullRequest(p) {
+      const reply = await request("forge.pullRequest", { ...p, target });
+      if (
+        !reply.ok ||
+        announces("review-requests") ||
+        !reply.value.pullRequest.viewer.canRequestReviews
+      )
+        return reply;
+      const { pullRequest } = reply.value;
+      return ok({
+        ...reply.value,
+        pullRequest: {
+          ...pullRequest,
+          viewer: { ...pullRequest.viewer, canRequestReviews: false },
+        },
+      });
+    },
     comments: (p) => request("forge.comments", { ...p, target }),
     comment: (p) => request("forge.comment", { ...p, target }),
     choices: (p) => request("forge.choices", { ...p, target }),
