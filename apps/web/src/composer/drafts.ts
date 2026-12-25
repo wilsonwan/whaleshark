@@ -327,14 +327,12 @@ export function machineOf(status: ConnectionStatus) {
 export const changeLeftText = "That message is no longer waiting. Your version is in the box.";
 export const unsavedText = "The message was not changed. Your version is in the box.";
 
+export type KeptWhy = Pick<DraftState, "failure"> | Required<Pick<DraftState, "note">>;
+
 /** Puts words after what stands in the box, and says why they are there. */
-export function keepWords(
-  draft: Draft,
-  words: string,
-  why: Pick<DraftState, "failure"> | Required<Pick<DraftState, "note">>,
-) {
+export function keepWords(draft: Draft, words: string, why: KeptWhy) {
   const { text } = draft.read();
-  draft.update({ text: [text, words].filter(Boolean).join("\n"), ...why });
+  draft.update({ text: [text, words].filter(Boolean).join("\n"), failure: null, ...why });
 }
 
 export function draftFor(session: string, machine: string) {

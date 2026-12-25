@@ -5,7 +5,7 @@ import { Button } from "../ui/Button";
 import { cut } from "../ui/cut";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
-import { changeLeftText, keepWords, unsavedText, type Draft } from "./drafts";
+import { changeLeftText, keepWords, unsavedText, type Draft, type KeptWhy } from "./drafts";
 import { useLeaving } from "./leaving";
 import { tooLong } from "./length";
 import { arrivedAs, canChange, type Shown, type unsentFor } from "./unsent";
@@ -67,14 +67,14 @@ export function HeldMessages({
     return () => holdBack(edited, false);
   }, [edited]);
 
-  const loseEdit = (reason: string) => {
+  const loseEdit = (why: KeptWhy) => {
     const text = written.current;
-    if (editing && text !== editing.text) keepWords(draft, text, { failure: reason });
+    if (editing && text !== editing.text) keepWords(draft, text, why);
     setEditing(undefined);
     setFailure(null);
   };
-  const loseMessage = useEffectEvent(() => loseEdit(changeLeftText));
-  useLeaving(() => loseEdit(unsavedText));
+  const loseMessage = useEffectEvent(() => loseEdit({ note: changeLeftText }));
+  useLeaving(() => loseEdit({ failure: unsavedText }));
   const editedIsGone =
     editing && !messages.some((message) => message.key === edited && canChange(message));
   useEffect(() => {

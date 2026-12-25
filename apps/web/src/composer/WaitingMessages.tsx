@@ -16,7 +16,7 @@ import { cut } from "../ui/cut";
 import { Revealed } from "../ui/Revealed";
 import { useLeaving } from "./leaving";
 import { tooLong } from "./length";
-import { changeLeftText, keepWords, unsavedText, type Draft } from "./drafts";
+import { changeLeftText, keepWords, unsavedText, type Draft, type KeptWhy } from "./drafts";
 import type { useQueue } from "./queue";
 import { useRemovals, type Removal } from "./removals";
 import { useReorder } from "./reorder";
@@ -91,12 +91,12 @@ export function WaitingMessages({
   };
   const { list, shown, said, dragged, drag, step } = useReorder(here, moveTo);
 
-  const loseEdit = (reason: string) => {
+  const loseEdit = (why: KeptWhy) => {
     const text = written.current;
-    if (editing && text !== editing.text) keepWords(draft, text, { failure: reason });
+    if (editing && text !== editing.text) keepWords(draft, text, why);
     setEditing(undefined);
   };
-  const loseMessage = useEffectEvent(() => loseEdit(changeLeftText));
+  const loseMessage = useEffectEvent(() => loseEdit({ note: changeLeftText }));
   useEffect(() => {
     gone.current = false;
     return () => {
@@ -104,7 +104,7 @@ export function WaitingMessages({
     };
   }, []);
   useLeaving(() => {
-    if (!saving.current) loseEdit(unsavedText);
+    if (!saving.current) loseEdit({ failure: unsavedText });
   });
   const editedIsGone = editing && !entries.some((entry) => entry.id === editing.id && waits(entry));
   useEffect(() => {
