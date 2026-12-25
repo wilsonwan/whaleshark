@@ -12,6 +12,8 @@ test("every setting allows its own default", () => {
 
 describe("a value that is not allowed", () => {
   test.each<[SavedSettingName, unknown[]]>([
+    ["reader.mode", ["Compact", null, 1]],
+    ["reader.expandReasoning", ["true", 1]],
     ["theme", ["sepia", null, 1]],
     ["ask.archive", ["on", 0]],
     ["interfaceSize", [49, 201, 92.5, "huge", "toString", null]],

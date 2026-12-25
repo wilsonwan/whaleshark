@@ -182,6 +182,8 @@ export const savedSettings = {
   "forge.width": onDevice(pixels(280, 400)),
   "automations.width": onDevice(pixels(280, 400)),
 
+  "reader.mode": onDevice(oneOf(["Minimal", "Balanced", "Full"], "Balanced")),
+  "reader.expandReasoning": onDevice(yesNo(false)),
   /** Whether the summary of a session shows beside its conversation, where there is room. */
   "session.summary": everywhere(yesNo(true)),
 

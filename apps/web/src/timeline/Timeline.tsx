@@ -11,7 +11,7 @@ import { canHaveSideChat } from "../side-chat";
 import { askInSideChat, machineOf, useAsk, type Excerpt } from "../composer";
 import { joinRequests } from "./joined-requests";
 import { readerRows, turnNames, withRequest } from "./reader";
-import { ReaderItems, useReader } from "./ReaderControls";
+import { useSavedSetting } from "../saved-settings";
 import { Jobs } from "./Jobs";
 import { ClockAhead, clockAhead } from "./Jobs";
 import { SendAgainProvider, sendAgain } from "./send-again";
@@ -174,7 +174,8 @@ export function Timeline({
     [foldsEarlier, earlierShown, loaded, all, now, view.timeline.hasOlder],
   );
   const items = useMemo(() => (fold ? all.slice(fold.from) : all), [all, fold]);
-  const reader = useReader(session.id);
+  const [mode] = useSavedSetting("reader.mode");
+  const [reasoning] = useSavedSetting("reader.expandReasoning");
   const source = useSource();
   const connection = useConnection();
   const ask = useAsk(session);
@@ -219,17 +220,14 @@ export function Timeline({
   );
   const rows = useMemo(
     () =>
-      withRequest(
-        readerRows(joinRequests(items, together ?? []), reader.mode, active, names),
-        requestSeq,
-      ),
-    [items, together, reader.mode, active, names, requestSeq],
+      withRequest(readerRows(joinRequests(items, together ?? []), mode, active, names), requestSeq),
+    [items, together, mode, active, names, requestSeq],
   );
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [keepRows] = useState(createRowKeeper);
   const shown = useMemo(
-    () => keepRows(reader.mode === "Balanced" ? groupNews(groupWork(rows)) : rows),
-    [keepRows, reader.mode, rows],
+    () => keepRows(mode === "Balanced" ? groupNews(groupWork(rows)) : rows),
+    [keepRows, mode, rows],
   );
   const pulls = useMemo(() => (session.links ? openedPulls(items) : []), [session.links, items]);
   const [links, setLinks] = useState<SessionLinks | null>(null);
@@ -657,7 +655,7 @@ export function Timeline({
   const endsInWork = shown.at(-1)?.kind === "work";
   const endsInNews = shown.at(-1)?.kind === "news";
   const busy =
-    reader.mode !== "Minimal" &&
+    mode !== "Minimal" &&
     items.some(
       (item) =>
         (item.kind === "tool" && item.status === "running") ||
@@ -669,7 +667,7 @@ export function Timeline({
     ) : null;
   const dot = newestAtStop !== null && newest > newestAtStop;
 
-  const look = { mode: reader.mode, reasoning: reader.reasoning, now };
+  const look = { mode, reasoning, now };
 
   const last = shown.at(-1) ?? null;
   const cards = { session, links, known, waiting: together };
@@ -702,14 +700,7 @@ export function Timeline({
 
   return (
     <div className="group relative flex min-h-0 flex-1 flex-col">
-      <PageHeader
-        menu={
-          <>
-            <ReaderItems {...reader} />
-            <MessageListItem onClick={() => setMessagesOpen(true)} />
-          </>
-        }
-      >
+      <PageHeader menu={<MessageListItem onClick={() => setMessagesOpen(true)} />}>
         <MessageList
           open={messagesOpen}
           setOpen={setMessagesOpen}

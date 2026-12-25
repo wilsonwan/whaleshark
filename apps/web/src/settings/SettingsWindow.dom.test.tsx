@@ -150,6 +150,8 @@ describe("settings window", () => {
   });
 
   test.each([
+    ["conversation balanced", "general/What to show"],
+    ["thinking", "general/Expand reasoning"],
     ["colour mode", "general/Colours"],
     ["default permission mode", "sessions/Permissions"],
     ["OpenRouter", "sessions/Model by API key"],
@@ -207,14 +209,33 @@ describe("a window too narrow for the list beside the page", () => {
 });
 
 describe("General page", () => {
-  test("holds Look, Sidebar, Your devices and Ask first, what asks first is kept in this browser, and Look sets the colours, the sizes and the code font on the document root", async () => {
+  test("Minimal disables reasoning without losing the saved choice", async () => {
+    const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const group = within(await screen.findByRole("region", { name: "Conversations" }));
+    const reasoning = group.getByRole("switch", { name: "Expand reasoning" });
+    expect(group.getByRole("button", { name: "Balanced" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(reasoning.getAttribute("aria-checked")).toBe("false");
+    await user.click(reasoning);
+    await user.click(group.getByRole("button", { name: "Minimal" }));
+    expect(reasoning.hasAttribute("data-disabled")).toBe(true);
+    await user.click(group.getByRole("button", { name: "Full" }));
+    expect(reasoning.hasAttribute("data-disabled")).toBe(false);
+    expect(reasoning.getAttribute("aria-checked")).toBe("true");
+    expect(readSavedSetting("reader.mode")).toBe("Full");
+    expect(readSavedSetting("reader.expandReasoning")).toBe(true);
+  });
+
+  test("holds Look, Conversations, Sidebar, Your devices and Ask first, what asks first is kept in this browser, and Look sets the colours, the sizes and the code font on the document root", async () => {
     const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
     await user.click(screen.getByRole("button", { name: "Settings" }));
     const dialog = await screen.findByRole("dialog", { name: "General" });
     const titles = within(dialog)
       .getAllByRole("heading", { level: 3 })
       .map((heading) => heading.textContent);
-    expect(titles).toEqual(["Look", "Sidebar", "Your devices", "Ask first"]);
+    expect(titles).toEqual(["Look", "Conversations", "Sidebar", "Your devices", "Ask first"]);
     expect(within(dialog).queryByText(/kept on this machine/)).toBeNull();
     const sidebar = within(dialog).getByRole("region", { name: "Sidebar" });
     expect(within(sidebar).queryByRole("combobox")).toBeNull();
