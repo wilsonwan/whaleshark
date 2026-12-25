@@ -49,21 +49,30 @@ async function start(browser?: unknown, session = target.session) {
   return { ...app, workspace };
 }
 
-test("the dialog for a forward refuses what is no port and gives the focus back on Escape", async () => {
+async function openForward() {
   const { user } = await start();
   await waitFor(() => expect(forward().disabled).toBe(false));
   await user.click(forward());
+  await waitFor(() => expect(document.activeElement).toBe(input()));
+  return user;
+}
+
+test("the dialog for a forward says who can open it and gives the focus back on Escape", async () => {
+  const user = await openForward();
   expect(screen.getByRole("dialog", { name: "Forward a port" }).textContent).toContain(
     "another account",
   );
-  await waitFor(() => expect(document.activeElement).toBe(input()));
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(forward()));
+});
+
+test("the dialog for a forward refuses what is no port", async () => {
+  const user = await openForward();
   for (const value of ["0", "65536", "１２", "1.2"]) {
     fireEvent.change(input(), { target: { value } });
     await user.keyboard("{Enter}");
     expect(input().getAttribute("aria-invalid")).toBe("true");
   }
-  await user.keyboard("{Escape}");
-  await waitFor(() => expect(document.activeElement).toBe(forward()));
 });
 
 test("a port of the session is forwarded, opened and closed", async () => {
