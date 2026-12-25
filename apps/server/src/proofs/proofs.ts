@@ -11,6 +11,7 @@ import {
   type ProofShows,
 } from "@whaleshark/protocol";
 import { preparePrivateFolder } from "../backup.ts";
+import { isScreenshotId, type Screenshots } from "../devices/screenshots.ts";
 import type { GivenSecrets } from "../given-secrets.ts";
 import { MethodError } from "../method-error.ts";
 import type { SessionStore } from "../session-store.ts";
@@ -23,7 +24,10 @@ const safeName = /^[\w-]+$/;
 
 const cut = (text: string, length: number) => Array.from(text).slice(0, length).join("");
 
-/** With exactly one thing to show: a picture, one before and one after, or a page. */
+/**
+ * With exactly one thing to show: a picture, one before and one after, or a page. A picture is the
+ * path of a file, or the id of a screenshot.
+ */
 export interface ProofInput {
   title: string;
   recommend: string;
@@ -31,6 +35,11 @@ export interface ProofInput {
   before?: string | undefined;
   after?: string | undefined;
   page?: string | undefined;
+}
+
+/** What the server keeps for the agent of a session until a proof shows it. */
+export interface ProofSources {
+  screenshots?: Pick<Screenshots, "take"> | undefined;
 }
 
 export interface ProofsOptions {
@@ -93,10 +102,11 @@ export class Proofs {
     input: ProofInput,
     secrets: GivenSecrets,
     signal: AbortSignal,
+    sources: ProofSources = {},
   ): Promise<ToolOutcome> {
     const proof = { id: randomUUID(), session };
     try {
-      const [shows, files] = await this.#read(session, input, signal);
+      const [shows, files] = await this.#read(session, input, signal, sources);
       signal.throwIfAborted();
       const title = cut(secrets.scrub(input.title), maxProofTitleLength);
       const advice = cut(secrets.scrub(input.recommend), maxProofAdviceLength);
@@ -120,8 +130,14 @@ export class Proofs {
     session: string,
     { picture, before, after, page }: ProofInput,
     signal: AbortSignal,
+    { screenshots }: ProofSources,
   ): Promise<[ProofShows, Partial<Record<ProofPicture, Buffer>>]> {
-    const read = (path: string) => this.#options.readPicture(session, path, signal);
+    const read = async (from: string) => {
+      if (!isScreenshotId(from)) return this.#options.readPicture(session, from, signal);
+      const taken = screenshots?.take(session, from);
+      if (taken) return taken;
+      throw new MethodError(errorCode.notFound, `There is no screenshot ${from} any more.`);
+    };
     if (page !== undefined) {
       this.#options.findPage(session, page);
       return [{ kind: "prototype", page }, {}];

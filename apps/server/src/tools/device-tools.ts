@@ -229,11 +229,15 @@ function lineOf(ref: number, item: ScreenItem, scrub: (text: string) => string):
 const screenshot = lookingTool({
   name: "device_screenshot",
   title: "Take a picture of a device",
-  description: `Take a small picture of the screen, to see layout, colours and images. For texts and for what can be touched, device_read is cheaper. ${untrusted}`,
+  description: `Take a small picture of the screen, to see layout, colours and images. For texts and for what can be touched, device_read is cheaper. The server keeps it for a day at most: give its screenshot id to show_proof to show it to the person. ${untrusted}`,
   input: z.strictObject({ device }),
-  async run(devices, { session, input }) {
+  async run(devices, { session, input, screenshots }) {
     const { device: found, size, jpeg } = await devices.picture({ session, device: input.device });
-    return json({ device: found.id, ...size }, jpeg.toString("base64"));
+    const kept = screenshots?.keep(session, jpeg);
+    return json(
+      { device: found.id, ...size, ...(kept && { screenshot: kept }) },
+      jpeg.toString("base64"),
+    );
   },
 });
 

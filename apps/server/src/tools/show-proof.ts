@@ -15,8 +15,12 @@ const proofInput = z
     recommend: proofAdviceSchema.describe(
       "What you recommend, in one sentence, such as Take it: the phone is found by itself.",
     ),
-    picture: picture.describe("A PNG, JPEG, GIF or WebP file in the session's folder."),
-    before: picture.describe("The same screen before the change. Give after too."),
+    picture: picture.describe(
+      "A PNG, JPEG, GIF or WebP file in the session's folder, or the screenshot id that device_screenshot returned.",
+    ),
+    before: picture.describe(
+      "The same screen before the change, given like picture. Give after too.",
+    ),
     after: picture.describe("The screen after it, at the same size."),
     page: pageIdSchema.optional().describe("The page id of a prototype that show_page returned."),
   })
@@ -38,5 +42,6 @@ export const showProof = defineTool({
   input: proofInput,
   invalidInput:
     "invalid_params: Give a title of 1 to 80 characters, recommend with 1 to 300 characters, each on one line, and exactly one of picture, before with after, or page.",
-  run: ({ session, input, sessions, signal }) => sessions.showProof(session, input, signal),
+  run: ({ session, input, sessions, signal, screenshots }) =>
+    sessions.showProof(session, input, signal, { screenshots }),
 });

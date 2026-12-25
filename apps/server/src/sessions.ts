@@ -92,7 +92,7 @@ import { scrubbedError, type AgentVariableValues } from "./variables.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
 import { Builds, type BuildInput, type BuildsOptions } from "./builds/builds.ts";
-import { Proofs, type ProofInput, type ProofsOptions } from "./proofs/proofs.ts";
+import { Proofs, type ProofInput, type ProofSources, type ProofsOptions } from "./proofs/proofs.ts";
 import { goBackNote, Pages, type PageStorage, type GoBack } from "./pages/pages.ts";
 import type { PageInput } from "./tools/show-page.ts";
 import { cleanIssue, cleanPull } from "./link-text.ts";
@@ -6375,8 +6375,13 @@ export class Sessions implements ToolSessions {
     return this.builds.offer(session, input, this.#get(session).secrets, signal);
   }
 
-  showProof(session: string, input: ProofInput, signal: AbortSignal): Promise<ToolOutcome> {
-    return this.proofs.show(session, input, this.#get(session).secrets, signal);
+  showProof(
+    session: string,
+    input: ProofInput,
+    signal: AbortSignal,
+    sources?: ProofSources,
+  ): Promise<ToolOutcome> {
+    return this.proofs.show(session, input, this.#get(session).secrets, signal, sources);
   }
 
   /** Ordered after every version still waiting in a running turn. */

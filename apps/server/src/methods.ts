@@ -126,6 +126,7 @@ import { Android } from "./devices/android.ts";
 import { DeviceNotes } from "./devices/device-notes.ts";
 import { Devices, type DevicesOptions } from "./devices/devices.ts";
 import type { DevicePlatform } from "./devices/platform.ts";
+import { Screenshots } from "./devices/screenshots.ts";
 import { findVideoProgram } from "./devices/video-program.ts";
 import { createTerminalHandlers } from "./terminals/handlers.ts";
 import { hostLaunch, unitStarter } from "./terminals/launch.ts";
@@ -541,6 +542,7 @@ function serverHandlers(
     }),
     terminals: () => terminals,
     devices: () => agentDevices,
+    screenshots: () => screenshots,
     sessions: () => sessions,
     clock: sessionClock,
   });
@@ -937,10 +939,18 @@ function serverHandlers(
       params,
     );
   }
+  const screenshots = new Screenshots({
+    dataDir: parts.dataDir,
+    uid: parts.uid,
+    clock: sessionClock,
+    log: parts.log,
+    fail: parts.fail,
+  });
   const removals = new ProjectRemovals({
     db: parts.db,
     projects,
     sessions,
+    screenshots,
     schedules: {
       visible: (project) => schedules.visible(project),
       delete: (id) => schedules.delete(id),
@@ -1020,6 +1030,7 @@ function serverHandlers(
   sessions.pages.start();
   sessions.builds.start();
   sessions.proofs.start();
+  screenshots.start();
   sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
   sessions.goOnAfterRestart();
@@ -1035,6 +1046,7 @@ function serverHandlers(
     sessions.pages.stop();
     sessions.builds.stop();
     sessions.proofs.stop();
+    screenshots.stop();
     sessions.usage.stop();
     jobs.stop();
     terminals.stop();
