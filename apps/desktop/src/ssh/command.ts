@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { checkEntry, sshHost, type MachineEntry } from "./entry";
 import { leadArguments } from "./askpass-protocol";
 import { runLimited, type Spawn } from "./run-limited";
-import type { LearnedWay } from "./ways";
+import type { LearnedWay } from "../../../../packages/ways/src/ways";
 
 /** Without a server it waits for the end of its input, so that a sign-in can be kept. */
 export const remoteCommand = `sh -c 'p="\${XDG_DATA_HOME:-}"; case "$p" in /*) ;; *) p="$HOME/.local/share";; esac; d="$p/whaleshark/server/current"; if [ -x "$d/node" ]; then exec "$d/node" "$d/lib/main.js" attach; else echo "WHALESHARK-ATTACH 1 not-installed"; cat >/dev/null; fi'`;

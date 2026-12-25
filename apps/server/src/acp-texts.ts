@@ -9,7 +9,7 @@ export const acpTexts = {
   tooOld: (name: string, found: string, minimum: string) =>
     `${name} ${found} is older than ${minimum}, the oldest version Whaleshark supports. Update ${name}, then send the message again.`,
   untrusted: (name: string) =>
-    `${name} cannot run in a project that is not trusted yet. Trust the project, then send the message again.`,
+    `${name} cannot run in a folder that is not trusted yet. Trust the folder, then send the message again.`,
   protocolVersion: (name: string) =>
     `${name} speaks a version of the Agent Client Protocol that Whaleshark does not support.`,
   didNotStart: (name: string) => `${name} did not start.`,

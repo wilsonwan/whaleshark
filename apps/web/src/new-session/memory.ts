@@ -33,6 +33,8 @@ export interface WorktreeChoice {
 
 export interface NewSessionMemory {
   machine: string | null;
+  /** Whether the person chose the connection for the message being written. */
+  named: boolean;
   /** What was last chosen on this computer for a new session there. */
   kept: KeptChoices;
   /** What came along with the message from another connection, which may not offer it here. */
@@ -49,6 +51,7 @@ export interface NewSessionMemory {
 
 const empty: NewSessionMemory = {
   machine: null,
+  named: false,
   kept: {},
   carried: {},
   prepared: {},

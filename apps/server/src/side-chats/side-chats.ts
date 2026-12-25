@@ -16,13 +16,8 @@ import { noErrorGiven, unexpectedExit } from "../failure-words.ts";
 import { GivenSecrets } from "../given-secrets.ts";
 import { MethodError } from "../method-error.ts";
 import type { RawLogWriter } from "../raw-log.ts";
-import {
-  idleCloseMs,
-  settlement,
-  stopTimeoutMs,
-  type SideChatSource,
-  type TurnOutcome,
-} from "../sessions.ts";
+import { idleCloseMs, stopTimeoutMs, type SideChatSource } from "../sessions.ts";
+import { settlement, type TurnOutcome } from "../turn-outcome.ts";
 import { closed, Timeline, type SessionClock } from "../timeline.ts";
 import { TimelineFeed, type TimelineListener } from "../timeline-feed.ts";
 import type { SessionTools } from "../tools/endpoint.ts";

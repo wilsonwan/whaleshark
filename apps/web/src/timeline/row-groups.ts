@@ -9,7 +9,7 @@ export interface RowGroup {
 }
 
 /** Null for a row that stays with the one before it, wherever that is. */
-function placeOf(row: TimelineRow): number | null {
+export function placeOf(row: TimelineRow): number | null {
   switch (row.kind) {
     case "entry":
       return row.item.seq;
@@ -17,6 +17,8 @@ function placeOf(row: TimelineRow): number | null {
       return row.calls[0]!.seq;
     case "work":
       return placeOf(row.steps[0]!);
+    case "news":
+      return placeOf(row.rows[0]!);
     case "request":
       return row.seq;
     case "changes":

@@ -60,7 +60,7 @@ export function FollowedClone({
       <ComingTo address={job.url} />
       {job.state === "running" && (
         <p className="text-small text-muted">
-          You can close this window. The clone goes on, and the project is chosen for a new session
+          You can close this window. The clone goes on, and the folder is chosen for a new session
           when it is done.
         </p>
       )}

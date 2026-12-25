@@ -46,7 +46,7 @@ internal fun DeviceList.movedSince(before: DeviceList?): Map<String, String> {
 }
 
 /** The devices of a computer, and which of them the page of each session shows. */
-internal class DeviceBook(private val machine: MachineSessions) {
+internal class DeviceBook(val machine: MachineSessions) {
     private val calls = machine.actions.devices
     private val ownMark by lazy(::readOwnMark)
     private var source by mutableStateOf<Connected?>(null)
@@ -128,8 +128,8 @@ internal class DeviceBook(private val machine: MachineSessions) {
     /** The way to the page of [session], or null where no device runs and none can be added. */
     fun way(session: String, connection: Connected?, openPage: () -> Unit): DeviceWay? {
         val ready = ready(connection)
-        val canAdd = isLive(connection) && list?.emulators != null || takesPhones(connection)
-        if (ready.isEmpty() && !canAdd) return null
+        val canMake = isLive(connection) && (list?.emulators ?: list?.setup) != null
+        if (ready.isEmpty() && !canMake && !takesPhones(connection)) return null
         val used = ready.find { it.use?.session == session }
         val only = used ?: ready.singleOrNull { it.kind == DeviceKind.EMULATOR }
         return DeviceWay(if (only != null) "Device" else "Devices", ready.isNotEmpty()) {

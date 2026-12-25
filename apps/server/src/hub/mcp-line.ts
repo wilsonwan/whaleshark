@@ -163,7 +163,7 @@ export class HubLine {
   }
 
   async #open(way: WayToHub, signal: AbortSignal) {
-    const failure = await atEachAddress(
+    const { state: failure, mayPass } = await atEachAddress(
       way,
       async (address, connectSeconds) => ({
         state: await this.#try({ way, address, word: hubMcpWord }, { signal, connectSeconds }),
@@ -172,7 +172,7 @@ export class HubLine {
     );
     if (signal.aborted) return false;
     if (failure === "open") return true;
-    if (refusals.includes(failure)) this.#refusedAt = this.#options.clock.now();
+    if (refusals.includes(failure) && !mayPass) this.#refusedAt = this.#options.clock.now();
     this.#options.log(`Cannot use the MCP servers of the hub: ${failure}`);
     hubChanged("mcp", failure);
     this.#end(failure);

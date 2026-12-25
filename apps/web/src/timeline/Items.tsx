@@ -5,6 +5,7 @@ import { useDesktop } from "../connection";
 import { BuildCard } from "../devices";
 import { Revealed } from "../ui/Revealed";
 import { VisualItem } from "../pages/VisualItem";
+import { notesIn, ProofCard, SentNotes } from "../proofs";
 import { ReplyText, SentFiles } from "../pictures";
 import {
   CircleAlert,
@@ -37,6 +38,7 @@ import { AgentSwitchLine } from "./AgentSwitchLine";
 import { AskContext, sourceOf } from "./selection";
 import { SignedOutEnd } from "./SignedOutEnd";
 import { UntrustedEnd } from "./UntrustedEnd";
+import { NewsLine, NewsText } from "./NewsLine";
 import { CompactionLine } from "./CompactionLine";
 import { FileActivity } from "./EditCards";
 import { fullTime, messageTime } from "./time";
@@ -67,6 +69,7 @@ function UserMessageView({ item, now }: MessageProps<UserMessage>) {
           : item.automatic === "limit-reset"
             ? "Sent by Whaleshark after the limit reset"
             : null;
+  const notes = notesIn(item.text);
   return (
     <article
       aria-label={automatic ?? (sender ? `Message from ${sender.name}` : "You")}
@@ -82,6 +85,8 @@ function UserMessageView({ item, now }: MessageProps<UserMessage>) {
             <p className="whitespace-pre-wrap wrap-anywhere">
               <Revealed text={item.text} controls />
             </p>
+          ) : notes ? (
+            <SentNotes sent={notes} />
           ) : (
             item.text && <Markdown text={item.text} breaks />
           )}
@@ -281,7 +286,11 @@ export const TimelineEntry = memo(function TimelineEntry({
   let content: ReactNode;
   switch (item.kind) {
     case "user":
-      content = <UserMessageView item={item} now={now} />;
+      content = item.news ? (
+        <NewsLine news={item.news}>{() => <NewsText text={item.text} />}</NewsLine>
+      ) : (
+        <UserMessageView item={item} now={now} />
+      );
       break;
     case "agent":
       content = <AgentMessageView item={item} now={now} closing={closing} />;
@@ -328,6 +337,9 @@ export const TimelineEntry = memo(function TimelineEntry({
       break;
     case "build":
       content = <BuildCard item={item} time={messageTime(item.time, now)} />;
+      break;
+    case "proof":
+      content = <ProofCard item={item} />;
       break;
     case "unknown":
       content = <UnknownLine />;

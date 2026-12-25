@@ -127,7 +127,7 @@ describe("starting and sending", () => {
     const { sessions } = setup({ limit: 2 });
     expect(refusalOf(() => sessions.start({ project: "nope", agent: "test" }))).toEqual({
       code: "not_found",
-      message: 'No project has the id "nope"',
+      message: 'No folder has the id "nope"',
     });
     expect(refusalOf(() => sessions.start({ project: projectId, agent: "other" }))).toEqual({
       code: "unknown_agent",

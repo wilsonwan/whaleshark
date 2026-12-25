@@ -84,7 +84,7 @@ test("only the main frame of the live smoke window can use the smoke channels", 
   sender.emit("dom-ready");
   expect(sender.focus).toHaveBeenCalledOnce();
   const send = (event: unknown) => {
-    ipc.emit("smoke-step", event, "Add project");
+    ipc.emit("smoke-step", event, "Add folder");
     ipc.emit("smoke-wait", event, "the folder");
     ipc.emit("csp-violation", event, "script-src", "file");
     ipc.emit("smoke-failed", event, "error");
@@ -116,7 +116,7 @@ test("only the main frame of the live smoke window can use the smoke channels", 
   expect(capturePage).toHaveBeenCalledOnce();
   notePassed(profile);
   expect(smokeResult(profile, started, { code: 0 }).report).toBe(
-    "Launch 0 ms\nShell 0 ms\nAdd project 0 ms\nDesktop bridge 0 ms\n",
+    "Launch 0 ms\nShell 0 ms\nAdd folder 0 ms\nDesktop bridge 0 ms\n",
   );
   expect(executeJavaScript).toHaveBeenCalledExactlyOnceWith(
     "window.whaleshark.notifications.supported()",

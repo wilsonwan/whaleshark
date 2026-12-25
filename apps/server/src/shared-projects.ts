@@ -143,7 +143,7 @@ export class SharedProjects {
   async joined({ id }: StoredProject): Promise<StoredProject> {
     await this.ready();
     const project = this.#options.projects.get(id);
-    if (!project) throw new MethodError(errorCode.notFound, "This project is gone.");
+    if (!project) throw new MethodError(errorCode.notFound, "This folder is gone.");
     return project;
   }
 
@@ -160,6 +160,12 @@ export class SharedProjects {
       const address = this.#addresses.get(id);
       return address && addressKey(address) === key;
     });
+  }
+
+  /** The project here that is the same as one on another computer, by the key that both have. */
+  async withKey(key: string): Promise<StoredProject | undefined> {
+    await this.ready();
+    return this.#options.projects.inOrder().find(({ shared }) => shared?.key === key);
   }
 
   withFolder(name: string): StoredProject | undefined {
@@ -197,12 +203,12 @@ export class SharedProjects {
   async setApart({ project: id, apart }: ParsedParams<"projects.setApart">): Promise<void> {
     await this.ready();
     const project = this.#options.projects.get(id);
-    if (!project) throw new MethodError(errorCode.notFound, "This project is gone.");
+    if (!project) throw new MethodError(errorCode.notFound, "This folder is gone.");
     const key = project.shared?.key;
     if (key === undefined || folderOfKey(key) === null)
       throw new MethodError(
         errorCode.notAllowed,
-        "Only a project without an address can be kept apart from those with the same folder name.",
+        "Only a folder without an address can be kept apart from those with the same name.",
       );
     this.#change(followedLists.projectsApart, key, apart || null);
     this.#join();

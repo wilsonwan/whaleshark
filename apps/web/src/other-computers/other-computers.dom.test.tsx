@@ -10,6 +10,7 @@ import { beforeEach, expect, test, vi } from "vite-plus/test";
 import type { JoinResult } from "../machines";
 import { ownKept, readSavedSetting } from "../saved-settings";
 import { createWorkspace, openSettings, renderApp } from "../test/app";
+import { useFastClock } from "../test/fast-clock";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, machine } from "../test/server";
 import { restoreRealTimers } from "../test/timers";
@@ -180,9 +181,11 @@ test("No, stop connects to nothing and says what to undo", async () => {
 });
 
 test("without access it says where to go, then shows the number, asks for it, and connects", async () => {
+  useFastClock();
   const { user, join, dialog } = await letIn();
   await within(dialog).findByText(/^Does the other device show \d{3} \d{3} too\?$/);
   const yes = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Yes, connect" });
+  expect(yes.disabled).toBe(true);
   expect(document.activeElement?.closest("button")).toBeNull();
   await user.keyboard("{Enter}");
   expect(join).toHaveBeenCalledTimes(1);

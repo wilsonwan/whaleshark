@@ -3,7 +3,7 @@ import { useEffect, useId, useState } from "react";
 import {
   agoText,
   displayTitle,
-  families,
+  listFamilies,
   openSession,
   runState,
   type Session,
@@ -49,7 +49,7 @@ function scriptText({ checkMs, checkExit }: ScheduleRun) {
 function standing(run: ScheduleRun, sessions: readonly Session[], session?: Session): Standing {
   const [word, look] = outcomes[run.outcome];
   if (run.outcome !== "started" || !session) return [word, look];
-  const state = runState(session, families(sessions)) ?? session.state;
+  const state = runState(session, listFamilies(sessions)) ?? session.state;
   return state === "idle" ? [word, look] : [sessionWords[state], state];
 }
 

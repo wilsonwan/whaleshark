@@ -82,15 +82,15 @@ export function Offers({
       />
       <details open={expanded} onToggle={(event) => expand(event.currentTarget.open)}>
         <summary className="cursor-pointer">
-          Choose by project or agent{rows.length > 0 && ` · ${rows.length} chosen`}
+          Choose by folder or agent{rows.length > 0 && ` · ${rows.length} chosen`}
         </summary>
         {expanded && (
           <div className="mt-2 flex flex-col gap-2">
-            <p>Off for the project or the agent always wins. Trust and permissions still apply.</p>
+            <p>Off for the folder or the agent always wins. Trust and permissions still apply.</p>
             {switches.length >= maxMcpSwitches && (
               <p>1,000 choices are saved. Set one back to Default to add another.</p>
             )}
-            <strong>Projects</strong>
+            <strong>Folders</strong>
             {projects.map((p) => control("project", p))}
             <strong>Agents</strong>
             {agents.map((a) => control("agent", a))}

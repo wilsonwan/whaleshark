@@ -52,7 +52,7 @@ export function IconDialog({
     <Dialog title="Change icon" open onOpenChange={(open) => !open && onClose()}>
       {!listed ? (
         <p role="status" className="text-muted">
-          Looking for pictures in the project…
+          Looking for pictures in the folder…
         </p>
       ) : !listed.ok ? (
         <div className="flex flex-wrap items-center gap-2">
@@ -70,8 +70,8 @@ export function IconDialog({
         </div>
       ) : icons.length === 0 ? (
         <p>
-          There is no picture in the project. Add one, for example logo.png or favicon.svg, to
-          choose it here.
+          There is no picture in the folder. Add one, for example logo.png or favicon.svg, to choose
+          it here.
         </p>
       ) : (
         <div className="flex flex-wrap gap-2">

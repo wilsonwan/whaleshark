@@ -5,7 +5,7 @@ import { failed, type ConnectionStatus } from "../sessions";
 import { record } from "./test-data";
 import { tooMuchPaste } from "./input";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vite-plus/test";
 import { createMockSource } from "../sessions/mock";
 import { openSession } from "../test/git";
 import { renderApp } from "../test/app";
@@ -16,7 +16,10 @@ import { getLayout, layoutStorageKey } from "../layout/layout";
 import { commandById, runCommand } from "../commands/registry";
 import { getOverlays } from "../shell/overlays";
 import { restoreRealTimers } from "../test/timers";
+import { useFastClock } from "../test/fast-clock";
 
+beforeAll(() => import("./Screen"));
+beforeEach(useFastClock);
 beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
@@ -72,13 +75,20 @@ async function start() {
   await openSession("s1");
   return { ...app, terminals, port: terminals("local", 0, "s1") };
 }
-test("explicit open starts once, attaches, keeps shell keys, passes app shortcuts on, confirms close unless asking first is off, and restores focus", async () => {
+test("the terminal starts once when the pane opens, attaches and gives the focus back", async () => {
   const { user } = await start();
   await user.click(toggle());
   await ready();
   expect(document.activeElement).toBe(input());
   expect(screen.getByRole("tablist", { name: "Terminals" })).toBeTruthy();
   expect(tab("Terminal 1").getAttribute("aria-selected")).toBe("true");
+  fireEvent.keyDown(input(), { key: "`", ctrlKey: true });
+  expect(document.activeElement).toBe(toggle());
+});
+test("the terminal keeps the keys of the shell", async () => {
+  const { user } = await start();
+  await user.click(toggle());
+  await ready();
   for (const key of ["c", "k", "b", "n", "p", "d"]) {
     fireEvent.keyDown(input(), {
       key,
@@ -90,8 +100,9 @@ test("explicit open starts once, attaches, keeps shell keys, passes app shortcut
   fireEvent.keyDown(input(), { key: "Escape", keyCode: 27 });
   expect(getLayout().state.sidebar).toBe(true);
   expect(getOverlays().palette).toBe(false);
-  fireEvent.keyDown(input(), { key: "`", ctrlKey: true });
-  expect(document.activeElement).toBe(toggle());
+});
+test("closing a terminal asks first, unless that is turned off", async () => {
+  const { user } = await start();
   await user.click(toggle());
   await ready();
   await user.click(button("Close Terminal 1"));
@@ -105,6 +116,14 @@ test("explicit open starts once, attaches, keeps shell keys, passes app shortcut
   writeSavedSetting("ask.closeTerminal", false);
   await user.click(button("New terminal"));
   await ready();
+  await user.click(button("Close Terminal 1"));
+  expect(screen.queryByRole("dialog", { name: "Close Terminal 1?" })).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull());
+});
+test("the terminal passes the shortcuts of the app on", async () => {
+  const { user } = await start();
+  await user.click(toggle());
+  await ready();
   fireEvent.keyDown(input(), { key: "b", ctrlKey: true, altKey: true });
   expect(getLayout().state.tools).toBe(true);
   fireEvent.keyDown(input(), { key: "f", ctrlKey: true, shiftKey: true });
@@ -115,11 +134,8 @@ test("explicit open starts once, attaches, keeps shell keys, passes app shortcut
   expect(getOverlays().settings).toBe("general");
   await user.keyboard("{Escape}");
   await waitFor(() => expect(getOverlays().settings).toBeNull());
-  await user.click(button("Close Terminal 1"));
-  expect(screen.queryByRole("dialog", { name: "Close Terminal 1?" })).toBeNull();
-  await waitFor(() => expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull());
 });
-test("hidden New, cycling, session switches, selection and Files are independent", async () => {
+test("New opens a hidden pane, keys go round the terminals, and each session keeps its terminal and its tab", async () => {
   await start();
   fireEvent.keyDown(window, { key: "~", code: "Backquote", shiftKey: true, ctrlKey: true });
   await ready();
@@ -137,6 +153,11 @@ test("hidden New, cycling, session switches, selection and Files are independent
   await openSession("s1");
   await ready("Terminal 2");
   expect(tab("Files").getAttribute("aria-selected")).toBe("true");
+});
+test("a session in the archive or without its worktree gets no new terminal", async () => {
+  await start();
+  act(() => void runCommand(commandById("terminal.new")));
+  await ready();
   await openSession("s3");
   expect(commandById("terminal.new").available()).toBe(false);
   await openSession("s4");
@@ -544,6 +565,7 @@ test("focus refits and remote size changes do not echo; exit and hiding stop inp
 });
 
 test("live output can request device status, cursor position and attributes without reading back content", async () => {
+  restoreRealTimers();
   const f = await serverPane();
   const { Terminal } = await import("@xterm/xterm");
   const opened = vi.spyOn(Terminal.prototype, "open");

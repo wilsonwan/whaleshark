@@ -7,14 +7,17 @@ import { browserRead } from "./browser-read.ts";
 import { askForSecret } from "./ask-for-secret.ts";
 import { checkPage } from "./check-page.ts";
 import { deviceTools } from "./device-tools.ts";
+import { recordTools } from "./record-tools.ts";
 import { readPage } from "./read-page.ts";
 import { defineTool, textInput, type ToolEntry } from "./catalogue.ts";
 import { forgeWriteTools } from "./forge-write-tools.ts";
 import { watchTool } from "./watch-tool.ts";
 import { forgeTools } from "./forge-tools.ts";
+import { missionTools } from "./mission-tools.ts";
 import { sessionTools, subagentTools } from "./session-tools.ts";
 import { settingsTools } from "./settings-tools.ts";
 import { showPage } from "./show-page.ts";
+import { showProof } from "./show-proof.ts";
 import { terminalTools } from "./terminal-tools.ts";
 
 export const maxNoticesPerMinute = 20;
@@ -97,13 +100,16 @@ export function firstTools(): ToolEntry[] {
     askForSecret,
     showPage(),
     checkPage,
+    showProof,
     readPage,
     browserRead,
     browserAct,
     ...terminalTools,
     ...deviceTools,
+    ...recordTools,
     ...sessionTools,
     ...scheduleTools,
+    ...missionTools,
     ...subagentTools,
     ...settingsTools,
     ...forgeTools,

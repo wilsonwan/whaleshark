@@ -48,6 +48,7 @@ export interface HandlerSetupOptions {
   gitHubTool?: HandlerOptions["gitHubTool"];
   presenceFiles?: HandlerOptions["presenceFiles"];
   devices?: HandlerOptions["devices"];
+  linkedWork?: HandlerOptions["linkedWork"];
 }
 
 /**
@@ -99,6 +100,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       maxSessions: options.maxSessions ?? maxSessions,
       maxQueued: options.maxQueued,
       devices: options.devices,
+      ...(options.linkedWork && { linkedWork: options.linkedWork }),
       memory: roomy().memory,
       idleCloseMs,
       checkCacheMs,

@@ -2,8 +2,9 @@ import { readSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { openSettings } from "./overlays";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import { goBack } from "../history/history";
-import { getLayout } from "../layout/layout";
+import { getLayout, setToolsWidth } from "../layout/layout";
 import { createMockSource } from "../sessions/mock";
 import type { Session } from "../sessions";
 import { fakeDesktopWindow, renderApp } from "../test/app";
@@ -126,6 +127,8 @@ describe("sheets", () => {
 });
 
 describe("panes", () => {
+  beforeEach(useFastClock);
+
   test("the tools pane toggle and Ctrl+Alt+B show and hide the tools pane, and the toggle's tooltip shows the shortcut", async () => {
     const { user } = renderApp();
     const main = region("Main")!;
@@ -225,9 +228,11 @@ describe("panes", () => {
     expect(handle.getAttribute("aria-valuenow")).toBe("496");
     press("ArrowRight", 2);
     expect(handle.getAttribute("aria-valuenow")).toBe("464");
-    press("ArrowLeft", 20);
+    act(() => setToolsWidth(735));
+    press("ArrowLeft", 2);
     expect(handle.getAttribute("aria-valuenow")).toBe("744");
-    press("ArrowRight", 30);
+    act(() => setToolsWidth(330));
+    press("ArrowRight", 2);
     expect(handle.getAttribute("aria-valuenow")).toBe("320");
     expect(getLayout().state.toolsWidth).toBe(320);
     await user.dblClick(handle);
@@ -498,6 +503,8 @@ describe("read marks", () => {
 });
 
 describe("tool tabs", () => {
+  beforeEach(useFastClock);
+
   const tabs = () =>
     within(screen.getByRole("tablist", { name: "Tool tabs" }))
       .getAllByRole("tab")
@@ -520,7 +527,7 @@ describe("tool tabs", () => {
     });
   }
 
-  test("a tab closes, comes back from + with its letter or from a command, each session keeps its own tabs and width, and Make wide hides the conversation until the same button or Esc", async () => {
+  test("a tab opens from + with its letter, and each session keeps its own tabs and width", async () => {
     const { user } = await start();
     const tools = () => screen.getByRole("complementary", { name: "Tools" });
     const resize = (key: string) =>
@@ -541,6 +548,11 @@ describe("tool tabs", () => {
     expect(tabs()).toEqual(["Git", "Changes"]);
     expect(selected()).toBe("Changes");
     expect(tools().style.width).toBe(widened);
+  });
+
+  test("a tab opens by a command, and closing the one that shows leads to another", async () => {
+    const { user } = await start();
+    await act(async () => showToolsTab("changes"));
     await act(async () => showToolsTab("files"));
     expect(selected()).toBe("Files");
     await user.click(screen.getByRole("button", { name: "Close Files" }));
@@ -549,6 +561,10 @@ describe("tool tabs", () => {
     await user.click(screen.getByRole("button", { name: "Close Git" }));
     expect(tabs()).toEqual(["Changes"]);
     expect(selected()).toBe("Changes");
+  });
+
+  test("Make wide hides the conversation until the same button or Esc", async () => {
+    const { user } = await start();
     const main = () => screen.getByRole("main", { hidden: true });
     await user.click(screen.getByRole("button", { name: "Make wide" }));
     expect(main().hasAttribute("inert")).toBe(true);
@@ -588,7 +604,7 @@ describe("tool tabs", () => {
     await user.click(screen.getByRole("button", { name: "Tools pane" }));
     const git = await screen.findByRole("button", { name: /^Git/ });
     await act(async () => {});
-    expect(git.getAttribute("title")).toBe("No Git repository in this project");
+    expect(git.getAttribute("title")).toBe("No Git repository in this folder");
     expect(git.getAttribute("aria-disabled")).toBe("true");
     git.focus();
     await user.keyboard("p");
@@ -596,7 +612,7 @@ describe("tool tabs", () => {
     await showGitTab();
     const tab = screen.getByRole("tab", { name: "Git" });
     expect(tab.hasAttribute("data-disabled")).toBe(true);
-    expect(tab.getAttribute("title")).toBe("No Git repository in this project");
+    expect(tab.getAttribute("title")).toBe("No Git repository in this folder");
   });
 
   test("in a narrow window the pane lies over the conversation: Escape closes a menu first, then the pane, and focus returns to its button", async () => {

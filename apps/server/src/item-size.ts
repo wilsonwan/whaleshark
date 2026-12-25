@@ -183,6 +183,7 @@ function cutStrings(content: ItemContent): ItemContent {
     case "agent-switch":
     case "build":
     case "page":
+    case "proof":
     case "user":
     case "thinking":
       return content;

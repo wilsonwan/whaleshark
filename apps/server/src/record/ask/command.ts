@@ -28,7 +28,7 @@ runs and when it does not, and it changes nothing.
   record show <id>            Why did this session, turn or call take so long, or fail?
   record check                Did anything new fail, or become clearly slower? For a script.
   record export               Give me a file to pass on, without anything that names a person,
-                              a project or a computer.
+                              a folder or a computer.
   record report               The numbers of the page Diagnostics in the apps, as JSON: of the last
                               24 hours, of 7 days and since the update.
 

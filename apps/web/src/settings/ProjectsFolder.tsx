@@ -19,7 +19,7 @@ export function ProjectsFolder() {
   return (
     <>
       <SettingRow
-        name="Folder"
+        name="Place"
         description={
           all ? (
             "Choose one connection to change this."
@@ -55,7 +55,7 @@ export function ProjectsFolder() {
         <FolderDialog
           open
           picker={{
-            title: "Folder for new projects",
+            title: "Place for new folders",
             choose: (path) => {
               setIsChoosing(false);
               if (path !== undefined) void state.write(path);

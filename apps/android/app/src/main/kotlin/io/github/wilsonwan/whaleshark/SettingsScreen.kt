@@ -387,10 +387,11 @@ internal fun ConnectionPage(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
-                for (address in machine.entry.addresses) Text(
-                    "${machine.entry.user}@$address",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
+                ConnectionWays(
+                    machine.entry.user,
+                    machine.ways(),
+                    state,
+                    machine.connection?.currentAttach?.target?.address,
                 )
                 ConnectedPhones(machine)
                 if (state is MachineState.Incompatible) {

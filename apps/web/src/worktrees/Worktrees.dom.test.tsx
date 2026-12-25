@@ -328,7 +328,7 @@ describe("a session's worktree", () => {
     await openSession();
     const main = within(screen.getByRole("main"));
     await user.click(main.getByRole("button", { name: "New session" }));
-    expect(screen.getByRole("combobox", { name: "Project" }).textContent).toContain("p2");
+    expect(screen.getByRole("combobox", { name: "Folder" }).textContent).toContain("p2");
   });
   describe("removing a worktree", () => {
     const tree = { branch: "topic", state: "ready" } as const;
@@ -673,7 +673,7 @@ describe("cleaning up worktrees", () => {
       "close the agent",
       "Session history stays",
       "Repo",
-      "Unknown project",
+      "Unknown folder",
       "more than 1,000",
       "Subject\\t9",
       "/tree\\nfolder",

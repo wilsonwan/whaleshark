@@ -64,7 +64,7 @@ export class GitTargets {
       if (row.state !== null) worktree = { ...row, state: row.state };
     }
     const project = projects.get(projectId);
-    if (project === undefined) throw new MethodError(errorCode.notFound, "No project has this id.");
+    if (project === undefined) throw new MethodError(errorCode.notFound, "No folder has this id.");
     if (worktree?.state === "removed") throw worktreeRemoved();
     if (worktree !== undefined && worktree.state !== "ready")
       throw worktreeMissing(worktree.folder);

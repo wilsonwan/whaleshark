@@ -81,7 +81,7 @@ export class ProjectIcons {
   ): Promise<T> {
     const project = this.#options.projects.get(id);
     if (!project) {
-      throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
+      throw new MethodError(errorCode.notFound, `No folder has the id ${quote(id, 200)}`);
     }
     await this.#turn();
     return this.#limited((abandon) => look(project, abandon)).finally(() => {
@@ -115,7 +115,7 @@ export class ProjectIcons {
         reject(
           new MethodError(
             errorCode.timedOut,
-            "Looking for the project's icon took longer than 10 seconds.",
+            "Looking for the folder's icon took longer than 10 seconds.",
           ),
         );
       }, iconTimeLimitMs);

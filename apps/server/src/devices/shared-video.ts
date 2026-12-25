@@ -16,6 +16,9 @@ const sharpenEveryMs = 5_000;
 const maxLagMs = 500;
 const lagsForMs = 1_000;
 
+/** `restart`: the next picture that it can use is a full one, so it asks for that. */
+export type VideoWatcher = Pick<PictureLine, "size" | "picture" | "restart">;
+
 export interface SharedVideoOptions {
   start(sink: VideoSink): Video;
   clock: SessionClock;
@@ -28,7 +31,7 @@ export interface SharedVideoOptions {
 /** One video of a device for all who watch it. It runs while there is anybody. */
 export class SharedVideo {
   readonly #options: SharedVideoOptions;
-  readonly #lines = new Set<PictureLine>();
+  readonly #lines = new Set<VideoWatcher>();
   #video: Video | undefined;
   #size: ScreenSize | undefined;
   #ends: number[] = [];
@@ -50,14 +53,14 @@ export class SharedVideo {
     return this.#lines.size > 0;
   }
 
-  add(line: PictureLine): void {
+  add(line: VideoWatcher): void {
     this.#lines.add(line);
     if (this.#size) line.size(this.#size);
     if (this.#lines.size === 1) this.#start();
     else line.restart();
   }
 
-  delete(line: PictureLine): void {
+  delete(line: VideoWatcher): void {
     if (this.#lines.delete(line) && this.#lines.size === 0) this.stop();
   }
 

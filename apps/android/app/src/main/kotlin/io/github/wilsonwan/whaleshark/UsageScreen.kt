@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -192,11 +193,12 @@ private fun LazyListScope.note(content: @Composable () -> Unit) = item {
 }
 
 @Composable
-internal fun Muted(text: String, modifier: Modifier = Modifier) =
+internal fun Muted(text: String, modifier: Modifier = Modifier, align: TextAlign? = null) =
     Text(
         text,
         modifier,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = align,
         style = MaterialTheme.typography.bodyMedium,
     )
 

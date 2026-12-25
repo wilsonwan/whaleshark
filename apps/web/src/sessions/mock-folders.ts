@@ -148,7 +148,7 @@ export function projectNameFor(realPath: string): string {
     characters.length <= maxProjectNameLength
       ? trimmed
       : characters.slice(0, maxProjectNameLength).join("").trimEnd();
-  return name === "" ? "Project" : name;
+  return name === "" ? "Folder" : name;
 }
 
 function refusal<T>(error: FsError, path: string): Outcome<T> {
@@ -354,7 +354,7 @@ export function mockFolders(
       if (node.locked) return refusal("EACCES", real);
       if (holdsControlCharacter(real)) {
         return failed(
-          `The real path of ${expanded} holds a control character, so it cannot be a project`,
+          `The real path of ${expanded} holds a control character, so it cannot be added`,
           errorCode.notAllowed,
         );
       }

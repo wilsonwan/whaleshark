@@ -209,16 +209,16 @@ const install = without(
   },
 );
 const installAll = without({ alone: "--frozen-lockfile" }, (names) =>
-  names.length ? undefined : "Install the packages of this project?",
+  names.length ? undefined : "Install the packages for this folder?",
 );
 const installSome = (words: readonly Word[]) => installAll(words) ?? install(words);
 const remove = without({}, (names) => packages(names, npmPackage, "Remove"));
 const runScript = without({}, (names) =>
   names.length === 1 && names[0]!.length <= maxNameLength && scriptName.test(names[0]!)
-    ? `Run the project's script “${names[0]}”?`
+    ? `Run the folder's script “${names[0]}”?`
     : undefined,
 );
-const test = exactly("Run the project's script “test”?");
+const test = exactly("Run the folder's script “test”?");
 const npm: Record<string, Rule> = {
   install: installSome,
   i: installSome,
@@ -242,15 +242,19 @@ const cargoOptions = { alone: "--release --all --workspace" };
 const cargo: Record<string, Rule> = {
   add: without({}, (names) => packages(names, cratePackage, "Install")),
   test: without(cargoOptions, (names) =>
-    names.length ? undefined : "Build this project and run its tests?",
+    names.length ? undefined : "Build the code in this folder and run its tests?",
   ),
-  build: without(cargoOptions, (names) => (names.length ? undefined : "Build this project?")),
+  build: without(cargoOptions, (names) =>
+    names.length ? undefined : "Build the code in this folder?",
+  ),
 };
 const go: Record<string, Rule> = {
   test: without({}, (names) =>
-    names.join() === "./..." ? "Build this project and run its tests?" : undefined,
+    names.join() === "./..." ? "Build the code in this folder and run its tests?" : undefined,
   ),
-  build: without({}, (names) => (names.join() === "./..." ? "Build this project?" : undefined)),
+  build: without({}, (names) =>
+    names.join() === "./..." ? "Build the code in this folder?" : undefined,
+  ),
 };
 const pip: Record<string, Rule> = {
   install: without({}, (names) => packages(names, pythonPackage, "Install")),

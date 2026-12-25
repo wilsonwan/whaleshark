@@ -1,7 +1,8 @@
 import { maxMessageLength, messageKeysFeature } from "@whaleshark/protocol";
 import { openSettings } from "../shell/overlays";
 import { act, screen, waitFor, within, fireEvent } from "@testing-library/react";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import {
   noCapabilities,
   type Agent,
@@ -39,6 +40,8 @@ import { createWorkspace } from "../machines/workspace";
 import { sampleBases } from "../sessions/mock-worktrees";
 import { machinesConnected } from "../test/connections";
 import { newSessionKey, remember } from "./memory";
+
+beforeEach(useFastClock);
 
 const allModes = permissionModes.map((mode) => ({ mode, enforcedBy: "agent" as const }));
 
@@ -78,7 +81,7 @@ type Rendered = ReturnType<typeof start>;
 
 const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 const send = () => screen.getByRole<HTMLButtonElement>("button", { name: "Send" });
-const projectPicker = () => screen.getByRole("combobox", { name: "Project" });
+const projectPicker = () => screen.getByRole("combobox", { name: "Folder" });
 const sessionView = () => document.querySelector('[data-view="session"]');
 const sidebarButton = (name: string) =>
   within(screen.getByRole("complementary", { name: "Sidebar" })).getByRole("button", { name });
@@ -147,11 +150,7 @@ describe("the project picker", () => {
     expect(projectPicker().textContent).toContain("alpha");
     await user.click(projectPicker());
     const options = await screen.findAllByRole("option");
-    expect(options.map((option) => option.textContent)).toEqual([
-      "alpha",
-      "beta",
-      "Add a project…",
-    ]);
+    expect(options.map((option) => option.textContent)).toEqual(["alpha", "beta", "Add a folder…"]);
     await user.keyboard("{Escape}");
     await show({ kind: "session", id: "s1" });
     await show({ kind: "new" });
@@ -162,16 +161,16 @@ describe("the project picker", () => {
   test("with no projects, says to add one in place of the pickers, and the field stays", async () => {
     const { user, source } = start({ projects: [] });
     const main = screen.getByRole("main");
-    expect(await within(main).findByText("Add a project to start a session")).toBeTruthy();
-    expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+    expect(await within(main).findByText("Add a folder to start a session")).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "Folder" })).toBeNull();
     await user.type(field(), "Hello");
     expect(send().disabled).toBe(true);
-    await user.click(within(main).getByRole("button", { name: "Add project" }));
-    await screen.findByRole("dialog", { name: "Add project" });
+    await user.click(within(main).getByRole("button", { name: "Add folder" }));
+    await screen.findByRole("dialog", { name: "Add folder" });
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     act(() => source.put({ projects: [project("p1", "alpha")] }));
-    expect(within(main).queryByText("Add a project to start a session")).toBeNull();
+    expect(within(main).queryByText("Add a folder to start a session")).toBeNull();
     expect(projectPicker().textContent).toContain("alpha");
   });
 });
@@ -502,18 +501,42 @@ describe("choosing the machine", () => {
     };
   }
 
-  test("a picked model, level and permission mode go along to another connection that has them, and a line says when one does not", async () => {
-    const { local, remote, there, user, chooseEffort, expectChoices } = await sample();
+  test("a picked model goes along to another connection that has it", async () => {
+    const { local, remote, user, expectChoices } = await sample();
     await local();
     await expectChoices({ mode: "Full access", model: "Sample large", effort: "High" });
     await chooseModel(user, /^Sample small/);
+    await remote();
+    await expectChoices({ mode: "Full access", model: "Sample small", effort: null });
+    expect(screen.queryByText(/is not on|is not offered/)).toBeNull();
+  });
+
+  test("a picked level goes along with its model to another connection that has it", async () => {
+    const { local, remote, user, chooseEffort, expectChoices } = await sample();
+    await local();
+    await chooseModel(user, /^Sample small/);
     await chooseModel(user, /^Sample large/);
     await chooseEffort("High");
+    await remote();
+    await expectChoices({ mode: "Full access", model: "Sample large", effort: "High" });
+  });
+
+  test("a picked permission mode goes along to another connection that has it", async () => {
+    const { local, remote, user } = await sample();
+    await local();
     await chooseMode(user, "Ask for everything");
     await remote();
-    await expectChoices({ mode: "Ask for everything", model: "Sample large", effort: "High" });
+    await openModes(user);
+    expect(shownMode()).toBe("Ask for everything");
     expect(screen.queryByText(/is not on|is not offered/)).toBeNull();
+  });
+
+  test("a line says when another connection does not have the picked model or permission mode", async () => {
+    const { local, remote, there, user } = await sample();
     await local();
+    await chooseModel(user, /^Sample small/);
+    await chooseModel(user, /^Sample large/);
+    await chooseMode(user, "Ask for everything");
     vi.spyOn(there, "listModels").mockResolvedValue(
       ok(mockModels["sample-ready"]!.filter((model) => model.id !== "sample-large")),
     );
@@ -544,13 +567,13 @@ describe("choosing the machine", () => {
     const list = vi.spyOn(there, "listBases");
     draftFor("", build).update({ text: "Written before a project was chosen" });
     await remote();
-    expect(picker("Project").textContent).toBe("Choose a project");
+    expect(picker("Folder").textContent).toBe("Choose a folder");
     expect(screen.queryByText("Loading worktree bases…")).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Folder or worktree" })).toBeNull();
     expect(list).not.toHaveBeenCalled();
-    await user.click(picker("Project"));
+    await user.click(picker("Folder"));
     const [first, second] = await screen.findAllByRole("option");
-    expect(second!.textContent).not.toBe("Add a project…");
+    expect(second!.textContent).not.toBe("Add a folder…");
     await user.click(first!);
     expect(await screen.findByRole("combobox", { name: "Folder or worktree" })).toBeTruthy();
     expect(list).toHaveBeenCalled();
@@ -567,7 +590,7 @@ describe("choosing the machine", () => {
     await remote();
     write("remote text");
     await waitFor(() => expect(send().disabled).toBe(false));
-    const project = picker("Project").textContent!.split(" · ")[0];
+    const project = picker("Folder").textContent!.split(" · ")[0];
     await act(async () => {
       fireEvent.click(send());
     });
@@ -616,7 +639,7 @@ describe("choosing a worktree", () => {
     expect(place().textContent).toBe("In a new worktree");
     expect(picker().textContent).toContain("elsewhere/old");
     expect(screen.queryByRole("checkbox", { name: "Fetch first" })).toBeNull();
-    picker("Project").focus();
+    picker("Folder").focus();
     for (const element of [place(), picker()]) {
       await user.tab();
       expect(document.activeElement).toBe(element);
@@ -640,16 +663,16 @@ describe("choosing a worktree", () => {
     expect(start.mock.calls[0]?.[0].worktree).toEqual({ base: { kind: "local", branch: "main" } });
     expect(await screen.findByText("No subfolder")).toBeTruthy();
     expect(screen.queryByText("Start without fetching")).toBeNull();
-    await user.click(picker("Project"));
+    await user.click(picker("Folder"));
     await user.click(await screen.findByRole("option", { name: "p2" }));
-    await waitFor(() => expect(place().textContent).toBe("In the project folder"));
+    await waitFor(() => expect(place().textContent).toBe("In the folder"));
   });
   test("a project without Git is said as it is, with nothing to try again", async () => {
     const source = setup();
     vi.spyOn(source, "listBases").mockResolvedValue(failed("No Git", "not_a_repository"));
     const { user } = renderApp({ source });
     expect(
-      await screen.findByText("This project does not use Git. Sessions work in its folder."),
+      await screen.findByText("This folder does not use Git. Sessions work in the folder itself."),
     ).toBeTruthy();
     expect(screen.queryByText("Try again")).toBeNull();
     await user.type(message(), "plain");

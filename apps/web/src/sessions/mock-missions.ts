@@ -1,0 +1,144 @@
+import {
+  missionIndexFile,
+  type Mission,
+  type MissionAsk,
+  type MissionDecision,
+  type MissionPart,
+  type Params,
+  type Result,
+} from "@whaleshark/protocol";
+import type { RequestOutcome } from "../desktop";
+import { createMissions, type MissionDetail, type MissionMethod } from "./mission-store";
+
+export interface MockMission {
+  mission: Mission;
+  parts?: MissionPart[];
+  decisions?: MissionDecision[];
+  asks?: MissionAsk[];
+  files?: Record<string, string>;
+  needsYou?: number;
+}
+
+/** Missions that are kept in the page, for the app without a server. */
+export function mockMissions(given: readonly MockMission[] = []) {
+  const held = new Map(given.map((one) => [one.mission.id, { ...one }]));
+  let sequence = 0;
+  const store = createMissions(
+    async <M extends MissionMethod>(method: M, params: Params<M>): Promise<RequestOutcome<M>> => {
+      const value = answer(method, params);
+      return value
+        ? { outcome: "result", connection: 0, result: value as Result<M> }
+        : { outcome: "error", code: "not_found", message: "No such project" };
+    },
+  );
+  store.sync({ source: "sample" });
+  const now = () => Date.now();
+
+  function publish(one: MockMission) {
+    held.set(one.mission.id, one);
+    const { id, title, icon, state, session, createdAt, updatedAt, archivedAt } = one.mission;
+    const parts = one.parts ?? [];
+    store.apply([
+      {
+        kind: "mission",
+        id,
+        seq: ++sequence,
+        data: {
+          title,
+          icon,
+          state,
+          session,
+          done: parts.filter((part) => part.state === "done").length,
+          total: parts.length,
+          needsYou: archivedAt === null ? (one.needsYou ?? one.asks?.length ?? 0) : 0,
+          newDecisions: (one.decisions ?? []).filter(
+            ({ differs, at }) => differs && at > one.mission.seenAt,
+          ).length,
+          createdAt,
+          updatedAt,
+          archivedAt,
+        },
+      },
+    ]);
+  }
+
+  function change(one: MockMission, values: Partial<Mission>, more: Partial<MockMission> = {}) {
+    const updatedAt = Math.max(now(), one.mission.updatedAt + 1);
+    const next = { ...one, ...more, mission: { ...one.mission, ...values, updatedAt } };
+    publish(next);
+    return { mission: next.mission };
+  }
+
+  function answer(method: MissionMethod, params: Params<MissionMethod>): object | undefined {
+    if (method === "missions.create") {
+      const { mode: _, ...fields } = params as Params<"missions.create">;
+      const mission: Mission = {
+        endless: false,
+        maxSessions: 4,
+        rules: "",
+        ...fields,
+        id: String(++sequence).padStart(22, "0"),
+        state: "working",
+        reached: null,
+        session: null,
+        seenAt: now(),
+        createdAt: now(),
+        updatedAt: now(),
+        archivedAt: null,
+      };
+      publish({ mission });
+      return { mission };
+    }
+    const one = held.get((params as { id: string }).id);
+    if (!one) return undefined;
+    switch (method) {
+      case "missions.get": {
+        const { mission, parts = [], decisions = [], asks = [], files = {} } = one;
+        const names = Object.keys(files).map((name) => ({ name, updatedAt: mission.createdAt }));
+        return { mission, parts, decisions, asks, files: names } satisfies MissionDetail;
+      }
+      case "missions.update": {
+        const { id: _, ...fields } = params as Params<"missions.update">;
+        return change(one, fields);
+      }
+      case "missions.archive": {
+        const { archived } = params as Params<"missions.archive">;
+        return change(one, { archivedAt: archived ? now() : null });
+      }
+      case "missions.answer": {
+        const { ask } = params as Params<"missions.answer">;
+        const asks = one.asks?.filter(({ id }) => id !== ask);
+        change(one, {}, { asks, needsYou: Math.max(0, (one.needsYou ?? one.asks!.length) - 1) });
+        return {};
+      }
+      case "missions.keepDecision": {
+        const { decision } = params as Params<"missions.keepDecision">;
+        const decisions = one.decisions?.map((kept) =>
+          kept.id === decision ? { ...kept, differs: false } : kept,
+        );
+        change(one, {}, { decisions });
+        return {};
+      }
+      case "missions.seen":
+        change(one, { seenAt: (params as Params<"missions.seen">).at });
+        return {};
+      case "missions.readFile": {
+        const { name } = params as Params<"missions.readFile">;
+        const text = one.files?.[name];
+        return text === undefined ? undefined : { name, text, updatedAt: one.mission.createdAt };
+      }
+      case "missions.writeFile": {
+        const { name, text } = params as Params<"missions.writeFile">;
+        const { [name]: _, ...others } = one.files ?? {};
+        const files = text === null ? others : { [missionIndexFile]: "", ...others, [name]: text };
+        change(one, {}, { files });
+        return {};
+      }
+      default:
+        return undefined;
+    }
+  }
+
+  for (const one of held.values()) publish(one);
+  return store;
+}

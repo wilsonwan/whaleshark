@@ -57,7 +57,11 @@ class FakeAttempt(val address: Address, val person: Boolean) {
     }
 }
 
-class FakePhone(private val test: TestScope, fixture: AttachFixture) {
+class FakePhone(
+    private val test: TestScope,
+    fixture: AttachFixture,
+    learnedWays: LearnedWays? = null,
+) {
     val job = SupervisorJob(test.backgroundScope.coroutineContext.job)
     val scope = CoroutineScope(test.backgroundScope.coroutineContext + job)
     val server = ScriptedServer()
@@ -84,25 +88,26 @@ class FakePhone(private val test: TestScope, fixture: AttachFixture) {
             now = { NOW },
             random = { shortening },
             hubWays = hubWays,
+            learnedWays = learnedWays,
+            acceptsWay = { leadsElsewhere(it) { emptySet() } },
         )
 
     fun machine(vararg addresses: Address = arrayOf(HOME)) =
         machine(MachineEntry("machine-1", "Workbench", "me", addresses.toList()), scope)
 
     fun machine(entry: MachineEntry, scope: CoroutineScope): MachineConnection {
-        var runsHere = false
+        val runsAt = mutableSetOf<Address>()
         return MachineConnection(entry, parts, scope, StandardTestDispatcher(test.testScheduler)) {
             address,
             person ->
-            assertTrue("Two attempts at once", !runsHere)
+            assertTrue("Two attempts at once to $address", runsAt.add(address))
             val attempt = FakeAttempt(address, person)
-            runsHere = true
             running++
             try {
                 attempts.send(attempt)
                 Attachment(attempt.outcome.await()(), verifiedKey)
             } finally {
-                runsHere = false
+                runsAt -= address
                 running--
             }
         }

@@ -39,7 +39,7 @@ export function ProjectStep({
   return (
     <div className="flex flex-col gap-4">
       {projects.length > 0 && (
-        <ul aria-label="Projects" className="flex flex-col gap-1">
+        <ul aria-label="Folders" className="flex flex-col gap-1">
           {projects.map((project) => (
             <li key={project.id} className="flex min-w-0 items-center gap-2">
               <Check aria-hidden className="size-4 shrink-0 text-done" />

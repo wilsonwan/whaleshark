@@ -69,18 +69,19 @@ type KeepTried = (
   stays starting, with its text, until the source lists the new session, which is then opened
   if the New session view is still shown. A session the source removes before listing it ends
   the start with the text kept and `goneText` on the failure line. A first message whose answer got
-  lost goes to `keepTried`.
+  lost goes to `keepTried`. `writtenOn` is the connection that has the text, when that is another.
 */
 export async function startNewSession(
   source: SessionSource,
   request: StartRequest,
   keepTried: KeepTried,
+  writtenOn?: string,
 ): Promise<StartOutcome | null> {
   if (getMemory().starting) return null;
   const mine = ++attempt;
   const connection = source.getConnection();
   const machine = machineOf(connection);
-  const draft = draftFor(newSessionKey, machine);
+  const draft = draftFor(newSessionKey, writtenOn ?? machine);
   const { issue, from } = draft.read();
   const files = readyFiles(draft.read().chips);
   const key = newKey();
@@ -145,7 +146,14 @@ export async function startNewSession(
       }
       if (source.forMachine) draft.update({ chips: [], text: "", failure: null });
       else clearNewSessionAttachments();
-      remember({ starting: false, draft: "", choice: undefined, carried: {}, prepared: {} });
+      remember({
+        starting: false,
+        named: false,
+        draft: "",
+        choice: undefined,
+        carried: {},
+        prepared: {},
+      });
       if (currentView(getHistory()).kind !== "new") return;
       if (failure === null) continueIn(id);
       openSession(source, session);

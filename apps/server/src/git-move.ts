@@ -116,10 +116,10 @@ function safeError(error: unknown) {
       return new MethodError(
         error.code,
         error.message.includes("no commit")
-          ? "The project's folder has no commit yet."
+          ? "The folder has no commit yet."
           : error.message.includes("chosen base")
-            ? "The chosen base does not have the project's folder."
-            : "The session, project or folder was not found.",
+            ? "The chosen base does not have this folder."
+            : "The session or folder was not found.",
       );
     case errorCode.timedOut:
       return expired();

@@ -147,7 +147,7 @@ export function Actions({
               {kind === "remove" && (
                 <>
                   <p>
-                    Its saved keys and your choices by project and agent are deleted too. Sessions
+                    Its saved keys and your choices by folder and agent are deleted too. Sessions
                     lose it at once.
                   </p>
                   <Button

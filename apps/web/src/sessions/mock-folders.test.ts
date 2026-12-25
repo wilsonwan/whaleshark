@@ -154,7 +154,7 @@ describe("adding and renaming", () => {
     };
     expect(await failure("~/kept")).toEqual({
       code: "already_added",
-      message: "/home/u/kept is already the project kept",
+      message: "/home/u/kept is already added, as kept",
     });
     expect(await failure("~/gone")).toMatchObject({ code: "not_found" });
     expect(await failure("~/notes.txt")).toMatchObject({ code: "not_a_folder" });
@@ -184,7 +184,7 @@ describe("adding and renaming", () => {
 
   test("a new project's name follows the server's rules", () => {
     expect(projectNameFor("/")).toBe("/");
-    expect(projectNameFor("/a/\u0001\u0002")).toBe("Project");
+    expect(projectNameFor("/a/\u0001\u0002")).toBe("Folder");
     expect(projectNameFor(`/a/${"x".repeat(120)}`)).toBe("x".repeat(100));
     expect(projectNameFor(`/a/${"x".repeat(99)} y`)).toBe("x".repeat(99));
   });
@@ -206,7 +206,7 @@ describe("adding and renaming", () => {
     }
     expect(await mock.renameProject("nope", "Name")).toEqual({
       ok: false,
-      failure: { code: "not_found", message: 'No project has the id "nope"' },
+      failure: { code: "not_found", message: 'No folder has the id "nope"' },
     });
     expect(listener).toHaveBeenCalledOnce();
   });

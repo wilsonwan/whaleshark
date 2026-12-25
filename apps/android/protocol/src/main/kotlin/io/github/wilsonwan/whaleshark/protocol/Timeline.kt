@@ -57,6 +57,15 @@ sealed interface ItemContent {
         val state: BuildState,
     ) : ItemContent
 
+    /** What the agent built, for the person to look at, and what it recommends. */
+    data class Proof(
+        val proof: String,
+        val title: String,
+        val advice: String,
+        val shows: ProofShows,
+        val state: ProofState,
+    ) : ItemContent
+
     data class Agent(
         val author: String,
         val model: String?,
@@ -418,6 +427,7 @@ private fun readContent(kind: String, f: Fields): ItemContent =
             )
         "page" -> readPageItem(f, "page")
         "build" -> readBuildItem(f)
+        "proof" -> readProofItem(f)
         "agent" ->
             ItemContent.Agent(
                 f.string("author"),

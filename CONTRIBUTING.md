@@ -58,7 +58,7 @@ small memory limit is stopped with that reason. It is not part of `pnpm check` o
 | `pnpm check`            | Check formatting, lint, types and tests for the apps and repository scripts.                                                                                                                                       |
 | `pnpm test:deep`        | Run the second group of tests, `*.deep.test.ts`: slow ones and those about real programs. Neither `pnpm test` nor the checks on GitHub run them. Takes paths as `pnpm test` does.                                  |
 | `pnpm test:deep:phone`  | Run the second group of the phone app: the classes whose names end in `DeepTest`. `./gradlew check` leaves them out.                                                                                               |
-| `pnpm smoke`            | Start a server on a temporary data folder, launch the built desktop app against it, verify the shell, its bundled fonts, light and dark, the connection and adding a project, and quit. Run after building.        |
+| `pnpm smoke`            | Start a server on a temporary data folder, launch the built desktop app against it, verify the shell, its bundled fonts, light and dark, the connection and adding a folder, and quit. Run after building.         |
 | `pnpm server <command>` | Run a server command: `run [--data-dir <path>]` runs the server in the foreground, `install` and `uninstall` add and remove the user service, and `status [--data-dir <path>]` reports the service and the socket. |
 | `pnpm fmt`              | Format the workspace.                                                                                                                                                                                              |
 

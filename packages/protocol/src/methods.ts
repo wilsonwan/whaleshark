@@ -5,6 +5,7 @@ import { gitHubRepositoryMethods } from "./github-repositories.ts";
 import { imageMethods } from "./images.ts";
 import { portMethods } from "./ports.ts";
 import { buildMethods } from "./build-files.ts";
+import { proofMethods } from "./proof-video.ts";
 import { deviceToolsMethods } from "./device-tools.ts";
 import { deviceEvents, deviceMethods } from "./devices.ts";
 import { diagnosticsMethods } from "./diagnostics.ts";
@@ -21,6 +22,7 @@ import { agentVariableMethods } from "./agent-variables.ts";
 import { accessEvents, accessMethods } from "./access.ts";
 import { computersEvents, computersMethods } from "./computers.ts";
 import { guestEvents, guestMethods } from "./guests.ts";
+import { computerLinksEvents, computerLinksMethods } from "./computer-links.ts";
 import { hubEvents, hubMethods } from "./hub.ts";
 import { phoneEvents, phoneMethods } from "./phones.ts";
 import { projectChoicesMethods } from "./project-choices.ts";
@@ -32,6 +34,7 @@ import { sessionsSearchParamsSchema, sessionsSearchResultSchema } from "./sessio
 import { goingBackMethods } from "./going-back.ts";
 import { sideChatEvents, sideChatMethods } from "./side-chats.ts";
 import { serverActivityMethods } from "./server-activity.ts";
+import { missionMethods } from "./missions.ts";
 import { scheduleMethods } from "./schedules.ts";
 import { z } from "zod";
 import {
@@ -294,9 +297,11 @@ export const methods = {
   ...computersMethods,
   ...accessMethods,
   ...hubMethods,
+  ...computerLinksMethods,
   ...guestMethods,
   ...deviceMethods,
   ...buildMethods,
+  ...proofMethods,
   ...deviceToolsMethods,
   /** Lists the agents the server offers, and whether each can start a session now. */
   "agents.list": { params: agentsListParamsSchema, result: agentsListResultSchema },
@@ -613,6 +618,7 @@ export const methods = {
     result: attachmentsReadResultSchema,
   },
   ...scheduleMethods,
+  ...missionMethods,
 } as const satisfies Record<string, MethodSpec>;
 
 export type MethodName = keyof typeof methods;
@@ -642,6 +648,7 @@ export const events = {
   ...computersEvents,
   ...accessEvents,
   ...hubEvents,
+  ...computerLinksEvents,
   ...guestEvents,
   ...deviceEvents,
   ...savedSettingsEvents,

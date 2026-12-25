@@ -5,7 +5,7 @@ import { useSource, useSourceState, type Project, type Session } from "../sessio
 import { Button } from "../ui/Button";
 import { keptLine, removalLines, sameRemoval } from "./removal";
 
-export const countsChangedText = "The counts changed. Review them before you remove the project.";
+export const countsChangedText = "The counts changed. Review them before you remove the folder.";
 
 export type Review =
   | { kind: "counting" }

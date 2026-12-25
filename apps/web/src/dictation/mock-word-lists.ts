@@ -41,7 +41,7 @@ export function mockWordLists(act: <T>(run: () => Outcome<T>) => Promise<Outcome
     act(() =>
       validProject(project)
         ? ok({ project, terms: terms(project), limit: wordListLimit })
-        : failed("Invalid project", errorCode.invalidParams),
+        : failed("Invalid folder", errorCode.invalidParams),
     ),
   );
   const missing = () => failed<never>("The term does not exist", errorCode.notFound);
@@ -93,7 +93,7 @@ export function mockWordLists(act: <T>(run: () => Outcome<T>) => Promise<Outcome
       act(() =>
         validProject(project)
           ? save(project, term, heardAs)
-          : failed("Invalid project", errorCode.invalidParams),
+          : failed("Invalid folder", errorCode.invalidParams),
       ),
     updateTerm: ({ id, term, heardAs }) =>
       act(() => {

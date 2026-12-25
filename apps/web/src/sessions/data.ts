@@ -169,6 +169,8 @@ export const noArchived: ArchivedList = {
 export interface SourceMachine {
   mcp?: Directory;
   id: string;
+  /** The id its server gave itself. Absent until it was connected once. */
+  serverId?: string;
   name: string;
   /** The last icon its server gave. */
   icon?: MachineIcon;
@@ -443,10 +445,13 @@ export type LinkMethod =
 /** A picture the person sent, or one that a reply or notice names, in the message `item`. */
 export interface MessagePicture {
   /** `file` is one of the session's folder. */
-  kind: "sent" | "reply" | "file";
+  kind: "sent" | "reply" | "file" | "proof";
   /** The message that holds it, or the version of the file that was read. */
   item: string;
-  /** The id of the attachment sent, the address as the Markdown of the reply gives it, or a path. */
+  /**
+   * The id of the attachment sent, the address as the Markdown of the reply gives it, a path, or
+   * which picture of a proof.
+   */
   id: string;
 }
 
@@ -462,6 +467,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Null while the server cannot sign in to GitHub, as when it is older or not connected. */
   forgeSignIn: (...args: T) => ForgeSignInSource | null;
   schedules?: import("../schedules/source").Schedules;
+  missions?: import("./mission-store").Missions;
   /** Absent from a source whose favorite models stay in the browser. */
   favorites?: import("../new-session/favorites").Favorites;
   changeMcp?: Dispatch;
@@ -583,6 +589,13 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   readRecording: (...args: [...T, id: string]) => Promise<Outcome<Uint8Array>>;
   /** A picture of a message, as a `data:` URL. */
   readPicture: (session: string, picture: MessagePicture) => Promise<Outcome<string>>;
+  /** The MP4 file of a proof, which has `size` bytes. Stops early when `signal` fires. */
+  readVideo: (
+    session: string,
+    item: string,
+    size: number,
+    signal: AbortSignal,
+  ) => Promise<Outcome<Uint8Array<ArrayBuffer>>>;
   send: (
     session: string,
     text: string,
@@ -858,9 +871,9 @@ export function useConnection(): ConnectionStatus {
   );
 }
 
-/** A project's name, or "Unknown project" when the source does not list it. */
+/** A project's name, or "Unknown folder" when the source does not list it. */
 export function projectName(state: SourceState | undefined, id: string): string {
-  return state?.projects.find((project) => project.id === id)?.name ?? "Unknown project";
+  return state?.projects.find((project) => project.id === id)?.name ?? "Unknown folder";
 }
 
 export function useClones() {

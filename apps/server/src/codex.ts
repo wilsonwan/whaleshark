@@ -97,7 +97,7 @@ export const notInstalledText =
 export const unreadableVersionText =
   "Whaleshark could not read the version of Codex, so it did not start it. Check that Codex runs, then send the message again.";
 export const untrustedText =
-  "Codex cannot run in a project that is not trusted yet. Trust the project, then send the message again.";
+  "Codex cannot run in a folder that is not trusted yet. Trust the folder, then send the message again.";
 export const notStartedText =
   "Codex's app server did not start. Check that Codex runs, then send the message again.";
 export const unansweredText =

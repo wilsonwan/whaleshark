@@ -6,6 +6,8 @@ internal constructor(
     entry: MachineEntry,
     val address: Address,
     val key: HostKey,
+    /** The address of the connection for which [key] is known. */
+    val pinnedAt: Address = address,
 ) {
     val id = entry.id
     val user = entry.user
@@ -18,7 +20,7 @@ internal constructor(
             key == other.key
 
     internal fun belongsTo(identity: Any, entry: MachineEntry) =
-        owner === identity && id == entry.id && user == entry.user && address in entry.addresses
+        owner === identity && id == entry.id && user == entry.user && pinnedAt in entry.addresses
 }
 
 class VerifiedAttach internal constructor(val state: MachineState, val target: VerifiedTarget)

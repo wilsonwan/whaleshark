@@ -73,7 +73,7 @@ again and compare the fingerprint.
 
 | You see                                                | What to do                                                                                                                                                                  |
 | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Start** cannot be pressed in **Getting started**     | You need an agent that is ready and a project                                                                                                                               |
+| **Start** cannot be pressed in **Getting started**     | You need an agent that is ready and a folder                                                                                                                                |
 | **Not installed**, but you installed the agent         | Press **Check again**. If that does not help, use **Install** in Whaleshark                                                                                                 |
 | A session does nothing and shows a question            | The agent waits for [your answer](working-in-a-session.md#answer-the-agent)                                                                                                 |
 | **GitHub is not signed in on …**                       | Press **Sign in**                                                                                                                                                           |

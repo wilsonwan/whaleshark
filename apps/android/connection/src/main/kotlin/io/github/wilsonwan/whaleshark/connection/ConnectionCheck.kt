@@ -80,12 +80,14 @@ object SocketProbe : AddressProbe {
 
 /**
  * Goes through each step to [address] as the person asked for it, so a host key may be asked about.
- * Closes what it opened before it returns.
+ * Where [isLearned] says that the server told the address, nobody is asked anything. Closes what it
+ * opened before it returns.
  */
 suspend fun Attacher.check(
     entry: MachineEntry,
     address: Address,
     probe: AddressProbe = SocketProbe,
+    isLearned: Boolean = false,
 ): AddressCheck {
     fun unreachable(step: CheckStep, kind: UnreachableKind) =
         AddressCheck(address, step, AttachResult.Unreachable(address, kind))
@@ -96,18 +98,25 @@ suspend fun Attacher.check(
         return unreachable(if (it == UnreachableKind.Dns) CheckStep.Find else CheckStep.Reach, it)
     }
     return try {
-        checkSignedIn(entry, address)
+        checkSignedIn(entry, address, isLearned)
     } finally {
         forgetSignIn()
     }
 }
 
-private suspend fun Attacher.checkSignedIn(entry: MachineEntry, address: Address): AddressCheck {
-    when (val login = signIn(entry, address, person = true)) {
+private suspend fun Attacher.checkSignedIn(
+    entry: MachineEntry,
+    address: Address,
+    isLearned: Boolean,
+): AddressCheck {
+    val road = road(isLearned)
+    when (val login = signIn(entry, address, person = !isLearned, road = road)) {
         is Login.Refused -> return AddressCheck(address, login.failure.step(), login.failure)
         is Login.Ready -> withContext(NonCancellable) { login.connection.close() }
     }
-    return when (val result = attachTo(entry, address, person = true)) {
+    return when (
+        val result = attachVerified(entry, address, person = !isLearned, road = road).result
+    ) {
         is AttachResult.Attached -> {
             result.carrier.close()
             withContext(NonCancellable) { result.carrier.awaitEnd() }

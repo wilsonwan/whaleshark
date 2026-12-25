@@ -70,7 +70,7 @@ const no = { kind: "approval", choice: "deny" };
 
 test("files that wait together have one card with a row and a tick each, and one yes", async () => {
   const { user, answer } = await opened(zod, next, reading("r3", "/home/ada/hosts"));
-  const region = await card("Read 3 files outside the project?");
+  const region = await card("Read 3 files outside the folder?");
   const rows = within(region).getAllByRole("listitem");
   expect(rows.map((row) => row.textContent)).toEqual([
     "zod.d.ts/home/ada/types",
@@ -104,7 +104,7 @@ test("files that wait together have one card with a row and a tick each, and one
 
 test("without a tick there is nothing to allow, and Deny refuses all", async () => {
   const { user, answer } = await opened(zod, next);
-  const region = await card("Read 2 files outside the project?");
+  const region = await card("Read 2 files outside the folder?");
   for (const tick of within(region).getAllByRole("checkbox")) await user.click(tick);
   expect(button("Allow").getAttribute("aria-disabled")).toBe("true");
   await user.click(button("Deny"));
@@ -141,11 +141,11 @@ test("commands keep a card each", async () => {
 test("a reason is said once when it is the same for all, and with its file when it is not", async () => {
   const because = (id: string, reason: string) => reading(id, `/${id}`, { reason });
   await opened(because("r1", "For the types"), because("r2", "For the types"));
-  const region = await card("Read 2 files outside the project?");
+  const region = await card("Read 2 files outside the folder?");
   expect(within(region).getAllByText("For the types")).toHaveLength(1);
   document.body.replaceChildren();
   await opened(because("r1", "For the types"), because("r2", "For the routes"));
-  const rows = within(await card("Read 2 files outside the project?")).getAllByRole("listitem");
+  const rows = within(await card("Read 2 files outside the folder?")).getAllByRole("listitem");
   expect(rows.map((row) => row.textContent)).toEqual(["r1/For the types", "r2/For the routes"]);
 });
 
@@ -153,7 +153,7 @@ test("a file that joins the open card is not allowed before it was in sight for 
   const { source, user, answer } = await opened(zod);
   await card("Read /home/ada/types/zod.d.ts?");
   act(() => void source.write("a", openItem(next)));
-  await card("Read 2 files outside the project?");
+  await card("Read 2 files outside the folder?");
   await user.click(button("Allow 2"));
   now += 599;
   await user.click(button("Allow 2"));
@@ -166,17 +166,17 @@ test("a file that joins the open card is not allowed before it was in sight for 
 
 test("a file that is asked for while the answer is on its way is not answered with it", async () => {
   const { source, user, answer } = await opened(zod, next);
-  await card("Read 2 files outside the project?");
+  await card("Read 2 files outside the folder?");
   answer.mockReturnValue(new Promise(() => {}));
   await user.click(button("Allow 2"));
   act(() => void source.write("a", openItem(reading("r3", "/home/ada/hosts"))));
-  await card("Read 2 files outside the project?");
+  await card("Read 2 files outside the folder?");
   expect(answer).toHaveBeenCalledTimes(2);
 });
 
 test("what to do instead refuses all, and goes with the last one only", async () => {
   const { user, answer } = await opened(zod, next);
-  await card("Read 2 files outside the project?");
+  await card("Read 2 files outside the folder?");
   await user.click(screen.getByRole("textbox", { name: "What to do instead" }));
   await user.paste("Look in the docs");
   await user.click(button("Send"));
@@ -191,7 +191,7 @@ test("what to do instead refuses all, and goes with the last one only", async ()
 
 test("what to do instead stands in the message box when the files were answered elsewhere", async () => {
   const { source, user, answer } = await opened(zod, next);
-  await card("Read 2 files outside the project?");
+  await card("Read 2 files outside the folder?");
   answer.mockResolvedValue(failed(requestClosedText, errorCode.requestClosed));
   await user.click(screen.getByRole("textbox", { name: "What to do instead" }));
   await user.paste("Look in the docs");
@@ -203,7 +203,7 @@ test("what to do instead stands in the message box when the files were answered 
 
 test("when one answer fails, only that file is still asked, and the failure is said", async () => {
   const { source, user, answer } = await opened(zod, next, reading("r3", "/home/ada/hosts"));
-  await card("Read 3 files outside the project?");
+  await card("Read 3 files outside the folder?");
   const refused = { message: "The server is busy.", code: errorCode.invalidParams };
   answer.mockResolvedValueOnce({ ok: false, failure: refused });
   await user.click(button("Allow 3"));
@@ -216,7 +216,7 @@ test("when one answer fails, only that file is still asked, and the failure is s
 
 test("words written after one answer failed are kept when that file is answered elsewhere", async () => {
   const { source, user, answer } = await opened(zod, next);
-  await card("Read 2 files outside the project?");
+  await card("Read 2 files outside the folder?");
   answer.mockResolvedValueOnce(failed("The server is busy.", errorCode.invalidParams));
   await user.click(button("Allow 2"));
   await card("Read /home/ada/types/zod.d.ts?");
@@ -228,10 +228,10 @@ test("words written after one answer failed are kept when that file is answered 
 
 test("a file without a tick stays so when the oldest file is answered elsewhere", async () => {
   const { source, user } = await opened(zod, next, reading("r3", "/home/ada/hosts"));
-  const rows = within(await card("Read 3 files outside the project?")).getAllByRole("checkbox");
+  const rows = within(await card("Read 3 files outside the folder?")).getAllByRole("checkbox");
   await user.click(rows[1]!);
   await act(() => source.answer("a", "r1", { kind: "approval", choice: "once" }));
-  const left = within(await card("Read 2 files outside the project?")).getAllByRole("checkbox");
+  const left = within(await card("Read 2 files outside the folder?")).getAllByRole("checkbox");
   expect(left.map((tick) => tick.getAttribute("aria-checked"))).toEqual(["false", "true"]);
   expect(button("Allow 1")).toBeTruthy();
 });

@@ -1,7 +1,7 @@
 import type { SessionBackground } from "@whaleshark/protocol";
 import { plainText } from "../git";
 import { sessionTitle, type Session } from "../sessions";
-import { activeSubagent } from "../subagents";
+import { activeSubagent, taskName } from "../subagents";
 import type { SubagentItem } from "../timeline";
 
 export type RowState = "running" | "done" | "failed" | "stopped";
@@ -34,9 +34,6 @@ const ends: Readonly<Record<string, RowState>> = {
 const doingOf = (item: SubagentItem | undefined) =>
   item?.progress?.summary ?? item?.progress?.lastTool ?? undefined;
 
-const nameOf = ({ description, name }: SubagentItem) =>
-  plainText(description || (name ?? "Subagent"));
-
 function entryRow(entry: SessionBackground, item: SubagentItem | undefined): BackgroundRow {
   const { end } = entry;
   return {
@@ -56,7 +53,7 @@ function taskRow(item: SubagentItem): BackgroundRow {
     kind: "task",
     key: item.id,
     item,
-    name: nameOf(item),
+    name: taskName(item),
     doing: doingOf(item),
     since: item.time,
     state: item.status,

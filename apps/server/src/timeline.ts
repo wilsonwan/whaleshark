@@ -295,6 +295,7 @@ export class Timeline {
       content.kind === "agent-switch" ||
       content.kind === "page" ||
       content.kind === "build" ||
+      content.kind === "proof" ||
       content.kind === "turn-end" ||
       content.kind === "request"
     ) {
@@ -441,13 +442,14 @@ export class Timeline {
     }
   }
 
-  startChild(child: string, content: ItemContent, time: number) {
+  /** Without a child the run is on another computer. */
+  startChild(child: string | undefined, content: ItemContent, time: number) {
     if (!this.#trackable()) {
       this.omitSubagents(time);
       return;
     }
     const { id, seq } = this.addNow(randomUUID(), content, time);
-    this.#options.store.linkRun(this.#options.sessionId, id, child);
+    if (child !== undefined) this.#options.store.linkRun(this.#options.sessionId, id, child);
     this.#childRuns.add(id);
     return { id, seq, time };
   }

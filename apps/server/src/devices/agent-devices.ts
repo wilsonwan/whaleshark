@@ -6,7 +6,7 @@ import type { SessionClock } from "../timeline.ts";
 import { installTools, lackingIn, missingTools, type SetupCall } from "./agent-setup.ts";
 import { startDevice } from "./agent-starts.ts";
 import { DeviceBusy } from "./device-use.ts";
-import type { Devices } from "./devices.ts";
+import type { Devices, FilmSink } from "./devices.ts";
 import { encodeJpeg, shrink } from "./jpeg.ts";
 import {
   DeviceRefused,
@@ -23,6 +23,8 @@ const maxReadings = 32;
 const crashMs = 2_000;
 const pictureLength = 1024;
 const pictureQuality = 70;
+const posterLength = 1280;
+const posterQuality = 80;
 const maxAppBytes = 4 * 1024 ** 3;
 /** How much of the screen or of a list a swipe crosses. */
 const swipeShare = 0.6;
@@ -176,6 +178,20 @@ export class AgentDevices {
       const jpeg = encodeJpeg(shrink(photo, pictureLength), pictureQuality);
       return { device, size: { width: photo.width, height: photo.height }, jpeg };
     });
+  }
+
+  /** Begins to film the screen, until `stop`. */
+  film(call: AgentCall, sink: FilmSink): Promise<{ device: Device; stop: () => void }> {
+    return this.#look(call, "look", async (device) => ({
+      device,
+      stop: this.#options.devices.film(device.id, sink),
+    }));
+  }
+
+  /** A JPEG of what a filmed device shows now. */
+  async poster(device: string): Promise<Buffer> {
+    const photo = await this.#options.devices.platform.photo(device);
+    return encodeJpeg(shrink(photo, posterLength), posterQuality);
   }
 
   log(call: AgentCall, wish: DeviceLogWish): Promise<string> {

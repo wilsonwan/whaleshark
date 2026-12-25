@@ -2,7 +2,7 @@
 
 ## Moving a session into a worktree
 
-`sessions.moveToWorktree` moves the project’s staged, unstaged and untracked work
+`sessions.moveToWorktree` moves the folder’s staged, unstaged and untracked work
 to a new branch at the current commit. Finish other turns in the same checkout
 first. Ignored files stay in place and the usual copy list applies. Check the
 result for submodules and any paths left behind.

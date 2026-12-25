@@ -93,8 +93,8 @@ export function CleanupReport({
             fetches. Local refs may be stale.
           </p>
           <p>
-            Removal takes the whole folder, including ignored files outside the project's copy list.
-            It can close the agent even if a later check stops removal. Session history stays.
+            Removal takes the whole worktree, including ignored files outside the folder's copy
+            list. It can close the agent even if a later check stops removal. Session history stays.
           </p>
           <ul className="flex flex-col gap-3">
             {proposals.map((item) => {
@@ -117,7 +117,7 @@ export function CleanupReport({
                     }
                     aria-label={"Remove the worktree of " + plainText(label)}
                     description={
-                      <PathText text={project ? projectName(state, project) : "Unknown project"} />
+                      <PathText text={project ? projectName(state, project) : "Unknown folder"} />
                     }
                     checked={selected}
                     disabled={frozen}

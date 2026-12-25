@@ -147,7 +147,7 @@ const outSchema = z
   })
   .refine(({ scope, id }) => (scope === "computer") === (id === undefined), {
     path: ["id"],
-    message: "expected the id of a project or an agent, and none for the computer",
+    message: "expected the id of a folder or an agent, and none for the computer",
   });
 
 const mcpHereSchema = z.object({
@@ -326,7 +326,11 @@ export const hubMethods = {
       member: z.string().regex(/^[0-9a-f]{32}$/),
       notices: z.array(z.unknown()).max(maxHubBatch),
     }),
-    result: z.object({ state: z.enum(["taken", "gone"]) }),
+    result: z.object({
+      state: z.enum(["taken", "gone"]),
+      /** Where the hub can be reached now, unless it does not know. */
+      addresses: addresses.optional(),
+    }),
   },
   /**
    * Gives the notices after a position, or all in another `epoch`, and starts sending later ones as

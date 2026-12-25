@@ -28,6 +28,10 @@ data class DirectorySnapshot(
     val archiveRevision: Long = 0,
     val removedProjects: Map<String, String> = emptyMap(),
 ) {
+    /** The id of the server, once it told one. */
+    val server
+        get() = serverIn(entities.values)
+
     fun session(id: String) = entities[EntityKey("session", id)]
 
     fun schedule(id: String) = entities[EntityKey("schedule", id)]?.data as? EntityData.Schedule
@@ -42,12 +46,19 @@ data class DirectoryActivity(
     val pending: Boolean,
 )
 
+private fun serverIn(entities: Collection<Entity>) = entities.firstNotNullOfOrNull {
+    (it.data as? EntityData.Machine)?.serverId
+}
+
 private fun Entity.busy() = (data as? EntityData.Session)?.losesWorkOnRestart == true
 
 private fun Entity.coversWork(sequence: Long) = seq > sequence || seq == sequence && busy()
 
 private fun Entity.inRemoved(projects: Map<String, String>) =
     (data as? EntityData.Session)?.project in projects
+
+/** Another server answered than the one that was expected. */
+class OtherServerException : Exception()
 
 /**
  * A copy of the server's directory, kept up to date from `directory.changed` events by their
@@ -153,12 +164,21 @@ class DirectoryStore(private val scope: CoroutineScope) {
 
     /**
      * Calls `directory.subscribe` and applies its reply. Throws the call's [CallException], and an
-     * [IllegalStateException] when no connection is followed.
+     * [IllegalStateException] when no connection is followed. With the id of the [expected] server,
+     * nothing of another one is applied, and this throws an [OtherServerException].
      */
-    suspend fun subscribe(cursor: Cursor? = this.cursor) {
+    suspend fun subscribe(cursor: Cursor? = this.cursor, expected: String? = null) {
         val started = synchronized(lock) { start() }
-        run(started, cursor)
+        run(started, cursor, expected)
     }
+
+    private fun isFrom(
+        server: String,
+        result: DirectorySubscribeResult,
+        requested: Cursor?,
+    ): Boolean =
+        if (result.reset) serverIn(result.entities) == server
+        else result.epoch == requested?.epoch && snapshot.value.server == server
 
     /**
      * Waits for pending subscriptions, then subscribes without a cursor on the same connection. A
@@ -187,10 +207,16 @@ class DirectoryStore(private val scope: CoroutineScope) {
         return Started(++issued, connection).also { publish() }
     }
 
-    private suspend fun run(started: Started, cursor: Cursor?): Boolean {
+    private suspend fun run(
+        started: Started,
+        cursor: Cursor?,
+        expected: String? = null,
+    ): Boolean {
         var result: DirectorySubscribeResult? = null
         try {
-            result = started.connection.subscribeDirectory(cursor)
+            val told = started.connection.subscribeDirectory(cursor)
+            if (expected != null && !isFrom(expected, told, cursor)) throw OtherServerException()
+            result = told
         } finally {
             synchronized(lock) {
                     complete(started.generation, result, cursor).also { publish() }

@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
-import { beforeEach, afterEach, expect, test, vi, describe } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import { currentView, getHistory, goBack, goForward, showView } from "../history/history";
 import { createMockSource } from "../sessions/mock";
 import { failed, ok, type Outcome } from "../sessions";
@@ -11,18 +12,25 @@ import type { Reply } from "./source";
 import { showEverythingInForge, actionButton, forgeColumn } from "../test/forge";
 import { forgeActions } from "./navigation";
 import { extendLog } from "./log-range";
-import { restoreRealTimers } from "../test/timers";
+
+beforeEach(useFastClock);
 
 const pageTitle = () =>
   [...document.querySelector("[data-page-title]")!.parentElement!.children].map(
     (part) => part.textContent,
   );
 
+type ThreadPlace = readonly [
+  side: "old" | "new",
+  line: number | null,
+  outdated?: boolean,
+  file?: string,
+];
+
 describe("item detail", () => {
   beforeEach(showEverythingInForge);
 
   afterEach(() => {
-    restoreRealTimers();
     vi.restoreAllMocks();
   });
   function setup() {
@@ -51,7 +59,7 @@ describe("item detail", () => {
   const tab = (name: string) => click(within(region()).getByRole("tab", { name }));
   const marks = () => region().querySelectorAll("[data-hidden-character]");
   const hidden = "\u202e";
-  test("conversation reveals each field, limits links, pages and expands a single comment across threads", async () => {
+  async function conversation() {
     const { forge } = setup();
     const data = value(await forge.pullRequest({ number: 100 }));
     const p = data.pullRequest;
@@ -88,10 +96,17 @@ describe("item detail", () => {
       path: "later",
     });
     vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(data));
-    const more = vi.spyOn(forge, "comments");
-    const expand = vi.spyOn(forge, "comment");
+    return forge;
+  }
+  const unsafe = () => region().querySelector("img,script,a[href^='javascript:']");
+  const threadGroups = () =>
+    [...region().querySelectorAll('[role="group"]')].filter(
+      (group) => !["More actions", "Status"].includes(group.getAttribute("aria-label")!),
+    );
+  test("conversation reveals each field and limits links", async () => {
+    await conversation();
     await open();
-    expect(region().querySelector("img,script,a[href^='javascript:']")).toBeNull();
+    expect(unsafe()).toBeNull();
     for (const text of [
       "Body cut short",
       "more labels",
@@ -105,19 +120,24 @@ describe("item detail", () => {
       within(region()).getAllByRole("button", { name: /Session s|Session not available here/ }),
     ).toHaveLength(10);
     await tab("Activity");
-    expect(region().querySelector("img,script,a[href^='javascript:']")).toBeNull();
+    expect(unsafe()).toBeNull();
     for (const text of ["More review threads", "More comments are available", "Outdated", "ghost"])
       expect(content()).toContain(text);
     expect(overviewMarks + marks().length).toBe(19);
-    const groups = [...region().querySelectorAll('[role="group"]')].filter(
-      (group) => !["More actions", "Status"].includes(group.getAttribute("aria-label")!),
-    );
+    const groups = threadGroups();
     expect(groups[0]?.getAttribute("aria-label")).toBe("file[U+202E] new line 1");
     expect(groups[1]?.textContent).toContain("Resolved");
+  });
+  test("conversation pages and expands a single comment across threads", async () => {
+    const forge = await conversation();
+    const more = vi.spyOn(forge, "comments");
+    const expand = vi.spyOn(forge, "comment");
+    await open();
+    await tab("Activity");
     expect(content().match(/Sent from Whaleshark/g)).toHaveLength(1);
     await click(within(region()).getAllByText("Show the whole comment")[0]!);
     expect(content()).toContain("Reply 1 in full");
-    await click(within(groups[0] as HTMLElement).getByText("Show the whole comment"));
+    await click(within(threadGroups()[0] as HTMLElement).getByText("Show the whole comment"));
     expect(expand).toHaveBeenLastCalledWith({ id: "2" });
     expect(content()).not.toContain("Reply 1 in full");
     expect(content()).toContain("still cut short");
@@ -125,7 +145,7 @@ describe("item detail", () => {
     expect(more).toHaveBeenCalledExactlyOnceWith({ number: 100, cursor: "50" });
     expect(content()).toContain("Reply 100");
   });
-  test("the last hundred commits and failed checks, safe links and exact ids across history", async () => {
+  test("Activity shows the last hundred commits", async () => {
     const { forge } = setup();
     const data = value(await forge.pullRequest({ number: 100 }));
     const p = data.pullRequest;
@@ -136,6 +156,18 @@ describe("item detail", () => {
       committedAt: i,
     }));
     p.commitsTotal = 115;
+    vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(data));
+    await open();
+    await tab("Activity");
+    expect(content()).toContain("Showing 100 of 115");
+    expect(content()).not.toContain("commit 0");
+    expect(content().indexOf("commit 1")).toBeLessThan(content().indexOf("commit 100"));
+    expect(marks()).toHaveLength(200);
+  });
+  async function failedChecks() {
+    const { forge } = setup();
+    const data = value(await forge.pullRequest({ number: 100 }));
+    const p = data.pullRequest;
     const runId = "9".repeat(40),
       job = "7".repeat(40);
     p.checks = {
@@ -162,12 +194,10 @@ describe("item detail", () => {
     const log = vi.spyOn(forge, "log");
     const files = vi.spyOn(forge, "changedFiles");
     await open();
-    await tab("Activity");
-    expect(content()).toContain("Showing 100 of 115");
-    expect(content()).not.toContain("commit 0");
-    expect(content().indexOf("commit 1")).toBeLessThan(content().indexOf("commit 100"));
-    expect(marks()).toHaveLength(200);
-    await tab("Overview");
+    return { runId, job, run, log, files };
+  }
+  test("checks show the failed ones first, with safe links, and read no log unasked", async () => {
+    const { run, log, files } = await failedChecks();
     expect(marks()).toHaveLength(1);
     await click(button("Passed checks"));
     expect(marks()).toHaveLength(2);
@@ -184,6 +214,9 @@ describe("item detail", () => {
     expect(run).not.toHaveBeenCalled();
     expect(log).not.toHaveBeenCalled();
     expect(files).not.toHaveBeenCalled();
+  });
+  test("a log is opened by its exact ids, also when gone back to", async () => {
+    const { runId, job, run, log } = await failedChecks();
     await click(button(/Open log of build/));
     expect(run.mock.calls).toEqual([[{ run: runId }], [{ run: runId }], [{ run: runId }]]);
     expect(log).toHaveBeenCalledExactlyOnceWith({ job, from: -200, count: 200 });
@@ -251,26 +284,15 @@ describe("item detail", () => {
     expect(content()).toContain("Binary file");
     expect(content()).not.toContain("null");
   });
-  test("threads attach at exact context, removal, addition and range ends within the first 2,000 lines", async () => {
+  type DiffLine = NonNullable<Reply<"fileDiff">["diff"]["hunks"]>[number]["lines"][number];
+
+  async function openThreads(places: readonly ThreadPlace[], lineCount: number) {
     const { forge } = setup();
     const data = value(await forge.pullRequest({ number: 101 }));
     const p = data.pullRequest;
     const path = "src/a" + hidden;
     const thread = p.threads[0]!;
-    p.threads = (
-      [
-        ["old", 9],
-        ["new", 20],
-        ["old", 10],
-        ["new", 21],
-        ["new", 22],
-        ["old", 11],
-        ["new", null],
-        ["old", 9, true],
-        ["old", 9, false, "elsewhere"],
-        ["new", 5000],
-      ] as const
-    ).map(([side, line, outdated = false, file = path], i) => ({
+    p.threads = places.map(([side, line, outdated = false, file = path], i) => ({
       ...thread,
       id: String(i),
       side,
@@ -284,10 +306,10 @@ describe("item detail", () => {
     vi.spyOn(forge, "changedFiles").mockResolvedValue(
       ok({ ...page, next: null, items: [{ ...file, path }] }),
     );
-    const lines: NonNullable<Reply<"fileDiff">["diff"]["hunks"]>[number]["lines"] = Array.from(
-      { length: 6000 },
-      (_, i) => ({ kind: "context", text: String(i) }),
-    );
+    const lines = Array.from({ length: lineCount }, (_, i): DiffLine => ({
+      kind: "context",
+      text: String(i),
+    }));
     lines[1]!.kind = "removed";
     lines[2]!.kind = "added";
     vi.spyOn(forge, "fileDiff").mockResolvedValue(
@@ -305,18 +327,38 @@ describe("item detail", () => {
       }),
     );
     await open("101");
+  }
+
+  async function openThreadFile() {
+    await tab("Files");
+    await click(button("src/a[U+202E]"));
+    const diff = within(region()).getByRole("region", { name: "Diff of src/a[U+202E]" });
+    return { diff, groups: [...diff.querySelectorAll('[role="group"]')] };
+  }
+
+  test("threads attach at exact context, removal, addition and range ends", async () => {
+    await openThreads(
+      [
+        ["old", 9],
+        ["new", 20],
+        ["old", 10],
+        ["new", 21],
+        ["new", 22],
+        ["old", 11],
+        ["new", null],
+        ["old", 9, true],
+        ["old", 9, false, "elsewhere"],
+        ["new", 5000],
+      ],
+      6,
+    );
     await tab("Activity");
     expect(
       [...region().querySelectorAll('[role="group"]')].filter(
         (group) => group.getAttribute("aria-label") !== "More actions",
       ),
     ).toHaveLength(10);
-    await tab("Files");
-    await click(button("src/a[U+202E]"));
-    const diff = within(region()).getByRole("region", { name: "Diff of src/a[U+202E]" });
-    expect(diff.querySelectorAll("[data-line]")).toHaveLength(2000);
-    expect(content()).toContain("4,000 lines not shown");
-    const groups = [...diff.querySelectorAll('[role="group"]')];
+    const { groups } = await openThreadFile();
     expect(groups).toHaveLength(6);
     expect(groups.map((g) => g.querySelector("article")?.textContent?.slice(-8))).toEqual([
       "thread 0",
@@ -336,6 +378,22 @@ describe("item detail", () => {
     const unplaced = within(region()).getByText("thread 6").closest('[role="group"]')!;
     expect(unplaced.getAttribute("aria-label")).toBe("src/a[U+202E] new");
     expect(unplaced.textContent).not.toContain("line null");
+  });
+  test("threads attach within the first 2,000 lines, which are all that show", async () => {
+    await openThreads(
+      [
+        ["new", 2018],
+        ["new", 2019],
+        ["new", 2020],
+      ],
+      6000,
+    );
+    const { diff, groups } = await openThreadFile();
+    expect(diff.querySelectorAll("[data-line]")).toHaveLength(2000);
+    expect(content()).toContain("4,000 lines not shown");
+    expect(groups.map((group) => group.querySelector("article")?.textContent?.slice(-8))).toEqual([
+      "thread 0",
+    ]);
   });
   test("files and checks have empty states and a file GitHub refuses can be tried again", async () => {
     const { forge } = setup();
@@ -601,7 +659,6 @@ describe("run log", () => {
   beforeEach(showEverythingInForge);
 
   afterEach(() => {
-    restoreRealTimers();
     vi.restoreAllMocks();
   });
   function setup() {
@@ -645,7 +702,6 @@ describe("run log", () => {
     more: first + count <= total,
   });
   test("unfinished runs, jobs in source order, exact omissions, hidden fields, no polling or speculative logs", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
     const { forge, run, log, search } = setup();
     const sample = await createMockForgeSource("p1").run({ run: "1001" });
     if (!sample.ok) throw Error();
@@ -808,7 +864,6 @@ describe("run log", () => {
     expect(content()).toContain("Lines 49801–50000");
   });
   test("empty, unavailable and failed logs are distinct, and a rate limit retains the last window without retry", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
     const { log } = setup();
     log
       .mockResolvedValueOnce(failed("No log yet", "not_found"))
@@ -852,7 +907,6 @@ describe("run log", () => {
   });
 
   test("search respects literal spaces, NUL, repeated and composing Enter, with no automatic retry", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     const { search } = setup();
     await open();
     await click("Open log of Build");

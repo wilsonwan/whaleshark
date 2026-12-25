@@ -7,6 +7,8 @@ export type View =
   | { kind: "usage" }
   | { kind: "coming-soon"; feature: ComingSoonFeature }
   | { kind: "schedules"; machine: string; id?: string }
+  | { kind: "missions" }
+  | { kind: "mission"; machine: string; id: string }
   | {
       kind: "new";
       /** Whether the session is asked for an automation. */
@@ -38,6 +40,8 @@ const newView: View = { kind: "new" };
 
 export function sameView(a: View, b: View) {
   if (a.kind === "usage") return b.kind === "usage";
+  if (a.kind === "missions") return b.kind === "missions";
+  if (a.kind === "mission") return b.kind === "mission" && a.machine === b.machine && a.id === b.id;
   if (a.kind === "start") return b.kind === "start";
   if (a.kind === "coming-soon") return b.kind === "coming-soon" && a.feature === b.feature;
   if (a.kind === "forge")

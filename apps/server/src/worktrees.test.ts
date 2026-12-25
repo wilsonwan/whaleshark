@@ -405,7 +405,7 @@ describe("worktrees.bases", () => {
     expect(bases.default).toEqual({ kind: "current" });
     expect(await failure(create(scene, { project }))).toEqual({
       code: errorCode.notFound,
-      message: "The project's folder has no commit yet, so a worktree cannot start from it.",
+      message: "The folder has no commit yet, so a worktree cannot start from it.",
     });
   });
 

@@ -1,4 +1,5 @@
 import type { TimelineItem, ToolCall } from "./model";
+import type { NewsRow } from "./news";
 import type { OpenedPullsRow } from "./opened-pulls";
 import type { ReaderRow, RequestRow } from "./reader";
 import { endedWords, toolSubject, toolVerb } from "./tools";
@@ -12,7 +13,7 @@ export interface WorkRow {
   steps: readonly StepRow[];
 }
 
-export type TimelineRow = ReaderRow | RequestRow | WorkRow | OpenedPullsRow;
+export type TimelineRow = ReaderRow | RequestRow | WorkRow | NewsRow | OpenedPullsRow;
 
 const isStep = (row: ReaderRow | RequestRow): row is StepRow =>
   row.kind === "files" ||

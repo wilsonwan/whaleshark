@@ -117,12 +117,14 @@ data class Device(
 
 /**
  * The [devices] are in the order to show them. The [emulators] are null where the computer has no
- * program that runs them, or the server does not start them.
+ * program that runs them, or the server does not start them. The [setup] says what the server can
+ * install or installs now.
  */
 data class DeviceList(
     val tools: DeviceTools,
     val devices: List<Device>,
     val emulators: Emulators? = null,
+    val setup: DeviceSetup? = null,
 )
 
 /** What an event says of the devices. */
@@ -198,6 +200,9 @@ private fun readDevices(f: Fields) =
         f.list("devices", max = MAX_DEVICES, read = ::readDevice),
         f.optional("emulators") { value, path ->
             readEmulators(Fields(readObject(value, path), path))
+        },
+        f.optional("setup") { value, path ->
+            readDeviceSetup(Fields(readObject(value, path), path))
         },
     )
 

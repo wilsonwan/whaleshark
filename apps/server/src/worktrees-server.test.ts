@@ -109,7 +109,7 @@ describe("worktrees.bases", () => {
     });
     expect(await refusal(bases(client, "no-such-project"))).toEqual({
       code: errorCode.notFound,
-      message: "No project has this id.",
+      message: "No folder has this id.",
     });
     for (const params of [{}, { project: 7 }, { project: "a".repeat(1000) }]) {
       expect(await refusal(callUnchecked(client, "worktrees.bases", params))).toMatchObject({
@@ -167,7 +167,7 @@ describe("projects.setWorktreeSettings", () => {
   test("an unknown project is not_found, and a bad field is invalid_params and changes nothing", async () => {
     expect(
       await refusal(change(client, { project: "no-such-project", worktreeByDefault: true })),
-    ).toEqual({ code: errorCode.notFound, message: 'No project has the id "no-such-project"' });
+    ).toEqual({ code: errorCode.notFound, message: 'No folder has the id "no-such-project"' });
     await change(client, {
       project,
       copyIgnored: ["keep"],

@@ -6,7 +6,7 @@ import { directSeconds, sshCarrier } from "./carrier";
 import type { MachineEntry } from "./entry";
 import { aheadMs } from "./race";
 import { entry, fakeSpawn } from "./test-support";
-import type { LearnedWay } from "./ways";
+import type { LearnedWay } from "../../../../packages/ways/src/ways";
 
 const server = "1f0e8c52-7a3b-4d69-9c1e-0b2a4d6f8e10";
 const key: HostKey = { type: "ssh-ed25519", encoded: "AAAA" };

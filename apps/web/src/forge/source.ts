@@ -80,7 +80,7 @@ export function routeForge(
   ): Promise<Outcome<Reply<K>>> {
     if (!parsed || !part || !source || lookup(parsed.machine) !== part)
       return failed(missingMachine);
-    if (!listed()) return failed("Project not found.", "not_found");
+    if (!listed()) return failed("Folder not found.", "not_found");
     if (part.retired.aborted || !part.ready()) return failed(appFailures.not_connected);
     const connection = part.source.getConnection();
     const result = await source[key](params);

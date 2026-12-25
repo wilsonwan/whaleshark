@@ -148,6 +148,9 @@ export function mockUploads(limit: number) {
     return url ? ok(url) : failed("This session has no such picture.", errorCode.notFound);
   };
 
+  const readVideo: SessionSource["readVideo"] = async () =>
+    failed("This session has no such video.", errorCode.notFound);
+
   const recordings = new Map<string, Uint8Array>();
   const uploadRecording: SessionSource["uploadRecording"] = async (name, bytes, signal) => {
     if (bytes.byteLength > maxAudioBytes)
@@ -210,5 +213,5 @@ export function mockUploads(limit: number) {
     return ok(files);
   }
 
-  return { upload, uploadRecording, readRecording, readPicture, check, mark };
+  return { upload, uploadRecording, readRecording, readPicture, readVideo, check, mark };
 }

@@ -16,7 +16,7 @@ export const stepNames: Record<StepId, string> = {
   look: "Look",
   github: "GitHub",
   notifications: "Notifications",
-  project: "Project",
+  project: "Folder",
 };
 
 /** How many of the steps shown are behind the person. */

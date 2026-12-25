@@ -31,6 +31,7 @@ Commands:
   pair [--data-dir <path>] <id>
                               Ask to let a phone in. A one-time key runs it over SSH.
   hub-take [--data-dir <path>] <id>
+  link-take [--data-dir <path>] <id>
                               Take the notices of a computer. Its key runs it over SSH.
   guest-proof                 Start the program that serves guests, prove that it reaches
                               nothing of this computer, and end it.

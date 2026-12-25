@@ -104,7 +104,7 @@ function Content({ visuals, full }: { visuals: Visuals; full: Full }) {
 export function FullScreen() {
   const visuals = useVisuals();
   const full = visuals?.full;
-  if (!visuals || !full) return null;
+  if (!visuals || !full || full.isReviewed) return null;
   return (
     <Dialog.Root
       key={full.visual.page}

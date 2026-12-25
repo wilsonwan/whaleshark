@@ -1,4 +1,4 @@
-import { maxProjectNameLength } from "@whaleshark/protocol";
+import { maxProjectNameLength, readAwaySession } from "@whaleshark/protocol";
 import { createContext, useContext } from "react";
 import { plainText } from "../git/paths";
 import { Button } from "@base-ui/react/button";
@@ -20,6 +20,10 @@ function sessionIn(state: SourceState, id: string) {
   return directory.get(id);
 }
 
+/** A session of a computer that this app does not know. */
+const isElsewhere = (id: string) =>
+  readAwaySession(id) !== undefined || readAwaySession(id.slice(id.indexOf("/") + 1)) !== undefined;
+
 interface Origin {
   name: string;
   open?: () => void;
@@ -30,7 +34,8 @@ export function useOrigin(id: string | null | undefined, project?: string): Orig
   const { source, state } = useSessionReference(id);
   if (!id) return null;
   const session = state && sessionIn(state, id);
-  if (!session || !source) return { name: "another session" };
+  if (!session || !source)
+    return { name: isElsewhere(id) ? "a session on another computer" : "another session" };
   let name = plainText(displayTitle(session.title));
   if (session.project !== (project ?? conversation)) {
     const characters = Array.from(projectName(state, session.project));

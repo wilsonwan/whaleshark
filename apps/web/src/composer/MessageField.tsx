@@ -375,7 +375,7 @@ export function MessageField({
             )}
             {target && (
               <MenuItem icon={<AtSign />} disabled={!!offline} onClick={() => write("@")}>
-                A file of the project
+                A file from the folder
               </MenuItem>
             )}
             {target && skilled && (

@@ -28,7 +28,10 @@ export function stands(notice: Notification, directory: Entities, now: number): 
   const session = directory.get("session", notice.session!)?.data;
   if (!session?.unread || session.archivedAt != null) return false;
   if (session.snoozedUntil != null && session.snoozedUntil > now) return false;
-  return notice.request === null || session.request?.id === notice.request.id;
+  if (notice.request === null || session.request?.id === notice.request.id) return true;
+  const { mission } = session;
+  if (!mission || mission.part || session.request) return false;
+  return (directory.get("mission", mission.id)?.data.needsYou ?? 0) > 0;
 }
 
 /** One line of visible text, or undefined when nothing is left. */
