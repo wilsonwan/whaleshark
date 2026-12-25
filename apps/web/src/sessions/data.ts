@@ -588,6 +588,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** The bytes of a stored recording. */
   readRecording: (...args: [...T, id: string]) => Promise<Outcome<Uint8Array>>;
   /** A picture of a message, as a `data:` URL. */
+  favicon: (session: string, host: string) => Promise<Outcome<string | null>>;
   readPicture: (session: string, picture: MessagePicture) => Promise<Outcome<string>>;
   /** The MP4 file of a proof, which has `size` bytes. Stops early when `signal` fires. */
   readVideo: (

@@ -28,7 +28,7 @@ import { SectionHeading } from "../ui/SectionHeading";
 import { AlsoOn } from "./AlsoOn";
 import { CloneNotice } from "./Clones";
 import type { FoundFolder } from "./git-folder-search";
-import { GitHubMark } from "./GitHubMark";
+import { GitHubMark } from "../ui/GitHubMark";
 import { inWindowsNote, inWindowsTitle } from "./GitFolderRows";
 import { useOffersRepositories } from "./new-folder";
 import { matchingByName, type useProjectPlaces } from "./project-places";

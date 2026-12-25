@@ -188,6 +188,7 @@ export function routed(
     answer: (id, ...args) => entity(id, (s, key) => s.answer(key, ...args)),
     requestDetails: (id, request) => entity(id, (s, key) => s.requestDetails(key, request)),
     setMode: (id, mode) => entity(id, (s, key) => s.setMode(key, mode)),
+    favicon: (id, host) => entity(id, (s, key) => s.favicon(key, host)),
     readPicture: (id, ...args) => entity(id, (s, key) => s.readPicture(key, ...args)),
     readVideo: (id, ...args) => entity(id, (s, key) => s.readVideo(key, ...args)),
     listPages: (id) => entity(id, (s, key) => s.listPages(key)),

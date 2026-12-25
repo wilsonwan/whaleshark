@@ -1,6 +1,7 @@
 import { goOnFeature, installDeviceToolsName, type SessionLinks } from "@whaleshark/protocol";
 import { AgentToolsProgress } from "../devices";
 import { PageHeader } from "../shell";
+import { CitationIcons, cachedIcons } from "../markdown";
 import { PicturesSession } from "../pictures";
 import { ReadingSession, ReadingFollower } from "../read-aloud";
 import { useCapabilities } from "../new-session";
@@ -176,6 +177,14 @@ export function Timeline({
   const items = useMemo(() => (fold ? all.slice(fold.from) : all), [all, fold]);
   const reader = useReader(session.id);
   const source = useSource();
+  const citations = useMemo(
+    () =>
+      cachedIcons(async (host) => {
+        const answer = await source.favicon(session.id, host);
+        return answer.ok ? answer.value : null;
+      }),
+    [session.id, source],
+  );
   const connection = useConnection();
   const ask = useAsk(session);
   const capabilities = useCapabilities(source, session.agent);
@@ -777,7 +786,9 @@ export function Timeline({
                               <SendAgainProvider value={again}>
                                 <WaitingStepsProvider value={waiting}>
                                   <MessageActionsContext.Provider value={actions}>
-                                    {groups.map(showGroup)}
+                                    <CitationIcons.Provider value={citations}>
+                                      {groups.map(showGroup)}
+                                    </CitationIcons.Provider>
                                   </MessageActionsContext.Provider>
                                 </WaitingStepsProvider>
                               </SendAgainProvider>

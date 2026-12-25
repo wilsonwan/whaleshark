@@ -1,28 +1,9 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { plainText } from "../git";
 import { cx } from "../ui/classes";
-import { useScrollRoot } from "../ui/keep-in-place";
+import { useNear } from "../ui/use-near";
 import type { PictureRef } from "./store";
 import { paperOf, usePicture } from "./use-picture";
-
-/** Whether the element was within a screen of what is in view. */
-export function useNear<Element extends HTMLElement = HTMLSpanElement>() {
-  const place = useRef<Element>(null);
-  const root = useScrollRoot();
-  const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
-  useEffect(() => {
-    if (near || !place.current) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry?.isIntersecting) setNear(true);
-      },
-      { root, rootMargin: "100% 0px" },
-    );
-    observer.observe(place.current);
-    return () => observer.disconnect();
-  }, [near, root]);
-  return { place, near };
-}
 
 /** A picture in a message, which opens it. It is read when it comes near what is in view. */
 export function PictureButton({

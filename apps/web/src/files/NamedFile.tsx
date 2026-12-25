@@ -1,3 +1,4 @@
+import { FileCode, FileImage, FileText } from "lucide-react";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { FileLinkProps } from "../markdown";
 import { openFile, useFiles } from "./context";
@@ -14,6 +15,11 @@ export function NamedFile({ session, file, children }: FileLinkProps & { session
     if (connection !== null) named.want(file.name, connection);
   }, [named, file.name, connection]);
   if (path === null) return children;
+  const Icon = /\.(png|jpe?g|webp|gif|svg|ico|avif|bmp)$/i.test(path)
+    ? FileImage
+    : /\.(tsx?|jsx?|[cm]js|py|go|rs|kt|java|html|css|sh|json|ya?ml|cpp|c|h)$/i.test(path)
+      ? FileCode
+      : FileText;
   const place = file.line === undefined ? path : `${path}:${file.line}`;
   return (
     <button
@@ -22,6 +28,7 @@ export function NamedFile({ session, file, children }: FileLinkProps & { session
       onClick={() => openFile(path, file.line)}
       className="inline cursor-pointer text-left text-accent underline decoration-accent/40 underline-offset-2 select-text wrap-anywhere hover:decoration-accent"
     >
+      <Icon aria-hidden className="mr-1 inline-block size-[1em] align-[-0.15em]" />
       {children}
     </button>
   );

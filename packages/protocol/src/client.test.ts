@@ -78,6 +78,7 @@ describe("client connection", () => {
           "dictation",
           "schedule-checks",
           "project-icons",
+          "favicons",
           "dictation-engines",
           "audio-attachments",
           "favorites",

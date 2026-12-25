@@ -2881,6 +2881,8 @@ With the `audio-attachments` feature in use, a client can send a recording as it
 
 ## Pictures
 
+With `favicons`, a client can ask `images.favicon` for a public website's icon. It sends only `host`, a DNS name of at most 253 characters. The server asks that host over HTTPS. It returns `icon` with `type` (PNG, JPEG, WebP or ICO media type) and `data` (up to 128 KiB encoded as base64), or `null` when unavailable. Clients show a globe until the icon loads.
+
 A server that announces `image-read` gives the bytes of a picture that a session holds, for a client that shows it. Without the flag a client shows the picture's name.
 
 | Method        | Params                                                                                                                                                                           | Result                                                                                                                                                                                                                                                                                       |

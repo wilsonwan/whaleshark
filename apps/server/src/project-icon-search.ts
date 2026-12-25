@@ -293,7 +293,7 @@ function localPath(address: string): string | undefined {
   }
 }
 
-function pageIcons(html: string): { href: string; manifest: boolean }[] {
+export function pageIcons(html: string): { href: string; manifest: boolean }[] {
   const found: { href: string; manifest: boolean }[] = [];
   for (const [tag] of html.matchAll(/<link\s[^>]{1,2000}>/gi)) {
     const attribute = (name: string) => {
