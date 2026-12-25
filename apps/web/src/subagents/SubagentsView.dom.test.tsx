@@ -1,8 +1,11 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
-import { useFastClock } from "../test/fast-clock";
+import { connectedState, onLocal } from "../test/server";
+import { SourceProvider, type ConnectionStatus } from "../sessions";
+import { SubagentsView } from "./SubagentsView";
+import { setupUser, useFastClock } from "../test/fast-clock";
 import { currentView, getHistory, showView } from "../history/history";
-import { createMockSource, type ItemDraft } from "../sessions/mock";
+import { createMockSource, olderPageDelay, type ItemDraft } from "../sessions/mock";
 import { renderApp } from "../test/app";
 import { needing, project, session, T0 } from "../test/sessions";
 
@@ -182,4 +185,155 @@ test("the summary gives no number of further subagents while part of the convers
   await act(async () => showView({ kind: "session", id: "a" }));
   await waitFor(() => expect(listed().at(-1)).toBe("More"));
   await waitFor(() => expect(listed().at(-1)).toBe("7 more"));
+});
+
+function longSession(length: number, distance: number) {
+  const a = Array.from({ length }, (_, index): ItemDraft =>
+    index === length - distance
+      ? finished
+      : { id: `u${index}`, kind: "user", text: "Go on", time: T0 },
+  );
+  return createMockSource({
+    projects: [project("p1")],
+    sessions: [session("a")],
+    timelines: { a },
+  });
+}
+
+async function openSubagents(source: ReturnType<typeof longSession>) {
+  const user = setupUser();
+  render(
+    <SourceProvider source={source}>
+      <SubagentsView session={session("a")} />
+    </SourceProvider>,
+  );
+  const view = within(await screen.findByRole("region", { name: "Subagents" }));
+  await act(() => vi.advanceTimersByTimeAsync(10 * olderPageDelay));
+  return { user, view };
+}
+
+test("the search continues from a cached newest page without a live update", async () => {
+  const source = longSession(600, 500);
+  const cached = await source.fetchTimeline("a");
+  source.subscribeTimeline = (_, listener) => {
+    listener.held?.(cached);
+    return () => {};
+  };
+  const fetch = vi.spyOn(source, "fetchTimeline");
+  const { view } = await openSubagents(source);
+  expect(fetch).toHaveBeenCalledWith("a", cached.items[0]!.seq);
+  await view.findByText("Planner");
+  await view.findByRole("button", { name: "Look further back" });
+});
+
+test("one press searches the next 500 items for subagents", async () => {
+  const source = longSession(1200, 900);
+  const fetch = vi.spyOn(source, "fetchTimeline");
+  const { user, view } = await openSubagents(source);
+  expect(view.queryByText("Planner")).toBeNull();
+  expect(fetch).toHaveBeenLastCalledWith("a", 751);
+  await user.click(view.getByRole("button", { name: "Look further back" }));
+  await act(() => vi.advanceTimersByTimeAsync(10 * olderPageDelay));
+  expect(fetch).toHaveBeenLastCalledWith("a", 251);
+  view.getByText("Planner");
+  view.getByRole("button", { name: "Look further back" });
+});
+
+test("new messages before and during a search do not count towards the next 500 older items", async () => {
+  const source = longSession(1200, 1000);
+  const { user, view } = await openSubagents(source);
+  const arrive = async (prefix: string) => {
+    await act(async () => {
+      for (let i = 0; i < 500; i++) {
+        source.write("a", { id: prefix + i, kind: "user", text: "More", time: T0 });
+      }
+      await vi.advanceTimersByTimeAsync(100);
+    });
+  };
+  await arrive("before");
+  await user.click(view.getByRole("button", { name: "Look further back" }));
+  view.getByText("Looking for subagents…");
+  await arrive("during");
+  await act(() => vi.advanceTimersByTimeAsync(10 * olderPageDelay));
+  view.getByText("Planner");
+  view.getByRole("button", { name: "Look further back" });
+});
+
+test("a reload at the cached boundary retries the discarded older page", async () => {
+  const source = longSession(600, 500);
+  const cached = await source.fetchTimeline("a");
+  source.subscribeTimeline = (_, listener) => {
+    listener.held?.(cached);
+    const timer = setTimeout(() => listener.reload(cached), 1);
+    return () => clearTimeout(timer);
+  };
+  const fetch = vi.spyOn(source, "fetchTimeline");
+  const { view } = await openSubagents(source);
+  const boundary = cached.items[0]!.seq;
+  expect(fetch.mock.calls.filter(([, before]) => before === boundary)).toHaveLength(2);
+  expect(view.queryByText("Could not read the earlier conversation.")).toBeNull();
+  view.getByText("Planner");
+  view.getByRole("button", { name: "Look further back" });
+});
+
+test("a reload during a search keeps the older boundary from before new arrivals", async () => {
+  const source = longSession(1200, 1000);
+  const subscribe = vi.spyOn(source, "subscribeTimeline");
+  const { user, view } = await openSubagents(source);
+  await act(async () => {
+    for (let i = 0; i < 100; i++) {
+      source.write("a", { id: "new" + i, kind: "user", text: "More", time: T0 });
+    }
+    await vi.advanceTimersByTimeAsync(100);
+  });
+  await user.click(view.getByRole("button", { name: "Look further back" }));
+  await act(() => vi.advanceTimersByTimeAsync(2 * olderPageDelay));
+  const newest = await source.fetchTimeline("a");
+  act(() => subscribe.mock.calls.at(-1)![1].reload(newest));
+  await act(() => vi.advanceTimersByTimeAsync(21 * olderPageDelay));
+  view.getByText("Planner");
+  view.getByRole("button", { name: "Look further back" });
+});
+
+test("a dropped connection leaves an older search pending until it reconnects", async () => {
+  const source = longSession(1200, 1000);
+  const online = {
+    source: "server",
+    state: connectedState(1),
+    machine: "local",
+    live: true,
+    tooOld: false,
+  } as const;
+  let connection: ConnectionStatus = online;
+  const listeners = new Set<() => void>();
+  source.getConnection = () => connection;
+  source.subscribeConnection = (listener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  const { user, view } = await openSubagents(source);
+  vi.spyOn(source, "fetchTimeline").mockImplementationOnce(async () => {
+    connection = { ...online, state: { state: "connecting", ...onLocal }, live: false };
+    for (const listener of listeners) listener();
+    throw new Error("Connection lost");
+  });
+  await user.click(view.getByRole("button", { name: "Look further back" }));
+  expect(view.queryByText("Could not read the earlier conversation.")).toBeNull();
+  view.getByText("Looking for subagents…");
+  await act(async () => {
+    connection = { ...online, state: connectedState(2) };
+    for (const listener of listeners) listener();
+    await vi.advanceTimersByTimeAsync(10 * olderPageDelay);
+  });
+  view.getByText("Planner");
+});
+
+test("an older page that fails while connected still offers a retry", async () => {
+  const source = longSession(1200, 1000);
+  const { user, view } = await openSubagents(source);
+  vi.spyOn(source, "fetchTimeline").mockRejectedValueOnce(new Error("Page unavailable"));
+  await user.click(view.getByRole("button", { name: "Look further back" }));
+  await user.click(view.getByRole("button", { name: "Try again" }));
+  await act(() => vi.advanceTimersByTimeAsync(10 * olderPageDelay));
+  view.getByText("Planner");
 });
