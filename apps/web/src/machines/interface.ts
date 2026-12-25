@@ -58,6 +58,19 @@ export interface MachineSummary {
   adding?: true;
   /** How many attempts to connect ended without a connection, also when the state stayed the same. */
   failedAttempts?: number;
+  /** Each way to it, the one of the connection itself first. Absent until more than one is known. */
+  ways?: MachineWay[];
+}
+
+/** One way to a computer: an address on a local network or in Tailscale, a host by name, or the hub. */
+export interface MachineWay {
+  kind: "local" | "tailnet" | "named" | "hub";
+  /** The host of a `named` way, as the person typed it. */
+  name?: string;
+  /** Absent for the hub, and while the app does not know where the host leads. */
+  address?: string;
+  port?: number;
+  inUse?: true;
 }
 
 export interface MachineEntryInput {
@@ -162,6 +175,8 @@ export type StepResult =
 export const unreadableResultText = "The desktop app gave an answer this page cannot read.";
 
 export const maxNoteLength = 300;
+/** A step names every way to a computer. */
+const maxDetailLength = 1000;
 
 const methods = [
   "list",
@@ -187,7 +202,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
 const isText = (value: unknown): value is string => typeof value === "string";
 const isPort = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= 65535;
-const cut = (text: string) => Array.from(text).slice(0, maxNoteLength).join("");
+const cut = (text: string, max = maxNoteLength) => Array.from(text).slice(0, max).join("");
 
 function readStage(value: unknown): UpdateStage | undefined {
   const { state, asks, busy, keepOpen, problem } = record(value) ?? {};
@@ -196,6 +211,16 @@ function readStage(value: unknown): UpdateStage | undefined {
   if (state === "waiting" && isFlag(busy) && isFlag(keepOpen)) return { state, busy, keepOpen };
   if (state === "updating" && isFlag(keepOpen)) return { state, keepOpen };
   if (state === "failed" && isFlag(asks) && textField(problem)) return { state, problem, asks };
+}
+
+function readWays(value: unknown): MachineWay[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, maxComputerAddresses + 2).flatMap((one: unknown): MachineWay[] => {
+    const { kind, name, address, port, inUse } = record(one) ?? {};
+    if (kind !== "local" && kind !== "tailnet" && kind !== "named" && kind !== "hub") return [];
+    const where = textField(address) ? { address, ...(isPort(port) && { port }) } : {};
+    return [{ kind, ...(textField(name) && { name }), ...where, ...(inUse === true && { inUse }) }];
+  });
 }
 
 function readSummary(value: unknown): MachineSummary | undefined {
@@ -243,6 +268,8 @@ function readSummary(value: unknown): MachineSummary | undefined {
   if (typeof summary.connectAtStart === "boolean") read.connectAtStart = summary.connectAtStart;
   if (summary.listed === true) read.listed = true;
   if (summary.adding === true) read.adding = true;
+  const ways = readWays(summary.ways);
+  if (ways.length) read.ways = ways;
   return read;
 }
 
@@ -276,7 +303,7 @@ function readResult(value: unknown): MachineResult {
 
 function readStep(value: unknown): StepResult {
   const step = record(value);
-  const detail = step && isText(step.detail) ? cut(step.detail) : undefined;
+  const detail = step && isText(step.detail) ? cut(step.detail, maxDetailLength) : undefined;
   if (step && detail !== undefined) {
     if (step.outcome === "passed" || step.outcome === "skipped")
       return { outcome: step.outcome, detail };

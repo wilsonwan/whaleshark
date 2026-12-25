@@ -3,6 +3,7 @@ import type { AttemptKind } from "../server-connection";
 import type { FailureOutcome } from "../server-state";
 import type { Askpass } from "./command";
 import type { SignIn } from "./askpass-server";
+import type { PlacedWay } from "./ways";
 
 /** What a command is for: talking to the server, or a setup script on standard input. */
 export type Purpose = "attach" | "setup";
@@ -39,6 +40,16 @@ export interface OpenOptions {
   root?: boolean;
   /** Lets the hub lead to the computer, which did not answer at its address. */
   throughHub?: boolean;
+  /** Goes to an address that the server told, and lets the person be asked nothing there. */
+  way?: PlacedWay;
+}
+
+/** What an attempt can try, when the server told of other addresses of its computer. */
+export interface Ways {
+  /** The one that worked last goes first. Undefined is the way of the connection itself. */
+  order: readonly (PlacedWay | undefined)[];
+  /** The id of the server that has to answer at a learned address. */
+  server: string;
 }
 
 /** How a command is run on a computer. Everything after that is the same for each. */
@@ -53,6 +64,10 @@ export interface Transport {
     paused: (paused: boolean) => void,
     failed: (message: string, outcome?: FailureOutcome) => void,
   ): SignIn | undefined;
+  /** Undefined when there is only the way of the connection itself. */
+  ways?(): Ways | undefined;
+  /** Another server answered there, so it is not tried again until another way worked. */
+  refuse?(way: PlacedWay): void;
   startProblem(code: string | undefined): string;
   /** Why the server did not answer. */
   explain(printed: Printed, code: number | null): Promise<TransportFailure>;
@@ -60,8 +75,8 @@ export interface Transport {
   hasHubWay?(printed: Printed, code: number | null): boolean;
   /** Why the computer itself refused through the hub. Undefined when the hub did not reach it. */
   explainThroughHub?(printed: Printed, code: number | null): TransportFailure | undefined;
-  /** The computer answered, by the way that was opened last. */
-  answered?(): void;
+  /** The computer answered, at a learned address or by the way that was opened last. */
+  answered?(way?: PlacedWay): void;
   /** Why a setup script did not run, or undefined when the exit code is the script's own. */
   explainSetup(printed: Printed, code: number, person: boolean): string | undefined;
 }

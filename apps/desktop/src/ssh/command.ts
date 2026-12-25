@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { checkEntry, sshHost, type MachineEntry } from "./entry";
 import { leadArguments } from "./askpass-protocol";
 import { runLimited, type Spawn } from "./run-limited";
+import type { LearnedWay } from "./ways";
 
 /** Without a server it waits for the end of its input, so that a sign-in can be kept. */
 export const remoteCommand = `sh -c 'p="\${XDG_DATA_HOME:-}"; case "$p" in /*) ;; *) p="$HOME/.local/share";; esac; d="$p/whaleshark/server/current"; if [ -x "$d/node" ]; then exec "$d/node" "$d/lib/main.js" attach; else echo "WHALESHARK-ATTACH 1 not-installed"; cat >/dev/null; fi'`;
@@ -87,6 +88,16 @@ function leadOptions({ program }: Askpass, platform: Platform): string[] {
   return ["-o", `ProxyCommand=${command}`, "-o", "StrictHostKeyChecking=yes"];
 }
 
+/**
+ * The person's configuration for the host holds, except for where it leads to: `ssh` keeps the first
+ * value that it gets for an option.
+ */
+const wayOptions = ({ address }: LearnedWay) =>
+  [`HostName=${address}`, "ProxyCommand=none", "ProxyJump=none"].flatMap((setting) => [
+    "-o",
+    setting,
+  ]);
+
 export type CommandResult = { ok: true; args: string[] } | { ok: false; message: string };
 
 export function sshArguments(
@@ -103,6 +114,8 @@ export function sshArguments(
     trust?: Trust;
     /** Leads to the computer in place of its address. */
     lead?: Askpass;
+    /** Goes to this address in place of the host. */
+    way?: LearnedWay;
     /** How long the computer may take to answer at its address. */
     connectSeconds?: number;
     /** What to run there, instead of attaching to the server. */
@@ -114,12 +127,14 @@ export function sshArguments(
   if (!checked.ok) {
     return { ok: false, message: `The saved connection is not valid: ${checked.message}` };
   }
-  const { host, user, port, identityFile } = checked.entry;
+  const { host, user, identityFile } = checked.entry;
+  const port = options.way?.port ?? checked.entry.port;
   const home = options.home ?? homedir();
   const isClient = options.shared || options.setup === "client";
   return {
     ok: true,
     args: [
+      ...(options.way ? wayOptions(options.way) : []),
       ...(options.lead ? leadOptions(options.lead, platform) : []),
       ...(options.trust?.identity === undefined ? (options.extraArgs ?? []) : []),
       ...(options.trust ? trustOptions(options.trust, platform) : []),
