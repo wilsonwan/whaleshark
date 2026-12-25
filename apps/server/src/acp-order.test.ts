@@ -2379,12 +2379,22 @@ test.each([grok, copilot])(
   "$name grants calls only after this opening proves its policy",
   async (hooks) => {
     const endpoint = await ToolsEndpoint.open({ version: "1", log: vi.fn() });
+    const addNotice = vi.fn();
     const service = endpoint.serve({
       clock: systemSessionClock,
       catalogue: catalogueOf(firstTools()),
-      sessions: () => {
-        throw new Error("Unexpected session access");
-      },
+      sessions: () => ({
+        addNotice,
+        turnRunning: vi.fn(),
+        setHold: vi.fn(),
+        askForApproval: vi.fn(),
+        askForSecret: vi.fn(),
+        findPage: vi.fn(),
+        readPage: vi.fn(),
+        showPage: vi.fn(),
+        offerBuild: vi.fn(),
+        showProof: vi.fn(),
+      }),
     });
     let previous: { peer: AgentProcessOptions; proof: string; tools: AdapterTools } | undefined;
     try {
@@ -2452,10 +2462,12 @@ test.each([grok, copilot])(
           },
         ]);
         const client = await new FakeTools(tools).client();
-        const call = () => client.callTool({ name: "find_tools", arguments: { query: "message" } });
+        addNotice.mockClear();
+        const call = () => client.callTool({ name: "show_message", arguments: { text: "Hello" } });
         expect((await client.listTools()).tools.length).toBeGreaterThan(0);
         await expect(call()).rejects.toMatchObject({ code: 403 });
         expect(prompts).not.toHaveBeenCalled();
+        expect(addNotice).not.toHaveBeenCalled();
         const proof = () => {
           if (hooks === copilot)
             return response(id, {
@@ -2491,12 +2503,16 @@ test.each([grok, copilot])(
         if (verdict === "accept") {
           previous = { peer, proof: proof(), tools };
           expect(prompts).toHaveBeenCalledOnce();
-          await expect(call()).resolves.toBeDefined();
+          await expect(call()).resolves.toMatchObject({
+            content: [{ type: "text", text: "Shown." }],
+          });
+          expect(addNotice.mock.calls).toEqual([["order", "Hello"]]);
         } else {
           peer.onOutput(proof());
           expect(prompts).not.toHaveBeenCalled();
           expect(tools.activate?.()).toBe(false);
           await expect(call()).rejects.toThrow();
+          expect(addNotice).not.toHaveBeenCalled();
         }
         await run.session.close();
         await client.close();
