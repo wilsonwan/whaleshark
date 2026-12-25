@@ -21,7 +21,7 @@ import {
 
 export type Edit = Extract<ApprovalSubject, { kind: "edit" }>;
 type Reply =
-  | { questions: string[] }
+  | { questions: { id: string; labels: [string, string][] }[] }
   | { choices: string[]; deny?: "cancel"; grant?: Fields; elicited?: true };
 
 export const elicitationAccepted = { action: "accept", content: null, _meta: null };
@@ -168,7 +168,7 @@ function grantOf(value: unknown): Fields {
   return grant;
 }
 
-function questions(params: Fields, prefix: string) {
+function questions(params: Fields, prefix: string, clean: TextCleaner) {
   const list = params.questions;
   if (!Array.isArray(list) || list.length > maxQuestions) return;
   const ids: string[] = [];
@@ -195,7 +195,18 @@ function questions(params: Fields, prefix: string) {
       }),
     };
   });
-  return checked({ kind: "question", questions }, { questions: ids });
+  const details = requestDetailsSchema.parse({ kind: "question", questions });
+  if (details.kind !== "question") return;
+  const replies = details.questions.map(({ options }, i) => {
+    const labels = new Map<string, string>();
+    for (const option of options) {
+      const shown = clean.optionLabel(option.label, labels);
+      labels.set(shown, option.label);
+      option.label = shown;
+    }
+    return { id: ids[i]!, labels: [...labels] };
+  });
+  return checked(details, { questions: replies });
 }
 
 function checked(details: RequestDetails, reply: Reply) {
@@ -222,7 +233,7 @@ export function codexPrompt(
   try {
     const prefix = child ? "From a subagent. " : "";
     if (method === userInput) {
-      const asked = questions(params, prefix);
+      const asked = questions(params, prefix, clean);
       return asked && { ...asked, context: {} };
     }
     const reasons: string[] = [];
@@ -357,14 +368,14 @@ export function codexResult(reply: Reply, answer: Answer): Fields | undefined {
     if (answer.kind !== "question") return;
     if (answer.answers === null) return { answers: {} };
     if (answer.answers.length !== reply.questions.length) return;
-    return {
-      answers: Object.fromEntries(
-        answer.answers.map(({ chosen, written }, i) => [
-          reply.questions[i],
-          { answers: written === null ? chosen : [...chosen, written] },
-        ]),
-      ),
-    };
+    const answers = answer.answers.map(({ chosen, written }, i) => {
+      const { id, labels } = reply.questions[i]!;
+      const originals = new Map(labels);
+      const values = chosen.map((label) => originals.get(label)!);
+      if (written !== null) values.push(written);
+      return [id, { answers: values }];
+    });
+    return { answers: Object.fromEntries(answers) };
   }
   if (answer.kind !== "approval" || !reply.choices.includes(answer.choice)) return;
   if (reply.elicited) return answer.choice === "deny" ? elicitationCancelled : elicitationAccepted;

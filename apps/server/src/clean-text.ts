@@ -1,4 +1,4 @@
-import type { ItemContent } from "@whaleshark/protocol";
+import { maxOptionLabelLength, type ItemContent } from "@whaleshark/protocol";
 import { GivenSecrets } from "./given-secrets.ts";
 import {
   cutString,
@@ -35,6 +35,16 @@ export class TextCleaner {
     if (text.length <= maxCleanedLength) return cutString(this.#secrets.scrub(text), max);
     const start = this.#secrets.scrub(text.slice(0, maxCleanedLength), { cut: true });
     return cutString(`${start}…`, max);
+  }
+
+  optionLabel(original: string, taken: ReadonlyMap<string, string>): string {
+    const base = this.cut(original, maxOptionLabelLength) || "(no label)";
+    let shown = base;
+    for (let number = 2; taken.has(shown); number++) {
+      const suffix = ` (${number})`;
+      shown = `${this.cut(base, maxOptionLabelLength - suffix.length)}${suffix}`;
+    }
+    return shown;
   }
 
   /** As `cut`, with each control character as a space. */

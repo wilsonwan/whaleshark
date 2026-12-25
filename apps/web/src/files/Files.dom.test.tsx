@@ -486,6 +486,26 @@ describe("viewing and searching", () => {
     expect(screen.queryByText("No results")).toBeNull();
   });
 
+  test("returning to a session resumes only the unfinished filename search", async () => {
+    const { files } = await start({
+      "src/retry.ts": { text: "send();" },
+      "src/send.ts": { text: "retry();" },
+    });
+    type("retry");
+    await enter();
+    const held = deferred<Awaited<ReturnType<FilesSource["find"]>>>();
+    files.find.mockReturnValueOnce(held.promise);
+    type("send");
+    await enter();
+    expect(results().textContent).toContain("send();");
+    expect(names().textContent).toBe("retry.tssrc");
+    await openSession("s2");
+    await openSession("s1");
+    expect(field().value).toBe("send");
+    await waitFor(() => expect(names().textContent).toBe("send.tssrc"));
+    expect(files.search).toHaveBeenCalledTimes(2);
+  });
+
   test("only the best names show at first, and a server without that search is not blamed", async () => {
     const data = Object.fromEntries(
       Array.from({ length: 8 }, (_, i) => [`part-${i}.txt`, { text: "x" }]),

@@ -43,7 +43,12 @@ afterEach(async () => {
   rmSync(folder, { recursive: true });
 });
 
-function android(env: Record<string, string> = {}, logs: string[] = [], source?: DownloadSource) {
+function android(
+  env: Record<string, string> = {},
+  logs: string[] = [],
+  source?: DownloadSource,
+  withVideo = true,
+) {
   const videoProgram = join(folder, "scrcpy-server");
   writeFileSync(videoProgram, "the program");
   return new Android({
@@ -51,7 +56,7 @@ function android(env: Record<string, string> = {}, logs: string[] = [], source?:
     home: folder,
     clock: systemSessionClock,
     log: (line) => logs.push(line),
-    videoProgram,
+    ...(withVideo && { videoProgram }),
     notes: new ForgottenNotes(),
     ownAvds: join(folder, "emulators"),
     ownTools: join(folder, "tools"),
@@ -256,8 +261,35 @@ describe("the Android devices of a computer", () => {
     expect(seen).toHaveLength(2);
   });
 
-  test("pastes a text with other letters, and leaves no file on the device", async () => {
+  test.each(["absent", "removed"])(
+    "leaves the field alone when the paste program is %s",
+    async (state) => {
+      fake.set(
+        emulator("", {
+          shell: (command) =>
+            command.startsWith("getprop") ? "Pixel_9\n17\n1\n" : "mDisplayId=0 cur=100x200",
+        }),
+      );
+      const platform = android({}, [], undefined, state === "removed");
+      const { told, stop } = watching(platform);
+      await until(() => told.length > 0, "the first list");
+      if (state === "removed") rmSync(join(folder, "scrcpy-server"));
+      await expect(
+        platform.act("emulator-5554", {
+          type: "text",
+          at: { x: 0.5, y: 0.5 },
+          text: "Grüße",
+          replaces: true,
+        }),
+      ).rejects.toThrow(state === "removed" ? "ENOENT" : "Only short text");
+      stop();
+      expect(fake.commands.join("\n")).not.toContain("input ");
+    },
+  );
+
+  test.each([false, true])("pastes and cleans up (replaces %s)", async (replaces) => {
     const written: string[] = [];
+    let connectedBeforeInput = false;
     fake.set(
       emulator("Pixel_9\n17\n1\n", {
         shell: (command) =>
@@ -268,6 +300,9 @@ describe("the Android devices of a computer", () => {
               : "",
         open: (_name, socket) =>
           void (async () => {
+            connectedBeforeInput = !fake.commands.some((command) =>
+              command.includes("keycombination"),
+            );
             await readExactly(socket, askClipboard.length);
             socket.write(Buffer.from([0, 0, 0, 0, 3, ...Buffer.from("old")]));
             for (;;) {
@@ -282,7 +317,9 @@ describe("the Android devices of a computer", () => {
     const platform = android();
     const { told, stop } = watching(platform);
     await until(() => told.length > 0, "the first list");
-    await platform.act("emulator-5554", { type: "text", text: "Grüße", replaces: false });
+    await platform.act("emulator-5554", { type: "text", text: "Grüße", replaces });
+    expect(fake.commands.some((command) => command.includes("keycombination"))).toBe(replaces);
+    expect(connectedBeforeInput).toBe(true);
     expect(written).toEqual(["Grüße", "old"]);
     const [path] = fake.pushed[0]!.path.split(",");
     expect(fake.commands.at(-1)).toBe(`rm -f ${path}`);

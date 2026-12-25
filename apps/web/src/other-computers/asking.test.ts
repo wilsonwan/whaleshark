@@ -261,3 +261,67 @@ test("closing takes the request back", async () => {
   connecting.close();
   await vi.waitFor(() => expect(of("access.cancel")).toHaveLength(1));
 });
+
+test("the deadline cancels both original requests and a later connection gets none", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const { connect, add, carrying, of } = setup();
+    add(lathe, carrying);
+    add(press, carrying);
+    const connecting = connect();
+    await vi.waitFor(() => expect(of("access.ask")).toHaveLength(2));
+    await vi.advanceTimersByTimeAsync(60_000);
+    add(listed(4, "Drill"), carrying);
+    await vi.advanceTimersByTimeAsync(accessLifetimeMs - 60_000);
+    expect(of("access.ask")).toHaveLength(2);
+    expect(connecting.state()).toMatchObject({ step: "ended", end: "expired" });
+    expect(of("access.cancel").map(({ machine }) => machine)).toEqual(["Lathe", "Press"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("an answer past the deadline expires even before the timer runs", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const { connect, add, carrying, asked, offer, end, of } = setup();
+    const link = add(lathe, carrying);
+    const connecting = connect();
+    await asked();
+    offer(link);
+    await numbered(connecting);
+    vi.setSystemTime(Date.now() + accessLifetimeMs);
+    end(link, { letIn: true, done: [kiln.id] });
+    expect(connecting.state()).toMatchObject({ step: "ended", end: "expired" });
+    expect(of("access.cancel")).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a full server cannot keep a request alive when the other server expires or disconnects", async () => {
+  for (const how of ["expire", "drop"]) {
+    const { connect, add, carrying, of, end, drop } = setup();
+    const link = add(lathe, carrying);
+    add(press, { "access.ask": () => undefined });
+    const connecting = connect();
+    await vi.waitFor(() => expect(of("access.ask")).toHaveLength(2));
+    expect(connecting.state().step).toBe("asking");
+    if (how === "expire") end(link);
+    else drop(link);
+    expect.soft(connecting.state()).toMatchObject({
+      step: "ended",
+      end: how === "expire" ? "expired" : "lost",
+    });
+  }
+});
+
+test("losing the only carrier while another computer is connected says to ask again", async () => {
+  const { connect, add, carrying, asked, drop } = setup();
+  const link = add(lathe, carrying);
+  const connecting = connect();
+  await asked();
+  add(press, carrying);
+  drop(link);
+  expect(connecting.state()).toMatchObject({ step: "ended", end: "lost" });
+});

@@ -364,8 +364,8 @@ test("a manual reply appears before history, then pages merge and refresh with t
     reason: "Check complete",
     checkMs: 10,
     checkExit: 0,
-    output: "out",
-    outputCut: true,
+    output: outcome === "sent" ? "a".repeat(2048) : "out",
+    outputCut: outcome !== "sent",
   }));
   await act(async () => fake.replyTo("schedules.runs", result({ runs, more: true })));
   for (const [word] of Object.values(outcomes))
@@ -381,6 +381,10 @@ test("a manual reply appears before history, then pages merge and refresh with t
   expect(opened.getByText("Script took 10 ms, exit code 0")).toBeTruthy();
   expect(opened.getByText("Output (shortened)")).toBeTruthy();
   expect(opened.getByText("out")).toBeTruthy();
+  const sent = history().getByRole("button", { name: /^Sent · Check complete/ });
+  const delivered = within(sent.closest("li")!);
+  await user.click(delivered.getByRole("button", { name: "Details" }));
+  expect(delivered.getByText(/^Output/).textContent).toBe("Output (preview)");
   const started = screen.getByRole("region", { name: "Runs" }).querySelector("time")!;
   expect(started.getAttribute("title")).toBe(when(runs[0]!.startedAt));
   expect(started.textContent).not.toBe(when(runs[0]!.startedAt));
@@ -533,6 +537,32 @@ test("a sentence sets the days, the time and the name, and what is set by hand s
     prompt: text.replace("8:30", "10:00"),
     trigger: { time: { days: ["mon", "tue", "wed", "thu"], times: ["10:00"] } },
   });
+});
+test("editing an hourly prompt keeps the next run until the interval changes", async () => {
+  vi.setSystemTime(new Date(2026, 0, 5, 9, 50));
+  const user = setupUser();
+  const original: Schedule = {
+    ...sample,
+    enabled: true,
+    disabledReason: null,
+    nextDueAt: new Date(2026, 0, 5, 10).getTime(),
+    trigger: { kind: "time", time: { kind: "every", minutes: 60 } },
+  };
+  const source = createMockSource({ projects: [project("p1")], sessions: [session("s")] });
+  render(
+    <SourceProvider source={source}>
+      <TooltipProvider>
+        <Editor original={original} save={vi.fn()} disabled={false} />
+      </TooltipProvider>
+    </SourceProvider>,
+  );
+  const preview = () => screen.getByText(/^Next: /).textContent;
+  expect(preview()).toBe("Next: today, 10:00");
+  await user.type(screen.getByLabelText("Prompt"), " again");
+  expect(preview()).toBe("Next: today, 10:00");
+  await user.click(screen.getByRole("combobox", { name: "How often" }));
+  await user.click(await screen.findByRole("option", { name: "Every 2 hours" }));
+  expect(preview()).toBe("Next: today, 11:50");
 });
 test("an interval is chosen in words, and one that the list lacks stays", async () => {
   const save = vi.fn();

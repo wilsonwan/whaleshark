@@ -83,7 +83,6 @@ function Steps({
   }, [isDone, onClose]);
   const only = computers.length === 1 ? computers[0] : undefined;
   if (isDone) return null;
-  const left = computers.filter(({ name }) => !state.connected.includes(name));
   const isOther = state.problems.some(({ problem }) => problem === "other-key");
   const canUsePassword = only && !isOther && (state.step === "asking" || state.step === "ended");
   return (
@@ -99,7 +98,7 @@ function Steps({
           {state.step === "ended" ? (
             <>
               <Button onClick={onClose}>Close</Button>
-              <Button variant="primary" onClick={() => onAgain(left)}>
+              <Button variant="primary" onClick={() => onAgain(connecting.remaining())}>
                 {hasAsked.current ? "Ask again" : "Try again"}
               </Button>
             </>

@@ -31,10 +31,9 @@ export function NotificationsPage() {
   const support = useMemo(() => notificationSupport(notifications), [notifications]);
   const { supported, badgeSupported } = useSyncExternalStore(support.subscribe, support.get);
   const [on, turn] = useAlertsOn();
-  const [allowed] = useSavedSetting("notify.on");
   const [asked, setAsked] = useSavedSetting("notify.asked");
   const [badge, setBadge] = useSavedSetting("notify.badge");
-  const disabled = !supported || !allowed;
+  const disabled = !supported || !on;
   return (
     <SettingsPageBody>
       <SettingsGroup label="Notifications">

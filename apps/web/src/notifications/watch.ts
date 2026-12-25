@@ -299,9 +299,10 @@ export function watchNotifications(
     else if (request === undefined || request !== session.request?.id)
       show(endedWith(session, choice.words));
     else
-      void readRequest(source, session.id, request, maxReadMs).then((read) =>
-        show(read && askedBy(read), read),
-      );
+      void readRequest(source, session.id, request, maxReadMs).then((read) => {
+        if (read && readSavedSetting("notify.asked")) show(askedBy(read), read);
+        else show();
+      });
   }
 
   const merged = new Map<SessionSource, () => void>();

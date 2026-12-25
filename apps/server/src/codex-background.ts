@@ -48,6 +48,7 @@ export class CodexBackground {
   readonly #clock: SessionClock;
   #commands = new Map<string, Command>();
   #works: Work[] = [];
+  #recentEnds: Work[] = [];
   #serial = 0;
 
   constructor(sink: CodexBackgroundSink) {
@@ -86,8 +87,9 @@ export class CodexBackground {
   #end(work: Work, how: BackgroundEnd): void {
     work.end = { at: this.#clock.now(), how };
     work.ended?.();
-    const kept = new Set(this.#works.filter((one) => one.end).slice(-maxEnded));
-    this.#works = this.#works.filter((one) => !one.end || kept.has(one));
+    this.#recentEnds.push(work);
+    this.#recentEnds = this.#recentEnds.slice(-maxEnded);
+    this.#works = this.#works.filter((work) => !work.end || this.#recentEnds.includes(work));
     this.#report();
   }
 

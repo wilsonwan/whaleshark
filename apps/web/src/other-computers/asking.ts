@@ -61,6 +61,7 @@ export type ConnectState = ConnectStep & {
 
 export interface Connecting {
   state(this: void): ConnectState;
+  remaining(this: void): readonly ListedComputer[];
   subscribe(this: void, listener: () => void): () => void;
   /** The person's answer while `comparing`. */
   compared(this: void, isSame: boolean): void;
@@ -88,6 +89,7 @@ export function connectTo(
     connected: [],
     problems: [],
   };
+  const connectedIds = new Set<string>();
   let left = [...computers];
   let isClosed = false;
   let request: ReturnType<typeof ask> | undefined;
@@ -111,6 +113,7 @@ export function connectTo(
     for (const { computer, result } of results) {
       const { name } = computer;
       if (result.state === "joined") {
+        connectedIds.add(computer.id);
         connected.push(name);
         joined(result.id, computer);
       } else if (result.state === "no-access") {
@@ -152,15 +155,29 @@ export function connectTo(
     };
     const carriers = new Map<Link, string | undefined>();
     let heardBeforeReply: { link: Link; event: AskedEvent }[] = [];
-    const fullServers = new Set<Link>();
     let value: string | undefined;
     let isOver = false;
     let compared: ((isSame: boolean) => void) | undefined;
     let stopComparing = () => {};
     const stops = [links.onChange(look), links.onAsked(hear)];
 
+    const deadline = Date.now() + accessLifetimeMs;
+    const askingTimer = setTimeout(expire, accessLifetimeMs);
+
+    function hasEnded() {
+      if (!isOver && Date.now() >= deadline) expire();
+      return isOver;
+    }
+
+    function expire() {
+      stop();
+      show({ step: "ended", end: "expired" });
+    }
+
     function stop(except?: Link) {
       stopComparing();
+      if (isOver) return;
+      clearTimeout(askingTimer);
       isOver = true;
       for (const one of stops) one();
       for (const [link, id] of carriers)
@@ -172,25 +189,30 @@ export function connectTo(
       if (isOver) return;
       const open = links.all();
       for (const link of carriers.keys()) if (!open.includes(link)) carriers.delete(link);
-      for (const link of open) if (!carriers.has(link)) void carry(link);
       if (carriers.size) return;
       stop();
       show({
         step: "ended",
-        end: value !== undefined ? "lost" : links.hasOld() ? "old-servers" : "not-connected",
+        end:
+          open.length || value !== undefined
+            ? "lost"
+            : links.hasOld()
+              ? "old-servers"
+              : "not-connected",
       });
     }
 
     async function carry(link: Link) {
       carriers.set(link, undefined);
       const commitment = await accessCommitment(opening);
+      if (hasEnded()) return;
       const made = await link.request("access.ask", {
         commitment,
         computers: asked.map(({ id }) => id),
       });
       if (!made) {
-        if (!isOver && links.all().includes(link)) fullServers.add(link);
-        return giveUpWhenRefused();
+        carriers.delete(link);
+        return look();
       }
       if (isOver) return void link.request("access.cancel", { request: made.request });
       carriers.set(link, made.request);
@@ -200,12 +222,6 @@ export function connectTo(
       for (const { event } of waited) hear(link, event);
     }
 
-    function giveUpWhenRefused() {
-      if (isOver || [...carriers.keys()].some((link) => !fullServers.has(link))) return;
-      stop();
-      show({ step: "ended", end: "lost" });
-    }
-
     function open(link: Link, chosen: string) {
       const id = carriers.get(link);
       if (id !== undefined)
@@ -213,7 +229,7 @@ export function connectTo(
     }
 
     function hear(link: Link, event: AskedEvent) {
-      if (isOver || !carriers.has(link)) return;
+      if (hasEnded() || !carriers.has(link)) return;
       const known = carriers.get(link);
       if (known === undefined) return void heardBeforeReply.push({ link, event });
       if (known !== event.data.request) return;
@@ -232,9 +248,8 @@ export function connectTo(
       if (letIn && number === undefined) return;
       if (letIn === undefined) {
         carriers.delete(link);
-        if (carriers.size) return;
-        stop();
-        return show({ step: "ended", end: "expired" });
+        if (!carriers.size) expire();
+        return;
       }
       stop(link);
       const isOther = (id: string) =>
@@ -284,6 +299,7 @@ export function connectTo(
       };
     }
 
+    for (const link of links.all()) void carry(link);
     look();
     return { stop, compared: (isSame: boolean) => compared?.(isSame) };
   }
@@ -292,6 +308,7 @@ export function connectTo(
 
   return {
     state: () => state,
+    remaining: () => computers.filter(({ id }) => !connectedIds.has(id)),
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {
