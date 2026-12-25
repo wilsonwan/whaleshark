@@ -87,6 +87,7 @@ export {
 export { linkedPullColor, pullRequestIcons, pullRequestLook } from "./pull-request-look";
 export { hasFeature, ready } from "./ready";
 export { newKey } from "./message-key";
+export { sessionOn } from "./across";
 export { ownSessions } from "./owner";
 export { openRuns, runOf, runState, type RunState } from "./runs";
 export { matchingSessions, type SessionMatch } from "./search";

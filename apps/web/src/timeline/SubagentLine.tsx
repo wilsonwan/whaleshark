@@ -3,13 +3,13 @@ import { Markdown } from "../markdown";
 import type { Outcome } from "../sessions";
 import { cx } from "../ui/classes";
 import { count } from "../ui/count";
-import { Elapsed } from "./Jobs";
 import { DisclosureButton, useDisclosure } from "./Disclosure";
 import { Revealed } from "../ui/Revealed";
 import type { SubagentItem } from "./model";
 import { StopSubagent } from "./StopSubagent";
 import { StepIcon, stepPanel } from "./Step";
-import { formatDuration } from "./tools";
+import { AwaySubagentLine } from "./AwaySubagentLine";
+import { LineEnd, statusLooks } from "./SubagentEnd";
 
 interface StopTarget {
   key: string;
@@ -21,41 +21,18 @@ interface StopTarget {
 
 export const SubagentStopContext = createContext<StopTarget | null>(null);
 
-const statusLooks = {
-  running: { icon: "running", words: "Running" },
-  done: { icon: "done", words: "Done" },
-  failed: { icon: "failed", words: "Failed" },
-  stopped: { icon: "cancelled", words: "Stopped" },
-} as const;
-
-function LineEnd({ item: { status, duration, time } }: { item: SubagentItem }) {
-  const { words } = statusLooks[status];
-  return (
-    <span className="flex shrink-0 items-center gap-2 text-muted" title={words}>
-      <span
-        className={
-          status === "failed" ? "text-error" : status === "stopped" ? undefined : "sr-only"
-        }
-      >
-        {words}
-      </span>
-      {status === "running" ? (
-        <Elapsed start={time} />
-      ) : (
-        duration !== null && <span>{formatDuration(duration)}</span>
-      )}
-    </span>
-  );
-}
-
-export function SubagentLine({
-  item,
-  shown,
-}: {
+interface SubagentLineProps {
   item: SubagentItem;
   /** Opens the line and brings it into view. Another object does so again. */
   shown?: object;
-}) {
+}
+
+export function SubagentLine(props: SubagentLineProps) {
+  const { on } = props.item;
+  return on ? <AwaySubagentLine item={props.item} on={on} /> : <OwnSubagentLine {...props} />;
+}
+
+function OwnSubagentLine({ item, shown }: SubagentLineProps) {
   const target = useContext(SubagentStopContext);
   const { open, trigger, panel } = useDisclosure(shown !== undefined);
   const disclosure = useRef<HTMLButtonElement>(null);

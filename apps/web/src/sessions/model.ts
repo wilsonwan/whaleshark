@@ -79,6 +79,8 @@ interface SessionFields {
   /** The person put it in the list, though a run of an automation started it. */
   kept?: true;
   startedBy?: string | null;
+  /** The computer of `startedBy` when that is another one. */
+  startedOn?: string;
   /** The id of its project. */
   project: string;
   /** The id of its agent. */

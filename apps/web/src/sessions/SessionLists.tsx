@@ -22,7 +22,14 @@ import { useHoverCard } from "../ui/hover-card";
 import { AnchoredMenu } from "../ui/Menu";
 import { ScrollArea } from "../ui/ScrollArea";
 import { useSessionActions } from "../worktrees/SessionWorktree";
-import { families, type Families, runningBelow, treeLines, sessionTitle } from "./subagents";
+import {
+  families,
+  type Families,
+  listFamilies,
+  runningBelow,
+  sessionTitle,
+  treeLines,
+} from "./subagents";
 import { Dialog } from "../ui/Dialog";
 import { ActionNotice } from "./ActionNotice";
 import {
@@ -309,7 +316,8 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     () => new Map((state?.projects ?? []).map((project) => [project.id, project.name])),
     [state],
   );
-  const tree = families(state?.sessions);
+  const tree = listFamilies(state?.sessions);
+  const owned = families(state?.sessions);
   const sessions = tree.directory;
   const { expanded, byPerson, expand } = useExpanded(tree, openId);
   const [grouping] = useSavedSetting("sidebar.grouping");
@@ -338,12 +346,12 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       .map((held) => sessions.get(held.id) ?? held)
       .filter((session) => {
         if (seen.has(session.id) || sectionOf(session, now) !== "archived") return false;
-        if (ownerOf(session, tree)) return false;
+        if (ownerOf(session, owned)) return false;
         seen.add(session.id);
         return true;
       });
     return matching(rows, showOnly, { tree, projects, openId });
-  }, [archived, sessions, now, showOnly, tree, projects, openId]);
+  }, [archived, sessions, now, showOnly, tree, owned, projects, openId]);
   const listed = useMemo(() => [...arranged.sessions].sort(sessionOrder(sort)), [arranged, sort]);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const entries = useMemo(() => {
@@ -417,7 +425,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     ...archivedRows,
     ...(openId && sessions.has(openId) ? [sessions.get(openId)!] : []),
   ]) {
-    const path = tree.paths.get(row.id);
+    const path = owned.paths.get(row.id);
     if (!path || !row.parent) continue;
     const target = source.forMachine?.(row.machine) ?? source;
     for (const parent of path.parents) references.set(parent.id, target);
@@ -598,11 +606,11 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const selectionAnchor = useRef<string | null>(null);
   const chosen = visible.flatMap((id) => (selection.has(id) ? [sessions.get(id)!] : []));
   const offered: Record<SelectionAction, Session[]> = {
-    pin: applicable("pin", chosen, tree, now),
-    unpin: applicable("unpin", chosen, tree, now),
-    "mark as read": applicable("mark as read", chosen, tree, now),
-    snooze: applicable("snooze", chosen, tree, now),
-    archive: applicable("archive", chosen, tree, now),
+    pin: applicable("pin", chosen, owned, now),
+    unpin: applicable("unpin", chosen, owned, now),
+    "mark as read": applicable("mark as read", chosen, owned, now),
+    snooze: applicable("snooze", chosen, owned, now),
+    archive: applicable("archive", chosen, owned, now),
   };
   const clearSelection = () => {
     selectionAnchor.current = null;
@@ -664,7 +672,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       void actOnAll(action, targets, chosen.length - targets.length, until);
       return;
     }
-    const along = new Set(targets.flatMap(({ id }) => tree.descendants.get(id) ?? []));
+    const along = new Set(targets.flatMap(({ id }) => owned.descendants.get(id) ?? []));
     const left = chosen.filter(
       (session) => !along.has(session) && !targets.some((target) => target.id === session.id),
     ).length;
@@ -910,7 +918,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           renaming={rename?.id === session.id && listOf(rename.section) === listOf(section)}
           actions={online && listed && rename?.id !== session.id && !chosen.length}
           busy={busy.has(session.id)}
-          canArchive={session.state !== "working" && !session.hold && !running.length}
+          canArchive={
+            session.state !== "working" && !session.hold && !runningBelow(owned, session.id).length
+          }
           handlers={handlers}
         />
       );

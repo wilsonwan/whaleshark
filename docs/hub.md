@@ -190,6 +190,9 @@ What an agent can do on a linked computer:
   or push stays behind, and the agent is told so. Files cannot be attached for another computer.
 - **When the connection breaks**, the work there goes on. The agent is told after two minutes, and hears of
   the end when the computer is back.
+- **You see the session in your list**, below the one that started it, with the name of its computer. The
+  line in the conversation opens it. The app must be connected to both computers. When one of them is away,
+  the session shows that and stays as it was last known.
 - **Some sessions stay at home**: one that another computer asked for, one that began with an issue or a
   pull request, and one that guests may write to cannot use other computers.
 
