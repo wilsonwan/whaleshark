@@ -1477,10 +1477,9 @@ export const testSetups: Record<string, ServerSetup> = {
       locate: () => acpStandIn({ capabilities: ["resume", "close", "conversation"] }),
     }),
   ]),
-  "acp-conversation": withScaledClock((clock) => [
+  "acp-conversation": withAdapters([
     acpAdapter(conversationHooks, {
       versions: acpVersions,
-      clock,
       locate: () =>
         acpStandIn({ capabilities: ["resume", "close", "conversation", "delete", "image"] }),
     }),
