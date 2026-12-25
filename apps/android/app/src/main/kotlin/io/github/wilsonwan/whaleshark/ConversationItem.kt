@@ -108,6 +108,7 @@ internal fun ConversationItem(
             is ItemContent.ToolRun,
             is ItemContent.Subagent,
             is ItemContent.Thinking -> Unit
+            is ItemContent.Proof,
             ItemContent.Unknown ->
                 Mark(LineIcons.circleAlert, "This item needs a newer version of the app.")
         }
