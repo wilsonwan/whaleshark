@@ -111,6 +111,7 @@ export interface GitStore {
   isAttached: () => boolean;
   /** A turn that ends reads the status again. */
   observeSession: (agentRunning: boolean) => void;
+  /** Reads the status again. A message is written only while an attached view shows it. */
   refresh: () => void;
   /** Reads the status again after a failed read, showing it as loading. */
   retry: () => void;
@@ -473,7 +474,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     const repo = repository();
     if (!repo) return;
     if (nothingToCommit(repo)) void compare();
-    else if (textWanted) void writeText();
+    else if (textWanted && messageViews) void writeText();
     textWanted = false;
   }
 
@@ -584,6 +585,11 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     if (disposed) return;
     if (reading) readAgain = true;
     else startRead();
+  }
+
+  function refresh() {
+    if (messageViews) textWanted = true;
+    requestRead();
   }
 
   async function write<T extends WriteResult>(
@@ -723,14 +729,9 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     observeSession: (agentRunning) => {
       const ended = agentWasRunning === true && !agentRunning;
       agentWasRunning = agentRunning;
-      if (!ended || attached === 0) return;
-      if (messageViews) textWanted = true;
-      requestRead();
+      if (ended && attached > 0) refresh();
     },
-    refresh: () => {
-      textWanted = true;
-      requestRead();
-    },
+    refresh,
     retry: () => {
       if (snapshot.status.kind === "failed") set({ status: loadingStatus });
       requestRead();

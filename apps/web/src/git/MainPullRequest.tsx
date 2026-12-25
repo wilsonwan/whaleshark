@@ -43,7 +43,7 @@ export function MainPullRequest({
   const store = gitStoreFor(source, session.id, branch);
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const connected = useGitConnection() !== null;
-  useEffect(() => store.attach(), [store]);
+  useEffect(() => store.attach({ showsMessage: false }), [store]);
   useEffect(focusPendingRequest);
   const [forgeShown, setForgeShown] = useState(false);
   const { status } = snapshot;
