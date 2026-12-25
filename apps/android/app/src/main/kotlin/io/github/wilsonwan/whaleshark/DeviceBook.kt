@@ -6,8 +6,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.DEVICES
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
 import io.github.wilsonwan.whaleshark.protocol.Device
 import io.github.wilsonwan.whaleshark.protocol.DeviceChange
+import io.github.wilsonwan.whaleshark.protocol.DeviceInputs
+import io.github.wilsonwan.whaleshark.protocol.DeviceKind
 import io.github.wilsonwan.whaleshark.protocol.DeviceList
 import io.github.wilsonwan.whaleshark.protocol.DeviceState
 import io.github.wilsonwan.whaleshark.protocol.Event
@@ -43,6 +46,10 @@ internal class DeviceBook(private val machine: MachineSessions) {
     private var screen: ShownDevice? = null
     private var leaving: Job? = null
 
+    /** The device that the person controls here. */
+    var taken by mutableStateOf<String?>(null)
+        private set
+
     /** The devices whose screen can be seen now. */
     fun ready(connection: Connected?) =
         if (connection == null || connection !== source) emptyList()
@@ -56,15 +63,39 @@ internal class DeviceBook(private val machine: MachineSessions) {
     fun screen(id: String) =
         screen?.takeIf { it.id == id } ?: ShownDevice(machine, id).also { screen = it }
 
+    /**
+     * The person controls the device [id] from now on, and an agent waits. A screen that is off
+     * stays so until the first touch.
+     */
+    fun take(id: String) {
+        taken = id
+        if (find(id)?.isAsleep != true) screen(id).act(DeviceInputs.arrive())
+    }
+
+    /** Whether the person controls the device on the page of [session]. */
+    fun isTakenBy(session: String?) = taken != null && shown[session] == taken
+
+    fun letGo(id: String) {
+        if (taken == id) taken = null
+    }
+
+    /** Ends what [take] began, and an agent goes on at once. */
+    fun giveBack(id: String, connection: Connected?) {
+        letGo(id)
+        if (connection != null && DEVICE_USE in connection.features)
+            machine.scope.launch { calls.giveBack(connection, id) }
+    }
+
     /** The way to the page of [session], or null while there is no device to see. */
     fun way(session: String, connection: Connected?, openPage: () -> Unit): DeviceWay? {
         val ready =
             ready(connection).ifEmpty {
                 return null
             }
-        val own = ready.find { it.use?.session == session } ?: ready.singleOrNull()
-        return DeviceWay(if (own != null) "Device" else "Devices") {
-            val device = own ?: ready.find { it.id == shown[session] }
+        val used = ready.find { it.use?.session == session }
+        val only = used ?: ready.singleOrNull { it.kind == DeviceKind.EMULATOR }
+        return DeviceWay(if (only != null) "Device" else "Devices") {
+            val device = used ?: ready.find { it.id == shown[session] } ?: only
             if (device == null) shown.remove(session) else shown[session] = device.id
             openPage()
         }

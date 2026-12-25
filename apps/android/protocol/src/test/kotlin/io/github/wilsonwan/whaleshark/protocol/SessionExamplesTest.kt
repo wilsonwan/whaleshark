@@ -656,6 +656,7 @@ class SessionExamplesTest {
                     DeviceQuality.valueOf(p.str("quality").uppercase()),
                 )
             "devices.detach" -> detachDevice(p.num("transfer"))
+            "devices.giveBack" -> giveDeviceBack(p.str("device"))
             "files.list",
             "files.read",
             "files.search",
@@ -1142,6 +1143,7 @@ class SessionExamplesTest {
                 "devices.unwatch",
                 "devices.attach",
                 "devices.detach",
+                "devices.giveBack",
             ) + McpMethods.all.map { it.name }
         assertEquals(expected, SessionMethods.readers.keys)
         val plansOfSchedules = setOf(SessionMethods.createSchedule, SessionMethods.updateSchedule)

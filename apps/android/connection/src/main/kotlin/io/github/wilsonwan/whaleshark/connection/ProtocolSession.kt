@@ -12,6 +12,7 @@ import io.github.wilsonwan.whaleshark.protocol.Computers
 import io.github.wilsonwan.whaleshark.protocol.ConnectionEnd
 import io.github.wilsonwan.whaleshark.protocol.ConnectionState
 import io.github.wilsonwan.whaleshark.protocol.DEVICES
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_INPUT
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
@@ -151,6 +152,7 @@ internal class ProtocolSession(
             TERMINAL_READ,
             QUEUE_ACTIONS,
             DEVICES,
+            DEVICE_INPUT,
             DEVICE_USE,
             MESSAGE_KEYS,
             SKILLS,

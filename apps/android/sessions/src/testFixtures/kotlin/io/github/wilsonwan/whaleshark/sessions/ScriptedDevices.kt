@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.protocol.DEVICES
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_INPUT
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
 import io.github.wilsonwan.whaleshark.protocol.Event
 import java.nio.ByteBuffer
 import kotlinx.serialization.json.JsonArray
@@ -21,8 +23,11 @@ class ScriptedDevices(private val machine: FakeMachine) {
     var watched = false
         private set
 
-    fun offer() {
+    /** Without [control] the server is one that only shows its devices. */
+    fun offer(control: Boolean = true) {
         machine.features = machine.features + DEVICES
+        if (control) machine.features = machine.features + DEVICE_INPUT + DEVICE_USE
+        machine.answers("devices.giveBack") { JsonObject(emptyMap()) }
         machine.answers("devices.list") { params ->
             watched = "watch" in params
             list()
@@ -58,6 +63,24 @@ class ScriptedDevices(private val machine: FakeMachine) {
             put("state", state)
             if (mark != null) put("mark", mark)
         }
+    }
+
+    /** A real phone, whose screen is off when it is [asleep]. */
+    fun addPhone(
+        id: String,
+        name: String,
+        state: String = "ready",
+        connection: String = "wifi",
+        asleep: Boolean = false,
+    ) {
+        add(id, name, state)
+        rows[id] =
+            JsonObject(
+                rows.getValue(id) +
+                    ("kind" to JsonPrimitive("phone")) +
+                    ("connection" to JsonPrimitive(connection)) +
+                    (if (asleep) mapOf("isAsleep" to JsonPrimitive(true)) else emptyMap())
+            )
     }
 
     suspend fun becomes(id: String, state: String) {
