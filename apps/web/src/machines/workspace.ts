@@ -27,7 +27,7 @@ import { sampleGitRepositories } from "../git/sample-repositories";
 import { createGitServerSource } from "../git/server-source";
 import type { GitSource } from "../git/source";
 import { createGuestLinks } from "../guests";
-import { createHubChoice, createHubComputers } from "../hub";
+import { createHubChoice, createHubComputers, createLinkedComputers } from "../hub";
 import { createComputerList, createOtherComputers } from "../other-computers";
 import { followSettings, inStepWith, ownKept, readSavedSetting } from "../saved-settings";
 import {
@@ -323,6 +323,9 @@ export function createWorkspace(desktop: Desktop) {
         setHubWay: (way) => machines.setHubWay?.(way),
       })
     : undefined;
+  const linked = hub
+    ? createLinkedComputers({ hub, machines: () => store.get().machines })
+    : undefined;
   const guests = hub
     ? createGuestLinks({
         hub,
@@ -349,6 +352,7 @@ export function createWorkspace(desktop: Desktop) {
     const stopSettings = followSettings(id, server);
     const stopOthers = others?.follow(id, server);
     const stopHub = hub?.follow(id, server);
+    const stopLinked = linked?.follow(id, server);
     const stopGuests = guests?.follow(id, server);
     tools.set(
       id,
@@ -374,6 +378,7 @@ export function createWorkspace(desktop: Desktop) {
       stopSettings();
       stopOthers?.();
       stopHub?.();
+      stopLinked?.();
       stopGuests?.();
       retireCloudRequests(dictation);
       tools.delete(id);
@@ -394,6 +399,7 @@ export function createWorkspace(desktop: Desktop) {
     store,
     others,
     hub,
+    linked,
     guests,
     source: merged.root,
     tools,
@@ -401,6 +407,7 @@ export function createWorkspace(desktop: Desktop) {
     close() {
       others?.close();
       guests?.close();
+      linked?.close();
       hub?.close();
       merged.close();
       fallback.git.close();

@@ -1,5 +1,6 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
 import type { HubComputers, HubPicture } from "./computers";
+import type { LinkedComputers } from "./linked";
 
 const HubContext = createContext<HubComputers | undefined>(undefined);
 
@@ -30,3 +31,13 @@ export function useHubNow() {
 
 export const useChosenHub = ({ choice }: HubComputers) =>
   useSyncExternalStore(choice.subscribe, choice.state, choice.state);
+
+const LinkedContext = createContext<LinkedComputers | undefined>(undefined);
+
+export const LinkedProvider = LinkedContext.Provider;
+
+/** Undefined without an app that is connected to computers. */
+export const useLinked = () => useContext(LinkedContext);
+
+export const useLinkedPicture = (linked: LinkedComputers) =>
+  useSyncExternalStore(linked.subscribe, linked.picture, linked.picture);

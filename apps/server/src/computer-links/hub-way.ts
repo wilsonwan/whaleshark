@@ -60,7 +60,10 @@ export class HubWay {
       ? await this.#lead(connect, computer, signal)
       : await this.#ask(computer, signal);
     if (!led) return undefined;
-    if (signal.aborted) return void led.end();
+    if (signal.aborted) {
+      led.end();
+      return undefined;
+    }
     const server = createServer({ allowHalfOpen: true }, (socket) => {
       server.close();
       socket.on("error", () => {});
