@@ -5,7 +5,8 @@ import androidx.compose.ui.platform.LocalContext
 
 internal enum class GuidePage(path: String) {
     START("docs/README.md"),
-    PHONE("docs/connect-your-phone.md");
+    PHONE("docs/connect-your-phone.md"),
+    GUESTS("docs/guests.md");
 
     val url = "$REPOSITORY/blob/main/$path"
 }

@@ -208,6 +208,7 @@ internal fun HubPage(
                 if (hub != null && chosen.here) {
                     Computers(owner, hub, machines, picture, known)
                     Reaching(owner, hub, machines, picture, known)
+                    GuestSettings(owner, name, machines)
                 }
                 if (hub == null || changing || !chosen.here)
                     Candidates(hubCandidates(machines, states, picture), hub) {

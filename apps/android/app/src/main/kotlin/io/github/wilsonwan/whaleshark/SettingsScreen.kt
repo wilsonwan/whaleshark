@@ -126,7 +126,7 @@ internal val settingsEntries =
             "Hub",
             "Agents",
             LineIcons.router,
-            "notices notifications while closed asleep always on computer collects background",
+            "notices notifications while closed asleep always on computer collects background guests guest links share a session watch tailscale",
         ),
         SettingsEntry("mcp", "MCP servers", "Agents", LineIcons.plug, "tools servers"),
         SettingsEntry(

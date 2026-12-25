@@ -36,6 +36,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.hub.SessionAt
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.FoundPlace
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
@@ -149,9 +150,11 @@ internal fun SessionItem(
                     opened = false
                 }
             }
+            val watched = isWatched(SessionAt(source.id, row.id))
             val label = buildString {
                 append(row.label(agent, watch?.state, showProject))
                 if (showConnection && !away) append(", on ${source.name}")
+                if (watched) append(", a guest watches now")
                 if (found != null)
                     append(", ${revealHidden(found.line.joinToString("") { it.text }).text}")
                 if (away) append(", ${source.name} is not connected")
@@ -191,7 +194,7 @@ internal fun SessionItem(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Headline(row, found?.time ?: row.at, now, stale)
+                    Headline(row, found?.time ?: row.at, now, stale, watched)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Sentence(
                             row,
@@ -236,7 +239,13 @@ internal fun SessionItem(
 }
 
 @Composable
-private fun Headline(row: SessionRow, at: Long, now: Long, stale: Boolean) {
+private fun Headline(
+    row: SessionRow,
+    at: Long,
+    now: Long,
+    stale: Boolean,
+    watched: Boolean,
+) {
     val colors = MaterialTheme.colorScheme
     val calls = row.session.state == SessionState.NEEDS_YOU || row.session.unread
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -255,6 +264,7 @@ private fun Headline(row: SessionRow, at: Long, now: Long, stale: Boolean) {
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodyLarge,
         )
+        if (watched) WatchedMark(Modifier.padding(start = 12.dp))
         row.linked
             ?.takeUnless { it.issuesOnly }
             ?.let { PullMark(it, Modifier.padding(start = 12.dp)) }
