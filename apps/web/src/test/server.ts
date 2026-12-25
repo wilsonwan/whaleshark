@@ -10,6 +10,7 @@ import type {
   ServerData,
 } from "../desktop/server";
 import { createServerSource } from "../sessions/server-source";
+import { fakeTurn, timersAreFake } from "./fake-turn";
 
 export const socket = "~/.whaleshark/server.sock";
 
@@ -168,7 +169,8 @@ export function fakeServer(
 export type FakeServer = ReturnType<typeof fakeServer>;
 
 /** Lets the replies and events given so far reach the source. */
-export const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+export const flush = () =>
+  timersAreFake() ? fakeTurn() : new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 export const agent = (id: string, name: string) => ({
   id,

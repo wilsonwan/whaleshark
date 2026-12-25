@@ -1,7 +1,8 @@
 import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { type CloudProvider, type WordListTerm } from "@whaleshark/protocol";
 import { act, screen, waitFor, within, fireEvent } from "@testing-library/react";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import {
   createMockDictationSource,
   ticksPerDownload,
@@ -17,6 +18,8 @@ import { hoverForTooltip } from "../test/tooltip";
 import { machinesConnected } from "../test/connections";
 import { createMockSource } from "../sessions/mock";
 import { project } from "../test/sessions";
+
+beforeEach(useFastClock);
 
 describe("Dictation page", () => {
   function manualTicker() {
@@ -415,11 +418,8 @@ describe("Dictation page", () => {
       return { user, here, there };
     }
 
-    test("one choice holds for all connections, and each kind keeps its own computer", async () => {
-      const { user, here, there } = await open();
-      const setKey = vi.spyOn(there, "setKey");
-      const consent = vi.spyOn(there, "consent");
-      const elsewhere = vi.spyOn(here, "consent");
+    test("a model runs on this computer at first, and a server that is too old is not offered", async () => {
+      const { user } = await open();
       expect(button("A model on a computer").getAttribute("aria-pressed")).toBe("true");
       expect(computer().textContent).toBe("workstation");
       line("Sound goes to workstation and no further.");
@@ -435,7 +435,13 @@ describe("Dictation page", () => {
       expect(options[2]!.getAttribute("aria-disabled")).toBe("true");
       await user.keyboard("{Escape}");
       expect(readSavedSetting("dictation.with")).toBeNull();
+    });
 
+    test("a cloud service on another computer is set up there, with its key and the consent", async () => {
+      const { user, here, there } = await open();
+      const setKey = vi.spyOn(there, "setKey");
+      const consent = vi.spyOn(there, "consent");
+      const elsewhere = vi.spyOn(here, "consent");
       await user.click(button("A cloud service"));
       expect(screen.queryByRole("region", { name: /^Models/ })).toBeNull();
       line("Holds the key and talks to the service");
@@ -472,12 +478,31 @@ describe("Dictation page", () => {
       expect(screen.queryByRole("button", { name: "Set it up" })).toBeNull();
       line("Sound goes to build-linux, and from there to OpenAI.");
       expect(elsewhere).not.toHaveBeenCalled();
+    });
 
+    async function openWithCloudOnBuild() {
+      const { user, there } = await open();
+      await act(async () => {
+        await there.setKey({ provider: "openai", key: "dummy" });
+        await there.consent({ provider: "openai", given: true });
+      });
+      await user.click(button("A cloud service"));
+      await choose(user, /^build-linux/);
+      return user;
+    }
+
+    test("a model and a cloud service each keep their own computer", async () => {
+      const user = await openWithCloudOnBuild();
+      line("Sound goes to build-linux, and from there to OpenAI.");
       await user.click(button("A model on a computer"));
       expect(computer().textContent).toBe("workstation");
       expect(screen.getByRole("region", { name: "Models on workstation" })).toBeTruthy();
       await user.click(button("A cloud service"));
       expect(computer().textContent).toBe("build-linux");
+    });
+
+    test("the computer of the session can be the one for a cloud service and for a model", async () => {
+      const user = await openWithCloudOnBuild();
       await choose(user, /^The computer of the session/);
       line(
         "OpenAI has no key on the computer of the session yet. Until it has one, the model on workstation is used.",

@@ -1,7 +1,8 @@
 import { maxMessageLength, messageKeysFeature } from "@whaleshark/protocol";
 import { openSettings } from "../shell/overlays";
 import { act, screen, waitFor, within, fireEvent } from "@testing-library/react";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import {
   noCapabilities,
   type Agent,
@@ -39,6 +40,8 @@ import { createWorkspace } from "../machines/workspace";
 import { sampleBases } from "../sessions/mock-worktrees";
 import { machinesConnected } from "../test/connections";
 import { newSessionKey, remember } from "./memory";
+
+beforeEach(useFastClock);
 
 const allModes = permissionModes.map((mode) => ({ mode, enforcedBy: "agent" as const }));
 
@@ -498,18 +501,42 @@ describe("choosing the machine", () => {
     };
   }
 
-  test("a picked model, level and permission mode go along to another connection that has them, and a line says when one does not", async () => {
-    const { local, remote, there, user, chooseEffort, expectChoices } = await sample();
+  test("a picked model goes along to another connection that has it", async () => {
+    const { local, remote, user, expectChoices } = await sample();
     await local();
     await expectChoices({ mode: "Full access", model: "Sample large", effort: "High" });
     await chooseModel(user, /^Sample small/);
+    await remote();
+    await expectChoices({ mode: "Full access", model: "Sample small", effort: null });
+    expect(screen.queryByText(/is not on|is not offered/)).toBeNull();
+  });
+
+  test("a picked level goes along with its model to another connection that has it", async () => {
+    const { local, remote, user, chooseEffort, expectChoices } = await sample();
+    await local();
+    await chooseModel(user, /^Sample small/);
     await chooseModel(user, /^Sample large/);
     await chooseEffort("High");
+    await remote();
+    await expectChoices({ mode: "Full access", model: "Sample large", effort: "High" });
+  });
+
+  test("a picked permission mode goes along to another connection that has it", async () => {
+    const { local, remote, user } = await sample();
+    await local();
     await chooseMode(user, "Ask for everything");
     await remote();
-    await expectChoices({ mode: "Ask for everything", model: "Sample large", effort: "High" });
+    await openModes(user);
+    expect(shownMode()).toBe("Ask for everything");
     expect(screen.queryByText(/is not on|is not offered/)).toBeNull();
+  });
+
+  test("a line says when another connection does not have the picked model or permission mode", async () => {
+    const { local, remote, there, user } = await sample();
     await local();
+    await chooseModel(user, /^Sample small/);
+    await chooseModel(user, /^Sample large/);
+    await chooseMode(user, "Ask for everything");
     vi.spyOn(there, "listModels").mockResolvedValue(
       ok(mockModels["sample-ready"]!.filter((model) => model.id !== "sample-large")),
     );

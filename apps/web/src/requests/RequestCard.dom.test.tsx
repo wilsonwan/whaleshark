@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, test, vi, onTestFinished } from "vite-plus/test";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import type { FileChange } from "../diff";
 import { failed, type ConnectionStatus, type Outcome, type Session } from "../sessions";
 import { errorCode, sayInsteadFeature } from "@whaleshark/protocol";
@@ -24,6 +25,8 @@ import {
 } from "../test/requests";
 import { minute, needing, openItem, project, session, T0 } from "../test/sessions";
 import { approvalChoices, requestClosedText, type Request } from "./model";
+
+beforeEach(useFastClock);
 
 const quietAgent: MockOptions = { agent: { reply: () => [], followUp: () => [] } };
 
@@ -1109,40 +1112,51 @@ describe("a written answer that nothing took", () => {
     },
   );
 
-  test("it stands there too when the request had closed as it was sent, but not once it was taken", async () => {
+  const closed = failed<void>(requestClosedText, errorCode.requestClosed);
+
+  function startAnswering() {
     const { user, source } = start([asking(questionRequest())]);
-    const closed = failed<void>(requestClosedText, errorCode.requestClosed);
-    const answer = vi.spyOn(source, "answer").mockResolvedValueOnce(closed);
+    const answer = vi.spyOn(source, "answer");
     const send = async (words: string) => {
       await user.type(await screen.findByRole("textbox", { name: "Your answer" }), words);
       await user.click(screen.getByRole("checkbox", { name: /Tests/ }));
       await user.click(screen.getByRole("button", { name: "Send answers" }));
     };
+    return { source, answer, send };
+  }
+
+  test("it stands there too when the request had closed as it was sent", async () => {
+    const { source, answer, send } = startAnswering();
+    answer.mockResolvedValueOnce(closed);
     await open();
     await send("Too late");
     await screen.findByText(requestClosedText);
     act(() => source.put({ sessions: [session("a", { state: "working" })] }));
     expect(box().value).toBe("Too late");
+  });
 
+  test("it stands there too when the card has gone before the answer is refused", async () => {
+    const { source, answer, send } = startAnswering();
     const reply = deferred<Outcome<void>>();
     answer.mockReturnValueOnce(reply.promise);
-    await user.clear(box());
-    ask(source, asking(questionRequest("r3"), "a", T0));
+    await open();
     await send("At once");
     act(() => source.put({ sessions: [session("a", { state: "working" })] }));
     expect(box().value).toBe("");
     await act(async () => reply.resolve(closed));
     expect(box().value).toBe("At once");
+  });
 
-    await user.clear(box());
-    ask(source, asking(questionRequest("r2"), "a", T0));
+  test("it does not stand there once it was taken", async () => {
+    const { source, answer, send } = startAnswering();
     answer.mockResolvedValueOnce(done());
+    await open();
     await send("In time");
-    await waitFor(() => expect(answer).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(answer).toHaveBeenCalledOnce());
     const away = { ...source.getConnection(), source: "server", state: { state: "waiting" } };
     const connection = vi.spyOn(source, "getConnection");
     connection.mockReturnValue(away as unknown as ConnectionStatus);
-    act(() => source.put({ sessions: [asking(questionRequest("r2"), "a", T0)] }));
+    act(() => source.put({ sessions: [asking(questionRequest())] }));
     connection.mockRestore();
     act(() => source.put({ sessions: [session("a", { state: "working" })] }));
     expect(queryCard()).toBeNull();

@@ -1,6 +1,7 @@
 import type { AgentVariable } from "@whaleshark/protocol";
 import { act, screen, waitFor, within, fireEvent } from "@testing-library/react";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { useFastClock } from "../test/fast-clock";
 import { createMockSource, type MockSource } from "../sessions/mock";
 import { failed } from "../sessions";
 import { openSettings } from "../shell/overlays";
@@ -9,6 +10,8 @@ import { project, session } from "../test/sessions";
 import { folder } from "../sessions/mock-folders";
 import { sampleBases } from "../sessions/mock-worktrees";
 import { liveSource, onLocal, result } from "../test/server";
+
+beforeEach(useFastClock);
 
 describe("Projects page", () => {
   type User = ReturnType<typeof renderApp>["user"];
@@ -99,7 +102,7 @@ describe("Projects page", () => {
   });
 
   describe("a project's menu", () => {
-    test("toggles panels, and Variables changes the project's variables through the source", async () => {
+    async function openAlpha() {
       const source = createMockSource({
         projects: [
           { ...project("a", "Alpha"), env: [{ name: "OPENROUTER_API_KEY", secret: true }] },
@@ -107,11 +110,14 @@ describe("Projects page", () => {
         sessions: [],
       });
       const { user } = renderApp({ source });
-      const save = vi.spyOn(source, "setProjectVariables");
-      const secret = vi.spyOn(source, "setProjectSecret");
       const dialog = await showProjects();
       const open = () =>
         user.click(within(dialog).getByRole("button", { name: "Actions for Alpha" }));
+      return { user, source, dialog, open };
+    }
+
+    test("shows and hides a panel, and a check stands beside what shows", async () => {
+      const { user, dialog, open } = await openAlpha();
       await open();
       const worktrees = await screen.findByRole("menuitemcheckbox", { name: "Worktrees" });
       expect(worktrees.getAttribute("aria-checked")).toBe("false");
@@ -127,7 +133,12 @@ describe("Projects page", () => {
       expect(shown.getAttribute("aria-checked")).toBe("true");
       await user.click(shown);
       expect(within(dialog).queryByRole("group", { name: "Worktrees" })).toBeNull();
+    });
 
+    test("Variables changes the project's variables through the source", async () => {
+      const { user, source, dialog, open } = await openAlpha();
+      const save = vi.spyOn(source, "setProjectVariables");
+      const secret = vi.spyOn(source, "setProjectSecret");
       await open();
       await user.click(await screen.findByRole("menuitemcheckbox", { name: "Variables" }));
       const panel = await within(dialog).findByRole("group", { name: "Variables" });

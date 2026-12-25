@@ -4,8 +4,8 @@ import { readDesktop } from "../desktop/desktop";
 import { createServerSource } from "../sessions/server-source";
 import { fakeServer } from "../test/server";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { expect, onTestFinished, test, vi } from "vite-plus/test";
+import { beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { setupUser, useFastClock } from "../test/fast-clock";
 import type { Result } from "@whaleshark/protocol";
 import { SourceProvider, type SessionSource, failed, ok, type Outcome } from "../sessions";
 import { createMockSource } from "../sessions/mock";
@@ -17,6 +17,8 @@ import { sampleDirectory } from "./mock";
 import { stale, uncertain } from "./source";
 import { problems, refusal } from "./preview";
 import { ProjectsPage } from "../settings/ProjectsPage";
+
+beforeEach(useFastClock);
 
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("button", { name });
 const click = (name: string | RegExp) => fireEvent.click(button(name));
@@ -256,7 +258,7 @@ test("failure requires fresh input, a duplicate click does not issue another req
   expect(input("Environment variable KEY").value).toBe("");
 });
 test("Escape returns focus to the opener, removal is explicit and clears switches", async () => {
-  const user = userEvent.setup();
+  const user = setupUser();
   const { source, change } = await mount();
   const opener = button("Remove docs");
   await user.click(opener);
@@ -273,7 +275,7 @@ test("Escape returns focus to the opener, removal is explicit and clears switche
 });
 test("offers require review, identify the scope and use only capable agents", async () => {
   const { change } = await mount();
-  const user = userEvent.setup();
+  const user = setupUser();
   fireEvent.click(screen.getByRole("switch", { name: "Offer docs to every session" }));
   expect(change).not.toHaveBeenCalled();
   click("Confirm");
@@ -531,7 +533,7 @@ test("classification clears the editor and a pending Add survives closing the di
 });
 
 test("Enter opens the review with focus inside it, and a refused definition keeps the previous row for correction", async () => {
-  const user = userEvent.setup();
+  const user = setupUser();
   const { change } = await mount();
   await user.click(button("Edit docs"));
   type("Server name", "tasks");
@@ -550,11 +552,16 @@ test("Enter opens the review with focus inside it, and a refused definition keep
   expect(button("Edit docs")).toBeTruthy();
 });
 
-test("the workspace selector keeps namesakes separate, Escape closes only the inner dialog, and Retry brings a disconnected machine online", async () => {
+async function openWorkspace() {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
   await user.click(button("Settings"));
   await user.click(await screen.findByRole("button", { name: "MCP servers" }));
+  return { workspace, user };
+}
+
+test("the workspace selector keeps namesakes separate, and Escape closes only the inner dialog", async () => {
+  const { workspace, user } = await openWorkspace();
   const remote = workspace.source.forMachine!("000000000001");
   const local = workspace.source.forMachine!("local");
   const change = vi.spyOn(remote, "changeMcp");
@@ -577,6 +584,10 @@ test("the workspace selector keeps namesakes separate, Escape closes only the in
   expect(change).toHaveBeenCalledTimes(1);
   expect(here).not.toHaveBeenCalled();
   expect(local.getState()?.mcp?.servers[0]?.name).toBe("docs");
+});
+
+test("Retry brings a disconnected machine online", async () => {
+  const { workspace, user } = await openWorkspace();
   await user.click(screen.getByRole("combobox", { name: "Applies to" }));
   await user.click(await screen.findByRole("option", { name: /^vps-eu / }));
   await user.click(button("Retry"));
@@ -741,7 +752,7 @@ test("scan groups reasons, hides values, reviews a keyboard selection and matche
   );
   const change = vi.spyOn(source, "changeMcp");
   show(source);
-  const user = userEvent.setup();
+  const user = setupUser();
   expect(scan).not.toHaveBeenCalled();
   const opener = button("Import");
   await importFrom("an agent");
@@ -784,7 +795,7 @@ test("leaving discards a late scan, and empty, refused and oversized scans never
     .mockResolvedValueOnce(failed("private"))
     .mockResolvedValueOnce(ok({ found: [entry("a"), entry("b".repeat(65))] }));
   show(source);
-  const user = userEvent.setup();
+  const user = setupUser();
   await importFrom("an agent");
   await user.keyboard("{Escape}");
   await importFrom("an agent");
@@ -955,7 +966,7 @@ test("repository reading handles errors, empty files, removal and late replies w
 
 test("a changed source invalidates a copy before dispatch and Escape restores focus", async () => {
   const { remote, change } = await copying();
-  const user = userEvent.setup();
+  const user = setupUser();
   const target = { connection: remote.getConnection(), directory: remote.getState()!.mcp! };
   await act(async () => {
     await remote.changeMcp!(target, { method: "mcp.remove", params: { id: "docs" } });
