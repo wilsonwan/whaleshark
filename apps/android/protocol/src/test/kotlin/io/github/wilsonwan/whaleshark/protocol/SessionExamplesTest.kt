@@ -393,6 +393,14 @@ class SessionExamplesTest {
                 if ("session" in it) FileTarget.Session(it.str("session"))
                 else FileTarget.Project(it.str("project"))
             }
+        fun emulatorSettings() =
+            p.obj("settings").let {
+                EmulatorSettings(
+                    EmulatorSize.valueOf(it.str("size").uppercase()),
+                    it.str("version"),
+                    it["memory"]?.jsonPrimitive?.content?.toInt(),
+                )
+            }
         fun paths() = p["paths"]?.jsonArray?.map { it.jsonPrimitive.content }
         fun mode() = PermissionMode.entries.single { it.wire == p.str("mode") }
         return when (name) {
@@ -666,6 +674,12 @@ class SessionExamplesTest {
                     p.num("length").toInt(),
                     p.num("transfer"),
                 )
+            "devices.start" -> startEmulator(p.str("device"))
+            "devices.stop" -> stopEmulator(p.str("device"))
+            "devices.create" -> createEmulator(emulatorSettings())
+            "devices.change" -> changeEmulator(p.str("device"), emulatorSettings())
+            "devices.delete" -> deleteEmulator(p.str("device"))
+            "devices.setAtOnce" -> setEmulatorsAtOnce(p.num("count").toInt())
             "files.list",
             "files.read",
             "files.search",
@@ -1155,6 +1169,12 @@ class SessionExamplesTest {
                 "devices.giveBack",
                 "devices.openBuild",
                 "builds.read",
+                "devices.start",
+                "devices.stop",
+                "devices.create",
+                "devices.change",
+                "devices.delete",
+                "devices.setAtOnce",
             ) + McpMethods.all.map { it.name }
         assertEquals(expected, SessionMethods.readers.keys)
         val plansOfSchedules = setOf(SessionMethods.createSchedule, SessionMethods.updateSchedule)
@@ -1338,7 +1358,10 @@ class SessionExamplesTest {
                                     "projects.clone" -> "clone"
                                     "sessions.worktree" -> "sessionFolder"
                                     "sessions.copy" -> "session"
-                                    "devices.openBuild" -> "device"
+                                    "devices.openBuild",
+                                    "devices.start",
+                                    "devices.create",
+                                    "devices.change" -> "device"
                                     else -> "run"
                                 }
                             ),

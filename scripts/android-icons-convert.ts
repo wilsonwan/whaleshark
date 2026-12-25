@@ -22,6 +22,8 @@ export const lucideIcons = {
   search: "search",
   smartphone: "smartphone",
   box: "box",
+  slidersHorizontal: "sliders-horizontal",
+  tablet: "tablet",
   anvil: "anvil",
   aArrowDown: "a-arrow-down",
   aArrowUp: "a-arrow-up",

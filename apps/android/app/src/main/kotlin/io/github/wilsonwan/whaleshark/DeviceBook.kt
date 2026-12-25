@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.DEVICES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
@@ -26,7 +27,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.jsonPrimitive
 
-internal class DeviceWay(val label: String, val open: () -> Unit)
+/** The way to the devices of a computer. Without [runs] none of them can be seen now. */
+internal class DeviceWay(val label: String, val runs: Boolean, val open: () -> Unit)
+
+/** The new ids of the emulators that have another one than [before], as they started or ended. */
+internal fun DeviceList.movedSince(before: DeviceList?): Map<String, String> {
+    fun DeviceList.withoutThoseOf(other: DeviceList) = devices.filter { one ->
+        one.kind == DeviceKind.EMULATOR && other.devices.none { it.id == one.id }
+    }
+    if (before == null) return emptyMap()
+    val new = withoutThoseOf(before)
+    return before
+        .withoutThoseOf(this)
+        .mapNotNull { old -> new.singleOrNull { it.name == old.name }?.let { old.id to it.id } }
+        .toMap()
+}
 
 /** The devices of a computer, and which of them the page of each session shows. */
 internal class DeviceBook(private val machine: MachineSessions) {
@@ -41,6 +56,13 @@ internal class DeviceBook(private val machine: MachineSessions) {
     /** The device on the page of a session. Without one the page shows all devices. */
     val shown = mutableStateMapOf<String, String>()
 
+    /**
+     * The emulator that the person started in the list of a session, which shows it once it runs.
+     */
+    val awaited = mutableStateMapOf<String, String>()
+
+    val emulators = EmulatorDesk(machine, this)
+
     /** Every device there was, also after it stopped. */
     private val known = mutableStateMapOf<String, Device>()
     private var screen: ShownDevice? = null
@@ -50,10 +72,13 @@ internal class DeviceBook(private val machine: MachineSessions) {
     var taken by mutableStateOf<String?>(null)
         private set
 
+    /** Whether [list] is what the server says now. */
+    fun isLive(connection: Connected?) = connection != null && connection === source
+
     /** The devices whose screen can be seen now. */
     fun ready(connection: Connected?) =
-        if (connection == null || connection !== source) emptyList()
-        else list?.devices.orEmpty().filter { it.state == DeviceState.READY }
+        if (isLive(connection)) list?.devices.orEmpty().filter { it.state == DeviceState.READY }
+        else emptyList()
 
     fun find(id: String): Device? = list?.devices?.find { it.id == id }
 
@@ -86,17 +111,21 @@ internal class DeviceBook(private val machine: MachineSessions) {
             machine.scope.launch { calls.giveBack(connection, id) }
     }
 
-    /** The way to the page of [session], or null while there is no device to see. */
+    fun show(session: String, id: String) {
+        shown[session] = id
+        awaited.remove(session)
+    }
+
+    /** The way to the page of [session], or null where no device runs and none can be started. */
     fun way(session: String, connection: Connected?, openPage: () -> Unit): DeviceWay? {
-        val ready =
-            ready(connection).ifEmpty {
-                return null
-            }
+        val ready = ready(connection)
+        if (ready.isEmpty() && (!isLive(connection) || list?.emulators == null)) return null
         val used = ready.find { it.use?.session == session }
         val only = used ?: ready.singleOrNull { it.kind == DeviceKind.EMULATOR }
-        return DeviceWay(if (only != null) "Device" else "Devices") {
-            val device = used ?: ready.find { it.id == shown[session] } ?: only
-            if (device == null) shown.remove(session) else shown[session] = device.id
+        return DeviceWay(if (only != null) "Device" else "Devices", ready.isNotEmpty()) {
+            val last = shown[session] ?: awaited[session]
+            val device = used ?: ready.find { it.id == last } ?: only
+            if (device == null) shown.remove(session) else show(session, device.id)
             openPage()
         }
     }
@@ -136,9 +165,18 @@ internal class DeviceBook(private val machine: MachineSessions) {
     }
 
     private fun learn(connection: Connected, next: DeviceList) {
-        source = connection
         val others = next.without(ownMark)
-        list = others
-        for (device in others.devices) known[device.id] = device
+        val moved = others.movedSince(list)
+        Snapshot.withMutableSnapshot {
+            source = connection
+            list = others
+            for (device in others.devices) known[device.id] = device
+            for (places in listOf(shown, awaited)) for ((session, id) in places.toMap()) moved[id]
+                ?.let { places[session] = it }
+            for ((session, id) in awaited.toMap()) if (find(id)?.failure != null)
+                awaited.remove(session)
+            if (taken in moved) taken = null
+            emulators.follow(others, moved)
+        }
     }
 }

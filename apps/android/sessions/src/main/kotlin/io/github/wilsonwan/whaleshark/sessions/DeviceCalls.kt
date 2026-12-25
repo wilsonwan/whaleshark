@@ -2,11 +2,18 @@ package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.DeviceQuality
+import io.github.wilsonwan.whaleshark.protocol.EmulatorSettings
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.attachDevice
+import io.github.wilsonwan.whaleshark.protocol.changeEmulator
+import io.github.wilsonwan.whaleshark.protocol.createEmulator
+import io.github.wilsonwan.whaleshark.protocol.deleteEmulator
 import io.github.wilsonwan.whaleshark.protocol.detachDevice
 import io.github.wilsonwan.whaleshark.protocol.giveDeviceBack
 import io.github.wilsonwan.whaleshark.protocol.listDevices
+import io.github.wilsonwan.whaleshark.protocol.setEmulatorsAtOnce
+import io.github.wilsonwan.whaleshark.protocol.startEmulator
+import io.github.wilsonwan.whaleshark.protocol.stopEmulator
 import io.github.wilsonwan.whaleshark.protocol.unwatchDevices
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -32,6 +39,23 @@ internal constructor(
 
     /** Lets the agent go on that waits because the person used the device. */
     suspend fun giveBack(source: Connected, id: String) = on(source, giveDeviceBack(id))
+
+    /** Gives the id that the emulator has from then on. */
+    suspend fun start(source: Connected, id: String) = on(source, startEmulator(id))
+
+    suspend fun stop(source: Connected, id: String) = on(source, stopEmulator(id))
+
+    /** Gives the id of the new emulator, which is off. */
+    suspend fun create(source: Connected, settings: EmulatorSettings) =
+        on(source, createEmulator(settings))
+
+    /** Gives the id that the emulator has from then on. */
+    suspend fun change(source: Connected, id: String, settings: EmulatorSettings) =
+        on(source, changeEmulator(id, settings))
+
+    suspend fun delete(source: Connected, id: String) = on(source, deleteEmulator(id))
+
+    suspend fun setAtOnce(source: Connected, count: Int) = on(source, setEmulatorsAtOnce(count))
 
     suspend fun detach(source: Connected, transfer: Long) = on(source, detachDevice(transfer))
 }
