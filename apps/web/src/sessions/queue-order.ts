@@ -2,23 +2,43 @@ import type { QueueEntry } from "./data";
 
 export interface Removed {
   entry: QueueEntry;
+  before: readonly string[];
   /** The ids of the messages that stood after it, in their order. */
   after: readonly string[];
 }
 
 export function removedFrom(entries: readonly QueueEntry[], entry: QueueEntry): Removed {
-  return { entry, after: entries.slice(entries.indexOf(entry) + 1).map(({ id }) => id) };
+  const index = entries.indexOf(entry);
+  const ids = entries.map(({ id }) => id);
+  return { entry, before: ids.slice(0, index), after: ids.slice(index + 1) };
 }
 
-/** The entries with those removed in their old places. `removed` holds the last removed last. */
+/** Rebuilds the queue from removals listed oldest first. With `restore`, only that entry returns. */
 export function putBack(
   entries: readonly QueueEntry[],
   removed: readonly Removed[],
+  restore?: string,
 ): readonly QueueEntry[] {
-  return removed.reduceRight<readonly QueueEntry[]>((order, { entry, after }) => {
+  const rows = removed.reduceRight<readonly QueueEntry[]>((order, { entry, before, after }) => {
     if (order.some(({ id }) => id === entry.id)) return order;
-    return moved(order, entry, after.find((id) => order.some((other) => other.id === id)) ?? null);
+    for (const id of after) {
+      const next = order.find((other) => other.id === id);
+      if (!next) continue;
+      const at = order.findIndex(
+        (other) =>
+          other === next ||
+          (entry.at < other.at &&
+            other.at < next.at &&
+            !before.includes(other.id) &&
+            !after.includes(other.id)),
+      );
+      return order.toSpliced(at, 0, entry);
+    }
+    const last = order.findLastIndex(({ id, at }) => before.includes(id) || at < entry.at);
+    return order.toSpliced(last + 1, 0, entry);
   }, entries);
+  if (restore === undefined) return rows;
+  return rows.filter(({ id }) => id === restore || !removed.some(({ entry }) => entry.id === id));
 }
 
 /** The entries with `entry` right before the one with the id, or at the end for null. */

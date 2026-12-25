@@ -687,6 +687,87 @@ describe("the queue", () => {
     }
   });
 
+  test("undoing the second removal last keeps the original queue order", async () => {
+    const { source } = startQueue(three(), "working");
+    await openQueue();
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Remove")!));
+    await act(async () => source.setQueue("a", [three()[0]!, three()[2]!]));
+    await act(async () => fireEvent.click(rowButton(rows()[0]!, "Remove")!));
+    await act(async () => source.setQueue("a", [three()[2]!]));
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Undo")!));
+    expect(texts()).toEqual(["Undo", "Two", "Three"]);
+    await act(async () => fireEvent.click(rowButton(rows()[0]!, "Undo")!));
+    expect(texts()).toEqual(["One", "Two", "Three"]);
+  });
+
+  test("Undo keeps a new arrival behind both removed messages", async () => {
+    const { source } = startQueue(three().slice(0, 2), "working");
+    await openQueue();
+    await act(async () => fireEvent.click(rowButton(rows()[0]!, "Remove")!));
+    await act(async () => source.setQueue("a", three().slice(1)));
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Remove")!));
+    await act(async () => source.setQueue("a", three().slice(2)));
+    await act(async () => fireEvent.click(rowButton(rows()[0]!, "Undo")!));
+    expect(texts()).toEqual(["One", "Undo", "Three"]);
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Undo")!));
+    expect(texts()).toEqual(["One", "Two", "Three"]);
+  });
+
+  test("Undo preserves a move between removals", async () => {
+    const { source } = startQueue(three().slice(0, 2), "working");
+    await openQueue();
+    await act(async () => fireEvent.click(rowButton(rows()[0]!, "Remove")!));
+    await act(async () => source.setQueue("a", [three()[2]!, three()[1]!]));
+    await act(async () => fireEvent.click(rowButton(rows()[2]!, "Remove")!));
+    const four = queueEntry("f4", "follow-up", "Four");
+    await act(async () => source.setQueue("a", [three()[2]!, four]));
+    expect(texts()).toEqual(["Three", "Undo", "Undo", "Four"]);
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Undo")!));
+    expect(texts()).toEqual(["Three", "One", "Undo", "Four"]);
+    await act(async () => fireEvent.click(rowButton(rows()[2]!, "Undo")!));
+    expect(texts()).toEqual(["Three", "One", "Two", "Four"]);
+  });
+
+  test("Undo stays ahead of a restored successor from another device", async () => {
+    const [one, two, last] = three().map((entry, at) => ({ ...entry, at }));
+    const { source } = startQueue([one!, last!], "working");
+    await openQueue();
+    await act(async () => fireEvent.click(rowButton(rows()[0]!, "Remove")!));
+    await act(async () => source.setQueue("a", [two!, last!]));
+    expect(texts()).toEqual(["Undo", "Two", "Three"]);
+    await act(async () => fireEvent.click(rowButton(rows()[0]!, "Undo")!));
+    expect(texts()).toEqual(["One", "Two", "Three"]);
+  });
+
+  test("Undo keeps its place when a new message moves to the front", async () => {
+    const { source } = startQueue(three().slice(0, 2), "working");
+    const four = queueEntry("f4", "follow-up", "Four");
+    await openQueue();
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Remove")!));
+    await act(async () => source.setQueue("a", [three()[2]!, three()[0]!, four]));
+    expect(texts()).toEqual(["Three", "One", "Undo", "Four"]);
+    await act(async () => fireEvent.click(rowButton(rows()[2]!, "Undo")!));
+    expect(texts()).toEqual(["Three", "One", "Two", "Four"]);
+  });
+
+  test("Undo stays behind an older message restored on another device", async () => {
+    const [one, two] = three();
+    const { source } = startQueue([two!], "working");
+    const four = queueEntry("f4", "follow-up", "Four");
+    await openQueue();
+    await act(async () => fireEvent.click(rowButton(rows()[0]!, "Remove")!));
+    await act(async () => source.setQueue("a", []));
+    await act(async () =>
+      source.setQueue("a", [
+        { ...one!, at: two!.at - 1 },
+        { ...four, at: two!.at + 1 },
+      ]),
+    );
+    expect(texts()).toEqual(["One", "Undo", "Four"]);
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Undo")!));
+    expect(texts()).toEqual(["One", "Two", "Four"]);
+  });
+
   test("a removed message says so in its own place, and Undo puts it back there", async () => {
     const { source } = startQueue(three(), "working");
     await openQueue();

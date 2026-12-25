@@ -658,6 +658,7 @@ export class Sessions implements ToolSessions {
   #adapters: Map<string, AgentAdapter>;
   #sessions = new Map<string, Live>();
   #heldArchived = new Map<string, Live>();
+  #removed = new Map<string, RemovedEntries>();
   #archivedCount = 0;
   #wakeTimer: unknown;
   #continues: ContinueTimer;
@@ -1621,7 +1622,7 @@ export class Sessions implements ToolSessions {
   #hasMessage(live: Live, key: string): boolean {
     return (
       live.queue.some(({ id }) => id === key) ||
-      live.removed.has(key) ||
+      this.#removed.get(live.record.id)?.has(key) ||
       this.#store.itemKind(live.record.id, key) !== undefined ||
       this.#points.hasLeft(live.record.id, key)
     );
@@ -1658,14 +1659,15 @@ export class Sessions implements ToolSessions {
     const removed = {
       entry: { ...entry, text: this.#text(live, entry) },
       attachments: ids(this.#entryAttachments(live, entry)),
-      after: live.queue.slice(live.queue.indexOf(entry) + 1).map(({ id }) => id),
     };
     inTransaction(this.#options.db, () => {
       this.#store.removeEntry(live.record.id, entry.id);
       if (entry.watch) this.#releaseWatch(live, entry.id);
       this.#options.attachments.returnEntry(live.record.id, entry.id, now);
     });
-    live.removed.add(removed, now);
+    const removals = this.#removed.get(params.session) ?? new RemovedEntries(this.#clock);
+    removals.add(removed, live.queue, now);
+    this.#removed.set(params.session, removals);
     this.#changeQueue(live);
     this.#put(live);
     this.#options.log(`Removed the queued message ${entry.id} from session ${live.record.id}`);
@@ -1713,7 +1715,7 @@ export class Sessions implements ToolSessions {
     const live = this.#get(params.session);
     if (live.queue.some(({ id }) => id === params.entry)) return {};
     const now = this.#clock.now();
-    const removed = live.removed.get(params.entry, now);
+    const removed = this.#removed.get(params.session)?.restore(params.entry, live.queue, now);
     if (!removed)
       throw new MethodError(errorCode.notFound, "The removed message can no longer be put back");
     this.#refuseArchivedQueue(live);
@@ -1723,11 +1725,10 @@ export class Sessions implements ToolSessions {
     const { attachments } = this.#options;
     inTransaction(this.#options.db, () => {
       const kept = attachments.check(removed.attachments, adapter.id, takenKinds(adapter));
-      const order = live.queue.map(({ id }) => id);
-      this.#store.restoreEntry(live.record.id, entry, placedBefore(order, entry.id, removed.after));
+      this.#store.restoreEntry(live.record.id, entry, removed.order);
       attachments.queue(ids(kept), live.record.id, entry.id, now);
     });
-    live.removed.delete(entry.id);
+    this.#removed.get(params.session)?.delete(entry.id);
     this.#changeQueue(live);
     this.#put(live);
     this.#options.log(`Put the queued message ${entry.id} back in session ${live.record.id}`);
@@ -2252,6 +2253,8 @@ export class Sessions implements ToolSessions {
       }
       this.#sessions.delete(id);
       this.#heldArchived.delete(id);
+      this.#removed.get(id)?.dispose();
+      this.#removed.delete(id);
       this.#options.archived?.(id);
     }
     const gone = new Set(deleted.sessions);
@@ -2919,6 +2922,7 @@ export class Sessions implements ToolSessions {
       this.#cutOff.stops(cut.map(([id]) => id));
     });
     for (const claim of this.#claims.values()) claim.cancel();
+    for (const removed of this.#removed.values()) removed.dispose();
     this.#continues.close();
     const scheduledWork = this.#schedules?.close();
     this.#clock.clearTimeout(this.#wakeTimer);
@@ -2986,7 +2990,6 @@ export class Sessions implements ToolSessions {
       closeAfterTurn: undefined,
       takesOnlyItems: false,
       queue: [],
-      removed: new RemovedEntries(),
       secrets,
       pageCalls: new Map(),
     };

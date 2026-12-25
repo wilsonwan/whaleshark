@@ -159,7 +159,7 @@ export function WaitingMessages({
 
   const remove = (entry: QueueEntry) => {
     const removal = run(entry, () => source.unqueue(session.id, entry.id));
-    if (canAct) add(entries, entry, removal);
+    if (canAct) add(rows, entry, removal);
     else
       void removal.then(({ ok }) => {
         if (ok) expect((all) => all.filter(({ id }) => id !== entry.id));
@@ -167,9 +167,10 @@ export function WaitingMessages({
     onDone();
   };
 
-  const undo = async ({ entry, after, removed }: Removal) => {
+  const undo = async (removal: Removal) => {
+    const { entry, removed } = removal;
     drop(entry.id);
-    expect((all) => putBack(all, [{ entry, after }]));
+    expect((all) => putBack(all, removals, entry.id));
     if (!(await removed).ok) return;
     const outcome = await run(entry, () => source.restoreQueued(session.id, entry.id));
     if (!outcome.ok) keepWords(draft, entry.text, { failure: outcome.failure.message });

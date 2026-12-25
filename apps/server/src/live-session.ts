@@ -17,7 +17,6 @@ import type { OpenRequest } from "./requests.ts";
 import type { QueuedEntry, SessionRecord } from "./session-store.ts";
 import { Timeline } from "./timeline.ts";
 import type { RequestFiles } from "./files-together.ts";
-import { RemovedEntries } from "./removed-entries.ts";
 import { LineFeed } from "./session-line.ts";
 import { StepText } from "./session-line-text.ts";
 import type { Head, WentBack } from "./going-back/store.ts";
@@ -177,7 +176,6 @@ export interface Live {
   closeAfterTurn: string | undefined;
   takesOnlyItems: boolean;
   queue: QueuedEntry[];
-  removed: RemovedEntries;
   unwrittenContext?: { figure: SessionContext; timer: unknown };
   hold?: SessionHold & { timer: unknown; adapterGeneration: number };
   secrets: GivenSecrets;

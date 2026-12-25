@@ -167,6 +167,34 @@ describe("unqueue", () => {
     return { ...context, entries: await context.queued() };
   }
 
+  test("restores adjacent messages removed and put back from last to first", async () => {
+    const { source, queued, entries } = await withEntries();
+    await source.send("a", "Third", "queue");
+    const before = await queued();
+    const ids = [before[3]!.id, entries[2]!.id];
+    for (const id of ids) await source.unqueue("a", id);
+    expect(await queued()).toEqual(before.slice(0, 2));
+    for (const id of ids) await source.restoreQueued("a", id);
+    expect(await queued()).toEqual(before);
+  });
+
+  test.each([
+    ["a new arrival between removals", false, ["Second", "Third", "Fourth"]],
+    ["a move between removals", true, ["Fourth", "Second", "Third", "Fifth"]],
+  ] as const)("Undo preserves the order after %s", async (_, move, expected) => {
+    const { source, queued, entries } = await withEntries();
+    await source.send("a", "Third", "queue");
+    const third = (await queued())[3]!.id;
+    await source.unqueue("a", entries[2]!.id);
+    await source.send("a", "Fourth", "queue");
+    if (move) await source.moveQueued("a", (await queued())[3]!.id, third);
+    await source.unqueue("a", third);
+    if (move) await source.send("a", "Fifth", "queue");
+    await source.restoreQueued("a", entries[2]!.id);
+    await source.restoreQueued("a", third);
+    expect((await queued()).slice(2).map(({ text }) => text)).toEqual(expected);
+  });
+
   test("removes a follow-up, keeps the others in order, and changes the version", async () => {
     const { source, entry, queued, entries } = await withEntries();
     const before = entry().queue;
