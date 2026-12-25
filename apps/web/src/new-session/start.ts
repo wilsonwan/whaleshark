@@ -64,7 +64,14 @@ export function abandonStart() {
 
 type KeepTried = (
   place: { machine: string; session: string },
-  message: { key: string; at: number; text: string; files: Attachment[]; project: string },
+  message: {
+    key: string;
+    at: number;
+    text: string;
+    files: Attachment[];
+    project: string;
+    attempt: "keyed" | { seq: number; queue: string[] };
+  },
   source: SessionSource,
 ) => void;
 
@@ -125,9 +132,20 @@ export async function startNewSession(
   const refused = outcome.outcome === "not-sent" ? outcome.failure : null;
   const lost = refused !== null && mayHaveArrived(refused);
   const failure = lost ? null : refused;
-  if (lost) {
+  if (lost && outcome.outcome === "not-sent") {
     const place = { machine, session: outcome.session };
-    keepTried(place, { key, at, text: request.text, files, project: request.project }, source);
+    keepTried(
+      place,
+      {
+        key,
+        at,
+        text: request.text,
+        files,
+        project: request.project,
+        attempt: outcome.keyed ? "keyed" : { seq: 0, queue: [] },
+      },
+      source,
+    );
   }
   const id = outcome.session;
   if (issue?.project === request.project) linkIssue(request.project, id, issue.number);

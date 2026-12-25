@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { connectionId, useConnection, useSource, type QueueEntry, type Session } from "../sessions";
 
 export interface Queue {
+  version?: number;
   entries: readonly QueueEntry[];
   /** Why the last read failed, in the source's words. Null after a read that worked. */
   failure: string | null;
@@ -30,7 +31,7 @@ export function useQueue(session: Session) {
       if (!current) return;
       setQueue((before) =>
         outcome.ok
-          ? { entries: outcome.value.slice(0, maxSessionQueue), failure: null }
+          ? { version, entries: outcome.value.slice(0, maxSessionQueue), failure: null }
           : { entries: before.entries, failure: outcome.failure.message },
       );
     });

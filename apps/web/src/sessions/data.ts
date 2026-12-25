@@ -435,7 +435,7 @@ export interface StartRequest {
 export type StartOutcome =
   | { outcome: "started"; session: string; copied?: Copied }
   | { outcome: "not-started"; failure: Failure }
-  | { outcome: "not-sent"; session: string; copied?: Copied; failure: Failure };
+  | { outcome: "not-sent"; session: string; copied?: Copied; failure: Failure; keyed?: true };
 
 export type LinkMethod =
   | "links.list"
@@ -694,6 +694,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   listPages: (session: string) => Promise<Outcome<Page[]>>;
   /** Makes an earlier version of a page the newest one again, as a new version. Gives the page. */
   restorePage: (session: string, page: string, version: number) => Promise<Outcome<Page>>;
+  /** The current timeline sequence, absent until the subscription has caught up. */
+  timelinePosition: (session: string) => number | undefined;
   /**
     A page of a session's timeline: the newest items placed before `before`, or the newest of
     all when it is missing. The fetch is the truth.

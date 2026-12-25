@@ -210,6 +210,10 @@ export function routed(
     setProjectSecret: (id, ...args) => entity(id, (s, key) => s.setProjectSecret(key, ...args)),
     projectRemoval: (id) => entity(id, (s, key) => s.projectRemoval(key)),
     removeProject: (id) => entity(id, (s, key) => s.removeProject(key)),
+    timelinePosition(whole) {
+      const parsed = splitId(whole);
+      return parsed ? part(parsed.machine)?.source.timelinePosition(parsed.id) : undefined;
+    },
     async fetchTimeline(whole, before) {
       const parsed = splitId(whole);
       const target = parsed && part(parsed.machine);

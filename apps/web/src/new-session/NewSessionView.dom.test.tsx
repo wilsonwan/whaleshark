@@ -417,11 +417,38 @@ describe("sending", () => {
     expect(startSession).not.toHaveBeenCalled();
   });
 
+  test("a first message accepted without a key is not repeated after an upgrade", async () => {
+    const { user, source } = start();
+    const again = vi.spyOn(source, "send").mockResolvedValue(ok(undefined));
+    vi.spyOn(source, "startSession").mockImplementation(async () => {
+      source.put({ sessions: [session("new")] });
+      source.write("new", { id: "first", kind: "user", text: "Do it", time: Date.now() });
+      vi.spyOn(source, "getConnection").mockReturnValue({
+        source: "server",
+        live: true,
+        machine: "test machine",
+        tooOld: false,
+        state: connectedState(2, undefined, [messageKeysFeature]),
+      });
+      return { outcome: "not-sent", session: "new", failure: { message: appFailures.timeout } };
+    });
+    await listed();
+    await user.type(field(), "Do it{Enter}");
+    await waitFor(() => expect(sessionView()).toBeTruthy());
+    expect(again).not.toHaveBeenCalled();
+    expect(screen.queryByRole("list", { name: "Messages that are not sent" })).toBeNull();
+  });
+
   test("a first message without an answer goes again with its key, and not back into a box", async () => {
     const { user, source } = start();
     const startSession = vi.spyOn(source, "startSession").mockImplementation(async () => {
       source.put({ sessions: [session("new")] });
-      return { outcome: "not-sent", session: "new", failure: { message: appFailures.timeout } };
+      return {
+        outcome: "not-sent",
+        session: "new",
+        keyed: true,
+        failure: { message: appFailures.timeout },
+      };
     });
     const again = vi.spyOn(source, "send").mockResolvedValue(ok(undefined));
     vi.spyOn(source, "getConnection").mockReturnValue({

@@ -7,7 +7,6 @@ import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { changeLeftText, keepWords, unsavedText, type Draft, type KeptWhy } from "./drafts";
 import { useLeaving } from "./leaving";
-import { tooLong } from "./length";
 import { arrivedAs, canChange, type Shown, type unsentFor } from "./unsent";
 import { fullText, type UnsentMessage } from "./unsent-store";
 import { EditedRow, RemovedRow, rowTextLimit } from "./WaitingRow";
@@ -140,9 +139,9 @@ export function HeldMessages({
                   setFailure(null);
                 }}
                 onSave={(text, files) => {
-                  const problem = tooLong(text, message.excerpts);
-                  setFailure(problem);
-                  if (!problem && unsent.replace(key, text, files)) stopEditing();
+                  const problem = unsent.replace(key, text, files);
+                  if (problem === null) stopEditing();
+                  else if (problem) setFailure(problem);
                   return Promise.resolve();
                 }}
                 onCancel={stopEditing}

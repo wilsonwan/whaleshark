@@ -162,6 +162,15 @@ export function Composer({
   const deafChip = hearing.hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
   const queue = useQueue(session);
   const { entries } = queue;
+  useLayoutEffect(() => {
+    return unsent.observe((current) => {
+      const seq = source.timelinePosition(id);
+      if (seq === undefined || current.queue.count !== entries.length) return undefined;
+      if (entries.length && (queue.failure || current.queue.version !== queue.version))
+        return undefined;
+      return { seq, queue: entries.map(({ id }) => id) };
+    });
+  }, [unsent, source, id, entries, queue.failure, queue.version]);
   const editNewest = useRef<(() => boolean) | null>(null);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const inFlight = useRef(new Set<string>());
