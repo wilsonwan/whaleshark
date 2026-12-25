@@ -509,7 +509,7 @@ export function inspectServers(
     if (!access) {
       const value: unknown = headers[0]?.value;
       if (
-        name !== "whaleshark" ||
+        !/^whaleshark(?:[0-9a-f]{20})?$/u.test(name) ||
         !/^http:\/\/127\.0\.0\.1:\d+\/mcp$/u.test(url) ||
         typeof value !== "string" ||
         !/^Bearer [a-zA-Z0-9_-]{43}$/u.test(value)
@@ -552,14 +552,20 @@ async function playMcp(player: StandInPlayer, script: string): Promise<StandInOu
   let waiting: Promise<string | undefined> | undefined;
   async function call(tool: string, rawInput: Record<string, unknown>) {
     const toolCallId = player.callId();
-    const name = "whaleshark__" + tool;
+    const checking = script === "check";
+    const name = checking ? "call_mcp_tool" : "whaleshark__" + tool;
+    const args = {
+      ServerName: player.handover?.report.names[0],
+      ToolName: tool,
+      Arguments: rawInput,
+    };
     await player.update({
       sessionUpdate: "tool_call",
       toolCallId,
       name,
       title: name,
-      kind: "other",
-      rawInput,
+      kind: checking ? "execute" : "other",
+      ...(checking ? { rawInput: args, args } : { rawInput }),
       status: "in_progress",
     });
     const result = await tools.call(tool, rawInput, { redacted: true });
@@ -581,7 +587,16 @@ async function playMcp(player: StandInPlayer, script: string): Promise<StandInOu
   }
   try {
     let answer;
-    if (script === "mcp-message") answer = await call("show_message", { text: "ACP message" });
+    if (script === "check") {
+      const text = /with text "([^"]+)"/u.exec(player.prompt)?.[1];
+      if (text) {
+        if (await call("show_message", { text })) answer = "done";
+      } else if (await call("find_tools", { query: "ask_for_secret" })) {
+        const value = await call("ask_for_secret", { label: "check" });
+        if (value) answer = String(value.length);
+      }
+    } else if (script === "mcp-message")
+      answer = await call("show_message", { text: "ACP message" });
     else if (script === "mcp-hold")
       answer = await call("keep_working", { minutes: 1, reason: "ACP build" });
     else {
@@ -971,6 +986,7 @@ export const standInScripts: Record<string, StandInScript> = {
   async check(player) {
     if (player.args[0] === "acp") {
       await player.update({ sessionUpdate: "usage_update", used: 4, size: 100 });
+      if (player.prompt.startsWith("Use Whaleshark ")) return playMcp(player, "check");
       if (player.prompt.startsWith("Run ")) return standInScripts["agy-command"]!(player);
       const path = /^Create a file named (.+?)(?: in this folder|$)/u.exec(player.prompt)?.[1];
       if (path) {

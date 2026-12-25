@@ -16,7 +16,7 @@ import { cx, fieldLook } from "../ui/classes";
 import { Dialog } from "../ui/Dialog";
 import { Select } from "../ui/Select";
 import { useCall } from "./act";
-import { agentIn, AgentLine, unable, useStartingAgent } from "./AgentLine";
+import { agentIn, AgentLine, coordinatorProblem, unable, useStartingAgent } from "./AgentLine";
 import { BasicFields, check, type Basics, type Problems } from "./Fields";
 import { Failure } from "./rows";
 import type { Missions } from "../sessions";
@@ -104,7 +104,13 @@ function NewMissionDialog({
   const tooLong = Array.from(rules).length > missionLimits.rules;
   async function start() {
     const lacking = {
-      coordinator: unable(leader, true),
+      coordinator: coordinatorProblem(
+        leader,
+        mode,
+        projects.find((project) => project.id === folders[0])?.startMode ??
+          state?.settings?.defaultPermissionMode ??
+          null,
+      ),
       worker: unable(agentIn(from, works), false),
     };
     const found: Problems = {
@@ -187,7 +193,10 @@ function NewMissionDialog({
             from={from}
             value={leads}
             error={problems.coordinator}
-            onChange={setCoordinator}
+            onChange={(next) => {
+              setCoordinator(next);
+              report(({ coordinator: _, ...rest }) => rest);
+            }}
           />
           <WorkFields
             value={{ ...work, worker: works }}
@@ -201,7 +210,10 @@ function NewMissionDialog({
               className="w-auto! max-w-72!"
               items={[{ value: "", label: "Default" }, ...modeItems(leader?.modes ?? [])]}
               value={mode ?? ""}
-              onValueChange={(next) => setMode(isPermissionMode(next) ? next : undefined)}
+              onValueChange={(next) => {
+                setMode(isPermissionMode(next) ? next : undefined);
+                report(({ coordinator: _, ...rest }) => rest);
+              }}
             />
           </Line>
           <label className="flex flex-col gap-1.5">

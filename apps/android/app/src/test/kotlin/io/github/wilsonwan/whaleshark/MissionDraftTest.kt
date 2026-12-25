@@ -4,6 +4,9 @@ import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.MissionAgent
 import io.github.wilsonwan.whaleshark.protocol.MissionLimits
+import io.github.wilsonwan.whaleshark.protocol.ModeEnforcer
+import io.github.wilsonwan.whaleshark.protocol.OfferedMode
+import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -21,7 +24,7 @@ class MissionDraftTest {
         }
 
     private fun MissionDraft.field(agent: (String) -> Agent? = { READY }) =
-        missionProblem(plan(fake, fake), before, agent)?.field
+        missionProblem(plan(fake, fake), before, agent = agent)?.field
 
     private companion object {
         val READY = agent(AgentState.READY)
@@ -52,10 +55,28 @@ class MissionDraftTest {
             MissionField.COORDINATOR,
             draft().field { agent(AgentState.READY, tools = false) },
         )
+        assertTrue(
+            missionProblem(draft().plan(fake, fake), null) { agent(AgentState.READY, false) }
+                ?.message
+                .orEmpty()
+                .contains("manage parts and start sessions")
+        )
         val worker = draft().apply { worker = MissionAgent("other") }
         assertEquals(MissionField.WORKER, worker.field { id -> READY.takeIf { id == "fake" } })
         assertTrue(MissionField.WORKER.folded)
         assertFalse(MissionField.FOLDERS.folded)
+    }
+
+    @Test
+    fun aCoordinatorThatCannotAskNeedsAnExplicitChoice() {
+        val offers = listOf(OfferedMode(PermissionMode.ACCEPT_EDITS, ModeEnforcer.AGENT))
+        val agent = READY.copy(permissionModes = offers, tools = true)
+        val plan = draft().plan(fake, fake)
+        fun problem(mode: PermissionMode?) =
+            missionProblem(plan.copy(mode = mode), null, "ask") { agent }
+        assertEquals(MissionField.COORDINATOR, problem(null)?.field)
+        assertEquals(MissionField.COORDINATOR, problem(PermissionMode.ASK)?.field)
+        assertNull(problem(PermissionMode.ACCEPT_EDITS))
     }
 
     @Test

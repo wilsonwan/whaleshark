@@ -4,6 +4,8 @@ import { currentView, getHistory, renderApp, showView } from "../test/app";
 import { createMockSource, project, session, useFakeClock } from "../test/sessions";
 import { showSession } from "../sessions";
 import { restoreRealTimers } from "../test/timers";
+import { sampleAgents } from "../sessions/mock";
+import { coordinatorProblem, unable } from "./AgentLine";
 import { friendsSource, missionId } from "../test/missions";
 
 beforeEach(() => useFakeClock());
@@ -132,6 +134,21 @@ test("on a narrow window the overview is behind a button that counts what needs 
   expect(await screen.findByText("14 of 19 parts done")).toBeTruthy();
   await user.click(button("Chat"));
   expect(screen.getByText(/^Joining works now/)).toBeTruthy();
+});
+
+test("coordination needs project tools and compatible permissions, regardless of the agent's name", () => {
+  const agent = {
+    ...sampleAgents[0]!,
+    name: "Example",
+    tools: true,
+    modes: sampleAgents[0]!.modes!.slice(1),
+  };
+  expect(coordinatorProblem(agent, undefined, "ask")).toContain("Choose a permission level");
+  expect(coordinatorProblem(agent, "ask", "full-access")).toContain("Choose a permission level");
+  expect(coordinatorProblem(agent, "accept-edits", "ask")).toBeUndefined();
+  const worker = { ...agent, tools: false };
+  expect(coordinatorProblem(worker, undefined, null)).toContain("manage parts and start sessions");
+  expect(unable(worker, false)).toBeUndefined();
 });
 
 test("a new project needs a title, a goal and a folder, and starts at once", async () => {

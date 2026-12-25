@@ -94,7 +94,7 @@ function listing(
               },
       },
     }),
-    tools: false,
+    tools: hooks === antigravity,
     canWriteTitles: false,
     permissionModes: [
       ...(hooks === antigravity

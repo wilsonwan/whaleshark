@@ -733,7 +733,7 @@ test.concurrent.for(["base", "approvals", "unknown"])(
       executable(join(home, "env"), 'exec /usr/bin/env "$@"');
       executable(
         join(home, "agy"),
-        `exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" ${acpStandInVersion} 0 resume,close,check,image,record-model "$@"`,
+        `exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" ${acpStandInVersion} 0 resume,close,check,http,image,record-model "$@"`,
       );
       const lines: string[] = [];
       const selected = scenario === "unknown" ? "unknown" : "claude-sonnet-5-5";
@@ -751,6 +751,8 @@ test.concurrent.for(["base", "approvals", "unknown"])(
         out: (line) => lines.push(line),
         timing: { turnMs: 8000, stopMs: 4000 },
         answer: async ({ details }) => {
+          if (details.kind === "secret" && details.label === "check")
+            return { kind: "secret", value: "disposable123" };
           if (details.kind !== "approval") throw new Error("Unexpected question");
           return {
             kind: "approval",

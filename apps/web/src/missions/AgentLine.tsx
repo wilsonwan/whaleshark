@@ -1,3 +1,4 @@
+import { startingMode, type PermissionMode } from "../permissions";
 import type { MissionAgent } from "@whaleshark/protocol";
 import { ComposerPicker, startingChoice, useModelsOf, usePreset } from "../new-session";
 import { useListAgentsWhenShown, useOfferedAgents } from "../new-session";
@@ -33,8 +34,20 @@ export const unable = (agent: Agent | undefined, coordinates: boolean) =>
     : agent.state !== "ready"
       ? `${agent.name} is not ready.`
       : coordinates && agent.tools === false
-        ? `${agent.name} cannot coordinate.`
+        ? `${agent.name} can’t use Whaleshark’s tools to manage parts and start sessions.`
         : undefined;
+
+export function coordinatorProblem(
+  agent: Agent | undefined,
+  mode: PermissionMode | undefined,
+  preferred: string | null,
+) {
+  const problem = unable(agent, true);
+  if (problem || !agent?.modes?.length) return problem;
+  const offered = agent.modes.map((offer) => offer.mode);
+  if (mode ? !offered.includes(mode) : !startingMode(offered, preferred))
+    return `Choose a permission level that ${agent.name} offers.`;
+}
 
 export function AgentLine({
   label,
