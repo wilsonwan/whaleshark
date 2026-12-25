@@ -151,15 +151,28 @@ describe("the Android devices of a computer", () => {
       await until(() => told.at(-1)!.setup === undefined, "the end of the installation");
       expect(told.at(-1)).toMatchObject({
         devices: [{ name: "Phone", version: "17", state: "off", settings: { size: "phone" } }],
-        emulators: { versions: ["17"] },
+        emulators: { versions: ["17"], hasMoreVersions: true },
+      });
+      const older = await platform.setup.offer("15");
+      await platform.setup.install(older.offer, { size: "tablet", version: "15" });
+      await until(() => told.at(-1)!.devices.length > 1, "the emulator with the other Android");
+      expect(told.at(-1)).toMatchObject({
+        devices: [{ name: "Phone" }, { name: "Tablet", version: "15", state: "off" }],
+        emulators: { versions: ["17", "15"] },
       });
       const sdk = join(folder, "tools", "sdk");
       expect(await findEmulator({}, folder, sdk)).toBe(join(sdk, "emulator", "emulator"));
       expect(existsSync(join(sdk, "platform-tools"))).toBe(false);
       const own = join(folder, "emulators");
-      const avd = readdirSync(own).find((name) => name.endsWith(".avd"))!;
-      expect(readFileSync(join(own, avd, "config.ini"), "utf8")).toContain(
-        `image.sysdir.1=${sdk}/system-images/android-37.2/google_apis/x86_64/\n`,
+      const systems = readdirSync(own)
+        .filter((name) => name.endsWith(".avd"))
+        .map((name) => readFileSync(join(own, name, "config.ini"), "utf8"))
+        .map((config) => /^image\.sysdir\.1=(.*)$/m.exec(config)?.[1]);
+      expect(new Set(systems)).toEqual(
+        new Set([
+          `${sdk}/system-images/android-35/google_apis/x86_64/`,
+          `${sdk}/system-images/android-37.2/google_apis/x86_64/`,
+        ]),
       );
       expect(existsSync(join(folder, "Android"))).toBe(false);
       stop();

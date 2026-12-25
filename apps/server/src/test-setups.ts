@@ -366,6 +366,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "sessions.restoreQueued": noSessions,
     "sessions.rename": noSessions,
     "sessions.pin": noSessions,
+    "sessions.keep": noSessions,
     "sessions.snooze": noSessions,
     "sessions.goOn": noSessions,
     "sessions.archive": noSessions,
@@ -463,6 +464,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "devices.create": noDevices,
     "devices.change": noDevices,
     "devices.delete": noDevices,
+    "devices.moreVersions": noDevices,
     "devices.toolsOffer": noDevices,
     "devices.installTools": noDevices,
     "devices.cancelTools": noDevices,
@@ -1476,10 +1478,9 @@ export const testSetups: Record<string, ServerSetup> = {
       locate: () => acpStandIn({ capabilities: ["resume", "close", "conversation"] }),
     }),
   ]),
-  "acp-conversation": withScaledClock((clock) => [
+  "acp-conversation": withAdapters([
     acpAdapter(conversationHooks, {
       versions: acpVersions,
-      clock,
       locate: () =>
         acpStandIn({ capabilities: ["resume", "close", "conversation", "delete", "image"] }),
     }),

@@ -52,6 +52,7 @@ sealed interface SetupState {
         val status: Status?,
         val message: String?,
         val idle: Idle,
+        val idleToRollBack: Idle,
         val confirmation: String?,
     ) : SetupState {
         val facts

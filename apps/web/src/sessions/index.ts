@@ -69,7 +69,7 @@ export {
 export { showDetails, useAskedDetails } from "./details";
 export { Dot, sentenceOf, states, stateText, TitleText } from "./look";
 export { useMinuteClock } from "./minute-clock";
-export { openSession } from "./open";
+export { openSession, showSession } from "./open";
 export { whenListed } from "./when-listed";
 export {
   appFailures,
@@ -87,6 +87,8 @@ export {
 export { linkedPullColor, pullRequestIcons, pullRequestLook } from "./pull-request-look";
 export { hasFeature, ready } from "./ready";
 export { newKey } from "./message-key";
+export { ownSessions } from "./owner";
+export { openRuns, runOf, runState, type RunState } from "./runs";
 export { matchingSessions, type SessionMatch } from "./search";
 export { timelineItem } from "./server-items";
 export { families, type Families, runningBelow, sessionTitle } from "./subagents";

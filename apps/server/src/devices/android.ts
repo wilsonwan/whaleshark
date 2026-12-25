@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import type { Readable } from "node:stream";
-import type { Device } from "@whaleshark/protocol";
+import type { Device, EmulatorSettings } from "@whaleshark/protocol";
 import type { SessionClock } from "../timeline.ts";
 import { Adb, AdbRefused, AdbUnreachable, type TrackedDevice } from "./adb.ts";
 import { titleOf } from "./android-avds.ts";
@@ -38,6 +38,7 @@ import {
   type DeviceLogWish,
   type DevicePlatform,
   type DevicesChanged,
+  type FoundEmulators,
   type DeviceScreen,
   type OpenTarget,
   type Photo,
@@ -122,7 +123,8 @@ export class Android implements DevicePlatform {
         this.#hasAdb ||= (await this.#findAdb()) !== undefined;
         return this.#missing();
       },
-      installed: (isForEmulators) => this.#installed(isForEmulators),
+      versions: () => this.emulators.found?.versions ?? [],
+      installed: (isForEmulators, emulator) => this.#installed(isForEmulators, emulator),
     });
     if (videoProgram)
       this.video = (device: string, quality: VideoQuality, sink: VideoSink) =>
@@ -146,13 +148,20 @@ export class Android implements DevicePlatform {
     return [...(this.#hasAdb ? [] : (["adb"] as const)), ...this.emulators.missing];
   }
 
-  /** The first emulator, so that there is one to start. */
-  async #installed(isForEmulators: boolean): Promise<void> {
+  /** Makes the emulator that it was for, or the first one, so that there is one to start. */
+  async #installed(isForEmulators: boolean, wanted?: EmulatorSettings): Promise<void> {
     const { emulators } = this;
     await emulators.look();
     const version = emulators.found?.versions?.[0];
-    if (isForEmulators && !emulators.avds.length && version)
+    if (wanted) await emulators.create(wanted);
+    else if (isForEmulators && !emulators.avds.length && version)
       await emulators.create({ size: "phone", version });
+  }
+
+  #foundEmulators(): FoundEmulators | undefined {
+    const { found } = this.emulators;
+    const canMake = found?.versions?.length && !found.problem;
+    return canMake && this.setup.hasMoreVersions ? { ...found, hasMoreVersions: true } : found;
   }
 
   #serialOf(device: string): string {
@@ -274,7 +283,7 @@ export class Android implements DevicePlatform {
     let timer: unknown;
     let tools: PlatformTools | undefined;
     const tellWith = (devices: Device[]) => {
-      if (tools) changed(tools, devices, emulators.found, this.setup.state(this.#missing()));
+      if (tools) changed(tools, devices, this.#foundEmulators(), this.setup.state(this.#missing()));
     };
 
     const asking = new Set<string>();

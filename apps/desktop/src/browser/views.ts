@@ -413,6 +413,7 @@ export function browsers(
     );
     const view = isolatedView(partition);
     const wc = (row.wc = view.webContents);
+    let failed: number | undefined;
     guard(
       wc,
       (url) => allowed(row, url),
@@ -502,7 +503,7 @@ export function browsers(
       if (!main || code === -3 || !current(row)) return;
       const refused = row.state === "blocked" && !allowed(row, url);
       if (!refused && row.pending !== url) return;
-      const load = row.load;
+      const load = (failed = row.load);
       setImmediate(() => {
         if (load !== row.load || !current(row) || wc.getURL() !== url) return;
         if (!refused && row.pending !== url) return;
@@ -512,6 +513,16 @@ export function browsers(
         } else
           end(row, row.state === "login" || row.state === "certificate" ? row.state : "failed");
       });
+    });
+    // Chromium tells of a download and of an empty answer only by this, and the page before it stays.
+    wc.on("did-stop-loading", () => {
+      if (!current(row) || row.state !== "loading" || wc.isLoadingMainFrame()) return;
+      if ([row.committed, failed].includes(row.load)) return;
+      if (!row.address || wc.getURL() !== row.address || !allowed(row, row.address)) return;
+      row.pending = undefined;
+      clearTimeout(row.timer);
+      row.state = "loaded";
+      send(row);
     });
     loadAddress(row, wc, row.choice.url.href);
   }

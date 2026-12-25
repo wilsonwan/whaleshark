@@ -72,6 +72,17 @@ test("every licence of what is chosen is among the terms once", () => {
   expect(terms).toBe(`${licences["android-sdk-license"]}\n\n${licences[arm]}`);
 });
 
+test("each version of Android is listed once, and can be had", () => {
+  expect(google.versions(linux)).toEqual([
+    { version: "17", download: "x37.2.zip".length },
+    { version: "16", download: "x36.zip".length },
+  ]);
+  expect(google.versions(mac).map(({ version }) => version)).toEqual(["17"]);
+  expect(google.versions({ platform: "win32", arch: "x64" })).toEqual([]);
+  expect(google.tools(["system"], linux, "16").packages[0]!.file).toBe("x36.zip");
+  expect(() => google.tools(["system"], linux, "12")).toThrow(NoCatalogue);
+});
+
 test("a computer for which Google has nothing, and lists that lack something, are said", () => {
   expect(() => google.tools(["adb"], { platform: "linux", arch: "arm64" })).toThrow(NoCatalogue);
   const empty = new AndroidCatalogue([{ files: "https://example.com/", text: "<html>" }]);

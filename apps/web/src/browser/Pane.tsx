@@ -202,7 +202,7 @@ export function Pane({
             className="min-w-0 flex-1"
             onSubmit={(e) => {
               e.preventDefault();
-              void submit(written);
+              void submit(written.trim());
             }}
           >
             <Input

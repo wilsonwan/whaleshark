@@ -37,9 +37,13 @@ internal fun directory(
         )
         .jsonObject
 
-internal fun protocol(version: String = "1.0.0", major: Long = 1) =
+internal fun protocol(
+    version: String = "1.0.0",
+    major: Long = 1,
+    features: List<String> = emptyList(),
+) =
     ScriptedServer().apply {
-        greeting = Hello(major, emptyList(), AppInfo("server", version))
+        greeting = Hello(major, features, AppInfo("server", version))
         answer = { Reply.Success(it.id, directory(1)) }
     }
 

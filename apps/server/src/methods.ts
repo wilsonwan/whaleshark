@@ -866,6 +866,7 @@ function serverHandlers(
     devices,
     clock: sessionClock,
     folder: async (session) => (await gitTargets.workingFolder({ session })).path,
+    computer: () => parts.machine.shown.name,
   });
   parts.onStop(() => devices.stop());
   const cleanup = new WorktreeCleanup({
@@ -1223,6 +1224,7 @@ function serverHandlers(
           schedules,
           underway,
         ].some(({ busy }) => busy) || (await terminals.busy()),
+      midStep: sessions.midStep,
     }),
     ...createTerminalHandlers(terminals),
     ...createDeviceHandlers(devices, sessions.builds),
@@ -1286,6 +1288,7 @@ function serverHandlers(
     "sessions.restoreQueued": (params) => sessions.restoreQueued(params),
     "sessions.rename": (params) => sessions.rename(params),
     "sessions.pin": (params) => sessions.pin(params),
+    "sessions.keep": (params) => sessions.keep(params),
     "sessions.snooze": (params) => sessions.snooze(params),
     "sessions.goOn": (params) => sessions.goOn(params),
     "sessions.archive": (params) => sessions.archive(params),

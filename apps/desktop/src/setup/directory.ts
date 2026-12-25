@@ -235,7 +235,7 @@ export class Directory {
     return (
       reply.outcome === "result" &&
       reply.connection === this.#connection &&
-      this.activity === "idle" &&
+      this.activity !== "unknown" &&
       !this.#pending
     );
   }

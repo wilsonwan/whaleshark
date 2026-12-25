@@ -24,7 +24,12 @@ function setup(...devices: Device[]) {
     ...roomy(),
   });
   onTestFinished(() => all.stop());
-  const agent = new AgentDevices({ devices: all, clock, folder: async () => folder });
+  const agent = new AgentDevices({
+    devices: all,
+    clock,
+    folder: async () => folder,
+    computer: () => "office",
+  });
   const approve = vi.fn(async (_device: Device, _item?: ScreenItem) => false);
   const check = vi.fn();
   const call = { session: "one", signal: new AbortController().signal, approve, check };

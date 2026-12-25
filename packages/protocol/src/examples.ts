@@ -782,6 +782,11 @@ const hubExamples = {
         message: "No SSH server is running on Kiln. Run this command there, then try again.",
         command: "sudo systemctl enable --now ssh",
       },
+      {
+        state: "failed",
+        message: "The SSH server on Kiln takes no new connections for a moment.",
+        waitMs: 15000,
+      },
     ],
   },
   "hub.join": {
@@ -1731,7 +1736,7 @@ const scheduleDirectory = [
         kind: "session",
         id: otherSessionId,
         seq: 35,
-        data: { ...sessionData("working"), startedBy: sessionId, schedule: scheduleId },
+        data: { ...sessionData("working"), startedBy: sessionId, schedule: scheduleId, kept: true },
       },
     ],
   },
@@ -1871,7 +1876,7 @@ const projectsAdd = {
   ],
 };
 
-const serverActivity = { params: [{}], result: [{ busy: false }, { busy: true }] };
+const serverActivity = { params: [{}], result: [{ busy: false }, { busy: true, midStep: true }] };
 
 const foldersRepositories = {
   params: [{}, { place: "windows" }],
@@ -2756,6 +2761,14 @@ const sessionsPin = {
   result: [{}],
 };
 
+const sessionsKeep = {
+  params: [
+    { session: sessionId, kept: true },
+    { session: sessionId, kept: false },
+  ],
+  result: [{}],
+};
+
 const sessionsSnooze = {
   params: [
     { session: sessionId, until: 1765522800000 },
@@ -3115,6 +3128,21 @@ const readApproval = {
   reads: "/home/ada/types/zod.d.ts",
   outside: true,
   choices: [{ ...allowOnce, reach: "once" }, deny],
+};
+
+const toolsApproval = {
+  kind: "approval",
+  title: "Install the Android tools on office?",
+  asks: "Install the Android tools on office?",
+  more: "This accepts Google’s terms: https://developer.android.com/studio/terms",
+  reason:
+    "To run apps, office needs Google’s emulator. This happens once: 2.9 GB to download, about 14 GB on the disk.",
+  subject: { kind: "tool", name: "device_install_tools", input: null },
+  installs: "device-tools",
+  choices: [
+    { id: "accept", label: "Accept and install", allows: true },
+    { id: "later", label: "Not now", allows: false },
+  ],
 };
 
 const editsApproval = { ...editApproval, asks: "Edit 2 files?", edits: true };
@@ -3510,6 +3538,13 @@ export const itemExamples: readonly unknown[] = [
     kind: "request",
     request: "c8d2e6f0-5a7c-4d9e-8f1a-6b8c0d2e4f5a",
     details: editsApproval,
+    outcome: "open",
+  },
+  {
+    ...envelope(376),
+    kind: "request",
+    request: "d9e3f7a1-6b8d-4e0f-9a2b-7c9d1e3f5a6b",
+    details: toolsApproval,
     outcome: "open",
   },
   {
@@ -5389,6 +5424,16 @@ const deviceLists = [
   {
     tools: "ready",
     devices: [],
+    emulators: { atOnce: 1, memory: 34359738368, versions: ["17"], hasMoreVersions: true },
+    setup: {
+      for: "emulators",
+      version: "15",
+      progress: { received: 402653184, total: 1589934592, secondsLeft: 100 },
+    },
+  },
+  {
+    tools: "ready",
+    devices: [],
     emulators: { atOnce: 3, memory: 8589934592, problem: "kvm-closed", isSlow: true },
   },
   { tools: "missing", devices: [], setup: { for: "emulators" } },
@@ -5458,8 +5503,12 @@ const deviceExamples = {
     result: [{ device: "emulator-5554" }],
   },
   "devices.detach": { params: [{ transfer: 2147483650 }], result: [{}] },
-  "devices.toolsOffer": {
+  "devices.moreVersions": {
     params: [{}],
+    result: [{ versions: [{ version: "15", download: 1589934592 }] }, { versions: [] }],
+  },
+  "devices.toolsOffer": {
+    params: [{}, { version: "15" }],
     result: [
       {
         offer: "5d41402abc4b2a76",
@@ -5469,7 +5518,13 @@ const deviceExamples = {
       },
     ],
   },
-  "devices.installTools": { params: [{ offer: "5d41402abc4b2a76" }], result: [{}] },
+  "devices.installTools": {
+    params: [
+      { offer: "5d41402abc4b2a76" },
+      { offer: "5d41402abc4b2a76", emulator: { size: "tablet", version: "15", memory: 4 } },
+    ],
+    result: [{}],
+  },
   "devices.cancelTools": { params: [{}], result: [{}] },
   "builds.read": {
     params: [{ build: buildItem.build, offset: 1048576, length: 262144, transfer: 2147483651 }],
@@ -6423,6 +6478,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.restoreQueued", 817, sessionsRestoreQueued.params),
     ...requests("sessions.rename", 1000, sessionsRename.params),
     ...requests("sessions.pin", 1010, sessionsPin.params),
+    ...requests("sessions.keep", 1015, sessionsKeep.params),
     ...requests("sessions.snooze", 1020, sessionsSnooze.params),
     ...requests("sessions.goOn", 1025, sessionsGoOn.params),
     ...requests("sessions.archive", 1030, sessionsArchive.params),
@@ -6621,6 +6677,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(812, sessionsEditQueued.result),
     ...replies(1000, sessionsRename.result),
     ...replies(1010, sessionsPin.result),
+    ...replies(1015, sessionsKeep.result),
     ...replies(1020, sessionsSnooze.result),
     ...replies(1025, sessionsGoOn.result),
     ...replies(1030, sessionsArchive.result),
@@ -7764,6 +7821,7 @@ export const methodExamples: Record<
   "sessions.restoreQueued": sessionsRestoreQueued,
   "sessions.rename": sessionsRename,
   "sessions.pin": sessionsPin,
+  "sessions.keep": sessionsKeep,
   "sessions.snooze": sessionsSnooze,
   "sessions.goOn": sessionsGoOn,
   "sessions.archive": sessionsArchive,

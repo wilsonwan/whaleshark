@@ -34,6 +34,7 @@ import { recordReceiverFeature } from "./record-receiver.ts";
 import { projectChoicesFeature } from "./project-choices.ts";
 import { projectPlacesFeature } from "./project-places.ts";
 import { sharedProjectsFeature } from "./shared-projects.ts";
+import { keepRunsFeature } from "./sessions.ts";
 import { sideChatsFeature } from "./side-chats.ts";
 import { terminalReadFeature } from "./terminals.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
@@ -51,6 +52,7 @@ export const gitFoldersFeature = "git-folders";
 export const queueEditsFeature = "queue-edits";
 export const sayInsteadFeature = "say-instead";
 export const goOnFeature = "go-on";
+export const sessionsGoOnFeature = "sessions-go-on";
 export const messageKeysFeature = "message-keys";
 export const changedVariablesFeature = "changed-variables";
 export const changedSettingsFeature = "changed-settings";
@@ -108,10 +110,12 @@ export const supportedFeatures: readonly string[] = [
   fileNamesFeature,
   messageKeysFeature,
   goOnFeature,
+  sessionsGoOnFeature,
   projectPlacesFeature,
   skillsFeature,
   projectChoicesFeature,
   goingBackFeature,
+  keepRunsFeature,
 ];
 
 /**
@@ -162,6 +166,8 @@ export const androidAppName = "whaleshark-android";
  * `queue-edits`: it changes a queued message in its place with `sessions.editQueued`.
  * `say-instead`: an answer that refuses an approval may carry what to do instead.
  * `go-on`: `sessions.goOn` continues one session after its usage limit resets.
+ * `sessions-go-on`: it writes down what a stop cuts off, so that every session goes on after a
+ * restart, and an update need not wait for the sessions.
  * `message-keys`: `sessions.send` takes `key`, so that a message sent twice arrives once.
  * `changed-variables`: `projects.setVariables` takes `changed`, so that two apps can change
  * different variables at once. `changed-settings`: `settings.update` takes `changed` for its lists.
@@ -204,6 +210,7 @@ export const androidAppName = "whaleshark-android";
  * icon, with `projects.setChoices` and `projects.icons`.
  * `going-back`: it answers `sessions.points`, `sessions.goBack`, `sessions.undoGoBack` and
  * `sessions.copy`, and `sessions.send` takes `replaces`.
+ * `keep-runs`: `sessions.keep` puts a session that a run started among the sessions of the person.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -268,10 +275,12 @@ export const serverFeatures: readonly string[] = [
   buildFilesFeature,
   fileNamesFeature,
   goOnFeature,
+  sessionsGoOnFeature,
   projectPlacesFeature,
   skillsFeature,
   projectChoicesFeature,
   goingBackFeature,
+  keepRunsFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

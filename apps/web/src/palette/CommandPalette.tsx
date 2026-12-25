@@ -36,6 +36,9 @@ import {
   openSessionAt,
   type SessionMatch,
   joinProjects,
+  families,
+  ownSessions,
+  runOf,
 } from "../sessions";
 import { openedSession } from "../sessions/current";
 import { newSessionTitle, TitleText } from "../sessions";
@@ -178,6 +181,10 @@ function ItemContent({ item, several }: { item: PaletteItem; several: boolean })
     );
   }
   const { session } = item.kind === "inside" ? item.place : item;
+  const badge =
+    item.kind === "session"
+      ? item.badge
+      : runOf(session, families(state?.sessions)) && ("Automation" as const);
   const known = state?.machines.find((m) => m.id === session.machine);
   const summary = known && directorySummary(known);
   const machine = known && (several || summary?.tone !== "connected") ? known : undefined;
@@ -192,7 +199,7 @@ function ItemContent({ item, several }: { item: PaletteItem; several: boolean })
         </span>
         {item.kind === "inside" ? <FoundLine line={item.place.line} /> : null}
       </span>
-      {item.kind === "session" && item.badge ? <Badge>{item.badge}</Badge> : null}
+      {badge ? <Badge>{badge}</Badge> : null}
       {machine && (
         <Detail>
           {place}
@@ -346,7 +353,9 @@ export function CommandPalette() {
     }
   } else if (!text && !commandsOnly) {
     const listed = byLastActivity(
-      (state?.sessions ?? []).filter(({ archivedAt, parent }) => archivedAt === null && !parent),
+      ownSessions(state?.sessions).filter(
+        ({ archivedAt, parent }) => archivedAt === null && !parent,
+      ),
     );
     const recent = recentSessions(listed, openedSessions(), current);
     if (recent.length)

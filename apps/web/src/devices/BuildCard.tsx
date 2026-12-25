@@ -1,15 +1,13 @@
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useState } from "react";
 import { type BuildItem, buildsFeature, type Device, type DeviceList } from "@whaleshark/protocol";
 import { ChevronDown, LoaderCircle, Package, Smartphone, Tablet } from "lucide-react";
-import { connectionId, hasFeature, useConnection, type Outcome } from "../sessions";
 import { showToolsTab } from "../shell";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";
 import { chooseDevice, DevicesSession } from "./chosen";
-import { useDeviceSource } from "./context";
-import type { DevicePort } from "./source";
+import { useDevicePort, useDevices } from "./port";
 import { placeOf } from "./words";
 
 const endings = {
@@ -24,23 +22,6 @@ const tellingDevice = (list: DeviceList | undefined, build: string) =>
   list?.devices
     .filter((device) => device.build?.id === build)
     .sort((a, b) => firstOf.indexOf(a.build!.state) - firstOf.indexOf(b.build!.state))[0];
-
-function usePort(isReady: boolean): DevicePort | undefined {
-  const source = useDeviceSource();
-  const status = useConnection();
-  const connection = connectionId(status);
-  const isOffered = isReady && hasFeature(status, buildsFeature);
-  return useMemo(
-    () => (source && connection !== null && isOffered ? source(connection) : undefined),
-    [source, connection, isOffered],
-  );
-}
-
-function useDevices(port: DevicePort | undefined): DeviceList | undefined {
-  const [seen, setSeen] = useState<{ port: DevicePort; outcome: Outcome<DeviceList> }>();
-  useEffect(() => port?.watch((outcome) => setSeen({ port, outcome })), [port]);
-  return port && seen?.port === port && seen.outcome.ok ? seen.outcome.value : undefined;
-}
 
 function progressOf(device: Device, list: DeviceList): string {
   const { name, state, build, waitsFor } = device;
@@ -61,7 +42,7 @@ const canOpen = (list: DeviceList) => (device: Device) =>
 /** A build that the agent offers at `time`, with what it takes to try it. */
 export function BuildCard({ item, time }: { item: BuildItem; time: string }) {
   const session = useContext(DevicesSession);
-  const port = usePort(item.state === "ready");
+  const port = useDevicePort(buildsFeature, item.state === "ready");
   const list = useDevices(port);
   const [isAsking, setAsking] = useState(false);
   const [refusal, setRefusal] = useState<string>();

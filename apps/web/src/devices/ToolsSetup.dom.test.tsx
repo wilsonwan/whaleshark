@@ -1,10 +1,10 @@
-import type { DeviceSetup, MethodName } from "@whaleshark/protocol";
-import { act, screen, waitFor } from "@testing-library/react";
+import { inSize, type DeviceSetup, type MethodName } from "@whaleshark/protocol";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test } from "vite-plus/test";
 import { resetToolTabs } from "../test/app";
 import { openDeviceTab, startApp } from "../test/devices";
 import { flush, result } from "../test/server";
-import { inSize, timeLeft } from "./words";
+import { timeLeft } from "./words";
 
 const offer = {
   offer: "offer-1",
@@ -131,4 +131,98 @@ test("sizes and times are short", () => {
   expect(inSize(3_000_000, 9_571_024)).toBe("3 of 10 MB");
   expect(inSize(10_041_671_101)).toBe("10 GB");
   expect([20, 240, 7_300].map(timeLeft)).toEqual(["1 min left", "4 min left", "2 h left"]);
+});
+
+const memory = 32 * 1024 ** 3;
+const ready = {
+  tools: "ready" as const,
+  devices: [],
+  emulators: { atOnce: 1, memory, versions: ["17"], hasMoreVersions: true as const },
+};
+
+test("a new emulator can have an Android that is installed first", async () => {
+  const at = await start(["devices", "device-make", "device-tools"]);
+  await at.list(ready);
+  await at.user.click(screen.getByRole("button", { name: "New emulator" }));
+  await screen.findByRole("dialog", { name: "New emulator" });
+  await at.user.click(screen.getByRole("button", { name: "Tablet" }));
+  expect(at.requests("devices.moreVersions")).toHaveLength(0);
+  await at.user.click(screen.getByRole("combobox", { name: "Android" }));
+  await screen.findByText("Looking for others");
+  await at.reply(
+    "devices.moreVersions",
+    result({ versions: [{ version: "15", download: 1_600_000_000 }] }),
+  );
+  await at.user.click(await screen.findByRole("option", { name: /15.*1\.6 GB to download/ }));
+
+  await waitFor(() => expect(at.requests("devices.toolsOffer")).toHaveLength(1));
+  expect(at.requests("devices.toolsOffer")[0]!.params).toEqual({ version: "15" });
+  await at.reply("devices.toolsOffer", result({ ...offer, download: 1_600_000_000 }));
+  screen.getByText(/Android 15 is not on this computer yet\. This happens once: 1\.6 GB/);
+  expect(screen.queryByRole("button", { name: "Create and start" })).toBeNull();
+  await at.user.click(screen.getByRole("button", { name: "Accept and install" }));
+  expect(at.requests("devices.installTools")[0]!.params).toEqual({
+    offer: "offer-1",
+    emulator: { size: "tablet", version: "15" },
+  });
+  await at.reply("devices.installTools", result({}));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  const setup: DeviceSetup = { for: "emulators", version: "15" };
+  const progress = { received: 800_000_000, total: 1_600_000_000 };
+  await at.changed({ ...ready, setup: { ...setup, progress } });
+  screen.getByText("Installing Android 15");
+  screen.getByText("0.8 of 1.6 GB");
+  await at.changed({ ...ready, setup: { ...setup, problem: "The disk is full." } });
+  screen.getByText("Android 15: The disk is full.");
+});
+
+test("versions that cannot be asked for leave those that are there", async () => {
+  const at = await start(["devices", "device-make", "device-tools"]);
+  await at.list(ready);
+  await at.user.click(screen.getByRole("button", { name: "New emulator" }));
+  await at.user.click(await screen.findByRole("combobox", { name: "Android" }));
+  await at.reply("devices.moreVersions", refusal("Google’s list cannot be read now."));
+  screen.getByText("Google’s list cannot be read now.");
+  await at.user.click(screen.getByRole("option", { name: "17" }));
+  expect(screen.getByRole("button", { name: "Create and start" })).toBeTruthy();
+});
+
+test("a server that installs no other Android offers only those it has", async () => {
+  const at = await start(["devices", "device-make", "device-tools"]);
+  const { hasMoreVersions: _, ...emulators } = ready.emulators;
+  await at.list({ ...ready, emulators });
+  await at.user.click(screen.getByRole("button", { name: "New emulator" }));
+  await screen.findByRole("dialog", { name: "New emulator" });
+  expect(screen.queryByRole("combobox")).toBeNull();
+});
+
+test("the progress stands in the conversation while the agent waits for the tools", async () => {
+  const at = await start();
+  await at.list({ ...missing, setup: emulators });
+  const call = {
+    id: "t1",
+    seq: 1,
+    rev: 1,
+    time: 1,
+    kind: "tool",
+    status: "running",
+    duration: null,
+    tool: {
+      kind: "other",
+      name: "mcp__whaleshark__device_install_tools",
+      input: "{}",
+      summary: null,
+      output: null,
+      outputCut: false,
+    },
+  };
+  await at.timeline(call);
+  const conversation = screen.getByRole("region", { name: "Conversation" });
+  const progress = { received: 900_000_000, total: offer.download, secondsLeft: 240 };
+  await at.changed({ ...missing, setup: { ...emulators, progress } });
+  within(conversation).getByText("Installing the Android tools");
+  within(conversation).getByText("0.9 of 2.9 GB, 4 min left");
+  await at.changed({ ...missing, setup: emulators });
+  expect(within(conversation).queryByText("Installing the Android tools")).toBeNull();
 });

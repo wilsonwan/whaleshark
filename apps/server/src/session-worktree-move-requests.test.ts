@@ -96,7 +96,8 @@ describe("requests to move at turn end", () => {
   test.each(["cancel", "timeout"])(
     "%s during preflight cannot register a move on this or a later turn",
     async (reason) => {
-      const steps = steppedGit(["rev-parse"]);
+      const preflight = "--no-replace-objects rev-parse";
+      const steps = steppedGit([preflight]);
       const clock = new TestClock();
       const scene = await open({ environment: steps.environment, clock });
       const session = await inProject(scene);
@@ -106,7 +107,7 @@ describe("requests to move at turn end", () => {
       const controller = new AbortController();
       const { move } = toolsFor(scene, session);
       const call = move({}, controller.signal);
-      await waitForStep(steps, "rev-parse");
+      await waitForStep(steps, preflight);
       if (reason === "cancel") controller.abort();
       else {
         clock.advance(29999);
@@ -114,7 +115,7 @@ describe("requests to move at turn end", () => {
         clock.advance(1);
       }
       expect(await call).toHaveProperty("error");
-      steps.open("rev-parse");
+      steps.open(preflight);
       scene.agent.report({ type: "turn-ended", outcome: "done" });
       await scene.call("sessions.archive", { session, archived: true });
       expect(scene.logs.filter((line) => line.includes("session_move_to_worktree"))).toHaveLength(

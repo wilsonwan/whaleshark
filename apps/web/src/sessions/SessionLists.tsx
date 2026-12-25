@@ -46,6 +46,7 @@ import {
 import { useMinuteClock } from "./minute-clock";
 import { SessionCard } from "./SessionCard";
 import { useSessionFacts } from "./session-facts";
+import { ownerOf, ownSessions } from "./owner";
 import { arrange, folderOwner, sectionOf, sessionOrder, type Section, type Session } from "./model";
 import { joinProjects } from "./joined";
 import { openSession } from "./open";
@@ -319,9 +320,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const limits = limited(showOnly);
   const arranged = useMemo(() => {
     const all = arrange(
-      state?.sessions.filter(
-        (row) => !state.filter || row.machine === state.filter || row.state === "needs-you",
-      ) ?? [],
+      ownSessions(state?.sessions).filter(
+        (row) => !state?.filter || row.machine === state.filter || row.state === "needs-you",
+      ),
       now,
     );
     const shown = (rows: readonly Session[]) =>
@@ -337,6 +338,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       .map((held) => sessions.get(held.id) ?? held)
       .filter((session) => {
         if (seen.has(session.id) || sectionOf(session, now) !== "archived") return false;
+        if (ownerOf(session, tree)) return false;
         seen.add(session.id);
         return true;
       });

@@ -1,11 +1,13 @@
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import type { Device, EmulatorSettings, EmulatorSize } from "@whaleshark/protocol";
 import type { Outcome } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { SegmentedControl, type SegmentedOption } from "../ui/SegmentedControl";
+import { AndroidVersion } from "./AndroidVersion";
 import { TestingOnIt } from "./EmulatorRow";
 import type { DevicePort } from "./source";
+import { ReadTerms, sizeWords, useInstallation } from "./ToolsSetup";
 import type { DeviceUser } from "./use";
 
 const sizes: SegmentedOption<EmulatorSize>[] = [
@@ -30,6 +32,16 @@ const gigabytes: Record<Memory, EmulatorSettings["memory"]> = {
 /** As many as fit beside their label. */
 const maxShownVersions = 5;
 
+function Setting({ label, children }: { label: string; children: (labelId: string) => ReactNode }) {
+  const id = useId();
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1">
+      <span id={id}>{label}</span>
+      {children(id)}
+    </div>
+  );
+}
+
 function Choice<Value extends string>({
   label,
   ...control
@@ -39,18 +51,19 @@ function Choice<Value extends string>({
   value: Value;
   onValueChange: (value: Value) => void;
 }) {
-  const id = useId();
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1">
-      <span id={id}>{label}</span>
-      <SegmentedControl aria-labelledby={id} {...control} />
-    </div>
+    <Setting label={label}>
+      {(id) => <SegmentedControl aria-labelledby={id} {...control} />}
+    </Setting>
   );
 }
 
 export interface EmulatorDialogProps {
   port: DevicePort;
   versions: string[];
+  /** Whether the server can install others. */
+  hasMoreVersions: boolean;
+  computer: string;
   /** The emulator to change. Without it, a new one. */
   device: Device | undefined;
   /** Whose agent uses it. */
@@ -64,6 +77,8 @@ export interface EmulatorDialogProps {
 export function EmulatorDialog({
   port,
   versions,
+  hasMoreVersions,
+  computer,
   device,
   user,
   choose,
@@ -79,6 +94,11 @@ export function EmulatorDialog({
   const isRunning = device !== undefined && device.state !== "off";
   const shown = versions.slice(0, maxShownVersions);
   if (old && !shown.includes(old.version)) shown.push(old.version);
+  const hasToInstall = !device && !versions.includes(now.version);
+  const { offer, accept, ...installation } = useInstallation(port, now.version, hasToInstall);
+  const install = async () => {
+    if (await accept(now)) close();
+  };
 
   const wait = async (work: () => Promise<Outcome<unknown>>) => {
     setBusy(true);
@@ -142,9 +162,21 @@ export function EmulatorDialog({
                 Cancel
               </Button>
             </DialogClose>
-            <Button variant="primary" disabled={isBusy || isSame} onClick={() => void wait(save)}>
-              {device ? "Save" : "Create and start"}
-            </Button>
+            {!hasToInstall ? (
+              <Button variant="primary" disabled={isBusy || isSame} onClick={() => void wait(save)}>
+                {device ? "Save" : "Create and start"}
+              </Button>
+            ) : installation.hasFailed ? (
+              <Button onClick={installation.readAgain}>Try again</Button>
+            ) : (
+              <Button
+                variant="primary"
+                disabled={!installation.canAccept}
+                onClick={() => void install()}
+              >
+                Accept and install
+              </Button>
+            )}
           </>
         )
       }
@@ -157,12 +189,26 @@ export function EmulatorDialog({
             value={now.size}
             onValueChange={(size) => setSettings({ ...now, size })}
           />
-          <Choice
-            label="Android"
-            options={shown.map((value) => ({ value, label: value }))}
-            value={now.version}
-            onValueChange={(version) => setSettings({ ...now, version })}
-          />
+          {hasMoreVersions && !device ? (
+            <Setting label="Android">
+              {(id) => (
+                <AndroidVersion
+                  aria-labelledby={id}
+                  port={port}
+                  versions={versions}
+                  value={now.version}
+                  onValueChange={(version) => setSettings({ ...now, version })}
+                />
+              )}
+            </Setting>
+          ) : (
+            <Choice
+              label="Android"
+              options={shown.map((value) => ({ value, label: value }))}
+              value={now.version}
+              onValueChange={(version) => setSettings({ ...now, version })}
+            />
+          )}
           <Choice
             label="Memory"
             options={memories}
@@ -186,10 +232,24 @@ export function EmulatorDialog({
         {!isDeleting && isRunning && !isSame && (
           <p>{device.name} starts again with the new settings.</p>
         )}
+        {hasToInstall && (
+          <p>
+            Android {now.version} is not on {computer} yet. {offer && sizeWords(offer)}
+          </p>
+        )}
       </div>
-      {problem && (
+      {hasToInstall && offer && (
+        <div className="-ml-2.5">
+          <ReadTerms
+            terms={offer.terms}
+            canAccept={installation.canAccept}
+            accept={() => void install()}
+          />
+        </div>
+      )}
+      {(problem ?? installation.problem) && (
         <p role="alert" className="text-small text-error">
-          {problem}
+          {problem ?? installation.problem}
         </p>
       )}
     </Dialog>

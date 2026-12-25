@@ -9,7 +9,7 @@ Settings → About and the terminal explain why. Whaleshark still refuses an exp
 
 Choose **Install the server** to start a systemd user service at boot and add Whaleshark
 to the applications menu. **Settings → Connections → This computer** shows both versions
-and offers an update when the app carries a newer server. Wait for working sessions to finish.
+and offers an update when the app carries a newer server. Working sessions go on after it.
 
 To remove the app, close it and uninstall the service first.
 

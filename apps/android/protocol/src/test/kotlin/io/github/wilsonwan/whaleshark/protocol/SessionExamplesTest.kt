@@ -680,6 +680,8 @@ class SessionExamplesTest {
             "devices.change" -> changeEmulator(p.str("device"), emulatorSettings())
             "devices.delete" -> deleteEmulator(p.str("device"))
             "devices.setAtOnce" -> setEmulatorsAtOnce(p.num("count").toInt())
+            "devices.pair" -> pairPhone(p.str("code"), p["address"]?.jsonPrimitive?.content)
+            "devices.connect" -> connectPhone(p.str("address"))
             "files.list",
             "files.read",
             "files.search",
@@ -771,6 +773,7 @@ class SessionExamplesTest {
                     p["ultracode"]?.jsonPrimitive?.boolean,
                 )
             "sessions.rename" -> renameSession(session(), p.str("title"))
+            "sessions.keep" -> keepSession(session(), p.flag("kept"))
             "sessions.pin" -> pinSession(session(), p.flag("pinned"))
             "sessions.archive" -> archiveSession(session(), p.flag("archived"))
             "sessions.archived" ->
@@ -1111,6 +1114,7 @@ class SessionExamplesTest {
                 "sessions.restoreQueued",
                 "sessions.answer",
                 "sessions.rename",
+                "sessions.keep",
                 "sessions.pin",
                 "sessions.archive",
                 "sessions.archived",
@@ -1175,6 +1179,8 @@ class SessionExamplesTest {
                 "devices.change",
                 "devices.delete",
                 "devices.setAtOnce",
+                "devices.pair",
+                "devices.connect",
             ) + McpMethods.all.map { it.name }
         assertEquals(expected, SessionMethods.readers.keys)
         val plansOfSchedules = setOf(SessionMethods.createSchedule, SessionMethods.updateSchedule)
@@ -1351,6 +1357,11 @@ class SessionExamplesTest {
                     is Brought.Cloning -> assertEquals(raw.str("clone"), result.clone)
                     null -> assertEquals(JsonNull, raw["icon"])
                     is SetupRun -> compareFields(withWaiting(raw.obj("run")), result)
+                    is PhonePairing ->
+                        assertEquals(
+                            raw.str("state"),
+                            result.name.lowercase().replace('_', '-'),
+                        )
                     is String ->
                         assertEquals(
                             raw.str(

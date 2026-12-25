@@ -447,6 +447,15 @@ export const sessionsPinParamsSchema = z.object({
 
 export const sessionsPinResultSchema = z.object({});
 
+export const keepRunsFeature = "keep-runs";
+
+export const sessionsKeepParamsSchema = z.object({
+  session: entityIdSchema,
+  kept: z.boolean(),
+});
+
+export const sessionsKeepResultSchema = z.object({});
+
 /** The furthest a snooze reaches past now: 366 days, in milliseconds. */
 export const maxSnoozeMs = 366 * 24 * 60 * 60 * 1000;
 

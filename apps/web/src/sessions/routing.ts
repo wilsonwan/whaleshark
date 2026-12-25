@@ -76,6 +76,7 @@ export function routed(
       entity(params.session, (source, session) => source.watch({ ...params, session })),
     links: (method, params) =>
       entity(params.session, (source, session) => source.links(method, { ...params, session })),
+    keep: (id, kept) => entity(id, (s, key) => s.keep(key, kept)),
     pin: (id) => entity(id, (s, key) => s.pin(key)),
     unpin: (id) => entity(id, (s, key) => s.unpin(key)),
     rename: (id, title) => entity(id, (s, key) => s.rename(key, title)),

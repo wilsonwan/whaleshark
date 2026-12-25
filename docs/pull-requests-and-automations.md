@@ -98,9 +98,14 @@ With **Run a script first**, under **More**, a small script decides if there is 
 user, without asking, from the moment the automation is on. Read a script before you use it.
 What a script starts is stopped when the script ends.
 
-**Run now** tries it at once. **Runs** shows what happened, and a press on a run shows its script and
-output. The computer with the server must be on. A run that is more than 12 hours late is skipped and
-shows **Missed**.
+**Run now** tries it at once. The sessions of the runs stand under **Runs** on the page of the
+automation, and not among your own sessions. Press a run to open its session. A mark at
+**Automations** shows when a run works or needs you. To have one among your sessions, choose **Keep
+in the list** in its menu. An automation that continues a session writes into that session, which
+stays in the list. When you delete an automation, its sessions move to the list.
+
+The computer with the server must be on. A run that is more than 12 hours late is skipped and shows
+**Missed**.
 
 A one-time automation that a restart of the server cuts off runs once more after the restart. When it
 cannot run any more, it turns itself off and says why.

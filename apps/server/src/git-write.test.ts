@@ -40,6 +40,7 @@ import {
 } from "./git-test-support.ts";
 import { MethodError } from "./method-error.ts";
 import { memoryDatabase } from "./test-connection.ts";
+import { endProcessesWith } from "./test-processes.ts";
 import { TestClock } from "./test-sessions.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
@@ -76,18 +77,8 @@ beforeEach(() => {
   initRepository(env, repo);
 });
 
-afterEach(() => {
-  for (const name of readdirSync(pids)) {
-    const pid = Number(readFileSync(join(pids, name), "utf8"));
-    if (!Number.isInteger(pid) || pid <= 1) continue;
-    for (const target of [-pid, pid]) {
-      try {
-        process.kill(target, "SIGKILL");
-      } catch {
-        continue;
-      }
-    }
-  }
+afterEach(async () => {
+  await endProcessesWith(root);
   rmSync(root, { recursive: true, force: true });
 });
 

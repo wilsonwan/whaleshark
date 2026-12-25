@@ -139,6 +139,7 @@ export class Member {
     if (!this.#last) return { ...link, state: "new" };
     const { delivery, at } = this.#last;
     if (delivery === "taken") return { ...link, state: "reached", at };
+    if (delivery === "blocked") return { ...link, state: "new", ...linkProblem(delivery, []) };
     return {
       ...link,
       state: delivery === "gone" || delivery === "refused" ? "refused" : "failed",

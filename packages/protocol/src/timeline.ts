@@ -233,6 +233,11 @@ export const approvalSchema = z
     edits: z.literal(true).optional(),
     /** Every file of `reads` or `edits` is outside the session's folder. */
     outside: z.literal(true).optional(),
+    /**
+     * A yes accepts the terms of what `devices.toolsOffer` offers now, and installs it. Absent from
+     * older servers, and when this version does not know what is installed.
+     */
+    installs: z.literal("device-tools").optional().catch(undefined),
     choices: z.array(approvalChoiceSchema).min(minChoices).max(maxChoices),
   })
   .superRefine((approval, context) => {

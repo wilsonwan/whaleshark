@@ -175,6 +175,13 @@ export function showView(view: View) {
   publish((current) => withView(current, view));
 }
 
+/** Shows a view that belongs to another one, so that Back leads to that one from wherever it was opened. */
+export function showViewIn(place: View, view: View) {
+  publish((current) =>
+    sameView(currentView(current), view) ? current : withView(withView(current, place), view),
+  );
+}
+
 export function replaceView(view: View) {
   publish((current) => {
     const views = current.views.slice();

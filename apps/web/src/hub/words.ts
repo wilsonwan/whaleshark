@@ -161,11 +161,14 @@ function reaching(
   return says(here.message ?? "The hub cannot lead to it now");
 }
 
+const waitingText =
+  "Waiting for the hub. It takes no new connections for a moment, then this goes on by itself.";
+
 function standing(
   computer: string,
   hub: HubState | undefined,
   member: HubMember | undefined,
-  { states, old, joining, problems }: HubPicture,
+  { states, old, joining, waiting, problems }: HubPicture,
   ago: (time: number) => string,
 ): Pick<Place, "text" | "problem" | "canRetry" | "isOld"> {
   const state = states.get(computer);
@@ -174,6 +177,8 @@ function standing(
   const says = (text: string) => ({ text, canRetry: false });
   if (joining.has(computer)) return says("Joining…");
   if (problem) return { text: "Could not join", problem, canRetry: true };
+  if (waiting.has(computer) || (link?.state === "new" && link.message !== undefined))
+    return says(waitingText);
   if (old.has(computer)) return { ...says("Its server is too old to join"), isOld: true };
   if (link && link.state !== "new" && link.state !== "reached") {
     const { message, command } = link;

@@ -24,6 +24,7 @@ class Guest extends EventEmitter {
   getURL = () => this.url;
   getTitle = () => this.title;
   isDestroyed = () => this.dead;
+  isLoadingMainFrame = vi.fn(() => false);
   setWindowOpenHandler = vi.fn();
   setWebRTCIPHandlingPolicy = vi.fn();
   setZoomMode = vi.fn();
@@ -359,6 +360,64 @@ test("a previous document cannot finish the pending navigation or cancel its dea
   expect(b.last().state).toBe("timeout");
 });
 
+test("a link that only downloads leaves the page as it is", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const b = setup();
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  wc.finish();
+  await b.command("place", { rect });
+  const follow = (path: string) =>
+    wc.emit("did-start-navigation", { isMainFrame: true, url: origin + path });
+
+  follow("/report");
+  wc.isLoadingMainFrame.mockReturnValueOnce(true);
+  wc.emit("did-stop-loading");
+  await tick();
+  expect(b.last().state).toBe("loading");
+  wc.emit("did-stop-loading");
+  await tick();
+  expect(b.last()).toMatchObject({ state: "loaded", address: origin + "/" });
+  vi.advanceTimersByTime(30_000);
+  await b.command("reload");
+  expect(wc.reload).toHaveBeenCalledOnce();
+
+  wc.finish();
+  follow("/gone");
+  wc.url = origin + "/gone";
+  wc.emit("did-stop-loading");
+  await tick();
+  expect(b.last().state).toBe("loading");
+  vi.advanceTimersByTime(30_000);
+  expect(b.last().state).toBe("timeout");
+});
+test("a written address that only downloads leaves the page as it is", async () => {
+  const b = setup();
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  wc.finish();
+  wc.loadURL.mockImplementationOnce(async () => {
+    wc.emit("did-stop-loading");
+    throw Error("private");
+  });
+  await b.request({ ...load, text: origin + "/report" });
+  await tick();
+  expect(b.last()).toMatchObject({ state: "loaded", address: origin + "/" });
+});
+test("a page that fails to load again does not stay", async () => {
+  const b = setup();
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  wc.finish();
+  await b.command("reload");
+  wc.emit("did-fail-load", {}, -102, "private", origin + "/", true);
+  wc.emit("did-stop-loading");
+  await tick();
+  expect(b.last().state).toBe("failed");
+});
 test("the document still reports blocked navigation after a toolbar fragment change", async () => {
   const b = setup();
   await b.request(load);

@@ -16,6 +16,8 @@ import io.github.wilsonwan.whaleshark.protocol.ConnectionState
 import io.github.wilsonwan.whaleshark.protocol.DEVICES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_INPUT
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_MAKE
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_PAIR
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_PHONES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_START
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
@@ -48,6 +50,7 @@ import io.github.wilsonwan.whaleshark.protocol.QUEUE_EDITS
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.SAY_INSTEAD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
+import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
 import io.github.wilsonwan.whaleshark.protocol.SHARED_PROJECTS
@@ -138,6 +141,7 @@ internal class ProtocolSession(
             SIDE_CHATS,
             FILE_NAMES,
             GO_ON,
+            SESSIONS_GO_ON,
             GOING_BACK,
             AGENT_FIELDS,
             GITHUB_SIGN_IN,
@@ -162,6 +166,8 @@ internal class ProtocolSession(
             BUILD_FILES,
             DEVICE_START,
             DEVICE_MAKE,
+            DEVICE_PHONES,
+            DEVICE_PAIR,
             MESSAGE_KEYS,
             SKILLS,
             visuals?.let { VisualChecks.FEATURE },

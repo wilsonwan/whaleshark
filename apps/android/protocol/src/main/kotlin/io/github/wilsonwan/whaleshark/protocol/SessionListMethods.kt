@@ -35,6 +35,16 @@ fun pinSession(session: String, pinned: Boolean) =
         },
     )
 
+/** Puts a session of an automation among the person's own, or takes it out again. */
+fun keepSession(session: String, kept: Boolean) =
+    SessionCall(
+        SessionMethods.keep,
+        buildJsonObject {
+            put("session", entityId(session))
+            put("kept", kept)
+        },
+    )
+
 /** Continues the session by itself after its usage limit resets, or takes that back. */
 fun goOnAfterLimit(session: String, on: Boolean) =
     SessionCall(

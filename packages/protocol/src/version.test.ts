@@ -66,10 +66,12 @@ describe("compatibility", () => {
       "build-files",
       "file-names",
       "go-on",
+      "sessions-go-on",
       "project-places",
       "skills",
       "project-choices",
       "going-back",
+      "keep-runs",
     ]);
   });
 

@@ -3,14 +3,24 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect, isIP, isIPv6 } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
+import { phoneSshPort } from "@whaleshark/protocol";
 import { candidates, routes, tailscaleSshKeys } from "./addresses.ts";
 import { hostKeys, validKey, type Key, type Reachable } from "./code.ts";
+import { KeptAnswers } from "./kept-answers.ts";
 
 const greetingMs = 1500;
 const maxListeners = 32;
 const scanMs = 10_000;
 const probeMs = 10_000;
 const tailscaleMs = 5_000;
+/**
+ * OpenSSH from version 9.8 holds each connection without a sign-in against its address, for 1 second
+ * or for 5 after a key was offered, and takes no more from 15 seconds on. One look at a server costs
+ * about 10, so looks that follow each other share their answers for longer than that.
+ */
+const keptMs = 30_000;
+/** Short, because a person repairs it and tries again. */
+const keptRefusalMs = 5_000;
 
 export interface Endpoint {
   host: string;
@@ -22,16 +32,22 @@ export interface SshServer extends Endpoint {
   software: string;
 }
 
-/** Whether the SSH server would take a key: `unknown` when there was no way to ask. */
-export type KeyCheck = "accepted" | "refused" | "no-keys" | "unknown";
+/**
+ * Whether the SSH server would take a key: `blocked` when it takes no connection from this computer
+ * for now, and `unknown` when there was no way to ask.
+ */
+export type KeyCheck = "accepted" | "refused" | "no-keys" | "blocked" | "unknown";
+
+type Scan = (endpoint: Endpoint, signal: AbortSignal) => Promise<Key[] | "missing">;
 
 /** What a pairing asks of the computer's SSH server and network. */
 export interface Ssh {
   /** `blocked`: one answers, and takes no connection from this computer for now. */
   find(port: number | undefined, signal: AbortSignal): Promise<SshServer | "blocked" | undefined>;
-  scan(endpoint: Endpoint, signal: AbortSignal): Promise<Key[] | "missing">;
+  scan: Scan;
   /** The computer's addresses that a phone may reach, best first, with what answers there. */
   reachable(port: number, signal: AbortSignal): Promise<Reachable[]>;
+  /** Whether it takes the keys that Whaleshark adds for `user`, seen with the one in `line`. */
   accepts(
     server: SshServer,
     keys: readonly Key[],
@@ -140,10 +156,14 @@ export function greeting(
 
 async function find(port: number | undefined, signal: AbortSignal) {
   const listening = await listeners();
-  const asked = [
+  const all = [
     { host: "127.0.0.1", port: port ?? 22 },
     ...listening.filter((endpoint) => port === undefined || endpoint.port === port),
-  ].slice(0, maxListeners);
+  ];
+  const asked = [...new Map(all.map((one) => [`${one.host} ${one.port}`, one])).values()].slice(
+    0,
+    maxListeners,
+  );
   const answers = await Promise.all(
     asked.map(async (endpoint) => ({ ...endpoint, software: await greeting(endpoint, signal) })),
   );
@@ -161,7 +181,7 @@ async function scan({ host, port }: Endpoint, signal: AbortSignal) {
   return run ? hostKeys(run.stdout, host, port) : ("missing" as const);
 }
 
-async function reachable(port: number, signal: AbortSignal): Promise<Reachable[]> {
+async function reachable(scan: Scan, port: number, signal: AbortSignal): Promise<Reachable[]> {
   const status = await runTool("tailscale", ["status", "--json", "--peers=false"], {
     timeoutMs: tailscaleMs,
     signal,
@@ -235,7 +255,7 @@ async function accepts(
 export function keyCheck(output: string): KeyCheck {
   if (/^debug1: Server accepts key: /m.test(output)) return "accepted";
   const methods = /^debug1: Authentications that can continue: (.*)$/m.exec(output)?.[1];
-  if (methods === undefined) return "unknown";
+  if (methods === undefined) return output.includes(`: ${blocked}`) ? "blocked" : "unknown";
   return methods.trim().split(",").includes("publickey") ? "refused" : "no-keys";
 }
 
@@ -254,7 +274,55 @@ async function expiry({ software }: SshServer, time: number) {
   return local;
 }
 
-export const systemSsh: Ssh = { find, scan, reachable, accepts, expiry };
+interface SystemSshOptions {
+  /** A time in milliseconds that never goes back. */
+  now?: () => number;
+  /**
+   * The port of an SSH server that can come back at any time with another host key, so that no
+   * answer of it is kept. The one that Whaleshark sets up for phones starts anew for each
+   * connection, and OpenSSH holds nothing against an address then.
+   */
+  unkeptPort?: number;
+}
+
+/** The SSH programs and the network of this computer. */
+export function createSystemSsh({
+  now = () => performance.now(),
+  unkeptPort = phoneSshPort,
+}: SystemSshOptions = {}): Ssh {
+  const keepMs = ({ port }: Pick<Endpoint, "port">, ms: number) => (port === unkeptPort ? 0 : ms);
+  const servers = new KeptAnswers<Awaited<ReturnType<Ssh["find"]>>>(now);
+  const keys = new KeptAnswers<Awaited<ReturnType<Scan>>>(now);
+  const checks = new KeptAnswers<KeyCheck>(now);
+  const keptScan: Scan = (endpoint, signal) =>
+    keys.get(
+      `${endpoint.host} ${endpoint.port}`,
+      () => scan(endpoint, signal),
+      (found) => (found === "missing" || !found.length ? 0 : keepMs(endpoint, keptMs)),
+    );
+  return {
+    find: (port, signal) =>
+      servers.get(
+        String(port),
+        () => find(port, signal),
+        (server) => (typeof server === "object" ? keepMs(server, keptMs) : 0),
+      ),
+    scan: keptScan,
+    reachable: (port, signal) => reachable(keptScan, port, signal),
+    accepts: (server, own, user, line, signal) =>
+      checks.get(
+        `${server.host} ${server.port} ${user}`,
+        () => accepts(server, own, user, line, signal),
+        (check) => {
+          if (check === "accepted") return keepMs(server, keptMs);
+          return check === "refused" || check === "no-keys" ? keepMs(server, keptRefusalMs) : 0;
+        },
+      ),
+    expiry,
+  };
+}
+
+export const systemSsh = createSystemSsh();
 
 /** An address a client gave, without the brackets of an IPv6 address. */
 export function bareHost(host: string): string {

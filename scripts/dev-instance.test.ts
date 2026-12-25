@@ -1,13 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeEach, expect, test } from "vite-plus/test";
@@ -16,18 +7,20 @@ import {
   killStartedServers,
   removeIsolatedEnvironment,
   startProcess,
+  temporaryFolder,
   withTimeout,
 } from "../apps/server/src/test-support.ts";
 import { maxSocketPathBytes } from "../apps/server/src/paths.ts";
 import { devDataDir, devDesktopArgs, SocketPathTooLong } from "./dev-instance.ts";
 
 let root: string;
-beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "ws-dev-"));
+let removeRoot: () => Promise<void>;
+beforeEach(async () => {
+  ({ path: root, remove: removeRoot } = await temporaryFolder());
 });
-afterEach(() => {
+afterEach(async () => {
   killStartedServers();
-  rmSync(root, { recursive: true, force: true });
+  await removeRoot();
 });
 afterAll(removeIsolatedEnvironment);
 

@@ -76,6 +76,7 @@ private fun offer(
         status,
         message,
         idle,
+        idle,
         confirmation,
         release != null && status == ServerStatus.NOT_INSTALLED,
         confirmation == null,
@@ -146,7 +147,8 @@ internal class ScriptedPanel(
         display = display.copy(offer = offer)
     }
 
-    fun idle(value: Idle) = show(checkNotNull(display.offer).copy(idle = value))
+    fun idle(value: Idle, toRollBack: Idle = value) =
+        show(checkNotNull(display.offer).copy(idle = value, idleToRollBack = toRollBack))
 
     fun report(progress: Progress, failure: ServerFailure? = null) {
         display = display.copy(progress = progress, failure = failure)
@@ -608,7 +610,7 @@ class ServerScreenTest : ShellFixture() {
             "Restoring the backup from $time loses later changes from the restored database. The newer database is kept beside it."
         )
         tag("server-dismiss").assertIsFocused()
-        panel.idle(Idle.BUSY)
+        panel.idle(Idle.IDLE, toRollBack = Idle.BUSY)
         tag("server-rollback").assertIsNotEnabled()
         panel.idle(Idle.UNKNOWN)
         tag("server-rollback").assertIsNotEnabled()

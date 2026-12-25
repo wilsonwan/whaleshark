@@ -461,6 +461,12 @@ export class Timeline {
     return [...this.#subagents.values()].some((entry) => entry.open);
   }
 
+  hasRunningTool(): boolean {
+    return [...this.#keys.values()].some(
+      (entry) => entry !== finished && entry.content.kind === "tool" && isOpen(entry.content),
+    );
+  }
+
   runningSubagent(id: string): string | undefined {
     for (const [key, entry] of this.#subagents) {
       if (entry.id === id && entry.open) return key;

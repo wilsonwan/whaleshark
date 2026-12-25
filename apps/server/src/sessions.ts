@@ -1961,6 +1961,18 @@ export class Sessions implements ToolSessions {
     return {};
   }
 
+  /** Puts a session that a run of an automation started among the person's sessions, or takes it out. */
+  keep({ session, kept }: ParsedParams<"sessions.keep">): Result<"sessions.keep"> {
+    const live = this.#get(session);
+    if (!live.record.schedule)
+      throw new MethodError(
+        errorCode.invalidParams,
+        "No run of an automation started this session",
+      );
+    if ((live.record.kept ?? false) !== kept) this.#change(live, { kept });
+    return {};
+  }
+
   /** Snoozes until a time after now and at most 366 days after now, or wakes the session. */
   snooze(params: ParsedParams<"sessions.snooze">): Result<"sessions.snooze"> {
     const live = this.#get(params.session);
@@ -2911,6 +2923,7 @@ export class Sessions implements ToolSessions {
         archivedAt: null,
         archiveGroup: null,
         schedule: undefined,
+        kept: undefined,
         startedBy: null,
         parent: null,
       };
@@ -2990,6 +3003,13 @@ export class Sessions implements ToolSessions {
       params.cursor,
       listener,
       takesGrown && !params.whole,
+    );
+  }
+
+  /** Whether an agent is in the middle of a step, and does not wait for the person. */
+  get midStep(): boolean {
+    return [...this.#sessions.values()].some(
+      ({ turn, timeline }) => turn?.requests.size === 0 && timeline.hasRunningTool(),
     );
   }
 
@@ -6720,6 +6740,7 @@ function session(
       title: record.title,
       startedBy: record.startedBy ?? null,
       ...(record.schedule && { schedule: record.schedule }),
+      ...(record.kept && { kept: true }),
       ...((record.parent || !record.pullRequest) && { parent: record.parent ?? null }),
       state: hold !== undefined && !turnRuns(record.state) ? "working" : record.state,
       created: record.created,

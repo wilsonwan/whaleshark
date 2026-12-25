@@ -1,8 +1,9 @@
 import { accessLifetimeMs } from "@whaleshark/protocol";
 import { systemSessionClock, type SessionClock } from "../timeline.ts";
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createPrivateKey, createPublicKey, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
 import { createServer } from "node:net";
 import { userInfo } from "node:os";
 import { join } from "node:path";
@@ -15,6 +16,13 @@ import { phoneProgram } from "./program.ts";
 import { systemSsh } from "./ssh.ts";
 
 export const sshdPath = ["/usr/sbin/sshd", "/usr/bin/sshd"].find((path) => existsSync(path));
+
+/** From version 9.8 OpenSSH takes no connection for a while from who often does not sign in. */
+export function withoutPenalties(): boolean {
+  const said = spawnSync("ssh", ["-V"], { encoding: "utf8" }).stderr ?? "";
+  const [, major, minor] = /^OpenSSH_(\d+)\.(\d+)/.exec(said) ?? [];
+  return !(Number(major) > 9 || (Number(major) === 9 && Number(minor) >= 8));
+}
 
 /** The command the Android app runs to reach the server. */
 export const attachCommand =
@@ -93,6 +101,7 @@ export class TestSshd {
     home: string,
     settings: string[] = [],
     port?: number,
+    penalties = "no",
   ): Promise<TestSshd> {
     const folder = join(root, `sshd-${randomBytes(4).toString("hex")}`);
     mkdirSync(folder);
@@ -126,7 +135,7 @@ export class TestSshd {
         ].join("\n") + "\n",
       );
     try {
-      write(["PerSourcePenalties no"]);
+      write([`PerSourcePenalties ${penalties}`]);
       execFileSync(sshdPath!, ["-t", "-f", config], { stdio: "ignore" });
     } catch {
       write([]);
@@ -150,6 +159,13 @@ export class TestSshd {
 
   stop(): void {
     this.#child.kill("SIGKILL");
+  }
+
+  /** Stops it, and waits until its port is free. */
+  async end(): Promise<void> {
+    const ended = once(this.#child, "exit");
+    this.stop();
+    await ended;
   }
 }
 

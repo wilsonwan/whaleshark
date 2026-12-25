@@ -16,7 +16,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -65,9 +64,10 @@ class ServerUpdate(
                 machine.attaches,
                 setup.setupState,
                 setup.progress,
-                machine.directory.activity.map { it.current && it.busy },
+                machine.directory.activity,
                 combine(failure, pressed, ::Pair),
-            ) { attempt, state, progress, busy, (failure, pressed) ->
+            ) { attempt, state, progress, activity, (failure, pressed) ->
+                val busy = activity.holds(attempt?.state)
                 stage(attempt?.state, state as? SetupState.Ready, progress, busy, failure, pressed)
             }
             .stateIn(owner, SharingStarted.Eagerly, UpdateStage.None)
@@ -161,7 +161,7 @@ class ServerUpdate(
     suspend fun busy(): Boolean? {
         val activity = machine.directory.activity.value
         if (!activity.current) return null
-        if (activity.busy) return true
+        if (activity.holds(machine.currentAttach?.state)) return true
         return try {
             machine
                 .call("server.activity", JsonObject(emptyMap()))["busy"]
@@ -199,7 +199,7 @@ class ServerUpdate(
             machine.directory.snapshot.value.entities.values.any {
                 (it.data as? EntityData.Settings)?.updateByItself == true
             },
-            machine.directory.activity.value.let { it.current && it.busy },
+            machine.directory.activity.value.holds(machine.currentAttach?.state),
         )
 
     private fun update() = (setup.setupState.value as? SetupState.Ready)?.facts?.update
