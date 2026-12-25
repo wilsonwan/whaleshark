@@ -53,6 +53,7 @@ internal enum class Operation {
     UNQUEUE,
     SEND,
     AGAIN,
+    GO_ON,
     STOP,
     MODE,
     MODEL,
@@ -159,7 +160,16 @@ internal class ComposerState(
         set(value) {
             tooOldToSwitch = false
             if (value == null) machine.drafts.warnings.remove(key)
+            note = null
             error = value
+        }
+
+    /** What became of the words in the box, where nothing failed. */
+    var note: String?
+        get() = machine.drafts.notes[key]
+        private set(value) {
+            if (value == null) machine.drafts.notes.remove(key)
+            else machine.drafts.notes[key] = value
         }
 
     fun warnOfLostReply(warning: String) {
@@ -171,6 +181,15 @@ internal class ComposerState(
 
     /** Whether the person answered here and has neither written nor left since. */
     var answered by mutableStateOf(false)
+        private set
+
+    fun noteAnswered() {
+        if (machine.composer === this) answered = true
+    }
+
+    fun forgetAnswered() {
+        answered = false
+    }
 
     /** The message that travels from the box to its place in the conversation, or null. */
     var sent by mutableStateOf<Sent?>(null)
@@ -295,6 +314,20 @@ internal class ComposerState(
         }
     }
 
+    /** Tells the agent to continue the turn that failed, and leaves the draft alone. */
+    fun carryOn(connection: Connected) {
+        write(connection, Operation.AGAIN, { !it.running && it.archivedAt == null }) {
+            send(id, GO_ON_TEXT)
+        }
+    }
+
+    /** Lets the session go on by itself when its usage limit ends, or takes that back. */
+    fun goOn(connection: Connected, on: Boolean) {
+        write(connection, Operation.GO_ON, { !it.running && it.archivedAt == null }) {
+            goOn(id, on)
+        }
+    }
+
     /** Trusts the session's [project], and sends the [message] again only once it is trusted. */
     fun trustAndSendAgain(connection: Connected, project: String, message: ItemContent.User) {
         fun allowed(session: EntityData.Session) =
@@ -345,7 +378,7 @@ internal class ComposerState(
     private fun lostEdit() {
         val kept = draft !== before && !draft.empty
         stopEditing(keep = kept)
-        failure =
+        note =
             "That message is no longer in the queue." +
                 if (kept) " Your version is still in the box." else ""
     }

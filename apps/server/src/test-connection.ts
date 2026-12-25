@@ -46,6 +46,7 @@ export interface HandlerSetupOptions {
   environment?: HandlerOptions["environment"];
   gitHubTool?: HandlerOptions["gitHubTool"];
   presenceFiles?: HandlerOptions["presenceFiles"];
+  devices?: HandlerOptions["devices"];
 }
 
 /**
@@ -96,6 +97,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       maxProjects: options.maxProjects ?? maxProjects,
       maxSessions: options.maxSessions ?? maxSessions,
       maxQueued: options.maxQueued,
+      devices: options.devices,
       idleCloseMs,
       checkCacheMs,
       adapters: options.adapters ?? [],

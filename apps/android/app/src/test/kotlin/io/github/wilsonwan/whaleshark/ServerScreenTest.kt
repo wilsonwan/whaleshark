@@ -906,7 +906,6 @@ class ServerScreenTest : ShellFixture() {
         tag("start-install").assertExists()
         panel.link.value = connectedServer
         panel.report(Progress())
-        text("Check your agents")
         tag("start-install").assertDoesNotExist()
     }
 

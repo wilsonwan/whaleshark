@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ExitError, exitCode } from "../exit.ts";
 import { cutString } from "../item-size.ts";
 import type { BrowserShares } from "../browser-shares.ts";
+import type { AgentDevices } from "../devices/agent-devices.ts";
 import type { Terminals } from "../terminals/terminals.ts";
 import type { VisualChecks } from "../visual-checks.ts";
 import type { ForgeTools } from "./forge-tools.ts";
@@ -60,6 +61,7 @@ export interface ToolCall<Input> {
   browser?: BrowserShares;
   visuals?: VisualChecks;
   terminals?: Terminals;
+  devices?: AgentDevices;
   conversation?: Conversation;
   forge?: ForgeTools;
   scrubGrant?: (text: string) => string;

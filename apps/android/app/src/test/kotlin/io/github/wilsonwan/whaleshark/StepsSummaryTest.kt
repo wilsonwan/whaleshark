@@ -98,8 +98,10 @@ class StepsSummaryTest {
 
     @Test
     fun aRowNamesTheFileBeforeItsFolderAndLeavesOutWhatItsIconSays() {
-        assertEquals(StepFace("pnpm test", end = "9.0s"), face(command()))
-        assertEquals(StepFace("pnpm test", end = "9.0s"), face(command(exit = 1)))
+        assertEquals(StepFace("pnpm test"), face(command()))
+        assertEquals(StepFace("pnpm test"), face(command(exit = 1)))
+        val long = command().copy(duration = 3_725_000)
+        assertEquals(StepFace("pnpm test", end = "1h 02m"), face(long))
         assertEquals(
             StepFace("client.ts", "src/pay", lines = LineCounts(3, 2)),
             face(edit("/work/src/pay/client.ts", 3, 2)),

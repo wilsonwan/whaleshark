@@ -98,6 +98,7 @@ internal class Drafts(
     val forge = io.github.wilsonwan.whaleshark.forge.ForgeWork()
     private var entries by mutableStateOf<Map<DraftKey, Draft>>(emptyMap())
     val warnings = mutableStateMapOf<DraftKey, String>()
+    val notes = mutableStateMapOf<DraftKey, String>()
     private val empty = Draft()
     private var origins by mutableStateOf<Map<DraftKey, Origin>>(emptyMap())
     private var edits by mutableStateOf<Map<DraftKey, String>>(emptyMap())
@@ -223,11 +224,11 @@ internal class Drafts(
     /** The connection of the new session written last, or null. */
     fun newestStart() = entries.keys.lastOrNull { it.session == null }?.machine
 
-    /** Waits until nothing else fills the box, and says [why] above it. */
-    suspend fun giveBack(key: DraftKey, draft: Draft, why: String) {
+    /** Waits until nothing else fills the box, and says [why] above it, as a warning or a note. */
+    suspend fun giveBack(key: DraftKey, draft: Draft, why: String, failed: Boolean = true) {
         snapshotFlow { reserved(key) }.first { !it }
         giveBack(key, draft)
-        warnings[key] = why
+        (if (failed) warnings else notes)[key] = why
     }
 
     /**
@@ -329,6 +330,7 @@ internal class Drafts(
         edits = edits.filterKeys { it.machine != id }
         restored.removeAll { it.machine == id }
         warnings.keys.removeAll { it.machine == id }
+        notes.keys.removeAll { it.machine == id }
         newEdits.remove(id)
     }
 
@@ -349,6 +351,7 @@ internal class Drafts(
                 else -> next + (key to draft)
             }
         if (draft.empty && warnings[key] == HIDDEN_IN_DRAFT) warnings.remove(key)
+        if (draft.text != this[key].text) notes.remove(key)
         this[key].chips.filterNot { it in draft.chips }.forEach(UploadChip::discard)
         if (key.session == null) newEdits[key.machine] = editVersion(key) + 1
         entries = updated

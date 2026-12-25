@@ -30,7 +30,7 @@ private fun facePath(path: String, folder: String?): Pair<String, String> {
  * did not end well keeps its words, except a command, whose own text is enough.
  */
 internal fun ItemContent.ToolRun.face(line: ToolLine, folder: String?): StepFace {
-    val took = duration?.takeIf { it >= SHORTEST_SHOWN }?.let(::duration).orEmpty()
+    val took = duration?.takeIf { it >= LONG_STEP }?.let(::elapsed).orEmpty()
     val command = tool as? Tool.Command
     if (line.status == WAITING || status == ToolStatus.RUNNING)
         return StepFace(line.title, end = line.end)

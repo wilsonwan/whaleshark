@@ -19,13 +19,13 @@ internal fun ServerView.installsNext(state: MachineState?): Boolean {
                 state is MachineState.Reconnecting)
 }
 
-/** Puts Whaleshark on the computer from within Getting started. */
+/** Puts Whaleshark on the computer from the page of a computer that was added. */
 @Composable
 internal fun InstallPage(
-    step: StartStep,
     name: String,
     panel: ServerPanel,
     view: ServerView,
+    later: () -> Unit,
     openConnection: () -> Unit,
 ) {
     val offer = view.offer
@@ -38,7 +38,6 @@ internal fun InstallPage(
         else panel.sendIfCurrent(ServerCommand.INSTALL, view)
     }
     StepPage(
-        step,
         "Put Whaleshark on your computer",
         AnnotatedString(
             when {
@@ -78,6 +77,7 @@ internal fun InstallPage(
                     panel.sendIfCurrent(ServerCommand.CANCEL, view)
                 }
         },
+        later = later,
     ) {
         if (installing) {
             KeepAwake()

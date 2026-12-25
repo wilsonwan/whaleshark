@@ -86,7 +86,7 @@ takes you back.
 
 After your answer you see how many other sessions need you, for example **2 more need you · Next**,
 above the message box. Press it to open the next one, also when that is on another computer.
-It goes away when you write.
+It goes away when you write or leave the session.
 
 - **Approval:** the agent wants to run a command or change a file. The title says in one sentence what
   will happen, for example "Push the branch fix-sign-in to GitHub?". The whole command is below it.
@@ -283,6 +283,14 @@ conversation, also when that computer is somewhere else.
 Whaleshark finds the emulators of the Android SDK on that computer and does not start them itself. On
 a slow connection, or when the computer is very busy, the picture becomes smaller so that it stays in
 time. Nothing is sent while nobody looks.
+
+Agents can use the emulator too. Ask one to try your app: it installs and opens it, taps and types,
+reads the screen and the log, and looks at pictures of it. In the modes **Ask for everything** and
+**Accept edits** it asks you before each action. One agent at a time uses an emulator, and another one waits.
+
+The line under the emulator says what the agent does there. You always come first: when you touch the
+emulator, the agent waits. Press **Give back** to let it go on. It also goes on by itself 30 seconds
+after your last touch. It still sees the screen meanwhile.
 
 ## Worktrees
 

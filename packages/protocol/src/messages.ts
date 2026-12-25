@@ -51,6 +51,12 @@ export const helloSchema = z.object({
     name: boundedText(maxAppTextLength),
     version: boundedText(maxAppTextLength),
   }),
+  /**
+   * What the clock of the sender said when it sent this, in milliseconds since the epoch. A server
+   * sends it, so that an app whose clock is off can tell how long ago something was. Absent from
+   * older servers.
+   */
+  now: safeCount().optional(),
 });
 
 export const requestSchema = z.object({

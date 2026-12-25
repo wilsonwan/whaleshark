@@ -36,7 +36,7 @@ import { needing, openItem, project, session } from "../test/sessions";
 import { agentItem, userItem } from "../test/timeline";
 import { hoverForTooltip } from "../test/tooltip";
 import { removePrompt, savedPrompts, savePrompt } from "./saved-prompts";
-import { getDraft, unsavedText } from "./drafts";
+import { changeLeftText, getDraft, unsavedText } from "./drafts";
 import { focusComposer, registerComposer, resetComposerFocus } from "./focus";
 import { fullTextLimit, rowTextLimit } from "./WaitingRow";
 import { waitingLine } from "./WaitingMessages";
@@ -506,7 +506,7 @@ describe("the queue", () => {
     act(() => source.setQueue("a", three().slice(1)));
     await waitFor(() => expect(field().value).toBe("One more"));
     expect(rows()).toHaveLength(2);
-    expect(screen.getByText(/no longer waiting/)).toBeTruthy();
+    expect(screen.getByText(changeLeftText).className).toContain("text-muted");
   });
 
   test("opening another session keeps an unsaved change in the box, and one being saved only when it is refused", async () => {

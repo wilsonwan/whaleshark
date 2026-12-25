@@ -84,8 +84,8 @@ unrelated edits. Run `pnpm version:set` with the chosen version once all four
 agree, then check the diff again. The command refuses mismatched inputs.
 
 Review all four values in a pull request. Check that **Release rehearsal: stable** builds
-both server archives, the AppImage, the Windows installer and a throwaway-signed
-test APK, then checks the draft files. Its one-day artefacts are for testing only.
+both server archives, the two programs that connect guest links to Tailscale, the
+AppImage, the Windows installer and a throwaway-signed test APK, then checks the draft files. Its one-day artefacts are for testing only.
 
 Run `pnpm test:deep` and then `pnpm test:deep:phone` on the commit to release, on Linux and with
 nothing else heavy on the computer. They run the second group of tests, which the checks on GitHub
@@ -126,9 +126,10 @@ mapping lasts 90 days and stays out of the release.
 
 ## Review, sign and publish
 
-1. Download the eight draft assets into an empty folder. Expect the AppImage,
+1. Download the ten draft assets into an empty folder. Expect the AppImage,
    Windows installer, APK and its `.sha256`, two Linux server archives (x64 and
-   arm64), `server-release.json` and `SHA256SUMS`.
+   arm64), two `whaleshark-guest-way` programs (x64 and arm64),
+   `server-release.json` and `SHA256SUMS`.
 2. From a trusted checkout of the tag with the pinned tools and dependencies
    installed, run `pnpm release:check --unsigned-draft <folder>`. This checks the
    files against the checkout version and reports that the draft is unsigned.
@@ -136,8 +137,8 @@ mapping lasts 90 days and stays out of the release.
 3. In the download folder on the trusted computer run
    `ssh-keygen -Y sign -f ~/.ssh/whaleshark_release -n whaleshark-release SHA256SUMS`.
 4. From the checkout run `pnpm release:check <folder>`. It authenticates the
-   checksums with the checkout's key before checking all seven payloads.
-5. Upload only `SHA256SUMS.sig` to the draft. Verify the nine assets and publish
+   checksums with the checkout's key before checking all nine payloads.
+5. Upload only `SHA256SUMS.sig` to the draft. Verify the eleven assets and publish
    on the GitHub website. Without a valid signature neither the desktop app nor
    the Android app updates to the release.
 6. After the first release, replace the paragraph that starts with "There is no release to download
@@ -250,7 +251,7 @@ A release that breaks one of these rules cannot be installed from inside an olde
 
 ## Verify a published release
 
-On another computer download all nine assets to an empty folder. Exclude the
+On another computer download all eleven assets to an empty folder. Exclude the
 source archives GitHub generates. Use the public key from a trusted checkout.
 Never take a verification key from the download. Either run
 `pnpm release:check <folder>` from that checkout or use OpenSSH and GNU coreutils.

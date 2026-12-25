@@ -5181,6 +5181,24 @@ const shownDevices = [
     state: "ready",
   },
   {
+    id: "emulator-5558",
+    name: "Tablet",
+    kind: "emulator",
+    platform: "android",
+    version: "17",
+    state: "ready",
+    use: { session: "b0a1c2d3-0001-4000-8000-000000000001", act: "type" },
+  },
+  {
+    id: "emulator-5560",
+    name: "Wide phone",
+    kind: "emulator",
+    platform: "android",
+    version: "17",
+    state: "ready",
+    use: { session: "b0a1c2d3-0001-4000-8000-000000000001", person: { goesOnIn: 10 } },
+  },
+  {
     id: "emulator-5556",
     name: "Small phone",
     kind: "emulator",
@@ -5207,6 +5225,7 @@ const deviceExamples = {
     ],
     result: [{}],
   },
+  "devices.giveBack": { params: [{ device: "emulator-5554" }], result: [{}] },
   "devices.detach": { params: [{ transfer: 2147483650 }], result: [{}] },
 };
 const recordTrace = "4bf92f3577b34da6a3ce929d0e0e4736";
@@ -6073,6 +6092,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       protocol: 1,
       features: ["dictation", "portForwardStreams"],
       app: { name: "whaleshark-server", version: "0.0.1" },
+      now: 1766134800000,
     },
   ],
   request: [

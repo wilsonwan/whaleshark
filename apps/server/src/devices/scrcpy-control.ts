@@ -8,7 +8,7 @@ const type = { key: 0, text: 1, touch: 2, scroll: 3, clipboard: 9, renew: 17 } a
 export const renewMessage = Uint8Array.of(type.renew);
 
 /** Android's `KeyEvent.KEYCODE_*`. */
-const keyCodes: Record<DeviceKey, number> = {
+export const keyCodes: Record<DeviceKey, number> = {
   back: 4,
   home: 3,
   recents: 187,
@@ -51,12 +51,20 @@ function textMessage(text: string): Buffer {
     head.writeUInt32BE(written.length, 1);
     return Buffer.concat([head, written]);
   }
+  return pasteMessage(text);
+}
+
+/** The device answers a `sequence` over 0 with `pastedBytes` bytes once it has pasted the text. */
+export function pasteMessage(text: string, sequence = 0): Buffer {
+  const written = Buffer.from(text);
   const head = Buffer.alloc(14);
   head[0] = type.clipboard;
+  head.writeBigUInt64BE(BigInt(sequence), 1);
   head[9] = 1;
   head.writeUInt32BE(written.length, 10);
   return Buffer.concat([head, written]);
 }
+export const pastedBytes = 9;
 
 function writePlace(bytes: Buffer, at: number, place: { x: number; y: number }, size: ScreenSize) {
   bytes.writeInt32BE(Math.min(size.width - 1, Math.floor(place.x * size.width)), at);

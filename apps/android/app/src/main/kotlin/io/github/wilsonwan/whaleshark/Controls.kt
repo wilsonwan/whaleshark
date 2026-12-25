@@ -173,6 +173,7 @@ internal fun RowText(
     modifier: Modifier = Modifier,
     detail: String? = null,
     value: String? = null,
+    detailLines: Int = 2,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(modifier) {
@@ -194,7 +195,7 @@ internal fun RowText(
         if (detail != null)
             Text(
                 detail,
-                maxLines = 2,
+                maxLines = detailLines,
                 overflow = TextOverflow.Ellipsis,
                 color = muted,
                 style = MaterialTheme.typography.bodyMedium,
@@ -213,6 +214,7 @@ internal fun NavRow(
     selected: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    detailLines: Int = 2,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -232,7 +234,7 @@ internal fun NavRow(
             Alignment.CenterVertically,
         ) {
             if (leading != null) Box(Modifier.widthIn(min = 24.dp)) { leading() }
-            RowText(title, Modifier.weight(1f), detail, value)
+            RowText(title, Modifier.weight(1f), detail, value, detailLines)
             trailing?.invoke()
         }
     }

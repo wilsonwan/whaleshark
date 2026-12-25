@@ -17,10 +17,10 @@ import kotlinx.coroutines.flow.drop
 @Composable
 internal fun NextPill(controls: ComposerState, next: NextRequest?) {
     LaunchedEffect(controls) {
-        snapshotFlow { controls.draft.text }.drop(1).collect { controls.answered = false }
+        snapshotFlow { controls.draft.text }.drop(1).collect { controls.forgetAnswered() }
     }
     if (next == null) {
-        SideEffect { controls.answered = false }
+        SideEffect { controls.forgetAnswered() }
         return
     }
     val colors = LocalWhalesharkColors.current

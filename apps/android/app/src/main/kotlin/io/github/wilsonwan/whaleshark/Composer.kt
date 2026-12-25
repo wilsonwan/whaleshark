@@ -243,6 +243,9 @@ internal fun Composer(
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             warning?.let { MessageLine(it) }
             controls.failure?.let { MessageLine(it) }
+            controls.note?.let {
+                MessageLine(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (controls.failure != null && controls.tooOldToSwitch) UpdateHere(controls.machine)
             controls.request
                 ?.takeIf { it.sheet == null && (it.closed || ask == null) }
@@ -256,7 +259,6 @@ internal fun Composer(
             WaitingMessages(controls, session, connection, agent, room)
         if (!asking) HeldMessages(controls, queue, room)
         if (connection == null) WaitingForConnection()
-        if (!asking) SuggestionList(controls.input)
         controls.conversation?.let { ConversationBar(it) }
         val growth =
             rememberGrowth(ask?.request to asking, if (asking) PANEL_TIME else COLLAPSE_TIME)

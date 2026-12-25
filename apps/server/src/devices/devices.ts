@@ -15,6 +15,7 @@ import type { Transfers } from "../connection.ts";
 import { MethodError } from "../method-error.ts";
 import type { Call } from "../methods.ts";
 import type { SessionClock } from "../timeline.ts";
+import { DeviceUses } from "./device-use.ts";
 import { Fingers } from "./fingers.ts";
 import { PictureLine } from "./picture-line.ts";
 import type { DevicePlatform } from "./platform.ts";
@@ -29,6 +30,8 @@ export interface DevicesOptions {
   platform: DevicePlatform;
   clock: SessionClock;
   log(line: string): void;
+  /** Whether a turn of the session runs. */
+  isWorking: (session: string) => boolean;
 }
 
 interface View {
@@ -55,11 +58,24 @@ export class Devices {
   readonly #views = new Set<View>();
   readonly #videos = new Map<string, SharedVideo>();
   readonly #slowUntil = new Map<string, number>();
+  readonly uses: DeviceUses;
+  #found: DeviceList | undefined;
   #list: DeviceList | undefined;
   #stopFollowing: (() => void) | undefined;
 
   constructor(options: DevicesOptions) {
     this.#options = options;
+    this.uses = new DeviceUses({
+      clock: options.clock,
+      isWorking: options.isWorking,
+      isHeld: (device) =>
+        [...this.#views].some((view) => view.device === device && view.fingers.areDown),
+      changed: () => this.#tell(),
+    });
+  }
+
+  get platform(): DevicePlatform {
+    return this.#options.platform;
   }
 
   /**
@@ -73,11 +89,8 @@ export class Devices {
     const watcher = (list: DeviceList) => (isKnown ? changed(list) : known(list));
     this.#watchers.add(watcher);
     this.#stopFollowing ??= this.#options.platform.watch((tools, devices) => {
-      const next = { tools, devices: devices.slice(0, maxDevices) };
-      if (isDeepStrictEqual(next, this.#list)) return;
-      this.#list = next;
-      this.#endGone(next.devices);
-      for (const each of this.#watchers) each(next);
+      this.#found = { tools, devices: devices.slice(0, maxDevices) };
+      this.#tell();
     });
     if (this.#list) known(this.#list);
     const list = first.then((value) => {
@@ -89,6 +102,21 @@ export class Devices {
       if (this.#watchers.delete(watcher) && this.#watchers.size === 0) this.#unfollow();
     };
     return { list, stop };
+  }
+
+  #tell(): void {
+    if (!this.#found) return;
+    const next = {
+      ...this.#found,
+      devices: this.#found.devices.map((device) => {
+        const use = this.uses.of(device.id);
+        return use ? { ...device, use } : device;
+      }),
+    };
+    if (isDeepStrictEqual(next, this.#list)) return;
+    this.#list = next;
+    this.#endGone(next.devices);
+    for (const each of this.#watchers) each(next);
   }
 
   async list(): Promise<DeviceList> {
@@ -168,6 +196,7 @@ export class Devices {
 
   stop(): void {
     for (const view of this.#views) this.#remove(view);
+    this.uses.stop();
     this.#watchers.clear();
     this.#unfollow();
   }
@@ -175,6 +204,7 @@ export class Devices {
   #unfollow(): void {
     this.#stopFollowing?.();
     this.#stopFollowing = undefined;
+    this.#found = undefined;
     this.#list = undefined;
   }
 
@@ -188,9 +218,12 @@ export class Devices {
     view.video.add(view.line);
   }
 
-  #act({ video, fingers }: View, input: DeviceInput): void {
+  #act({ device, video, fingers, quality }: View, input: DeviceInput): void {
+    if (quality === "still") return;
     const own = input.type === "touch" ? fingers.touch(input) : input;
-    if (own) video?.act(own);
+    if (!own) return;
+    this.uses.touched(device);
+    video?.act(own);
   }
 
   #leave(view: View): void {
@@ -237,6 +270,7 @@ export class Devices {
   }
 
   #endGone(devices: readonly Device[]): void {
+    this.uses.keep(new Set(devices.map(({ id }) => id)));
     for (const id of this.#slowUntil.keys())
       if (!devices.some((device) => device.id === id)) this.#slowUntil.delete(id);
     for (const view of this.#views)

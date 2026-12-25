@@ -523,6 +523,14 @@ class ShellTest : ShellFixture() {
         awaitTag("trust")
     }
 
+    /** Refuses the question of the first connection, and leaves the page of the new computer. */
+    private fun cancelAndLeave() {
+        tap("cancel")
+        awaitTag("start-connection")
+        tap("start-later")
+        awaitTag("home")
+    }
+
     @Test
     fun anEmptyFieldShowsNoErrorUntilItIsEdited() {
         val error = SemanticsMatcher.keyIsDefined(SemanticsProperties.Error)
@@ -572,8 +580,7 @@ class ShellTest : ShellFixture() {
             resume.countDown()
         }
         awaitTag("answer")
-        tap("cancel")
-        awaitTag("home")
+        cancelAndLeave()
         tag("save").assertDoesNotExist()
         val entry = shell.machines.value!!.single().entry
         assertEquals(2, runBlocking { shell.pins(entry) }.size)
@@ -890,11 +897,10 @@ class ShellTest : ShellFixture() {
     @Test
     fun cancelReturnsToNeedsYou() {
         addManual()
-        tap("cancel")
+        cancelAndLeave()
         compose.waitUntil(10000) {
             shell.machines.value!!.single().connection!!.state.value is MachineState.NeedsPerson
         }
-        awaitTag("home")
         openSettings("connections")
         val entry = shell.machines.value!!.single().entry
         assertTrue(runBlocking { shell.pins(entry) }.isEmpty())
@@ -914,7 +920,7 @@ class ShellTest : ShellFixture() {
         assertFalse(app.noBackupFilesDir.resolve("known-hosts.json").exists())
         tag("save").performScrollTo().performClick()
         awaitTag("answer")
-        tap("cancel")
+        cancelAndLeave()
         val entry = shell.machines.value!!.single().entry
         assertEquals(2, runBlocking { shell.pins(entry) }.size)
         openConnection(entry.id)
@@ -1045,7 +1051,7 @@ class ShellTest : ShellFixture() {
     @Test
     fun widthChangesKeepTheOpenPage() {
         addManual()
-        tap("cancel")
+        cancelAndLeave()
         openConnection(shell.machines.value!!.single().entry.id)
         tag("home").assertDoesNotExist()
         RuntimeEnvironment.setQualifiers("w840dp-h900dp")
@@ -1109,7 +1115,7 @@ class ShellTest : ShellFixture() {
 
     private fun layout(wide: Boolean) {
         addManual()
-        tap("cancel")
+        cancelAndLeave()
         compose.activityRule.scenario.recreate()
         openConnection(shell.machines.value!!.single().entry.id)
         if (wide) tag("home").assertIsDisplayed() else tag("home").assertDoesNotExist()

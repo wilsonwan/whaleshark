@@ -10,6 +10,7 @@ import { joinRequests } from "./joined-requests";
 import { readerRows, turnNames, withRequest } from "./reader";
 import { ReaderItems, useReader } from "./ReaderControls";
 import { Jobs } from "./Jobs";
+import { ClockAhead, clockAhead } from "./Jobs";
 import { SendAgainProvider, sendAgain } from "./send-again";
 import { createMotion } from "./motion";
 import { SessionAgentProvider } from "./session-agent";
@@ -723,27 +724,29 @@ export function Timeline({
                 Loading earlier messages
               </p>
             ) : null}
-            <SessionAgentProvider value={agent}>
-              <SessionFolderProvider value={folder}>
-                <KeepInPlaceContext.Provider value={keepInPlace}>
-                  <ScrollRootContext.Provider value={scrollRoot}>
-                    <AskContext.Provider value={ask}>
-                      <ReadingSession.Provider value={reading}>
-                        <PicturesSession.Provider value={session.id}>
-                          <SubagentStopContext.Provider value={stop}>
-                            <SendAgainProvider value={again}>
-                              <WaitingStepsProvider value={waiting}>
-                                {groups.map(showGroup)}
-                              </WaitingStepsProvider>
-                            </SendAgainProvider>
-                          </SubagentStopContext.Provider>
-                        </PicturesSession.Provider>
-                      </ReadingSession.Provider>
-                    </AskContext.Provider>
-                  </ScrollRootContext.Provider>
-                </KeepInPlaceContext.Provider>
-              </SessionFolderProvider>
-            </SessionAgentProvider>
+            <ClockAhead value={clockAhead(connection)}>
+              <SessionAgentProvider value={agent}>
+                <SessionFolderProvider value={folder}>
+                  <KeepInPlaceContext.Provider value={keepInPlace}>
+                    <ScrollRootContext.Provider value={scrollRoot}>
+                      <AskContext.Provider value={ask}>
+                        <ReadingSession.Provider value={reading}>
+                          <PicturesSession.Provider value={session.id}>
+                            <SubagentStopContext.Provider value={stop}>
+                              <SendAgainProvider value={again}>
+                                <WaitingStepsProvider value={waiting}>
+                                  {groups.map(showGroup)}
+                                </WaitingStepsProvider>
+                              </SendAgainProvider>
+                            </SubagentStopContext.Provider>
+                          </PicturesSession.Provider>
+                        </ReadingSession.Provider>
+                      </AskContext.Provider>
+                    </ScrollRootContext.Provider>
+                  </KeepInPlaceContext.Provider>
+                </SessionFolderProvider>
+              </SessionAgentProvider>
+            </ClockAhead>
             <SendingMessages messages={sending} />
             {indicator}
             <Jobs session={session.id} />

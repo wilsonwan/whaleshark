@@ -205,6 +205,7 @@ object SessionMethods {
             it.list("agents", max = Limits.MAX_AGENTS, read = ::readAgent)
         }
     val commands = SessionMethod("sessions.commands", ::readCommands)
+    val skills = SessionMethod("skills.list", ::readSkills)
     val listFiles = SessionMethod("files.list", ::readFileListing)
     val readFile = SessionMethod("files.read", ::readFilePage)
     val searchFiles = SessionMethod("files.search", ::readFileSearch)
@@ -416,6 +417,7 @@ object SessionMethods {
                 setupRuns,
                 models,
                 commands,
+                skills,
                 listFiles,
                 readFile,
                 searchFiles,

@@ -1,18 +1,48 @@
 import { Square, Terminal as TerminalIcon } from "lucide-react";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { machineOf } from "../composer/drafts";
-import { connectionId, useConnection, useSource, splitId } from "../sessions";
+import {
+  connectionId,
+  type ConnectionStatus,
+  useConnection,
+  useSource,
+  splitId,
+} from "../sessions";
 import { useTerminals, terminalList } from "../terminals";
 import { Revealed } from "../ui/Revealed";
-import { formatDuration } from "./tools";
+import { formatDuration, longStepMs } from "./tools";
 
-export function Elapsed({ start }: { start: number }) {
-  const [now, tick] = useState(Date.now);
+/** How far the clock of the server is ahead of this computer's, in milliseconds. */
+export const ClockAhead = createContext(0);
+
+export const clockAhead = (status: ConnectionStatus) =>
+  status.source === "server" && status.state.state === "connected"
+    ? (status.state.clockAhead ?? 0)
+    : 0;
+
+/**
+  How long something has gone on, by the clock of the server. `start` and `step` are in milliseconds
+  since the epoch. The time of the `step` takes over once it is long, and without a `start` nothing
+  shows before that.
+*/
+export function Elapsed({ start, step }: { start?: number; step?: number }) {
+  const ahead = useContext(ClockAhead);
+  const [here, tick] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => tick(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
-  return <span className="shrink-0 tabular-nums">{formatDuration(now - start)}</span>;
+  const now = here + ahead;
+  const from = step !== undefined && now - step >= longStepMs ? step : start;
+  if (from === undefined) return null;
+  return <span className="shrink-0 tabular-nums">{formatDuration(now - from)}</span>;
 }
 
 export function Jobs({ session }: { session: string }) {
@@ -38,7 +68,9 @@ export function Jobs({ session }: { session: string }) {
           <code className="min-w-0 flex-1 truncate" title={t.job}>
             <Revealed text={t.job!} />
           </code>
-          <Elapsed start={t.createdAt} />
+          <ClockAhead value={clockAhead(status)}>
+            <Elapsed start={t.createdAt} />
+          </ClockAhead>
           <button
             type="button"
             className="flex items-center gap-1 rounded-mark px-1.5 py-1 hover:bg-hover hover:text-error"

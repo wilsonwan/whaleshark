@@ -13,7 +13,8 @@ internal fun duration(ms: Long): String {
     }
 }
 
-internal const val SHORTEST_SHOWN = 1000L
+/** A step shows its own time from here on, in milliseconds. */
+internal const val LONG_STEP = 10_000L
 
 internal val FileChange.subject
     get() = subject(null)
@@ -91,7 +92,7 @@ internal fun ItemContent.ToolRun.line(waits: Boolean = false, folder: String? = 
             )
         }
         if (status != ToolStatus.RUNNING)
-            duration?.takeIf { it >= SHORTEST_SHOWN }?.let { add(duration(it)) }
+            duration?.takeIf { it >= LONG_STEP }?.let { add(elapsed(it)) }
     }
     val title =
         listOf(word, tool.subject(folder) { it.substringBefore('\n').removeSuffix("\r") })

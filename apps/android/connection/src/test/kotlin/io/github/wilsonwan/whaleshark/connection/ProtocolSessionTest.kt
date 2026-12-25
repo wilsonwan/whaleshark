@@ -59,6 +59,7 @@ class ProtocolSessionTest {
                     "say-instead",
                     "side-chats",
                     "file-names",
+                    "go-on",
                     "agent-fields",
                     "github-sign-in",
                     "github-tool",
@@ -76,6 +77,7 @@ class ProtocolSessionTest {
                     "terminal-read",
                     "queue-actions",
                     "message-keys",
+                    "skills",
                 ),
                 (server.received.first() as Hello).features,
             )

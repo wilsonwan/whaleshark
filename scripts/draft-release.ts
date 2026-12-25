@@ -17,10 +17,10 @@ export function draftRelease(folder: string, version: string, run: Runner) {
     const notes = join(temp, "notes.md");
     writeFileSync(
       notes,
-      `${downloads(version)}Before publishing, download all eight files to an empty folder. From a trusted checkout of ${tag}, run
+      `${downloads(version)}Before publishing, download all ten files to an empty folder. From a trusted checkout of ${tag}, run
 \`pnpm release:check --unsigned-draft <folder>\`. Review the files. In the download folder run
 \`ssh-keygen -Y sign -f ~/.ssh/whaleshark_release -n whaleshark-release SHA256SUMS\`.
-From the checkout run \`pnpm release:check <folder>\`. Upload only SHA256SUMS.sig, verify the nine files and publish on GitHub.
+From the checkout run \`pnpm release:check <folder>\`. Upload only SHA256SUMS.sig, verify the eleven files and publish on GitHub.
 
 To verify a download, follow RELEASING.md. With the trusted public key in an allowed-signers file outside the folder, run
 \`ssh-keygen -Y verify -f <allowed-signers> -I whaleshark-release -n whaleshark-release -s SHA256SUMS.sig < SHA256SUMS\`

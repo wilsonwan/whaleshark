@@ -41,14 +41,6 @@ internal fun String.marked() = buildString {
     }
 }
 
-internal val ProjectTrust.words
-    get() =
-        when (this) {
-            ProjectTrust.ASK -> "Asks about trust"
-            ProjectTrust.TRUSTED -> "Trusted"
-            ProjectTrust.UNTRUSTED -> "Not trusted"
-        }
-
 internal fun DirectorySnapshot.projects() =
     entities.values
         .mapNotNull {
@@ -286,7 +278,7 @@ private fun Offers(
     }
 }
 
-private fun JoinedProject.computers(machines: List<Machine>) =
+internal fun JoinedProject.computers(machines: List<Machine>) =
     machines.filter { on(it.entry.id) != null }.joinToString { it.name }
 
 @Composable
@@ -339,14 +331,12 @@ private fun ProjectRow(
     open: () -> Unit,
 ) {
     val path = project.data.path.marked()
-    val trust = project.data.trust?.words
     RowOfProject(
         sessions,
         project.id,
         project.data.name,
-        listOfNotNull(path, trust),
+        listOf(path),
         open,
-        trust,
     ) {
         Text(
             path,
@@ -366,7 +356,6 @@ private fun RowOfProject(
     projectName: String,
     words: List<String>,
     open: () -> Unit,
-    aside: String? = null,
     detail: @Composable () -> Unit,
 ) {
     val name = projectName.marked()
@@ -385,20 +374,11 @@ private fun RowOfProject(
     ) {
         ProjectMark(sessions, id, projectName, Modifier.padding(top = 3.dp))
         Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-            Row(Modifier, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                Text(
-                    name,
-                    Modifier.weight(1f),
-                    fontWeight = FontWeight.Medium,
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                if (aside != null)
-                    Text(
-                        aside,
-                        color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-            }
+            Text(
+                name,
+                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.bodyLarge,
+            )
             detail()
         }
     }

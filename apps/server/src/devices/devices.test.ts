@@ -4,8 +4,8 @@ import {
   encodeDeviceAnswer,
   encodeDeviceInput,
   errorCode,
-  type Device,
   type DeviceInput,
+  type DeviceList,
   type DevicePicture,
   type Message,
 } from "@whaleshark/protocol";
@@ -14,16 +14,8 @@ import { setupConnection, setupHandlers } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
 import { Devices } from "./devices.ts";
 import { createDeviceHandlers } from "./handlers.ts";
-import type { DevicePlatform, VideoQuality, VideoSink } from "./platform.ts";
+import { FakePlatform, pixel } from "./test-platform.ts";
 
-const pixel: Device = {
-  id: "emulator-5554",
-  name: "Pixel 9",
-  kind: "emulator",
-  platform: "android",
-  version: "17",
-  state: "ready",
-};
 const picture = (time: number, isFull = false): DevicePicture => ({
   isFull,
   isImage: false,
@@ -31,53 +23,18 @@ const picture = (time: number, isFull = false): DevicePicture => ({
   bytes: Uint8Array.of(time),
 });
 
-class FakePlatform implements DevicePlatform {
-  watchers = 0;
-  changed: Parameters<DevicePlatform["watch"]>[0] = () => {};
-  readonly videos: {
-    quality: VideoQuality;
-    sink: VideoSink;
-    renewed: number;
-    stopped: boolean;
-    done: DeviceInput[];
-  }[] = [];
-  image: Uint8Array | undefined;
-
-  watch(changed: Parameters<DevicePlatform["watch"]>[0]) {
-    this.watchers++;
-    this.changed = changed;
-    queueMicrotask(() => changed("ready", [pixel]));
-    return () => {
-      this.watchers--;
-    };
-  }
-
-  video(_device: string, quality: VideoQuality, sink: VideoSink) {
-    const video = { quality, sink, renewed: 0, stopped: false, done: [] as DeviceInput[] };
-    this.videos.push(video);
-    return {
-      renew: () => video.renewed++,
-      stop: () => (video.stopped = true),
-      act: (input: DeviceInput) => video.done.push(input),
-    };
-  }
-
-  picture() {
-    return this.image ? Promise.resolve(this.image) : Promise.reject(new Error("No image"));
-  }
-
-  get running() {
-    return this.videos.filter(({ stopped }) => !stopped);
-  }
-}
-
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 function setup() {
   const platform = new FakePlatform();
   const clock = new TestClock();
   const logs: string[] = [];
-  const devices = new Devices({ platform, clock, log: (line) => logs.push(line) });
+  const devices = new Devices({
+    platform,
+    clock,
+    log: (line) => logs.push(line),
+    isWorking: () => true,
+  });
   const handlers = { ...setupHandlers(), ...createDeviceHandlers(devices) };
   const connect = () => {
     const made = setupConnection({ handlers });
@@ -190,6 +147,28 @@ describe("the devices of a server", () => {
     expect(done.slice(4)).toEqual([{ ...one, phase: "cancel" }]);
     first.act(7, touch("down"));
     expect(done).toHaveLength(5);
+  });
+
+  test("tell who uses them, and let the agent wait while any person touches one", async () => {
+    const { clock, connect, devices } = setup();
+    const [watching, touching] = [connect(), connect()];
+    await watching.call("devices.list", { watch: true });
+    await touching.call("devices.attach", attach);
+    const uses = () => watching.events("devices.changed").map((list) => usesIn(list)[0]);
+    const usesIn = (list: unknown) => (list as DeviceList).devices.map(({ use }) => use);
+    const { signal } = new AbortController();
+    const tap = () => devices.uses.run(pixel.id, "one", "tap", signal, async () => "done");
+    await tap();
+    expect(uses()).toEqual([{ session: "one", act: "tap" }]);
+    touching.act(7, { type: "touch", phase: "down", finger: 0, x: 0.5, y: 0.5 });
+    expect(uses().at(-1)).toEqual({ session: "one", person: {} });
+    const waiting = tap();
+    for (let second = 0; second < 40; second++) clock.advance(1_000);
+    expect(uses().at(-1)).toEqual({ session: "one", person: {} });
+    touching.act(7, { type: "touch", phase: "up", finger: 0, x: 0.5, y: 0.5 });
+    await watching.call("devices.giveBack", { device: pixel.id });
+    expect(await waiting).toBe("done");
+    expect(uses().at(-1)).toEqual({ session: "one", act: "tap" });
   });
 
   test("refuse what is not there, does not run yet, or is shown too often", async () => {

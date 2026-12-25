@@ -6,6 +6,8 @@ export interface FakeDevice {
   state: string;
   /** What a shell command prints. Undefined leaves the command open. */
   shell?(command: string): Buffer | string | undefined;
+  /** Takes the socket of a shell command that reads. False leaves it to `shell`. */
+  feed?(command: string, socket: Socket): boolean;
   /** Takes an opened `localabstract:` socket. Without it nothing listens there. */
   open?(name: string, socket: Socket): void;
 }
@@ -87,6 +89,7 @@ export class FakeAdb {
     if (kind === "exec") {
       this.commands.push(rest);
       socket.write("OKAY");
+      if (device?.feed?.(rest, socket)) return;
       const printed = device?.shell?.(rest);
       if (printed !== undefined) socket.end(printed);
       else socket.resume();

@@ -14,6 +14,7 @@ const all = {
   package: true,
   android: false,
   release: false,
+  way: false,
 };
 const none = {
   windows: false,
@@ -25,6 +26,7 @@ const none = {
   package: false,
   android: false,
   release: false,
+  way: false,
 };
 test("prose-only and empty diffs skip workspace jobs", () => {
   expect(jobsForPaths(["README.md", "apps/web/README.md", "LICENSE"])).toEqual(none);
@@ -53,7 +55,7 @@ test.each(["apps/desktop/src/main.ts", "apps/web/src/App.tsx"])(
   },
 );
 test.each(["package.json"])("%s requires all workspace jobs", (path) => {
-  expect(jobsForPaths([path])).toEqual({ ...all, android: true, release: true });
+  expect(jobsForPaths([path])).toEqual({ ...all, android: true, release: true, way: true });
 });
 test("the workflow requires every job", () => {
   expect(jobsForPaths([".github/workflows/check.yml"])).toEqual({
@@ -61,6 +63,7 @@ test("the workflow requires every job", () => {
     wsl: true,
     android: true,
     release: true,
+    way: true,
   });
 });
 test.each(["", "0".repeat(40), "refs/heads/unresolvable:base"])(
@@ -71,6 +74,7 @@ test.each(["", "0".repeat(40), "refs/heads/unresolvable:base"])(
       wsl: true,
       android: true,
       release: true,
+      way: true,
     });
   },
 );
@@ -85,6 +89,20 @@ test.each(["apps/android/app/build.gradle.kts", "apps/android/README.md"])(
     });
   },
 );
+test("the way for guests runs its own jobs alone, and its data the scripts that read them", () => {
+  for (const path of ["way.go", "go.mod", "go.sum"])
+    expect(jobsForPaths([`apps/guest-way/${path}`])).toEqual({ ...none, way: true });
+  expect(jobsForPaths(["apps/guest-way/go-toolchain.json"])).toEqual({
+    ...none,
+    lint: true,
+    test: true,
+    way: true,
+  });
+});
+test("what builds the way for guests also rehearses the release", () => {
+  expect(jobsForPaths(["scripts/guest-way-build.ts"])).toMatchObject({ way: true, release: true });
+  expect(jobsForPaths(["scripts/licences/go-modules.json"]).way).toBe(true);
+});
 test("the Android version alone runs both the version comparison and Android", () => {
   expect(jobsForPaths(["apps/android/version.txt"])).toEqual({
     ...none,
@@ -499,6 +517,8 @@ test("every job has a fixed name, so a skipped job never shows an unfilled expre
     "package-windows": "Windows installer",
     package: "Linux app and server",
     "bundle-arm64": "Server for ARM",
+    "guest-way": "Way for guests: x64",
+    "guest-way-arm64": "Way for guests: ARM",
     "android-tests-1": "Android: app tests 1 of 3",
     "android-tests-2": "Android: app tests 2 of 3",
     "android-tests-3": "Android: app tests 3 of 3",
@@ -513,6 +533,7 @@ test("every job has a fixed name, so a skipped job never shows an unfilled expre
     version: "Version",
     "server-x64": "Server for x64",
     "server-arm64": "Server for ARM",
+    "guest-way": "Way for guests",
     "release-list": "Server list",
     linux: "Linux app",
     windows: "Windows app",

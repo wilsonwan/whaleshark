@@ -165,7 +165,7 @@ class UnsentMessagesTest {
         controls.followQueue(emptyList())
         assertNull(controls.editing)
         assertEquals("better words", controls.draft.text)
-        assertTrue(checkNotNull(controls.failure).contains("Your version is still in the box."))
+        assertTrue(checkNotNull(controls.note).contains("Your version is still in the box."))
     }
 
     @Test
@@ -195,7 +195,7 @@ class UnsentMessagesTest {
             else assertTrue(controls.send(null, controls.draft, "fake", SendAction.SAVE))
             assertNull(controls.editing)
             assertEquals("better words", controls.draft.text)
-            assertTrue(checkNotNull(controls.failure).contains("no longer"))
+            assertTrue(checkNotNull(controls.note).contains("no longer"))
             assertTrue(held.none { it.text == "better words" })
         }
     }

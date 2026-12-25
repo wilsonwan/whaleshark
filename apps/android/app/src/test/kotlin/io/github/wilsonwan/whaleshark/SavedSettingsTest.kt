@@ -131,7 +131,7 @@ private val stateNames =
         StartSetting::class.java to
             mapOf(
                 "finished" to setOf("shown.gettingStarted"),
-                "step" to emptySet(),
+                "connects" to emptySet(),
                 "showing" to emptySet(),
                 "backToSessions" to emptySet(),
             ),

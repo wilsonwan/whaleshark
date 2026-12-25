@@ -450,6 +450,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "devices.list": noDevices,
     "devices.unwatch": noDevices,
     "devices.attach": noDevices,
+    "devices.giveBack": noDevices,
     "devices.detach": noDevices,
     "files.search": noProjects,
     "browser.announce": noProjects,

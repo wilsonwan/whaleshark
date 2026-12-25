@@ -170,15 +170,6 @@ class SignedOutEndTest : ConversationFixture() {
     }
 
     @Test
-    fun anOlderServerShowsTheFailureAsBefore() = runTest {
-        val fake = failed(end = end(signedOut = false))
-        compose.onNodeWithContentDescription("Failed\n$SENTENCE").assertIsDisplayed()
-        for (name in listOf("signed-out-sign-in", "send-again", "signed-out-details")) tag(name)
-            .assertDoesNotExist()
-        assertTrue(fake.params("agents.setupRuns").isEmpty())
-    }
-
-    @Test
     fun theMessageIsTheLastOneBeforeTheEnd() {
         fun item(seq: Long, content: ItemContent) =
             TimelineItem("i$seq", seq, seq, 0, content, encodedBytes = 0)

@@ -220,7 +220,6 @@ internal fun StartComposer(
                     }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("starting"))
             }
-            SuggestionList(form.input)
             Row(
                 Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                 Arrangement.spacedBy(8.dp),

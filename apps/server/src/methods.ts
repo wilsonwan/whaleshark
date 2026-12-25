@@ -114,6 +114,7 @@ import { worktreeFolder, Worktrees } from "./worktrees.ts";
 import { windowsHomes } from "./wsl.ts";
 import { WorktreePresence, type PresenceFiles } from "./worktree-presence.ts";
 import { createDeviceHandlers } from "./devices/handlers.ts";
+import { AgentDevices } from "./devices/agent-devices.ts";
 import { Android } from "./devices/android.ts";
 import { Devices } from "./devices/devices.ts";
 import type { DevicePlatform } from "./devices/platform.ts";
@@ -527,6 +528,7 @@ function serverHandlers(
       updateSettings: (from, values) => settings.update(sessions.settingsCaller(from), values),
     }),
     terminals: () => terminals,
+    devices: () => agentDevices,
     sessions: () => sessions,
     clock: sessionClock,
   });
@@ -807,6 +809,7 @@ function serverHandlers(
       }),
   });
   const devices = new Devices({
+    isWorking: (session) => sessions.turnRunning(session),
     clock: sessionClock,
     log: parts.log,
     platform:
@@ -818,6 +821,10 @@ function serverHandlers(
         log: parts.log,
         videoProgram: findVideoProgram(),
       }),
+  });
+  const agentDevices = new AgentDevices({
+    devices,
+    folder: async (session) => (await gitTargets.workingFolder({ session })).path,
   });
   parts.onStop(async () => devices.stop());
   const cleanup = new WorktreeCleanup({

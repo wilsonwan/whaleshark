@@ -403,6 +403,10 @@ internal class MachineProjects(private val machine: MachineSessions) {
         }
     }
 
+    /** Adds the folder at [path] while the page that adds a project is closed. */
+    fun addHere(path: String, failed: (String) -> Unit) =
+        change(path, failed) { machine.actions.changeProject(it, addProject(path)) { true } }
+
     /** Makes a folder called [name] and adds it. */
     fun create(connection: Connected, name: String) {
         val finder = adder?.finder ?: return

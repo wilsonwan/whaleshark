@@ -98,25 +98,30 @@ newer server. **Update all**, above the computers, does every one at once.
   open** must it stay open.
 - If the new server does not start, the computer goes back to the one it had.
 
-## 4. Agents, permissions, a project and notifications
+## 4. When the computer is ready
 
-- **Agents:** press **Install** next to an agent. Then press **Sign in** if it says **Signed out**.
-- **How much may agents do without asking?** Choose what new sessions on this computer start with.
-  **Full access** is chosen at first: agents never ask, which is quickest, and right for a project that
-  you can restore with Git. Choose **Ask for everything** when there is no copy of the files, or when
-  you want to see each step first. You can change it later in **Settings**, then **Sessions**.
-- **Connect GitHub:** press **Sign in**, then **Get a code**. **Copy** the code, press **Open
-  GitHub** and enter it there. Then come back to Whaleshark. If the computer has no
-  GitHub tool yet, Whaleshark downloads it there first. Press **Skip** if you do not use GitHub.
-- **Add a project:** press a folder where agents worked before, or type a name to find a folder or one
-  of your repositories. Then setup goes on by itself. See [Add a project](#add-a-project).
-- **Allow notifications** tells you when an agent needs you. **Allow background use** makes them
+One page then says that the computer is ready, and what you can do next. You need not choose anything.
+Press **Done** when you like, and start a session as in
+[Get started](get-started.md#start-a-session).
+
+- **Agents:** each is ready, or has a button to install it or to sign in. **More agents** shows those
+  that are not installed.
+- **Permissions** is there for the first computer on the phone. It says how much agents may do there
+  without asking. **Full access** means that they never ask, which is quickest, and right for a project
+  that you can restore with Git. Press it and choose **Ask for everything** when there is no copy of
+  the files, or when you want to see each step first. You find it later in **Settings**, then
+  **Sessions**.
+- **Folders:** press **Add** next to a project of your other computers, or next to a folder where agents
+  worked before. **Another folder** finds any other. See [Add a project](#add-a-project).
+- **Tell me when an agent needs me** switches on notifications. **Allow background use** makes them
   come on time. To hear of sessions that start while the phone sleeps, choose [a hub](hub.md).
 
   Each session has one notification. When you answer in it, it shows that the agent works, and then the
   result.
 
-Then start a session, as in [Get started](get-started.md#start-a-session).
+To use GitHub, open **Forge**, press **Sign in**, then **Get a code**. **Copy** the code, press **Open
+GitHub** and enter it there. Then come back to Whaleshark. If the computer has no GitHub tool yet,
+Whaleshark downloads it there first.
 
 ## Add a project
 
@@ -185,7 +190,7 @@ close the window and still connect, [keep it running](#keep-whaleshark-running).
    connection**, then **Scan a code**.
 6. Both show a number. When it is the same, press **Let in** on the computer.
 
-Then go on with [step 4](#4-agents-permissions-a-project-and-notifications).
+Then go on with [step 4](#4-when-the-computer-is-ready).
 
 ### Keep Whaleshark running
 

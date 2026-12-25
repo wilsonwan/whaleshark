@@ -48,6 +48,7 @@ import io.github.wilsonwan.whaleshark.protocol.getSessions
 import io.github.wilsonwan.whaleshark.protocol.gitBranchChanges
 import io.github.wilsonwan.whaleshark.protocol.gitDiff as diffCall
 import io.github.wilsonwan.whaleshark.protocol.gitStatus as statusCall
+import io.github.wilsonwan.whaleshark.protocol.goOnAfterLimit
 import io.github.wilsonwan.whaleshark.protocol.iconChoices as iconChoicesCall
 import io.github.wilsonwan.whaleshark.protocol.listAgents
 import io.github.wilsonwan.whaleshark.protocol.listBases
@@ -57,6 +58,7 @@ import io.github.wilsonwan.whaleshark.protocol.listFolders
 import io.github.wilsonwan.whaleshark.protocol.listModels
 import io.github.wilsonwan.whaleshark.protocol.listPages
 import io.github.wilsonwan.whaleshark.protocol.listPorts
+import io.github.wilsonwan.whaleshark.protocol.listSkills
 import io.github.wilsonwan.whaleshark.protocol.locateFiles as locateCall
 import io.github.wilsonwan.whaleshark.protocol.markRead as readMark
 import io.github.wilsonwan.whaleshark.protocol.markUnread as unreadMark
@@ -310,6 +312,9 @@ class SessionActions(
 
     suspend fun commands(connection: Connected, session: String) =
         withContext(dispatcher) { client.call(listCommands(session), writeOn = connection) }
+
+    suspend fun skills(connection: Connected, agent: String, target: FileTarget) =
+        withContext(dispatcher) { client.call(listSkills(agent, target), writeOn = connection) }
 
     suspend fun listing(
         connection: Connected,
@@ -711,6 +716,9 @@ class SessionActions(
 
         suspend fun snooze(session: String, until: Long?) =
             client.call(snoozeSession(session, until), writeOn = connection)
+
+        suspend fun goOn(session: String, on: Boolean) =
+            client.call(goOnAfterLimit(session, on), writeOn = connection)
 
         suspend fun markRead(session: String, seq: Long? = null) =
             client.call(readMark(session, seq), writeOn = connection)

@@ -57,7 +57,16 @@ sealed interface ItemContent {
     data class AgentSwitch(val from: SwitchedAgent, val to: SwitchedAgent, val leftOut: Long) :
         ItemContent
 
-    data class ToolRun(val tool: Tool, val status: ToolStatus, val duration: Long?) : ItemContent
+    /**
+     * [duration] is how long it ran, once it ended. [waited] is how long it waited for answers so
+     * far, while it runs. Both are in milliseconds.
+     */
+    data class ToolRun(
+        val tool: Tool,
+        val status: ToolStatus,
+        val duration: Long?,
+        val waited: Long = 0,
+    ) : ItemContent
 
     data class Compaction(
         val trigger: CompactionTrigger,
@@ -414,6 +423,7 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                 readTool(f.fields("tool")),
                 f.enum("status"),
                 f.orNull("duration", ::readCount),
+                f.optional("waited", ::readCount) ?: 0,
             )
         "compaction" -> {
             val status = f.enum<CompactionStatus>("status")

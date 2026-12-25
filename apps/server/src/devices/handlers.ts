@@ -3,7 +3,7 @@ import type { Devices } from "./devices.ts";
 
 export type DeviceHandlers = Pick<
   Handlers,
-  "devices.list" | "devices.unwatch" | "devices.attach" | "devices.detach"
+  "devices.list" | "devices.unwatch" | "devices.attach" | "devices.giveBack" | "devices.detach"
 >;
 
 const stream = "devices";
@@ -22,6 +22,10 @@ export function createDeviceHandlers(devices: Devices): DeviceHandlers {
     },
     "devices.attach": async (params, call) => {
       await devices.attach(params, call);
+      return {};
+    },
+    "devices.giveBack": ({ device }) => {
+      devices.uses.giveBack(device);
       return {};
     },
     "devices.detach": ({ transfer }, call) => {

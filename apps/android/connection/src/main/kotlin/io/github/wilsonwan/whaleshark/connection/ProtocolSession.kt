@@ -17,6 +17,7 @@ import io.github.wilsonwan.whaleshark.protocol.FILE_NAMES
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REPOSITORIES
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_SIGN_IN
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
+import io.github.wilsonwan.whaleshark.protocol.GO_ON
 import io.github.wilsonwan.whaleshark.protocol.GROWN_ITEMS
 import io.github.wilsonwan.whaleshark.protocol.GUEST_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.Hello
@@ -42,6 +43,7 @@ import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
 import io.github.wilsonwan.whaleshark.protocol.SHARED_PROJECTS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
+import io.github.wilsonwan.whaleshark.protocol.SKILLS
 import io.github.wilsonwan.whaleshark.protocol.SPEECH_RECOMMENDATION
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
@@ -124,6 +126,7 @@ internal class ProtocolSession(
             SAY_INSTEAD,
             SIDE_CHATS,
             FILE_NAMES,
+            GO_ON,
             AGENT_FIELDS,
             GITHUB_SIGN_IN,
             GITHUB_TOOL,
@@ -141,6 +144,7 @@ internal class ProtocolSession(
             TERMINAL_READ,
             QUEUE_ACTIONS,
             MESSAGE_KEYS,
+            SKILLS,
             visuals?.let { VisualChecks.FEATURE },
         ),
 ) {
