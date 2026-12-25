@@ -49,6 +49,7 @@ export function terminalList(session: string, selection: Selection) {
       selection.id = next[Math.min(index, next.length - 1)]?.id;
     if (confirmation && !next.some((t) => sameTerminal(t, confirmation!) && t.state === "running"))
       confirmation = undefined;
+    if (records.some((t) => !next.some((n) => sameTerminal(n, t)))) startFailure = undefined;
     for (const record of next) {
       const old = records.find((t) => t.id === record.id);
       if (!old || old.state === record.state) continue;
@@ -226,7 +227,7 @@ export function terminalList(session: string, selection: Selection) {
     },
     select(id: string) {
       selection.id = id;
-      notice = undefined;
+      notice = startFailure = undefined;
       changed();
     },
     cancel(this: void) {

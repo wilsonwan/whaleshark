@@ -171,6 +171,28 @@ test("restoring a pane, list and create errors, retry, attach failure and loss",
   await user.click(button("Try again"));
   await ready();
 });
+test("a refused start is no longer said after another terminal is chosen, which gets the keyboard, or one is closed", async () => {
+  const { terminals, user } = await start();
+  await user.click(toggle());
+  await ready();
+  await user.click(button("New terminal"));
+  await ready("Terminal 2");
+  const refuse = async () => {
+    terminals.fail("create", { message: "Close one first", code: "too_many_terminals" });
+    await user.click(button("New terminal"));
+    expect(await screen.findByText("Close one first")).toBeTruthy();
+  };
+  await refuse();
+  await user.click(tab("Terminal 1"));
+  await ready();
+  expect(document.activeElement).toBe(input());
+  expect(screen.queryByText("Close one first")).toBeNull();
+  await refuse();
+  await user.click(button("Close Terminal 2"));
+  await user.click(within(screen.getByRole("dialog")).getByText("Close"));
+  await waitFor(() => expect(screen.queryByRole("tab", { name: "Terminal 2" })).toBeNull());
+  expect(screen.queryByText("Close one first")).toBeNull();
+});
 test("agent marker, title, exit and immediate close", async () => {
   const { terminals, user } = await start();
   await user.click(toggle());
