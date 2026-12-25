@@ -205,11 +205,11 @@ test("a folder of its own comes before a project that is known only by its name"
   expect(asked(office, "projects.bring")).toEqual([]);
 });
 
-test("Another folder opens Add project, and closing that comes back to the page", async () => {
+test("Another folder opens Add folder, and closing that comes back to the page", async () => {
   const { page: ready, user } = await addOffice();
   await user.click(ready.getByRole("button", { name: "Another folder…" }));
   await waitFor(noPage);
-  await screen.findByRole("dialog", { name: "Add project" });
+  await screen.findByRole("dialog", { name: "Add folder" });
   await user.keyboard("{Escape}");
   expect((await page()).getByRole("heading", { name: "office is ready" })).toBeTruthy();
 });

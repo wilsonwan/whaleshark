@@ -83,7 +83,7 @@ const categories: readonly Category[] = [
         icon: SlidersHorizontal,
         title: "General",
         terms:
-          "appearance look theme colour color mode light dark font ui scale zoom size sidebar ask first group sessions icon lists project agent entries order hide forge bots automations",
+          "appearance look theme colour color mode light dark font ui scale zoom size sidebar ask first group sessions icon lists folder project agent entries order hide forge bots automations",
         render: () => <GeneralPage />,
       },
       {
@@ -142,8 +142,8 @@ const categories: readonly Category[] = [
       {
         id: "projects",
         icon: Folder,
-        title: "Projects",
-        terms: "trust default project trust new projects folders",
+        title: "Folders",
+        terms: "trust default folder project trust new folders projects place",
         machines: "all",
         render: () => <ProjectsPage />,
       },

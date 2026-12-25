@@ -903,11 +903,11 @@ export class Sessions implements ToolSessions {
     if (!project) {
       throw new MethodError(
         errorCode.notFound,
-        `No project has the id ${quote(params.project, 200)}`,
+        `No folder has the id ${quote(params.project, 200)}`,
       );
     }
     if (this.#removing.has(params.project))
-      throw new MethodError(errorCode.sessionBusy, "The project is being removed");
+      throw new MethodError(errorCode.sessionBusy, "The folder is being removed");
     const adapter = this.adapter(params.agent);
     if (params.ultracode !== undefined && adapter.id !== "claudecode")
       throw new MethodError(errorCode.invalidParams, "Ultracode requires Claude Code");
@@ -3906,7 +3906,8 @@ export class Sessions implements ToolSessions {
           this.#refuseWorktree(live);
         }
         const project = this.#projectOf(live);
-        if (project === undefined) throw new Error("The session's project no longer exists");
+        if (project === undefined)
+          throw new Error("The session's folder is no longer in Whaleshark");
         const agentVariables = this.#options.variables?.(live.record.agent);
         const projectVariables = this.#options.projectVariables?.(live.record.project);
         const env = { ...inherited, ...agentVariables?.env, ...projectVariables?.env };

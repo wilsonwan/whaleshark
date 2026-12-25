@@ -1295,7 +1295,7 @@ function serverHandlers(
       }),
     "projects.toTrust": async ({ project }) => {
       const found = projects.get(project);
-      if (!found) throw new MethodError(errorCode.notFound, "There is no such project.");
+      if (!found) throw new MethodError(errorCode.notFound, "There is no such folder.");
       return { holds: await holdsSomethingToTrust(found.path, parts.home) };
     },
     "projects.rename": async (params) => ({ project: clientProject(await shared.rename(params)) }),

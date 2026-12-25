@@ -1,4 +1,5 @@
 import { createMockForgeSource } from "../forge/mock-source";
+import { mockMissions, type MockMission } from "./mock-missions";
 import { mockSchedules } from "../schedules/mock";
 import { sampleDirectory, mockMcp, mockDiscovery } from "../mcp/mock";
 import { sampleReport } from "../usage/sample-report";
@@ -209,6 +210,8 @@ export interface MockSource extends SessionSource {
 }
 
 export interface MockOptions {
+  /** The missions there are at first. */
+  missions?: readonly MockMission[];
   /**
     Links each session to the pull request of its project with the session's pull request number
     in the made-up forge, as the server does when the repository matches.
@@ -957,7 +960,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       target.project !== undefined &&
       !state.projects.some((project) => project.id === target.project)
     ) {
-      return failed(`No project has the id ${JSON.stringify(target.project)}`, errorCode.notFound);
+      return failed(`No folder has the id ${JSON.stringify(target.project)}`, errorCode.notFound);
     }
     return ok({
       paths: sampleMatches(query, options.filePaths).slice(0, maxFindPaths),
@@ -1517,7 +1520,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     const notStarted = (message: string, code: string): Promise<StartOutcome> =>
       Promise.resolve({ outcome: "not-started", failure: { message, code } });
     if (!state.projects.some((candidate) => candidate.id === project)) {
-      return notStarted(`No project has the id ${JSON.stringify(project)}`, errorCode.notFound);
+      return notStarted(`No folder has the id ${JSON.stringify(project)}`, errorCode.notFound);
     }
     if (turnedOff(agentId)) return notStarted(turnedOffText, errorCode.agentUnavailable);
     const chosen = agents.find((candidate) => candidate.id === agentId);
@@ -1696,7 +1699,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     const project = state.projects.find((candidate) => candidate.id === id);
     if (!project) {
       return Promise.resolve(
-        failed(`No project has the id ${JSON.stringify(id)}`, errorCode.notFound),
+        failed(`No folder has the id ${JSON.stringify(id)}`, errorCode.notFound),
       );
     }
     publish({ projects: [{ ...project, trust }] });
@@ -1710,7 +1713,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     const project = state.projects.find((candidate) => candidate.id === id);
     if (!project) {
       return Promise.resolve(
-        failed(`No project has the id ${JSON.stringify(id)}`, errorCode.notFound),
+        failed(`No folder has the id ${JSON.stringify(id)}`, errorCode.notFound),
       );
     }
     const { env: before = [], ...rest } = project;
@@ -1738,7 +1741,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     const project = state.projects.find((candidate) => candidate.id === id);
     if (!project) {
       return Promise.resolve(
-        failed(`No project has the id ${JSON.stringify(id)}`, errorCode.notFound),
+        failed(`No folder has the id ${JSON.stringify(id)}`, errorCode.notFound),
       );
     }
     const owned = state.sessions.filter((session) => session.project === id);
@@ -1892,6 +1895,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     ...sideChats,
     ...goingBack,
     schedules: mockSchedules(shownAtFirst.find((s) => !s.parent && s.archivedAt === null)),
+    missions: mockMissions(options.missions),
     canSignInMcp: true,
     ...mockDiscovery(
       () => state.mcp!,
@@ -2062,13 +2066,13 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       const existing = state.projects.find((project) => project.path === real);
       if (existing) {
         return Promise.resolve(
-          failed(`${real} is already the project ${existing.name}`, errorCode.alreadyAdded),
+          failed(`${real} is already added, as ${existing.name}`, errorCode.alreadyAdded),
         );
       }
       if (state.projects.length >= maxProjects) {
         return Promise.resolve(
           failed(
-            `The server already holds ${maxProjects} projects, its most, so ${real} cannot be added`,
+            `The server already holds ${maxProjects} folders, its most, so ${real} cannot be added`,
             errorCode.tooManyProjects,
           ),
         );
@@ -2112,7 +2116,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       if (here) return ok({ project: here.id });
       if (address === undefined)
         return failed(
-          `There is no folder ${folder} where projects usually are on this computer.`,
+          `There is no folder ${folder} in the usual places on this computer.`,
           errorCode.notFound,
         );
       const begun = await this.startClone({ url: address });
@@ -2120,7 +2124,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     },
     async setProjectApart(id, apart) {
       const project = state.projects.find((candidate) => candidate.id === id);
-      if (!project) return failed("This project is gone.", errorCode.notFound);
+      if (!project) return failed("This folder is gone.", errorCode.notFound);
       const { apart: _before, ...rest } = project;
       publish({ projects: [{ ...rest, ...(apart && { apart }) }] });
       return ok(undefined);
@@ -2145,7 +2149,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       const project = state.projects.find((candidate) => candidate.id === id);
       if (!project)
         return Promise.resolve(
-          failed(`No project has the id ${JSON.stringify(id)}`, errorCode.notFound),
+          failed(`No folder has the id ${JSON.stringify(id)}`, errorCode.notFound),
         );
       const next = { ...project };
       if (startAgent) next.startAgent = startAgent;
@@ -2163,7 +2167,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       const project = state.projects.find((candidate) => candidate.id === id);
       if (!project) {
         return Promise.resolve(
-          failed(`No project has the id ${JSON.stringify(id)}`, errorCode.notFound),
+          failed(`No folder has the id ${JSON.stringify(id)}`, errorCode.notFound),
         );
       }
       if (project.name !== checked.name)

@@ -212,7 +212,7 @@ function ProjectPicker({ view }: { view: ForgeView }) {
   const project = state?.projects.find((p) => p.id === view.project && p.machine === view.machine);
   const listed = project && !options.includes(project) ? [project, ...options] : options;
   const items = [
-    ...(options.length > 1 ? [{ value: allProjects, label: "All projects" }] : []),
+    ...(options.length > 1 ? [{ value: allProjects, label: "All folders" }] : []),
     ...listed.map((p) => ({
       value: p.id,
       label: projectLabel(p, listed, state?.machines),
@@ -222,11 +222,11 @@ function ProjectPicker({ view }: { view: ForgeView }) {
   if (!items.length) return null;
   return (
     <Select
-      aria-label="Project"
+      aria-label="Folder"
       icon={!view.all && project && <ProjectIcon project={project.id} name={project.name} />}
       items={items}
       value={view.all ? allProjects : (project?.id ?? null)}
-      placeholder="Choose a project"
+      placeholder="Choose a folder"
       onValueChange={(id) => {
         if (id === allProjects) return showView(allView(view.tab));
         const chosen = options.find((row) => row.id === id);

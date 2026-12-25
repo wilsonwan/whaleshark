@@ -86,7 +86,7 @@ function AgreedNetworks() {
 }
 
 const whatStays = [
-  "Linux stays, with your projects, sessions and agents, and so do the rules in the firewall of Windows. Nothing of them is deleted without you.",
+  "Linux stays, with your folders, sessions and agents, and so do the rules in the firewall of Windows. Nothing of them is deleted without you.",
 ];
 
 function Removing() {

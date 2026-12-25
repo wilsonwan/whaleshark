@@ -489,7 +489,7 @@ describe("where a session comes from", () => {
       );
       await flush();
     });
-    expect(link("New session (Unknown project)")).toBeTruthy();
+    expect(link("New session (Unknown folder)")).toBeTruthy();
     const rename = (seq: number, name: string, title: string) =>
       act(() =>
         fake.changed(1, "e1", seq - 1, seq, [

@@ -91,7 +91,7 @@ export function coordinatorBrief(
   for (const item of items) {
     const who = speaker(item);
     if (!who || (item.kind !== "agent" && item.kind !== "user") || !item.text.trim()) continue;
-    said.unshift(`${who}: ${cutString(item.text, maxMessageLength)}`);
+    said.unshift(`${who}: ${unfenced(cutString(item.text, maxMessageLength))}`);
     if (said.length === lastMessages) break;
   }
   const done = parts.filter(({ state }) => state === "done");

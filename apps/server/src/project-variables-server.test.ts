@@ -146,7 +146,7 @@ describe("on one server", () => {
     const one = { project, env: [{ name: "WS_TEST_MORE", value: "x" }], changed: ["WS_TEST_MORE"] };
     expect(await refusal(client.client.call("projects.setVariables", one))).toMatchObject({
       code: "invalid_params",
-      message: "A project has at most 32 environment variables",
+      message: "A folder has at most 32 environment variables",
     });
     expect((await entityData(client, "project", project)).env).toEqual(full);
   });
@@ -163,7 +163,7 @@ describe("on one server", () => {
     expect(known(await timeline(client, session)).at(-1)).toMatchObject({
       kind: "turn-end",
       outcome: "failed",
-      error: `The secret environment variable WS_TEST_KEY of the project ${name} is missing or cannot be read. Save its value again in Settings.`,
+      error: `The secret environment variable WS_TEST_KEY of the folder ${name} is missing or cannot be read. Save its value again in Settings.`,
     });
   });
 

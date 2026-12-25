@@ -4,7 +4,7 @@ import { failed, ok, type Failure, type Outcome } from "./project-actions";
 
 export type { Clone };
 export type CloneInput = Params<"projects.clone">;
-export const unknownClone = "The clone outcome is unknown. Check Projects for recent clones.";
+export const unknownClone = "The clone outcome is unknown. Check Folders for recent clones.";
 
 /** A clone as the server takes it, or what is wrong with it. Without a parent or a name the server chooses. */
 export function checkClone({ url: given, parent, name }: CloneInput) {

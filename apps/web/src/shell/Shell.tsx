@@ -6,6 +6,15 @@ import { setToolsWide, useToolsWide } from "./tools-wide";
 import { Forge, type ForgeNavigation } from "../forge";
 import { AutomationOf, runWords, useOpenRuns } from "../schedules";
 import { SchedulesView } from "../schedules/SchedulesView";
+import {
+  MissionMenu,
+  MissionOf,
+  MissionsPage,
+  MissionView,
+  MissionTitle,
+  SidebarMissions,
+  useMissionsNeedPerson,
+} from "../missions";
 import { AllCloneNotices } from "../projects";
 import { observe, useWaitingUpdate } from "../update";
 import { TerminalPane } from "../terminals";
@@ -65,7 +74,7 @@ import {
   useSource,
   SourceProvider,
   families,
-  runOf,
+  ownerOf,
   type SessionSource,
   useSourceState,
   type Session,
@@ -178,11 +187,19 @@ function RegionToggle({
 
 /** The way to the sidebar while that is hidden, which also says what nothing else then shows. */
 function HiddenSidebarToggle({ view }: { view: View }) {
-  const waits = useOpenRuns(view).run?.state === "needs-you";
+  const run = useOpenRuns(view).run?.state === "needs-you";
+  const mission = useMissionsNeedPerson();
+  const waits = run || mission;
   return (
     <RegionToggle
       region="sidebar"
-      label={waits ? `Sidebar, ${runWords["needs-you"]}` : "Sidebar"}
+      label={
+        run
+          ? `Sidebar, ${runWords["needs-you"]}`
+          : mission
+            ? "Sidebar, A project needs you"
+            : "Sidebar"
+      }
       icon={
         <Marked tone={waits ? "asks" : undefined}>
           <PanelLeft />
@@ -391,7 +408,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
           </KeyHint>
         </Button>
         <IconButton
-          label="Add project"
+          label="Add folder"
           icon={<FolderPlus />}
           onClick={() => runCommand(addProject)}
         />
@@ -406,6 +423,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         <SortFilterButton />
       </div>
       <SidebarNavigation view={view} />
+      <SidebarMissions view={view} />
       <SessionLists fallbackFocus={() => search.current} />
       <div className="mx-2 flex max-h-72 shrink-0 flex-col gap-2 overflow-y-auto not-empty:mb-2">
         <AllCloneNotices />
@@ -447,17 +465,27 @@ function useShownSession() {
     ? {
         session,
         project: projectName(state, session.project),
-        run: runOf(session, families(state?.sessions)),
+        owner: ownerOf(session, families(state?.sessions)),
       }
     : null;
 }
 
-function viewTitle(view: Exclude<View, { kind: "project" }>) {
+/** The menu in the header, of what the view shows. */
+function ViewMenu({ children }: { children?: ReactNode }) {
+  const Menu = seenView(useHistory()).kind === "mission" ? MissionMenu : SessionMenu;
+  return <Menu>{children}</Menu>;
+}
+
+function viewTitle(view: Exclude<View, { kind: "project" }>): ReactNode {
   switch (view.kind) {
     case "forge":
       return "Forge";
     case "schedules":
       return "Automations";
+    case "missions":
+      return "Projects";
+    case "mission":
+      return <MissionTitle view={view} />;
     case "usage":
       return "Usage";
     case "coming-soon":
@@ -578,7 +606,7 @@ export function Shell({
     if (width !== undefined && width !== getLayout().state.toolsWidth)
       setToolsWidth(width, { persist: false });
   }, [sessionKey]);
-  const header = useHeaderPlaces(SessionMenu);
+  const header = useHeaderPlaces(ViewMenu);
   const cluster = (
     <ControlCluster
       tools={tools}
@@ -660,8 +688,14 @@ export function Shell({
                       title={<HeaderTitle session={shown.session} />}
                       belongsTo={
                         <span className="flex min-w-0 items-baseline gap-2.5">
-                          {shown.run?.automation && (
-                            <AutomationOf machine={shown.run.machine} id={shown.run.automation} />
+                          {shown.owner?.kind === "automation" && (
+                            <AutomationOf
+                              machine={shown.owner.session.machine}
+                              id={shown.owner.id}
+                            />
+                          )}
+                          {shown.owner?.kind === "mission" && (
+                            <MissionOf machine={shown.session.machine} id={shown.owner.id} />
                           )}
                           <button
                             type="button"
@@ -730,6 +764,16 @@ export function Shell({
                 <Forge view={view} navigation={forge} directory={directory} />
               ) : view.kind === "schedules" ? (
                 <SchedulesView key={scope.routeKey ?? view.machine} view={view} />
+              ) : view.kind === "missions" ? (
+                <SourceProvider source={directory ?? scope}>
+                  <MissionsPage />
+                </SourceProvider>
+              ) : view.kind === "mission" ? (
+                <MissionView
+                  key={`${view.machine}/${view.id}`}
+                  view={view}
+                  chat={(session) => <SessionView key={session.id} session={session} coordinates />}
+                />
               ) : shown ? (
                 <SessionView session={shown.session} />
               ) : (

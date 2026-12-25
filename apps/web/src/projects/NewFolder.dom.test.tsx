@@ -5,8 +5,8 @@ import { closeAddProject, getOverlays, openAddProject } from "../shell";
 import { createMockSource, folder, renderApp, type TreeFolder } from "../test/app";
 import { connectedState, fakeServer, result, sourceOf } from "../test/server";
 
-const form = () => within(screen.getByRole("dialog", { name: "Add project" }));
-const name = () => form().getByLabelText<HTMLInputElement>("Name of your project");
+const form = () => within(screen.getByRole("dialog", { name: "Add folder" }));
+const name = () => form().getByLabelText<HTMLInputElement>("Name of the new folder");
 const button = (label: string) => form().getByRole<HTMLButtonElement>("button", { name: label });
 const type = (element: HTMLElement, value: string) =>
   fireEvent.change(element, { target: { value } });
@@ -34,7 +34,7 @@ describe("a new folder", () => {
     ]);
     expect(getOverlays()).toMatchObject({ addProject: null, settings: null });
     expect(currentView(getHistory())).toEqual({ kind: "new" });
-    expect((await screen.findByRole("combobox", { name: "Project" })).textContent).toContain(
+    expect((await screen.findByRole("combobox", { name: "Folder" })).textContent).toContain(
       "My first app",
     );
   });

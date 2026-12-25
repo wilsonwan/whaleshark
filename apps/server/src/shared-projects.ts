@@ -143,7 +143,7 @@ export class SharedProjects {
   async joined({ id }: StoredProject): Promise<StoredProject> {
     await this.ready();
     const project = this.#options.projects.get(id);
-    if (!project) throw new MethodError(errorCode.notFound, "This project is gone.");
+    if (!project) throw new MethodError(errorCode.notFound, "This folder is gone.");
     return project;
   }
 
@@ -203,12 +203,12 @@ export class SharedProjects {
   async setApart({ project: id, apart }: ParsedParams<"projects.setApart">): Promise<void> {
     await this.ready();
     const project = this.#options.projects.get(id);
-    if (!project) throw new MethodError(errorCode.notFound, "This project is gone.");
+    if (!project) throw new MethodError(errorCode.notFound, "This folder is gone.");
     const key = project.shared?.key;
     if (key === undefined || folderOfKey(key) === null)
       throw new MethodError(
         errorCode.notAllowed,
-        "Only a project without an address can be kept apart from those with the same folder name.",
+        "Only a folder without an address can be kept apart from those with the same name.",
       );
     this.#change(followedLists.projectsApart, key, apart || null);
     this.#join();

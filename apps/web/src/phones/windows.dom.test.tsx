@@ -265,7 +265,7 @@ test("says what stays when Whaleshark is removed, and where to read more", async
   await showWindows();
   const removing = within(screen.getByRole("region", { name: "Removing Whaleshark" }));
   expect(removing.getByRole("heading", { name: "Removing Whaleshark" })).toBeTruthy();
-  expect(screen.getByText(/Linux stays, with your projects/)).toBeTruthy();
+  expect(screen.getByText(/Linux stays, with your folders/)).toBeTruthy();
   const guide = screen.getByRole("link", { name: "How to delete that too" });
   expect(guide.getAttribute("href")).toMatch(/docs\/remove-from-windows\.md$/);
 });

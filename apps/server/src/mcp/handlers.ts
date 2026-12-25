@@ -53,7 +53,7 @@ export function createMcpHandlers(
   });
   const imports = new Imports(parts.home, adapters, () => clock.now());
   function checkProject(id: string) {
-    if (!projects.get(id)) throw new MethodError(errorCode.notFound, "No project has this id.");
+    if (!projects.get(id)) throw new MethodError(errorCode.notFound, "No folder has this id.");
   }
   const handlers: McpHandlers = {
     "mcp.signInStart": (params, call) => list.oauth.start(params, call.transfers),

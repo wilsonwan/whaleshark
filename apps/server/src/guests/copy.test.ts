@@ -91,7 +91,7 @@ test("a step is one line in fixed words, with no command, output, query, address
     ],
     [
       tool({ kind: "search", query: "hidden", path: "hidden", results: 2, output: "hidden" }),
-      "Searched the project",
+      "Searched the folder",
     ],
     [tool({ kind: "fetch", url: "https://hidden.example", output: "hidden" }), "Read a web page"],
     [

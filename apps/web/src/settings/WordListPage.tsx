@@ -46,7 +46,7 @@ export function WordListPage() {
             <p className="pb-2 text-small text-muted wrap-anywhere">
               {selected ? (
                 <>
-                  Used first when you dictate in this project on <Revealed text={name} />.
+                  Used first when you dictate in this folder on <Revealed text={name} />.
                 </>
               ) : (
                 "Words that dictation should spell right."

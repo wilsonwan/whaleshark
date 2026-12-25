@@ -65,7 +65,7 @@ async function start({ office = [] as Entity[], laptop = [] as Entity[] } = {}) 
     ).toHaveLength(2),
   );
   act(() => openSettings("projects"));
-  const page = within(await screen.findByRole("dialog", { name: "Projects" }));
+  const page = within(await screen.findByRole("dialog", { name: "Folders" }));
   const comes = (fake: FakeServer, entity: Entity) =>
     act(async () => fake.changed(1, "e", 1, 2, [{ ...entity, seq: 2 }]));
   const open = async (name: RegExp) => user.click(page.getByRole("button", { name }));
@@ -190,7 +190,7 @@ test("a new name goes to every connected computer that has the project", async (
     laptop: [project("p2", "atlas", atlas)],
   });
   await menu("atlas", "Rename");
-  const field = page.getByRole("textbox", { name: "Project name" });
+  const field = page.getByRole("textbox", { name: "Folder name" });
   await user.clear(field);
   await user.type(field, "Maps{Enter}");
   expect(asked(office, "projects.rename")).toEqual([{ id: "p1", name: "Maps" }]);
@@ -205,9 +205,9 @@ test("only projects joined by name can be kept apart, and that can be taken back
   });
   await user.click(page.getByRole("button", { name: "Actions for atlas" }));
   await screen.findByRole("menuitem", { name: "Rename" });
-  expect(screen.queryByRole("menuitem", { name: "These are different projects" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "These are different folders" })).toBeNull();
   await user.keyboard("{Escape}");
-  await menu("notes", "These are different projects");
+  await menu("notes", "These are different folders");
   expect(asked(office, "projects.setApart")).toEqual([{ project: "p1", apart: true }]);
   await comes(office, project("p1", "notes", { ...notes, apart: true }));
   await comes(laptop, project("p1", "notes", { ...notes, apart: true }));
@@ -216,7 +216,7 @@ test("only projects joined by name can be kept apart, and that can be taken back
     expect(rows.map((row) => row.textContent)).toEqual(["notesoffice", "noteslaptop"]);
   });
   await user.click(page.getAllByRole("button", { name: "Actions for notes" })[1]!);
-  await user.click(await screen.findByRole("menuitem", { name: "These are the same project" }));
+  await user.click(await screen.findByRole("menuitem", { name: "These are the same folder" }));
   expect(asked(laptop, "projects.setApart").at(-1)).toEqual({ project: "p1", apart: false });
 });
 
@@ -225,9 +225,9 @@ test("removing asks from which computers, and counts only for those chosen", asy
     office: [project("p1", "atlas", atlas), sessionEntity("s1", 1)],
     laptop: [project("p1", "atlas", atlas)],
   });
-  await menu("atlas", "Remove project…");
+  await menu("atlas", "Remove folder…");
   const dialog = within(await screen.findByRole("dialog", { name: 'Remove "atlas"?' }));
-  const remove = dialog.getByRole<HTMLButtonElement>("button", { name: "Remove project" });
+  const remove = dialog.getByRole<HTMLButtonElement>("button", { name: "Remove folder" });
   expect(remove.disabled).toBe(true);
   expect(asked(office, "projects.removal")).toEqual([]);
   await user.click(dialog.getByRole("checkbox", { name: /^laptop/ }));
@@ -274,7 +274,7 @@ test("a computer offers the projects of the others, one by one or all", async ()
 test("a clone goes to the ticked computers too, and the ticks are remembered", async () => {
   const { user, office, laptop } = await start();
   act(() => openAddProject("projects", "local"));
-  const form = () => within(screen.getByRole("dialog", { name: "Add project" }));
+  const form = () => within(screen.getByRole("dialog", { name: "Add folder" }));
   const tick = (name: RegExp) => form().getByRole("checkbox", { name });
   expect(tick(/^laptop/).getAttribute("aria-checked")).toBe("true");
   expect(tick(/^shelf/).getAttribute("aria-checked")).toBe("false");

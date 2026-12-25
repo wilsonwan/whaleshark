@@ -147,7 +147,7 @@ const outSchema = z
   })
   .refine(({ scope, id }) => (scope === "computer") === (id === undefined), {
     path: ["id"],
-    message: "expected the id of a project or an agent, and none for the computer",
+    message: "expected the id of a folder or an agent, and none for the computer",
   });
 
 const mcpHereSchema = z.object({

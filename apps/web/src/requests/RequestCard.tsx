@@ -1122,6 +1122,7 @@ export function RequestCard({
   request: summary,
   known,
   waiting = alone,
+  row,
 }: {
   session: Session;
   request: RequestSummary;
@@ -1129,6 +1130,8 @@ export function RequestCard({
   known?: RequestDetails;
   /** The requests asked as one with this, itself among them. None when it is asked alone. */
   waiting?: readonly PlacedApproval[];
+  /** Draws it as a row of a page instead of a card. */
+  row?: { detail: ReactNode };
 }) {
   const { id, seq, kind } = summary;
   const source = useSource();
@@ -1224,6 +1227,7 @@ export function RequestCard({
   return (
     <NeedsYouCard
       {...focus}
+      row={row}
       tabIndex={-1}
       data-request-card=""
       icon={several.length ? filesIcons[filesKind(files[0]!)!] : iconOf(details, kind)}

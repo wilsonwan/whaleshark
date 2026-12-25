@@ -230,7 +230,7 @@ export function Editor({
       target = { kind, session: raw(session) };
     } else {
       if (!project || !projects.some((p) => p.id === project))
-        return fail("project", "Choose an available project.");
+        return fail("project", "Choose an available folder.");
       if (!entry || !canRun(entry)) return fail("agent", "Choose an available agent.");
       if (!creator && mode && !entry.modes?.some((m) => m.mode === mode))
         return fail("mode", "Choose an offered mode.");
@@ -306,11 +306,11 @@ export function Editor({
       </Part>
       <Part title="Where">
         {kind === "new" && (
-          <Line label="Project" error={errorOf("project")}>
+          <Line label="Folder" error={errorOf("project")}>
             <Select
-              aria-label="Project"
+              aria-label="Folder"
               className={inLine}
-              placeholder="Choose a project"
+              placeholder="Choose a folder"
               icon={
                 chosenProject && (
                   <ProjectIcon project={chosenProject.id} name={chosenProject.name} />

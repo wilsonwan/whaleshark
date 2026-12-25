@@ -74,7 +74,7 @@ const someFiles = (files: number) => (files === 1 ? "this file" : `${count(files
 /** What the requests ask, as one question. */
 export function togetherTitle(approvals: readonly ApprovalDetails[]): string {
   const verb = approvals.some(({ reads }) => reads !== undefined) ? "Read" : "Edit";
-  const where = approvals.every(({ outside }) => outside) ? " outside the project" : "";
+  const where = approvals.every(({ outside }) => outside) ? " outside the folder" : "";
   return `${verb} ${someFiles(countFiles(approvals))}${where}?`;
 }
 

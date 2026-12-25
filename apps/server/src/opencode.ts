@@ -165,7 +165,7 @@ export function openCodeAdapter({
     async open({ tools, ...open }) {
       if (!open.trusted)
         throw new UntrustedError(
-          "OpenCode cannot run in a project that is not trusted yet. Trust the project, then send the message again.",
+          "OpenCode cannot run in a folder that is not trusted yet. Trust the folder, then send the message again.",
         );
       const program = locate(open.env);
       if (!program)

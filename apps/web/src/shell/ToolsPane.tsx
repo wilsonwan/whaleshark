@@ -260,7 +260,7 @@ function AddTab({ tabs, open }: OpenableTabs) {
   );
 }
 
-const noRepositoryReason = "No Git repository in this project";
+const noRepositoryReason = "No Git repository in this folder";
 
 const barWithTabsOnTheirOwnLineWhenNarrow =
   "min-h-(--bar-height) px-(--bar-inset) @max-[26rem]:flex-wrap-reverse @max-[26rem]:justify-end @max-[26rem]:gap-y-0 @max-[26rem]:py-2 @max-[26rem]:[&>:first-child]:basis-full";

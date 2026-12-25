@@ -63,7 +63,7 @@ test("a limit is said above the list and on the button, is not kept, and ends fr
   expect(new Set(rows())).toEqual(new Set(every));
   expect(notice()).toBeNull();
   const kept = localStorage.length;
-  await press("Projects", "lantern");
+  await press("Folders", "lantern");
   await user.click(screen.getByRole("switch", { name: "Unread and waiting" }));
   expect(notice()!.textContent).toContain("Only lantern, unread and waiting");
   expect(rows()).toEqual(["asks", "new"]);

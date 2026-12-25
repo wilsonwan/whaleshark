@@ -175,10 +175,10 @@ function LeaveOut({
   return (
     <details>
       <summary className="cursor-pointer">
-        Choose by project or agent{out?.length ? ` · ${out.length} chosen` : ""}
+        Choose by folder or agent{out?.length ? ` · ${out.length} chosen` : ""}
       </summary>
       <div className="mt-2 flex flex-col gap-2">
-        <strong>Projects</strong>
+        <strong>Folders</strong>
         {projects.map(({ id, name }) => choice("project", splitId(id)?.id ?? id, name))}
         <strong>Agents</strong>
         {agents

@@ -839,7 +839,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     if (!machine)
       return (
         <GroupHeading key={group}>
-          {grouping === "project" ? "Unknown project" : <bdi>{group}</bdi>}
+          {grouping === "project" ? "Unknown folder" : <bdi>{group}</bdi>}
         </GroupHeading>
       );
     const summary = directorySummary(machine);
@@ -906,7 +906,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           below={tree.descendants.get(session.id)?.length ?? 0}
           waiting={waitingBelow(running)}
           section={section}
-          project={projects.get(session.project) ?? "Unknown project"}
+          project={projects.get(session.project) ?? "Unknown folder"}
           machine={machine}
           facts={facts.get(session.id)}
           worktree={worktreeOf(session)}
@@ -1070,7 +1070,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           onStay={stay}
           onLeave={leave}
           session={cardSession}
-          project={projects.get(cardSession.project) ?? "Unknown project"}
+          project={projects.get(cardSession.project) ?? "Unknown folder"}
           machine={machineRows.get(cardSession.machine)}
           facts={facts.get(cardSession.id)}
           worktree={worktreeOf(cardSession)}

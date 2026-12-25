@@ -421,6 +421,7 @@ export function mergedSource(
     return {
       ...bind(scoped, id),
       schedules: part?.source.schedules,
+      missions: part?.source.missions,
       favorites: part?.source.favorites,
       currentMcp: (target, project) =>
         !!ownerTarget(target) && (project === undefined || !!localProject(project)),

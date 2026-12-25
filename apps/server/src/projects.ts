@@ -31,7 +31,7 @@ import { MethodError } from "./method-error.ts";
 export const maxProjects = 1000;
 
 /** The name a project gets when nothing is left of its folder's name. */
-export const fallbackProjectName = "Project";
+export const fallbackProjectName = "Folder";
 
 /**
  * A new project's name, from its folder's real path: the last part, with control characters
@@ -170,7 +170,7 @@ export class Projects {
    */
   worktreeSettings(id: string): ProjectWorktreeSettings {
     if (!this.#byId.has(id)) {
-      throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
+      throw new MethodError(errorCode.notFound, `No folder has the id ${quote(id, 200)}`);
     }
     const row = this.#options.db
       .prepare("SELECT copy_ignored, worktree_by_default, default_base FROM projects WHERE id = ?")
@@ -188,7 +188,7 @@ export class Projects {
   setWorktreeSettings(params: ParsedParams<"projects.setWorktreeSettings">): void {
     const { project: id, copyIgnored, worktreeByDefault, defaultBase } = params;
     if (!this.#byId.has(id)) {
-      throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
+      throw new MethodError(errorCode.notFound, `No folder has the id ${quote(id, 200)}`);
     }
     this.#transaction((db) => {
       if (copyIgnored !== undefined) {
@@ -218,14 +218,14 @@ export class Projects {
     if (existing) {
       throw new MethodError(
         errorCode.alreadyAdded,
-        `${realPath} is already the project ${existing.name}`,
+        `${realPath} is already added, as ${existing.name}`,
       );
     }
     const { limit } = this.#options;
     if (this.#byId.size >= limit) {
       throw new MethodError(
         errorCode.tooManyProjects,
-        `The server already holds ${limit} projects, its most, so ${realPath} cannot be added`,
+        `The server already holds ${limit} folders, its most, so ${realPath} cannot be added`,
       );
     }
   }
@@ -272,7 +272,7 @@ export class Projects {
   rename(id: string, name: string): StoredProject {
     const current = this.#byId.get(id);
     if (!current) {
-      throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
+      throw new MethodError(errorCode.notFound, `No folder has the id ${quote(id, 200)}`);
     }
     if (current.name === name) return current;
     this.#transaction((db) => {
@@ -288,7 +288,7 @@ export class Projects {
   setTrust(id: string, trust: ProjectTrust): boolean {
     const current = this.#byId.get(id);
     if (!current) {
-      throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
+      throw new MethodError(errorCode.notFound, `No folder has the id ${quote(id, 200)}`);
     }
     if (current.trust === trust) return false;
     this.#transaction(() => this.writeTrust(id, trust));
@@ -302,13 +302,13 @@ export class Projects {
   setVariables(id: string, sent: AgentVariable[], changed?: readonly string[]): boolean {
     const current = this.#byId.get(id);
     if (!current) {
-      throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
+      throw new MethodError(errorCode.notFound, `No folder has the id ${quote(id, 200)}`);
     }
     const env = changed ? withChangedEntries(current.env, sent, changed, ({ name }) => name) : sent;
     if (env.length > maxAgentVariables)
       throw new MethodError(
         errorCode.invalidParams,
-        `A project has at most ${maxAgentVariables} environment variables`,
+        `A folder has at most ${maxAgentVariables} environment variables`,
       );
     if (JSON.stringify(current.env) === JSON.stringify(env)) return false;
     this.#transaction((db) => {
@@ -325,7 +325,7 @@ export class Projects {
   setChoices({ project: id, ...sent }: ParsedParams<"projects.setChoices">): StoredProject {
     const current = this.#byId.get(id);
     if (!current) {
-      throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
+      throw new MethodError(errorCode.notFound, `No folder has the id ${quote(id, 200)}`);
     }
     const choices = withoutNull({ ...current.choices, ...sent });
     if (isDeepStrictEqual(choices, current.choices ?? {})) return current;

@@ -1,0 +1,82 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { expect, onTestFinished, test } from "vite-plus/test";
+import { createMachinesStore } from "../machines";
+import { currentView, getHistory, renderApp } from "../test/app";
+import { machinesConnected } from "../test/connections";
+import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
+import { friendsSource, missionId } from "../test/missions";
+import { approvalRequest } from "../test/requests";
+import {
+  createMockSource,
+  type ItemDraft,
+  needing,
+  openItem,
+  project,
+  session,
+} from "../test/sessions";
+import { mergedSource } from "./merged-source";
+import type { Session } from "./model";
+
+const title = "First release for friends";
+const sidebar = () => within(screen.getByRole("navigation", { name: "Projects" }));
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const view = () => currentView(getHistory());
+
+/** This computer beside Forge, which has the project. */
+async function onForge(mine: Session[], timelines: Record<string, ItemDraft[]> = {}) {
+  const serverId = "22222222-0000-4000-8000-000000000000";
+  const rows = [localSummary(), sshSummary(forgeId, "Forge", undefined, { serverId })];
+  const store = createMachinesStore(fakeMachines(rows).part);
+  const here = createMockSource({ projects: [project("p1")], sessions: mine, timelines });
+  const there = friendsSource();
+  const source = mergedSource(store, (row) => (row.id === forgeId ? there : here));
+  const stop = store.start();
+  onTestFinished(() => {
+    stop();
+    source.close();
+  });
+  const { user } = renderApp({ source: source.root });
+  await machinesConnected(source.root, 2);
+  return { user, here, there };
+}
+
+const stateOf = (source: ReturnType<typeof friendsSource>, session: string) =>
+  source.getState()?.sessions.find(({ id }) => id === session)?.state;
+
+test("a project on another computer shows with the sessions of that computer", async () => {
+  const { user, there } = await onForge([session("mine")]);
+  await user.click(await sidebar().findByRole("button", { name: title }));
+  expect(view()).toEqual({ kind: "mission", machine: forgeId, id: missionId });
+  await user.click(await screen.findByRole("button", { name: "Allow" }));
+  await waitFor(() => expect(stateOf(there, "windows")).not.toBe("needs-you"));
+  await user.click(await screen.findByRole("button", { name: /^Laptop between two networks/ }));
+  expect(view()).toEqual({ kind: "session", id: `${forgeId}/laptop` });
+  await user.click(button("Go back"));
+  expect(view()).toEqual({ kind: "mission", machine: forgeId, id: missionId });
+});
+
+test("what a session of a project started on another computer stays inside, and is answered there", async () => {
+  const asked = approvalRequest("network");
+  const startedBy = "away-from:22222222-0000-4000-8000-000000000000:laptop";
+  const far = { title: "Try the other network", startedBy };
+  const { user, here } = await onForge(
+    [
+      session("mine", { title: "Tidy the desk" }),
+      needing("far", "approval", undefined, far, asked),
+    ],
+    { far: [openItem(asked)] },
+  );
+  expect(await screen.findByText("Tidy the desk")).toBeTruthy();
+  expect(screen.queryByText("Try the other network")).toBeNull();
+  await user.click(await sidebar().findByRole("button", { name: title }));
+  expect(await screen.findByRole("tab", { name: "Now, 3 for you" })).toBeTruthy();
+  const way = { name: /^Try the other network · waiting/ };
+  await user.click(await screen.findByRole("button", way));
+  expect(view()).toEqual({ kind: "session", id: "local/far" });
+  await user.click(button("Go back"));
+  expect(view()).toEqual({ kind: "mission", machine: forgeId, id: missionId });
+  const row = (await screen.findByRole("button", way)).closest("li")!;
+  await user.click(await within(row).findByRole("button", { name: "Allow" }));
+  await waitFor(() => expect(stateOf(here, "far")).not.toBe("needs-you"));
+  expect(await screen.findByRole("tab", { name: "Now, 2 for you" })).toBeTruthy();
+});

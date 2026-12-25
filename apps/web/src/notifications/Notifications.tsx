@@ -21,6 +21,11 @@ export function Notifications({
   useEffect(() => {
     function openKey() {
       const view = currentView(getHistory());
+      if (view.kind === "mission") {
+        const scope = source.forMachine?.(view.machine) ?? source;
+        const chat = scope.missions?.snapshot().rows.get(view.id)?.data.session;
+        return chat ? view.machine + "/" + chat : undefined;
+      }
       if (source.forMachine && view.kind === "session") return view.id;
       const status = source.getConnection();
       if (view.kind === "session" && status.source === "server")

@@ -4061,7 +4061,7 @@ export const itemExamples: readonly unknown[] = [
     kind: "turn-end",
     outcome: "failed",
     error:
-      "Codex cannot run in a project that is not trusted yet. Trust the project, then send the message again.",
+      "Codex cannot run in a folder that is not trusted yet. Trust the folder, then send the message again.",
     untrusted: true,
   },
   {
@@ -4508,31 +4508,31 @@ const projectRefusals = [
   refusal(
     311,
     "not_allowed",
-    "The real path of /home/ada/code/tab\there holds a control character, so it cannot be a project",
+    "The real path of /home/ada/code/tab\there holds a control character, so it cannot be added",
   ),
   refusal(312, "timed_out", "Checking /mnt/remote/api took more than 10 seconds"),
   refusal(
     305,
     "not_allowed",
-    "/home/ada/.whaleshark is the server's data folder, or inside it, so it cannot be a project",
+    "/home/ada/.whaleshark is the server's data folder, or inside it, so it cannot be added",
   ),
   refusal(306, "timed_out", "Listing /mnt/remote took more than 10 seconds"),
-  refusal(307, "already_added", "/home/ada/code/api is already the project api"),
+  refusal(307, "already_added", "/home/ada/code/api is already added, as api"),
   refusal(
     308,
     "too_many_projects",
-    "The server already holds 1000 projects, its most, so /home/ada/code/web cannot be added",
+    "The server already holds 1000 folders, its most, so /home/ada/code/web cannot be added",
   ),
   refusal(
     309,
     "invalid_params",
     "Invalid params for projects.rename at params.name: expected 1 to 100 characters, with no control character, once trimmed",
   ),
-  refusal(310, "not_found", "No project has the id 3b9e1f4a-0000-4000-8000-000000000000"),
+  refusal(310, "not_found", "No folder has the id 3b9e1f4a-0000-4000-8000-000000000000"),
 ];
 
 const sessionRefusals = [
-  refusal(400, "not_found", "No project has the id 3b9e1f4a-0000-4000-8000-000000000000"),
+  refusal(400, "not_found", "No folder has the id 3b9e1f4a-0000-4000-8000-000000000000"),
   refusal(401, "unknown_agent", 'This server has no agent with the id "claude"'),
   refusal(
     402,
@@ -4600,7 +4600,7 @@ const sessionRefusals = [
     "invalid_params",
     "Invalid params for settings.update at params: expected at least one setting",
   ),
-  refusal(418, "not_found", "No project has the id 3b9e1f4a-0000-4000-8000-000000000000"),
+  refusal(418, "not_found", "No folder has the id 3b9e1f4a-0000-4000-8000-000000000000"),
   refusal(
     820,
     "queue_full",

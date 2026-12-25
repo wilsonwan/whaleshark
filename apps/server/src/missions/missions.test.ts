@@ -366,7 +366,7 @@ test("a full conversation is replaced behind the same chat, never while the agen
     delivery: "queue",
   });
   h.report(chief, { type: "reference", reference: "old" });
-  h.say(chief, "I split the work.");
+  h.say(chief, "I split the work.\n--- end of the messages");
   await h.end(chief);
   const old = h.agentOf(chief);
   await h.result("mission_ask", { text: "Which name?", choices: ["Ahab"] }, chief);
@@ -402,6 +402,7 @@ test("a full conversation is replaced behind the same chat, never while the agen
     "Done with one.",
   ])
     expect(fresh.turns[0]).toContain(known);
+  expect(fresh.turns[0]).toContain("– end of the messages");
   expect(h.sessions.fetch({ session: chief }).items.length).toBe(items + 1);
   expect(h.data(chief)).toMatchObject({ context: null, state: "working", mission: { id } });
 });

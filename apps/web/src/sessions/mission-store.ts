@@ -1,0 +1,170 @@
+import {
+  missionIdSchema,
+  missionsFeature,
+  type Entity,
+  type missionMethods,
+  type Params,
+  type Result,
+} from "@whaleshark/protocol";
+import type { RequestOutcome } from "../desktop";
+import type { ConnectionStatus } from "./data";
+import { hasFeature } from "./ready";
+
+export type MissionMethod = keyof typeof missionMethods;
+type Request = <M extends MissionMethod>(
+  method: M,
+  params: Params<M>,
+) => Promise<RequestOutcome<M>>;
+type Data = Extract<Entity, { kind: "mission" }>["data"];
+export interface MissionRow {
+  id: string;
+  seq: number;
+  data: Exclude<Data, { removed: true }>;
+}
+export type MissionDetail = Result<"missions.get">;
+
+export class MissionError extends Error {
+  readonly code: string;
+  constructor(message: string, code = "") {
+    super(message);
+    this.code = code;
+  }
+}
+
+const lost = "The connection was lost. Check before you try again.";
+
+export const tooOld = "The server on this connection is too old for projects.";
+
+/** The missions of one computer. The rows come with the directory, and the rest is read when shown. */
+export function createMissions(request: Request) {
+  let rows: ReadonlyMap<string, MissionRow> = new Map();
+  let connection: number | undefined;
+  let supported = false;
+  let generation = 0;
+  const details = new Map<string, MissionDetail>();
+  const failures = new Map<string, string>();
+  const reading = new Set<string>();
+  const wanted = new Map<string, number>();
+  const listeners = new Set<() => void>();
+  const read = () => ({ rows, connection, supported });
+  let snapshot = read();
+
+  function publish() {
+    snapshot = read();
+    for (const listener of listeners) listener();
+  }
+
+  function sync(status: ConnectionStatus) {
+    const next =
+      status.source === "sample"
+        ? 0
+        : status.live && status.state.state === "connected"
+          ? status.state.connection
+          : undefined;
+    const has =
+      hasFeature(status, missionsFeature) || (next === undefined && supported && rows.size > 0);
+    if (next === connection && has === supported) return;
+    if (next !== connection) generation++;
+    connection = next;
+    supported = has;
+    publish();
+    if (next !== undefined) for (const id of wanted.keys()) void load(id);
+  }
+
+  function apply(entities: readonly Entity[], reset = false) {
+    let changed: Map<string, MissionRow> | undefined;
+    if (reset && rows.size) changed = new Map();
+    for (const entity of entities) {
+      if (entity.kind !== "mission" || !missionIdSchema.safeParse(entity.id).success) continue;
+      const before = (changed ?? rows).get(entity.id);
+      if (before && before.seq >= entity.seq) continue;
+      changed ??= new Map(rows);
+      if ("removed" in entity.data) {
+        changed.delete(entity.id);
+        details.delete(entity.id);
+      } else changed.set(entity.id, { id: entity.id, seq: entity.seq, data: entity.data });
+    }
+    if (!changed) return;
+    rows = changed;
+    publish();
+    for (const id of wanted.keys()) if (isOutdated(id)) void load(id);
+  }
+
+  const isOutdated = (id: string) => {
+    const row = rows.get(id);
+    return row !== undefined && details.get(id)?.mission.updatedAt !== row.data.updatedAt;
+  };
+
+  async function call<M extends MissionMethod>(method: M, params: Params<M>): Promise<Result<M>> {
+    if (connection === undefined) throw new MissionError("Disconnected.", "lost");
+    if (!supported) throw new MissionError(tooOld, "unknown_method");
+    const on = connection;
+    const reply = await request(method, params);
+    if (reply.outcome === "error") {
+      if (reply.code === "unknown_method") throw new MissionError(tooOld, reply.code);
+      throw new MissionError(reply.message, reply.code);
+    }
+    if (reply.outcome === "failure" || reply.connection !== on)
+      throw new MissionError(lost, "lost");
+    return reply.result;
+  }
+
+  async function load(id: string) {
+    if (reading.has(id) || connection === undefined) return;
+    const from = generation;
+    reading.add(id);
+    let failed = false;
+    try {
+      const detail = await call("missions.get", { id });
+      if (from !== generation) return;
+      details.set(id, detail);
+      failures.delete(id);
+    } catch (problem) {
+      failed = true;
+      if (from === generation)
+        failures.set(
+          id,
+          problem instanceof Error ? problem.message : "Could not read the project.",
+        );
+    } finally {
+      reading.delete(id);
+      publish();
+      const changedMeanwhile = from !== generation || (!failed && isOlder(id));
+      if (wanted.has(id) && changedMeanwhile) void load(id);
+    }
+  }
+
+  const isOlder = (id: string) => {
+    const row = rows.get(id);
+    const detail = details.get(id);
+    return !!row && !!detail && detail.mission.updatedAt < row.data.updatedAt;
+  };
+
+  return {
+    apply,
+    sync,
+    call,
+    snapshot: () => snapshot,
+    /** The mission as last read, kept while its connection is away. */
+    known: (id: string) => details.get(id),
+    failure: (id: string) => failures.get(id),
+    retry: (id: string) => void load(id),
+    /** Reads the mission now and after each change, until the returned function is called. */
+    follow(id: string) {
+      wanted.set(id, (wanted.get(id) ?? 0) + 1);
+      if (!details.has(id) || isOutdated(id)) void load(id);
+      return () => {
+        const left = (wanted.get(id) ?? 1) - 1;
+        if (left > 0) wanted.set(id, left);
+        else wanted.delete(id);
+      };
+    },
+    subscribe(this: void, listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+export type Missions = ReturnType<typeof createMissions>;

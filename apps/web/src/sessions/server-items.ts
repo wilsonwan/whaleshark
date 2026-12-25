@@ -20,6 +20,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
         ...(item.from && { from: item.from }),
         ...(item.automaticId && { automaticId: item.automaticId }),
         ...(item.automatic && { automatic: item.automatic }),
+        ...(item.news && { news: item.news }),
         ...(item.attachments && { attachments: item.attachments }),
       };
     case "agent":

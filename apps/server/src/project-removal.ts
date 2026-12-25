@@ -216,7 +216,7 @@ export class ProjectRemovals {
   #project(id: string) {
     const project = this.#options.projects.get(id);
     if (!project)
-      throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
+      throw new MethodError(errorCode.notFound, `No folder has the id ${quote(id, 200)}`);
     return project;
   }
 }
