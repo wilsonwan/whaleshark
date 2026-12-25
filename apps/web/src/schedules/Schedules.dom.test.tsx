@@ -800,6 +800,41 @@ test("an empty connection offers the templates, a template can bring a script, a
   expect(await screen.findByRole("heading", { name: "Morning briefing" })).toBeTruthy();
 });
 
+test("what was written in a new automation is there again after the form closed, until it is cancelled or saved", async () => {
+  const source = createMockSource({ projects: [project("p1")], sessions: [] });
+  const { user } = renderApp({ source });
+  open();
+  const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Prompt" });
+  const prompt = () => field().value;
+  const closed = () => waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const template = () => user.click(button(/^Morning briefing/));
+  await screen.findByText(/^No automations on .* yet$/);
+  await blank(user);
+  await user.type(field(), "Every Friday at 7pm, count the birds");
+  await user.type(screen.getByLabelText("Name"), "Birds");
+  await user.keyboard("{Escape}");
+  await closed();
+  await template();
+  expect(prompt()).not.toContain("birds");
+  await user.keyboard("{Escape}");
+  await closed();
+  await blank(user);
+  expect(prompt()).toBe("Every Friday at 7pm, count the birds");
+  expect(screen.getByLabelText("Name")).toHaveProperty("value", "Birds");
+  await user.click(button("Cancel"));
+  await closed();
+  await blank(user);
+  expect(prompt()).toBe("");
+  await user.type(field(), "Every Friday at 7pm, count the fish");
+  await user.keyboard("{Escape}");
+  await closed();
+  await blank(user);
+  await user.click(button("Save"));
+  await closed();
+  await blank(user);
+  expect(prompt()).toBe("");
+});
+
 test("Last run failed shows only the automations whose last run failed", async () => {
   const other = "b".repeat(22);
   const failed = summary(1, other);
