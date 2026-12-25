@@ -17,7 +17,17 @@ const toSchema = z.object({
   name,
   key: phonePublicKeySchema,
   /** Missing until an app told how to reach it. */
-  way: z.object({ user, addresses, hostKeys }).optional(),
+  way: z
+    .object({
+      user,
+      addresses,
+      hostKeys,
+      /** Where it said since that it can be reached. */
+      told: addresses.optional(),
+      /** Where it was last. */
+      last: addresses.element.optional(),
+    })
+    .optional(),
 });
 const fromSchema = z.object({
   computer,

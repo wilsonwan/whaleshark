@@ -15,18 +15,21 @@ let clock: TestClock;
 let taker: Taker;
 let isAllowed: boolean;
 let left: string[];
+let addresses: { address: string; port: number }[];
 
 beforeEach(async () => {
   folder = mkdtempSync(join(tmpdir(), "links-"));
   clock = new TestClock();
   isAllowed = true;
   left = [];
+  addresses = [];
   taker = new Taker({
     dataDir: folder,
     clock,
     log: () => {},
     computerOf: (line) => (isAllowed && line === lineId ? "lamp" : undefined),
     seen: () => {},
+    addresses: async () => addresses,
     ended: (computer) => left.push(computer),
   });
   await taker.open(true);
@@ -111,4 +114,17 @@ test("a computer that is silent for long is gone", async () => {
   await expect.poll(lamp.got).toBe(open);
   clock.advance(silentMs);
   await lamp.closes();
+});
+
+test("a computer hears where this one can be reached, and again only once that changed", async () => {
+  const at = (address: string) => `{"is":"at","addresses":[{"address":"${address}","port":22}]}\n`;
+  addresses = [{ address: "192.0.2.4", port: 22 }];
+  const lamp = await call();
+  lamp.say('{"link":1}\n');
+  await expect.poll(lamp.got).toBe(open + at("192.0.2.4"));
+  lamp.say('{"do":"here"}\n');
+  await expect.poll(lamp.got).toBe(`${open}${at("192.0.2.4")}{"is":"here"}\n`);
+  addresses = [{ address: "192.0.2.9", port: 22 }];
+  lamp.say('{"do":"here"}\n');
+  await expect.poll(lamp.got).toContain(at("192.0.2.9"));
 });

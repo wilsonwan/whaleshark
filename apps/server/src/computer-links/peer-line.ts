@@ -49,8 +49,8 @@ export interface PeerLineOptions {
   computer: string;
   clock: SessionClock;
   log: (line: string) => void;
-  /** How to reach the computer directly. */
-  way: WayToHub;
+  /** How to reach the computer directly, as far as it is known now. */
+  way: Readonly<WayToHub>;
   hubWay: Pick<HubWay, "open">;
   network: () => string;
   changed: () => void;
@@ -141,14 +141,13 @@ export class PeerLine {
     }, ms);
   }
 
-  #over(signal: AbortSignal, state: PeerState): void {
+  #over(signal: AbortSignal, state: PeerState, mayPass = false): void {
     if (signal.aborted) return;
     this.#cut();
     this.#failures++;
     this.#say(state);
-    const pause = lasting.includes(state)
-      ? restMs
-      : pausesMs[Math.min(this.#failures, pausesMs.length) - 1]!;
+    const rests = lasting.includes(state) && !mayPass;
+    const pause = rests ? restMs : pausesMs[Math.min(this.#failures, pausesMs.length) - 1]!;
     const { random = Math.random } = this.#options;
     this.#wait(pause * (0.75 + random() / 2));
   }
@@ -175,12 +174,13 @@ export class PeerLine {
   async #try(signal: AbortSignal): Promise<void> {
     const { way, computer, hubWay } = this.#options;
     let state: PeerState = "unreachable";
+    let mayPass = false;
     if (way.addresses.length)
-      state = await atEachAddress(
+      ({ state, mayPass } = await atEachAddress(
         way,
         (address, connectSeconds) => this.#open({ way, address, word }, { signal, connectSeconds }),
         signal,
-      );
+      ));
     if (signal.aborted) return;
     if (!this.#child && elsewhere.includes(state)) {
       const entrance = await hubWay.open(computer, signal);
@@ -191,7 +191,7 @@ export class PeerLine {
         entrance.close();
       }
     }
-    this.#over(signal, state);
+    this.#over(signal, state, mayPass);
   }
 
   /** Resolves with why the line did not open, or after it was open with how it ended. */
@@ -219,7 +219,7 @@ export class PeerLine {
           openedAt = clock.now();
           this.#child = child;
           this.#say("open");
-        }
+        } else if (said.is === "at") this.#options.way.told?.(said.addresses);
       };
       const opened = (child: ChildProcessWithoutNullStreams, rest: Buffer) => {
         const reader = new LineReader(maxLinkLineBytes);

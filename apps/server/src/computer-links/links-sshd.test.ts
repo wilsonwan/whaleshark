@@ -65,12 +65,13 @@ describe.skipIf(withoutSshd)("Linked computers", { timeout: 90_000 }, () => {
     });
     expect(admitted.state).toBe("admitted");
     const opened = 'WHALESHARK-HUB 1 open\n{"is":"open","link":1}\n';
+    const said = async (command: string | undefined, input: string) =>
+      (await thief.run(command, { input })).stdout.replace(/^\{"is":"at",.*\n/m, "");
     for (const command of ["link", "id", "hub-take", "attach", "sh -c 'echo ran'", undefined])
-      expect((await thief.run(command, { input: greeting })).stdout).toBe(opened);
+      expect(await said(command, greeting)).toBe(opened);
     const forward = await thief.run(undefined, { args: ["-W", `127.0.0.1:${desk.own.port}`] });
     expect([forward.code, forward.stdout]).toEqual([255, ""]);
-    const strange = await thief.run("link", { input: `${greeting}{"do":"start"}\n` });
-    expect(strange.stdout).toBe(opened);
+    expect(await said("link", `${greeting}{"do":"start"}\n`)).toBe(opened);
 
     const args = await thief.open(join(root, "thief.sock"));
     await press(desk, hub, { takes: false });

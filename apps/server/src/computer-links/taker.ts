@@ -1,5 +1,6 @@
 import type { Socket } from "node:net";
 import { join } from "node:path";
+import type { ListedComputer } from "@whaleshark/protocol";
 import { LineReader } from "../hub/mcp-requests.ts";
 import { MemberDoor, type Caller } from "../hub/member-door.ts";
 import { linksSocketName } from "../hub/program.ts";
@@ -28,6 +29,8 @@ export interface TakerOptions {
   computerOf: (line: string) => string | undefined;
   /** A computer came or left. */
   seen: (computer: string) => void;
+  /** Where this computer can be reached now. */
+  addresses: () => Promise<ListedComputer["addresses"]>;
   /** The person ended the link at the computer that asks. */
   ended: (computer: string) => void;
 }
@@ -65,13 +68,14 @@ export class Taker {
   }
 
   #accept({ socket, computer, line, rest }: Caller): void {
-    const { clock, log, seen, ended, computerOf } = this.#options;
+    const { clock, log, seen, ended, computerOf, addresses } = this.#options;
     this.#lines.get(computer)?.end();
     const taken = new TakenLine({
       socket,
       clock,
       isAllowed: () => computerOf(line) === computer,
       left: () => ended(computer),
+      addresses,
       over: (problem) => {
         if (problem) log(`Ended the line of the linked computer ${computer}: it sent ${problem}`);
         if (this.#lines.get(computer) !== taken) return;
@@ -85,7 +89,7 @@ export class Taker {
   }
 }
 
-interface TakenLineOptions {
+interface TakenLineOptions extends Pick<TakerOptions, "addresses"> {
   socket: Socket;
   clock: SessionClock;
   isAllowed: () => boolean;
@@ -98,6 +102,7 @@ class TakenLine {
   readonly #reader = new LineReader(maxLinkLineBytes);
   #isGreeted = false;
   #isOver = false;
+  #told = "";
   #watch: unknown;
   #minute = { from: 0, lines: 0 };
 
@@ -145,13 +150,25 @@ class TakenLine {
       const version = readGreeting(line);
       if (version === undefined) return this.end("something else than its first line");
       this.#isGreeted = true;
-      return this.#send({ is: "open", link: Math.min(version, linkVersion) });
+      this.#send({ is: "open", link: Math.min(version, linkVersion) });
+      return void this.#tellAddresses();
     }
     const asked = readAsked(line);
     if (!asked) return this.end("a word that is not known");
-    if (asked.do === "here") return this.#send({ is: "here" });
+    if (asked.do === "here") {
+      this.#send({ is: "here" });
+      return void this.#tellAddresses();
+    }
     this.end();
     left();
+  }
+
+  async #tellAddresses(): Promise<void> {
+    const addresses = await this.#options.addresses();
+    const told = JSON.stringify(addresses);
+    if (!addresses.length || told === this.#told) return;
+    this.#told = told;
+    this.#send({ is: "at", addresses });
   }
 
   #send(message: Said): void {

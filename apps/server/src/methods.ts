@@ -1108,6 +1108,7 @@ function serverHandlers(
     clock: sessionClock,
     log: parts.log,
     hub: hub.forLinks,
+    addresses: () => others.addresses(),
     displayName: () => settings.values.displayName,
     account: options.phones,
   });

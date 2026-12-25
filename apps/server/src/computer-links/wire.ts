@@ -1,3 +1,4 @@
+import { listedComputerSchema } from "@whaleshark/protocol";
 import { z } from "zod";
 
 /** The version of what the two computers say. The one that asks names it in its first line. */
@@ -19,6 +20,8 @@ const saidSchema = z.discriminatedUnion("is", [
   z.object({ is: z.literal("here") }),
   /** Its person ended the link here. */
   z.object({ is: z.literal("ended") }),
+  /** Where it can be reached now. */
+  z.object({ is: z.literal("at"), addresses: listedComputerSchema.shape.addresses }),
 ]);
 export type Asked = z.output<typeof askedSchema>;
 export type Said = z.output<typeof saidSchema>;

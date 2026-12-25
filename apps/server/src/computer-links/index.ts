@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { hostname } from "node:os";
+import { hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import {
   errorCode,
@@ -11,6 +11,7 @@ import {
   type ParsedParams,
   type Result,
 } from "@whaleshark/protocol";
+import { keptWays, leadsElsewhere, sameWay, wayKey } from "../../../../packages/ways/src/ways.ts";
 import { isSystemError, osReason } from "../exit.ts";
 import {
   keyFile,
@@ -44,7 +45,11 @@ import { inWindows, otherHome, peerProblem } from "./words.ts";
 type LinkHandlers = Pick<Handlers, Extract<keyof Handlers, `computerLinks.${string}`>>;
 type Admitted = Result<"computerLinks.admit">;
 
+type Address = WayToHub["addresses"][number];
+
 const keyMs = 60_000;
+/** The most addresses to keep of what a computer tells. Those of joining stay beside them. */
+const maxTold = 4;
 
 /** What the links need of the hub. */
 export interface HubForLinks {
@@ -63,6 +68,9 @@ export interface ComputerLinksOptions {
   log: (line: string) => void;
   hub: HubForLinks;
   displayName: () => string | undefined;
+  /** Where this computer can be reached now. */
+  addresses: () => Promise<Address[]>;
+  leadsElsewhere?: ((address: Address) => boolean) | undefined;
   account: Account | undefined;
   inWsl?: boolean | undefined;
   network?: (() => string) | undefined;
@@ -110,6 +118,7 @@ export class ComputerLinks {
       log,
       computerOf: (line) => this.#computerOf(line),
       seen: (computer) => this.#seen(computer),
+      addresses: options.addresses,
       ended: (computer) => this.#dropFrom(({ computer: other }) => other === computer),
     });
   }
@@ -291,15 +300,19 @@ export class ComputerLinks {
     if (!way) return;
     this.#stopLine(computer);
     const { clock, log, network = ownNetwork, start, random } = this.#options;
+    const addressesNow = () => this.#addressesOf(computer);
     const line = new PeerLine({
       computer,
       clock,
       log,
       way: {
         user: way.user,
-        addresses: way.addresses,
+        get addresses() {
+          return addressesNow();
+        },
         folder: this.#folderOf(computer),
-        worked: (at) => this.#worked(computer, at),
+        worked: (at) => this.#setWay(computer, { last: at }),
+        told: (addresses) => this.#told(computer, addresses),
       },
       hubWay: this.#hubWay,
       network,
@@ -311,12 +324,29 @@ export class ComputerLinks {
     this.#lines.set(computer, line);
   }
 
-  /** Puts the address in front, so that the next start begins there. */
-  #worked(computer: string, address: WayToHub["addresses"][number]): void {
+  #setWay(computer: string, change: Partial<NonNullable<To["way"]>>): void {
     const to = this.#store.kept.to.find((one) => one.computer === computer);
-    if (!to?.way || to.way.addresses[0] === address) return;
-    const others = to.way.addresses.filter((other) => other !== address);
-    this.#replaceTo({ ...to, way: { ...to.way, addresses: [address, ...others] } });
+    if (!to?.way) return;
+    const way = { ...to.way, ...change };
+    if (JSON.stringify(way) !== JSON.stringify(to.way)) this.#replaceTo({ ...to, way });
+  }
+
+  #leadsElsewhere = (address: Address): boolean =>
+    this.#options.leadsElsewhere?.(address) ?? leadsElsewhere(address, networkInterfaces());
+
+  #told(computer: string, addresses: Address[]): void {
+    const before = this.#store.kept.to.find((one) => one.computer === computer)?.way?.told ?? [];
+    this.#setWay(computer, { told: keptWays(addresses, before, this.#leadsElsewhere, maxTold) });
+  }
+
+  /** The address that worked last comes first. */
+  #addressesOf(computer: string): Address[] {
+    const way = this.#store.kept.to.find((one) => one.computer === computer)?.way;
+    if (!way) return [];
+    const all = [...(way.told ?? []).filter(this.#leadsElsewhere), ...way.addresses];
+    const isLast = (one: Address) => sameWay(one, way.last);
+    const sorted = [...all.filter(isLast), ...all.filter((one) => !isLast(one))];
+    return [...new Map(sorted.map((one) => [wayKey(one), one])).values()];
   }
 
   #stopLine(computer: string, options?: { saysGoodbye: boolean }): void {
