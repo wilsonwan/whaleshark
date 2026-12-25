@@ -291,6 +291,7 @@ export class OpenCodeHttp {
       (fields(body) && Array.isArray(body.files)) ||
       path === "/config" ||
       (path === "/session" && kind === "POST") ||
+      path.startsWith("/session?") ||
       /^\/session\/[\w-]+$/.test(path) ||
       kind === "PATCH" ||
       path.includes("/form/");

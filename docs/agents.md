@@ -90,7 +90,8 @@ the session yourself. An automation without a mode then fails and says so: choos
 the default.
 
 In Ask for everything and Accept edits, OpenCode works without subagents. It does that work itself, so
-that every question reaches you.
+that every question reaches you. If you change from Full access to one of these while its
+subagents run, they are stopped, and the conversation says so.
 
 You can change the mode during a session. Press the name of the agent and model.
 

@@ -187,6 +187,21 @@ describe("switching a session's mode", () => {
     expect(logs.filter((line) => line.startsWith("Set the mode"))).toHaveLength(1);
   });
 
+  test.each([true, false])(
+    "what the agent stopped for a switch is told in the conversation (in a turn: %s)",
+    async (inTurn) => {
+      const { sessions, running, report, manual, pending, items } = setup();
+      manual.switches = true;
+      const id = await running();
+      if (!inTurn) report({ type: "turn-ended", outcome: "done" });
+      const switching = sessions.setMode({ session: id, mode: "ask" });
+      await tick();
+      pending[0]?.settle({ outcome: "switched", notice: "Stopped two subagents." });
+      await switching;
+      expect(items(id).at(-1)).toMatchObject({ kind: "notice", text: "Stopped two subagents." });
+    },
+  );
+
   test("a switch during a turn leaves the turn and its open requests alone", async () => {
     const { sessions, running, report, items, state } = setup();
     const id = await running();

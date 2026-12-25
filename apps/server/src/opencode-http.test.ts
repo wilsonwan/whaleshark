@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
+import type { PermissionMode } from "@whaleshark/protocol";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterOpenOptions } from "./adapter.ts";
 import { lostTouch, maxEventBytes, OpenCodeHttp, readEvents } from "./opencode-http.ts";
@@ -365,7 +366,7 @@ function transport(
     const path = url.slice(origin.length + 4);
     const custom = options.route?.(path, init);
     if (custom) return custom;
-    if (path === "/command") return Response.json({ data: [] });
+    if (path === "/command" || path.startsWith("/session?")) return Response.json({ data: [] });
     paths.push(path);
     if (path === "/session") return Response.json({ data: { id: "ses_a" } });
     if (path === "/event") {
@@ -1428,6 +1429,200 @@ test.each([400, 409, 500])(
     await session.close();
   },
 );
+
+type Child = { id: string; parentID: string; permissions: Rule[]; running: boolean };
+
+/** Like OpenCode, it wakes a session with a report when one it started is interrupted. */
+function family(options: { reference?: string; refuse?: (id: string) => number | undefined } = {}) {
+  const full: Rule[] = [{ action: "*", resource: "*", effect: "allow" }];
+  const child = (id: string, parentID: string, running = true): Child => ({
+    id,
+    parentID,
+    permissions: full,
+    running,
+  });
+  const children = new Map(
+    [child("ses_b", "ses_a"), child("ses_c", "ses_b"), child("ses_done", "ses_a", false)].map(
+      (row) => [row.id, row],
+    ),
+  );
+  const calls: string[] = [];
+  const state = { rootRunning: false, onList: (_parent: string) => {} };
+  const connection = transport({
+    reference: options.reference,
+    route(path, init) {
+      if (path === "/config") return Response.json([]);
+      if (path.endsWith("/inbox")) return Response.json({ data: [] });
+      if (path === "/session/ses_a" && init.method === "GET")
+        return Response.json({ data: { id: "ses_a", location: { directory: "/project" } } });
+      const parent = /^\/session\?parentID=(\w+)&/.exec(path)?.[1];
+      if (parent) {
+        const data = [...children.values()].filter((row) => row.parentID === parent);
+        const reply = Response.json({ data });
+        state.onList(parent);
+        return reply;
+      }
+      if (path === "/session/active") {
+        const ids = [...children.values()].filter((row) => row.running).map((row) => row.id);
+        if (state.rootRunning) ids.push("ses_a");
+        return Response.json({
+          data: Object.fromEntries(ids.map((id) => [id, { type: "running" }])),
+        });
+      }
+      const [, id, action] = /^\/session\/(\w+)(\/interrupt)?/.exec(path) ?? [];
+      if (!id) return;
+      if (init.method === "PATCH") {
+        calls.push("rules " + id);
+        const status = options.refuse?.(id);
+        if (status) return Response.json({}, { status });
+        const row = children.get(id);
+        if (row) row.permissions = (JSON.parse(init.body as string) as Child).permissions;
+        return new Response(null, { status: 204 });
+      }
+      if (!action) return;
+      calls.push("stop " + id);
+      const row = children.get(id);
+      const interrupted = row ? row.running : state.rootRunning;
+      if (row) row.running = false;
+      else state.rootRunning = false;
+      if (row && interrupted) {
+        const woken = children.get(row.parentID);
+        if (woken) woken.running = true;
+        else state.rootRunning = true;
+      }
+      return Response.json({ interrupted });
+    },
+  });
+  const pass = <T>(call: Promise<T>) => {
+    const timer = setInterval(() => connection.clock.advance(10), 1);
+    return call.finally(() => clearInterval(timer));
+  };
+  const switchTo = (mode: PermissionMode) => pass(connection.session.setMode(mode));
+  const end = () => pass(connection.session.close());
+  const running = () => [...children.values()].filter((row) => row.running).map((row) => row.id);
+  return { ...connection, children, child, calls, state, full, switchTo, running, end };
+}
+
+const stoppedNotice = "The permission mode was lowered, so the running subagents were stopped.";
+
+test.each(["ask", "accept-edits"] as const)(
+  "a switch to %s gives every subagent the new rules, then stops those that run",
+  async (mode) => {
+    const { session, begin, children, calls, switchTo, running, end } = family();
+    await session.startTurn("test");
+    begin();
+    expect(await switchTo(mode)).toEqual({ outcome: "switched", notice: stoppedNotice });
+    expect(calls.slice(0, 6)).toEqual([
+      "rules ses_a",
+      "rules ses_b",
+      "rules ses_done",
+      "rules ses_c",
+      "stop ses_c",
+      "stop ses_b",
+    ]);
+    expect(calls).not.toContain("stop ses_a");
+    expect(running()).toEqual([]);
+    for (const { permissions } of children.values()) {
+      expect(effect(permissions, "shell", "pwd")).toBe("ask");
+      expect(effect(permissions, "subagent", "general")).toBe("deny");
+    }
+    await end();
+  },
+);
+
+test("subagents stopped between turns do not start the agent again", async () => {
+  const { session, begin, send, events, calls, state, switchTo, running, end } = family();
+  await session.startTurn("test");
+  begin();
+  send("session.execution.succeeded");
+  await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+  expect(await switchTo("ask")).toEqual({ outcome: "switched", notice: stoppedNotice });
+  expect(calls.at(-1)).toBe("stop ses_a");
+  expect(running()).toEqual([]);
+  expect(state.rootRunning).toBe(false);
+  await end();
+});
+
+test("a switch that finds no running subagent says nothing about them", async () => {
+  const { session, begin, children, switchTo, end } = family();
+  await session.startTurn("test");
+  begin();
+  for (const row of children.values()) row.running = false;
+  expect(await switchTo("ask")).toEqual({ outcome: "switched" });
+  await end();
+});
+
+test("a subagent that OpenCode creates late in a switch is stopped too", async () => {
+  const { session, begin, send, events, children, child, state, switchTo, running, end } = family();
+  await session.startTurn("test");
+  begin();
+  children.clear();
+  state.onList = () => {
+    state.onList = () => {};
+    children.set("ses_late", child("ses_late", "ses_a"));
+  };
+  expect(await switchTo("ask")).toEqual({ outcome: "switched" });
+  send("session.created", { sessionID: "ses_late", parentID: "ses_a" });
+  await waitFor(() => expect(running()).toEqual([]));
+  expect(effect(children.get("ses_late")!.permissions, "shell", "pwd")).toBe("ask");
+  await end();
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      type: "item-added",
+      content: { kind: "notice", text: stoppedNotice },
+    }),
+  );
+});
+
+test.each([400, 409, 500])(
+  "a subagent whose rules fail with %i ends OpenCode instead of confirming the switch",
+  async (status) => {
+    const { session, begin, close, switchTo, end } = family({
+      refuse: (id) => (id === "ses_c" ? status : undefined),
+    });
+    await session.startTurn("test");
+    begin();
+    expect(await switchTo("ask")).toEqual({ outcome: "failed", text: lostTouch });
+    expect(session.closed).toBe(true);
+    await end();
+    expect(close).toHaveBeenCalled();
+  },
+);
+
+test("a mode that OpenCode refuses leaves the subagents as they were", async () => {
+  const { session, begin, calls, switchTo, running, end } = family({ refuse: () => 400 });
+  await session.startTurn("test");
+  begin();
+  expect(await switchTo("ask")).toMatchObject({ outcome: "refused" });
+  expect(calls).toEqual(["rules ses_a"]);
+  expect(running()).toEqual(["ses_b", "ses_c"]);
+  await end();
+});
+
+test("a switch back to full access gives the subagents its rules and stops none", async () => {
+  const { session, begin, children, calls, full, switchTo, end } = family();
+  await session.startTurn("test");
+  begin();
+  await switchTo("ask");
+  calls.length = 0;
+  children.get("ses_b")!.running = true;
+  expect(await switchTo("full-access")).toEqual({ outcome: "switched" });
+  expect(calls).toEqual(["rules ses_a", "rules ses_b", "rules ses_done", "rules ses_c"]);
+  expect([...children.values()].map((row) => row.permissions)).toEqual([full, full, full]);
+  await end();
+});
+
+test("a resumed conversation gives its subagents the rules before the message", async () => {
+  const { session, children, calls, paths, end } = family({ reference: "ses_a" });
+  for (const row of children.values()) row.running = false;
+  await session.setMode("ask");
+  await session.startTurn("test");
+  expect(calls).toEqual(["rules ses_a", "rules ses_b", "rules ses_done", "rules ses_c"]);
+  expect(paths.at(-1)).toBe("/session/ses_a/prompt");
+  for (const { permissions } of children.values())
+    expect(effect(permissions, "shell", "pwd")).toBe("ask");
+  await end();
+});
 
 test("unreadable settings prevent a prompt without narrowing the mode", async () => {
   const { session, events, paths } = transport({
