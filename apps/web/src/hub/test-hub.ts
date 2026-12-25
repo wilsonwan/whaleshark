@@ -38,7 +38,12 @@ export function memoryStorage(): Storage {
   };
 }
 
-const features = [hubFeature, hubReachFeature, otherComputersFeature, savedSettingsFeature];
+export const hubFeatures = [
+  hubFeature,
+  hubReachFeature,
+  otherComputersFeature,
+  savedSettingsFeature,
+];
 
 export type Computer = ReturnType<typeof testComputer>;
 
@@ -50,7 +55,7 @@ export function testComputer(index: number, name: string, isLocal = false) {
   const events = new Set<(event: ServerEventMessage) => void>();
   const asked: { method: MethodName; params: unknown }[] = [];
   let count = 1;
-  let state: ServerState = connectedState(1, "1.0.0", features, connection);
+  let state: ServerState = connectedState(1, "1.0.0", hubFeatures, connection);
   let hub: HubState = { hub: null, stays: "on", removed: [] };
   const answers: Partial<Record<MethodName, (params: never) => object>> = {
     "hub.subscribe": () => hub,
@@ -146,11 +151,11 @@ export function testComputer(index: number, name: string, isLocal = false) {
       for (const listener of events)
         listener({ ...event, kind: "event", connection: on } as ServerEventMessage);
     },
-    connect: (announced = features) =>
+    connect: (announced: string[] = hubFeatures) =>
       setState(connectedState(++count, "1.0.0", announced, connection)),
     connectThroughHub: () =>
       setState({
-        ...connectedState(++count, "1.0.0", features, connection),
+        ...connectedState(++count, "1.0.0", hubFeatures, connection),
         throughHub: true,
       } as ServerState),
     disconnect: () => setState({ state: "connecting", socket: "", machine: connection }),

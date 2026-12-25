@@ -64,8 +64,11 @@ export function releasedWay(folder: string, list: WayList, get: Get = getOverHtt
   return {
     problem: () => undefined,
     path() {
-      if (!existsSync(path)) return undefined;
-      return isRight(readFileSync(path), list.program) ? path : undefined;
+      try {
+        return isRight(readFileSync(path), list.program) ? path : undefined;
+      } catch {
+        return undefined;
+      }
     },
     async fetch(signal) {
       const packed = await read(

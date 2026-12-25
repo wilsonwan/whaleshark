@@ -48,9 +48,14 @@ export function SuggestField({
   placeholder,
   ...props
 }: SuggestFieldProps) {
+  const { contains } = Autocomplete.useFilter();
+  const [isOpen, setOpen] = useState(false);
   return (
     <Autocomplete.Root
       items={suggestions}
+      filter={contains}
+      open={isOpen && suggestions.some((item) => contains(item, value))}
+      onOpenChange={setOpen}
       value={value}
       onValueChange={onValueChange}
       openOnInputClick

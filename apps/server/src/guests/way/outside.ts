@@ -1,6 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { errorCode, type GuestAudience, type GuestsOutside } from "@whaleshark/protocol";
+import { isSystemError } from "../../exit.ts";
 import { MethodError } from "../../method-error.ts";
 import type { SessionClock } from "../../timeline.ts";
 import type { Entrance } from "../door.ts";
@@ -136,19 +137,25 @@ export class Outside {
     };
   }
 
-  get #notes(): string[] {
+  get #notes(): GuestsOutside["notes"] {
     if (this.#shown.is !== "on") return [];
     const now = this.#options.clock.now();
     const days = (until: number) => Math.max(1, Math.ceil((until - now) / dayMs));
     const old = this.#built + oldAfterMs;
     const until = this.#state?.until ?? 0;
-    return [
+    const toKnow = [
       this.to === "anyone" && this.#reaches === false ? texts.unreachable : undefined,
       this.to === "anyone" && now < this.#crowdUntil ? texts.crowd : undefined,
+    ];
+    const toDo = [
       this.to === "anyone" && old - now < soonMs ? soonOld(days(old)) : undefined,
       this.to === "network" && old < now ? texts.oldForNetwork : undefined,
       until && until - now < soonMs ? soonSignedOut(days(until)) : undefined,
-    ].filter((note) => note !== undefined);
+    ];
+    return [
+      ...toKnow.flatMap((text) => (text === undefined ? [] : [{ text, act: false }])),
+      ...toDo.flatMap((text) => (text === undefined ? [] : [{ text, act: true }])),
+    ];
   }
 
   get #hasDevice(): boolean {
@@ -173,6 +180,7 @@ export class Outside {
     }
     if (name !== undefined && (name !== this.#shown.confirm || to !== before.to))
       throw new MethodError(errorCode.conflict, texts.otherNameAsked);
+    if (before.isLeaving && !this.#forget()) throw new MethodError(errorCode.failed, texts.notLeft);
     if (to !== before.to) this.#close();
     store.change({ to, ...(name !== undefined && { name, port: 443 }) });
     if (to !== before.to || name !== undefined) this.#options.moved();
@@ -245,9 +253,23 @@ export class Outside {
     this.#leaving = false;
     this.#options.clock.clearTimeout(this.#leaveTimer);
     this.#end();
-    rmSync(this.#options.places.own, { recursive: true, force: true, maxRetries: 5 });
-    this.#options.store.change({ isLeaving: false });
-    this.#show({ is: "off", text: told ? texts.left : texts.notLeft });
+    const isForgotten = this.#forget();
+    this.#show({ is: "off", text: told && isForgotten ? texts.left : texts.notLeft });
+  }
+
+  /** Deletes the device's key. Where that fails, the sign-out goes on after the next start. */
+  #forget(): boolean {
+    const { places, store, log } = this.#options;
+    try {
+      rmSync(places.own, { recursive: true, force: true, maxRetries: 5 });
+    } catch (error) {
+      log(
+        `Could not delete the folder of the way for guests: ${isSystemError(error) ? error.code : String(error)}`,
+      );
+      return false;
+    }
+    store.change({ isLeaving: false });
+    return true;
   }
 
   /** Resolves once people outside are let in, or with why they are not. */
@@ -560,6 +582,7 @@ export class Outside {
         clock,
         send: (order) => run.send(order),
         expect,
+        isOpen: this.#shown.is === "on",
         done: (isRight) => (isRight ? this.#proven(run) : this.#failed("wrong")),
       },
     );
