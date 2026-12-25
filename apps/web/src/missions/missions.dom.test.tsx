@@ -4,7 +4,7 @@ import { currentView, getHistory, renderApp, showView } from "../test/app";
 import { createMockSource, project, session, useFakeClock } from "../test/sessions";
 import { showSession } from "../sessions";
 import { restoreRealTimers } from "../test/timers";
-import { sampleAgents } from "../sessions/mock";
+import { agentWith } from "../test/agents";
 import { coordinatorProblem, unable } from "./AgentLine";
 import { friendsSource, missionId } from "../test/missions";
 
@@ -138,10 +138,10 @@ test("on a narrow window the overview is behind a button that counts what needs 
 
 test("coordination needs project tools and compatible permissions, regardless of the agent's name", () => {
   const agent = {
-    ...sampleAgents[0]!,
+    ...agentWith("example", {}),
     name: "Example",
     tools: true,
-    modes: sampleAgents[0]!.modes!.slice(1),
+    modes: [{ mode: "accept-edits", enforcedBy: "agent" }] as const,
   };
   expect(coordinatorProblem(agent, undefined, "ask")).toContain("Choose a permission level");
   expect(coordinatorProblem(agent, "ask", "full-access")).toContain("Choose a permission level");
