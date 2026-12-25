@@ -47,6 +47,32 @@ class Attacher(
 ) {
     private val oneAtATime = Mutex()
     private val direct = Road(client)
+    @Volatile private var kept: KeptSignIn? = null
+
+    /** Ends the connection that the person signed in to, if one is still kept. */
+    internal suspend fun forgetSignIn() {
+        val last = kept ?: return
+        kept = null
+        withContext(NonCancellable) { last.end() }
+    }
+
+    private suspend fun keptFor(
+        entry: MachineEntry,
+        address: Address,
+        required: HostKey?,
+        road: Road,
+    ): KeptSignIn? {
+        val last = kept?.takeIf { it.address == address && !road.throughHub } ?: return null
+        val pin =
+            try {
+                withContext(Dispatchers.IO) { knownHosts.find(entry.id, address) }
+            } catch (_: IOException) {
+                null
+            }
+        if (last.isUsable && pin == last.key && required in listOf(null, pin)) return last
+        forgetSignIn()
+        return null
+    }
 
     /** Calls [PersonPrompts] only with [person]. Cancelling closes what it opened. */
     suspend fun attachTo(entry: MachineEntry, address: Address, person: Boolean): AttachResult =
@@ -60,13 +86,30 @@ class Attacher(
         road: Road = direct,
         connecting: Connecting? = null,
     ): Attachment = oneAtATime.withLock {
+        suspend fun attachOver(connection: SshConnection, signedIn: KeptSignIn?): AttachResult {
+            val attempt = Attempt(entry, address, person, road, connecting)
+            val result = attempt.attach(connection, name)
+            attempt.note(result.classification())
+            when (result) {
+                is AttachResult.Attached -> {
+                    signedIn?.attached()
+                    kept = null
+                }
+                is AttachResult.NotInstalled,
+                AttachResult.NotRunning -> Unit
+                else -> if (signedIn != null) forgetSignIn()
+            }
+            return result
+        }
+        keptFor(entry, address, null, road)?.let { last ->
+            val again = attachOver(last.forAttach(), last)
+            if (again !is AttachResult.Failed) return@withLock Attachment(again, last.key)
+        }
         when (val login = signIn(entry, address, person, road = road, connecting = connecting)) {
             is Login.Refused -> Attachment(login.failure)
             is Login.Ready -> {
-                val attempt = Attempt(entry, address, person, road, connecting)
-                val result = attempt.attach(login.connection, name)
-                attempt.note(result.classification())
-                Attachment(result, login.key)
+                val last = login.kept
+                Attachment(attachOver(last?.forAttach() ?: login.connection, last), login.key)
             }
         }
     }
@@ -79,6 +122,9 @@ class Attacher(
         road: Road = direct,
         connecting: Connecting? = null,
     ): Login {
+        keptFor(entry, address, required, road)?.let {
+            return Login.Ready(it.forSetup(), it.key, it)
+        }
         val attempt = Attempt(entry, address, person, road, connecting)
         attempt.note(if (person) "connecting for the person" else "connecting")
         val login =
@@ -137,7 +183,7 @@ class Attacher(
         private suspend fun authenticate(opened: Opened.Connected): Login {
             connecting?.enter(AppStep.SIGN_IN)
             var withKey: SshConnection? = null
-            var kept: SshConnection? = null
+            var stays: SshConnection? = null
             try {
                 val signIn = SignIn(entry, address, person, keys, prompts, limits)
                 val failure = signIn.run(opened.connection)
@@ -146,15 +192,19 @@ class Attacher(
                 if (signIn.tookSecret)
                     opened.connection.abortOnCancellation { withKey = offerToLetIn(opened) }
                 val ready = withKey ?: opened.connection
-                kept = ready
-                return Login.Ready(ready, opened.key)
+                stays = ready
+                if (!signIn.askedPerson || withKey != null || road.throughHub)
+                    return Login.Ready(ready, opened.key)
+                forgetSignIn()
+                val signedIn = KeptSignIn(ready, address, opened.key).also { kept = it }
+                return Login.Ready(signedIn.forSetup(), opened.key, signedIn)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 return Login.Refused(failure("Signing in to ${entry.name} failed."))
             } finally {
                 for (connection in listOfNotNull(opened.connection, withKey)) if (
-                    connection !== kept
+                    connection !== stays
                 )
                     withContext(NonCancellable) { connection.close() }
             }
@@ -389,7 +439,12 @@ class Attacher(
 internal class Attachment(val result: AttachResult, val key: HostKey? = null)
 
 internal sealed interface Login {
-    class Ready(val connection: SshConnection, val key: HostKey) : Login
+    /** With [kept], closing [connection] leaves it open for the next step. */
+    class Ready(
+        val connection: SshConnection,
+        val key: HostKey,
+        val kept: KeptSignIn? = null,
+    ) : Login
 
     class Refused(val failure: AttachResult.Failure) : Login
 }

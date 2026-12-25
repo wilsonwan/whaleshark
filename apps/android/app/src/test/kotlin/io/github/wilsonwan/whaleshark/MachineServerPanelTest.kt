@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.setup.*
 import io.github.wilsonwan.whaleshark.setup.Action as Operation
 import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.Json
@@ -65,6 +66,7 @@ internal class PanelPeer(private val features: List<String> = emptyList()) : Ssh
     var installs = false
     var missing = false
     var service = "no"
+    var installExit = 255
     val replies = ConcurrentLinkedQueue<String>()
     val changes = ConcurrentLinkedQueue<String>()
 
@@ -135,7 +137,7 @@ versions=0.9.0
                     finish(
                         when (operation) {
                             "handOver" -> NOT_TAKEN
-                            "install" -> if (installs) 0 else 255
+                            "install" -> if (installs) 0 else installExit
                             else -> 0
                         }
                     )
@@ -152,6 +154,7 @@ class MachineServerPanelTest : ShellFixture() {
     private lateinit var setup: MachineSetup
     private lateinit var panel: MachineServerPanel
     private val added = AddedConnections()
+    private var pauses = InstallPauses()
 
     @After fun stop() = scope.cancel()
 
@@ -175,7 +178,7 @@ class MachineServerPanelTest : ShellFixture() {
             )
         machine = MachineConnection(entry, parts, scope)
         setup = SetupFixture.withRelease(machine, scope)
-        panel = MachineServerPanel(machine, setup, scope, added)
+        panel = MachineServerPanel(machine, setup, scope, added, pauses)
         if (attach) {
             machine.start()
             awaitState {
@@ -277,20 +280,89 @@ class MachineServerPanelTest : ShellFixture() {
     }
 
     @Test
-    fun aFailedFirstInstallKeepsItsReasonAndWaitsForThePerson() {
+    fun aFailedInstallKeepsItsReasonAndIsNotRepeatedAtOnce() {
+        peer.installExit = 1
         connectAdded()
         awaitState { panel.current().installFailed && !panel.current().busy }
         assertEquals(listOf("stage", "install"), peer.changes.toList())
-        assertFalse(added.holds("m"))
+        assertTrue(added.holds("m"))
+        compose.runOnUiThread { machine.retryAfterChange(machine.currentAttach) }
+        awaitState { machine.state.value is MachineState.NotInstalled && !panel.current().busy }
+        assertEquals(2, peer.changes.size)
+    }
+
+    @Test
+    fun anInstallThatFailedGoesOnByItselfTheNextTimeUntilItWorked() {
+        pauses = InstallPauses(cutOff = 1.milliseconds, failed = 1.milliseconds)
+        for (exit in listOf(1, 255)) {
+            peer.changes.clear()
+            peer.installExit = exit
+            peer.installs = false
+            if (exit == 1) connectAdded() else added.add("m")
+            awaitState { panel.current().installFailed && !panel.current().busy }
+            peer.installs = true
+            compose.runOnUiThread { machine.retryAfterChange(machine.currentAttach) }
+            awaitState { machine.state.value is MachineState.Connected && !added.holds("m") }
+            peer.installed = "none"
+            compose.runOnUiThread { machine.retryAfterChange(machine.currentAttach) }
+            awaitState { machine.state.value is MachineState.NotInstalled }
+            awaitState { panel.current().offer?.install == true && !panel.current().busy }
+        }
+    }
+
+    @Test
+    fun anInstallThatWasNotDoneWhenTheAppClosedStartsWithTheNextOne() {
+        peer.installExit = 1
+        connectAdded()
+        awaitState { panel.current().installFailed && !panel.current().busy }
+        compose.runOnUiThread { panel.close() }
+        peer.installs = true
+        setup.cancel()
+        setup = SetupFixture.withRelease(machine, scope)
+        panel = MachineServerPanel(machine, setup, scope, added)
+        awaitState { machine.state.value is MachineState.Connected && !added.holds("m") }
+    }
+
+    @Test
+    fun anInstallThatThePersonPressedAndThatFailedIsNotRepeatedAtOnce() {
+        peer.installExit = 1
+        peer.installed = "none"
+        peer.missing = true
+        start(attach = true)
+        awaitState { panel.current().offer?.install == true && !panel.current().busy }
+        assertTrue(peer.changes.isEmpty())
+        send(ServerCommand.INSTALL)
+        awaitState { panel.current().installFailed && !panel.current().busy }
+        assertTrue(added.holds("m"))
+        compose.waitForIdle()
+        assertEquals(listOf("stage", "install"), peer.changes.toList())
+    }
+
+    @Test
+    fun aComputerThatIsWantedLaterGetsItsServerWithoutAnotherConnection() {
+        peer.installs = true
+        peer.installed = "none"
+        peer.missing = true
+        start(attach = true)
+        awaitState { panel.current().offer?.install == true && !panel.current().busy }
+        compose.runOnUiThread { panel.want() }
+        awaitState { machine.state.value is MachineState.Connected && !added.holds("m") }
     }
 
     @Test
     fun anAddedConnectionNeverReplacesAServerWithoutAsking() {
         peer.service = "yes"
         connectAdded()
-        awaitState { !added.holds("m") }
         awaitState { panel.current().offer?.replaces == true && !panel.current().busy }
+        compose.waitForIdle()
         assertTrue(peer.changes.isEmpty())
+        val view = panel.current()
+        assertTrue(view.adding)
+        assertEquals(InstallNext.INSTALL, view.installNext())
+        assertEquals(
+            "Whaleshark was set up on office before, but its program is gone.",
+            view.whyNotInstalled("office"),
+        )
     }
 
     @Test

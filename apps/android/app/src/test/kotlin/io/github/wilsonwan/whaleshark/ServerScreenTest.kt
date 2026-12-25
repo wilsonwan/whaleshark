@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
 import android.content.ClipboardManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.compose.runtime.*
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
@@ -21,6 +23,8 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowNetworkCapabilities
 
 private val connectedServer =
     MachineState.Connected(AppInfo("server", "1.0.0"), emptyList(), emptyList())
@@ -129,6 +133,13 @@ internal class ScriptedPanel(
         else assertSame(display.offer, shown.offer)
         calls.add(command)
         onCall(command)
+    }
+
+    var wanted = 0
+        private set
+
+    override fun want() {
+        wanted++
     }
 
     fun show(offer: ServerOffer?) {
@@ -250,7 +261,6 @@ class ServerScreenTest : ShellFixture() {
         text("Installed server 2.0.0")
         tag("server-offer").assertDoesNotExist()
         panel.show(offer(ServerStatus.NOT_INSTALLED))
-        text("Whaleshark is not installed on office.")
         tag("server-offer").assertTextEquals("Install the server")
         panel.show(offer())
         text("Installed server 1.0.0")
@@ -268,7 +278,7 @@ class ServerScreenTest : ShellFixture() {
         val panel = machine(missing, offer(ServerStatus.NOT_INSTALLED, release = null), null)
         tag("server-offer-m").assertDoesNotExist()
         card()
-        text("This build of the app carries no server release.")
+        text("This build of the app has no server to install.")
         tag("server-offer").assertDoesNotExist()
         val kept = "1.0.0+" + "a".repeat(58)
         assertEquals(64, kept.length)
@@ -373,7 +383,7 @@ class ServerScreenTest : ShellFixture() {
         assertEquals(listOf(ServerCommand.CANCEL), panel.calls)
         panel.report(Progress(Operation.INSTALL), ServerFailure("No space", step = Step.UNPACK))
         text("No space")
-        tag("server-offer-m").assertTextEquals("Try again on office").performClick()
+        tag("install-next-m").assertTextEquals("Try again").performClick()
         assertEquals(ServerCommand.INSTALL, panel.calls.last())
         panel.report(Progress())
         tag("install-m").assertDoesNotExist()
@@ -383,7 +393,141 @@ class ServerScreenTest : ShellFixture() {
                 offer = offer(ServerStatus.MISSING_TOOLS, message = "office needs tar."),
             )
         text("office needs tar.")
-        tag("server-offer-m").assertDoesNotExist()
+        tag("install-next-m").assertTextEquals("Check again").performClick()
+        assertEquals(ServerCommand.CHECK, panel.calls.last())
+        assertEquals(1, panel.wanted)
+    }
+
+    @Test
+    fun aComputerThatWaitsForAPersonBeforeItsInstallSaysSoOnSessions() = runTest {
+        val signIn = MachineState.NeedsPerson(NeedsPersonReason.SignInNeeded)
+        val panel = machine(signIn, null, rows = false)
+        compose.runOnIdle { app.start.finish() }
+        tag("install-m").assertDoesNotExist()
+        panel.display = panel.display.copy(adding = true)
+        text("Whaleshark is not on office yet")
+        text("office needs you to sign in.")
+        tag("install-fix-m").assertTextEquals("Sign in")
+        panel.link.value = missing
+        panel.report(
+            Progress(Operation.PROBE),
+            ServerFailure("office asks", NeedsPersonReason.SignInNeeded),
+        )
+        text("office asks you to sign in before Whaleshark can be installed.")
+        tag("install-next-m").assertTextEquals("Sign in").performClick()
+        assertEquals(ServerCommand.CHECK, panel.calls.last())
+    }
+
+    private fun openHelp() {
+        val connectivity = app.getSystemService(ConnectivityManager::class.java)
+        val capabilities = ShadowNetworkCapabilities.newInstance()
+        shadowOf(capabilities).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        shadowOf(connectivity).setNetworkCapabilities(connectivity.activeNetwork, capabilities)
+        app.engine.knownHosts.trust(
+            "m",
+            shell.machines.value!!.single().entry.addresses[0],
+            app.offered,
+        )
+        app.signIn = { SignInResult.Success }
+        val bare = PanelPeer()
+        bare.installed = "none"
+        bare.missing = true
+        app.runs = bare::run
+        tap("open-m")
+        tag("check-connection").performScrollTo().performClick()
+        awaitTag("help-advice")
+        tag("help-install").assertTextContains("Fails here", substring = true)
+        tag("help-advice").assertTextEquals("Whaleshark is not installed on office.")
+    }
+
+    @Test
+    fun connectionHelpInstallsTheServerItDoesNotFindAndGoesOn() = runTest {
+        val panel = machine(missing, offer(ServerStatus.NOT_INSTALLED))
+        openHelp()
+        tag("install-next").performScrollTo().assertTextEquals("Install").performClick()
+        assertEquals(ServerCommand.INSTALL, panel.calls.last())
+        tag("server-dialog").assertDoesNotExist()
+        panel.report(Progress(Operation.INSTALL, Step.DOWNLOAD, canCancel = true))
+        tag("help-install").assertTextContains("Installing", substring = true)
+        tag("install-step").assertTextEquals("Downloading")
+        tag("install-next").assertDoesNotExist()
+        panel.report(Progress(Operation.INSTALL), ServerFailure("No space", step = Step.SPACE))
+        text("No space")
+        tag("install-next").assertTextEquals("Try again")
+        panel.report(Progress(Operation.INSTALL, result = Outcome.Installed("2.0.0")))
+        text("Whaleshark is on office. Connecting…")
+        panel.link.value = connectedServer
+        panel.report(Progress())
+        tag("help-install").assertTextContains("Works", substring = true)
+        tag("help-version").assertTextContains("Works", substring = true)
+        text("Every step works.")
+    }
+
+    @Test
+    fun connectionHelpInstallsForAnAppThatHasNotConnectedYet() = runTest {
+        val panel = machine(MachineState.Idle, null)
+        openHelp()
+        tag("install-next").performScrollTo().assertTextEquals("Install").performClick()
+        assertEquals(1, panel.wanted)
+        panel.link.value = missing
+        panel.show(offer(ServerStatus.MISSING_TOOLS, message = "office needs tar."))
+        text("office needs tar.")
+        tag("install-next").assertTextEquals("Check again")
+    }
+
+    @Test
+    fun whatStopsAnInstallIsSaidInOneSentenceWithWhatToDo() {
+        fun view(failure: ServerFailure? = null, offer: ServerOffer? = null) =
+            ServerView(
+                "2.0.0",
+                null,
+                offer,
+                progress = Progress(Operation.INSTALL),
+                failure = failure,
+            )
+        val none = offer(ServerStatus.NOT_INSTALLED)
+        assertNull(view(offer = none).copy(progress = Progress()).whyNotInstalled("office"))
+        val download = view(ServerFailure("curl: (6)", step = Step.DOWNLOAD, exit = 6), none)
+        assertEquals(
+            "office could not download the server. Check that it can reach github.com.",
+            download.whyNotInstalled("office"),
+        )
+        assertEquals(InstallNext.RETRY, download.installNext())
+        assertEquals(
+            "The connection was lost during the install. It goes on once office is reached again.",
+            view(ServerFailure("lost", step = Step.INSTALL, unknown = true), none)
+                .whyNotInstalled("office"),
+        )
+        val full = "office needs 700 MiB free in /srv; it has 12 KiB."
+        assertEquals(
+            full,
+            view(ServerFailure(full, step = Step.SPACE, exit = 1), none).whyNotInstalled("office"),
+        )
+        assertEquals(
+            "The install on office stopped at “${Step.UNPACK.title}”.",
+            view(ServerFailure("unpack failed (exit 2). No", step = Step.UNPACK, exit = 2), none)
+                .whyNotInstalled("office"),
+        )
+        assertTrue(
+            view(offer = offer(ServerStatus.CURRENT))
+                .copy(progress = Progress())
+                .whyNotInstalled("office")
+                .orEmpty()
+                .startsWith("The server’s files on office are not complete.")
+        )
+        val unable = view().copy(release = null, progress = Progress())
+        assertNull(unable.installNext())
+        assertTrue(unable.whyNotInstalled("office").orEmpty().contains("no server to install"))
+    }
+
+    @Test
+    fun aServerThatDoesNotAnswerAfterItsInstallIsNotShownAsConnecting() = runTest {
+        val panel = setup(offer(ServerStatus.NOT_INSTALLED))
+        panel.report(Progress(Operation.INSTALL, result = Outcome.Installed("2.0.0")))
+        panel.link.value = MachineState.Connecting(person = false, starting = true)
+        text("It is on office. Connecting…")
+        panel.link.value = MachineState.NotRunning(0)
+        text("office is not connected")
     }
 
     @Test
@@ -427,8 +571,11 @@ class ServerScreenTest : ShellFixture() {
         val diagnostic = "install failed\n" + lines.padEnd(3985, 'a')
         assertEquals(4000, diagnostic.length)
         panel.report(progress, ServerFailure(diagnostic, step = Step.INSTALL, exit = 5))
-        tag("server-error").assertTextEquals(diagnostic)
-        tap("server-error-copy")
+        tag("server-why").assertTextEquals("The install on office stopped at “Installing”.")
+        tag("server-error").assertDoesNotExist()
+        tap("install-log")
+        tag("install-log-text").assertTextEquals(diagnostic)
+        tap("install-log-copy")
         assertEquals(diagnostic, clipboard())
         tag("server-offer").assertTextEquals("Try again")
         tap("server-offer")

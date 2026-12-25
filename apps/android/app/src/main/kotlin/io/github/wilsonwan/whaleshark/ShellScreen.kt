@@ -743,7 +743,13 @@ internal fun ShellScreen(shell: Shell) {
                                                 ),
                                             )
                                         }
-                                        InstallNotice(added, dialogs)
+                                        InstallNotice(
+                                            added,
+                                            dialogs,
+                                            { connect(added.entry) },
+                                        ) {
+                                            show("connection", connection = added.entry.id)
+                                        }
                                     }
                                     if (activity != null)
                                         SharedLine((activity.application as WhalesharkApp).sharing)
@@ -1680,7 +1686,8 @@ private fun SettingsPage(
                             }
                         MCP_TO_HUB ->
                             McpToHubPage(machine, machines, page.substringAfter('/'), back, leave)
-                        "help" -> ConnectionHelpPage(machine, back) { connect(machine.entry) }
+                        "help" ->
+                            ConnectionHelpPage(machine, dialogs, back) { connect(machine.entry) }
                         "agents" ->
                             AgentsScreen(
                                 machine,

@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
@@ -61,6 +62,51 @@ class SetupSshTest {
 
     private fun sshTest(body: suspend CoroutineScope.() -> Unit) =
         runBlocking<Unit> { withTimeout(WAIT_SECONDS.seconds) { body() } }
+
+    @Test
+    fun onePasswordServesTheSetupAndTheConnectionAfterIt() = sshTest {
+        val server =
+            server(
+                ServerAuth(password = "hunter-22"),
+                scripted(line = "WHALESHARK-ATTACH 1 not-installed"),
+            )
+        phone.prompts.onQuestion = { "hunter-22" }
+        val machine = machine(server)
+        machine.connect()
+        machine.state.first { it is MachineState.NotInstalled }
+        repeat(2) {
+            val done = machine.withSetup(false, machine.currentAttach?.target) { it.step() }
+            assertTrue(done.toString(), done is SetupResult.Completed)
+        }
+        server.behaviour = ScriptedServer().behind()
+        machine.retryAfterChange(machine.currentAttach)
+        machine.state.first { it is MachineState.Connected }
+        assertEquals(1, phone.prompts.questions.size)
+        machine.close()
+        machine.state.first { it == MachineState.Idle }
+        server.awaitNoSessions()
+    }
+
+    @Test
+    fun aConnectionThatThePersonSignedInToEndsWithTheMachine() = sshTest {
+        val server =
+            server(
+                ServerAuth(password = "hunter-22"),
+                scripted(line = "WHALESHARK-ATTACH 1 not-installed"),
+            )
+        phone.prompts.onQuestion = { "hunter-22" }
+        val machine = machine(server)
+        machine.connect()
+        machine.state.first { it is MachineState.NotInstalled }
+        machine.close()
+        machine.state.first { it == MachineState.Idle }
+        server.awaitNoSessions()
+        val refused = machine.withSetup(false) {} as SetupResult.Failed
+        assertEquals(
+            AttachResult.NeedsPerson(NeedsPersonReason.SignInNeeded),
+            refused.failure,
+        )
+    }
 
     private suspend fun SetupConnection.step(check: () -> Unit = {}) =
         run(byteArrayOf(1), WAIT_SECONDS.seconds, check, {}, {})
