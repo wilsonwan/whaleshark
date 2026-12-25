@@ -573,7 +573,7 @@ describe("text that grows", () => {
 });
 
 describe("text that grows and a given secret", () => {
-  const value = "tok-4f9a2c7e";
+  const value = "tok-wjqzvkxu";
   const text = "The reply says a good deal before the token comes, which is ";
 
   async function writing(giveFirst: boolean) {
@@ -615,7 +615,7 @@ describe("text that grows and a given secret", () => {
     expect(JSON.stringify(events)).not.toContain(value.slice(7));
     const now = shown();
     expect(now).toMatch(/^The reply says .* which is .+ here$/);
-    expect(now).not.toContain("4f9a");
+    expect(now).not.toContain("wjqz");
     expect(stored()).toContainEqual(expect.objectContaining({ text: now }));
   });
 
