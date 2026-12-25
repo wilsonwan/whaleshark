@@ -6,7 +6,8 @@ import { resetCommitDrafts } from "./drafts";
 import { createRepository, type MockFile, type MockRepositoryInit } from "./mock-repository";
 import type { MockGitSource } from "./mock-source";
 import { sampleGitRepositories } from "./sample-repositories";
-import { openSession, repositoryOf, showGitTab, startGit, startOpen } from "../test/git";
+import { gitStoreFor } from "./holder";
+import { hideTools, openSession, repositoryOf, showGitTab, startGit, startOpen } from "../test/git";
 import { needing, session } from "../test/sessions";
 
 beforeEach(useFastClock);
@@ -56,6 +57,31 @@ const alphaBetaAndNone = () => {
   });
 };
 const toolsPane = () => screen.getByRole("button", { name: "Tools pane" });
+
+test.each(["push", "publish"] as const)(
+  "reopening Git acknowledges a %s failure on the same store",
+  async (action) => {
+    const { git } = await startOpen({
+      repositories: { s1: repositoryOf({ files: [] }), s2: repositoryOf() },
+    });
+    await loaded();
+    const store = gitStoreFor(git, "s1");
+    git.setHold([action]);
+    git.fail({ action, code: errorCode.gitFailed, message: "The remote refused it." });
+    await act(async () => {
+      void (action === "push" ? store.push() : store.publishNow());
+    });
+    hideTools();
+    await act(async () => git.pending()[0]!.release());
+    await showGitTab();
+    expect(gitStoreFor(git, "s1")).toBe(store);
+    expect(await screen.findByText("The remote refused it.")).toBeTruthy();
+    await openSession("s2");
+    await openSession("s1");
+    await loaded();
+    expect(screen.queryByText("The remote refused it.")).toBeNull();
+  },
+);
 
 test("the Git tab asks for a session, and reads nothing before one is open", async () => {
   const { git } = alphaBetaAndNone();

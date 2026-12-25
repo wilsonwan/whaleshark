@@ -1,6 +1,6 @@
 import type { Outcome } from "../sessions";
 import type { PublishDraft } from "./publish";
-import type { GitSource, Published } from "./source";
+import type { GitSource, GitStatus, Published } from "./source";
 import type { WriteAction } from "./store";
 
 export type PublishEdits = Partial<Record<"title" | "body" | "message", symbol>>;
@@ -18,7 +18,12 @@ export function editDraft(form: SavedDraft, fields: Partial<PublishDraft>): Save
 interface PublishMemory {
   draft: SavedDraft | null;
   formState: "closed" | "open" | "unsupported";
-  pending: { action: WriteAction; done: Promise<unknown> } | null;
+  pending: {
+    action: WriteAction;
+    done: Promise<unknown>;
+    onPush?: (message: string, status: GitStatus | null) => void;
+  } | null;
+  pushFailure?: string;
   result: Outcome<Published> | null;
 }
 
@@ -38,7 +43,8 @@ export function publishMemory(source: GitSource, session: string) {
     result: null,
   };
   const save = () => {
-    if (memory.draft || memory.pending || memory.result) records.set(key, memory);
+    if (memory.draft || memory.pending || memory.pushFailure || memory.result)
+      records.set(key, memory);
     else records.delete(key);
   };
   return { memory, save };
