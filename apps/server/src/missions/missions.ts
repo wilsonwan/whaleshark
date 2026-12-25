@@ -842,6 +842,11 @@ export class Missions {
     return unique;
   }
 
+  async #checkWorker(project: string, worker: Mission["worker"], ceiling: PermissionMode) {
+    const mode = startMode(this.#conversation, worker.agent, ceiling);
+    await this.#options.check({ project, ...chosen(worker), mode });
+  }
+
   async create({
     mode,
     endless = false,
@@ -855,7 +860,12 @@ export class Missions {
         `This computer already has ${maxMissions} projects. Archive one first.`,
       );
     const folders = this.#checkFolders(params.folders);
-    await this.#options.check({ project: folders[0]!, ...chosen(params.worker) });
+    const coordinator = this.#options.sessions.checkStart({
+      project: folders[0]!,
+      ...chosen(params.coordinator),
+      ...(mode && { mode }),
+    });
+    await this.#checkWorker(folders[0]!, params.worker, coordinator.mode);
     const now = this.#options.clock.now();
     const mission: StoredMission = {
       ...params,
@@ -904,7 +914,10 @@ export class Missions {
     if (changes.folders) changes.folders = this.#checkFolders(changes.folders);
     const worker = changes.worker;
     const [folder] = this.#folders({ ...mission, ...changes });
-    if (worker && folder) await this.#options.check({ project: folder.id, ...chosen(worker) });
+    if (worker && folder) {
+      if (mission.mode) await this.#checkWorker(folder.id, worker, mission.mode);
+      else await this.#options.check({ project: folder.id, ...chosen(worker) });
+    }
     const next = { ...this.#store.get(id), ...changes };
     if (next.endless) Object.assign(next, { state: "working", reached: null });
     this.#store.save(next);

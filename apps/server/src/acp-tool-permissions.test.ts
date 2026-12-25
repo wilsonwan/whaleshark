@@ -1,6 +1,7 @@
 import { plainText } from "./clean-text.ts";
 import { randomBytes } from "node:crypto";
 import { expect, test, vi } from "vite-plus/test";
+import { antigravity } from "./antigravity.ts";
 import { AcpTools } from "./acp-tools.ts";
 import { AcpMapping } from "./acp-mapping.ts";
 import { AcpRequests } from "./acp-requests.ts";
@@ -23,9 +24,11 @@ const allowed = { outcome: { outcome: "selected", optionId: "yes" } };
 const cancelled = { outcome: { outcome: "cancelled" } };
 
 function setup(hooks = toolsHooks) {
+  const listToolsOnce = vi.fn();
   const tools = new AcpTools(
     hooks,
     {
+      listToolsOnce,
       url: "http://127.0.0.1:65535/mcp",
       token: randomBytes(32).toString("base64url"),
       servers: [],
@@ -33,7 +36,8 @@ function setup(hooks = toolsHooks) {
     },
     vi.fn(),
   );
-  expect(tools.servers(true)).toHaveLength(1);
+  const servers = tools.servers(true);
+  expect(servers).toHaveLength(1);
   const events: AdapterEvent[] = [];
   const sink = {
     clean: plainText,
@@ -66,8 +70,45 @@ function setup(hooks = toolsHooks) {
   }
   const approvals = () =>
     events.filter((e) => e.type === "request" && e.details.kind === "approval");
-  return { update, ask, approvals, tools, requests, mapping };
+  return {
+    update,
+    ask,
+    approvals,
+    tools,
+    requests,
+    mapping,
+    server: servers[0]!.name,
+    listToolsOnce,
+  };
 }
+
+test("Antigravity sees the full list and only its own server's allowed calls pass once", async () => {
+  const run = setup(antigravity);
+  expect(run.listToolsOnce).toHaveBeenCalledOnce();
+  expect(run.server).not.toBe("whaleshark");
+  expect(run.server).not.toBe(setup(antigravity).server);
+  const args = { ServerName: run.server, ToolName: "show_message", Arguments: { text: "Hello" } };
+  const action = {
+    name: "call_mcp_tool",
+    kind: "execute",
+    title: "MCP Tool show_message",
+    args,
+    rawInput: args,
+    _meta: undefined,
+  };
+  run.update(action);
+  expect(await run.ask(action)).toEqual(allowed);
+  for (const change of [{ ServerName: "whaleshark" }, { ToolName: "mission_start_session" }]) {
+    const other = setup(antigravity);
+    const input = { ...args, ServerName: other.server, ...change };
+    const pending = other.ask({ ...action, args: input, rawInput: input });
+    expect(other.approvals()).toHaveLength(1);
+    other.requests.end();
+    expect(await pending).toEqual(cancelled);
+  }
+  expect(run.tools.allows({ ...action, args: { ...args, ToolName: "another" } })).toBe(false);
+  expect(run.tools.allows({ ...action, name: "run_command" })).toBe(false);
+});
 
 test("only one decision for the current verified action can be made in advance", async () => {
   const run = setup();

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { plainText } from "./clean-text.ts";
 import { expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
@@ -162,7 +163,11 @@ test.each([
   const { mapping, update } = running();
   update({ title: "Run", ...fields });
   update({ status: "in_progress" });
-  expect(mapping.permission({ toolCallId: "id" }, false)?.meta).toEqual(meta);
+  const digest =
+    "_meta" in fields
+      ? { _meta: createHash("sha256").update(JSON.stringify(fields._meta)).digest("hex") }
+      : {};
+  expect(mapping.permission({ toolCallId: "id" }, false)?.meta).toEqual({ ...meta, ...digest });
 });
 
 test("a conflicting kind keeps the command on display but changes the permission decision", () => {

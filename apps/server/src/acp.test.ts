@@ -109,7 +109,7 @@ describe("the adapter's members", () => {
         files: false,
         audio: false,
       });
-      expect(adapter.tools).toBeUndefined();
+      expect(adapter.tools).toBe(hooks === antigravity ? "http" : undefined);
       expect(adapter).not.toHaveProperty("title");
       if (hooks === copilot || hooks === antigravity)
         expect(adapter).toHaveProperty("readLimits", expect.any(Function));

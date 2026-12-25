@@ -14,6 +14,7 @@ import { fullContext, longestQuietMs, quietMs } from "./missions.ts";
 type MissionMethod = Extract<keyof typeof methodNames, string>;
 const methodNames = {
   "missions.create": 1,
+  "settings.update": 1,
   "missions.update": 1,
   "missions.get": 1,
   "missions.archive": 1,
@@ -354,6 +355,16 @@ test("news waits while the coordinator works, and never longer than a minute for
     await h.wake(4000);
   }
   expect(h.agentOf(chief).turns).toHaveLength(3);
+});
+
+test("a worker must offer a mode within the coordinator's permissions", async () => {
+  const h = setup();
+  await h.ask("settings.update", { defaultPermissionMode: "ask" });
+  const worker = { ...agent, agent: "high" };
+  const refused = await h.request("missions.create", { ...definition, mode: "ask", worker });
+  expect(refused.error?.code).toBe("not_allowed");
+  const { id } = await begin(h, { mode: "full-access", worker });
+  expect((await h.ask("missions.get", { id })).mission.worker).toEqual(worker);
 });
 
 test("a full conversation is replaced behind the same chat, never while the agent works or asks", async () => {

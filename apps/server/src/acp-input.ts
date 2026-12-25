@@ -65,6 +65,8 @@ export function checkedHooks(hooks: AcpHooks): AcpHooks {
   const { compactCommand, forget, steer, hiddenCommands = [] } = hooks;
   for (const flag of [
     hooks.tools,
+    hooks.uniqueServerName,
+    hooks.listToolsOnce,
     hooks.relayedServers,
     hooks.models,
     hooks.sessionModelDefaults,

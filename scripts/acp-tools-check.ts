@@ -11,7 +11,39 @@ export function refined(title: string | undefined, text: string) {
   return !!title?.trim() && title !== firstTitle(text) && title.trim().split(/\s+/u).length >= 2;
 }
 
-export function secretResult(items: readonly TimelineItem[], length: number | undefined) {
+function mcpCall(item: TimelineItem): TimelineItem {
+  if (
+    item.kind !== "tool" ||
+    item.tool.kind !== "other" ||
+    item.tool.name !== "call_mcp_tool" ||
+    !item.tool.input
+  )
+    return item;
+  try {
+    const args: unknown = JSON.parse(item.tool.input);
+    if (
+      isFields(args) &&
+      typeof args.ServerName === "string" &&
+      /^whaleshark[0-9a-f]{20}$/u.test(args.ServerName) &&
+      typeof args.ToolName === "string" &&
+      isFields(args.Arguments)
+    )
+      return {
+        ...item,
+        tool: {
+          ...item.tool,
+          name: "whaleshark." + args.ToolName,
+          input: JSON.stringify(args.Arguments),
+        },
+      };
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+  return item;
+}
+
+export function secretResult(timeline: readonly TimelineItem[], length: number | undefined) {
+  const items = timeline.map(mcpCall);
   const calls = items.filter(
     (item) =>
       item.kind === "tool" &&

@@ -1,14 +1,15 @@
+import { randomBytes } from "node:crypto";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import { maxMcpServers } from "@whaleshark/protocol";
 import type { AdapterTools } from "./adapter.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 
-const own = "whaleshark";
+const baseName = "whaleshark";
 const unavailable = "The agent could not take Whaleshark’s tools.";
 const omitted = "Some MCP servers could not be passed to the agent.";
 const normal = (name: string) => name.toLowerCase().replace(/[-_]/gu, "");
 
-function selection(hooks: AcpHooks, grant: AdapterTools) {
+function selection(hooks: AcpHooks, grant: AdapterTools, own: string) {
   const { url, servers } = grant;
   const port = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/mcp$/u.exec(url)?.[1];
   if (!port || Number(port) > 65535 || hooks.serverAvailable?.(own) === false) return;
@@ -36,9 +37,12 @@ function selection(hooks: AcpHooks, grant: AdapterTools) {
 
 export class AcpTools {
   #grant?: AdapterTools;
+  readonly #name: string;
   readonly #hooks: AcpHooks;
   readonly #warn: (text: string) => void;
   constructor(hooks: AcpHooks, grant: AdapterTools | undefined, warn: (text: string) => void) {
+    this.#name =
+      grant && hooks.uniqueServerName ? baseName + randomBytes(10).toString("hex") : baseName;
     this.#grant = grant;
     this.#hooks = hooks;
     this.#warn = warn;
@@ -53,15 +57,16 @@ export class AcpTools {
     if (!grant) return [];
     const relays =
       http && this.#hooks.tools && /^[a-zA-Z0-9_-]{43}$/u.test(grant.token)
-        ? selection(this.#hooks, grant)
+        ? selection(this.#hooks, grant, this.#name)
         : undefined;
     if (!relays) {
       this.release(true);
       return [];
     }
+    if (this.#hooks.listToolsOnce) grant.listToolsOnce?.();
     grant.confirmServers?.(relays.map((server) => server.name));
     if (relays.length !== grant.servers.length) this.#warn(omitted);
-    return [{ name: own, url: grant.url }, ...relays].map(({ name, url }) => ({
+    return [{ name: this.#name, url: grant.url }, ...relays].map(({ name, url }) => ({
       name,
       url,
       type: "http",
@@ -74,7 +79,7 @@ export class AcpTools {
     try {
       const origin = this.#hooks.mcpTool(call);
       return (
-        origin?.server === own &&
+        origin?.server === this.#name &&
         /^[a-z][a-z0-9_]{0,39}$/u.test(origin.tool) &&
         this.#grant.preAllowed.includes(origin.tool)
       );

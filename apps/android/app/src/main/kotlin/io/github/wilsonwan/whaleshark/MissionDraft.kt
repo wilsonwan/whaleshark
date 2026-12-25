@@ -73,13 +73,20 @@ private fun String.points() = codePointCount(0, length)
 internal fun missionProblem(
     plan: MissionPlan,
     before: MissionPlan?,
+    preferred: String? = null,
     agent: (String) -> Agent?,
 ): MissionProblem? {
     fun unable(chosen: MissionAgent, coordinates: Boolean): String? {
         val found = agent(chosen.agent) ?: return "Choose an agent."
         return when {
             found.state != AgentState.READY -> "${found.displayName} is not ready."
-            coordinates && found.tools == false -> "${found.displayName} cannot coordinate."
+            coordinates && found.tools == false ->
+                "${found.displayName} can’t use Whaleshark’s tools to manage parts and start sessions."
+            coordinates &&
+                found.offers().isNotEmpty() &&
+                (plan.mode?.let { mode -> found.offers().none { it.mode == mode } }
+                    ?: (startingMode(found.offers(), preferred) == null)) ->
+                "Choose a permission level that ${found.displayName} offers."
             else -> null
         }
     }

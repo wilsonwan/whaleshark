@@ -88,6 +88,8 @@ export interface AcpHooks {
   readonly clientAccepted?: (meta: unknown) => boolean;
   /** Only for agents that add HTTP servers without replacing or merging user settings, even on name collisions. */
   readonly tools?: boolean;
+  readonly uniqueServerName?: boolean;
+  readonly listToolsOnce?: boolean;
   readonly relayedServers?: boolean;
   readonly toolArgs?: readonly string[];
   readonly serverAvailable?: (name: string) => boolean;

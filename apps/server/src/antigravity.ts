@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { antigravityPlan } from "./usage/cli-plans.ts";
 import { isObject } from "./acp-updates.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
@@ -18,6 +19,20 @@ export const antigravity: AcpHooks = {
   },
   program: { file: "agy" },
   args: ["acp"],
+  tools: true,
+  uniqueServerName: true,
+  listToolsOnce: true,
+  mcpTool({ name, kind, args, rawInput }) {
+    if (
+      name !== "call_mcp_tool" ||
+      kind !== "execute" ||
+      !isObject(args) ||
+      !isDeepStrictEqual(args, rawInput)
+    )
+      return;
+    const { ServerName: server, ToolName: tool } = args;
+    if (typeof server === "string" && typeof tool === "string") return { server, tool };
+  },
   images: true,
   models: true,
   inspectLevels: true,
@@ -56,6 +71,16 @@ export const antigravity: AcpHooks = {
   tool(call, mapped) {
     if (mapped.kind !== "command" || call.input.json === null || call.input.command !== null)
       return;
+    if (call.name === "call_mcp_tool") {
+      return {
+        kind: "other",
+        name: call.name,
+        summary: call.title,
+        input: call.input.json,
+        output: mapped.output,
+        outputTruncated: mapped.outputTruncated,
+      };
+    }
     const input: unknown = JSON.parse(call.input.json);
     if (isObject(input) && typeof input[commandField] === "string") {
       return {

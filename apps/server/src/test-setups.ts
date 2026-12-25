@@ -1110,7 +1110,7 @@ export const testSetups: Record<string, ServerSetup> = {
   "app-enforced-auto": withAdapters([
     modesAdapter("app-auto", [{ mode: "auto", enforcedBy: "app" } satisfies OfferedMode]),
   ]),
-  acp: onlyAcp(),
+  acp: onlyAcp({ capabilities: ["resume", "close", "http"] }),
   "grok-clock": grokClockSetup(),
   grok: withAdapters([
     acpAdapter(grok, { locate: () => acpStandIn({ version: grokStandInVersion }) }),

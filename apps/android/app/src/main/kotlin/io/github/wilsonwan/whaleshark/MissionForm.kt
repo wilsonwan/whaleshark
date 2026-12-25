@@ -143,8 +143,13 @@ private fun MissionForm(
     fun submit() {
         val none = MissionAgent("")
         val plan = draft.plan(start ?: none, start ?: none, folders)
+        val preferred =
+            folders.firstOrNull()?.let(directory::project)?.startMode
+                ?: settings?.defaultPermissionMode
         val found =
-            missionProblem(plan, draft.before) { id -> sessions.agents.cached.find { it.id == id } }
+            missionProblem(plan, draft.before, preferred) { id ->
+                sessions.agents.cached.find { it.id == id }
+            }
         problem = found
         if (found?.field?.folded == true) draft.showsMore = true
         if (found == null) send(plan)
