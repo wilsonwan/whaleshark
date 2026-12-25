@@ -214,6 +214,7 @@ internal fun HubPage(
                 if (hub != null && chosen.here) {
                     Computers(owner, hub, machines, picture, known)
                     Reaching(owner, hub, machines, picture, known)
+                    WorkOnOthers(owner, NamedComputer(hub, name), picture, known)
                     GuestSettings(owner, name, machines)
                 }
                 if (hub == null || changing || !chosen.here)
@@ -230,7 +231,7 @@ internal fun HubPage(
                 .firstNotNullOfOrNull { (computer, state) ->
                     state.problem?.let { "${owner.nameOf(computer, listed) ?: ANOTHER}: $it" }
                 }
-                ?.let { Problem(it) }
+                ?.let { HubProblem(it) }
             if (left.isNotEmpty())
                 Left(left.map { it.name.ifEmpty { owner.nameOf(it.computer, listed) ?: EARLIER } })
             McpBefore(owner, hub.takeIf { chosen.here }, picture.states, machines, showMcp)
@@ -243,6 +244,9 @@ internal fun HubPage(
             )
             HubWords(
                 "When it leads to your computers: which device reaches which computer, when, and how much goes through. Never what it is, because only the two of them can read it."
+            )
+            HubWords(
+                "When your computers work for each other: which two are connected, when, and how much goes through. It cannot start, read or change anything there."
             )
             if (hub != null)
                 Action(
@@ -293,7 +297,7 @@ internal fun HubWords(text: String, tag: String? = null) =
     )
 
 @Composable
-private fun Problem(text: String, tag: String = "hub-problem") =
+internal fun HubProblem(text: String, tag: String = "hub-problem") =
     Text(
         text,
         Modifier.padding(horizontal = 20.dp, vertical = 4.dp).testTag(tag),
@@ -344,11 +348,11 @@ private fun Used(owner: HubOwner, name: String, machine: Machine?, connect: (Mac
     }
     if (!stay) return
     if (machine == null)
-        return Problem("This phone has no connection to $name any more.", "hub-standing")
+        return HubProblem("This phone has no connection to $name any more.", "hub-standing")
     if (showsMissing()) return
     val stopped = owner.stopped
     if (stopped != null) {
-        Problem(stopped.why.words(name), "hub-standing")
+        HubProblem(stopped.why.words(name), "hub-standing")
         Row(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
             Action("Try again", "hub-again") {
                 connect(machine)
@@ -373,7 +377,7 @@ private fun showsMissing(): Boolean {
     val activity = LocalActivity.current as? MainActivity ?: return false
     val state = activity.notifications
     if (!state.allowed) {
-        Problem("Notifications are off for Whaleshark.", "hub-standing")
+        HubProblem("Notifications are off for Whaleshark.", "hub-standing")
         Action(
             "Allow notifications",
             "hub-notifications",
@@ -387,7 +391,7 @@ private fun showsMissing(): Boolean {
         return true
     }
     if (!state.exempt) {
-        Problem(
+        HubProblem(
             "Android cuts connections while the phone sleeps. Allow background use to get notices then.",
             "hub-standing",
         )
@@ -450,8 +454,8 @@ private fun Computers(
     var removing by remember { mutableStateOf<NamedComputer?>(null) }
     val places = hubPlaces(hub, known, picture) { since(it, now) }
     val connected = picture.states[hub] != null
-    picture.states[hub]?.closed?.let { Problem(it, "hub-closed") }
-    picture.states[hub]?.problem?.let { Problem(it) }
+    picture.states[hub]?.closed?.let { HubProblem(it, "hub-closed") }
+    picture.states[hub]?.problem?.let { HubProblem(it) }
     Group("Computers that send their notices")
     if (places.isEmpty()) HubWords("No other computer. The hub tells you of its own sessions.")
     for (place in places) key(place.computer.computer) {
@@ -489,7 +493,7 @@ private fun Computers(
             { removing = null },
         ) {
             removing = null
-            scope.launch { owner.computers.remove(computer) }
+            scope.launch { owner.linked.remove(computer) }
         }
     }
 }
@@ -537,8 +541,8 @@ private fun PlaceRow(place: HubPlace, retry: () -> Unit, remove: (() -> Unit)?) 
         }
         if (place.old) UpdateHere({ it.serverId == id }, Modifier.padding(horizontal = 20.dp))
         place.problem?.let { problem ->
-            Problem(problem.message, "hub-problem-$id")
-            problem.command?.let { Command(it, "hub-command-$id") }
+            HubProblem(problem.message, "hub-problem-$id")
+            problem.command?.let { HubCommand(it, "hub-command-$id") }
         }
         if (place.retry)
             Chip("Try again", "hub-retry-$id", Modifier.padding(horizontal = 12.dp)) { retry() }
@@ -546,7 +550,7 @@ private fun PlaceRow(place: HubPlace, retry: () -> Unit, remove: (() -> Unit)?) 
 }
 
 @Composable
-private fun Command(command: String, tag: String) =
+internal fun HubCommand(command: String, tag: String) =
     Column(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
         SelectionContainer {
             Text(
