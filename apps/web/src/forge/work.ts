@@ -18,7 +18,7 @@ export interface Work {
   pending?: Promise<void>;
   head?: string;
   /** The files ticked as reviewed, at one commit. */
-  reviewed?: { commit: string; paths: ReadonlySet<string> };
+  reviewed?: { commit: string; base: string; paths: ReadonlySet<string> };
   notice?: string;
   stale?: boolean;
 }

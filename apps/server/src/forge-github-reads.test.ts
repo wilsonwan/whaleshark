@@ -266,6 +266,27 @@ test("masked issue and pull request descriptions are incomplete for editing", as
   ]);
 });
 
+test("foreign parents and children cannot become local links", async () => {
+  const gh = standIn(root);
+  const foreign = { ...issue.parent, repository: { nameWithOwner: "other/widget" } };
+  gh.answer(
+    {},
+    {
+      Issue: detail({
+        ...issue,
+        parent: foreign,
+        subIssues: connection([{ ...foreign, number: 3 }]),
+      }),
+      Bodies: answer({ nodes: [comment] }),
+    },
+  );
+  expect(await gh.forge.readIssue(repository, 42, gh.request())).toMatchObject({
+    parent: null,
+    subIssueItems: [],
+    subIssuesMore: false,
+  });
+});
+
 test("an issue keeps text and deleted authors, its parent, children and the oldest comments", async () => {
   const gh = standIn(root);
   gh.answer(
@@ -347,6 +368,17 @@ test("the last 100 commits, checks across three pages and unresolved threads fro
   const endpoint = "repos/acme/widget/commits/" + sha + "/check-runs?per_page=100&page=";
   const passed = { name: "ok", status: "completed", conclusion: "success" };
   const checks = (check_runs: unknown[]) => ({ json: { total_count: 250, check_runs } });
+  const reviews = Array.from({ length: 50 }, (_, i) => ({
+    id: "summary" + i,
+    author,
+    state: i === 0 ? "CHANGES_REQUESTED" : "APPROVED",
+    submittedAt: date,
+  }));
+  const bodies = [
+    { id: "review", body: "please fix" },
+    ...reviews.map(({ id }, i) => ({ id, body: i === 0 ? "Explain " + token : "" })),
+    comment,
+  ];
   const full = {
     ...pull,
     commits: connection(
@@ -354,7 +386,7 @@ test("the last 100 commits, checks across three pages and unresolved threads fro
       null,
       400,
     ),
-    latestReviews: connection(Array(50).fill({ author, state: "APPROVED", submittedAt: date })),
+    latestReviews: connection(reviews),
     reviewRequests: connection([
       ...Array(21).fill({ requestedReviewer: author }),
       { requestedReviewer: { slug: "web" } },
@@ -364,7 +396,9 @@ test("the last 100 commits, checks across three pages and unresolved threads fro
   gh.answer(none, {
     Pull: detail(full),
     Threads: [threads(Array(100).fill(old), "more"), threads([thread, ...Array(49).fill(old)])],
-    Bodies: answer({ nodes: [{ id: "review", body: "please fix" }, comment] }),
+    Bodies: Array.from({ length: Math.ceil(bodies.length / 10) }, (_, batch) =>
+      answer({ nodes: bodies.slice(batch * 10, batch * 10 + 10) }),
+    ),
     [endpoint + "1"]: checks(Array(100).fill(passed)),
     [endpoint + "2"]: checks(Array(100).fill(passed)),
     [endpoint + "3"]: checks([
@@ -374,7 +408,7 @@ test("the last 100 commits, checks across three pages and unresolved threads fro
     ]),
   });
   const result = await gh.forge.readPullRequestFull(repository, 42, gh.request());
-  methods["forge.pullRequest"].result.parse({
+  const parsed = methods["forge.pullRequest"].result.parse({
     repository: address,
     pullRequest: { ...result, sessions: [] },
   });
@@ -391,6 +425,11 @@ test("the last 100 commits, checks across three pages and unresolved threads fro
   expect(result.commits).toHaveLength(100);
   expect(result.commits[0]).toMatchObject({ headline: points(300), id: sha, author });
   expect(result.reviews).toHaveLength(50);
+  expect(parsed.pullRequest.reviews[0]).toMatchObject({
+    state: "changes-requested",
+    body: "Explain ***",
+    cut: false,
+  });
   expect(result.requestedReviewers).toHaveLength(20);
   expect(result.requestedTeams).toEqual([{ slug: "web" }]);
   expect(result.viewer.canRequestReviews).toBe(true);
@@ -402,7 +441,8 @@ test("the last 100 commits, checks across three pages and unresolved threads fro
   });
   expect(result.threads[1]).toMatchObject({ resolved: true, canResolve: false });
   expect(JSON.parse(gh.api()[0]!.input).query).toContain("commits(last:100)");
-  expect(JSON.parse(gh.api().at(-2)!.input).variables.after).toBe("more");
+  const pages = gh.api().filter(({ input }) => input.includes("query Threads"));
+  expect(JSON.parse(pages.at(-1)!.input).variables.after).toBe("more");
 });
 
 test("choices page people and labels independently and keep 100 milestones of each state", async () => {

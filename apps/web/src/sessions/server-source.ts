@@ -42,6 +42,7 @@ import {
   methods,
   errorCode,
   forgeSignInFeature,
+  forgeComparisonFeature,
   goingBackFeature,
   maxBranchHintCharacters,
   maxDataBytes,
@@ -1732,7 +1733,10 @@ export function createServerSource(
   }
 
   return {
-    forge: (project) => createForgeServerSource(server, project, announces),
+    forge: (project) => ({
+      ...createForgeServerSource(server, project, announces),
+      checksComparison: announces(forgeComparisonFeature),
+    }),
     get cursor() {
       return cursor;
     },

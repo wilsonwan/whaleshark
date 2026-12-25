@@ -96,6 +96,7 @@ function fixture() {
     account: async () => ({ state: "signed-in", login }),
     findPullRequest: unused,
     readPullRequest: unused,
+    readComparison: async () => pull,
     createPullRequest: unused,
     defaultBranch: unused,
     listIssues,
@@ -429,6 +430,49 @@ test("run caches distinguish ids and effective filters and refresh both the list
     expect(listRuns.mock.calls.at(-1)![1]).toEqual({ branch: "moved" });
   } finally {
     branch.mockRestore();
+    db.close();
+  }
+});
+
+test("file reads reject a push after opening the pull request or during the read", async () => {
+  const { db, forge, read } = fixture();
+  try {
+    const { pullRequest, repository } = await read["forge.pullRequest"]({ target, number: 42 });
+    const { headCommit, base } = pullRequest;
+    const params = methods["forge.changedFiles"].params.parse({
+      target,
+      number: 42,
+      comparison: { headCommit, base, repository },
+    });
+    const moved = { ...pullRequest, headCommit: "b".repeat(40) };
+    const current = vi.spyOn(forge, "readComparison").mockResolvedValue(moved);
+    const diff = methods["forge.fileDiff"].params.parse({ ...params, path: "lib/a" });
+    const changed = { code: "invalid_params" };
+    await expect(read["forge.fileDiff"](diff)).rejects.toMatchObject(changed);
+    await expect(read["forge.changedFiles"](params)).rejects.toMatchObject(changed);
+    current.mockResolvedValueOnce(pullRequest);
+    await expect(read["forge.fileDiff"](diff)).rejects.toMatchObject(changed);
+    current.mockResolvedValue(pullRequest);
+    const page = await read["forge.changedFiles"](params);
+    await read["forge.fileDiff"](diff);
+    const other = {
+      ...diff,
+      comparison: { headCommit, base, repository: { ...repository, name: "other" } },
+    };
+    await expect(read["forge.fileDiff"](other)).rejects.toMatchObject(changed);
+    await expect(read["forge.changedFiles"](other)).rejects.toMatchObject(changed);
+    current.mockResolvedValue(moved);
+    const next = { ...params, comparison: { base, repository, headCommit: moved.headCommit } };
+    await expect(read["forge.changedFiles"]({ ...next, cursor: page.next! })).rejects.toMatchObject(
+      changed,
+    );
+    const list = vi.spyOn(forge, "listChangedFiles");
+    const file = vi.spyOn(forge, "readFileDiff");
+    await read["forge.fileDiff"]({ ...next, path: diff.path });
+    expect(file).toHaveBeenCalledOnce();
+    await read["forge.changedFiles"](next);
+    expect(list).toHaveBeenCalledOnce();
+  } finally {
     db.close();
   }
 });

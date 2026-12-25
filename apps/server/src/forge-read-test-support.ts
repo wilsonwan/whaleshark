@@ -67,9 +67,11 @@ export const issue = {
   ...fields,
   __typename: "Issue",
   stateReason: "NOT_PLANNED",
-  parent: { number: 2, title: "Parent", state: "CLOSED" },
+  parent: { repository: comment.repository, number: 2, title: "Parent", state: "CLOSED" },
   subIssuesSummary: { total: 1, completed: 0 },
-  subIssues: connection([{ number: 3, title: "Child", state: "OPEN" }]),
+  subIssues: connection([
+    { repository: comment.repository, number: 3, title: "Child", state: "OPEN" },
+  ]),
 };
 export const commit = {
   oid: sha,
@@ -102,7 +104,7 @@ export const pull = {
   changedFiles: 2,
   viewerDidAuthor: false,
   commits: connection([{ commit }]),
-  latestReviews: connection([{ author, state: "COMMENTED", submittedAt: date }]),
+  latestReviews: connection(),
   reviewRequests: connection([{ requestedReviewer: author }, { requestedReviewer: {} }]),
 };
 export const thread = {

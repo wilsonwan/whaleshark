@@ -49,7 +49,7 @@ export function PullFields({
   const review = form === "review";
   const line = form === "lineComment";
   const reply = form.startsWith("reply:");
-  const moved = p.headCommit !== pull.headCommit;
+  const moved = p.headCommit !== pull.headCommit || p.base !== pull.base;
   const cut = editing && pull.cut;
   const showTitle = editing || (merge && method && method !== "rebase");
   return (
@@ -141,11 +141,17 @@ export function PullFields({
                   This comment may have posted. Check it before editing or discarding it.
                 </p>
               )}
-              {comment.commit !== p.headCommit && (
+              {(comment.commit !== p.headCommit || comment.base !== p.base) && (
                 <Button
                   disabled={disabled || !selection}
                   onClick={() =>
-                    selection && replace({ ...selection, body: comment.body, commit: p.headCommit })
+                    selection &&
+                    replace({
+                      ...selection,
+                      body: comment.body,
+                      commit: p.headCommit,
+                      base: p.base,
+                    })
                   }
                 >
                   Use selected lines for comment {i + 1}

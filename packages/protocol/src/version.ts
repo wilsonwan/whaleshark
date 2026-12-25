@@ -50,6 +50,7 @@ import { speechRecommendationFeature } from "./speech-recommendation.ts";
  */
 export const protocolMajor = 1;
 
+export const forgeComparisonFeature = "forge-comparison";
 export const phoneDoorFeature = "phoneDoor";
 export const newFolderFeature = "new-folder";
 export const gitCommitsFeature = "git-commits";
@@ -85,6 +86,7 @@ export const supportedFeatures: readonly string[] = [
   "timeline-edits",
   forgeSignInFeature,
   forgeToolFeature,
+  forgeComparisonFeature,
   savedSettingsFeature,
   newFolderFeature,
   otherComputersFeature,
@@ -163,6 +165,7 @@ export const androidAppName = "whaleshark-android";
  * the variables of agents when a phone without the flag saves `agentPreferences`. `phoneDoor`: with
  * `portForwardStreams` also in use, a client may open streams to the SSH server for phones, and
  * `phones.pair` takes `door`.
+ * `forge-comparison`: it checks the repository, head and base when reading changed files and diffs.
  * `github-sign-in`: it signs in to GitHub with `forge.signIn`. `github-tool`: that also
  * downloads GitHub's tool where it is missing, and says how far it is. `saved-settings`: it keeps a copy of
  * the settings that follow a person, with the `savedSettings.*` methods. `new-folder`: it makes the
@@ -263,6 +266,7 @@ export const serverFeatures: readonly string[] = [
   phoneDoorFeature,
   forgeSignInFeature,
   forgeToolFeature,
+  forgeComparisonFeature,
   savedSettingsFeature,
   newFolderFeature,
   otherComputersFeature,

@@ -335,6 +335,11 @@ export interface Forge {
     number: number,
     request: ForgeRequest,
   ): Promise<UnlinkedPullFull>;
+  readComparison(
+    repository: ForgeRepository,
+    number: number,
+    request: ForgeRequest,
+  ): Promise<Pick<PullRequest, "headCommit" | "base" | "number">>;
   listChangedFiles(
     repository: ForgeRepository,
     number: number,

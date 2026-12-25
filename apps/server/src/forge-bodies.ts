@@ -19,6 +19,7 @@ const repositorySessionAndCursorBytes = 16 * 1024;
 export async function fillBodies(
   result: ForgeIssue | UnlinkedPullFull | Result<"forge.comments">,
   load: (ids: string[]) => Promise<Pick<ForgeComment, "body" | "cut" | "fromApp">[]>,
+  reviews: Pick<ForgeComment, "id" | "body" | "cut" | "fromApp">[] = [],
 ) {
   let space = resultLimit - repositorySessionAndCursorBytes - size(result);
   if ("threads" in result) {
@@ -30,7 +31,7 @@ export async function fillBodies(
   const conversation = "commentPage" in result ? result.commentPage : result;
   const comments =
     "threads" in result
-      ? [...result.threads.flatMap((t) => t.comments), ...conversation.items]
+      ? [...result.threads.flatMap((t) => t.comments), ...reviews, ...conversation.items]
       : conversation.items;
   const own = "body" in result ? size(result.body) : 0;
   let remaining = bodyLimit - own - 2 * comments.length;

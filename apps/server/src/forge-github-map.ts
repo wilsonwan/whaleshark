@@ -229,16 +229,17 @@ export function issueSummary(data: Node): ForgeIssueSummary {
   };
 }
 
-export function issueDetail(data: Node, write: boolean): ForgeIssue {
-  const subIssueItems = nodes(data.subIssues, 50).map(related);
+export function issueDetail(data: Node, write: boolean, repository: ForgeRepository): ForgeIssue {
+  const children = nodes(data.subIssues, 50);
+  const local = (issue: Node) => sameRepository(repository, issue.repository);
   const locked = flag(data.locked);
   return {
     ...issueSummary(data),
     ...description(data.body),
     locked,
-    parent: nullable(data.parent, related),
-    subIssueItems,
-    subIssuesMore: count(record(data.subIssues).totalCount) > subIssueItems.length,
+    parent: nullable(data.parent, (parent) => (local(record(parent)) ? related(parent) : null)),
+    subIssueItems: children.filter(local).map(related),
+    subIssuesMore: count(record(data.subIssues).totalCount) > children.length,
     viewer: { canEdit: flag(data.viewerCanUpdate), canComment: !locked || write },
     commentPage: conversation(data.comments),
   };
@@ -358,12 +359,14 @@ export function allowedMethods(repo: Node) {
   return mergeMethods;
 }
 
+type Review = UnlinkedPullFull["reviews"][number] & Pick<ForgeComment, "id" | "body" | "cut">;
+
 export function pullDetail(
   data: Node,
   repo: Node,
   write: boolean,
   scrub?: (value: string) => string,
-): Omit<UnlinkedPullFull, "checks"> {
+): Omit<UnlinkedPullFull, "checks" | "reviews"> & { reviews: Review[] } {
   const pull = pullFields(data, scrub);
   const locked = flag(data.locked);
   const mergeMethods = allowedMethods(repo);
@@ -377,7 +380,10 @@ export function pullDetail(
       committedAt: time(committedDate),
     };
   });
-  const reviews: UnlinkedPullFull["reviews"] = nodes(data.latestReviews, 50).map((review) => ({
+  const reviews: Review[] = nodes(data.latestReviews, 50).map((review) => ({
+    id: id(review.id),
+    body: "",
+    cut: true,
     author: nullable(review.author, person),
     submittedAt: time(review.submittedAt),
     state:

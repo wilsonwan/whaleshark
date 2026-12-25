@@ -1224,6 +1224,7 @@ describe("forms", () => {
         ...anchor,
         body: "line",
         commit: pull.headCommit,
+        base: pull.base,
       }));
       entry.drafts.set("review", review);
       refresh();
