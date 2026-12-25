@@ -30,6 +30,7 @@ import {
   SourceProvider,
   useSource,
   useSourceState,
+  ownSessions,
 } from "../sessions";
 import { openAddProject, openWordList, revealed, useOverlays } from "../shell/overlays";
 import { Button } from "../ui/Button";
@@ -96,7 +97,7 @@ export function ProjectsPage() {
   }, [shown, hidden, reveal, obsolete]);
 
   const counts = new Map<string, number>();
-  for (const row of state?.sessions ?? [])
+  for (const row of ownSessions(state?.sessions))
     if (row.archivedAt === null) counts.set(row.project, (counts.get(row.project) ?? 0) + 1);
   return (
     <SettingsPageBody>

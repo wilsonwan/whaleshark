@@ -1288,6 +1288,7 @@ function serverHandlers(
     "sessions.restoreQueued": (params) => sessions.restoreQueued(params),
     "sessions.rename": (params) => sessions.rename(params),
     "sessions.pin": (params) => sessions.pin(params),
+    "sessions.keep": (params) => sessions.keep(params),
     "sessions.snooze": (params) => sessions.snooze(params),
     "sessions.goOn": (params) => sessions.goOn(params),
     "sessions.archive": (params) => sessions.archive(params),

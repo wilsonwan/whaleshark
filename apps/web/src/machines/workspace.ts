@@ -6,6 +6,7 @@ import {
   newFolderFeature,
   sharedProjectsFeature,
   goOnFeature,
+  keepRunsFeature,
   sayInsteadFeature,
 } from "@whaleshark/protocol";
 import { sampleBrowser } from "../browser/mock";
@@ -67,6 +68,7 @@ function sampleConnection(id: string, name: string): MachineState {
     server: { name, version: "" },
     features: [
       goOnFeature,
+      keepRunsFeature,
       sayInsteadFeature,
       newFolderFeature,
       gitFoldersFeature,

@@ -4,6 +4,7 @@ import type { SessionSource } from "./data";
 import { defaultMachine } from "./default-machine";
 import type { Session } from "./model";
 import { agentRunning } from "./running";
+import { openRuns } from "./runs";
 
 export { agentRunning };
 
@@ -20,6 +21,15 @@ export function commandSource() {
 export function scheduleMachine() {
   const state = source?.getState();
   return defaultMachine(state?.filter, state?.machines);
+}
+
+/** The computer whose automations open: one where a run waits for the person comes first. */
+export function automationsMachine() {
+  const usual = scheduleMachine();
+  const waiting = openRuns(source?.getState()?.sessions)
+    .filter(({ state }) => state === "needs-you")
+    .map(({ session }) => session.machine);
+  return waiting.includes(usual) ? usual : (waiting[0] ?? usual);
 }
 
 export function cleanupTarget(): CleanupTarget | null {

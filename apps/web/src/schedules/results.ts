@@ -1,5 +1,5 @@
 import type { ScheduleRun } from "@whaleshark/protocol";
-import { agoText, states } from "../sessions";
+import { agoText, states, type RunState } from "../sessions";
 import type { Row } from "./source";
 
 type Outcome = ScheduleRun["outcome"];
@@ -18,18 +18,19 @@ export const outcomes: Record<Outcome, readonly [string, State]> = {
 
 export interface LastResult {
   text: string;
-  tone: "working" | "failed" | "quiet";
+  tone: "asks" | "working" | "failed" | "quiet";
 }
 
-/** What came of the last run, in a few words. `working` says that its session still works. */
+/** What came of the last run, in a few words. `run` says how its session stands. */
 export function lastResult(
   last: NonNullable<Row["data"]["lastRun"]>,
   now: number,
-  working: boolean,
+  run: RunState | undefined,
 ): LastResult {
   const { outcome, at } = last;
+  if (run === "needs-you") return { text: states[run][1], tone: "asks" };
   if (outcome === "starting") return { text: "Starting", tone: "working" };
-  if (working) return { text: "Working", tone: "working" };
+  if (run === "working") return { text: "Working", tone: "working" };
   if (outcome === "failed") return { text: "Last run failed", tone: "failed" };
   const word = outcome === "started" || outcome === "sent" ? "Done" : outcomes[outcome][0];
   return {

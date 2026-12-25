@@ -33,6 +33,8 @@ export type EarlierAgent = NonNullable<SessionEntity["data"]["earlierAgents"]>[n
 
 export interface SessionRecord {
   schedule?: string;
+  /** The person put it among their sessions, though a run of `schedule` started it. */
+  kept?: boolean;
   startedBy?: string | null;
   parent?: string | null;
   archiveGroup?: string | null;
@@ -245,6 +247,7 @@ const sessionAndWorktreeColumns = `${sessionColumns
     "archive_group",
     "pending_handover",
     "schedule_id",
+    "kept",
     "copy_of",
     "went_back",
   )
@@ -292,6 +295,7 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     parent: typeof row.parent_id === "string" ? row.parent_id : null,
     archiveGroup: typeof row.archive_group === "string" ? row.archive_group : null,
     ...(typeof row.schedule_id === "string" && { schedule: row.schedule_id }),
+    ...(row.kept === 1 && { kept: true }),
     startedBy: typeof row.started_by === "string" ? row.started_by : null,
     title: String(row.title),
     state: String(row.state) as SessionState,
@@ -443,7 +447,7 @@ export class SessionStore {
       "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level, started_by, parent_id, schedule_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     this.#updateSession = db.prepare(
-      "UPDATE sessions SET state = ?, last_activity = ?, seq = ?, title = ?, title_by_user = ?, unread_by = ?, unread_seq = ?, pinned_at = ?, snoozed_until = ?, archived_at = ?, archive_group = ?, continue_at = ?, continue_count = ? WHERE id = ?",
+      "UPDATE sessions SET state = ?, last_activity = ?, seq = ?, title = ?, title_by_user = ?, unread_by = ?, unread_seq = ?, pinned_at = ?, snoozed_until = ?, archived_at = ?, archive_group = ?, continue_at = ?, continue_count = ?, kept = ? WHERE id = ?",
     );
     this.#session = db.prepare(
       `SELECT ${sessionAndWorktreeColumns} FROM ${sessionsAndWorktrees} WHERE s.id = ?`,
@@ -684,6 +688,7 @@ export class SessionStore {
       session.archiveGroup ?? null,
       session.continueAt,
       session.continueCount,
+      Number(session.kept ?? false),
       session.id,
     );
   }

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useSyncExternalStore, type RefObject } from "react";
 import { finishOngoing, forgetOngoing, startOngoing, type DictationSource } from "../dictation";
 import { currentView, getHistory, showView } from "../history";
-import type { SessionSource } from "../sessions";
+import { showSession, type SessionSource } from "../sessions";
 import {
   closeOverlaysTo,
   getOverlays,
@@ -97,9 +97,10 @@ function focusWanted() {
   element.focus();
 }
 
-function goBack({ draft, session }: Entry) {
+function goBack({ draft, session, sessions }: Entry) {
   openers.get(draft)?.();
-  showView(session === newSessionKey ? { kind: "new" } : { kind: "session", id: session });
+  if (session === newSessionKey) showView({ kind: "new" });
+  else showSession(sessions, session);
   const view = currentView(getHistory());
   const there = view.kind === "session" ? view.id === session : view.kind === "new" && !session;
   if (!there) return;

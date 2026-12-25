@@ -219,6 +219,8 @@ export interface SourceChange {
 export type RowAction =
   | "pin"
   | "unpin"
+  | "keep in the list"
+  | "take out of the list"
   | "rename"
   | "snooze"
   | "wake"
@@ -524,6 +526,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     None changes the source's sessions itself: the change reaches the UI
     through a change, as every change does.
   */
+  /** Puts a session of an automation among the person's sessions, or takes it out again. */
+  keep: (id: string, kept: boolean) => Promise<Outcome<void>>;
   pin: (id: string) => Promise<Outcome<void>>;
   unpin: (id: string) => Promise<Outcome<void>>;
   /** Fails with `titleRule` for a title the server would refuse, without asking it. */

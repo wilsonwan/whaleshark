@@ -1,9 +1,12 @@
+import { keepRunsFeature } from "@whaleshark/protocol";
 import {
   Archive,
   ArchiveRestore,
   Clock,
   Info,
   Link,
+  ListMinus,
+  ListPlus,
   Mail,
   MailOpen,
   Pencil,
@@ -20,10 +23,13 @@ import { openTerminals } from "../terminals";
 import { cx } from "../ui/classes";
 import { WorktreeItems } from "../worktrees/SessionWorktree";
 import { MenuItem, MenuSeparator, MenuSubmenu } from "../ui/Menu";
-import type { RowAction, SessionSource } from "./data";
+import { useSourceState, type RowAction, type SessionSource } from "./data";
 import { showDetails } from "./details";
 import type { Section, Session } from "./model";
 import type { Outcome } from "./project-actions";
+import { hasFeature } from "./ready";
+import { ownerOf } from "./owner";
+import { families } from "./subagents";
 import { mondayAtNine, tomorrowAtNine } from "./time";
 
 const hour = 3_600_000;
@@ -71,6 +77,7 @@ export function RowMenuItems({
 }) {
   const { id } = session;
   const listed = section === "needs-you" || section === "sessions";
+  const own = !ownerOf(session, families(useSourceState()?.sessions));
   const item = (action: RowAction, call: () => Promise<Outcome<void>>) => ({
     disabled: busy,
     onClick: () => run(action, call),
@@ -109,7 +116,21 @@ export function RowMenuItems({
         Linked PRs and issues
       </MenuItem>
       <MenuItem {...place("subagents")}>Subagents</MenuItem>
-      {listed ? (
+      {session.automation !== undefined &&
+        hasFeature(source.getConnection(), keepRunsFeature) &&
+        (session.kept ? (
+          <MenuItem
+            icon={<ListMinus />}
+            {...item("take out of the list", () => source.keep(id, false))}
+          >
+            Take out of the list
+          </MenuItem>
+        ) : (
+          <MenuItem icon={<ListPlus />} {...item("keep in the list", () => source.keep(id, true))}>
+            Keep in the list
+          </MenuItem>
+        ))}
+      {listed && own ? (
         session.pinnedAt === null ? (
           <MenuItem icon={<Pin />} {...item("pin", () => source.pin(id))}>
             Pin
@@ -132,7 +153,7 @@ export function RowMenuItems({
           Mark as unread
         </MenuItem>
       )}
-      {section === "sessions" ? (
+      {section === "sessions" && own ? (
         <MenuSubmenu label="Snooze" icon={<Clock />} disabled={busy}>
           {snoozeChoices.map((choice) => (
             <MenuItem

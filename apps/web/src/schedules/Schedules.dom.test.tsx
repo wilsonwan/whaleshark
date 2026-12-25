@@ -348,11 +348,14 @@ test("a manual reply appears before history, then pages merge and refresh with t
   }));
   await act(async () => fake.replyTo("schedules.runs", result({ runs, more: true })));
   for (const [word] of Object.values(outcomes))
-    expect(history().getAllByText(`${word}:`)).toHaveLength(1);
-  const failed = history().getByRole("button", { name: /^Failed: Check complete/ });
-  expect(failed.getAttribute("aria-expanded")).toBe("false");
-  await user.click(failed);
+    expect(
+      history().getByRole("button", { name: new RegExp(`^${word} · Check complete`) }),
+    ).toBeTruthy();
+  const failed = history().getByRole("button", { name: /^Failed · Check complete/ });
   const opened = within(failed.closest("li")!);
+  const details = opened.getByRole("button", { name: "Details" });
+  expect(details.getAttribute("aria-expanded")).toBe("false");
+  await user.click(details);
   expect(opened.getByText(/^Failed · Started by hand · /)).toBeTruthy();
   expect(opened.getByText("Script took 10 ms, exit code 0")).toBeTruthy();
   expect(opened.getByText("Output (shortened)")).toBeTruthy();
@@ -738,15 +741,22 @@ test("a run that started a session shows how that session is doing or ended, onc
   await act(async () => fake.replyTo("schedules.runs", result({ runs: [started], more: false })));
   expect(history().getByRole("button", { name: /^Started · / })).toBeTruthy();
   const states = [
-    ["working", "Running"],
+    ["working", "Working"],
+    ["needs-you", "Needs you"],
     ["done", "Done"],
-    ["error", "Error"],
+    ["error", "Failed"],
     ["stopped", "Stopped"],
   ] as const;
   for (const [index, [state, label]] of states.entries()) {
     const seq = index + 2;
     act(() =>
-      fake.changed(1, "e", seq - 1, seq, [sessionEntity("s", seq, { schedule: id, state })]),
+      fake.changed(1, "e", seq - 1, seq, [
+        sessionEntity("s", seq, {
+          schedule: id,
+          state,
+          ...(state === "needs-you" && { request: { kind: "command", id: "q" } }),
+        }),
+      ]),
     );
     await waitFor(() =>
       expect(history().getByRole("button", { name: new RegExp(`^${label} · `) })).toBeTruthy(),

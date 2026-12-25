@@ -773,6 +773,7 @@ class SessionExamplesTest {
                     p["ultracode"]?.jsonPrimitive?.boolean,
                 )
             "sessions.rename" -> renameSession(session(), p.str("title"))
+            "sessions.keep" -> keepSession(session(), p.flag("kept"))
             "sessions.pin" -> pinSession(session(), p.flag("pinned"))
             "sessions.archive" -> archiveSession(session(), p.flag("archived"))
             "sessions.archived" ->
@@ -1113,6 +1114,7 @@ class SessionExamplesTest {
                 "sessions.restoreQueued",
                 "sessions.answer",
                 "sessions.rename",
+                "sessions.keep",
                 "sessions.pin",
                 "sessions.archive",
                 "sessions.archived",

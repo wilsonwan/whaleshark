@@ -1736,7 +1736,7 @@ const scheduleDirectory = [
         kind: "session",
         id: otherSessionId,
         seq: 35,
-        data: { ...sessionData("working"), startedBy: sessionId, schedule: scheduleId },
+        data: { ...sessionData("working"), startedBy: sessionId, schedule: scheduleId, kept: true },
       },
     ],
   },
@@ -2757,6 +2757,14 @@ const sessionsPin = {
   params: [
     { session: sessionId, pinned: true },
     { session: sessionId, pinned: false },
+  ],
+  result: [{}],
+};
+
+const sessionsKeep = {
+  params: [
+    { session: sessionId, kept: true },
+    { session: sessionId, kept: false },
   ],
   result: [{}],
 };
@@ -6470,6 +6478,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.restoreQueued", 817, sessionsRestoreQueued.params),
     ...requests("sessions.rename", 1000, sessionsRename.params),
     ...requests("sessions.pin", 1010, sessionsPin.params),
+    ...requests("sessions.keep", 1015, sessionsKeep.params),
     ...requests("sessions.snooze", 1020, sessionsSnooze.params),
     ...requests("sessions.goOn", 1025, sessionsGoOn.params),
     ...requests("sessions.archive", 1030, sessionsArchive.params),
@@ -6668,6 +6677,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(812, sessionsEditQueued.result),
     ...replies(1000, sessionsRename.result),
     ...replies(1010, sessionsPin.result),
+    ...replies(1015, sessionsKeep.result),
     ...replies(1020, sessionsSnooze.result),
     ...replies(1025, sessionsGoOn.result),
     ...replies(1030, sessionsArchive.result),
@@ -7811,6 +7821,7 @@ export const methodExamples: Record<
   "sessions.restoreQueued": sessionsRestoreQueued,
   "sessions.rename": sessionsRename,
   "sessions.pin": sessionsPin,
+  "sessions.keep": sessionsKeep,
   "sessions.snooze": sessionsSnooze,
   "sessions.goOn": sessionsGoOn,
   "sessions.archive": sessionsArchive,
