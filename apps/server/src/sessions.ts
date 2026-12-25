@@ -2570,8 +2570,7 @@ export class Sessions implements ToolSessions {
           live,
           {
             ...cut,
-            ...(now &&
-              after && { files: { folder: now.folder, was: now.now, now: after, turn: cut.from } }),
+            ...(after && { files: { ...after, turn: cut.from } }),
           },
           false,
         );
@@ -2600,16 +2599,17 @@ export class Sessions implements ToolSessions {
         );
       return wentBack;
     };
-    const { files } = undoable();
-    const plan = async () =>
-      files && !keepFiles
+    const plan = async (wentBack: WentBack) => {
+      const files = this.#files?.undoFiles(session, wentBack);
+      return files && !keepFiles
         ? this.#planned(live, files.folder.root, (folder) => folder.planUndo(session, files))
         : undefined;
-    const ahead = await plan();
+    };
+    const ahead = await plan(undoable());
     if (ahead?.lost && ahead.lost.token !== confirmed) return { lost: ahead.lost };
     return this.#whileQuiet(live, "its session is undoing a step back", async () => {
       const wentBack = undoable();
-      const now = await plan();
+      const now = await plan(wentBack);
       if (now?.lost && now.lost.token !== confirmed) return { lost: now.lost };
       if (now) await this.#changeFiles(live, now);
       live.timeline.commit(() => {
@@ -2630,6 +2630,7 @@ export class Sessions implements ToolSessions {
         this.#points.setHead(next);
         this.#points.setWentBack(session, undefined);
       });
+      this.#files?.discarded(session);
       this.#readAgain(live);
       this.#options.log(`Session ${session} undid going back`);
       return {};
@@ -2672,7 +2673,7 @@ export class Sessions implements ToolSessions {
     return this.#filesDone(live, () => plan(files));
   }
 
-  #changeFiles(live: Live, plan: Plan): Promise<string> {
+  #changeFiles(live: Live, plan: Plan) {
     return this.#filesDone(live, () => this.#files!.apply(live.record.id, plan));
   }
 
@@ -2698,13 +2699,22 @@ export class Sessions implements ToolSessions {
     if (before && live.timeline.seq > before.at) this.#points.drop(id, before.at);
     this.#points.leave(id, from);
     live.timeline.jump();
-    const kept = files ?? before?.files;
+    const earlier = this.#files?.undoFiles(id, before);
+    const kept = files ?? earlier;
     const wentBack: WentBack = {
       from: Math.min(from, before?.from ?? from),
       at,
       sent,
       filesNewer: !files && (worked || before?.filesNewer === true),
-      ...(kept && { files: { ...kept, was: before?.files?.was ?? kept.was } }),
+      ...(kept && {
+        files: {
+          ...kept,
+          was: earlier?.was ?? kept.was,
+          ...(earlier?.preserve &&
+            files && { preserve: [...earlier.preserve, ...(files.preserve ?? [])] }),
+          capturedAt: earlier?.capturedAt ?? this.#clock.now(),
+        },
+      }),
       session: before?.session ?? {
         reference: record.reference,
         copyOf: record.copyOf,
@@ -3693,6 +3703,7 @@ export class Sessions implements ToolSessions {
         this.#points.forgetLeft(session);
         for (const child of changes) this.#store.setMode(child.id, child.mode ?? child.limit);
       });
+      if (latest.record.wentBack) this.#files?.discarded(session);
       latest.record = {
         ...latest.record,
         agent,
@@ -4710,6 +4721,7 @@ export class Sessions implements ToolSessions {
         if (copyOf) this.#points.setHead({ ...live.record, copyOf: undefined }, false);
       }
     });
+    if (taken && wentBack) this.#files?.discarded(id);
     live.record = {
       ...live.record,
       reference,
@@ -5915,7 +5927,8 @@ export class Sessions implements ToolSessions {
     const { entries } = live.background;
     if (entries.length && live.record.archivedAt === null) data.background = entries;
     const { wentBack } = live.record;
-    if (wentBack && !wentBack.sent) data.wentBack = { files: wentBack.files !== undefined };
+    if (wentBack && !wentBack.sent)
+      data.wentBack = { files: this.#files?.undoFiles(live.record.id, wentBack) !== undefined };
     return data;
   }
 

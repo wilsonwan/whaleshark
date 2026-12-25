@@ -64,7 +64,7 @@ const files = (tree: string) =>
 
 async function back(tree: string, where = folder()) {
   const now = await points.take(where);
-  const changes = await points.allowed(where, now, await points.changes(where, now, tree));
+  const changes = await points.allowed(where, now, tree);
   await points.restore(where, now, changes);
   return changes.map(({ path }) => path);
 }
@@ -152,19 +152,38 @@ describe("files that are never kept, changed or removed", () => {
   });
 
   test("those that Git ignores, also when they were not ignored before", async () => {
+    write(work, "tracked.log", "one\n");
+    commitAll(env, work);
+    write(work, "missing.log", "one\n");
+    write(work, "unchanged.log", "one\n");
     write(work, "out.log", "one\n");
     const tree = await points.take(folder());
-    rmSync(at("out.log"));
-    await points.take(folder());
+    rmSync(at("missing.log"));
+    write(work, "tracked.log", "two\n");
     write(work, ".gitignore", "*.log\n");
     write(work, "out.log", "ignored\n");
     write(work, "other.log", "ignored\n");
+    expect(files(await points.take(folder()))).toEqual([".gitignore", "tracked.log"]);
     await back(tree);
+    expect([text("tracked.log"), text("missing.log")]).toEqual(["one\n", undefined]);
     expect([text("out.log"), text("other.log"), text(".gitignore")]).toEqual([
       "ignored\n",
       "ignored\n",
       undefined,
     ]);
+  });
+
+  test("a force-added file comes back after Git ignored it", async () => {
+    write(work, "out.log", "old\n");
+    await points.take(folder());
+    write(work, ".gitignore", "*.log\n");
+    expect(files(await points.take(folder()))).toEqual([".gitignore"]);
+    git(env, work, "add", "-f", "out.log");
+    write(work, "out.log", "mine\n");
+    const tree = await points.take(folder());
+    write(work, "out.log", "agent\n");
+    await back(tree);
+    expect(text("out.log")).toBe("mine\n");
   });
 
   test("new ones over 50 MB", async () => {
@@ -223,14 +242,17 @@ describe("files that changed their kind", () => {
     const outside = join(root, "outside");
     write(outside, "file", "outside\n");
     write(work, "place/file", "inside\n");
+    write(work, "place/private.log", "private\n");
     const folders = await points.take(folder());
     rmSync(at("place"), { recursive: true });
     symlinkSync(outside, at("place"));
+    write(work, ".git/info/exclude", "*.log\n");
     const link = await points.take(folder());
 
     await back(folders);
     expect(lstatSync(at("place")).isDirectory()).toBe(true);
     expect(text("place/file")).toBe("inside\n");
+    expect(text("place/private.log")).toBeUndefined();
     expect(readFileSync(join(outside, "file"), "utf8")).toBe("outside\n");
     await back(link);
     expect(readlinkSync(at("place"))).toBe(outside);

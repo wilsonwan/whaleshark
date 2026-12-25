@@ -32,8 +32,6 @@ export interface FolderFilesOptions {
 
 type Trees = Omit<NonNullable<WentBack["files"]>, "turn">;
 
-type Edited = ReadonlySet<string> | "anything";
-
 /** What going back would do to the files, and what of it the agent did not do itself. */
 export interface Plan {
   folder: Folder;
@@ -57,10 +55,8 @@ export class FolderFiles {
   }
 
   start(): void {
-    this.#timer = this.#options.clock.setTimeout(() => {
-      void this.#pruneAll().catch(() => {});
-      this.start();
-    }, pruneMs);
+    void this.#pruneAll().catch(() => {});
+    this.#timer = this.#options.clock.setTimeout(() => this.start(), pruneMs);
   }
 
   async close(): Promise<void> {
@@ -111,8 +107,9 @@ export class FolderFiles {
 
   /** The files a turn began with, when they can come back into the folder the session has now. */
   async before(session: string, turn: TurnPoint) {
+    if (!turn.before || turn.at < this.#options.clock.now() - keepFilesMs) return undefined;
     const folder = await this.#options.folder(session);
-    if (!folder || !turn.before || !sameFolder(turn.folder, folder)) return undefined;
+    if (!folder || !sameFolder(turn.folder, folder)) return undefined;
     return { folder, tree: turn.before };
   }
 
@@ -125,8 +122,8 @@ export class FolderFiles {
     const { folder, tree } = target;
     const { points, store } = this.#options;
     const now = await points.take(folder);
-    const restored =
-      wentBack?.files && sameFolder(wentBack.files.folder, folder) ? wentBack.files : undefined;
+    const undo = this.undoFiles(session, wentBack);
+    const restored = undo && sameFolder(undo.folder, folder) ? undo : undefined;
     const turns = [
       ...later,
       ...store.leftTurns(session).filter(({ turn }) => !restored || turn < restored.turn),
@@ -137,7 +134,12 @@ export class FolderFiles {
       if (last) {
         const byAgent = turn !== undefined && last.turn === turn && !turn.shared;
         const edited = byAgent
-          ? this.#editedIn(session, folder, turn.turn, turns[turns.indexOf(turn) + 1]?.turn)
+          ? this.#editedIn(
+              session,
+              folder,
+              turn.turn,
+              turns[turns.indexOf(turn) + 1]?.turn ?? restored?.turn,
+            )
           : new Set<string>();
         await this.#collect(folder, last.tree, next, edited, others);
       }
@@ -170,24 +172,34 @@ export class FolderFiles {
     const now = await this.#options.points.take(folder);
     const others = new Set<string>();
     await this.#collect(folder, files.now, now, new Set(), others);
-    return this.#plan(folder, now, files.was, others);
+    return this.#plan(folder, now, files.was, others, new Set(files.preserve));
   }
 
   /** Makes the changes of a plan, and gives the files as they are then. */
-  async apply(session: string, { folder, now, changes }: Plan): Promise<string> {
+  async apply(session: string, { folder, now, changes }: Plan): Promise<Trees> {
     const { points } = this.#options;
     await points.restore(folder, now, changes);
     const after = await points.take(folder);
-    await this.hold(session, { folder, was: now, now: after });
-    return after;
+    const changed = new Set(changes.map(({ path }) => path));
+    const preserve = (await points.changes(folder, now, after))
+      .filter(({ path, to }) => to && !changed.has(path))
+      .map(({ path }) => path);
+    const files = { folder, was: now, now: after, ...(preserve.length && { preserve }) };
+    await this.hold(session, files);
+    return files;
+  }
+
+  discarded(session: string): void {
+    this.#queue(session, () => this.hold(session));
   }
 
   /** Keeps Git from cleaning the files of the session's turns, and these. */
-  async hold(
-    session: string,
-    wentBack: Trees | undefined = this.#wentBack(session),
-  ): Promise<void> {
+  async hold(session: string, wentBack?: Trees): Promise<void> {
     const { points, store, clock } = this.#options;
+    const previous = store.wentBack(session);
+    const undo = this.undoFiles(session, previous);
+    if (previous?.files && !undo) store.setWentBack(session, { ...previous, files: undefined });
+    wentBack ??= undo;
     const held = store.prune(session, clock.now() - keepFilesMs, maxKeptTurns);
     const byFolder = new Map<string, { folder: Folder; trees: Map<string, string> }>();
     for (const folder of store.folders(session))
@@ -199,8 +211,15 @@ export class FolderFiles {
     }
     const kept = wentBack && byFolder.get(wentBack.folder.gitDir)?.trees;
     if (wentBack) kept?.set("was", wentBack.was).set("now", wentBack.now);
-    for (const { folder, trees } of byFolder.values())
-      await points.hold(folder, session, trees).catch(() => {});
+    for (const { folder, trees } of byFolder.values()) {
+      try {
+        await points.hold(folder, session, trees);
+      } catch {
+        continue;
+      }
+      if (!this.#closed && folder.gitDir !== wentBack?.folder.gitDir)
+        store.released(session, folder);
+    }
   }
 
   /** Lets go of everything that is kept for sessions, before their records are deleted. */
@@ -213,13 +232,20 @@ export class FolderFiles {
     }
   }
 
-  #wentBack(session: string): WentBack["files"] {
-    return this.#options.store.wentBack(session)?.files;
+  undoFiles(session: string, wentBack: WentBack | undefined) {
+    const files = wentBack?.files;
+    if (!files) return undefined;
+    const { clock, store } = this.#options;
+    const capturedAt = files.capturedAt ?? store.turnTime(session, files.turn);
+    return capturedAt >= clock.now() - keepFilesMs ? { ...files, capturedAt } : undefined;
   }
 
   async #pruneAll() {
     const { store, clock } = this.#options;
-    for (const session of store.holdingBefore(clock.now() - keepFilesMs)) await this.hold(session);
+    for (const session of store.holdingBefore(clock.now() - keepFilesMs)) {
+      if (this.#closed) return;
+      await this.hold(session);
+    }
   }
 
   #queue(session: string, work: () => Promise<void>) {
@@ -267,25 +293,25 @@ export class FolderFiles {
   }
 
   /** Adds the paths that differ between two trees, without those the agent changed. */
-  async #collect(folder: Folder, from: string, to: string, edited: Edited, others: Set<string>) {
-    if (from === to || edited === "anything") return;
+  async #collect(
+    folder: Folder,
+    from: string,
+    to: string,
+    edited: ReadonlySet<string>,
+    others: Set<string>,
+  ) {
+    if (from === to) return;
     for (const { path } of await this.#options.points.changes(folder, from, to))
       if (!edited.has(path)) others.add(path);
   }
 
-  /** The files the agent said it edited in a turn, or that it ran something that may change any. */
-  #editedIn(session: string, folder: Folder, turn: number, next?: number): Edited {
+  #editedIn(session: string, folder: Folder, turn: number, next?: number) {
     const paths = new Set<string>();
     const inside = (path: string) =>
       relative(folder.root, isAbsolute(path) ? path : join(folder.working, path));
     for (const item of this.#options.store.items(session, turn, next)) {
-      if (item.kind === "subagent") return "anything";
-      if (item.kind !== "tool") continue;
-      const { tool } = item;
-      if (tool.kind === "command" || tool.kind === "other") return "anything";
-      if (tool.kind !== "edit") continue;
-      if (tool.changesOmitted > 0) return "anything";
-      for (const { path, oldPath } of tool.changes) {
+      if (item.kind !== "tool" || item.status !== "done" || item.tool.kind !== "edit") continue;
+      for (const { path, oldPath } of item.tool.changes) {
         paths.add(inside(path));
         if (oldPath !== undefined) paths.add(inside(oldPath));
       }
@@ -293,16 +319,28 @@ export class FolderFiles {
     return paths;
   }
 
-  async #plan(folder: Folder, now: string, target: string, others: ReadonlySet<string>) {
+  async #plan(
+    folder: Folder,
+    now: string,
+    target: string,
+    others: ReadonlySet<string>,
+    preserve?: ReadonlySet<string>,
+  ) {
     const { points } = this.#options;
-    const changes = await points.allowed(folder, now, await points.changes(folder, now, target));
+    const changes = (await points.allowed(folder, now, target)).filter(
+      ({ path }) => !preserve?.has(path),
+    );
     const lost = changes.map(({ path }) => path).filter((path) => others.has(path));
-    return { folder, now, changes, ...(lost.length > 0 && { lost: lostFiles(lost) }) };
+    return { folder, now, changes, ...(lost.length > 0 && { lost: lostFiles(lost, now) }) };
   }
 }
 
-function lostFiles(paths: readonly string[]): LostFiles {
-  const token = createHash("sha256").update(paths.join("\0")).digest("hex").slice(0, 32);
+function lostFiles(paths: readonly string[], now: string): LostFiles {
+  const token = createHash("sha256")
+    .update(now)
+    .update(paths.join("\0"))
+    .digest("hex")
+    .slice(0, 32);
   return {
     paths: paths.slice(0, maxLostPaths),
     more: Math.max(0, paths.length - maxLostPaths),

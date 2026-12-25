@@ -96,9 +96,16 @@ export class FilePoints {
    * secret or whose filter must not run, and none over a file that is not in `now`, such as one that
    * Git ignores.
    */
-  async allowed(folder: Folder, now: string, changes: readonly FileChange[]) {
+  async allowed(folder: Folder, now: string, target: string) {
+    const changes = await this.changes(folder, now, target);
+    if (changes.length === 0) return [];
+    const ignored = new Set(
+      (await this.#ignored(folder, target)).ignored.map((path) => path.toString()),
+    );
     const filtered = folder.trusted ? new Set<string>() : await this.#filtered(folder, changes);
-    const candidates = changes.filter(({ path }) => !hasSecretName(path) && !filtered.has(path));
+    const candidates = changes.filter(
+      ({ path }) => !hasSecretName(path) && !filtered.has(path) && !ignored.has(path),
+    );
     const known = await this.#pathsOf(folder, now, candidates);
     const allowed: FileChange[] = [];
     for (let from = 0; from < candidates.length; from += readsAtOnce) {
@@ -211,6 +218,11 @@ export class FilePoints {
       const linked = await behindLinks(folder.root, known.values());
       if (linked.length > 0) await this.#forgetPaths(folder, index, linked);
       for (const path of linked) known.delete(path.toString("latin1"));
+      const { ignored, added } = await this.#ignored(folder, index);
+      const behind = new Set(await behindLinks(folder.root, added));
+      for (const path of added) if (!behind.has(path)) news.push(path);
+      if (ignored.length > 0) await this.#forgetPaths(folder, index, ignored);
+      for (const path of ignored) known.delete(path.toString("latin1"));
       const paths = [...known.values(), ...(await this.#kept(folder, news))];
       if (paths.length > 0)
         await this.#run(
@@ -237,6 +249,21 @@ export class FilePoints {
     const listed = await this.#run(folder, ["ls-files", "-z"], { index });
     const secrets = records(listed.stdout).filter((path) => hasSecretName(path.toString("latin1")));
     if (secrets.length > 0) await this.#forgetPaths(folder, index, secrets);
+  }
+
+  async #ignored(folder: Folder, source: Index | string) {
+    const args = ["ls-files", "-z", "--cached", "--ignored", "--exclude-standard"];
+    const listed =
+      typeof source === "string"
+        ? await this.#run(folder, [...args, `--with-tree=${source}`])
+        : await this.#run(folder, args, { index: source });
+    const paths = records(listed.stdout);
+    const tracked = records((await this.#run(folder, args)).stdout);
+    const difference = (one: Buffer[], other: Buffer[]) => {
+      const known = new Set(other.map((path) => path.toString("latin1")));
+      return one.filter((path) => !known.has(path.toString("latin1")));
+    };
+    return { ignored: difference(paths, tracked), added: difference(tracked, paths) };
   }
 
   async #forgetPaths(folder: Folder, index: Index, paths: readonly Buffer[]) {

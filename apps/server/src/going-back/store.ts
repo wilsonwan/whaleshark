@@ -39,7 +39,14 @@ export interface WentBack {
   /** The files in the folder may be newer than what the agent knows. */
   filesNewer: boolean;
   /** `turn` is the turn whose first files the last go-back brought back. */
-  files?: { folder: Folder; was: string; now: string; turn: number };
+  files?: {
+    folder: Folder;
+    was: string;
+    now: string;
+    turn: number;
+    capturedAt?: number;
+    preserve?: string[];
+  };
   session: Pick<SessionRecord, "reference" | "copyOf" | "pendingHandover" | "title" | "context"> & {
     state: SessionState;
     plan?: SessionRecord["plan"];
@@ -88,9 +95,7 @@ export class PointStore {
   /** The turns that left and can still come back, oldest first. */
   leftTurns(session: string): TurnPoint[] {
     return this.db
-      .prepare(
-        "SELECT * FROM turn_points WHERE session_id = ? AND left_at IS NOT NULL ORDER BY turn",
-      )
+      .prepare("SELECT * FROM turn_points WHERE session_id = ? AND left_at > 0 ORDER BY turn")
       .all(session)
       .map(turnPoint);
   }
@@ -158,8 +163,9 @@ export class PointStore {
   prune(session: string, before: number, kept: number): TurnPoint[] {
     this.db
       .prepare(`UPDATE turn_points SET files_before = NULL, files_after = NULL
-        WHERE session_id = ?1 AND files_before IS NOT NULL AND (at < ?2 OR turn < ifnull(
-          (SELECT turn FROM turn_points WHERE session_id = ?1 ORDER BY turn DESC
+        WHERE session_id = ?1 AND (files_before IS NOT NULL OR files_after IS NOT NULL)
+          AND (at < ?2 OR turn < ifnull(
+          (SELECT turn FROM turn_points WHERE session_id = ?1 AND left_at IS NOT 0 ORDER BY turn DESC
             LIMIT 1 OFFSET ?3), 0))`)
       .run(session, before, kept - 1);
     return this.db
@@ -169,11 +175,30 @@ export class PointStore {
       .map(turnPoint);
   }
 
+  turnTime(session: string, turn: number): number {
+    return Number(
+      this.db
+        .prepare("SELECT at FROM turn_points WHERE session_id = ? AND turn = ?")
+        .get(session, turn)?.at,
+    );
+  }
+
+  /** A discarded turn with left_at = 0 keeps only its folder until Git confirms the release. */
+  released(session: string, folder: Folder): void {
+    this.db
+      .prepare("DELETE FROM turn_points WHERE session_id = ? AND folder = ? AND left_at = 0")
+      .run(session, JSON.stringify(folder));
+    this.db
+      .prepare(`UPDATE turn_points SET folder = NULL WHERE session_id = ? AND folder = ?
+      AND files_before IS NULL AND files_after IS NULL`)
+      .run(session, JSON.stringify(folder));
+  }
+
   /** The sessions that hold files older than a time. */
   holdingBefore(time: number): string[] {
     return this.db
       .prepare(`SELECT DISTINCT session_id AS id FROM turn_points
-        WHERE at < ? AND (files_before IS NOT NULL OR files_after IS NOT NULL)`)
+        WHERE folder IS NOT NULL AND (at < ? OR (files_before IS NULL AND files_after IS NULL))`)
       .all(time)
       .map((row) => String(row.id));
   }
@@ -242,7 +267,9 @@ export class PointStore {
           (SELECT s.id FROM sessions s WHERE s.id = left_items.child_id)
         FROM left_items WHERE session_id = ?`)
       .run(session);
-    this.db.prepare("UPDATE turn_points SET left_at = NULL WHERE session_id = ?").run(session);
+    this.db
+      .prepare("UPDATE turn_points SET left_at = NULL WHERE session_id = ? AND left_at > 0")
+      .run(session);
     this.db.prepare("DELETE FROM left_items WHERE session_id = ?").run(session);
   }
 
@@ -250,7 +277,11 @@ export class PointStore {
   forgetLeft(session: string): void {
     this.db.prepare("DELETE FROM left_items WHERE session_id = ?").run(session);
     this.db
-      .prepare("DELETE FROM turn_points WHERE session_id = ? AND left_at IS NOT NULL")
+      .prepare("DELETE FROM turn_points WHERE session_id = ? AND left_at > 0 AND folder IS NULL")
+      .run(session);
+    this.db
+      .prepare(`UPDATE turn_points SET left_at = 0, files_before = NULL, files_after = NULL,
+        agent_reference = NULL, point = NULL WHERE session_id = ? AND left_at > 0`)
       .run(session);
     this.db
       .prepare("UPDATE sessions SET went_back = NULL, copy_of = NULL WHERE id = ?")
