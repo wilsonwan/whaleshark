@@ -15,7 +15,13 @@ import { opensshMissingMessage, windowsMissingMessage, type OpenSshCheck } from 
 import type { Spawn } from "./run-limited";
 import { Race, type AttemptRun, type RunOptions } from "./race";
 import type { Printed, Transport } from "./transport";
-import { sameWay, wayKey, wayName, type AcceptsWay, type PlacedWay } from "./ways";
+import {
+  sameWay,
+  wayKey,
+  wayName,
+  type AcceptsWay,
+  type PlacedWay,
+} from "../../../../packages/ways/src/ways";
 
 const statusPrefix = "WHALESHARK-ATTACH ";
 /** A machine's login script can print before the status line. */

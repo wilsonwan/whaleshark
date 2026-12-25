@@ -12,7 +12,7 @@ import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { firstLineMs, maxAllStreams, maxComputerStreams, openingMs } from "./reach-desk.ts";
 import { lookMs, maxOpenings, pausesMs, restMs } from "./reach-here.ts";
 import { answerMs, askMs, silentMs } from "./reach-pipe.ts";
-import { deskId, hubId, lampId, ReachWorld, strangerId } from "./test-reach.ts";
+import { deskId, hubId, lampId, ReachWorld, strangerId, way } from "./test-reach.ts";
 
 let root: string;
 let world: ReachWorld;
@@ -344,6 +344,34 @@ test("tries at a hub that is off for days are few, and stop when this is switche
   const { calls } = world;
   world.clock.advance(60 * minute);
   expect(world.calls).toBe(calls);
+});
+
+test("another computer at one address of the hub does not end the tries while the hub is off", async () => {
+  const { lamp, kiln } = await oneComputer();
+  const [home, away] = ["10.98.7.1", "100.99.98.97"];
+  const addresses = [home, away].map((address) => ({ address, port: 22 }));
+  const hostKeys = [{ type: "ssh-ed25519", encoded: "AAAA" }];
+  lamp.call("hub.join", { hub: hubId, user: "sam", addresses, hostKeys });
+  const begin = async (state: string) => {
+    lamp.call("hub.reach", { hub: hubId, on: false });
+    lamp.call("hub.reach", { hub: hubId, on: true });
+    await world.until(() => lamp.shown().reachHere!.state === state);
+  };
+  world.isHubAway = true;
+  world.strangers.add(home!);
+  await begin("other-key");
+  world.isHubAway = false;
+  world.clock.advance(pausesMs[0]!);
+  await world.until(() => lamp.shown().reachHere!.state === "open");
+  expect(kiln.shown().reach!.computers).toEqual([lampId]);
+
+  for (const { address } of [...addresses, ...way.addresses]) world.strangers.add(address);
+  await begin("other-key");
+  world.strangers.clear();
+  world.clock.advance(pausesMs[0]!);
+  await world.until(() => lamp.shown().reachHere!.state === "other-key");
+  world.clock.advance(restMs);
+  await world.until(() => lamp.shown().reachHere!.state === "open");
 });
 
 test("a new network or a sleep brings the line back without waiting for the pause", async () => {

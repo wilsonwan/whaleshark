@@ -8,6 +8,7 @@ import {
   serverIdSchema,
   type ForwardRequest,
   type HubState,
+  type ListedComputer,
   type MachineIcon,
   type McpServer,
   type Notification,
@@ -30,7 +31,7 @@ import { McpCounter, type CounterOptions } from "./mcp-counter.ts";
 import { McpHere } from "./mcp-here.ts";
 import type { HubLineOptions } from "./mcp-line.ts";
 import { McpShares } from "./mcp-shares.ts";
-import { Member } from "./member.ts";
+import { Member, type MemberOptions } from "./member.ts";
 import { inWindows, otherHome, staysOn } from "./problems.ts";
 import { ReachDesk } from "./reach-desk.ts";
 import { ReachHere, type ReachHereOptions } from "./reach-here.ts";
@@ -74,6 +75,7 @@ export interface HubOptions {
   inWsl?: boolean;
   deliver?: typeof deliver;
   network?: () => string;
+  leadsElsewhere?: MemberOptions["leadsElsewhere"];
 }
 
 /** The part of the server that shares sessions with guests, as far as the hub has to ask it. */
@@ -101,6 +103,7 @@ export class Hub {
   #shares: McpShares | undefined;
   #counter: McpCounter | undefined;
   #here: McpHere | undefined;
+  #addresses: (() => Promise<ListedComputer["addresses"]>) | undefined;
   readonly #reachSwitch: ReachSwitch;
   #reach: { desk: ReachDesk; here: ReachHere } | undefined;
 
@@ -140,6 +143,7 @@ export class Hub {
       takeOwn: (notices) => this.#keeper.take(id, notices),
       deliver: options.deliver,
       network: options.network,
+      leadsElsewhere: options.leadsElsewhere,
     });
     this.#use();
     options.saved.onKept(setting, () => {
@@ -187,6 +191,11 @@ export class Hub {
     list.follow(() => this.#changed());
     this.#offerMcp();
     return here;
+  }
+
+  /** Tells the computers that joined where this one can be reached, each time they bring notices. */
+  tellAddresses(addresses: () => Promise<ListedComputer["addresses"]>): void {
+    this.#addresses = addresses;
   }
 
   /**
@@ -440,7 +449,11 @@ export class Hub {
       this.#setReach(on);
       return {};
     },
-    "hub.take": (params) => this.#keeper.takeFrom(params),
+    "hub.take": async (params) => {
+      const { state } = this.#keeper.takeFrom(params);
+      const addresses = state === "taken" ? await this.#addresses?.() : undefined;
+      return { state, ...(addresses?.length && { addresses }) };
+    },
     "hub.follow": ({ after }, call) => {
       const { epoch } = this.#keeper;
       const { result, unsubscribe } = this.#keeper.follow(after, {

@@ -26,7 +26,7 @@ import {
 import type { DrawVisual } from "../page-drawing";
 import type { Spawn } from "./run-limited";
 import { tailnetHint } from "./tailnet";
-import { leadsElsewhere, type AcceptsWay } from "./ways";
+import { leadsElsewhere, type AcceptsWay } from "../../../../packages/ways/src/ways";
 
 export interface SshLinkOptions {
   platform?: Platform;

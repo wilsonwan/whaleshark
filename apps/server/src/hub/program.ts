@@ -1,3 +1,5 @@
+import { listedComputerSchema, type ListedComputer } from "@whaleshark/protocol";
+
 export const hubTakeStates = ["taken", "gone", "not-running", "busy", "invalid"] as const;
 export type HubTakeState = (typeof hubTakeStates)[number];
 
@@ -8,6 +10,22 @@ export const hubTakeLine = (state: HubTakeState | "open") => `WHALESHARK-HUB 1 $
 export function readHubTakeLine(output: string): HubTakeState | undefined {
   const [, state] = /^WHALESHARK-HUB 1 ([a-z-]+)$/m.exec(output) ?? [];
   return hubTakeStates.find((known) => known === state);
+}
+
+type Addresses = ListedComputer["addresses"];
+
+/** Stands before the line above. A computer of an earlier version passes over it. */
+export const hubAddressesLine = (addresses: Addresses) =>
+  `WHALESHARK-HUB-AT 1 ${JSON.stringify(addresses)}\n`;
+
+export function readHubAddresses(output: string): Addresses | undefined {
+  const [, told] = /^WHALESHARK-HUB-AT 1 (\[.*\])$/m.exec(output) ?? [];
+  if (told === undefined) return undefined;
+  try {
+    return listedComputerSchema.shape.addresses.safeParse(JSON.parse(told)).data;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The most bytes on the line that hands notices over. A full batch takes less. */

@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -10,6 +11,7 @@ import {
   type Notification,
   type ParsedParams,
 } from "@whaleshark/protocol";
+import { keptWays, leadsElsewhere, sameWay, wayKey } from "../../../../packages/ways/src/ways.ts";
 import type { Directory } from "../directory.ts";
 import { isSystemError, osReason } from "../exit.ts";
 import { MethodError } from "../method-error.ts";
@@ -38,6 +40,19 @@ const second = 1000;
 const minute = 60 * second;
 export const retryMs = [5, 15, 60, 5 * 60, 15 * 60, 30 * 60].map((seconds) => seconds * second);
 
+/** The most addresses to keep of what the hub tells. Those of joining stay beside them. */
+const maxTold = 4;
+
+type Address = Way["addresses"][number];
+
+/** The way that an app gave, and what this computer learned of it since. */
+interface KeptWay extends Way {
+  /** Where the hub said it can be reached. */
+  told?: Address[];
+  /** Where the hub was last. */
+  last?: Address;
+}
+
 export interface MemberOptions {
   db: DatabaseSync;
   dataDir: string;
@@ -51,6 +66,8 @@ export interface MemberOptions {
   deliver?: typeof deliverOverSsh;
   /** Differs after the computer's own addresses changed. */
   network?: () => string;
+  /** Whether an address that the hub told can be another computer. */
+  leadsElsewhere?: (address: Address) => boolean;
 }
 
 /** The part of a computer that hands its notices to the hub. */
@@ -61,7 +78,7 @@ export class Member {
   #hub: string | null = null;
   #isHub = false;
   #key: string | undefined;
-  #way: Way | undefined;
+  #way: KeptWay | undefined;
   #making: Promise<string> | undefined;
   #last: { delivery: Delivery; at: number } | undefined;
   #timer: unknown;
@@ -91,7 +108,7 @@ export class Member {
       if (this.#hub === hub) return;
       this.#hub = hub;
       this.#key = row.key === null ? undefined : String(row.key);
-      this.#way = row.way === null ? undefined : (JSON.parse(String(row.way)) as Way);
+      this.#way = row.way === null ? undefined : (JSON.parse(String(row.way)) as KeptWay);
       this.#untested = this.#way !== undefined;
       return;
     }
@@ -122,14 +139,44 @@ export class Member {
   get way(): WayToHub | undefined {
     const way = this.#isHub ? undefined : this.#way;
     if (!way) return undefined;
-    const { user, addresses } = way;
-    return { user, addresses, folder: this.#folder, worked: (at) => this.#worked(way, at) };
+    return {
+      user: way.user,
+      addresses: this.#addressesOf(way),
+      folder: this.#folder,
+      worked: (at) => this.#worked(way, at),
+      told: (addresses) => this.#told(way, addresses),
+    };
   }
 
-  /** Puts the address in front, so that the next connection begins there. */
-  #worked(way: Way, address: Way["addresses"][number]): void {
-    if (way !== this.#way || way.addresses[0] === address) return;
-    way.addresses = [address, ...way.addresses.filter((other) => other !== address)];
+  /** The address that worked last comes first. */
+  #addressesOf({ addresses, told = [], last }: KeptWay): Address[] {
+    const all = [...told.filter((one) => this.#leadsElsewhere(one)), ...addresses];
+    const isLast = (one: Address) => sameWay(one, last);
+    const sorted = [...all.filter(isLast), ...all.filter((one) => !isLast(one))];
+    return [...new Map(sorted.map((one) => [wayKey(one), one])).values()];
+  }
+
+  #leadsElsewhere(address: Address): boolean {
+    const accepts = this.#options.leadsElsewhere;
+    return accepts ? accepts(address) : leadsElsewhere(address, networkInterfaces());
+  }
+
+  /** A hub that is at another address than before is asked soon where else it can be reached. */
+  #worked(way: KeptWay, address: Address): void {
+    if (way !== this.#way || sameWay(this.#addressesOf(way)[0], address)) return;
+    way.last = address;
+    this.#save();
+    if (this.#running) return;
+    this.#untested = true;
+    this.#soon();
+  }
+
+  #told(way: KeptWay, addresses: Address[]): void {
+    if (way !== this.#way) return;
+    const accepts = (one: Address) => this.#leadsElsewhere(one);
+    const told = keptWays(addresses, way.told ?? [], accepts, maxTold);
+    if (JSON.stringify(told) === JSON.stringify(way.told ?? [])) return;
+    way.told = told;
     this.#save();
   }
 
@@ -144,7 +191,7 @@ export class Member {
       ...link,
       state: delivery === "gone" || delivery === "refused" ? "refused" : "failed",
       at,
-      ...linkProblem(delivery, this.#way?.addresses ?? []),
+      ...linkProblem(delivery, this.#way ? this.#addressesOf(this.#way) : []),
     };
   }
 

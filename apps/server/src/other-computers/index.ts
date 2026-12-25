@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
+import type { ListedComputer } from "@whaleshark/protocol";
 import type { Transfers } from "../connection.ts";
 import type { Handlers } from "../methods.ts";
 import { systemSsh, type Ssh, type SshServer } from "../phones/ssh.ts";
@@ -38,6 +39,8 @@ export function otherComputers(options: OtherComputersOptions): {
   shownChanged(): void;
   /** This computer's own SSH server, at the port at which other devices know it. */
   sshServer(signal: AbortSignal): Promise<SshServer | "blocked" | undefined>;
+  /** Where other devices can reach this computer now, best first. Empty when it is not known. */
+  addresses(): Promise<ListedComputer["addresses"]>;
   /** Calls the listener when how other devices reach this computer may have changed. */
   onChanged(listener: () => void): void;
   disconnected(transfers: Transfers): void;
@@ -67,6 +70,12 @@ export function otherComputers(options: OtherComputersOptions): {
   return {
     shownChanged: () => description?.shownChanged(),
     sshServer: async (signal) => description?.sshServer(signal),
+    async addresses() {
+      if (!description) return [];
+      description.refresh();
+      if (!description.current) await description.settled();
+      return description.current?.addresses ?? [];
+    },
     onChanged: (listener) => void description?.follow(listener),
     disconnected: (transfers) => access.disconnected(transfers),
     stop() {

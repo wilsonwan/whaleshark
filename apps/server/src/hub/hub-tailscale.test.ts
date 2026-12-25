@@ -10,7 +10,7 @@ import { connect, root } from "../test-session-server.ts";
 import { deliver, keyFile, knownHosts, knownHostsFile, type WayToHub } from "./courier.ts";
 import { lineCommand } from "./line-command.ts";
 import { link, received, registerOtherHooks, startOther } from "./test-hub-other.ts";
-import { admit, chooseHub, serverId, startHub } from "./test-hub-sshd.ts";
+import { admit, chooseHub, serverId, startHub, takenText } from "./test-hub-sshd.ts";
 import { joinAt, registerTailscaleHooks, tailscale } from "./test-hub-tailscale.ts";
 
 const lampId = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
@@ -126,6 +126,6 @@ describe.skipIf(withoutSshd)("a hub behind Tailscale SSH", { timeout: 90_000 }, 
     };
     await expect.poll(askWhileHeld, slow).toBe("WHALESHARK-HUB 1 busy\n");
     for (const one of held) one.stdin?.end(nothing);
-    await expect.poll(ask, slow).toBe("WHALESHARK-HUB 1 taken\n");
+    await expect.poll(ask, slow).toBe(takenText());
   });
 });

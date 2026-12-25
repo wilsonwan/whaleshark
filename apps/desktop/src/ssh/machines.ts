@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import {
   listedComputerSchema,
+  maxComputerAddresses,
   otherComputersFeature,
   type HostKey,
   type ListedComputer,
@@ -37,7 +38,14 @@ import type { Reached } from "./reached";
 import type { UpdateStage } from "../setup/updates";
 import { settleServers } from "./server-ids";
 import type { HostTarget } from "./tailnet";
-import { keptWays, sameWay, wayKind, type AcceptsWay, type LearnedWay, type WayKind } from "./ways";
+import {
+  keptWays,
+  sameWay,
+  wayKind,
+  type AcceptsWay,
+  type LearnedWay,
+  type WayKind,
+} from "../../../../packages/ways/src/ways";
 import { storeProblemMessage, type KnownComputer, type MachineStore } from "./store";
 
 export interface MachineSummary {
@@ -459,7 +467,8 @@ export class MachineRegistry {
     if (told.id !== entry.serverId || told.id !== connection.directory.server?.id) return;
     const { ways: before = [], lastWay, ...rest } = entry;
     const typed = { address: entry.host.replace(/^\[|\]$/g, ""), port: entry.port ?? 22 };
-    const ways = keptWays(told.addresses, before, (way) => acceptsWay(way) && !sameWay(way, typed));
+    const accepts: AcceptsWay = (way) => acceptsWay(way) && !sameWay(way, typed);
+    const ways = keptWays(told.addresses, before, accepts, maxComputerAddresses);
     if (isDeepStrictEqual(ways, before)) return;
     const last = ways.find((way) => sameWay(way, lastWay));
     link.entry = { ...rest, ...(ways.length && { ways }), ...(last && { lastWay: last }) };
