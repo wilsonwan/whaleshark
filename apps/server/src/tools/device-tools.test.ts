@@ -42,7 +42,13 @@ const tap = { action: "tap", x: 0.5, y: 0.5 };
 describe("the devices tools", () => {
   test("list what runs, and who uses it", async () => {
     const { result } = await setup();
-    const shown = { id: pixel.id, name: "Pixel 9", android: "17", state: "ready" };
+    const shown = {
+      id: pixel.id,
+      kind: "emulator",
+      name: "Pixel 9",
+      android: "17",
+      state: "ready",
+    };
     expect(await result("device_list", {})).toEqual({ devices: [shown] });
     await result("device_act", tap);
     expect(await result("device_list", {})).toEqual({ devices: [{ ...shown, used_by: "you" }] });
@@ -287,7 +293,9 @@ describe("an emulator that an agent needs", () => {
     await tick();
     const { id } = devices.devices[0]!;
     expect(await result("device_list", {})).toEqual({
-      devices: [{ id, name: "Tablet", android: "16", state: "starting", used_by: "you" }],
+      devices: [
+        { id, kind: "emulator", name: "Tablet", android: "16", state: "starting", used_by: "you" },
+      ],
     });
     emulators.boot(id);
     expect(await starting).toEqual({ device: id, name: "Tablet", state: "ready" });

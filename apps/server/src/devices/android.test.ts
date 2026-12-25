@@ -13,6 +13,7 @@ import { Android } from "./android.ts";
 import { adbPortOf, findAdb } from "./android-tools.ts";
 import type { PlatformTools } from "./platform.ts";
 import { turnCommand } from "./scrcpy.ts";
+import { askClipboard } from "./scrcpy-control.ts";
 import { FakeAdb, type FakeDevice } from "./test-adb.ts";
 import { ForgottenNotes } from "./test-platform.ts";
 import { codec, packet, session } from "./test-video.ts";
@@ -60,8 +61,8 @@ function watching(platform: Android) {
 }
 
 describe("the Android devices of a computer", () => {
-  test("lists running emulators by name, and no phones", async () => {
-    fake.set(emulator("Pixel_9\n17\n1\n"), { serial: "0A1B2C", state: "device" });
+  test("lists running emulators by name", async () => {
+    fake.set(emulator("Pixel_9\n17\n1\n"));
     const { told, stop } = watching(android());
     await until(() => told.length > 0, "the first list");
     const pixel = { id: "emulator-5554", name: "Pixel 9", kind: "emulator", platform: "android" };
@@ -172,7 +173,7 @@ describe("the Android devices of a computer", () => {
   });
 
   test("pastes a text with other letters, and leaves no file on the device", async () => {
-    let written = "";
+    const written: string[] = [];
     fake.set(
       emulator("Pixel_9\n17\n1\n", {
         shell: (command) =>
@@ -181,22 +182,24 @@ describe("the Android devices of a computer", () => {
             : command.startsWith("CLASSPATH")
               ? undefined
               : "",
-        open: (_name, socket) => {
-          void readExactly(socket, 14 + Buffer.byteLength("Grüße")).then((message) => {
-            written = message.toString("utf8", 14);
-            const answer = Buffer.alloc(9);
-            answer[0] = 1;
-            message.copy(answer, 1, 1, 9);
-            socket.write(answer);
-          });
-        },
+        open: (_name, socket) =>
+          void (async () => {
+            await readExactly(socket, askClipboard.length);
+            socket.write(Buffer.from([0, 0, 0, 0, 3, ...Buffer.from("old")]));
+            for (;;) {
+              const head = await readExactly(socket, 14);
+              const text = await readExactly(socket, head.readUInt32BE(10));
+              written.push(text.toString());
+              socket.write(Buffer.concat([Buffer.of(1), head.subarray(1, 9)]));
+            }
+          })().catch(() => {}),
       }),
     );
     const platform = android();
     const { told, stop } = watching(platform);
     await until(() => told.length > 0, "the first list");
     await platform.act("emulator-5554", { type: "text", text: "Grüße", replaces: false });
-    expect(written).toBe("Grüße");
+    expect(written).toEqual(["Grüße", "old"]);
     const [path] = fake.pushed[0]!.path.split(",");
     expect(fake.commands.at(-1)).toBe(`rm -f ${path}`);
     expect(fake.commands.find((command) => command.startsWith("CLASSPATH"))).toContain(

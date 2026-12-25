@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import type { DeviceList } from "@whaleshark/protocol";
+import { devicePhonesFeature, type DeviceList } from "@whaleshark/protocol";
 import { Button } from "@base-ui/react/button";
 import { ChevronDown } from "lucide-react";
 import { localMachine } from "../desktop";
 import { useMachines } from "../machines";
-import { connectionId, useConnection, type Outcome, type Session } from "../sessions";
+import { connectionId, hasFeature, useConnection, type Outcome, type Session } from "../sessions";
 import { Revealed } from "../ui/Revealed";
 import { Bar } from "./Bar";
 import { useDeviceSource } from "./context";
@@ -12,6 +12,7 @@ import { DeviceRows } from "./DeviceList";
 import { DevicePane } from "./DevicePane";
 import { useShowsDevices } from "./offered";
 import type { DevicePort } from "./source";
+import { useDeviceUser } from "./use";
 import { systemOf } from "./words";
 
 /** The person asked for the list, also where only one device can be shown. */
@@ -82,6 +83,8 @@ function Devices({
   computer: string;
 }) {
   const key = `${session.machine}:${session.id}`;
+  const hasPhones = hasFeature(useConnection(), devicePhonesFeature);
+  const userOf = useDeviceUser(session);
   const [outcome, setOutcome] = useState<Outcome<DeviceList>>();
   const [choice, setChoice] = useState(chosen.get(key));
   useEffect(() => port.watch(setOutcome), [port]);
@@ -100,14 +103,15 @@ function Devices({
     );
   const list = outcome.value;
   const ready = list.devices.filter(({ state }) => state === "ready");
+  const shown = ready.filter(({ kind, use }) => kind === "emulator" || (use && userOf(use).isOwn));
   const isOnItsWay = list.devices.some(({ id, state }) => id === choice && state !== "ready");
   const device =
     ready.find(({ id }) => id === choice) ??
-    (choice !== wholeList && !isOnItsWay && ready.length === 1 ? ready[0] : undefined);
+    (choice !== wholeList && !isOnItsWay && shown.length === 1 ? shown[0] : undefined);
   if (!device)
     return (
       <Words {...place}>
-        <DeviceRows port={port} list={list} session={session} computer={computer} choose={choose} />
+        <DeviceRows {...{ port, list, session, computer, hasPhones, choose }} />
       </Words>
     );
   return (

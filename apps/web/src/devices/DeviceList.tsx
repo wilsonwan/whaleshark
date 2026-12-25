@@ -10,12 +10,12 @@ import { EmulatorButtons, TestingOnIt, useEmulator } from "./EmulatorRow";
 import { EmulatorLimit, EmulatorsProblem } from "./Emulators";
 import type { DevicePort } from "./source";
 import { useDeviceUser, type DeviceUser } from "./use";
-import { systemOf } from "./words";
+import { ConnectPhone } from "./ConnectPhone";
+import { placeOf } from "./words";
 
-const stateWords: Record<Exclude<Device["state"], "ready">, string> = {
+const stateWords: Record<Exclude<Device["state"], "ready" | "unauthorized">, string> = {
   off: "Off",
   starting: "Starting",
-  unauthorized: "Allow this computer on the phone",
   offline: "Not reachable",
 };
 
@@ -56,10 +56,14 @@ type UserOf = (use: DeviceUse) => DeviceUser;
 function Details({ device, userOf }: { device: Device; userOf: UserOf }) {
   const { state, use, isStopping, failure } = device;
   const user = use && userOf(use);
+  if (state === "unauthorized")
+    return (
+      <span className="text-appr-badge-fg">Say yes on the phone to “Allow USB debugging?”</span>
+    );
   const word = isStopping ? "Stopping" : state === "ready" ? "" : stateWords[state];
   return (
     <>
-      {[systemOf(device), failure ? "" : word].filter(Boolean).join(" · ")}
+      {[placeOf(device), failure ? "" : word].filter(Boolean).join(" · ")}
       {failure && (
         <>
           {" · "}
@@ -161,12 +165,15 @@ export function DeviceRows({
   list,
   session,
   computer,
+  hasPhones,
   choose,
 }: {
   port: DevicePort;
   list: DeviceList;
   session: Session;
   computer: string;
+  /** Whether the server lists real phones. */
+  hasPhones: boolean;
   choose: (device: string) => void;
 }) {
   const userOf = useDeviceUser(session);
@@ -180,8 +187,10 @@ export function DeviceRows({
   if (tools === "failed")
     return <Nothing title={`The Android tools on ${computer} do not answer`} />;
   const canMake = !emulators?.problem && (emulators?.versions?.length ?? 0) > 0;
-  if (!devices.length && !emulators?.problem && !canMake)
-    return emulators ? (
+  const isEmpty = !devices.length && !emulators?.problem && !canMake;
+  const nothing =
+    isEmpty &&
+    (emulators ? (
       <Nothing
         title={`There is no emulator on ${computer} yet`}
         hint="Make one in Android Studio, and it appears here."
@@ -191,9 +200,11 @@ export function DeviceRows({
         title={`No emulator runs on ${computer}`}
         hint="Start one there, and it appears here."
       />
-    );
+    ));
+  if (nothing && !hasPhones) return nothing;
   return (
     <div className="min-h-0 flex-1 overflow-auto p-2">
+      {nothing}
       {emulators?.problem && <EmulatorsProblem problem={emulators.problem} computer={computer} />}
       {devices.length > 0 && (
         <ul aria-label="Devices">
@@ -214,6 +225,7 @@ export function DeviceRows({
           onClick={() => edit()}
         />
       )}
+      {hasPhones && <ConnectPhone computer={computer} />}
       {form && (
         <EmulatorDialog
           key={form.number}

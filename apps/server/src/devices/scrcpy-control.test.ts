@@ -1,9 +1,9 @@
 import { deviceKeys, type DeviceInput } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
-import { controlMessage } from "./scrcpy-control.ts";
+import { controlMessage, readAnswers, setClipboard, typeMessage } from "./scrcpy-control.ts";
 
 const size = { width: 576, height: 1280 };
-const written = (input: Exclude<DeviceInput, { type: "rotate" }>) =>
+const written = (input: Exclude<DeviceInput, { type: "rotate" | "text" }>) =>
   controlMessage(input, size).toString("hex");
 
 test("a touch is at its place in the video, and has pressure while the finger is down", () => {
@@ -30,8 +30,26 @@ test("a key is pressed and let go, and every key has a code", () => {
   expect(new Set(codes).size).toBe(deviceKeys.length);
 });
 
-test("plain text is typed, and any other text is pasted", () => {
-  expect(written({ type: "text", text: "Oat" })).toBe("01" + "00000003" + "4f6174");
-  expect(written({ type: "text", text: "ü" })).toBe(`09${"0".repeat(16)}01` + "00000002" + "c3bc");
-  expect(written({ type: "text", text: "a".repeat(301) }).startsWith("09")).toBe(true);
+test("text is typed when a keyboard has its letters or can put them together", () => {
+  expect(typeMessage("Oat")?.toString("hex")).toBe("01" + "00000003" + "4f6174");
+  expect(typeMessage("Grüße à côté, mañana")).toBeDefined();
+  for (const text of ["5 €", "日本", "a’b", "å", "a".repeat(301), ""])
+    expect(typeMessage(text), text).toBeUndefined();
+});
+
+test("the clipboard is filled, and its answers are read also when they come in parts", () => {
+  expect(setClipboard("ü", 2, true).toString("hex")).toBe(
+    `09${"2".padStart(16, "0")}01` + "00000002" + "c3bc",
+  );
+  expect(setClipboard("", 3, false).toString("hex")).toBe(
+    `09${"3".padStart(16, "0")}00` + "00000000",
+  );
+  const bytes = Buffer.from(`00${"00000002"}c3bc01${"2".padStart(16, "0")}`, "hex");
+  expect(readAnswers(bytes).answers).toEqual(["ü", 2]);
+  for (let cut = 0; cut < bytes.length; cut++) {
+    const first = readAnswers(bytes.subarray(0, cut));
+    const second = readAnswers(Buffer.concat([first.rest, bytes.subarray(cut)]));
+    expect([...first.answers, ...second.answers]).toEqual(["ü", 2]);
+    expect(second.rest).toHaveLength(0);
+  }
 });

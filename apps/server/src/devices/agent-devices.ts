@@ -351,17 +351,24 @@ function choose({ tools, devices }: DeviceList, session: string, wanted?: string
   if (wanted !== undefined && !named)
     throw new DeviceRefused("No device has that id. See device_list.");
   const own = devices.filter(({ use }) => use?.session === session);
-  const running = devices.filter(({ state }) => state === "ready");
+  const ready = devices.filter(({ state }) => state === "ready");
+  const running = ready.filter(({ kind }) => kind === "emulator");
   const device =
     named ?? (own.length === 1 ? own[0] : running.length === 1 ? running[0] : undefined);
   if (!device)
     throw new DeviceRefused(
       running.length
         ? "Several devices run. Name one of device_list."
-        : "No device is ready. Start an emulator with device_start.",
+        : ready.length
+          ? "Only a real phone of the person is ready. Start an emulator with device_start, or name the phone when the person wants it to be used."
+          : "No device is ready. Start an emulator with device_start.",
     );
   if (device.state === "off")
     throw new DeviceRefused(`${device.name} is off. Start it with device_start.`);
+  if (device.state === "unauthorized")
+    throw new DeviceRefused(
+      "The phone does not allow this computer yet. Ask the person to say yes on the phone to “Allow USB debugging?”.",
+    );
   if (device.state !== "ready")
     throw new DeviceRefused(`${device.name} is not ready yet. Try again in a moment.`);
   return device;

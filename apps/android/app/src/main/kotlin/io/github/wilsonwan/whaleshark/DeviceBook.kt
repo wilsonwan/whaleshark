@@ -28,9 +28,10 @@ internal class DeviceWay(val label: String, val open: () -> Unit)
 /** The devices of a computer, and which of them the page of each session shows. */
 internal class DeviceBook(private val machine: MachineSessions) {
     private val calls = machine.actions.devices
+    private val ownMark by lazy(::readOwnMark)
     private var source by mutableStateOf<Connected?>(null)
 
-    /** The last list there was, which outlasts its connection. */
+    /** The last list there was, which outlasts its connection. It leaves out this phone itself. */
     var list by mutableStateOf<DeviceList?>(null)
         private set
 
@@ -105,7 +106,8 @@ internal class DeviceBook(private val machine: MachineSessions) {
 
     private fun learn(connection: Connected, next: DeviceList) {
         source = connection
-        list = next
-        for (device in next.devices) known[device.id] = device
+        val others = next.without(ownMark)
+        list = others
+        for (device in others.devices) known[device.id] = device
     }
 }

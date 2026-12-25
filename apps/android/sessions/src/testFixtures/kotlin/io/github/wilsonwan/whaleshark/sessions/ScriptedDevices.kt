@@ -48,7 +48,7 @@ class ScriptedDevices(private val machine: FakeMachine) {
         put("devices", JsonArray(rows.values.toList()))
     }
 
-    fun add(id: String, name: String, state: String = "ready") {
+    fun add(id: String, name: String, state: String = "ready", mark: String? = null) {
         rows[id] = buildJsonObject {
             put("id", id)
             put("name", name)
@@ -56,6 +56,7 @@ class ScriptedDevices(private val machine: FakeMachine) {
             put("platform", "android")
             put("version", "17")
             put("state", state)
+            if (mark != null) put("mark", mark)
         }
     }
 

@@ -288,10 +288,10 @@ when you close it. If the phone asks for it, update **Android System WebView** i
 The page comes through the connection that the app already has. **Allow port forwarding** in the
 settings of the computer turns this off.
 
-## Use an Android emulator
+## Use an Android emulator or phone
 
-You can see and use the Android emulators of the session's computer beside the conversation, also when
-that computer is somewhere else.
+You can see and use the Android emulators of the session's computer, and the phones that are connected
+to it, beside the conversation, also when that computer is somewhere else.
 
 On the desktop:
 
@@ -306,12 +306,13 @@ On the desktop:
 5. Choose **Open in a window of its own** to put the device beside other programs. It stays there
    when you go to another session. **Back beside the conversation** brings it back.
 
-On the phone, you can look at an emulator that runs for now, but not touch or start one:
+In the phone app, you can look at a device that runs for now, but not touch or start one. The phone that
+you hold is not in its list.
 
 1. Open the menu of the session and choose **Device**, or press the small phone next to what the agent
-   does. It shows the emulator that the agent of the session uses. If none is in use and several run,
+   does. It shows the device that the agent of the session uses. If none is in use and several run,
    you choose one from the list.
-2. On an unfolded phone, the conversation stays beside it. When the emulator is held sideways, it fills
+2. On an unfolded phone, the conversation stays beside it. When the device is held sideways, it fills
    the whole screen of a phone. Press the screen to see the way back.
 
 The list has the emulators that Android Studio or its tools made on that computer, and those that you
@@ -331,15 +332,33 @@ Android begins empty: the apps and data on it are deleted.
 Emulators need a computer with macOS, or with Linux and an Intel or AMD processor. If Linux keeps them
 locked, the list shows the command that unlocks them.
 
+### Your own phone
+
+Press **Connect a phone** in the list to see how. When you plug a phone into the session's computer, it
+asks **Allow USB debugging?**. Say yes, and it is in the list. A phone that `adb` already reaches over
+Wi-Fi is there too. It opens only when you choose it.
+
+Whaleshark leaves your phone as it was:
+
+- Looking at it does not turn its screen on. Click the screen for that. A locked phone stays locked
+  until you unlock it, there or here.
+- **Turn the device** ends when nobody uses the phone from here any more. It then turns as before.
+- Letters that the keyboard of the phone does not have go through its clipboard, which gets back the
+  text that was in it. A picture in the clipboard is lost.
+
+While an agent works on your phone, the screen stays on, and other apps that help with reading the
+screen, such as TalkBack, pause for the seconds in which the agent reads it.
+
 On a slow connection, on mobile data, or when the computer is very busy, the picture becomes smaller so
 that it stays in time. Nothing is sent while nobody looks.
 
-Agents can use the emulator too. Ask one to try your app: it starts an emulator, installs and opens the app, taps and types,
+Agents can use a device too. Ask one to try your app: it starts an emulator, installs and opens the app, taps and types,
 reads the screen and the log, and looks at pictures of it. In the modes **Ask for everything** and
-**Accept edits** it asks you before each action. One agent at a time uses an emulator, and another one waits.
+**Accept edits** it asks you before each action. One agent at a time uses a device, and another one waits.
+An agent uses your own phone only when it names it, so say so when you want that.
 
-The line under the emulator says what the agent does there. You always come first: when you touch the
-emulator, the agent waits. On the desktop, press **Give back** to let it go on. It also goes on by itself 30 seconds
+The line under the device says what the agent does there. You always come first: when you touch the
+device, the agent waits. On the desktop, press **Give back** to let it go on. It also goes on by itself 30 seconds
 after your last touch. It still sees the screen meanwhile.
 
 ## Worktrees

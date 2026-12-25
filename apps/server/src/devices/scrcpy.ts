@@ -2,9 +2,9 @@ import { randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Socket } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
-import { readExactly, type Adb } from "./adb.ts";
+import { AdbRefused, type Adb } from "./adb.ts";
+import { ControlLine } from "./control-line.ts";
 import type { Video, VideoQuality, VideoSink } from "./platform.ts";
-import { controlMessage, pasteMessage, pastedBytes, renewMessage } from "./scrcpy-control.ts";
 import { ScrcpyStream, type ScreenSize } from "./scrcpy-stream.ts";
 import { videoProgram } from "./video-program.ts";
 
@@ -40,9 +40,10 @@ function commandWith(run: string, own: Record<string, string | number | boolean>
   ].join(" ");
 }
 
-export function startCommand(run: string, quality: VideoQuality): string {
+export function startCommand(run: string, quality: VideoQuality, isPhone: boolean): string {
   const { size, bitsPerSecond, pictures } = settings[quality];
   return commandWith(run, {
+    power_on: !isPhone,
     video_codec: "h264",
     max_size: size,
     video_bit_rate: bitsPerSecond,
@@ -89,7 +90,7 @@ async function connectTo(
   }
 }
 
-/** Pastes a text into the field that has the focus. The text stays in the device's clipboard. */
+/** Pastes a text into the field that has the focus. */
 export async function scrcpyPaste(
   adb: Pick<Adb, "device" | "push" | "run">,
   program: string,
@@ -102,27 +103,36 @@ export async function scrcpyPaste(
   const process = await adb.device(serial, `exec:${commandWith(run, own)}`);
   process.resume();
   let control: Socket | undefined;
-  const timer = setTimeout(() => control?.destroy(), connectMs);
   try {
-    control = await connectTo(adb, serial, run, () => process.destroyed);
-    control.write(pasteMessage(text, 1));
-    await readExactly(control, pastedBytes);
+    const socket = await connectTo(adb, serial, run, () => process.destroyed);
+    control = socket;
+    const line = new ControlLine((bytes) => socket.write(bytes));
+    socket.on("data", (bytes: Buffer) => line.receive(bytes));
+    const isPasted = await line.paste(text);
+    await line.close();
+    if (!isPasted) throw new AdbRefused("The device did not take the text");
   } finally {
-    clearTimeout(timer);
     control?.destroy();
     process.destroy();
     await adb.run(serial, `rm -f ${pathFor(run)}`);
   }
 }
 
+export interface ScrcpyVideoOptions {
+  adb: Pick<Adb, "device" | "push" | "run">;
+  /** The file of scrcpy's server. */
+  program: string;
+  serial: string;
+  quality: VideoQuality;
+  sink: VideoSink;
+  /** A real phone, which stays off while somebody only looks. */
+  isPhone: boolean;
+  turn: () => Promise<unknown>;
+}
+
 /** Runs scrcpy's server on the device, and passes on the video that it sends. */
-export function scrcpyVideo(
-  adb: Pick<Adb, "device" | "push" | "run">,
-  program: string,
-  serial: string,
-  quality: VideoQuality,
-  sink: VideoSink,
-): Video {
+export function scrcpyVideo(options: ScrcpyVideoOptions): Video {
+  const { adb, program, serial, quality, sink, isPhone, turn } = options;
   const run = newRun();
   const sockets = new Set<Socket>();
   let size: ScreenSize | undefined;
@@ -133,13 +143,17 @@ export function scrcpyVideo(
     },
     picture: (picture) => sink.picture(picture),
   });
-  let control: Socket | undefined;
+  let control: ControlLine | undefined;
   let isDone = false;
   let printed = "";
 
   const stop = () => {
     isDone = true;
-    for (const socket of sockets) socket.destroy();
+    const end = () => {
+      for (const socket of sockets) socket.destroy();
+    };
+    if (control) void control.close().then(end);
+    else end();
   };
   const end = (problem: string) => {
     if (isDone) return;
@@ -158,7 +172,7 @@ export function scrcpyVideo(
   async function start() {
     await adb.push(serial, readFileSync(program), pathFor(run));
     if (isDone) return;
-    const process = keep(await adb.device(serial, `exec:${startCommand(run, quality)}`));
+    const process = keep(await adb.device(serial, `exec:${startCommand(run, quality, isPhone)}`));
     process.on("data", (bytes: Buffer) => {
       printed = (printed + bytes.toString("utf8")).slice(-maxPrintedBytes);
     });
@@ -173,17 +187,19 @@ export function scrcpyVideo(
         end((error as Error).message);
       }
     });
-    control = await connect();
-    control.resume();
+    const socket = await connect();
+    const line = new ControlLine((bytes) => socket.write(bytes));
+    socket.on("data", (bytes: Buffer) => line.receive(bytes));
+    control = line;
   }
   start().catch((error: unknown) => end((error as Error).message));
 
   return {
     stop,
-    renew: () => control?.write(renewMessage),
+    renew: () => control?.renew(),
     act: (input) => {
-      if (input.type === "rotate") adb.run(serial, turnCommand).catch(() => {});
-      else if (size) control?.write(controlMessage(input, size));
+      if (input.type === "rotate") turn().catch(() => {});
+      else if (size) control?.act(input, size);
     },
   };
 }

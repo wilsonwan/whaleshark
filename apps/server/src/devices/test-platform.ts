@@ -8,6 +8,7 @@ import type {
   DevicePlatform,
   FoundEmulators,
   PlatformEmulators,
+  PlatformPhones,
   DeviceScreen,
   OpenTarget,
   Photo,
@@ -32,6 +33,16 @@ export const tablet: Device = {
   platform: "android",
   version: "16",
   state: "off",
+};
+
+export const phone: Device = {
+  id: "phone-1",
+  name: "Pixel 6",
+  kind: "phone",
+  platform: "android",
+  version: "17",
+  state: "ready",
+  connection: "cable",
 };
 
 /** Notes that are lost at the end, in a file that is never there. */
@@ -148,11 +159,31 @@ export class FakeEmulators implements PlatformEmulators {
   }
 }
 
+export class FakePhones implements PlatformPhones {
+  readonly asked: string[] = [];
+  areOn = true;
+
+  isOn(): Promise<boolean> {
+    return Promise.resolve(this.areOn);
+  }
+
+  keepOn(id: string): Promise<void> {
+    this.asked.push(`keep on ${id}`);
+    return Promise.resolve();
+  }
+
+  putBack(id: string): Promise<void> {
+    this.asked.push(`put back ${id}`);
+    return Promise.resolve();
+  }
+}
+
 export class FakePlatform implements DevicePlatform {
   devices: Device[] = [pixel];
   watchers = 0;
   changed: Parameters<DevicePlatform["watch"]>[0] = () => {};
   emulators?: FakeEmulators;
+  readonly phones = new FakePhones();
   readonly videos: {
     quality: VideoQuality;
     sink: VideoSink;
