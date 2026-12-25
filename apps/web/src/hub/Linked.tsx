@@ -6,7 +6,7 @@ import { Command } from "../ui/Command";
 import { Switch } from "../ui/Switch";
 import type { HubComputers, HubPicture } from "./computers";
 import { useLinked, useLinkedPicture } from "./context";
-import type { LinkedComputers } from "./linked";
+import type { LinkedComputers } from "./linked-computers";
 import { linkSwitches } from "./linked-notes";
 import { linkedPlaces, type LinkedPlace, type LinkedProblem } from "./linked-words";
 
