@@ -137,6 +137,7 @@ class SameSettingsTest : ShellFixture() {
         tap("choose-connection")
         tap("connection-forge")
         flush()
+        tag("working-messages").assert(hasText("Applies to all computers"))
         tag("projects-folder").performScrollTo().assert(hasText("~/projects"))
         tap("projects-folder")
         flush()

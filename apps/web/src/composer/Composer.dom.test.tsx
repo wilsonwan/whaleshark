@@ -3,10 +3,12 @@ import {
   maxMessageAttachments,
   type Attachment,
   type SessionsCommandsResult,
+  savedSettingsFeature,
   skillsFeature,
   type FilesFindResult,
 } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { writeSavedSetting } from "../saved-settings";
 import { useFastClock } from "../test/fast-clock";
 import {
   type Agent,
@@ -161,6 +163,63 @@ describe("sending", () => {
 });
 
 describe("the send and stop buttons", () => {
+  test("waiting swaps Send and Enter with Alt+Enter, including their names", async () => {
+    const { user, source } = startApp({
+      sessions: [session("a", { state: "working" })],
+      agents: [withSteer],
+      features: [savedSettingsFeature],
+    });
+    await openSession();
+    await user.type(field(), "Later");
+    expect(button("Send now")).toBeTruthy();
+    act(() => writeSavedSetting("sessions.waitForEnd", true));
+    const send = button("Send when done")!;
+    await hoverForTooltip(send);
+    expect(screen.getByText("Enter", { selector: "kbd" }).parentElement?.textContent).toBe(
+      "Send when doneEnter",
+    );
+    expect(screen.getByText("Alt+Enter", { selector: "kbd" }).parentElement?.textContent).toBe(
+      "Send nowAlt+Enter",
+    );
+    await user.click(send);
+    expect(source.send).toHaveBeenLastCalledWith("a", "Later", "queue");
+    await user.type(field(), "Next{Enter}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "Next", "queue");
+    await user.type(field(), "Now{Alt>}{Enter}{/Alt}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "Now", "steer");
+    act(() => source.put({ sessions: [session("a", { state: "idle" })] }));
+    await user.type(field(), "Start{Enter}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "Start", "start");
+  });
+
+  test.each([
+    { name: "an older server", features: [], agent: withSteer, primary: "steer" },
+    {
+      name: "an agent that cannot steer",
+      features: [savedSettingsFeature],
+      agent: withoutSteer,
+      primary: "queue",
+    },
+  ])("waiting keeps the existing deliveries for $name", async ({ features, agent, primary }) => {
+    const { user, source } = startApp({
+      sessions: [session("a", { state: "working" })],
+      agents: [withSteer],
+      features: [savedSettingsFeature],
+    });
+    await openSession();
+    act(() => writeSavedSetting("sessions.waitForEnd", true));
+    await user.type(field(), "Later{Enter}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "Later", "queue");
+    await user.type(field(), "Now{Alt>}{Enter}{/Alt}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "Now", "steer");
+    source.listAgents.mockResolvedValue(ok([agent]));
+    await act(async () => source.reconnect(features));
+    await user.type(field(), "A{Enter}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "A", primary);
+    await user.type(field(), "B{Alt>}{Enter}{/Alt}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "B", "queue");
+  });
+
   test("one button stops while there is nothing to send, and else sends, named for what Enter does; Stop then stays beside it, and says when it fails", async () => {
     const { user, source } = startApp({
       sessions: [session("a", { state: "working" })],

@@ -1,5 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
@@ -24,8 +26,71 @@ class QueueControlsTest : ConversationFixture() {
     private val polite =
         SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
 
+    private suspend fun TestScope.workingSession(phone: PhoneSettings): FakeMachine {
+        around = { content ->
+            CompositionLocalProvider(LocalPhoneSettings provides phone) { content() }
+        }
+        val fake =
+            open(0) {
+                drop()
+                keepsSettings()
+                connect()
+                capabilities("steer")
+                setQueue("s", emptyList())
+                play("s", Turn.APPROVAL)
+            }
+        compose.collapseRequest()
+        return fake
+    }
+
+    @Test
+    fun returnFollowsSendWhileWorkingAndShiftReturnStartsANewLine() = runTest {
+        val phone = PhoneSettings()
+        val fake = workingSession(phone)
+        message.performClick().performTextInput("now")
+        message.performKeyInput {
+            keyDown(Key.ShiftLeft)
+            pressKey(Key.Enter)
+            keyUp(Key.ShiftLeft)
+        }
+        message.assertTextContains("now\n")
+        message.performKeyInput { pressKey(Key.Enter) }
+        settle()
+        compose.runOnIdle { phone.waitForEnd(true) }
+        message.performClick().performTextInput("later")
+        message.performKeyInput { pressKey(Key.Enter) }
+        settle()
+        assertEquals(
+            listOf("steer", "queue"),
+            fake.params("sessions.send").map { it["delivery"]!!.jsonPrimitive.content },
+        )
+    }
+
+    @Test
+    fun sendWaitsAndHoldingItCanStillTellTheAgentAtOnce() = runTest {
+        val phone = PhoneSettings()
+        val fake = workingSession(phone)
+        message.performTextReplacement("later")
+        send.assertContentDescriptionEquals("Send now")
+        compose.runOnIdle { phone.waitForEnd(true) }
+        send.assertContentDescriptionEquals("Send when done").performClick()
+        settle()
+        message.performTextReplacement("now")
+        send.performTouchInput { longClick() }
+        text("Send now").performClick()
+        settle()
+        assertEquals(
+            listOf("queue", "steer"),
+            fake.params("sessions.send").map { it["delivery"]!!.jsonPrimitive.content },
+        )
+    }
+
     @Test
     fun steerLongPressAndAccessibleAlternativeStayIndependentOfStopAndTheRequest() = runTest {
+        val phone = PhoneSettings().apply { waitForEnd(true) }
+        around = { content ->
+            CompositionLocalProvider(LocalPhoneSettings provides phone) { content() }
+        }
         val fake =
             open(0) {
                 capabilities("steer")
@@ -292,6 +357,10 @@ class QueueControlsTest : ConversationFixture() {
         await(hasText("You are changing it below"))
         tag("remove-one").assertDoesNotExist()
         tag("edit-two").assertIsNotEnabled()
+        message.performKeyInput { pressKey(Key.Enter) }
+        settle()
+        message.assertTextContains("next\n")
+        assertTrue(fake.params("sessions.editQueued").isEmpty())
         message.performTextReplacement("changed")
         send.assertContentDescriptionEquals("Save").performClick()
         settle()

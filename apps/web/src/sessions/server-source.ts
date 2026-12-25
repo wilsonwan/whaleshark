@@ -361,6 +361,7 @@ export function createServerSource(
     ? { state: "connecting", socket: "", machine: owner }
     : noMachine;
   let machine: string | undefined;
+  let lastFeatures: readonly string[] | undefined;
   let connection: number | undefined;
   let cursor: Cursor | undefined;
   let machines = new Map<string, MachineEntity>();
@@ -463,6 +464,7 @@ export function createServerSource(
     return {
       source: "server",
       state,
+      ...(state.state !== "connected" && lastFeatures?.length && { lastFeatures }),
       machine: machine?.data.name ?? null,
       ...(machine?.data.hostName !== undefined && { hostName: machine.data.hostName }),
       ...(machine?.data.icon !== undefined && { icon: machine.data.icon }),
@@ -930,6 +932,8 @@ export function createServerSource(
       if (next.state === "connected" && next.connection === connection)
         clones.connect(next.connection);
     }
+    if (next.state === "connected") lastFeatures = next.features;
+    else if (machine !== next.machine) lastFeatures = undefined;
     machine = next.machine ?? undefined;
     state = next;
     if (next.state !== "connected") syncFailed = false;

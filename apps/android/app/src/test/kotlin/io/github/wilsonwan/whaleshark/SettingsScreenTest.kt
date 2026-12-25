@@ -77,6 +77,8 @@ class SettingsScreenTest : ShellFixture() {
         tag("settings-search").performTextInput("fold")
         tag("settings-projects").assertExists()
         tag("settings-mcp").assertDoesNotExist()
+        tag("settings-search").performTextReplacement("Wait for the end")
+        tag("settings-new-sessions").assertDoesNotExist()
         tag("settings-search").performTextReplacement("nothing like this")
         text("No settings match.").assertExists()
         tap("settings-search-close")
@@ -212,10 +214,28 @@ class SettingsScreenTest : ShellFixture() {
     }
 
     @Test
+    fun messagesWhileWorkingChooseTheSharedSendAction() = runTest {
+        connected(FakeMachine.settings()) { keepsSettings() }
+        tap("side-sheet-open")
+        tap("settings-open")
+        tap("settings-search-open")
+        tag("settings-search").performTextInput("Wait for the end")
+        tap("settings-new-sessions")
+        settle()
+        tag("working-messages").assertTextContains("Tell it at once")
+        tap("working-messages")
+        tap("working-messages-queue")
+        settle()
+        assertTrue(app.phone.waitForEnd)
+        tag("working-messages").assertTextContains("Wait for the end")
+    }
+
+    @Test
     fun aServerSettingIsSavedAndShownWithoutAnAppliesToChoice() = runTest {
         val fake = connected(FakeMachine.settings())
         openSettings("new-sessions")
         settle()
+        tag("working-messages").assertDoesNotExist()
         text("Applies to").assertDoesNotExist()
         tap("default-mode")
         tap("mode-auto")

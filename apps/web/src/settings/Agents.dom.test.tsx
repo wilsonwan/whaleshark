@@ -762,6 +762,7 @@ describe("Sessions page", () => {
         .map((heading) => heading.textContent),
     ).toEqual([
       "New sessions",
+      "Sending",
       "When a limit stops an agent",
       "Titles and branch names",
       "Updates",

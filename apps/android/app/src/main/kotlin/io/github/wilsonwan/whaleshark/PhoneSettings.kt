@@ -36,6 +36,9 @@ internal class PhoneSettings(
     var theme by mutableStateOf(Theme.SYSTEM)
         private set
 
+    var waitForEnd by mutableStateOf(false)
+        private set
+
     var fetchBeforeWorktree by mutableStateOf(true)
         private set
 
@@ -53,6 +56,7 @@ internal class PhoneSettings(
         shared.onChange { name ->
             when (name) {
                 Settings.theme.name -> showTheme()
+                Settings.waitForEnd.name -> waitForEnd = shared[Settings.waitForEnd]
                 Settings.fetchFirst.name -> fetchBeforeWorktree = shared[Settings.fetchFirst]
             }
         }
@@ -90,6 +94,10 @@ internal class PhoneSettings(
     fun choose(theme: Theme) {
         shared[Settings.theme] = theme.word
         if (!loaded) keepColours()
+    }
+
+    fun waitForEnd(wait: Boolean) {
+        shared[Settings.waitForEnd] = wait
     }
 
     fun fetchBeforeWorktree(fetch: Boolean) {

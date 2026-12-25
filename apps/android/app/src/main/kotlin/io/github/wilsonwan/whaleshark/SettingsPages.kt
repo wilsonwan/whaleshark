@@ -155,7 +155,7 @@ internal fun ServerPage(
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             val several = machines.size > 1
             val connected = connectedTargets(machines)
-            val offersAll = forAll && several && connected.any { it.settings.onlyHere != null }
+            val offersAll = forAll && several && connected.offersAll()
             val all = offersAll && !one
             if (machine != null)
                 AppliesTo(
@@ -344,6 +344,22 @@ internal fun NewSessionsPage(
             }
             targets.Apart(FollowedSetting.PROMPT_SUGGESTIONS) { target ->
                 onOff(target.settings.promptSuggestions)
+            }
+        }
+        if (targets.targets.any { it.sharesSettings }) {
+            val phone = LocalPhoneSettings.current
+            Group("Sending")
+            PickRow(
+                "Messages while the agent works",
+                "working-messages",
+                listOf(
+                    PickEntry("queue", "Wait for the end"),
+                    PickEntry("steer", "Tell it at once"),
+                ),
+                if (phone.waitForEnd) "queue" else "steer",
+                detail = "Applies to all computers".takeIf { !all && machines.size > 1 },
+            ) {
+                phone.waitForEnd(it == "queue")
             }
         }
         if (settings.continueAfterLimit != null || settings.snoozeUntilLimit != null) {

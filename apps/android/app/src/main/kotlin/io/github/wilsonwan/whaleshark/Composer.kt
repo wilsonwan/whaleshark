@@ -63,7 +63,15 @@ internal fun Composer(
     val stopping = controls.busy(Operation.STOP)
     val goesBack = controls.machine.goingBack(controls.id).busy
     val editing = controls.editing != null
-    val action = if (editing) SendAction.SAVE else controls.nextAction(session, agent)
+    val available = if (editing) SendAction.SAVE else controls.nextAction(session, agent)
+    val action =
+        if (
+            available == SendAction.STEER &&
+                connection?.features?.contains(SavedSettings.FEATURE) == true &&
+                LocalPhoneSettings.current.waitForEnd
+        )
+            SendAction.INSTEAD
+        else available
     val unwritten = draft.text.isBlank() && !draft.sendable
     val something =
         draft.text.isNotBlank() ||
@@ -161,7 +169,7 @@ internal fun Composer(
             working = sending || controls.sendsWhenWritten,
             alternatives =
                 buildList {
-                    if (action == SendAction.STEER) {
+                    if (available == SendAction.STEER) {
                         add(
                             Alternative(
                                 SendAction.STEER.label,
@@ -288,6 +296,11 @@ internal fun Composer(
                         speech?.takeIf { controls.dictating || !session.running || unwritten },
                     busy = sending || reserved,
                     prediction = prediction,
+                    onReturn =
+                        end?.takeIf {
+                                action?.delivery != null && it.look == EndLook.SEND && it.enabled
+                            }
+                            ?.act,
                     middle = {
                         ModelButton(
                             choices,

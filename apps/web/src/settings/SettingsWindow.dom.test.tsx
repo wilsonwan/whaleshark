@@ -1,6 +1,6 @@
 import { ready } from "../sessions";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
-import { settingsEntityId, type Entity } from "@whaleshark/protocol";
+import { savedSettingsFeature, settingsEntityId, type Entity } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { readDesktop } from "../desktop/desktop";
@@ -31,6 +31,19 @@ const found = (page: HTMLElement, name: string) =>
   page.querySelector(`[data-setting-name="${name}"]`)?.hasAttribute("data-found");
 
 describe("settings window", () => {
+  test("Sessions saves what Send does while the agent works", async () => {
+    const { user } = renderApp();
+    act(() => openSettings("sessions"));
+    const choice = await screen.findByRole("combobox", { name: "Messages while the agent works" });
+    expect(choice.textContent).toContain("Tell it at once");
+    await user.click(choice);
+    await user.click(await screen.findByRole("option", { name: "Wait for the end" }));
+    expect(readSavedSetting("sessions.waitForEnd")).toBe(true);
+    await user.click(choice);
+    await user.click(await screen.findByRole("option", { name: "Tell it at once" }));
+    expect(readSavedSetting("sessions.waitForEnd")).toBe(false);
+  });
+
   test("a page opens at its top, whatever was scrolled on the page before, and so does an agent's page", async () => {
     const { user } = renderApp();
     act(() => openSettings("general"));
@@ -153,6 +166,7 @@ describe("settings window", () => {
     ["conversation balanced", "general/What to show"],
     ["thinking", "general/Expand reasoning"],
     ["colour mode", "general/Colours"],
+    ["send wait", "sessions/Messages while the agent works"],
     ["default permission mode", "sessions/Permissions"],
     ["OpenRouter", "sessions/Model by API key"],
     ["title writer", "sessions/Written by"],
@@ -550,10 +564,11 @@ describe("Applies to, with two connections", () => {
   async function start({
     desk = {} as Settings,
     harbor = {} as Settings | null,
+    features = [] as string[],
     name = "desk",
   } = {}) {
     const local = localSummary(connectedState(1), { name });
-    const state = connectedState(1, "1", [], forgeId);
+    const state = connectedState(1, "1", features, forgeId);
     const remote = sshSummary(forgeId, "harbor", undefined, { state });
     const machines = fakeMachines(harbor ? [local, remote] : [local]);
     const a = fakeServer(local.state, true);
@@ -608,9 +623,25 @@ describe("Applies to, with two connections", () => {
     await user.click(await screen.findByRole("option", { name }));
   }
 
+  test("search skips the send choice when the server cannot share settings", async () => {
+    const { user } = await start();
+    await page("sessions", "Sessions");
+    await user.click(screen.getByRole("searchbox"));
+    await user.paste("Wait for the end");
+    expect(screen.getByText("No matching settings")).toBeTruthy();
+  });
+
+  test("the send choice says it applies to all computers when one is selected", async () => {
+    const { user } = await start({ features: [savedSettingsFeature] });
+    await page("sessions", "Sessions");
+    await choose(user, "harbor");
+    expect(screen.getByText("Applies to all computers")).toBeTruthy();
+  });
+
   test("a change for all goes once to each server, the row saves until all answered, and a server that drops is named", async () => {
     const { user, a, b } = await start();
     await page("sessions", "Sessions");
+    expect(screen.queryByText("Messages while the agent works")).toBeNull();
     expect(scopes()[0]!.textContent).toBe("All connections");
     await chooseMode(user, "Auto");
     expect([updates(a), updates(b)]).toEqual([

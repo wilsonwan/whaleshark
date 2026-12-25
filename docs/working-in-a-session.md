@@ -136,13 +136,16 @@ The end of the conversation says why the agent stopped. **Details** has the word
 
 ## Steer, queue and stop
 
-You can write while the agent works.
+You can write while the agent works. Here is what Send does by default.
 
 | What you want                      | Desktop                | Phone                                      |
 | ---------------------------------- | ---------------------- | ------------------------------------------ |
 | Correct it now                     | **Send now**, or Enter | **Send now**                               |
 | Send a message when it is finished | Alt+Enter              | Hold **Send now**, then **Send when done** |
 | Stop it                            | **Stop**               | **Stop**                                   |
+
+In **Settings → Sessions → Messages while the agent works**, choose **Wait for the end** or
+**Tell it at once** for Send and Enter. For the other choice, press Alt+Enter or hold Send on the phone.
 
 Some agents cannot be corrected while they work. The button then says **Send when done**.
 

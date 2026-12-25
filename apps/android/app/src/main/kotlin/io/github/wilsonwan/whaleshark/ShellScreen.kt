@@ -1033,7 +1033,7 @@ internal fun ShellScreen(shell: Shell) {
                         SettingsScreen(
                             pages.getOrNull(1),
                             about,
-                            all.size,
+                            all,
                             activity?.notifications?.allowed,
                             { pages = emptyList() },
                         ) { next ->
