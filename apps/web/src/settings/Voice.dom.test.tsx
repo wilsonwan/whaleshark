@@ -480,7 +480,7 @@ describe("Dictation page", () => {
       expect(elsewhere).not.toHaveBeenCalled();
     });
 
-    test("a model and a cloud service each keep their own computer", async () => {
+    async function openWithCloudOnBuild() {
       const { user, there } = await open();
       await act(async () => {
         await there.setKey({ provider: "openai", key: "dummy" });
@@ -488,12 +488,21 @@ describe("Dictation page", () => {
       });
       await user.click(button("A cloud service"));
       await choose(user, /^build-linux/);
+      return user;
+    }
+
+    test("a model and a cloud service each keep their own computer", async () => {
+      const user = await openWithCloudOnBuild();
       line("Sound goes to build-linux, and from there to OpenAI.");
       await user.click(button("A model on a computer"));
       expect(computer().textContent).toBe("workstation");
       expect(screen.getByRole("region", { name: "Models on workstation" })).toBeTruthy();
       await user.click(button("A cloud service"));
       expect(computer().textContent).toBe("build-linux");
+    });
+
+    test("the computer of the session can be the one for a cloud service and for a model", async () => {
+      const user = await openWithCloudOnBuild();
       await choose(user, /^The computer of the session/);
       line(
         "OpenAI has no key on the computer of the session yet. Until it has one, the model on workstation is used.",

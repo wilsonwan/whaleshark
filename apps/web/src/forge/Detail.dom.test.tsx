@@ -59,7 +59,7 @@ describe("item detail", () => {
   const tab = (name: string) => click(within(region()).getByRole("tab", { name }));
   const marks = () => region().querySelectorAll("[data-hidden-character]");
   const hidden = "\u202e";
-  test("conversation reveals each field, limits links, pages and expands a single comment across threads", async () => {
+  async function conversation() {
     const { forge } = setup();
     const data = value(await forge.pullRequest({ number: 100 }));
     const p = data.pullRequest;
@@ -96,10 +96,17 @@ describe("item detail", () => {
       path: "later",
     });
     vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(data));
-    const more = vi.spyOn(forge, "comments");
-    const expand = vi.spyOn(forge, "comment");
+    return forge;
+  }
+  const unsafe = () => region().querySelector("img,script,a[href^='javascript:']");
+  const threadGroups = () =>
+    [...region().querySelectorAll('[role="group"]')].filter(
+      (group) => !["More actions", "Status"].includes(group.getAttribute("aria-label")!),
+    );
+  test("conversation reveals each field and limits links", async () => {
+    await conversation();
     await open();
-    expect(region().querySelector("img,script,a[href^='javascript:']")).toBeNull();
+    expect(unsafe()).toBeNull();
     for (const text of [
       "Body cut short",
       "more labels",
@@ -113,19 +120,24 @@ describe("item detail", () => {
       within(region()).getAllByRole("button", { name: /Session s|Session not available here/ }),
     ).toHaveLength(10);
     await tab("Activity");
-    expect(region().querySelector("img,script,a[href^='javascript:']")).toBeNull();
+    expect(unsafe()).toBeNull();
     for (const text of ["More review threads", "More comments are available", "Outdated", "ghost"])
       expect(content()).toContain(text);
     expect(overviewMarks + marks().length).toBe(19);
-    const groups = [...region().querySelectorAll('[role="group"]')].filter(
-      (group) => !["More actions", "Status"].includes(group.getAttribute("aria-label")!),
-    );
+    const groups = threadGroups();
     expect(groups[0]?.getAttribute("aria-label")).toBe("file[U+202E] new line 1");
     expect(groups[1]?.textContent).toContain("Resolved");
+  });
+  test("conversation pages and expands a single comment across threads", async () => {
+    const forge = await conversation();
+    const more = vi.spyOn(forge, "comments");
+    const expand = vi.spyOn(forge, "comment");
+    await open();
+    await tab("Activity");
     expect(content().match(/Sent from Whaleshark/g)).toHaveLength(1);
     await click(within(region()).getAllByText("Show the whole comment")[0]!);
     expect(content()).toContain("Reply 1 in full");
-    await click(within(groups[0] as HTMLElement).getByText("Show the whole comment"));
+    await click(within(threadGroups()[0] as HTMLElement).getByText("Show the whole comment"));
     expect(expand).toHaveBeenLastCalledWith({ id: "2" });
     expect(content()).not.toContain("Reply 1 in full");
     expect(content()).toContain("still cut short");
@@ -133,7 +145,7 @@ describe("item detail", () => {
     expect(more).toHaveBeenCalledExactlyOnceWith({ number: 100, cursor: "50" });
     expect(content()).toContain("Reply 100");
   });
-  test("the last hundred commits and failed checks, safe links and exact ids across history", async () => {
+  test("Activity shows the last hundred commits", async () => {
     const { forge } = setup();
     const data = value(await forge.pullRequest({ number: 100 }));
     const p = data.pullRequest;
@@ -144,6 +156,18 @@ describe("item detail", () => {
       committedAt: i,
     }));
     p.commitsTotal = 115;
+    vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(data));
+    await open();
+    await tab("Activity");
+    expect(content()).toContain("Showing 100 of 115");
+    expect(content()).not.toContain("commit 0");
+    expect(content().indexOf("commit 1")).toBeLessThan(content().indexOf("commit 100"));
+    expect(marks()).toHaveLength(200);
+  });
+  async function failedChecks() {
+    const { forge } = setup();
+    const data = value(await forge.pullRequest({ number: 100 }));
+    const p = data.pullRequest;
     const runId = "9".repeat(40),
       job = "7".repeat(40);
     p.checks = {
@@ -170,12 +194,10 @@ describe("item detail", () => {
     const log = vi.spyOn(forge, "log");
     const files = vi.spyOn(forge, "changedFiles");
     await open();
-    await tab("Activity");
-    expect(content()).toContain("Showing 100 of 115");
-    expect(content()).not.toContain("commit 0");
-    expect(content().indexOf("commit 1")).toBeLessThan(content().indexOf("commit 100"));
-    expect(marks()).toHaveLength(200);
-    await tab("Overview");
+    return { runId, job, run, log, files };
+  }
+  test("checks show the failed ones first, with safe links, and read no log unasked", async () => {
+    const { run, log, files } = await failedChecks();
     expect(marks()).toHaveLength(1);
     await click(button("Passed checks"));
     expect(marks()).toHaveLength(2);
@@ -192,6 +214,9 @@ describe("item detail", () => {
     expect(run).not.toHaveBeenCalled();
     expect(log).not.toHaveBeenCalled();
     expect(files).not.toHaveBeenCalled();
+  });
+  test("a log is opened by its exact ids, also when gone back to", async () => {
+    const { runId, job, run, log } = await failedChecks();
     await click(button(/Open log of build/));
     expect(run.mock.calls).toEqual([[{ run: runId }], [{ run: runId }], [{ run: runId }]]);
     expect(log).toHaveBeenCalledExactlyOnceWith({ job, from: -200, count: 200 });

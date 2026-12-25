@@ -36,13 +36,13 @@ async function showRepository(app: App, change: MockRepositoryInit) {
   await app.user.click(button("Refresh"));
 }
 
-test("the Git tab asks for a session; hidden, it reads only the composer's branch; shown, it follows the open session", async () => {
+const alphaBetaAndNone = () => {
   const tabs = ["git"];
   localStorage.setItem(
     "whaleshark.toolTabs",
     JSON.stringify({ "local:s1": { tabs }, "local:s2": { tabs }, "local:s3": { tabs } }),
   );
-  const { git, user } = startGit({
+  return startGit({
     repositories: {
       s1: repositoryOf({ branch: "alpha" }),
       s2: repositoryOf({ branch: "beta" }),
@@ -54,13 +54,21 @@ test("the Git tab asks for a session; hidden, it reads only the composer's branc
       session("s3", { title: "Gamma" }),
     ],
   });
-  const toolsPane = () => screen.getByRole("button", { name: "Tools pane" });
+};
+const toolsPane = () => screen.getByRole("button", { name: "Tools pane" });
+
+test("the Git tab asks for a session, and reads nothing before one is open", async () => {
+  const { git } = alphaBetaAndNone();
   await showGitTab();
   expect(screen.getByRole("tab", { name: "Git" }).getAttribute("aria-selected")).toBe("true");
   expect(screen.getAllByRole("tab")).toHaveLength(1);
   expect(text("Open a session to see its Git status")).toBeTruthy();
   expect(git.calls).toEqual([]);
+});
 
+test("a hidden Git tab reads only the composer's branch, and what it shows once it is shown", async () => {
+  const { git, user } = alphaBetaAndNone();
+  await showGitTab();
   await user.click(toolsPane());
   expect(screen.queryByRole("complementary", { name: "Tools" })).toBeNull();
   await openSession("s1");
@@ -84,11 +92,20 @@ test("the Git tab asks for a session; hidden, it reads only the composer's branc
   expect(
     git.calls.filter((c) => !["account", "writeMessage"].includes(c.action)).map((c) => c.session),
   ).toEqual(["s1", "s1", "s1", "s1", "s1"]);
+});
+
+test("the Git tab follows the open session, also to a folder that is no repository", async () => {
+  const { git } = alphaBetaAndNone();
+  await showGitTab();
+  await openSession("s1");
+  await within(tools()).findByText("alpha");
+  const before = statusReads(git);
+  expect(new Set(before)).toEqual(new Set(["s1"]));
 
   await openSession("s2");
   await within(tools()).findByText("beta");
   expect(screen.queryByText("alpha")).toBeNull();
-  expect(statusReads(git)).toEqual(["s1", "s1", "s1", "s2"]);
+  expect(statusReads(git)).toEqual([...before, "s2"]);
   await openSession("s1");
   await within(tools()).findByText("alpha");
 
@@ -421,10 +438,14 @@ test("an empty file that is added says so", async () => {
   expect(within(tools()).queryByText(/has no changes here now/)).toBeNull();
 });
 
-test("the diff shows the chosen row's side, or why its lines are not shown", async () => {
+async function startSample() {
   const { user } = await startOpen({ repositories: sampleGitRepositories(["s1"]) });
   await screen.findByRole("list", { name: /^Staged/ });
-  const choose = (rowName: string, listName: RegExp) => user.click(row(listName, rowName));
+  return (rowName: string, listName: RegExp) => user.click(row(listName, rowName));
+}
+
+test("the diff shows the chosen row's side", async () => {
+  const choose = await startSample();
 
   await choose("src/app.ts, modified", /^Staged/);
   const staged = await screen.findByRole("region", { name: "Diff of src/app.ts" });
@@ -438,14 +459,20 @@ test("the diff shows the chosen row's side, or why its lines are not shown", asy
     expect(region.textContent).toContain("app line ten, changed");
     expect(region.textContent).not.toContain("app line four, staged");
   });
+});
 
+test("a binary and a very large file say why their lines are not shown", async () => {
+  const choose = await startSample();
   await choose("assets/icon.png, untracked", /^Changes/);
   expect(await screen.findByText("Binary file")).toBeTruthy();
 
   await choose("data/export.json, modified", /^Changes/);
   expect(await screen.findByText("This change is too large to show here.")).toBeTruthy();
   expect(within(tools()).getByText("+12,000 −3,000")).toBeTruthy();
+});
 
+test("a file that is no text and a renamed one say why no lines are shown", async () => {
+  const choose = await startSample();
   await choose("data/notes.txt, modified", /^Changes/);
   expect(
     await screen.findByText("This file is not UTF-8 text, so its lines are not shown."),

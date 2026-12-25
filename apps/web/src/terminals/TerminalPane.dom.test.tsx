@@ -16,8 +16,10 @@ import { getLayout, layoutStorageKey } from "../layout/layout";
 import { commandById, runCommand } from "../commands/registry";
 import { getOverlays } from "../shell/overlays";
 import { restoreRealTimers } from "../test/timers";
+import { useFastClock } from "../test/fast-clock";
 
 beforeAll(() => import("./Screen"));
+beforeEach(useFastClock);
 beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
@@ -73,13 +75,20 @@ async function start() {
   await openSession("s1");
   return { ...app, terminals, port: terminals("local", 0, "s1") };
 }
-test("the terminal starts once when the pane opens, attaches, keeps the keys of the shell and gives the focus back", async () => {
+test("the terminal starts once when the pane opens, attaches and gives the focus back", async () => {
   const { user } = await start();
   await user.click(toggle());
   await ready();
   expect(document.activeElement).toBe(input());
   expect(screen.getByRole("tablist", { name: "Terminals" })).toBeTruthy();
   expect(tab("Terminal 1").getAttribute("aria-selected")).toBe("true");
+  fireEvent.keyDown(input(), { key: "`", ctrlKey: true });
+  expect(document.activeElement).toBe(toggle());
+});
+test("the terminal keeps the keys of the shell", async () => {
+  const { user } = await start();
+  await user.click(toggle());
+  await ready();
   for (const key of ["c", "k", "b", "n", "p", "d"]) {
     fireEvent.keyDown(input(), {
       key,
@@ -91,8 +100,6 @@ test("the terminal starts once when the pane opens, attaches, keeps the keys of 
   fireEvent.keyDown(input(), { key: "Escape", keyCode: 27 });
   expect(getLayout().state.sidebar).toBe(true);
   expect(getOverlays().palette).toBe(false);
-  fireEvent.keyDown(input(), { key: "`", ctrlKey: true });
-  expect(document.activeElement).toBe(toggle());
 });
 test("closing a terminal asks first, unless that is turned off", async () => {
   const { user } = await start();
@@ -558,6 +565,7 @@ test("focus refits and remote size changes do not echo; exit and hiding stop inp
 });
 
 test("live output can request device status, cursor position and attributes without reading back content", async () => {
+  restoreRealTimers();
   const f = await serverPane();
   const { Terminal } = await import("@xterm/xterm");
   const opened = vi.spyOn(Terminal.prototype, "open");

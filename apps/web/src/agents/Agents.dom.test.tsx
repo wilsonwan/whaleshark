@@ -36,8 +36,8 @@ const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("b
 const sample = (agents: readonly Agent[]) =>
   createMockSource({ projects: [project("p1")], sessions: [] }, { agents });
 
-test("Settings opened from the palette shows the machine’s agents in order, messages, versions and only offered actions, and New session offers none", async () => {
-  const source = sample([
+const manyAgents = () =>
+  sample([
     ...sampleAgents,
     { ...target, name: "Claude Code", id: "claudecode", setup: undefined },
     {
@@ -48,6 +48,9 @@ test("Settings opened from the palette shows the machine’s agents in order, me
       setup: { install: { command: null, docs: "https://example.org/how" }, signIn: null },
     },
   ]);
+
+test("Settings opened from the palette offers to set up agents, and New session does not", async () => {
+  const source = manyAgents();
   const start = vi.spyOn(source, "setupStart");
   const { user } = renderApp({ source });
   await waitFor(() => expect(pickerName()).toContain("Sample agent"));
@@ -62,7 +65,18 @@ test("Settings opened from the palette shows the machine’s agents in order, me
   const outdated = "Sample agent, out of date";
   expect(await page.findByRole("button", { name: `Update ${outdated}` })).toBeTruthy();
   expect(start).not.toHaveBeenCalled();
+});
 
+async function manyAgentsPage() {
+  const { user } = renderApp({ source: manyAgents() });
+  act(() => openSettings("agents"));
+  const page = within(await screen.findByRole("dialog", { name: "Agents" }));
+  await page.findByRole("button", { name: "Update Sample agent, out of date" });
+  return { user, page };
+}
+
+test("Settings show the machine’s agents in order, with their messages, versions and only offered actions", async () => {
+  const { page } = await manyAgentsPage();
   const rows = await page.findAllByRole("group");
   const names = (agents: readonly Agent[]) => agents.map((a) => a.name);
   expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
@@ -93,6 +107,10 @@ test("Settings opened from the palette shows the machine’s agents in order, me
   expect(page.getByRole("link", { name: "How to install Manual" }).getAttribute("href")).toBe(
     "https://example.org/how",
   );
+});
+
+test("an agent that is signed in can be signed in again from its actions", async () => {
+  const { user, page } = await manyAgentsPage();
   await user.click(page.getByRole("button", { name: "Sample agent" }));
   await user.click(await page.findByRole("button", { name: "Actions for Sample agent" }));
   await user.click(await screen.findByRole("menuitem", { name: "Sign in again" }));
@@ -1009,13 +1027,6 @@ describe("an agent's settings and models", () => {
     return popup();
   }
 
-  async function closePicker(user: ReturnType<typeof app>["user"]) {
-    await user.keyboard("{Escape}");
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Agent and model" })).toBeNull(),
-    );
-  }
-
   test("the list says how many models an agent has, and how many are shown once one is hidden", async () => {
     const { user } = app();
     act(() => openSettings("agents"));
@@ -1035,20 +1046,24 @@ describe("an agent's settings and models", () => {
     fast: false,
   };
 
-  test("a turned-off agent leaves the picker until turned on", async () => {
-    const { user, source } = app(startsWithClaude);
+  test("a turned-off agent leaves the picker", async () => {
+    const { user } = app(startsWithClaude);
     const page = await codexDetail(user);
     await turnOff(user, page);
     await page.findByText(/Turned off/);
-    let picker = await pickerOutsideSettings(user);
+    const picker = await pickerOutsideSettings(user);
     expect(picker.queryByRole("button", { name: "Codex" })).toBeNull();
     expect(picker.getByRole("button", { name: "Claude Code" })).toBeTruthy();
-    await closePicker(user);
+  });
+
+  test("a turned-off agent is in the picker again once it is turned on", async () => {
+    const { user, source } = app(startsWithClaude);
     const models = await codexDetail(user);
-    await user.click(models.getByRole("button", { name: "Turn on" }));
+    await turnOff(user, models);
+    await user.click(await models.findByRole("button", { name: "Turn on" }));
     expect(models.getByText("2 models")).toBeTruthy();
     expect(source.getState()?.settings?.agentPreferences).toEqual({});
-    picker = await pickerOutsideSettings(user);
+    const picker = await pickerOutsideSettings(user);
     expect(picker.getByRole("button", { name: "Codex" })).toBeTruthy();
   });
 
