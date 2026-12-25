@@ -221,7 +221,7 @@ export function issueDetail(data: Node, write: boolean): ForgeIssue {
   const locked = flag(data.locked);
   return {
     ...issueSummary(data),
-    ...body(data.body),
+    ...description(data.body),
     locked,
     parent: nullable(data.parent, related),
     subIssueItems,
@@ -386,7 +386,7 @@ export function pullDetail(
     .slice(0, 20);
   return {
     ...pull,
-    ...body(data.body),
+    ...description(data.body),
     locked,
     mergeMethods,
     commits,
@@ -405,6 +405,11 @@ export function pullDetail(
         (pull.state === "open" || pull.state === "draft"),
     },
   };
+}
+
+function description(value: unknown) {
+  const text = body(value).body;
+  return { body: text, cut: text !== value };
 }
 
 export function commentBody(value: unknown) {

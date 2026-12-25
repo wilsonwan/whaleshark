@@ -209,6 +209,7 @@ export function Writes({
         ("issue" in snapshot &&
           issue &&
           (snapshot.issue.updatedAt !== issue.updatedAt ||
+            (action.edit?.form === "editIssue" && snapshot.issue.cut !== issue.cut) ||
             snapshot.issue.state !== issue.state ||
             snapshot.issue.labelsMore !== issue.labelsMore ||
             snapshot.issue.assigneesMore !== issue.assigneesMore ||
@@ -364,6 +365,7 @@ export function Writes({
       (form !== "addComment" &&
         form !== "setIssueState" &&
         (issue?.updatedAt !== edit.original?.updatedAt ||
+          (form === "editIssue" && issue?.cut !== edit.original?.cut) ||
           issue?.labelsMore !== edit.original?.labelsMore ||
           issue?.assigneesMore !== edit.original?.assigneesMore)));
   const original = form === "setIssueState" ? issue : edit?.original;

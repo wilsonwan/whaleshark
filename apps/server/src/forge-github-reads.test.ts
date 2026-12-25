@@ -240,6 +240,23 @@ test("a body for another comment cannot be attached to the requested id", async 
   });
 });
 
+test("masked issue and pull request descriptions are incomplete for editing", async () => {
+  const gh = standIn(root);
+  const body = "highp_value";
+  gh.answer(none, {
+    Issue: detail({ ...issue, body }),
+    Pull: detail({ ...pull, body }),
+    Threads: threads(),
+    Bodies: answer({ nodes: [comment] }),
+  });
+  const item = await gh.forge.readIssue(repository, 42, gh.request());
+  const pr = await gh.forge.readPullRequestFull(repository, 42, gh.request());
+  expect([item, pr]).toMatchObject([
+    { body: "hi***", cut: true },
+    { body: "hi***", cut: true },
+  ]);
+});
+
 test("an issue keeps text and deleted authors, its parent, children and the oldest comments", async () => {
   const gh = standIn(root);
   gh.answer(
@@ -259,7 +276,7 @@ test("an issue keeps text and deleted authors, its parent, children and the olde
   expect(item).toMatchObject({
     number: 42,
     body: "<b>\t![](image)\n***",
-    cut: false,
+    cut: true,
     subIssuesMore: true,
     parent: { number: 2, title: "Parent", state: "closed" },
     viewer: { canEdit: true, canComment: true },
