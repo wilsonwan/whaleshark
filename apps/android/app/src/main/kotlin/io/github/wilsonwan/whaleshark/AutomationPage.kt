@@ -36,6 +36,8 @@ import io.github.wilsonwan.whaleshark.theme.rowCorner
 internal const val OLD_SCRIPT =
     "The script does not run yet. Whaleshark on this computer is older and waits for an approval that this app no longer asks for. Update it there, then turn this on."
 
+// Run history stops at 2 KiB, up to three bytes earlier at a UTF-8 character boundary.
+private const val MIN_PREVIEW_BYTES = 2_048 - 3
 private const val SHORT_TEXT = 5
 private const val ITEMS_BEFORE_RUNS = 2
 
@@ -443,14 +445,15 @@ private fun RunItem(
         }
         val written = run.output?.takeIf { it.isNotBlank() }
         if (written != null) {
-            Chip(
+            val label =
                 when {
+                    run.outputCut -> if (output) "Hide output (shortened)" else "Output (shortened)"
+                    written.toByteArray().size >= MIN_PREVIEW_BYTES ->
+                        if (output) "Hide output (preview)" else "Output (preview)"
                     output -> "Hide output"
-                    run.outputCut -> "Show output (shortened)"
                     else -> "Show output"
-                },
-                "run-output-${run.id}",
-            ) {
+                }
+            Chip(label, "run-output-${run.id}") {
                 output = !output
             }
             if (output)

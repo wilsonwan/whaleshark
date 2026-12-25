@@ -289,13 +289,16 @@ internal fun automationProblem(values: AutomationValues, now: Long): AutomationP
 }
 
 /** The next time in words, or null while the time is not complete. */
-internal fun nextWords(time: TimeDraft, words: TimeWords, now: Long): String? =
+internal fun AutomationValues.nextWords(words: TimeWords, now: Long): String? =
     try {
         time
             .time()
             ?.takeUnless { it is ScheduleTime.Every && it.minutes !in SHORTEST_GAP..WEEK_MINUTES }
-            ?.next(now, 1)
-            ?.firstOrNull()
+            ?.let { time ->
+                val saved = original?.takeIf { it.enabled && it.time == time }
+                val due = if (time is ScheduleTime.Every) saved?.nextDueAt else null
+                due ?: time.next(now, 1).firstOrNull()
+            }
             ?.let { "Next: ${words.next(it, now)}" }
     } catch (_: DateTimeException) {
         null
