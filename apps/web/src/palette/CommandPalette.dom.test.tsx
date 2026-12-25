@@ -142,17 +142,20 @@ describe("command palette", () => {
     await waitFor(() => expect(titles()).toEqual(["Side panel", "Terminal"]));
     await user.clear(search);
     await user.paste("MODE");
-    expect(titles()).toEqual([
+    const matches = [
       "Use light mode",
       "Use dark mode",
       "Colour mode…",
       "Switch between light and dark",
       "Colours",
+      "What to show",
       "Agent and model",
       "Permissions",
       "Written by",
-      "Model by API key",
-    ]);
+    ];
+    expect(titles()).toEqual([...matches, "Show all 6"]);
+    await user.click(screen.getByRole("option", { name: "Show all 6" }));
+    expect(titles()).toEqual([...matches, "Model by API key"]);
     await user.clear(search);
     await user.paste("nothing like this");
     expect(titles()).toEqual([]);
