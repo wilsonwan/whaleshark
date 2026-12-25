@@ -415,6 +415,17 @@ test("a server without schedule checks offers update advice and no writes", asyn
   expect(requests()).toEqual([]);
   expect(screen.queryByText("New automation")).toBeNull();
 });
+test("without a project nothing loads under the worktree choice, and with one it does", async () => {
+  const source = createMockSource({ projects: [], sessions: [] });
+  vi.spyOn(source, "listBases").mockReturnValue(new Promise(() => {}));
+  const { user } = renderApp({ source });
+  open();
+  await blank(user);
+  expect(screen.getByLabelText("Run in a new worktree")).toBeTruthy();
+  expect(screen.queryByText("Loading worktree bases…")).toBeNull();
+  act(() => source.put({ projects: [project("p1")] }));
+  expect(await screen.findByText("Loading worktree bases…")).toBeTruthy();
+});
 test("creating a new session uses the offered agent, remote fetch default, hint and local daily zone", async () => {
   const bases = sampleBases();
   bases.defaults.worktreeByDefault = true;
