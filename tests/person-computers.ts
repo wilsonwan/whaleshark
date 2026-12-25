@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { connectionNumbers } from "../apps/desktop/src/server-connection";
@@ -89,12 +96,13 @@ export interface DeviceOptions {
   between?: (server: DesktopServer, machine: string) => DesktopServer;
 }
 
+/** Linux limits the path of a socket to 107 bytes, which a long `TMPDIR` alone can use up. */
+const shortFolderPrefix = "/tmp/ws-run-";
+
 /** A desktop app of the person, with a key and an SSH configuration of its own. */
 export async function startDevice(root: string, name: string, { knows, between }: DeviceOptions) {
   const folder = join(root, name);
-  const run = join(folder, "run");
   mkdirSync(folder);
-  mkdirSync(run, { mode: 0o700 });
   const key = join(folder, "person-key");
   execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", name, "-f", key]);
   const knownHosts = join(folder, "known_hosts");
@@ -128,6 +136,7 @@ export async function startDevice(root: string, name: string, { knows, between }
     })),
   });
   const processes = trackedSpawn();
+  const run = mkdtempSync(shortFolderPrefix);
   const files = new OwnSshFiles(data);
   const prompts = new AskpassServer();
   const links = sshLinks({
@@ -209,6 +218,7 @@ export async function startDevice(root: string, name: string, { knows, between }
       registry.close();
       processes.killAll();
       prompts.close();
+      rmSync(run, { recursive: true, force: true, maxRetries: 5 });
     },
   };
 }
