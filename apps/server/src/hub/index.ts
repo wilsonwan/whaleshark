@@ -180,7 +180,7 @@ export class Hub {
       list,
       changed: () => this.#changed(),
       start: options.startSsh,
-      way: () => this.#member.way && { ...this.#member.way, folder: this.#member.folder },
+      way: () => this.#member.way,
     });
     this.#here = here;
     here.use(this.#hub, this.#keeper.isHub);
@@ -213,7 +213,7 @@ export class Hub {
       clock,
       log,
       changed,
-      way: () => this.#member.way && { ...this.#member.way, folder: this.#member.folder },
+      way: () => this.#member.way,
     });
     this.#reach = { desk, here };
     saved.onKept(reachSetting, () => {
@@ -309,7 +309,7 @@ export class Hub {
         return keeper.isHub;
       },
       canBeJoined: this.#closed === undefined,
-      way: () => this.#member.way && { ...this.#member.way, folder: this.#member.folder },
+      way: () => this.#member.way,
       computerOf: (line) => keeper.computerOf(line),
       isMember: (computer) => keeper.isMember(computer),
     };

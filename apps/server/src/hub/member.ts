@@ -24,6 +24,7 @@ import {
   knownHostsFile,
   type Delivery,
   type Way,
+  type WayToHub,
 } from "./courier.ts";
 import { stands, subjectOf, withWords } from "./notice.ts";
 import { Outbox } from "./outbox.ts";
@@ -117,13 +118,19 @@ export class Member {
     this.#cancel();
   }
 
-  /** How this computer reaches the hub with its key in `folder`, once it joined. */
-  get way(): Way | undefined {
-    return this.#isHub ? undefined : this.#way;
+  /** How this computer reaches the hub with its own key, once it joined. */
+  get way(): WayToHub | undefined {
+    const way = this.#isHub ? undefined : this.#way;
+    if (!way) return undefined;
+    const { user, addresses } = way;
+    return { user, addresses, folder: this.#folder, worked: (at) => this.#worked(way, at) };
   }
 
-  get folder(): string {
-    return this.#folder;
+  /** Puts the address in front, so that the next connection begins there. */
+  #worked(way: Way, address: Way["addresses"][number]): void {
+    if (way !== this.#way || way.addresses[0] === address) return;
+    way.addresses = [address, ...way.addresses.filter((other) => other !== address)];
+    this.#save();
   }
 
   get link(): HubLink | undefined {
@@ -250,15 +257,14 @@ export class Member {
       this.#soon();
       return;
     }
-    const way = this.#way;
+    const { way } = this;
     if (!way || (!notices.length && !this.#untested)) return;
     const running = new AbortController();
     this.#running = running;
-    const [before] = way.addresses;
     let delivery: Delivery;
     try {
       const send = this.#options.deliver ?? deliverOverSsh;
-      delivery = await send(this.#folder, way, notices, running.signal);
+      delivery = await send(way, notices, running.signal);
     } catch (error) {
       if (running.signal.aborted) return;
       log(`Could not hand notices to the hub: ${osReason(error)}`);
@@ -271,7 +277,6 @@ export class Member {
       hubChanged("notices", delivery);
     }
     this.#last = { delivery, at: clock.now() };
-    if (way.addresses[0] !== before) this.#save();
     if (delivery === "taken") {
       this.#failures = 0;
       this.#untested = false;
