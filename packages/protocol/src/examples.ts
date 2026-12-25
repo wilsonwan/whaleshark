@@ -5269,11 +5269,24 @@ const shownDevices = [
     state: "off",
     isStopping: true,
   },
+  {
+    id: "avd:Whaleshark_1a2b3c4d",
+    name: "Tablet",
+    kind: "emulator",
+    platform: "android",
+    version: "17",
+    state: "off",
+    settings: { size: "tablet", version: "17", memory: 4 },
+  },
 ];
 const deviceLists = [
   { tools: "ready", devices: shownDevices },
   { tools: "missing", devices: [] },
-  { tools: "ready", devices: [], emulators: { atOnce: 1, memory: 34359738368 } },
+  {
+    tools: "ready",
+    devices: [],
+    emulators: { atOnce: 1, memory: 34359738368, versions: ["17", "16"] },
+  },
   {
     tools: "ready",
     devices: [],
@@ -5301,6 +5314,18 @@ const deviceExamples = {
     result: [{ device: "emulator-5554" }, { device: "avd:Tall_phone" }],
   },
   "devices.stop": { params: [{ device: "emulator-5554" }], result: [{}] },
+  "devices.create": {
+    params: [
+      { settings: { size: "phone", version: "17" } },
+      { settings: { size: "foldable", version: "16", memory: 6 } },
+    ],
+    result: [{ device: "avd:Whaleshark_1a2b3c4d" }],
+  },
+  "devices.change": {
+    params: [{ device: "avd:Whaleshark_1a2b3c4d", settings: { size: "small", version: "17" } }],
+    result: [{ device: "avd:Whaleshark_1a2b3c4d" }],
+  },
+  "devices.delete": { params: [{ device: "avd:Whaleshark_1a2b3c4d" }], result: [{}] },
   "devices.setAtOnce": { params: [{ count: 2 }], result: [{}] },
   "devices.detach": { params: [{ transfer: 2147483650 }], result: [{}] },
 };

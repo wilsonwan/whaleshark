@@ -12,7 +12,12 @@ import { fileNamesFeature } from "./files.ts";
 import { goingBackFeature } from "./going-back.ts";
 import { conversationSearchFeature } from "./session-search.ts";
 import { deviceInputFeature } from "./device-input.ts";
-import { devicesFeature, deviceStartFeature, deviceUseFeature } from "./devices.ts";
+import {
+  deviceMakeFeature,
+  devicesFeature,
+  deviceStartFeature,
+  deviceUseFeature,
+} from "./devices.ts";
 import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
@@ -84,6 +89,7 @@ export const supportedFeatures: readonly string[] = [
   deviceInputFeature,
   deviceUseFeature,
   deviceStartFeature,
+  deviceMakeFeature,
   fileNamesFeature,
   messageKeysFeature,
   goOnFeature,
@@ -166,6 +172,7 @@ export const androidAppName = "whaleshark-android";
  * `device-input`: it takes touches, keys and text for a device that it shows.
  * `device-use`: it says which agent acts on a device, and takes `devices.giveBack`.
  * `device-start`: it starts and stops emulators, and says so in `DeviceList.emulators`.
+ * `device-make`: it makes, changes and deletes emulators of its own.
  * `file-names`: it says which files the names in a text mean with `files.locate`.
  * `project-places`: it says where projects may come from with `projects.places`, looks up one
  * repository with `forge.repository`, has the setting `projectsFolder`, and asks about trust only
@@ -230,6 +237,7 @@ export const serverFeatures: readonly string[] = [
   deviceInputFeature,
   deviceUseFeature,
   deviceStartFeature,
+  deviceMakeFeature,
   fileNamesFeature,
   goOnFeature,
   projectPlacesFeature,

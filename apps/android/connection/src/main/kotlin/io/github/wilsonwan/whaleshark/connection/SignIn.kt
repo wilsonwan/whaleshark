@@ -25,6 +25,10 @@ internal class SignIn(
     var tookSecret = false
         private set
 
+    /** True once the person had a part in it, so that it cannot be done again without them. */
+    var askedPerson = false
+        private set
+
     private var questions = 0
     private var notices = 0
     private var restartLimit: () -> Unit = {}
@@ -102,6 +106,7 @@ internal class SignIn(
     private fun notice(text: String) {
         if (text.isBlank() || notices == MAX_NOTICES) return
         notices++
+        if (findTailscaleLink(text) != null) askedPerson = true
         prompts.notice(SignInNotice(entry.name, serverText(text), findTailscaleLink(text)))
         restartLimit()
     }
@@ -126,6 +131,7 @@ internal class SignIn(
             val answer =
                 withTimeoutOrNull(limits.signInAnswer) { prompts.answer(question) }
                     ?: signInNeeded()
+            askedPerson = true
             if (!echo) tookSecret = true
             return answer
         } finally {

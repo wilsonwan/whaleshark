@@ -6,6 +6,7 @@ import type {
   DevicePicture,
   DevicePlace,
   EmulatorProblem,
+  EmulatorSettings,
 } from "@whaleshark/protocol";
 import type { ScreenSize } from "./scrcpy-stream.ts";
 
@@ -92,6 +93,8 @@ export interface FoundEmulators {
   problem?: EmulatorProblem;
   /** They run without a graphics card. */
   isSlow?: true;
+  /** The versions of Android for new ones, the newest first. */
+  versions?: string[];
 }
 
 /** Starts and stops the emulators of a platform. */
@@ -102,6 +105,16 @@ export interface PlatformEmulators {
   stop(device: string): Promise<void>;
   /** The bytes of memory that one which is off needs. */
   memoryFor(device: string): number;
+  /** The id that one which this server started has while it is off. */
+  offIdOf(device: string): string | undefined;
+  /** Whether it ended by itself, or does so within that time. False for those of others. */
+  hasCrashed(device: string, withinMs: number): Promise<boolean>;
+  /** Makes one, and resolves with its id. */
+  create(settings: EmulatorSettings): Promise<string>;
+  /** Changes one that is off and that this server made. */
+  change(device: string, settings: EmulatorSettings): Promise<void>;
+  /** Deletes one that is off and that this server made. */
+  delete(device: string): Promise<void>;
   /** Ends those that this server started. */
   close(): Promise<void>;
 }

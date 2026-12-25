@@ -322,6 +322,21 @@ describe("an emulator that an agent needs", () => {
     expect(await starting).toMatchObject({ error: "failed: Tablet did not start." });
   });
 
+  test("tells its agent once that it crashed", async () => {
+    const { devices, call, emulators } = await setupEmulators({}, pixel);
+    await call("device_act", tap);
+    emulators.crashed.add(pixel.id);
+    devices.act = () => Promise.reject(new Error("gone"));
+    const crashed = {
+      error: expect.stringContaining("Pixel 9 stopped by itself. That is a fault"),
+    };
+    expect(await call("device_act", tap)).toMatchObject(crashed);
+    emulators.end(pixel.id);
+    expect(await call("device_act", tap)).toMatchObject({
+      error: "failed: No device is ready. Start an emulator with device_start.",
+    });
+  });
+
   test("is left alone when the person started it", async () => {
     const { call } = await setupEmulators({}, pixel);
     expect(await call("device_stop", {})).toMatchObject({

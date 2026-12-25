@@ -293,6 +293,8 @@ internal constructor(
             )
         } finally {
             lifetime.complete()
+            if (state.value is MachineState.Connected || state.value is MachineState.Incompatible)
+                attacher.forgetSignIn()
             setupSlot.unlock()
         }
     }
@@ -463,11 +465,13 @@ internal constructor(
         } finally {
             commands.cancel()
             session = null
+            attacher.forgetSignIn()
             publish(MachineState.Idle)
         }
     }
 
     private suspend fun rest(rest: Step.Rest): Step = coroutineScope {
+        if (rest.state == MachineState.Idle) attacher.forgetSignIn()
         publish(rest.state, rest.target)
         val wait = launch { delay(rest.wait) }
         val pause = launch { delay(FOREGROUND_PAUSE) }

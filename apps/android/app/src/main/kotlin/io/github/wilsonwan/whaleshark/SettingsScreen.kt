@@ -357,7 +357,11 @@ internal fun ConnectionPage(
                             }
                         else ->
                             Action(
-                                if (refusal.connects) refusal.button else "Try again",
+                                when {
+                                    refusal.connects -> refusal.button
+                                    showsServer -> "Connect again"
+                                    else -> "Try again"
+                                },
                                 "connect",
                                 look = if (showsServer) Look.OUTLINED else Look.FILLED,
                                 onClick = connect,

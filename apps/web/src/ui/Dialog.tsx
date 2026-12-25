@@ -1,8 +1,16 @@
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
-import { useRef, type ReactElement, type ReactNode, type Ref, type RefObject } from "react";
+import {
+  useContext,
+  useRef,
+  type ReactElement,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+} from "react";
 import { cx } from "./classes";
 import { IconButton } from "./IconButton";
+import { OwnWindowBody } from "./own-window-body";
 import { noted, noteReturnedFocus } from "./returned-focus";
 
 type FocusTarget =
@@ -38,6 +46,7 @@ export function DialogFrame({
   "aria-label": ariaLabel,
 }: DialogFrameProps) {
   const opener = useRef<HTMLButtonElement>(null);
+  const container = useContext(OwnWindowBody);
   return (
     <BaseDialog.Root
       open={open}
@@ -48,7 +57,7 @@ export function DialogFrame({
       }}
     >
       {trigger ? <BaseDialog.Trigger ref={opener} render={trigger} /> : null}
-      <BaseDialog.Portal>
+      <BaseDialog.Portal container={container}>
         <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-backdrop backdrop-blur-[6px] transition-opacity duration-(--motion-fast) ease-out data-ending-style:opacity-0 data-starting-style:opacity-0" />
         <BaseDialog.Popup
           ref={ref}

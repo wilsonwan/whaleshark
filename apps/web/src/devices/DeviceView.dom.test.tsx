@@ -504,3 +504,71 @@ test("a computer that cannot run emulators says what helps", async () => {
   await at.changed({ tools: "ready", devices: [], emulators });
   screen.getByText("There is no emulator on this computer yet");
 });
+
+test("an emulator of our own is made, changed and deleted from the list", async () => {
+  const at = await start(["devices", "device-use", "device-start", "device-make"]);
+  await openTab(at.user);
+  const emulators = { atOnce: 1, memory: 32 * 1024 ** 3, versions: ["17", "16"] };
+  const show = (...devices: Device[]) => at.changed({ tools: "ready", devices, emulators });
+  const press = (name: string) => at.user.click(screen.getByRole("button", { name }));
+  const last = (method: string) => at.requests(method).at(-1)?.params;
+  const answer = (method: "devices.create" | "devices.start" | "devices.change", device: string) =>
+    act(async () => {
+      at.fake.replyTo(method, result({ device }));
+      await flush();
+    });
+  await at.list({ tools: "ready", devices: [], emulators });
+  await press("New emulator");
+  await screen.findByRole("dialog", { name: "New emulator" });
+  await press("Tablet");
+  await press("16");
+  await press("4 GB");
+  await press("Create and start");
+  const settings = { size: "tablet", version: "16", memory: 4 } as const;
+  expect(last("devices.create")).toEqual({ settings });
+  await answer("devices.create", "avd:Own");
+  expect(last("devices.start")).toEqual({ device: "avd:Own" });
+  await answer("devices.start", tablet.id);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  const own: Device = { ...tablet, name: "Tablet", state: "starting", settings };
+  await show(own, { ...pixel, id: "avd:Pixel_9", state: "off" });
+  expect(screen.queryByRole("button", { name: "Settings of Pixel 9" })).toBeNull();
+  await press("Settings of Tablet");
+  await screen.findByRole("dialog", { name: "Tablet" });
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+  await press("Automatic");
+  screen.getByText("Tablet starts again with the new settings.");
+  expect(screen.queryByText(/With another Android/)).toBeNull();
+  await press("17");
+  screen.getByText(/With another Android it starts empty/);
+  await press("Save");
+  expect(last("devices.change")).toEqual({
+    device: tablet.id,
+    settings: { size: "tablet", version: "17" },
+  });
+  await answer("devices.change", tablet.id);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  await show({ ...own, state: "off", id: "avd:Own" });
+  await press("Settings of Tablet");
+  await screen.findByRole("dialog", { name: "Tablet" });
+  await press("Delete");
+  screen.getByText("Delete Tablet with the apps and data on it?");
+  expect(at.requests("devices.delete")).toEqual([]);
+  await press("Delete");
+  expect(last("devices.delete")).toEqual({ device: "avd:Own" });
+  await act(async () => {
+    at.fake.replyTo("devices.delete", {
+      outcome: "error",
+      connection: 1,
+      code: "failed",
+      message: "This emulator is not there any more.",
+    } as never);
+    await flush();
+  });
+  expect(screen.getByRole("alert").textContent).toBe("This emulator is not there any more.");
+  await press("Keep");
+  await press("Cancel");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});

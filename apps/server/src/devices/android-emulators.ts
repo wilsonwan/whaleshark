@@ -1,12 +1,21 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { constants, existsSync, readdirSync } from "node:fs";
-import { access } from "node:fs/promises";
+import { access, statfs } from "node:fs/promises";
 import { createServer } from "node:net";
-import type { EmulatorProblem } from "@whaleshark/protocol";
+import { totalmem } from "node:os";
+import { dirname } from "node:path";
+import {
+  maxEmulatorVersions,
+  type EmulatorProblem,
+  type EmulatorSettings,
+} from "@whaleshark/protocol";
 import type { SessionClock } from "../timeline.ts";
 import { avdFolder, readAvds, type Avd } from "./android-avds.ts";
 import { findEmulator, type Environment } from "./android-tools.ts";
-import type { DeviceNotes, GraphicsWay } from "./device-notes.ts";
+import { readImages, type SystemImage } from "./android-images.ts";
+import type { DeviceNotes } from "./device-notes.ts";
+import { GraphicsWays, type GraphicsWay } from "./graphics-ways.ts";
+import { OwnAvds } from "./own-avds.ts";
 import { DeviceRefused, type FoundEmulators, type PlatformEmulators } from "./platform.ts";
 
 const lookAgainMs = 5_000;
@@ -27,9 +36,9 @@ export const offId = ({ name }: Avd) => `${offPrefix}${name}`;
 /** What decides whether and how emulators run on a computer. */
 export interface EmulatorComputer {
   problem(): Promise<EmulatorProblem | undefined>;
-  /** The ways to draw, the best first. */
-  graphics: readonly [GraphicsWay, GraphicsWay];
   isSlow: boolean;
+  /** In bytes, on the disk that holds a folder. */
+  freeDisk(folder: string): Promise<number>;
 }
 
 export async function kvmProblem(path = "/dev/kvm"): Promise<EmulatorProblem | undefined> {
@@ -59,9 +68,11 @@ export function thisComputer(): EmulatorComputer {
       if (!isSupported) return "unsupported";
       return isLinux ? kvmProblem() : undefined;
     },
-    // The emulator's `host` way ends it within minutes on the drivers of NVIDIA for Linux.
-    graphics: hasNvidia ? ["swangle", "host"] : ["host", "swangle"],
     isSlow: isLinux && !hasNvidia && !hasGraphicsCard(),
+    freeDisk: async (folder) => {
+      const { bavail, bsize } = await statfs(folder);
+      return bavail * bsize;
+    },
   };
 }
 
@@ -71,6 +82,7 @@ export interface AndroidEmulatorsOptions {
   clock: SessionClock;
   log: (line: string) => void;
   notes: DeviceNotes;
+  ownAvds: string;
   computer?: EmulatorComputer;
   /** Runs a command on a device. */
   run(serial: string, command: string): Promise<unknown>;
@@ -89,6 +101,9 @@ interface Own {
   ended: Promise<void>;
 }
 
+/** Its memory would else be written to the disk after a crash, and it ends only after that. */
+const withoutCore = 'ulimit -c 0; exec "$@"';
+const sdkOf = (program: string) => dirname(dirname(program));
 const portOf = (serial: string) => Number(serial.slice("emulator-".length));
 
 function isFree(port: number): Promise<boolean> {
@@ -99,11 +114,18 @@ function isFree(port: number): Promise<boolean> {
   });
 }
 
-/** The emulators in the person's Android folder. It never changes or removes one. */
+/**
+ * The emulators in the person's Android folder, of which it never changes or removes one, and those
+ * that this server made.
+ */
 export class AndroidEmulators implements PlatformEmulators {
   readonly #options: AndroidEmulatorsOptions;
   readonly #computer: EmulatorComputer;
   readonly #own = new Map<number, Own>();
+  readonly #ownAvds: OwnAvds;
+  readonly #graphics: GraphicsWays;
+  /** Those that ended by themselves, until the next one has their id. */
+  readonly #crashed = new Set<string>();
   /** How each ended the last time, by its name, when nobody asked for that. */
   readonly failures = new Map<string, "start" | "run">();
   /** Those of others that were told to stop, each with what waits for its end. */
@@ -114,17 +136,28 @@ export class AndroidEmulators implements PlatformEmulators {
   #program: string | undefined;
   #problem: EmulatorProblem | undefined;
   #changed: () => void = () => {};
+  #images: readonly SystemImage[] = [];
+  #looks = 0;
+  #latestLook = Promise.resolve();
   avds: readonly Avd[] = [];
 
   constructor(options: AndroidEmulatorsOptions) {
     this.#options = options;
     this.#computer = options.computer ?? thisComputer();
+    this.#ownAvds = new OwnAvds(options.ownAvds, totalmem(), (folder) =>
+      this.#computer.freeDisk(folder),
+    );
+    this.#graphics = new GraphicsWays(options.notes, options.clock, options.log);
   }
 
   get found(): FoundEmulators | undefined {
     const problem = this.#problem;
     if (!this.#program && problem !== "unsupported") return undefined;
-    return { ...(problem && { problem }), ...(this.#computer.isSlow && { isSlow: true }) };
+    return {
+      ...(problem && { problem }),
+      ...(this.#computer.isSlow && { isSlow: true }),
+      versions: this.#images.map(({ version }) => version).slice(0, maxEmulatorVersions),
+    };
   }
 
   /** Calls `changed` after each change to what the getters here give, until the returned function. */
@@ -148,17 +181,26 @@ export class AndroidEmulators implements PlatformEmulators {
     };
   }
 
-  async look(): Promise<void> {
+  /** Resolves once the getters here give what is there now, or later. */
+  look(): Promise<void> {
+    return (this.#latestLook = this.#look(++this.#looks));
+  }
+
+  async #look(turn: number): Promise<void> {
     const { environment, home } = this.#options;
     const env = await environment();
-    const [program, problem, avds] = await Promise.all([
+    const [program, problem, avds, own] = await Promise.all([
       findEmulator(env, home),
       this.#computer.problem(),
       readAvds(avdFolder(env, home)),
+      this.#ownAvds.read(),
     ]);
+    const images = program ? await readImages(sdkOf(program)) : [];
+    if (turn !== this.#looks) return this.#latestLook;
+    this.#images = images;
     this.#program = program;
     this.#problem = problem;
-    this.avds = program ? avds : [];
+    this.avds = program ? [...avds, ...own] : [];
   }
 
   /** Those that this server started and that still run. */
@@ -198,9 +240,8 @@ export class AndroidEmulators implements PlatformEmulators {
     if (!program) throw new DeviceRefused("This computer has no program that runs emulators.");
     const env = await this.#options.environment();
     const port = await this.#freePort();
-    const { graphics } = this.#options.notes.values;
     this.failures.delete(avd.name);
-    this.#spawn({ program, env, avd, port, way: graphics ?? this.#computer.graphics[0] }, false);
+    this.#spawn({ program, env, avd, port, way: this.#graphics.next() }, false);
     this.#changed();
     return `emulator-${port}`;
   }
@@ -211,6 +252,41 @@ export class AndroidEmulators implements PlatformEmulators {
     await this.#stopOther(device);
   }
 
+  offIdOf(device: string): string | undefined {
+    const own = this.#own.get(portOf(device));
+    return own && offId(own.avd);
+  }
+
+  async hasCrashed(device: string, withinMs: number): Promise<boolean> {
+    const own = this.#own.get(portOf(device));
+    if (own && !own.isStopping) await this.#within(own.ended, withinMs);
+    return this.#crashed.has(device);
+  }
+
+  async create(settings: EmulatorSettings): Promise<string> {
+    const name = await this.#ownAvds.create(settings, this.#imageOf(settings), this.#titles());
+    await this.look();
+    this.#changed();
+    return `${offPrefix}${name}`;
+  }
+
+  async change(device: string, settings: EmulatorSettings): Promise<void> {
+    const avd = this.#findOwn(device);
+    const titles = this.#titles().filter((title) => title !== avd.title);
+    await this.#ownAvds.change(avd, settings, this.#imageOf(settings), titles);
+    this.failures.delete(avd.name);
+    await this.look();
+    this.#changed();
+  }
+
+  async delete(device: string): Promise<void> {
+    const { name } = this.#findOwn(device);
+    await this.#ownAvds.delete(name);
+    this.failures.delete(name);
+    await this.look();
+    this.#changed();
+  }
+
   async close(): Promise<void> {
     await Promise.all([...this.#own.values()].map((own) => this.#end(own, closeMs)));
   }
@@ -219,6 +295,25 @@ export class AndroidEmulators implements PlatformEmulators {
     const avd = this.avds.find((each) => offId(each) === device);
     if (!avd) throw new DeviceRefused("This emulator is not there any more.");
     return avd;
+  }
+
+  #findOwn(device: string): Avd {
+    const avd = this.#find(device);
+    if (!avd.settings)
+      throw new DeviceRefused("Whaleshark did not make this emulator, so it leaves it as it is.");
+    if (this.own.some((each) => each.avd.name === avd.name))
+      throw new DeviceRefused("This emulator runs. Stop it first.");
+    return avd;
+  }
+
+  #imageOf({ version }: EmulatorSettings): SystemImage {
+    const image = this.#images.find((each) => each.version === version);
+    if (!image) throw new DeviceRefused(`This computer does not have Android ${version}.`);
+    return image;
+  }
+
+  #titles(): string[] {
+    return this.avds.map(({ title }) => title);
   }
 
   async #freePort(): Promise<number> {
@@ -235,9 +330,15 @@ export class AndroidEmulators implements PlatformEmulators {
   ): void {
     const { clock, log } = this.#options;
     const { program, env, avd, port, way } = start;
+    const sdk = sdkOf(program);
+    const serial = `emulator-${port}`;
     const child = spawn(
-      program,
+      "/bin/sh",
       [
+        "-c",
+        withoutCore,
+        "sh",
+        program,
         "-avd",
         avd.name,
         "-port",
@@ -250,7 +351,10 @@ export class AndroidEmulators implements PlatformEmulators {
         "-no-metrics",
         "-no-snapshot",
       ],
-      { env: env as NodeJS.ProcessEnv, stdio: "ignore" },
+      {
+        env: { ...env, ANDROID_AVD_HOME: avd.folder, ANDROID_HOME: sdk, ANDROID_SDK_ROOT: sdk },
+        stdio: "ignore",
+      },
     );
     let hasEnded = () => {};
     const own: Own = {
@@ -269,6 +373,7 @@ export class AndroidEmulators implements PlatformEmulators {
       ended: new Promise((resolve) => (hasEnded = resolve)),
     };
     this.#own.set(port, own);
+    this.#crashed.delete(serial);
     const end = (code: number | null, signal: NodeJS.Signals | null) => {
       if (this.#own.get(port) !== own) return;
       this.#own.delete(port);
@@ -277,29 +382,19 @@ export class AndroidEmulators implements PlatformEmulators {
       if (!own.isStopping) {
         if (code !== 0)
           log(`An emulator with the graphics ${way} ended by itself: ${signal ?? `code ${code}`}`);
-        const next = isCrash ? this.#takeNextWay(way) : undefined;
+        const next = isCrash ? this.#graphics.afterCrash(way) : undefined;
         if (next && !own.hasBooted && !hasTakenNextWay) this.#spawn({ ...start, way: next }, true);
-        else if (isCrash || !own.hasBooted)
+        else if (isCrash || !own.hasBooted) {
           this.failures.set(avd.name, own.hasBooted ? "run" : "start");
+          this.#crashed.add(serial);
+        }
       }
-      const serial = `emulator-${port}`;
       if (this.#running.has(serial) && !this.#own.has(port)) this.#gone.add(serial);
       hasEnded();
       this.#changed();
     };
     child.once("error", () => end(1, null));
     child.once("exit", end);
-  }
-
-  #takeNextWay(way: GraphicsWay): GraphicsWay {
-    const [first, second] = this.#computer.graphics;
-    const next = way === first ? second : first;
-    try {
-      this.#options.notes.set({ graphics: next });
-    } catch (error) {
-      this.#options.log(`Could not remember the graphics: ${(error as Error).message}`);
-    }
-    return next;
   }
 
   async #stopOwn(own: Own): Promise<void> {

@@ -113,6 +113,7 @@ describe("client connection", () => {
           "device-input",
           "device-use",
           "device-start",
+          "device-make",
           "file-names",
           "message-keys",
           "go-on",

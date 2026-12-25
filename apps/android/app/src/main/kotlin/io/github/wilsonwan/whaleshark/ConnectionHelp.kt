@@ -53,6 +53,7 @@ internal enum class StepMark {
     PASSED,
     FAILED,
     CHECKING,
+    INSTALLING,
     NOT_CHECKED,
 }
 
@@ -72,6 +73,11 @@ internal data class HelpResult(
                 state is MachineState.Incompatible -> HelpStep.VERSION
                 else -> null
             }
+
+    val lacksServer: Boolean
+        get() =
+            failed == HelpStep.INSTALL &&
+                (best?.failure as? AttachResult.NotInstalled)?.reason == NotInstalledReason.Missing
 
     fun mark(step: HelpStep): StepMark {
         val failed = failed ?: return StepMark.PASSED
@@ -162,7 +168,7 @@ internal fun stepAdvice(result: HelpResult, entry: MachineEntry): String {
         HelpStep.INSTALL ->
             if ((failure as? AttachResult.NotInstalled)?.reason == NotInstalledReason.Old)
                 said(ConnectionRefusal.SERVER_OLD)
-            else said(ConnectionRefusal.NOT_INSTALLED) + " Set it up from the connection page."
+            else said(ConnectionRefusal.NOT_INSTALLED)
         HelpStep.SERVER ->
             when (failure) {
                 AttachResult.NotRunning ->
@@ -234,11 +240,21 @@ internal class ConnectionHelp(
     var log by mutableStateOf("")
         private set
 
+    private var lines = emptyList<String>()
+
+    /** The server that the last check did not find is there now and answers as [state]. */
+    fun arrived(state: MachineState.Connected) {
+        val last = result?.takeIf { !running && it.failed == HelpStep.INSTALL } ?: return
+        val done = last.copy(best = last.best?.copy(failed = null, failure = null), state = state)
+        result = done
+        log = helpLog(done, lines)
+    }
+
     suspend fun run(state: () -> MachineState?) {
         if (running) return
         running = true
-        val lines = mutableListOf<String>()
-        val record = ConnectionLog { synchronized(lines) { lines += it } }
+        val heard = mutableListOf<String>()
+        val record = ConnectionLog { synchronized(heard) { heard += it } }
         try {
             val phone = network()
             val checks = mutableListOf<AddressCheck>()
@@ -251,7 +267,8 @@ internal class ConnectionHelp(
             val best = checks.maxByOrNull { it.passed }
             val done = HelpResult(phone, best, checks - listOfNotNull(best).toSet(), state())
             result = done
-            log = helpLog(done, synchronized(lines) { lines.toList() })
+            lines = synchronized(heard) { heard.toList() }
+            log = helpLog(done, lines)
         } finally {
             running = false
         }
@@ -259,13 +276,59 @@ internal class ConnectionHelp(
 }
 
 @Composable
-internal fun ConnectionHelpPage(machine: Machine, back: (() -> Unit)?, connect: () -> Unit) {
+internal fun ConnectionHelpPage(
+    machine: Machine,
+    dialogs: ServerDialogs,
+    back: (() -> Unit)?,
+    connect: () -> Unit,
+) {
     val app = LocalContext.current.applicationContext as? WhalesharkApp ?: return
     val help = remember(machine.entry) { app.connectionHelp(machine.entry) }
     val state = machine.state()
     val latest by rememberUpdatedState(state)
     LaunchedEffect(help) { help.open { latest } }
-    ConnectionHelpContent(machine.entry, help, back, connect) { help.again { latest } }
+    LaunchedEffect(state, help.result) {
+        if (state is MachineState.Connected) help.arrived(state)
+    }
+    val panel = machine.server
+    val view = panel?.let { key(it) { it.view() } }
+    ConnectionHelpContent(
+        machine.entry,
+        help,
+        back,
+        connect,
+        installs = view?.installing == true,
+        install = {
+            if (panel != null && view != null)
+                InstallFromHelp(machine.name, state, panel, view, dialogs, connect)
+        },
+    ) {
+        help.again { latest }
+    }
+}
+
+/** An app that has not found out itself that the server is missing connects first. */
+@Composable
+private fun InstallFromHelp(
+    name: String,
+    state: MachineState?,
+    panel: ServerPanel,
+    view: ServerView,
+    dialogs: ServerDialogs,
+    connect: () -> Unit,
+) {
+    val modifier = Modifier.padding(start = 60.dp, end = 20.dp, bottom = 12.dp)
+    if (view.installsNext(state)) return InstallHere(name, panel, view, dialogs, modifier)
+    Action(
+        "Install",
+        "install-next",
+        modifier,
+        enabled = state !is MachineState.Connecting,
+        look = Look.FILLED,
+    ) {
+        panel.want()
+        connect()
+    }
 }
 
 @Composable
@@ -274,6 +337,8 @@ private fun ConnectionHelpContent(
     help: ConnectionHelp,
     back: (() -> Unit)?,
     connect: () -> Unit,
+    installs: Boolean,
+    install: @Composable () -> Unit,
     again: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -288,6 +353,8 @@ private fun ConnectionHelpContent(
                         help.running ->
                             if (step == HelpStep.ONLINE) StepMark.CHECKING else StepMark.NOT_CHECKED
                         result == null -> StepMark.NOT_CHECKED
+                        installs && step == HelpStep.INSTALL && result.failed == step ->
+                            StepMark.INSTALLING
                         else -> result.mark(step)
                     }
                 StepRow(stepTitle(step, entry, result?.best), mark, step)
@@ -306,6 +373,8 @@ private fun ConnectionHelpContent(
                         { it.entry.id == entry.id },
                         Modifier.padding(start = 60.dp, end = 20.dp, bottom = 12.dp),
                     )
+                if (step == HelpStep.INSTALL && !help.running && result?.lacksServer == true)
+                    install()
             }
             if (help.running)
                 Text(
@@ -330,7 +399,7 @@ private fun ConnectionHelpContent(
                     "Check again",
                     "help-again",
                     enabled = !help.running,
-                    look = Look.FILLED,
+                    look = if (result?.lacksServer == true) Look.OUTLINED else Look.FILLED,
                     onClick = again,
                 )
                 if (result?.failed == HelpStep.IDENTITY || result?.failed == HelpStep.SIGN_IN)
@@ -367,6 +436,8 @@ private fun StepRow(title: String, mark: StepMark, step: HelpStep) {
                 Triple(LineIcons.circleX, colors[ColorTokens.statusError], "Fails here")
             StepMark.CHECKING ->
                 Triple(LineIcons.circleDot, colors[ColorTokens.statusWorking], "Checking")
+            StepMark.INSTALLING ->
+                Triple(LineIcons.circleDot, colors[ColorTokens.statusWorking], "Installing")
             StepMark.NOT_CHECKED ->
                 Triple(LineIcons.circle, colors[ColorTokens.textMuted], "Not checked")
         }

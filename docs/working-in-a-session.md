@@ -304,14 +304,19 @@ that computer is somewhere else.
 5. Choose **Open in a window of its own** to put the device beside other programs. It stays there
    when you go to another session. **Back beside the conversation** brings it back.
 
-The list has the emulators that Android Studio or its tools made on that computer. Whaleshark never
-changes or removes one. They start without a window on that computer. One runs at a time, as each needs
+The list has the emulators that Android Studio or its tools made on that computer, and those that you
+made here. Whaleshark never changes or removes one of Android Studio. Emulators start without a window on that computer. One runs at a time, as each needs
 4 to 5 GB of memory. **Emulators at once** below the list allows two or three. One for which there is
 no room waits until another one stops, and the list says for which.
 
 An emulator that you started, here or in another program, runs until you stop it. One that an agent
 started stops when nobody has used or watched it for 30 minutes, or when another one needs its place.
 Those that were started here also stop with the server.
+
+Press **New emulator** for one of a size, a version of Android and an amount of memory that you
+choose. The list has the versions whose system images are in the Android SDK of that computer. The
+button beside such an emulator opens its settings, where you can also delete it. Another version of
+Android begins empty: the apps and data on it are deleted.
 
 Emulators need a computer with macOS, or with Linux and an Intel or AMD processor. If Linux keeps them
 locked, the list shows the command that unlocks them.

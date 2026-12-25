@@ -174,3 +174,51 @@ describe("the end of an emulator", () => {
     expect(emulators.isClosed).toBe(true);
   });
 });
+
+describe("an emulator of the server's own", () => {
+  const settings = { size: "phone", version: "17" } as const;
+  const smaller = { ...settings, size: "small" } as const;
+
+  test("is made only where that is possible", async () => {
+    const { starts, emulators, platform, row } = await setup();
+    await expect(starts.create(settings)).rejects.toThrow("cannot make emulators");
+    emulators.found = { versions: ["17"] };
+    platform.tell();
+    expect(row(await starts.create(settings))).toMatchObject({ state: "off", settings });
+  });
+
+  test("stops for new settings and starts again, and one that is off stays off", async () => {
+    const { starts, emulators, platform, row } = await setup();
+    emulators.found = { versions: ["17"] };
+    platform.tell();
+    const made = await starts.create(settings);
+    expect(await starts.change(made, smaller)).toBe(made);
+    expect(emulators.asked).toEqual([`change ${made}`]);
+    const { device } = await starts.start(made);
+    const stop = emulators.stop.bind(emulators);
+    emulators.stop = async (id) => {
+      await stop(id);
+      emulators.end(id);
+    };
+    const again = await starts.change(device, settings);
+    expect(emulators.asked.slice(1)).toEqual([
+      `start ${made}`,
+      `stop ${device}`,
+      `change ${made}`,
+      `start ${made}`,
+    ]);
+    expect(row(again)).toMatchObject({ state: "starting", settings });
+    await starts.delete(again);
+    expect(emulators.asked.at(-1)).toBe(`delete ${made}`);
+    expect(row(made)).toBeUndefined();
+  });
+
+  test("is the only one that is changed or deleted", async () => {
+    const { starts, emulators } = await setup(pixel);
+    for (const id of [pixel.id, tablet.id]) {
+      await expect(starts.change(id, settings)).rejects.toThrow("did not make this emulator");
+      await expect(starts.delete(id)).rejects.toThrow("did not make this emulator");
+    }
+    expect(emulators.asked).toEqual([]);
+  });
+});

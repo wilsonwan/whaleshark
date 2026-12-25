@@ -13,6 +13,9 @@ export type DeviceHandlers = Pick<
   | "devices.start"
   | "devices.stop"
   | "devices.setAtOnce"
+  | "devices.create"
+  | "devices.change"
+  | "devices.delete"
   | "devices.detach"
 >;
 
@@ -57,6 +60,16 @@ export function createDeviceHandlers(devices: Devices): DeviceHandlers {
     },
     "devices.setAtOnce": ({ count }) => {
       devices.starts.setAtOnce(count);
+      return {};
+    },
+    "devices.create": async ({ settings }) => ({
+      device: await answered(devices.starts.create(settings)),
+    }),
+    "devices.change": async ({ device, settings }) => ({
+      device: await answered(devices.starts.change(device, settings)),
+    }),
+    "devices.delete": async ({ device }) => {
+      await answered(devices.starts.delete(device));
       return {};
     },
     "devices.detach": ({ transfer }, call) => {

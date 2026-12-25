@@ -1,9 +1,12 @@
+import { useState } from "react";
 import type { Device, DeviceList, DeviceUse } from "@whaleshark/protocol";
-import { Smartphone } from "lucide-react";
+import { Plus, SlidersHorizontal, Smartphone } from "lucide-react";
 import { TitleText, type Session } from "../sessions";
+import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { Row } from "../ui/Row";
-import { EmulatorButtons, StopQuestion, useEmulator } from "./EmulatorRow";
+import { EmulatorDialog } from "./EmulatorDialog";
+import { EmulatorButtons, TestingOnIt, useEmulator } from "./EmulatorRow";
 import { EmulatorLimit, EmulatorsProblem } from "./Emulators";
 import type { DevicePort } from "./source";
 import { useDeviceUser, type DeviceUser } from "./use";
@@ -89,12 +92,15 @@ function DeviceRow({
   list,
   userOf,
   choose,
+  edit,
 }: {
   port: DevicePort;
   device: Device;
   list: DeviceList;
   userOf: UserOf;
   choose: (device: string) => void;
+  /** Opens its settings. */
+  edit: () => void;
 }) {
   const { id, name, state, kind, use, waitsFor } = device;
   const doing = useEmulator(port, device, choose);
@@ -107,7 +113,9 @@ function DeviceRow({
         title={<Revealed text={name} />}
         detail={
           doing.isAsking && use ? (
-            <StopQuestion user={userOf(use)} />
+            <span className="text-appr-badge-fg">
+              <TestingOnIt user={userOf(use)} /> Stop it?
+            </span>
           ) : waitsFor ? (
             <Waits blocker={list.devices.find((each) => each.id === waitsFor)} userOf={userOf} />
           ) : (
@@ -118,7 +126,16 @@ function DeviceRow({
         end={
           list.emulators &&
           kind === "emulator" && (
-            <EmulatorButtons device={device} doing={doing} canStart={!list.emulators.problem} />
+            <>
+              {device.settings && !device.isStopping && (
+                <IconButton
+                  label={`Settings of ${name}`}
+                  icon={<SlidersHorizontal />}
+                  onClick={edit}
+                />
+              )}
+              <EmulatorButtons device={device} doing={doing} canStart={!list.emulators.problem} />
+            </>
           )
         }
       />
@@ -129,6 +146,14 @@ function DeviceRow({
       )}
     </li>
   );
+}
+
+/** The device, or how it was before it stopped or was deleted while its settings show. */
+function useLastFound(devices: Device[], id: string | undefined): Device | undefined {
+  const found = devices.find((device) => device.id === id);
+  const [last, setLast] = useState(found);
+  if (found && found !== last) setLast(found);
+  return found ?? (last?.id === id ? last : undefined);
 }
 
 export function DeviceRows({
@@ -145,12 +170,17 @@ export function DeviceRows({
   choose: (device: string) => void;
 }) {
   const userOf = useDeviceUser(session);
+  const [form, setForm] = useState<{ number: number; isOpen: boolean; id?: string }>();
+  const edit = (id?: string) =>
+    setForm((last) => ({ number: (last?.number ?? 0) + 1, isOpen: true, ...(id && { id }) }));
+  const edited = useLastFound(list.devices, form?.id);
   const { tools, devices, emulators } = list;
   if (tools === "missing")
     return <Nothing title={`There are no Android tools on ${computer} yet`} />;
   if (tools === "failed")
     return <Nothing title={`The Android tools on ${computer} do not answer`} />;
-  if (!devices.length && !emulators?.problem)
+  const canMake = !emulators?.problem && (emulators?.versions?.length ?? 0) > 0;
+  if (!devices.length && !emulators?.problem && !canMake)
     return emulators ? (
       <Nothing
         title={`There is no emulator on ${computer} yet`}
@@ -168,9 +198,33 @@ export function DeviceRows({
       {devices.length > 0 && (
         <ul aria-label="Devices">
           {devices.map((device) => (
-            <DeviceRow key={device.id} {...{ port, device, list, userOf, choose }} />
+            <DeviceRow
+              key={device.id}
+              {...{ port, device, list, userOf, choose }}
+              edit={() => edit(device.id)}
+            />
           ))}
         </ul>
+      )}
+      {canMake && (
+        <Row
+          className="min-h-13"
+          icon={<Plus aria-hidden />}
+          title="New emulator"
+          onClick={() => edit()}
+        />
+      )}
+      {form && (
+        <EmulatorDialog
+          key={form.number}
+          port={port}
+          versions={emulators?.versions ?? []}
+          device={form.id === undefined ? undefined : edited}
+          user={edited?.use && userOf(edited.use)}
+          choose={choose}
+          isOpen={form.isOpen}
+          close={() => setForm({ ...form, isOpen: false })}
+        />
       )}
       {emulators && !emulators.problem && (
         <EmulatorLimit port={port} emulators={emulators} computer={computer} />
