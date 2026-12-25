@@ -149,6 +149,7 @@ import { headAfter, headBefore, type Turns } from "./going-back/heads.ts";
 import type { FolderFiles, Plan } from "./going-back/folder-files.ts";
 import { PointsError } from "./going-back/file-points.ts";
 import { PointStore, type Head, type TurnPoint, type WentBack } from "./going-back/store.ts";
+import { CutOffStore, cutOffNotice, cutOffPrompt, forgetAfterMs, goOnAfterMs } from "./cut-off.ts";
 import { copyTitle, filesNewerNote } from "./going-back/words.ts";
 import { firstTitle, prefix } from "./session-title.ts";
 import type { CleanUpResult } from "./title-queue.ts";
@@ -389,7 +390,7 @@ interface ModeChange {
 type GivenInput =
   | {
       kind: "message";
-      automatic?: "limit-reset" | "schedule" | "job-ended" | "watch";
+      automatic?: "limit-reset" | "schedule" | "job-ended" | "watch" | "restart";
       watch?: WatchDelivery;
       automaticId?: string;
       accepted?: () => void;
@@ -434,6 +435,8 @@ interface Turn {
   point?: ConversationPoint;
   /** The files may be newer than what the agent knows after its conversation went back. */
   filesNewer: boolean;
+  /** What a restart cut off, for an agent that is told with the message of someone else. */
+  cutOff?: string;
   /** The go-backs the agent was told of in this turn, by the queued message that told it or `start`. */
   told: Map<string, GoBack[]>;
   run?: { id: string; seq: number; time: number };
@@ -569,6 +572,10 @@ interface Live {
   /** What asks from the background. */
   beside?: RestingScope;
   background: SessionBackground;
+  /** Runs until what ended in the background is no longer written down. */
+  forgetTimer?: unknown;
+  /** How much of what runs in the background is written down. */
+  keptBackground?: number;
   /** When a turn last ended that the agent did not begin by itself. */
   restedAt?: number;
   /** The agent began the turn that ended last by itself. */
@@ -643,6 +650,8 @@ const mayChangeFiles = ({ kind, tool }: ReportedContent): boolean =>
 export class Sessions implements ToolSessions {
   readonly pages: Pages;
   readonly #points: PointStore;
+  readonly #cutOff: CutOffStore;
+  #goOnTimer: unknown;
   readonly usage: UsageHistory;
   #waiting = new Set<(id: string) => void>();
   #starts = new Map<string, number[]>();
@@ -887,6 +896,7 @@ export class Sessions implements ToolSessions {
     this.#options = options;
     this.#store = new SessionStore(options.db);
     this.#points = new PointStore(options.db);
+    this.#cutOff = new CutOffStore(options.db);
     this.#restingLines = new RestingLines(options.db);
     this.#clock = options.clock ?? systemSessionClock;
     this.#continues = new ContinueTimer(
@@ -941,9 +951,11 @@ export class Sessions implements ToolSessions {
 
   /**
    * Settles every session stored as `working` or `needs-you`, whose turn a server stop or crash
-   * cut, as interrupted, each in its own transaction. Nothing resumes on its own.
+   * cut, as interrupted, each in its own transaction. None of them resumes on its own. A session
+   * that rested while a subagent of it worked is told later, by `goOnAfterRestart`.
    */
   recover(): void {
+    this.#cutOff.load();
     for (const { id: sessionId } of this.#store.interrupted()) {
       const record = this.#store.session(sessionId)!;
       const now = this.#clock.now();
@@ -977,8 +989,12 @@ export class Sessions implements ToolSessions {
         if (record.parent) {
           const parent = this.#store.session(record.parent)!;
           const title = oneLine(record.title, subagentLimits.name);
-          const text = `Subagent "${title}" (${record.id}) was interrupted. Use subagent_read to read its result.`;
-          this.#recoverNotice(parent, text, now);
+          if (parent.state === "done" && !parent.parent && parent.archivedAt === null)
+            this.#cutOff.addChild(parent.id, record.id, title);
+          else {
+            const text = `Subagent "${title}" (${record.id}) was interrupted. Use subagent_read to read its result.`;
+            this.#recoverNotice(parent, text, now);
+          }
         }
         returned = this.#store.steersToFront(record.id);
       });
@@ -2223,6 +2239,7 @@ export class Sessions implements ToolSessions {
     }
     if (turn === undefined) {
       live.background.clear();
+      this.#keepBackground(live, true);
       await this.#closeAgent(live, "the user stopped what it ran in the background");
       this.#put(live);
       return {};
@@ -2960,12 +2977,14 @@ export class Sessions implements ToolSessions {
     this.#continues.close();
     const scheduledWork = this.#schedules?.close();
     this.#clock.clearTimeout(this.#wakeTimer);
+    this.#clock.clearTimeout(this.#goOnTimer);
     const closing: Promise<void>[] = [this.#titles.close()];
     for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()]) {
       for (const request of live.turn?.requests.values() ?? [])
         if (request.kind === "approval" && "settle" in request) request.settle();
       closing.push(this.#closeWithLastItems(live));
       if (live.turn?.stop) this.#clock.clearTimeout(live.turn.stop.timer);
+      this.#clock.clearTimeout(live.forgetTimer);
       this.#guard(() => live.timeline.flushAll());
       this.#guard(() => this.#writeContext(live));
       this.#dispose(live);
@@ -3114,6 +3133,59 @@ export class Sessions implements ToolSessions {
     inTransaction(this.#options.db, () => this.#store.updateSession(next));
     live.record = next;
     this.#put(live);
+  }
+
+  /** Lets the sessions go on that rested while something of their agent ran before the restart. */
+  goOnAfterRestart(): void {
+    if (!this.#cutOff.sessions.length) return;
+    this.#goOnTimer = this.#clock.setTimeout(() => {
+      for (const id of this.#cutOff.sessions) this.#goOn(id).catch(this.#escalate);
+    }, goOnAfterMs);
+  }
+
+  #goesOn(id: string): boolean {
+    const record = this.#sessions.get(id)?.record;
+    return (
+      record?.state === "done" &&
+      !record.parent &&
+      (!record.worktree || record.worktree.state === "ready") &&
+      this.#adapters.has(record.agent) &&
+      !this.#cutOff.wentOn(id)
+    );
+  }
+
+  async #goOn(id: string): Promise<void> {
+    try {
+      while (!this.#closed) {
+        const claim = this.#claims.get(id);
+        if (claim) {
+          await claim.done;
+          continue;
+        }
+        if (!this.#goesOn(id)) return;
+        const retry = await this.inWorktree(id, () => {
+          if (this.#closed) return false;
+          if (this.#claims.has(id)) return true;
+          const works = this.#cutOff.left(id);
+          if (!works || !this.#goesOn(id)) return false;
+          const live = this.#get(id);
+          this.#startTurn(
+            live,
+            this.adapter(live.record.agent),
+            { kind: "message", text: cutOffPrompt(works), automatic: "restart", attachments: [] },
+            { lastActivity: this.#clock.now() },
+          );
+          this.#options.log(
+            `Session ${id} goes on, because the restart cut its background work off`,
+          );
+          return false;
+        });
+        if (!retry) return;
+      }
+    } catch (error) {
+      if (!(error instanceof MethodError)) throw error;
+      this.#options.log(`Session ${id} did not go on after the restart: ${error.code}`);
+    }
   }
 
   cancelContinues() {
@@ -4029,6 +4101,7 @@ export class Sessions implements ToolSessions {
         }
         if (turn.filesNewer && !input.text.startsWith("/"))
           prompt = filesNewerNote + "\n\n" + prompt;
+        if (turn.cutOff !== undefined) prompt = turn.cutOff + "\n\n" + prompt;
         const taker = opened;
         await turn.record.step("send_message", async () =>
           taker.startTurn(prompt, this.#handed(input.attachments)),
@@ -4686,7 +4759,25 @@ export class Sessions implements ToolSessions {
     );
     const runs = live.background.running.length > 0;
     if (ran !== runs && live.idleTimer !== undefined) this.#startIdle(live);
+    this.#keepBackground(live);
     this.#put(live);
+  }
+
+  /** Writes down what runs, at once when there is more of it, and after a while when it ended. */
+  #keepBackground(live: Live, atOnce = false): void {
+    if (this.#closed) return;
+    this.#clock.clearTimeout(live.forgetTimer);
+    live.forgetTimer = undefined;
+    const running = live.background.running.length;
+    const save = () => {
+      live.forgetTimer = undefined;
+      live.keptBackground = live.background.running.length;
+      this.#cutOff.save(live.record.id, live.background.running);
+    };
+    const kept = live.keptBackground ?? 0;
+    if (!running && !kept) return;
+    if (atOnce || running >= kept) return save();
+    live.forgetTimer = this.#clock.setTimeout(() => this.#guard(save), forgetAfterMs);
   }
 
   #cancelIdle(live: Live): void {
@@ -4702,6 +4793,8 @@ export class Sessions implements ToolSessions {
     this.#options.log(`Closed the agent of session ${live.record.id}: ${reason}`);
     if (live.record.archivedAt === null)
       this.#noteEnded(live, `Ended what ran in the background, because ${reason}`);
+    live.background.clear();
+    this.#keepBackground(live, true);
     await this.#closeWithLastItems(live);
   }
 
@@ -4755,6 +4848,7 @@ export class Sessions implements ToolSessions {
     this.#endScope(live, "replacement");
     this.#endScope(live, "beside");
     live.background.clear();
+    this.#keepBackground(live);
     live.adapter = undefined;
     live.generation++;
     for (const cancel of live.stoppingSubagents.values()) cancel();
@@ -5079,6 +5173,7 @@ export class Sessions implements ToolSessions {
     const parent = next.parent ? this.#get(next.parent) : undefined;
     live.timeline.beginTurn();
     let run: Turn["run"];
+    let cutOff: string | undefined;
     Timeline.commitAll(parent ? [live.timeline, parent.timeline] : [live.timeline], () => {
       if (cut) {
         Object.assign(next, this.#cut(live, cut, true), { state: next.state });
@@ -5090,6 +5185,17 @@ export class Sessions implements ToolSessions {
       if (parent)
         run = parent.timeline.startChild(next.id, this.#childItem(live, parent, next.title), now);
       if (entry !== undefined) this.#store.removeEntry(live.record.id, entry);
+      const left = this.#cutOff.left(next.id);
+      const goesOn = input.kind === "message" && input.automatic === "restart";
+      const told = left && input.kind === "message" && (goesOn || !input.text.startsWith("/"));
+      if (told) {
+        const notice = { kind: "notice", text: cutOffNotice(left) } as const;
+        const starts = goesOn && ({ startsTurn: true } as const);
+        const { seq } = live.timeline.addNow(randomUUID(), { ...notice, ...starts }, now);
+        if (goesOn) firstSeq = seq;
+        else cutOff = cutOffPrompt(left);
+      }
+      this.#cutOff.turnBegins(next.id, { goesOn, told: !!told });
       if (input.kind === "own") {
         const text = live.secrets.scrub(ownTurnText(input.after));
         const notice = { kind: "notice", text, startsTurn: true } as const;
@@ -5137,7 +5243,7 @@ export class Sessions implements ToolSessions {
             if (entry) this.#releaseWatch(live, entry, firstSeq);
             else input.watch?.accepted(undefined, firstSeq);
           }
-        } else {
+        } else if (input.automatic !== "restart") {
           if (!entry && !input.origin) this.#resetWatch(live);
           live.timeline.withSender(input.origin?.session ?? null, () =>
             live.timeline.addUser(
@@ -5179,6 +5285,7 @@ export class Sessions implements ToolSessions {
       workingSince: now,
       told: new Map(),
       filesNewer: next.wentBack?.filesNewer === true,
+      cutOff,
       record: new TurnRecord({
         session: live.record.id,
         project: live.record.project,
@@ -6404,6 +6511,7 @@ const automaticCauses = {
   schedule: "schedule",
   "job-ended": "job",
   watch: "watch",
+  restart: "restart",
 } as const;
 
 function causeOf(input: TurnInput) {

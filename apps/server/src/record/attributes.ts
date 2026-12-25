@@ -203,6 +203,7 @@ export const attributes = {
     "watch",
     "limit_reset",
     "background",
+    "restart",
     "session",
   ]),
   "whaleshark.turn.new_process": flag,
@@ -242,6 +243,7 @@ export const attributes = {
   ]),
   "db.collection.name": one([
     "attachments",
+    "background_work",
     "favorite_models",
     "forge_seen",
     "guest_links",

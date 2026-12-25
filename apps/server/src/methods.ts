@@ -1004,6 +1004,7 @@ function serverHandlers(
   sessions.pages.start();
   sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
+  sessions.goOnAfterRestart();
   parts.onStop(async () => {
     awake?.stop();
     browser.close();
