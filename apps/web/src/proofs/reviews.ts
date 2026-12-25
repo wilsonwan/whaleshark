@@ -22,6 +22,8 @@ const textOf = (note: Note) => note.words.read().text.trim();
 export class Review {
   #notes: readonly Note[] = [];
   #chosen: Note | undefined;
+  #sending = false;
+  #failure: string | null = null;
   #last = 0;
   #listeners = new Set<() => void>();
 
@@ -36,7 +38,18 @@ export class Review {
   /** The note whose box is open. */
   chosen = () => this.#chosen;
 
+  isSending = () => this.#sending;
+
+  failure = () => this.#failure;
+
+  setSending(sending: boolean, failure: string | null = null) {
+    this.#failure = failure;
+    this.#sending = sending;
+    this.#announce();
+  }
+
   mark(mark: Mark): Note | undefined {
+    if (this.#sending) return undefined;
     this.#chosen = undefined;
     this.#dropEmpty();
     if (this.#notes.length >= maxNotes) return undefined;
@@ -56,12 +69,14 @@ export class Review {
   }
 
   choose(note: Note | undefined) {
+    if (this.#sending) return;
     this.#chosen = this.#notes.find(({ id }) => id === note?.id);
     this.#dropEmpty();
     this.#announce();
   }
 
   remove({ id }: Note) {
+    if (this.#sending) return;
     this.#notes = this.#notes.filter((note) => note.id !== id);
     if (this.#chosen?.id === id) this.#chosen = undefined;
     this.#announce();
@@ -108,5 +123,7 @@ export const resetReviews = () => reviews.clear();
 export function useReview(review: Review) {
   const notes = useSyncExternalStore(review.subscribe, review.notes);
   const chosen = useSyncExternalStore(review.subscribe, review.chosen);
-  return { notes, chosen };
+  const isSending = useSyncExternalStore(review.subscribe, review.isSending);
+  const failure = useSyncExternalStore(review.subscribe, review.failure);
+  return { notes, chosen, isSending, failure };
 }

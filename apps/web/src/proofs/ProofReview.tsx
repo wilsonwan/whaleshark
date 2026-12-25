@@ -60,6 +60,7 @@ function NoteRow({
         label={`Remove note ${number}`}
         icon={<X />}
         className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+        disabled={review.isSending()}
         onClick={() => review.remove(note)}
       />
     </li>
@@ -83,10 +84,8 @@ export function ProofReview({
   const connection = useConnection();
   const { steer, images } = useCapabilities(source, session.agent);
   const review = useMemo(() => reviewOf(session.id, item.proof), [session.id, item.proof]);
-  const { notes, chosen } = useReview(review);
+  const { notes, chosen, isSending, failure } = useReview(review);
   const [side, setSide] = useState<"before" | "after">("after");
-  const [isSending, setSending] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
   const { shows, title, advice } = item;
   const blocked =
     connection.source === "server" && !connection.live
@@ -102,26 +101,30 @@ export function ProofReview({
     review.choose(note);
   }
   async function deliver() {
-    setFailure(null);
-    setSending(true);
-    const delivery = agentRunning(session) ? (steer ? "steer" : "queue") : "start";
-    const isNoted = review.written().length > 0;
-    const problem = isNoted
-      ? await sendNotes(
-          source,
-          { session: session.id, title, review },
-          { delivery, takesPictures: images },
-        )
-      : await source
-          .send(session.id, takenMessage(title), delivery)
-          .then((outcome) => (outcome.ok ? null : outcome.failure.message));
-    setSending(false);
-    if (problem !== null) return setFailure(problem);
-    review.clear();
-    close();
-    onSent?.(isNoted);
+    let problem: string | null = null;
+    review.setSending(true);
+    try {
+      const delivery = agentRunning(session) ? (steer ? "steer" : "queue") : "start";
+      const isNoted = review.written().length > 0;
+      problem = isNoted
+        ? await sendNotes(
+            source,
+            { session: session.id, title, review },
+            { delivery, takesPictures: images },
+          )
+        : await source
+            .send(session.id, takenMessage(title), delivery)
+            .then((outcome) => (outcome.ok ? null : outcome.failure.message));
+      if (problem !== null) return;
+      review.clear();
+      close();
+      onSent?.(isNoted);
+    } finally {
+      review.setSending(false, problem);
+    }
   }
   function send() {
+    if (review.isSending()) return;
     const spoken = review.notes().find((note) => activeRecording(note.words));
     if (spoken) return finishBeforeSend(spoken.words, session.agent, send);
     review.choose(undefined);

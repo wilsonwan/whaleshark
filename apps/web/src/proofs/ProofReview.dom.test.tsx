@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
+import { agentWith, deferred } from "../test/agents";
 import { resetToolTabs } from "../test/app";
 import { startApp } from "../test/devices";
 import { flush, result } from "../test/server";
@@ -125,18 +126,86 @@ test("marks are numbered, changed and removed, and stay while the review is clos
   expect(rows()).toEqual(["Another colour1"]);
 });
 
+async function acceptPictures(at: Awaited<ReturnType<typeof start>>, wait?: Promise<void>) {
+  await act(async () => {
+    while (at.fake.waiting().includes("agents.list")) {
+      at.fake.replyTo("agents.list", result({ agents: [agentWith("fake", { images: true })] }));
+      await flush();
+    }
+  });
+  at.fake.upload.mockImplementation(async ({ name }) => {
+    await wait;
+    const attachment = {
+      id: name.replace(".jpg", ""),
+      name,
+      kind: "image",
+      mediaType: "image/jpeg",
+      size: 3,
+    };
+    return result({ attachment });
+  });
+}
+
+async function reopenDuringUpload() {
+  const at = await start();
+  const upload = deferred<void>();
+  await acceptPictures(at, upload.promise);
+  const send = () => review().getByRole("button", { name: "Send my notes" });
+  await at.open();
+  await at.mark(50, 50);
+  await at.user.type(box(), "Bigger digits");
+  await at.user.click(send());
+  await waitFor(() => expect(at.fake.upload).toHaveBeenCalledOnce());
+  await at.user.click(review().getByRole("button", { name: "Close" }));
+  await at.open();
+  return { at, upload, send };
+}
+
+test("a reopened review shows a delivery error until retry", async () => {
+  const { at, upload, send } = await reopenDuringUpload();
+  await act(async () => {
+    upload.resolve();
+    await flush();
+  });
+  await waitFor(() => expect(at.requests("sessions.send")).toHaveLength(1));
+  await act(async () => {
+    at.fake.replyTo("sessions.send", { outcome: "error", code: "failed", message: "No." });
+    await flush();
+  });
+  expect(review().getByRole("alert").textContent).not.toBe("");
+  expect(rows()).toEqual(["Bigger digits1"]);
+  await at.user.click(send());
+  expect(review().getByRole("alert").textContent).toBe("");
+});
+
+test("reopening during upload keeps the notes locked until delivery", async () => {
+  const { at, upload, send } = await reopenDuringUpload();
+  expect(send().getAttribute("aria-disabled")).toBe("true");
+  await at.user.click(send());
+  await at.mark(100, 20);
+  await at.user.click(review().getByRole("button", { name: "Remove note 1" }));
+  await at.user.click(review().getByRole("button", { name: "Note 1" }));
+  expect(review().queryByRole("textbox")).toBeNull();
+  expect(rows()).toEqual(["Bigger digits1"]);
+  await act(async () => {
+    upload.resolve();
+    await flush();
+  });
+  await waitFor(() => expect(at.requests("sessions.send")).toHaveLength(1));
+  expect(send().getAttribute("aria-disabled")).toBe("true");
+  await act(async () => {
+    at.fake.replyTo("sessions.send", result({ outcome: "started" }));
+    await flush();
+  });
+  await at.open();
+  await at.mark(100, 20);
+  await at.user.type(box(), "Next");
+  expect(rows()).toEqual(["Next1"]);
+});
+
 test("all notes go out as one message, each with its picture, and stay when that fails", async () => {
   const at = await start(comparison);
-  at.fake.upload.mockImplementation(
-    async ({ name }: { name: string }) =>
-      result({
-        id: name.replace(".jpg", ""),
-        name,
-        kind: "image",
-        mediaType: "image/jpeg",
-        size: 3,
-      }) as never,
-  );
+  await acceptPictures(at);
   await at.open();
   await at.mark(50, 50);
   await at.user.type(box(), "Bigger digits{Enter}");
@@ -154,6 +223,9 @@ test("all notes go out as one message, each with its picture, and stay when that
     return at.requests("sessions.send")[0]!.params as { text: string };
   };
   const { text } = await send();
+  expect(at.requests("sessions.send")[0]!.params).toMatchObject({
+    attachments: ["note-1", "note-2"],
+  });
   expect(text).toContain("Notes on “Pairing a phone”");
   expect(text).toContain(
     "1. (in the picture after, 25% from the left and 50% from the top)\nBigger",
@@ -185,19 +257,22 @@ test("a mark on a video stops it, and its note goes back to that moment", async 
   const at = await start(video);
   expect(card().textContent).toContain("Video · 0:18");
   await at.open();
-  const [asked] = at.requests("proofs.video");
-  const { transfer } = asked!.params as { transfer: number };
-  await act(async () => {
-    at.fake.frame({
-      machine: "local",
-      connection: 1,
-      kind: "data",
-      transfer,
-      bytes: new Uint8Array(3),
+  async function download() {
+    const [asked] = at.requests("proofs.video");
+    const { transfer } = asked!.params as { transfer: number };
+    await act(async () => {
+      at.fake.frame({
+        machine: "local",
+        connection: 1,
+        kind: "data",
+        transfer,
+        bytes: new Uint8Array(3),
+      });
+      at.fake.replyTo("proofs.video", result({}));
+      await flush();
     });
-    at.fake.replyTo("proofs.video", result({}));
-    await flush();
-  });
+  }
+  await download();
   const time = await review().findByRole("slider", { name: "Time" });
   expect(review().getByText("The phone looks for the computer.")).toBeTruthy();
   fireEvent.change(time, { target: { value: "11000" } });
@@ -210,8 +285,18 @@ test("a mark on a video stops it, and its note goes back to that moment", async 
   fireEvent.change(time, { target: { value: "2000" } });
   expect(review().queryByRole("button", { name: "Note 1" })).toBeNull();
   await at.user.click(review().getByRole("button", { name: "Go to note 1, at 0:11" }));
-  expect(Math.floor(Number((time as HTMLInputElement).value) / 1000)).toBe(11);
+  const markedAt = Number((time as HTMLInputElement).value) / 1000;
+  expect(Math.floor(markedAt)).toBe(11);
   expect((box() as HTMLTextAreaElement).value).toBe("Bigger digits");
+  await at.user.click(review().getByRole("button", { name: "Close" }));
+  await at.open();
+  expect(review().getByLabelText("Loading video")).toBeTruthy();
+  await download();
+  const reopened = review().getByLabelText("Pairing a phone") as HTMLVideoElement;
+  expect(reopened.currentTime).toBe(markedAt);
+  reopened.currentTime = 0;
+  fireEvent.loadedMetadata(reopened);
+  expect(reopened.currentTime).toBe(markedAt);
 });
 
 test("a proof that is not kept any more says so and opens nothing", async () => {
