@@ -30,8 +30,7 @@ interface Going {
 
 const still: Going = { busy: false };
 const states = new WeakMap<SessionSource, Map<string, Going>>();
-/** The words that going back put into the box. */
-const words = new WeakMap<SessionSource, Map<string, string>>();
+const restored = new WeakMap<SessionSource, Map<string, ReturnType<typeof putBack>>>();
 const listeners = new Set<() => void>();
 
 const read = (source: SessionSource, session: string) => states.get(source)?.get(session) ?? still;
@@ -85,11 +84,10 @@ export const goBack = (source: SessionSource, session: string, message: Message)
     (files) => source.goBack(session, message.id, files),
     () => {
       const draft = sessionDraft(source, session);
-      const earlier = words.get(source)?.get(session);
+      const earlier = restored.get(source)?.get(session);
       if (earlier !== undefined) takeOut(draft, earlier);
-      putBack(draft, message);
-      const of = words.get(source) ?? new Map<string, string>();
-      words.set(source, of.set(session, message.text));
+      const of = restored.get(source) ?? new Map<string, ReturnType<typeof putBack>>();
+      restored.set(source, of.set(session, putBack(draft, message)));
       focusComposer(session, "end");
     },
   );
@@ -101,8 +99,8 @@ export const undoGoBack = (source: SessionSource, session: string) =>
     "undo",
     (files) => source.undoGoBack(session, files),
     () => {
-      const put = words.get(source)?.get(session);
-      words.get(source)?.delete(session);
+      const put = restored.get(source)?.get(session);
+      restored.get(source)?.delete(session);
       if (put !== undefined) takeOut(sessionDraft(source, session), put);
       focusComposer(session);
     },

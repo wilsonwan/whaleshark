@@ -1,6 +1,6 @@
 import { maxSessionQueue } from "@whaleshark/protocol";
 import { useCallback, useEffect, useState } from "react";
-import { useSource, type QueueEntry, type Session } from "../sessions";
+import { connectionId, useConnection, useSource, type QueueEntry, type Session } from "../sessions";
 
 export interface Queue {
   entries: readonly QueueEntry[];
@@ -18,11 +18,13 @@ type Change = (entries: readonly QueueEntry[]) => readonly QueueEntry[];
  */
 export function useQueue(session: Session) {
   const source = useSource();
+  const connection = connectionId(useConnection());
   const [queue, setQueue] = useState<Queue>(nothing);
   const [reads, setReads] = useState(0);
   const { id } = session;
   const { version } = session.queue;
   useEffect(() => {
+    if (connection === null) return;
     let current = true;
     void source.queue(id).then((outcome) => {
       if (!current) return;
@@ -35,7 +37,7 @@ export function useQueue(session: Session) {
     return () => {
       current = false;
     };
-  }, [source, id, version, reads]);
+  }, [source, connection, id, version, reads]);
   const expect = useCallback(
     (change: Change) =>
       setQueue((before) => ({ ...before, entries: change(before.entries).slice() })),

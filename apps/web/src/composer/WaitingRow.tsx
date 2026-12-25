@@ -232,7 +232,7 @@ export function EditedRow({
           if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
-            onCancel();
+            if (!saving) onCancel();
           } else if (event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
             save();

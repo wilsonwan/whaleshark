@@ -162,6 +162,7 @@ export function HeldMessages({
                   aria-describedby={ids + key}
                   className="flex min-h-7 min-w-0 flex-1 cursor-text items-center rounded-row text-left"
                   onClick={() => {
+                    if (editing) loseEdit({ failure: unsavedText });
                     written.current = mine.text;
                     setEditing(mine);
                   }}
