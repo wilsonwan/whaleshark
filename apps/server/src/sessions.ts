@@ -466,6 +466,8 @@ interface Turn {
   startedIn?: AdapterSession;
   /** What an agent of an earlier turn was given and has not reacted to yet. */
   untaken?: GivenInput;
+  /** What the person wants done instead of what they denied, when their no ends the turn. */
+  instead?: string;
   /** The agent began it by itself. */
   own: boolean;
   suggestion?: string;
@@ -2436,6 +2438,7 @@ export class Sessions implements ToolSessions {
       ...(instead !== undefined && !follows && { instead }),
     });
     const key = "key" in request ? request.key : undefined;
+    const stopped = "denyStops" in request && request.denyStops ? live.turn : undefined;
     queueMicrotask(() => {
       if (key === undefined) return;
       try {
@@ -2450,7 +2453,9 @@ export class Sessions implements ToolSessions {
           `Cannot hand the answer to request ${request.id} of session ${live.record.id} to its agent: ${errorKind(error)}`,
         );
       }
-      if (follows) this.#sendInstead(live, instead);
+      if (!follows) return;
+      if (stopped && live.turn === stopped) stopped.instead = instead;
+      else this.#sendInstead(live, instead);
     });
     return {};
   }
@@ -4446,6 +4451,7 @@ export class Sessions implements ToolSessions {
       background,
       folder,
       more,
+      denyStops,
     }: Extract<AdapterEvent, { type: "request" }>,
   ): void {
     if (!live.turn && live.switching.has("mode") && live.adapter?.replacesProcessOnModeChange)
@@ -4498,6 +4504,7 @@ export class Sessions implements ToolSessions {
         key,
         form: answerForm(details),
         ...(details.kind === "question" && personOnly && { personOnly }),
+        ...(denyStops && { denyStops }),
       },
       next,
     );
@@ -5127,7 +5134,9 @@ export class Sessions implements ToolSessions {
           next.id,
           live.secrets.scrub("Work was not moved because the turn did not finish normally."),
         );
-    } else if (outcome.kind === "done" && !this.#stopping.has(next.id)) this.#drain(live);
+    } else if (outcome.kind !== "stopped" && turn.instead !== undefined && !this.#closed)
+      this.#sendInstead(live, turn.instead);
+    else if (outcome.kind === "done" && !this.#stopping.has(next.id)) this.#drain(live);
   }
 
   #cleanPair(live: Live, parent: Live, text: string) {

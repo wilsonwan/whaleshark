@@ -2071,6 +2071,26 @@ describe("requests", () => {
     });
   });
 
+  test.each([
+    { ended: "interrupted", turns: ["go", "Use the packages we have"] },
+    { ended: "stopped", turns: ["go"] },
+  ] as const)(
+    "what to do instead of a denial that ends the turn waits for that end: $ended",
+    async ({ ended, turns }) => {
+      const { id, sessions, report, last, answer, requestId } = await asking({});
+      report({ type: "request", key: "r", details: approval(), denyStops: true });
+      const instead = "Use the packages we have";
+      answer(requestId(), { kind: "approval", choice: "no", instead });
+      await tick();
+      expect(last().answers).toEqual([{ key: "r", answer: { kind: "approval", choice: "no" } }]);
+      expect(last().turns).toEqual(["go"]);
+      if (ended === "stopped") void sessions.stop({ session: id });
+      report({ type: "turn-ended", outcome: "interrupted" });
+      await tick();
+      expect(last().turns).toEqual(turns);
+    },
+  );
+
   describe("requests the server drops", () => {
     test.each([
       [

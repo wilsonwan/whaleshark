@@ -156,6 +156,27 @@ describe("Codex approvals", () => {
     h.answer(deny);
     expect(h.sent).toEqual([{ id: 1, result: { decision: "decline" } }]);
   });
+  test("without a decline, a no cancels, and the card says that this stops the turn", () => {
+    const h = setup();
+    const amendment = { acceptWithExecpolicyAmendment: { execpolicy_amendment: ["pwd"] } };
+    const fields = { command: "pwd", availableDecisions: ["accept", amendment, "cancel"] };
+    h.ask(commandApproval, fields);
+    expect(h.prompt()).toMatchObject({
+      choices: [
+        { id: "allow-once", label: "Allow once", allows: true, reach: "once" },
+        { id: "deny", label: "Deny and stop", allows: false },
+      ],
+    });
+    expect(h.open()[0]).toMatchObject({ denyStops: true });
+    h.answer(deny);
+    expect(h.sent).toEqual([{ id: 1, result: { decision: "cancel" } }]);
+  });
+  test("without a decline, a yes allows once", () => {
+    const h = setup();
+    h.ask(commandApproval, { command: "pwd", availableDecisions: ["accept", "cancel"] });
+    h.answer(allow);
+    expect(h.sent).toEqual([{ id: 1, result: { decision: "accept" } }]);
+  });
   test("acceptForSession alone with decline is an honest pair", () => {
     const h = setup();
     h.ask(commandApproval, { availableDecisions: ["acceptForSession", "decline"] });
@@ -164,7 +185,8 @@ describe("Codex approvals", () => {
     expect(h.sent).toEqual([{ id: 1, result: { decision: "acceptForSession" } }]);
   });
   test.each([
-    [commandApproval, { availableDecisions: ["accept", "cancel"] }],
+    [commandApproval, { availableDecisions: ["accept"] }],
+    [commandApproval, { availableDecisions: ["accept", { acceptWithExecpolicyAmendment: {} }] }],
     [commandApproval, { availableDecisions: [{ applyNetworkPolicyAmendment: {} }, "decline"] }],
     [commandApproval, { command: "x".repeat(65537) }],
     [commandApproval, { command: "x\u0000" }],
