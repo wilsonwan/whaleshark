@@ -32,6 +32,11 @@ import { useVideo } from "./use-video";
 
 type Video = Extract<ProofShows, { kind: "video" }>;
 
+function syncPicture(picture: HTMLVideoElement | null, film: Film) {
+  const time = film.state().time / 1000;
+  if (picture && picture.currentTime !== time) picture.currentTime = time;
+}
+
 export function VideoStage({
   session,
   item,
@@ -107,15 +112,17 @@ export function VideoStage({
 
   function seek(to: number) {
     film.seek(to);
-    if (picture.current) picture.current.currentTime = film.state().time / 1000;
+    syncPicture(picture.current, film);
   }
   const chosenAt = chosen?.at;
   useEffect(() => {
-    if (chosenAt === undefined || film.state().time === chosenAt) return;
-    film.pause();
-    film.seek(chosenAt);
-    if (picture.current) picture.current.currentTime = chosenAt / 1000;
-  }, [film, chosenAt, chosen?.id]);
+    if (chosenAt === undefined) return;
+    if (film.state().time !== chosenAt) {
+      film.pause();
+      film.seek(chosenAt);
+    }
+    syncPicture(picture.current, film);
+  }, [film, chosenAt, chosen?.id, url]);
 
   function toggle() {
     if (isPlaying) return film.pause();
@@ -172,6 +179,7 @@ export function VideoStage({
             playsInline
             preload="auto"
             src={read.url}
+            onLoadedMetadata={({ currentTarget }) => syncPicture(currentTarget, film)}
             onError={() => setCannotPlay(true)}
             className="block max-h-[100cqh] max-w-[100cqw] rounded-row"
           />
