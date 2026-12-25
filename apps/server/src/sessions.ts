@@ -149,7 +149,16 @@ import { headAfter, headBefore, type Turns } from "./going-back/heads.ts";
 import type { FolderFiles, Plan } from "./going-back/folder-files.ts";
 import { PointsError } from "./going-back/file-points.ts";
 import { PointStore, type Head, type TurnPoint, type WentBack } from "./going-back/store.ts";
-import { CutOffStore, cutOffNotice, cutOffPrompt, forgetAfterMs, goOnAfterMs } from "./cut-off.ts";
+import {
+  type CutOff,
+  CutOffStore,
+  cutOffNotice,
+  cutOffPrompt,
+  forgetAfterMs,
+  goOnAfterMs,
+  goOnWithinMs,
+  unansweredMessage,
+} from "./cut-off.ts";
 import { copyTitle, filesNewerNote } from "./going-back/words.ts";
 import { firstTitle, prefix } from "./session-title.ts";
 import type { CleanUpResult } from "./title-queue.ts";
@@ -652,6 +661,8 @@ export class Sessions implements ToolSessions {
   readonly #points: PointStore;
   readonly #cutOff: CutOffStore;
   #goOnTimer: unknown;
+  /** The holds that show the sessions as working until they go on after a restart. */
+  #goOnHolds = new Map<string, Live["hold"]>();
   readonly usage: UsageHistory;
   #waiting = new Set<(id: string) => void>();
   #starts = new Map<string, number[]>();
@@ -951,8 +962,7 @@ export class Sessions implements ToolSessions {
 
   /**
    * Settles every session stored as `working` or `needs-you`, whose turn a server stop or crash
-   * cut, as interrupted, each in its own transaction. None of them resumes on its own. A session
-   * that rested while a subagent of it worked is told later, by `goOnAfterRestart`.
+   * cut, as interrupted, each in its own transaction. `goOnAfterRestart` lets those go on that may.
    */
   recover(): void {
     this.#cutOff.load();
@@ -986,10 +996,20 @@ export class Sessions implements ToolSessions {
         });
         if (record.wentBack)
           this.#points.setWentBack(record.id, { ...record.wentBack, sent: false });
+        if (
+          record.reference !== undefined &&
+          record.pendingHandover === undefined &&
+          !compactions.includes("manual")
+        )
+          this.#cutOff.setTurn(
+            record.id,
+            record.state === "needs-you" || this.#cutOff.isStopping(record.id) ? "told" : "goes-on",
+          );
         if (record.parent) {
           const parent = this.#store.session(record.parent)!;
           const title = oneLine(record.title, subagentLimits.name);
-          if (parent.state === "done" && !parent.parent && parent.archivedAt === null)
+          const hears = parent.state === "done" || this.#cutOff.left(parent.id)?.turn !== undefined;
+          if (hears && !parent.parent && parent.archivedAt === null)
             this.#cutOff.addChild(parent.id, record.id, title);
           else {
             const text = `Subagent "${title}" (${record.id}) was interrupted. Use subagent_read to read its result.`;
@@ -2253,6 +2273,7 @@ export class Sessions implements ToolSessions {
       const done = new Promise<void>((settled) => (resolve = settled));
       const timer = this.#clock.setTimeout(() => this.#stopTimedOut(live, turn), stopTimeoutMs);
       turn.stop = { done, resolve, timer };
+      this.#cutOff.setTurn(live.record.id, "stopping");
       try {
         live.adapter?.interrupt();
       } catch (error) {
@@ -3135,18 +3156,41 @@ export class Sessions implements ToolSessions {
     this.#put(live);
   }
 
-  /** Lets the sessions go on that rested while something of their agent ran before the restart. */
+  /** Lets the sessions go on whose turn, or what ran in the background, the restart cut off. */
   goOnAfterRestart(): void {
-    if (!this.#cutOff.sessions.length) return;
+    const ids = this.#cutOff.sessions.filter((id) => this.#goesOn(id));
+    if (!ids.length) return;
+    for (const id of ids) {
+      if (this.#cutOff.left(id)?.turn === undefined) continue;
+      this.setHold(id, {
+        reason: "Goes on after a restart",
+        until: this.#clock.now() + goOnAfterMs + goOnWithinMs,
+      });
+      this.#goOnHolds.set(id, this.#get(id).hold);
+    }
     this.#goOnTimer = this.#clock.setTimeout(() => {
-      for (const id of this.#cutOff.sessions) this.#goOn(id).catch(this.#escalate);
+      for (const id of ids)
+        this.#goOn(id)
+          .finally(() => this.#endGoOnHold(id))
+          .catch(this.#escalate);
     }, goOnAfterMs);
+  }
+
+  #endGoOnHold(id: string): void {
+    const hold = this.#goOnHolds.get(id);
+    this.#goOnHolds.delete(id);
+    const live = this.#find(id);
+    if (hold && live?.hold === hold) this.#endHold(live);
   }
 
   #goesOn(id: string): boolean {
     const record = this.#sessions.get(id)?.record;
+    const left = this.#cutOff.left(id);
     return (
-      record?.state === "done" &&
+      record !== undefined &&
+      (left?.turn === "goes-on"
+        ? record.state === "stopped"
+        : record.state === "done" && !!left?.works.length) &&
       !record.parent &&
       (!record.worktree || record.worktree.state === "ready") &&
       this.#adapters.has(record.agent) &&
@@ -3166,17 +3210,18 @@ export class Sessions implements ToolSessions {
         const retry = await this.inWorktree(id, () => {
           if (this.#closed) return false;
           if (this.#claims.has(id)) return true;
-          const works = this.#cutOff.left(id);
-          if (!works || !this.#goesOn(id)) return false;
+          const left = this.#cutOff.left(id);
+          if (!left || !this.#goesOn(id)) return false;
           const live = this.#get(id);
+          const text = cutOffPrompt(left, this.#unanswered(id, left));
           this.#startTurn(
             live,
             this.adapter(live.record.agent),
-            { kind: "message", text: cutOffPrompt(works), automatic: "restart", attachments: [] },
+            { kind: "message", text, automatic: "restart", attachments: [] },
             { lastActivity: this.#clock.now() },
           );
           this.#options.log(
-            `Session ${id} goes on, because the restart cut its background work off`,
+            `Session ${id} goes on, because the restart cut off ${left.turn ? "its turn" : "its background work"}`,
           );
           return false;
         });
@@ -3186,6 +3231,13 @@ export class Sessions implements ToolSessions {
       if (!(error instanceof MethodError)) throw error;
       this.#options.log(`Session ${id} did not go on after the restart: ${error.code}`);
     }
+  }
+
+  /** The message that began the turn, when the restart may have come before the agent had it. */
+  #unanswered(id: string, { turn }: CutOff): string | undefined {
+    if (!turn) return;
+    const { bodies } = this.#store.page(id);
+    return unansweredMessage(bodies.map((body) => JSON.parse(body) as { kind?: string }));
   }
 
   cancelContinues() {
@@ -5318,6 +5370,7 @@ export class Sessions implements ToolSessions {
     if (cancelled && input.kind === "message" && input.automatic !== "limit-reset")
       this.#continues.schedule();
     this.#put(live);
+    this.#endGoOnHold(live.record.id);
     if (input.kind === "own") {
       turn.startedIn = live.adapter;
       return;
@@ -6476,6 +6529,7 @@ export class Sessions implements ToolSessions {
     if (hold === undefined) return;
     this.#clock.clearTimeout(hold.timer);
     live.hold = undefined;
+    this.#cutOff.staysCut(live.record.id);
     void this.#closeAgent(live, "the user stopped it while it was held");
     const next: SessionRecord = { ...live.record, state: "stopped", limit: undefined };
     inTransaction(this.#options.db, () => this.#store.updateSession(next));

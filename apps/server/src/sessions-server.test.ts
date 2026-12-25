@@ -25,6 +25,7 @@ import {
   databaseAtVersion,
   dataDir,
   folder,
+  goesOn,
   kinds,
   known,
   start,
@@ -321,7 +322,7 @@ describe("on a server of its own", () => {
     expect(states(again, session)).toEqual([]);
     const snapshot = await again.client.call("directory.subscribe", {});
     const entity = snapshot.entities.find((each) => each.kind === "session" && each.id === session);
-    expect(entity?.data).toMatchObject({ state: "stopped" });
+    expect(entity?.data).toMatchObject({ state: "working", hold: goesOn });
     const items = known(await timeline(again, session));
     expect(kinds(items)).toEqual(["user", "agent", "turn-end"]);
     expect(items[1]).toMatchObject({ streaming: false });
@@ -329,7 +330,13 @@ describe("on a server of its own", () => {
     checkOrder(items);
 
     expect(await turn(again, session, "silent")).toBe("done");
-    expect(kinds(await timeline(again, session))).toEqual(["user", "agent", "turn-end", "user"]);
+    expect(kinds(await timeline(again, session)).slice(0, 5)).toEqual([
+      "user",
+      "agent",
+      "turn-end",
+      "notice",
+      "user",
+    ]);
   });
 
   test("a stop of the server closes every agent and exits", async () => {

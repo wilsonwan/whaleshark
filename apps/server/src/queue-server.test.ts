@@ -12,15 +12,17 @@ import {
   dataDir,
   entityData,
   folder,
+  goesOn,
   known,
-  waitForTimeline,
-  waitForEmptyQueue,
   start,
   startSession,
   states,
   timeline,
   useSessionServers,
+  waitForAgentItem,
+  waitForEmptyQueue,
   waitForState,
+  waitForTimeline,
 } from "./test-session-server.ts";
 import { withTimeout, type ProtocolClient, type ServerProcess } from "./test-support.ts";
 
@@ -226,7 +228,7 @@ describe("one server", () => {
 describe("a server of its own", () => {
   useSessionServers();
 
-  test("a server killed during a turn with an untaken steer and two follow-ups: at the next start the turn is interrupted, the steer is first as a follow-up, and nothing runs until the user sends", async () => {
+  test("a server killed during a turn with an untaken steer and two follow-ups: at the next start the turn is interrupted, the steer is first as a follow-up, and nothing runs before the session goes on", async () => {
     const server = await start();
     const client = await connect();
     const session = await startSession(client);
@@ -234,11 +236,12 @@ describe("a server of its own", () => {
     await send(client, session, "silent one", "queue");
     await send(client, session, "silent steer", "steer");
     await send(client, session, "silent two", "queue");
+    await waitForAgentItem(client, session);
     server.child.kill("SIGKILL");
     await withTimeout(server.exited, 10_000, "the server to exit");
     const next = await start();
     const later = await connect();
-    expect((await entityData(later, "session", session)).state).toBe("stopped");
+    expect((await entityData(later, "session", session)).hold).toMatchObject(goesOn);
     expect((await queueOf(later, session)).map(({ kind, text }) => ({ kind, text }))).toEqual([
       { kind: "follow-up", text: "silent steer" },
       { kind: "follow-up", text: "silent one" },

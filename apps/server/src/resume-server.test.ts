@@ -10,8 +10,9 @@ import {
   databaseAtVersion,
   dataDir,
   folder,
-  known,
+  goesOn,
   kinds,
+  known,
   start,
   startSession,
   timeline,
@@ -82,7 +83,7 @@ describe("the next send resumes the agent's conversation", () => {
     expect(storedReferences()).toEqual({ [session]: fakeReference(session) });
   });
 
-  test("after SIGTERM during slow: the turn is interrupted, the session stopped, and nothing continues by itself", async () => {
+  test("after SIGTERM during slow: the turn is interrupted, and nothing runs before the session goes on", async () => {
     const client = await connect();
     const session = await startSession(client, "fake", project);
     await client.client.call("sessions.send", { session, text: "slow" });
@@ -97,12 +98,13 @@ describe("the next send resumes the agent's conversation", () => {
     const snapshot = await again.client.call("directory.subscribe", {});
     expect(
       snapshot.entities.find((entity) => entity.kind === "session" && entity.id === session)?.data,
-    ).toMatchObject({ state: "stopped" });
+    ).toMatchObject({ state: "working", hold: goesOn });
     const items = known(await timeline(again, session));
     expect(kinds(items)).toEqual(["user", "agent", "turn-end"]);
     expect(items.at(-1)).toMatchObject({ outcome: "interrupted" });
     expect(server.stderr()).not.toContain("Started the agent process");
 
+    expect(await turn(again, session, "silent")).toBe("done");
     expect(await recalled(again, session)).toBe(resumed(session));
     expect(agentPids(server, session)).toHaveLength(1);
   });
