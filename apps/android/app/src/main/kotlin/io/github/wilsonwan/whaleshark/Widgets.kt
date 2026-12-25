@@ -29,6 +29,7 @@ import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,11 +37,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -196,16 +199,16 @@ internal class Widgets(
 
     fun write(state: WidgetState) =
         synchronized(guard) {
-            store.write(state)
-            draw(state)
+            val chosen = choices.read()
+            store.write(state, chosen.values)
+            draw(state, chosen)
         }
 
     /** Reads files, so it does not belong on the main thread. */
     fun render() = synchronized(guard) { draw(store.read()) }
 
-    private fun draw(state: WidgetState) {
+    private fun draw(state: WidgetState, chosen: Map<Int, WidgetChoice> = choices.read()) {
         val drawing = WidgetDrawing(context, now())
-        val chosen = choices.read()
         val sessions = ids(SessionsWidget::class.java)
         if (sessions.isNotEmpty()) {
             val shown =
@@ -250,6 +253,7 @@ internal class WidgetFeed(
             widgets.choices.save(id, choice)
             widgets.render()
         }
+        wanted()
     }
 
     /** Draws the widgets again from what is known. */
@@ -266,7 +270,7 @@ internal class WidgetFeed(
         }
     }
 
-    /** Reads again now, as a widget was just placed or the system asked for a redraw. */
+    /** Reads again after placement, a choice change or a system redraw request. */
     fun wanted() {
         asked.value++
     }
@@ -281,22 +285,29 @@ internal class WidgetFeed(
                 )
             }
             var last: TimeMark? = null
-            machines
-                .filterNotNull()
-                .flatMapLatest { all -> all.fresh().map { all.map { it.entry.id }.toSet() to it } }
-                .combine(asked) { latest, _ -> latest }
-                .collectLatest { (ids, fresh) ->
-                    val apart = if (widgets.sessionsShown) APART else UNSEEN_APART
-                    delay(maxOf(SETTLE, last?.let { apart - it.elapsedNow() } ?: SETTLE))
-                    change { state ->
-                        val now = wall()
-                        val read = fresh.mapValues { (id, directory) ->
-                            directory.widgetSessions(id, now)
-                        }
-                        state.copy(sessions = mergeSessions(state.sessions, read, ids, now))
-                    }
-                    last = TimeSource.Monotonic.markNow()
+            val snapshots =
+                machines.filterNotNull().flatMapLatest { all ->
+                    val ids = all.map { it.entry.id }.toSet()
+                    all.fresh().map { ids to it }
                 }
+            asked.collectLatest {
+                coroutineScope {
+                    val updates = snapshots.conflate().produceIn(this)
+                    for (first in updates) {
+                        val apart = if (widgets.sessionsShown) APART else UNSEEN_APART
+                        delay(maxOf(SETTLE, last?.let { apart - it.elapsedNow() } ?: SETTLE))
+                        val (ids, fresh) = updates.tryReceive().getOrNull() ?: first
+                        change { state ->
+                            val now = wall()
+                            val read = fresh.mapValues { (id, directory) ->
+                                directory.widgetSessions(id, now)
+                            }
+                            state.copy(sessions = mergeSessions(state.sessions, read, ids, now))
+                        }
+                        last = TimeSource.Monotonic.markNow()
+                    }
+                }
+            }
         }
         scope.launch {
             machines

@@ -80,7 +80,7 @@ class WidgetSettingsTest {
     }
 
     @Test
-    fun computersAreAChoiceOnlyWhenThereAreMore() {
+    fun theLastComputerCanBeEnabledIfItWasLeftOut() {
         open(place(SessionsWidget::class.java)).use { scenario ->
             var computers by mutableStateOf(listOf("a" to "studio", "b" to "laptop"))
             scenario.onActivity {
@@ -92,7 +92,11 @@ class WidgetSettingsTest {
             compose.runOnIdle { assertEquals(setOf("b"), choice.withoutComputers) }
             tap("widget-computer-b")
             compose.runOnIdle { assertEquals(emptySet<String>(), choice.withoutComputers) }
-            compose.runOnIdle { computers = computers.take(1) }
+            tap("widget-computer-b")
+            compose.runOnIdle { computers = computers.drop(1) }
+            compose.onNodeWithTag("widget-computer-b").assertIsOff()
+            tap("widget-computer-b")
+            compose.runOnIdle { assertEquals(emptySet<String>(), choice.withoutComputers) }
             compose.onNodeWithText("Computers").assertDoesNotExist()
         }
     }

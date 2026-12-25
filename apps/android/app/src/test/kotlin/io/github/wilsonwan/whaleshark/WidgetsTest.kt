@@ -211,6 +211,36 @@ class WidgetViewsTest {
     }
 
     @Test
+    fun pinnedSessionsCannotCrowdOutRunningSessionsInTheStore() {
+        val pinned = (1..60).map { live("a", "pin-$it", state = SessionState.DONE, pinnedAt = 1) }
+        val fresh = mapOf("a" to pinned + live("a", "local"), "b" to listOf(live("b", "other")))
+        val merged = mergeSessions(Known(), fresh, fresh.keys, 1)
+        val store = WidgetStore(File(app.cacheDir, "widgets-store"))
+        store.write(WidgetState(merged))
+        val sessions = store.read().sessions.items
+        val laptop = WidgetChoice(withoutComputers = setOf("a"))
+        assertEquals(listOf("other"), laptop.shown(sessions, 1).rows.ids())
+        val running = WidgetChoice(setOf(WidgetRows.RUNNING), withoutComputers = setOf("b"))
+        assertEquals(listOf("local"), running.shown(sessions, 1).rows.ids())
+    }
+
+    @Test
+    fun extraCandidatesCannotMakeTheWidgetFileTooLargeToRead() {
+        val fresh =
+            (1..MAX_MACHINES).associate { machine ->
+                val id = machine.toString()
+                id to (1..MOST_WIDGET_ROWS).map { live(id, "run-$it").copy(line = "x".repeat(300)) }
+            }
+        val merged = mergeSessions(Known(), fresh, fresh.keys, 1)
+        val store = WidgetStore(File(app.cacheDir, "widgets-store"))
+        val last = WidgetChoice(withoutComputers = fresh.keys - MAX_MACHINES.toString())
+        store.write(WidgetState(merged), listOf(last))
+        val saved = store.read().sessions.items
+        assertEquals(MOST_WIDGET_ROWS, WidgetChoice().shown(saved, 1).rows.size)
+        assertEquals(MOST_WIDGET_ROWS, last.shown(saved, 1).rows.size)
+    }
+
+    @Test
     fun choicesAreKeptForEachWidgetUntilItIsRemoved() {
         val file = File(app.cacheDir, "widget-choices")
         val store = WidgetChoiceStore(file)
@@ -337,6 +367,72 @@ class WidgetFeedTest : ShellFixture() {
         awaitStore { !it.sessions.live }
         assertTrue(store.read().sessions.at > 0)
         assertTrue(fake.params("usage.limits").isEmpty())
+    }
+
+    @Test
+    fun changingComputersRestoresRowsThatDidNotFitInTheWidgetFile() = runTest {
+        val manager = shadowOf(AppWidgetManager.getInstance(app))
+        val id = manager.createWidget(SessionsWidget::class.java, R.layout.widget_sessions)
+        val running = (1..MOST_WIDGET_ROWS).map {
+            val base = FakeMachine.session("s$it")
+            val data = base.getValue("data").jsonObject.toMutableMap()
+            data["state"] = JsonPrimitive("working")
+            data["title"] = JsonPrimitive("山".repeat(100))
+            JsonObject(base + ("data" to JsonObject(data)))
+        }
+        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()) + running)
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        awaitTag("session-s1")
+        val machine = app.shell.machines.value!!.single()
+        val machines = List(MAX_MACHINES) { machine.copy(entry = machine.entry.copy(id = "m$it")) }
+        app.shell.machines.value = machines
+        val last = WidgetChoice(withoutComputers = machines.dropLast(1).map { it.entry.id }.toSet())
+        val main = shadowOf(Looper.getMainLooper())
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            main.idleFor(Duration.ofSeconds(1))
+            app.widgets.state.value?.sessions?.items?.size == MAX_MACHINES * MOST_WIDGET_ROWS
+        }
+        fun saved() = last.shown(store.read().sessions.items, 1).rows.size
+        assertEquals(0, saved())
+        app.widgets.choose(id, last)
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            main.idleFor(Duration.ofSeconds(1))
+            saved() == MOST_WIDGET_ROWS
+        }
+    }
+
+    @Test
+    fun runningSessionsReachTheWidgetWhileOtherSessionsKeepChanging() = runTest {
+        val manager = shadowOf(AppWidgetManager.getInstance(app))
+        manager.createWidget(SessionsWidget::class.java, R.layout.widget_sessions)
+        val base = FakeMachine.session("s1")
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), base, FakeMachine.session("s2")),
+            )
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        awaitTag("session-s1")
+        val main = shadowOf(Looper.getMainLooper())
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            main.idleFor(Duration.ofSeconds(1))
+            store.read().sessions.live
+        }
+        val data = base.getValue("data").jsonObject + ("state" to JsonPrimitive("working"))
+        fake.change(JsonObject(base + ("data" to JsonObject(data))))
+        repeat(60) {
+            fake.archive("s2", it % 2 == 0)
+            testScheduler.runCurrent()
+            main.idleFor(Duration.ofMillis(500))
+        }
+        assertEquals(listOf("s1"), store.read().sessions.items.ids())
     }
 
     @Test
