@@ -43,6 +43,9 @@ test("the files that an answer names open at their line, and other names stay wo
     "the guide: Open docs/guide.md",
     "Makefile: Open Makefile",
   ]);
+  expect(body.querySelectorAll("button .lucide-file-code")).toHaveLength(2);
+  expect(body.querySelectorAll("button .lucide-file-text")).toHaveLength(2);
+  expect(body.querySelector("a .lucide-globe")).not.toBeNull();
   expect(within(body).getByRole("link").textContent).toBe("https://example.com/a.ts");
   await click(within(body).getByRole("button", { name: "src/pay/retry.ts:3" }));
   const marked = () => viewer("src/pay/retry.ts").querySelector('[aria-current="location"]');

@@ -6063,6 +6063,10 @@ const recordExamples = {
   },
 };
 const imageExamples = {
+  "images.favicon": {
+    params: [{ host: "example.com" }],
+    result: [{ icon: null }, { icon: { type: "image/png", data: "iVBORw0KGgo=" } }],
+  },
   "images.read": {
     params: [
       { source: { kind: "sent", session: sessionId, item: "u1", attachment: "a1" } },
@@ -6920,6 +6924,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(linkExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 9200 + index * 10, examples.params),
     ),
+    ...requests("images.favicon", 9440, imageExamples["images.favicon"].params),
     ...requests("images.read", 9400, imageExamples["images.read"].params),
     ...requests("ports.list", 9450, portExamples["ports.list"].params),
     ...Object.entries(deviceExamples).flatMap(([name, { params }], index) =>
@@ -7125,6 +7130,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.values(linkExamples).flatMap(({ result }, index) =>
       replies(9200 + index * 10, result),
     ),
+    ...replies(9440, imageExamples["images.favicon"].result),
     ...replies(9400, imageExamples["images.read"].result),
     ...replies(9450, portExamples["ports.list"].result),
     ...Object.values(deviceExamples).flatMap(({ result }, index) =>

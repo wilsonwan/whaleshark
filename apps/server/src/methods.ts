@@ -54,6 +54,7 @@ import { GitHubSignIn } from "./forge-github-sign-in.ts";
 import { GitHubTool, type GitHubToolOptions } from "./forge-github-tool.ts";
 import { SessionMoves } from "./git-move.ts";
 import { join } from "node:path";
+import { Favicons } from "./favicons.ts";
 import { Images } from "./images.ts";
 import { listSessionPorts } from "./session-ports.ts";
 import { GitReader } from "./git.ts";
@@ -817,6 +818,7 @@ function serverHandlers(
     fail: parts.fail,
   });
   sideChats = chats;
+  const favicons = new Favicons();
   const images = new Images({
     attachments,
     files,
@@ -1570,6 +1572,7 @@ function serverHandlers(
     "pullRequests.publish": (params) => pullRequests.publish(params),
     "files.list": (params) => files.list(params),
     "files.read": (params) => files.read(params),
+    "images.favicon": ({ host }) => favicons.read(host),
     "images.read": (params) => images.read(params),
     "ports.list": async ({ session }) => {
       const { path } = await gitTargets.workingFolder({ session });

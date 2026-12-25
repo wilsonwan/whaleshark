@@ -11,6 +11,7 @@ import {
 import { Revealed } from "../ui/Revealed";
 import { cx } from "../ui/classes";
 import { ArrivingContext, ArrivingText } from "./ArrivingText";
+import { CitationIcon } from "./CitationIcon";
 import { CodeBlock } from "./CodeBlock";
 import { type FileName, namedPieces } from "./file-names";
 import { parseMarkdown, type Align, type Block, type Inline } from "./parse";
@@ -20,7 +21,15 @@ import { parseMarkdown, type Align, type Block, type Inline } from "./parse";
   app, in the system browser through the main process.
 */
 
-function Link({ href, children }: { href: string; children: ReactNode }) {
+function Link({
+  href,
+  children,
+  streaming,
+}: {
+  streaming: boolean;
+  href: string;
+  children: ReactNode;
+}) {
   return (
     <a
       href={href}
@@ -30,6 +39,7 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
       referrerPolicy="no-referrer"
       className="text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent"
     >
+      <CitationIcon href={href} streaming={streaming} />
       {children}
     </a>
   );
@@ -109,7 +119,7 @@ function inlines(nodes: readonly Inline[], options: Options, linked = false): Re
         );
       case "link":
         return (
-          <Link key={index} href={node.href}>
+          <Link streaming={options.streaming} key={index} href={node.href}>
             {inlines(node.children, options, true)}
           </Link>
         );
@@ -125,7 +135,7 @@ function inlines(nodes: readonly Inline[], options: Options, linked = false): Re
       }
       case "image":
         return node.href ? (
-          <Link key={index} href={node.href}>
+          <Link streaming={options.streaming} key={index} href={node.href}>
             {words(node.text)}
           </Link>
         ) : (

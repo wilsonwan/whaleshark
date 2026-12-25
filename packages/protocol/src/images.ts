@@ -94,7 +94,24 @@ export const imagesReadResultSchema = z.object({
 
 export type ImagesReadResult = z.output<typeof imagesReadResultSchema>;
 
+export const faviconFeature = "favicons";
+export const maxFaviconBytes = 128 * 1024;
+
 export const imageMethods = {
+  "images.favicon": {
+    params: z.object({ host: z.string().min(1).max(253) }),
+    result: z.object({
+      icon: z
+        .object({
+          type: z.enum(["image/png", "image/jpeg", "image/webp", "image/x-icon"]),
+          data: z
+            .string()
+            .max(Math.ceil(maxFaviconBytes / 3) * 4)
+            .base64(),
+        })
+        .nullable(),
+    }),
+  },
   /**
    * Reads an image to show it. It fails with `not_found` for what the session does not hold, with
    * `invalid_params` for a file that is no image of a known type or a drawing that is damaged or

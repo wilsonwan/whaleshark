@@ -2129,6 +2129,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       publish({ projects: [{ ...rest, ...(apart && { apart }) }] });
       return ok(undefined);
     },
+    favicon: () => Promise.resolve(ok(null)),
     projectIcon: (id) => {
       const chosen = state.projects.find((project) => project.id === id)?.icon;
       if (chosen === letterIcon) return null;

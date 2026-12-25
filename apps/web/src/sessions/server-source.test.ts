@@ -748,6 +748,27 @@ describe("approvals through the directory", () => {
     expect((await read(["session-links"], { links })).links).toEqual(links);
   });
 
+  test("only asks a server offering favicons and sends just the hostname", async () => {
+    for (const features of [[], ["favicons"]]) {
+      const fake = fakeServer(connectedState(1, "0.0.0", features));
+      const source = createServerSource(fake.server);
+      await flush();
+      const answer = source.favicon("s1", "atlas.example");
+      if (!features.length) {
+        expect(fake.waiting()).not.toContain("images.favicon");
+        expect(await answer).toEqual({ ok: true, value: null });
+        continue;
+      }
+      expect(fake.requests.at(-1)?.params).toEqual({ host: "atlas.example" });
+      fake.replyTo("images.favicon", {
+        outcome: "result",
+        connection: 1,
+        result: { icon: { type: "image/png", data: "AA==" } },
+      });
+      expect(await answer).toEqual({ ok: true, value: "data:image/png;base64,AA==" });
+    }
+  });
+
   test("a links request reaches the server, and its refusal and a lost connection come back", async () => {
     const { fake, source } = await withEntities(sessionEntity("s1", 1));
     const listed = source.links("links.list", { session: "s1" });

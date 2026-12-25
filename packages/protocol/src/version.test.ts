@@ -11,6 +11,7 @@ describe("compatibility", () => {
       "browserActions",
       "browserFilm",
       "project-icons",
+      "favicons",
       "dictation-engines",
       "audio-attachments",
       "favorites",

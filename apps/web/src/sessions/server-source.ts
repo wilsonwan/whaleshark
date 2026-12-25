@@ -35,6 +35,7 @@ import {
   changedSettingsFeature,
   changedVariablesFeature,
   conversationSearchFeature,
+  faviconFeature,
   GrowingItems,
   iconTypes,
   methods,
@@ -1752,6 +1753,12 @@ export function createServerSource(
     },
     subscribeNotifications: (listener) => notifications.listen(listener),
     getState: () => data,
+    favicon: (_session, host) =>
+      announces(faviconFeature)
+        ? call("images.favicon", { host }, ({ icon }) =>
+            icon ? `data:${icon.type};base64,${icon.data}` : null,
+          )
+        : Promise.resolve(ok(null)),
     projectIcon: icons.read,
     watchProjectIcon: icons.watch,
     ...clones.actions,

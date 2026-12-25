@@ -12,7 +12,7 @@ import { browserFilmFeature } from "./browser-film.ts";
 import { computerLinksFeature } from "./computer-links.ts";
 import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
 import { missionsFeature } from "./missions.ts";
-import { imageReadFeature } from "./images.ts";
+import { faviconFeature, imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
 import { skillsFeature } from "./commands.ts";
@@ -70,6 +70,7 @@ export const supportedFeatures: readonly string[] = [
   "dictation",
   "schedule-checks",
   "project-icons",
+  faviconFeature,
   "dictation-engines",
   "audio-attachments",
   "favorites",
@@ -164,6 +165,7 @@ export const androidAppName = "whaleshark-android";
  * `hub-mcp`: it runs MCP servers for the others as the hub, and uses the ones of its hub.
  * `hub-reach`: it takes `hub.reach`, and with `portForwardStreams` also in use, a client of the hub
  * may open streams to the SSH servers of the computers that joined.
+ * `favicons`: it answers `images.favicon` for website links.
  * `image-read`: it gives images of messages, files and changes with `images.read`.
  * `session-ports`: it lists the ports of a session's programs with `ports.list`, and a stream reaches
  * programs that listen on `::1` only.
@@ -233,6 +235,7 @@ export const serverFeatures: readonly string[] = [
   "browserActions",
   browserFilmFeature,
   "project-icons",
+  faviconFeature,
   "dictation-engines",
   "audio-attachments",
   "favorites",
