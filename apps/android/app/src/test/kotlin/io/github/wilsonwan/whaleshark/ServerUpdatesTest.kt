@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.setup.UpdateStage
 import kotlinx.coroutines.runBlocking
@@ -17,15 +18,47 @@ private val older = UpdateStage.Older(asks = false)
 class ServerUpdatesTest : ShellFixture() {
     private fun text(value: String) = compose.onNodeWithText(value)
 
-    private fun session(id: String, title: String, state: String) =
+    private fun session(id: String, title: String, state: String, vararg background: String) =
         FakeMachine.session(id).let { session ->
             val data = session.getValue("data").jsonObject
             val changed =
                 mapOf("title" to title, "state" to state).mapValues {
                     JsonPrimitive(it.value)
                 }
-            JsonObject(session + ("data" to JsonObject(data + changed)))
+            JsonObject(
+                session +
+                    ("data" to JsonObject(data + changed + ("background" to runs(*background))))
+            )
         }
+
+    private fun runs(vararg kinds: String) =
+        JsonArray(
+            kinds.mapIndexed { index, kind ->
+                buildJsonObject {
+                    put("id", "b$index")
+                    put("kind", kind)
+                    put("text", "Review")
+                    put("since", 1)
+                    put("canStop", true)
+                }
+            }
+        )
+
+    private fun data(title: String, state: SessionState, vararg kinds: BackgroundKind) =
+        EntityData.Session(
+            "p",
+            "fake",
+            title,
+            state,
+            1,
+            1,
+            null,
+            null,
+            null,
+            background = kinds.map { SessionBackground("b", it, "Review", 1, null, true, null) },
+        )
+
+    private fun working(vararg titles: String) = titles.map { data(it, SessionState.WORKING) }
 
     private suspend fun TestScope.office(vararg entities: JsonObject): ScriptedUpdates {
         val panel = ScriptedPanel()
@@ -154,7 +187,32 @@ class ServerUpdatesTest : ShellFixture() {
         text("Updates when its work is done. “Paint the shed” needs you").assertExists()
         assertEquals(
             "Updates when its work is done. 2 sessions need you",
-            waitingWords(listOf("one", "two")),
+            waitingWords(listOf("one", "two").map { data(it, SessionState.NEEDS_YOU) }),
+        )
+    }
+
+    @Test
+    fun aWaitingUpdateNamesWhatRunsInTheBackgroundAndWhatUpdateNowEnds() = runTest {
+        val updates = office(session("a", "Paint the shed", "done", "subagent"))
+        updates.stage.value = UpdateStage.Waiting(busy = true, keepOpen = false)
+        openSettings("connections")
+        text("Waits for a subagent in “Paint the shed”").assertExists()
+        tap("server-now-m")
+        tag("server-update-question")
+            .assertTextEquals("This stops a subagent in “Paint the shed” on office.")
+        val command = BackgroundKind.COMMAND
+        val subagent = BackgroundKind.SUBAGENT
+        val commands = data("a", SessionState.DONE, command, command)
+        val mixed = data("b", SessionState.DONE, command, subagent)
+        assertEquals("Waits for 2 commands in “a”", waitingWords(listOf(commands)))
+        assertEquals("Waits for 2 background tasks in “b”", waitingWords(listOf(mixed)))
+        assertEquals(
+            "Waits for background work in 2 sessions",
+            waitingWords(listOf(commands, mixed)),
+        )
+        assertEquals(
+            "Updates when its work is done",
+            waitingWords(listOf(commands) + working("c")),
         )
     }
 
@@ -166,11 +224,11 @@ class ServerUpdatesTest : ShellFixture() {
         )
         assertEquals(
             "This stops the work in “a” and “b” on office.",
-            whatStops("office", listOf("a", "b")),
+            whatStops("office", working("a", "b")),
         )
         assertEquals(
             "This stops the work in “a”, “b”, “c” and 2 more on office.",
-            whatStops("office", listOf("a", "b", "c", "d", "e")),
+            whatStops("office", working("a", "b", "c", "d", "e")),
         )
     }
 

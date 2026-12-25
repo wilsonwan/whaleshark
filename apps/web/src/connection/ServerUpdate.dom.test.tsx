@@ -24,6 +24,16 @@ const waiting: UpdateStage = { state: "waiting", busy: true, keepOpen: false };
 const updating: UpdateStage = { state: "updating", keepOpen: false };
 const failed: UpdateStage = { state: "failed", problem: "There is no space.", asks: false };
 
+const row = (
+  title: string,
+  state: "working" | "needs-you" | "background" = "working",
+  kinds: string[] = [],
+) => ({
+  title,
+  state,
+  background: kinds.map((kind) => ({ id: kind, kind, text: "x", since: 1, canStop: true })),
+});
+
 function setupApi() {
   const done = async () => ({ ok: true as const });
   return {
@@ -262,14 +272,57 @@ test("the switch is also in the settings that can be the same everywhere", async
 
 test("the words name what waits and what stops", () => {
   expect(waitingWords([])).toBe("Updates when its work is done");
-  expect(waitingWords(["Paint the fence"])).toBe(
+  expect(waitingWords([row("Paint the fence", "needs-you")])).toBe(
     "Updates when its work is done. “Paint the fence” needs you",
   );
-  expect(waitingWords(["a", "b"])).toBe("Updates when its work is done. 2 sessions need you");
-  expect(whatStops("Forge", ["a"])).toBe("This stops the work in “a” on Forge.");
-  expect(whatStops("Forge", ["a", "b", "c", "d", "e"])).toBe(
-    "This stops the work in “a”, “b”, “c” and 2 more on Forge.",
+  expect(waitingWords([row("a", "needs-you"), row("b", "needs-you")])).toBe(
+    "Updates when its work is done. 2 sessions need you",
   );
+  expect(whatStops("Forge", [row("a")])).toBe("This stops the work in “a” on Forge.");
+  expect(
+    whatStops(
+      "Forge",
+      ["a", "b", "c", "d", "e"].map((title) => row(title)),
+    ),
+  ).toBe("This stops the work in “a”, “b”, “c” and 2 more on Forge.");
+});
+
+test("a waiting update names what runs in the background, and what Update now ends", () => {
+  const subagent = row("a", "background", ["subagent"]);
+  expect(waitingWords([subagent])).toBe("Waits for a subagent in “a”");
+  expect(whatStops("Forge", [subagent])).toBe("This stops a subagent in “a” on Forge.");
+  const commands = row("b", "background", ["command", "command"]);
+  expect(waitingWords([commands])).toBe("Waits for 2 commands in “b”");
+  expect(waitingWords([row("c", "background", ["other"])])).toBe(
+    "Waits for background work in “c”",
+  );
+  expect(waitingWords([row("d", "background", ["command", "subagent"])])).toBe(
+    "Waits for 2 background tasks in “d”",
+  );
+  expect(waitingWords([subagent, commands])).toBe("Waits for background work in 2 sessions");
+  expect(waitingWords([subagent, row("e")])).toBe("Updates when its work is done");
+  expect(whatStops("Forge", [subagent, row("e")])).toBe(
+    "This stops the work in “a” and “e” on Forge.",
+  );
+});
+
+test("a session that rests while its subagent runs is named while the update waits", async () => {
+  const { fake, asksForTheDirectory } = start({ here: waiting });
+  await asksForTheDirectory();
+  const background = [{ id: "b", kind: "subagent", text: "Review", since: 1, canStop: true }];
+  await act(async () =>
+    fake.subscribed(1, {
+      epoch: "e",
+      seq: 1,
+      reset: true,
+      entities: [
+        { kind: "project", id: "p1", seq: 1, data: { name: "garden", path: "/garden" } },
+        sessionEntity("s", 1, { state: "done", title: "Paint the fence", background }),
+      ],
+    }),
+  );
+  const shown = await rowOf("This computer");
+  expect(shown.getByText("Waits for a subagent in “Paint the fence”")).toBeTruthy();
 });
 
 test("a session that waits for the person is named while the update waits", async () => {

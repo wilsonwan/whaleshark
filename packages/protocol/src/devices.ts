@@ -11,6 +11,8 @@ export const deviceUseFeature = "device-use";
 export const deviceStartFeature = "device-start";
 /** The server makes emulators of its own, says so in `emulators.versions`, and changes them. */
 export const deviceMakeFeature = "device-make";
+/** The server lists the real phones that are connected to its computer. */
+export const devicePhonesFeature = "device-phones";
 
 /** The most devices a list holds. */
 export const maxDevices = 64;
@@ -21,6 +23,8 @@ export const maxDeviceVersionLength = 32;
 export const maxConnectionDeviceViews = 4;
 
 export const deviceKinds = ["emulator", "phone"] as const;
+/** How a real phone is connected. */
+export const deviceConnections = ["cable", "wifi"] as const;
 export const devicePlatforms = ["android", "ios"] as const;
 /** `unauthorized`: the person has yet to allow it on the device. */
 export const deviceStates = ["off", "starting", "ready", "unauthorized", "offline"] as const;
@@ -97,6 +101,15 @@ export const deviceSchema = z.object({
   /** The version of its system for people, such as `17`. Absent while it is not known. */
   version: boundedText(maxDeviceVersionLength).optional(),
   state: z.enum(deviceStates),
+  connection: z.enum(deviceConnections).optional().catch(undefined),
+  /**
+   * The same on the device itself, until it starts again, so that an app that runs there finds it
+   * and does not show it to itself: the first 32 hexadecimal digits of the SHA-256 of `whaleshark `
+   * and the text of `/proc/sys/kernel/random/boot_id`, without the end of its line.
+   */
+  mark: z.string().max(64).optional().catch(undefined),
+  /** Only on a phone whose screen is shown: it is off, and the next input turns it on. */
+  isAsleep: z.literal(true).optional().catch(undefined),
   use: deviceUseSchema.optional(),
   /**
    * Only on an emulator that is off and starts as soon as there is room: the device that it waits

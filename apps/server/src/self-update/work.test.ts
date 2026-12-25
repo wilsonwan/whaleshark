@@ -73,6 +73,21 @@ test("a session that works or waits for an answer makes the server busy until it
   expect((await watch.look()).kind).toBe("idle");
 });
 
+test("what an agent left in the background makes the server busy until it ends", async () => {
+  const rests = (end?: object) => {
+    const row = session("s_1", "done");
+    const background = [
+      { id: "b", kind: "subagent", text: "Review", since: 1, canStop: true, ...(end && { end }) },
+    ];
+    return { ...row, data: { ...row.data, background } };
+  };
+  const answers = await serve({ entities: [rests()] });
+  expect((await watch.look()).kind).toBe("busy");
+  expect((await watch.look()).kind).toBe("busy");
+  answers.entities = [rests({ at: 2, how: "done" })];
+  expect((await watch.look()).kind).toBe("idle");
+});
+
 test("a new list replaces what was busy before", async () => {
   const answers = await serve({ entities: [session("s_1", "working")] });
   expect((await watch.look()).kind).toBe("busy");

@@ -26,6 +26,13 @@ const pixel: Device = {
   state: "ready",
 };
 const tablet: Device = { ...pixel, id: "emulator-5556", name: "Pixel Tablet", version: "16" };
+const phone: Device = {
+  ...pixel,
+  id: "phone-1",
+  name: "Pixel 6",
+  kind: "phone",
+  connection: "wifi",
+};
 const drawImage = vi.fn();
 
 beforeEach(() => {
@@ -571,4 +578,36 @@ test("an emulator of our own is made, changed and deleted from the list", async 
   await press("Keep");
   await press("Cancel");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("real phones are listed with their connection, and shown only when somebody chose one", async () => {
+  const at = await start(["devices", "device-use", "device-phones"]);
+  await openTab(at.user);
+  const closed: Device = { ...phone, id: "phone-2", name: "Phone", state: "unauthorized" };
+  delete closed.version;
+  await at.list({ tools: "ready", devices: [phone, { ...closed, connection: "cable" }] });
+  screen.getByText("Android 17 over Wi-Fi");
+  screen.getByText("Say yes on the phone to “Allow USB debugging?”");
+  await at.user.click(screen.getByRole("button", { name: "Connect a phone" }));
+  const dialog = await screen.findByRole("dialog", { name: "Connect a phone" });
+  within(dialog).getByText(/Plug it into this computer/);
+  await at.user.click(within(dialog).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(at.requests("devices.attach")).toEqual([]);
+  await at.user.click(screen.getByRole("button", { name: /^Pixel 6/ }));
+  expect((await at.attached()).device).toBe(phone.id);
+});
+
+test("the phone that the agent of the session uses is shown, and says when it sleeps", async () => {
+  const at = await start(["devices", "device-use", "device-phones"]);
+  await openTab(at.user);
+  const used: Device = { ...phone, use: { session: "s1", act: "tap" } };
+  await at.list({ tools: "ready", devices: [used] });
+  const { device, transfer } = await at.attached();
+  expect(device).toBe(phone.id);
+  const image = { isFull: true, isImage: true, time: 1, bytes: new Uint8Array(20).fill(7) };
+  await at.frames(transfer, encodeDeviceSize(1080, 2400), ...encodeDevicePicture(image, 100));
+  expect(screen.queryByText("The screen is off")).toBeNull();
+  await at.changed({ tools: "ready", devices: [{ ...used, isAsleep: true }] });
+  screen.getByText("The screen is off");
 });

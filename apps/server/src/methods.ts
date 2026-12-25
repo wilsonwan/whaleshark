@@ -122,7 +122,7 @@ import { createDeviceHandlers } from "./devices/handlers.ts";
 import { AgentDevices } from "./devices/agent-devices.ts";
 import { Android } from "./devices/android.ts";
 import { DeviceNotes } from "./devices/device-notes.ts";
-import { Devices } from "./devices/devices.ts";
+import { Devices, type DevicesOptions } from "./devices/devices.ts";
 import type { DevicePlatform } from "./devices/platform.ts";
 import { findVideoProgram } from "./devices/video-program.ts";
 import { createTerminalHandlers } from "./terminals/handlers.ts";
@@ -248,6 +248,8 @@ export interface HandlerOptions {
   guestLauncher?: Launcher;
   /** The devices that the server shows. The Android ones of this computer unless a test gives a fake. */
   devices?: DevicePlatform;
+  /** The memory for emulators. That of this computer unless a test gives its own. */
+  memory?: DevicesOptions["memory"];
   /** The same for the program that lets guests in from outside. */
   guestsOutside?: GuestsOptions["outside"];
 }
@@ -836,10 +838,12 @@ function serverHandlers(
   const notes = new DeviceNotes(parts.dataDir, parts.log);
   const devices = new Devices({
     notes,
-    memory: () => ({
-      total: totalmem(),
-      free: process.platform === "linux" ? freemem() : undefined,
-    }),
+    memory:
+      options.memory ??
+      (() => ({
+        total: totalmem(),
+        free: process.platform === "linux" ? freemem() : undefined,
+      })),
     isWorking: (session) => sessions.turnRunning(session),
     clock: sessionClock,
     log: parts.log,
@@ -1004,6 +1008,7 @@ function serverHandlers(
   sessions.pages.start();
   sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
+  sessions.goOnAfterRestart();
   parts.onStop(async () => {
     awake?.stop();
     browser.close();

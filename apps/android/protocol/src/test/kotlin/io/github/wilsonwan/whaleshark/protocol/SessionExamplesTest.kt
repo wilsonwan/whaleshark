@@ -647,6 +647,15 @@ class SessionExamplesTest {
             "terminals.read" -> readTerminalText(target(), p.str("terminal"))
             "terminals.resize" -> resizeTerminal(p.str("terminal"), size())
             "terminals.close" -> closeTerminal(p.str("terminal"))
+            "devices.list" -> listDevices("watch" in p)
+            "devices.unwatch" -> unwatchDevices()
+            "devices.attach" ->
+                attachDevice(
+                    p.str("device"),
+                    p.num("transfer"),
+                    DeviceQuality.valueOf(p.str("quality").uppercase()),
+                )
+            "devices.detach" -> detachDevice(p.num("transfer"))
             "files.list",
             "files.read",
             "files.search",
@@ -1129,6 +1138,10 @@ class SessionExamplesTest {
                 "terminals.read",
                 "terminals.resize",
                 "terminals.close",
+                "devices.list",
+                "devices.unwatch",
+                "devices.attach",
+                "devices.detach",
             ) + McpMethods.all.map { it.name }
         assertEquals(expected, SessionMethods.readers.keys)
         val plansOfSchedules = setOf(SessionMethods.createSchedule, SessionMethods.updateSchedule)
@@ -1145,6 +1158,7 @@ class SessionExamplesTest {
             assertEquals(name, method in plansOfSchedules, calls.isEmpty())
             for (raw in table.objects("result")) {
                 when (val result = method.result(raw.with("later", "field"))) {
+                    is DeviceList -> compareDevices(raw, result)
                     is RepositoryPage ->
                         assertEquals(
                             raw.getValue("repositories").jsonArray.map { it.jsonObject },

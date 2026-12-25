@@ -153,7 +153,7 @@ class WaitingUpdateTest : SetupFixture() {
         live()
         change(2, "working")
         assertEquals(
-            "A session is working on Workbench. Update when it finishes.",
+            "An agent is working on Workbench. Update when it finishes.",
             setup.update(true).refusal().message,
         )
         assertFalse("stage" in scripts.calls)

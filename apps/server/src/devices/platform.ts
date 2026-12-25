@@ -119,9 +119,19 @@ export interface PlatformEmulators {
   close(): Promise<void>;
 }
 
+/** What a real phone needs, on which nothing stays changed. */
+export interface PlatformPhones {
+  /** Whether its screen is on. */
+  isOn(phone: string): Promise<boolean>;
+  /** Puts off the time when it turns its screen off by itself. Leaves one that is off as it is. */
+  keepOn(phone: string): Promise<void>;
+  /** Undoes what the people and agents that used it changed about how it works. */
+  putBack(phone: string): Promise<void>;
+}
+
 export type DevicesChanged = (
   tools: PlatformTools,
-  /** Those that run, and the emulators that are off. */
+  /** Those that run or are connected, and the emulators that are off. */
   devices: readonly Device[],
   /** Undefined when the computer has no program that runs them. */
   emulators?: FoundEmulators,
@@ -132,6 +142,7 @@ export interface DevicePlatform {
   /** Tells the devices now and after each change, until the returned function is called. */
   watch(changed: DevicesChanged): () => void;
   emulators?: PlatformEmulators;
+  phones?: PlatformPhones;
   /** Undefined when this computer cannot get video from its devices. */
   video?(device: string, quality: VideoQuality, sink: VideoSink): Video;
   /** The screen as an image file. */

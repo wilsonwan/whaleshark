@@ -7,13 +7,12 @@ import {
   type Photo,
 } from "./platform.ts";
 import { keyCodes } from "./scrcpy-control.ts";
-import { turnCommand } from "./scrcpy.ts";
 import type { ScreenSize } from "./scrcpy-stream.ts";
 
 const holdMs = 800;
 const swipeMs = 300;
 /** Until the screen has turned, so that the next look shows it. */
-const turnSeconds = 1;
+export const turnSeconds = 1;
 /** Until a field that was tapped takes keys. */
 const focusSeconds = 0.3;
 /** `input` types only what a keyboard of the device has, one key after the other. */
@@ -39,7 +38,10 @@ function typeCommands(text: string): string[] {
 const clearCommand = `${selectAll} && input keyevent ${keyCodes.backspace}`;
 
 /** All of the action, but for a text that cannot be typed, which is then to be pasted. */
-export function actionCommand(action: DeviceAction, size: ScreenSize): string {
+export function actionCommand(
+  action: Exclude<DeviceAction, { type: "rotate" }>,
+  size: ScreenSize,
+): string {
   const at = ({ x, y }: DevicePlace) =>
     `${Math.min(size.width - 1, Math.floor(x * size.width))} ${Math.min(size.height - 1, Math.floor(y * size.height))}`;
   switch (action.type) {
@@ -58,8 +60,6 @@ export function actionCommand(action: DeviceAction, size: ScreenSize): string {
         ...(canBeTyped(action.text) ? typeCommands(action.text) : []),
         "true",
       ].join(" && ");
-    case "rotate":
-      return `${turnCommand}; sleep ${turnSeconds}`;
   }
 }
 

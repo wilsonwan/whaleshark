@@ -8,7 +8,7 @@ import { connectWaiting } from "./attach.ts";
 import { exitCode } from "./exit.ts";
 import { agentWorks, hold } from "./hold.ts";
 import { entryPath } from "./paths.ts";
-import { isolatedEnvironment, temporaryFolder } from "./test-support.ts";
+import { isolatedEnvironment, listenFakeServer, temporaryFolder } from "./test-support.ts";
 
 let root: string;
 let remove: () => Promise<void>;
@@ -66,6 +66,30 @@ test("a newer hold ends the older one and keeps its own claim", async () => {
 
 test("a server that does not answer holds nothing", async () => {
   expect(await agentWorks(join(root, "none.sock"))).toBe(false);
+});
+
+test("an agent works while it rests with something in the background, and until that ends", async () => {
+  const path = join(root, "server.sock");
+  const command = { id: "b", kind: "command", text: "pnpm test", since: 1, canStop: true };
+  const data = {
+    project: "p",
+    agent: "fake",
+    title: "",
+    state: "done",
+    created: 1,
+    lastActivity: 1,
+  };
+  let background: object[] = [command];
+  const server = await listenFakeServer(path, 1, "1.0.0", () => ({
+    epoch: "e",
+    seq: 1,
+    reset: true,
+    entities: [{ kind: "session", id: "s", seq: 1, data: { ...data, background } }],
+  }));
+  expect(await agentWorks(path)).toBe(true);
+  background = [{ ...command, end: { at: 2, how: "done" } }];
+  expect(await agentWorks(path)).toBe(false);
+  await new Promise((resolve) => server.close(resolve));
 });
 
 test("the command ends after a wrong option", async () => {

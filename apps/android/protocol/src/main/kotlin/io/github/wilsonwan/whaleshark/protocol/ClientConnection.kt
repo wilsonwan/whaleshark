@@ -75,6 +75,8 @@ sealed interface KnownEvent {
 
     data class TerminalsChanged(val change: TerminalChange) : KnownEvent
 
+    data class DevicesChanged(val change: DeviceChange) : KnownEvent
+
     data class TerminalRedrawn(val snapshot: TerminalOutput.Snapshot) : KnownEvent
 
     /** A known event named [name] could not be read at [path] and was left out. */
@@ -93,6 +95,7 @@ private val eventReaders: Map<String, (Fields) -> KnownEvent> =
     dictationReaders +
         readAloudReaders +
         terminalReaders +
+        deviceReaders +
         mapOf<String, (Fields) -> KnownEvent>(
             "notifications.sent" to
                 { data ->
@@ -182,9 +185,9 @@ class ClientConnection(
     }
 
     /**
-     * Called inside [receive] for the output of attached terminals, in stream order with the events
-     * and the replies. Without a listener the data frames are skipped; with one, a data frame that
-     * is not valid ends the connection.
+     * Called inside [receive] for the output of attached terminals and devices, in stream order
+     * with the events and the replies. Without a listener the data frames are skipped; with one, a
+     * data frame that is not valid ends the connection.
      */
     fun addOutputListener(listener: (TerminalOutput) -> Unit) {
         synchronized(lock) {
@@ -197,6 +200,16 @@ class ClientConnection(
     fun reply(reply: Reply) {
         synchronized(lock) {
             if (mutableState.value is ConnectionState.Open) write(encodeMessage(reply))
+        }
+    }
+
+    /**
+     * Sends [data] on a transfer that a method opened, after what was sent before. Nothing is sent
+     * once the connection has ended.
+     */
+    fun sendData(transfer: Long, data: ByteArray) {
+        synchronized(lock) {
+            if (mutableState.value is ConnectionState.Open) write(encodeDataFrame(transfer, data))
         }
     }
 

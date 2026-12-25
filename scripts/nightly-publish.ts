@@ -121,6 +121,22 @@ function prune(published: readonly string[], log: (line: string) => void, run?: 
 }
 
 /**
+ * GitHub answers 404 or 403 when a workflow's token creates or publishes a release at a commit that
+ * changes `.github/workflows` relative to the default branch: https://docs.github.com/en/rest/releases/releases#create-a-release
+ */
+function whyRefused(message: string, commit: string, run?: Runner) {
+  if (!/HTTP 40[34]\b/.test(message)) return "";
+  const workflows = (ref: string) =>
+    callApi(run, `contents/.github${ref}`, "--jq", '.[] | select(.name == "workflows") | .sha');
+  try {
+    if (workflows(`?ref=${commit}`) === workflows("")) return "";
+  } catch (error) {
+    return ` Its workflow files could not be compared with the default branch: ${(error as Error).message}`;
+  }
+  return " The files in .github/workflows differ between the commit of this nightly and the default branch, and GitHub then does not let a workflow publish a release. They probably changed while the nightly was built. The next nightly contains the change.";
+}
+
+/**
  * Publishes the signed nightly in `folder`, built at `commit`, then points `nightly.json` at it
  * and deletes the oldest nightlies. When it throws, neither the release nor the pointer changed;
  * should GitHub also refuse the clean-up, the next call does it.
@@ -153,6 +169,8 @@ export function publishNightly(
       if (readNightlies(run).pointer !== version) throw error;
     }
   } catch (error) {
+    const { message } = error as Error;
+    const why = whyRefused(message, commit, run);
     try {
       withdraw(version, run);
     } catch (left) {
@@ -160,7 +178,7 @@ export function publishNightly(
         `::warning::Could not remove what is left of ${version}, so the next nightly tries again. ${(left as Error).message}`,
       );
     }
-    throw new Error(`Could not publish ${version}: ${(error as Error).message}`, { cause: error });
+    throw new Error(`Could not publish ${version}: ${message}${why}`, { cause: error });
   }
   log(`Published Whaleshark ${version}.`);
   prune([...kept, version], log, run);

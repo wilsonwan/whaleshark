@@ -35,6 +35,8 @@ data class LookColors(
     /** The message box at the bottom of a page. */
     val box: Color,
     val boxLine: Color,
+    /** Behind the screen of a device, so that it stands apart from the app. */
+    val stage: Color,
 )
 
 val LocalLookColors = staticCompositionLocalOf<LookColors> { error("no theme") }
@@ -56,6 +58,7 @@ internal fun lookColors(dark: Boolean): LookColors {
         raised = pick(R.color.look_raised_light, R.color.look_raised_dark),
         box = pick(R.color.look_box_light, R.color.look_box_dark),
         boxLine = pick(R.color.look_box_line_light, R.color.look_box_line_dark),
+        stage = pick(R.color.look_stage_light, R.color.look_stage_dark),
     )
 }
 

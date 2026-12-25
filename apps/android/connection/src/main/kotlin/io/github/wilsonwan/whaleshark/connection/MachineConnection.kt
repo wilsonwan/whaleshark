@@ -333,7 +333,10 @@ internal constructor(
      */
     val events: Flow<Event> = mutableEvents.asSharedFlow()
 
-    /** The output of attached terminals, in the order read and under the same rule as [events]. */
+    /**
+     * The output of attached terminals and devices, in the order read and under the same rule as
+     * [events].
+     */
     val terminalOutput: Flow<TerminalOutput> = mutableOutput.asSharedFlow()
 
     init {
@@ -413,6 +416,14 @@ internal constructor(
         val current = session ?: throw NotConnectedException()
         if (expected != null && state.value !== expected) throw NotConnectedException()
         return current.call(method, params)
+    }
+
+    /**
+     * Sends [data] on a transfer of the connection [expected] and returns at once. Nothing is sent
+     * when that is not the current one.
+     */
+    fun sendData(expected: MachineState.Connected, transfer: Long, data: ByteArray) {
+        if (state.value === expected) session?.sendData(transfer, data)
     }
 
     /**

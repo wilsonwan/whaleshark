@@ -42,12 +42,7 @@ data class DirectoryActivity(
     val pending: Boolean,
 )
 
-private fun Entity.busy() =
-    when ((data as? EntityData.Session)?.state) {
-        SessionState.WORKING,
-        SessionState.NEEDS_YOU -> true
-        else -> false
-    }
+private fun Entity.busy() = (data as? EntityData.Session)?.losesWorkOnRestart == true
 
 private fun Entity.coversWork(sequence: Long) = seq > sequence || seq == sequence && busy()
 

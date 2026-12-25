@@ -143,6 +143,35 @@ test("whichever call fails, no release is left, the pointer stays and the next r
     }
 });
 
+test("a nightly whose workflow files are no longer those of the default branch says so", () => {
+  const words = "The files in .github/workflows differ";
+  publishPrevious();
+  github.otherWorkflows.add(head);
+  expect(() => publish()).toThrow(
+    new RegExp(`^Could not publish ${version}: gh failed with exit code 1: .*HTTP 404.* ${words}`),
+  );
+  github.otherWorkflows.clear();
+  const failures = ["HTTP 404: Not Found", "HTTP 500"].map((reason) => {
+    try {
+      publishNightly(
+        folder,
+        version,
+        head,
+        () => {},
+        (command, args, options) =>
+          args[1] === "create"
+            ? { status: 1, stdout: Buffer.alloc(0), stderr: Buffer.from(reason) }
+            : github.run(command, args, options),
+      );
+    } catch (error) {
+      return (error as Error).message;
+    }
+    return "";
+  });
+  expect(failures).toEqual([expect.stringContaining("404"), expect.stringContaining("500")]);
+  expect(failures.join()).not.toContain(words);
+});
+
 test("a failed clean-up is reported and done by the next run", () => {
   publishPrevious();
   github.outcome = (args) => (args[1] === "edit" || args[1] === "delete" ? "cut off" : undefined);

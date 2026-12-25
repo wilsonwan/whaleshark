@@ -114,6 +114,7 @@ internal fun Conversation(
     showLoading: Boolean,
     subagents: SubagentLinks,
     roomBelow: Dp,
+    watch: (() -> Unit)? = null,
     reopen: () -> Unit,
 ) {
     val list = rememberLazyListState()
@@ -480,6 +481,7 @@ internal fun Conversation(
                                     endsWithPath = step?.endsWithPath == true,
                                 )
                             },
+                            watch = watch,
                             open =
                                 steps
                                     ?.takeIf { it.part == RowPart.STEPS }

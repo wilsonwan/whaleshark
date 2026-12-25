@@ -160,6 +160,7 @@ describe("hello and ping", () => {
         "device-use",
         "device-start",
         "device-make",
+        "device-phones",
         "file-names",
         "go-on",
         "project-places",

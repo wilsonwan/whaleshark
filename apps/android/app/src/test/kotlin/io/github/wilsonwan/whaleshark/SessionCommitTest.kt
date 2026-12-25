@@ -392,6 +392,174 @@ class SessionCommitTest : ShellFixture() {
         tag("git-problem").assertTextContains("The server is too old", substring = true)
     }
 
+    private fun TestScope.loseTheReplyTo(
+        method: String,
+        fake: FakeMachine,
+        step: () -> Unit = { press("git-next") },
+    ) {
+        fake.hold(method)
+        step()
+        fake.drop()
+        settle()
+    }
+
+    private fun JsonObject.with(vararg changed: Pair<String, JsonElement>) =
+        JsonObject(this + ("repository" to JsonObject(getValue("repository").jsonObject + changed)))
+
+    @Test
+    fun aCommitMadeWhileTheConnectionWasLostTakesItsMessageAlong() = runTest {
+        val fake = openList()
+        val files = fake.files
+        val newHead = "head" to JsonPrimitive("b".repeat(40))
+        files.status = files.status(files.changed("a.kt"))
+        files.after["git.commit"] = files.status().with(newHead)
+        openChanges()
+        tag("git-message").performTextInput("Add the form")
+        loseTheReplyTo("git.commit", fake)
+        tag("git-problem").assertTextContains("The outcome is unknown", substring = true)
+        fake.connect()
+        settle()
+        assertFalse(exists("git-problem"))
+
+        files.status = files.status(files.changed("b.kt")).with(newHead)
+        fake.restart()
+        settle()
+        tag("git-message").assert(hasText("Add the form").not())
+    }
+
+    @Test
+    fun aPullRequestOpenedWhileTheConnectionWasLostTakesTheMessageAlong() = runTest {
+        val fake = openList()
+        val files = fake.files
+        val newHead = "head" to JsonPrimitive("b".repeat(40))
+        fake.pull()
+        files.status = files.status(files.changed("a.kt"), branch = "topic")
+        openChanges()
+        tag("git-message").performTextInput("Add the form")
+        loseTheReplyTo("pullRequests.publish", fake) { way("commit-publish") }
+        tag("git-problem").assertTextContains("The outcome is unknown", substring = true)
+        files.status = files.status(branch = "topic").with(newHead)
+        fake.pull(linked("topic"))
+        fake.connect()
+        settle()
+        assertFalse(exists("git-problem"))
+        tag("git-pull-line").assertTextContains("#42", substring = true)
+
+        files.status = files.status(files.changed("b.kt"), branch = "topic").with(newHead)
+        fake.restart()
+        settle()
+        tag("git-message").assert(hasText("Add the form").not())
+    }
+
+    @Test
+    fun aSecondTryWhileTheCommitIsStillBeingMadeDoesNotKeepItsMessage() = runTest {
+        val fake = openList()
+        val files = fake.files
+        files.status = files.status(files.changed("a.kt"))
+        openChanges()
+        tag("git-message").performTextInput("Add the form")
+        loseTheReplyTo("git.commit", fake)
+        fake.connect()
+        settle()
+        fake.failNext("git.commit", "git_busy", "Another Git command is running.")
+        press("git-next")
+        tag("git-problem").assertTextEquals("Another Git command is running.")
+
+        files.status =
+            files.status(files.changed("b.kt")).with("head" to JsonPrimitive("b".repeat(40)))
+        fake.restart()
+        settle()
+        assertFalse(exists("git-problem"))
+        tag("git-message").assert(hasText("Add the form").not())
+    }
+
+    @Test
+    fun aCommitThatWasNeverSentKeepsItsMessageWhenSomeoneElseCommits() = runTest {
+        val fake = openList()
+        val files = fake.files
+        files.status = files.status(files.changed("a.kt"))
+        openChanges()
+        tag("git-message").performTextInput("Add the form")
+        loseTheReplyTo("git.stage", fake)
+        assertTrue(fake.params("git.commit").isEmpty())
+        files.status =
+            files.status(files.changed("b.kt")).with("head" to JsonPrimitive("b".repeat(40)))
+        fake.connect()
+        settle()
+        tag("git-message").assert(hasText("Add the form"))
+    }
+
+    @Test
+    fun theFormKeepsItsWordsButNotTheMessageOfACommitThatWasMade() = runTest {
+        val fake = openList()
+        val files = fake.files
+        fake.pull()
+        fake.account("signed-in")
+        files.status = files.status(files.changed("a.kt"), branch = "topic")
+        openChanges()
+        openMenu()
+        press("git-publish")
+        tag("pull-title").performTextReplacement("Fix the login")
+        tag("pull-commit").performTextReplacement("Add the form")
+        loseTheReplyTo("pullRequests.publish", fake)
+        files.status =
+            files
+                .status(files.changed("b.kt"), branch = "topic")
+                .with("head" to JsonPrimitive("b".repeat(40)))
+        fake.connect()
+        settle()
+        tag("pull-title").assert(hasText("Fix the login"))
+        tag("pull-commit").assert(hasText("Add the form").not())
+    }
+
+    @Test
+    fun aCommitThatWasNotMadeWhenTheConnectionWasLostKeepsItsMessage() = runTest {
+        val fake = openList()
+        val files = fake.files
+        files.status = files.status(files.changed("a.kt"))
+        openChanges()
+        tag("git-message").performTextInput("Add the form")
+        loseTheReplyTo("git.commit", fake)
+        fake.connect()
+        settle()
+        tag("git-problem").assertTextContains("The outcome is unknown", substring = true)
+        tag("git-message").assert(hasText("Add the form"))
+    }
+
+    @Test
+    fun anotherCommitMadeWhileTheConnectionWasLostLeavesTheMessage() = runTest {
+        val fake = openList()
+        val files = fake.files
+        files.status = files.status(files.changed("a.kt"), files.changed("b.kt"))
+        files.after["git.commit"] =
+            files.status(files.changed("a.kt")).with("head" to JsonPrimitive("b".repeat(40)))
+        openChanges()
+        tag("git-message").performTextInput("Add the form")
+        loseTheReplyTo("git.commit", fake)
+        fake.connect()
+        settle()
+        tag("git-message").assert(hasText("Add the form"))
+    }
+
+    @Test
+    fun wordsTypedAfterTheConnectionWasLostStay() = runTest {
+        val fake = openList()
+        val files = fake.files
+        val newHead = "head" to JsonPrimitive("b".repeat(40))
+        files.status = files.status(files.changed("a.kt"))
+        files.after["git.commit"] = files.status().with(newHead)
+        openChanges()
+        tag("git-message").performTextInput("Add the form")
+        loseTheReplyTo("git.commit", fake)
+        tag("git-message").performTextReplacement("Something newer")
+        fake.connect()
+        settle()
+        files.status = files.status(files.changed("b.kt")).with(newHead)
+        fake.restart()
+        settle()
+        tag("git-message").assert(hasText("Something newer"))
+    }
+
     @Test
     fun anUntrustedFolderIsTrustedFirst() = runTest {
         val fake =

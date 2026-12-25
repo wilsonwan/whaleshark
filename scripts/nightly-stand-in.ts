@@ -45,6 +45,8 @@ export class GitHubStandIn {
   calls: string[][] = [];
   /** The runs of `check` on `main`, the newest first, as GitHub lists them. */
   runs: (CheckRun & { jobs: JobResult[] })[] = [];
+  /** The commits whose workflow files differ from those on the default branch. */
+  otherWorkflows = new Set<string>();
   /** Makes a call fail before it changes anything (`refused`) or after it did (`cut off`). */
   outcome: (args: readonly string[]) => Outcome = () => undefined;
   readonly merges: Merge[];
@@ -157,6 +159,10 @@ export class GitHubStandIn {
     return this.releaseCommand(action, rest);
   }
 
+  private refuseOtherWorkflows(commit: string) {
+    if (this.otherWorkflows.has(commit)) throw new Error("HTTP 404: Not Found");
+  }
+
   private releaseCommand(action: string, args: string[]) {
     const { values, positionals } = parseArgs({
       args,
@@ -195,6 +201,7 @@ export class GitHubStandIn {
         });
       }
       case "create": {
+        this.refuseOtherWorkflows(String(values.target));
         const notes = values["notes-file"]
           ? readFileSync(String(values["notes-file"]), "utf8")
           : String(values.notes);
@@ -266,6 +273,9 @@ export class GitHubStandIn {
         .filter((tag) => tag.startsWith("v"))
         .map((tag) => `refs/tags/${tag}\n`)
         .join("");
+    const [, ref] = /^GET contents\/\.github(?:\?ref=(.+))?$/.exec(route) ?? [];
+    if (route.startsWith("GET contents/"))
+      return this.otherWorkflows.has(ref ?? "") ? "other\n" : "same\n";
     const [, tag] = /^DELETE git\/refs\/tags\/(.+)$/.exec(route) ?? [];
     if (tag) {
       this.removeTag(tag);

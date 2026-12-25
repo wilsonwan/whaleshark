@@ -326,7 +326,7 @@ internal constructor(
     private fun idleFailure(target: VerifiedTarget) =
         Outcome.Failure(
             if (idle.status(target) == Idle.BUSY)
-                "A session is working on $name. Update when it finishes."
+                "An agent is working on $name. Update when it finishes."
             else "The app cannot tell whether $name is idle."
         )
 
