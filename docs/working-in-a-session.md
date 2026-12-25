@@ -307,7 +307,7 @@ On the desktop:
    when you go to another session. **Back beside the conversation** brings it back.
 
 In the phone app, the list and what you can do with it are the same. The phone that you hold is not in
-its list, and a phone is connected from the desktop app.
+its list.
 
 1. Open the menu of the session and choose **Device**, or press the small phone next to what the agent
    does. It shows the device that the agent of the session uses. If none is in use and several run,
@@ -391,14 +391,15 @@ same app, use the newer card.
 
 ### Your own phone
 
-Press **Connect a phone** in the list. There are two ways:
+Press **Connect a phone** in the list. In the phone app, this is for another phone than the one that you
+hold. There are two ways:
 
 - **With a cable.** Plug the phone into the session's computer. It asks **Allow USB debugging?**. Say
   yes, and it is in the list. On Linux the list may say that the USB rules for Android are missing. On
   Ubuntu, `sudo apt-get install android-sdk-platform-tools-common` adds them. Other systems have them
   in a package of their own. Plug the phone in again afterwards.
 - **Over Wi-Fi.** On the phone, open **Wireless debugging** in the developer options, choose **Pair
-  device with pairing code**, and type the code into the desktop app. If the computer does not find the
+  device with pairing code**, and type the code into Whaleshark. If the computer does not find the
   phone, for example because it is in another network, the app asks for the address that the phone
   shows. A phone in the same network connects by itself from then on, while its wireless debugging is
   on.

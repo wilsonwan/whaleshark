@@ -314,6 +314,8 @@ object SessionMethods {
                 DeviceMethods.change,
                 DeviceMethods.delete,
                 DeviceMethods.setAtOnce,
+                DeviceMethods.pair,
+                DeviceMethods.connect,
                 PullWrites.lineComment,
                 PullWrites.reply,
                 PullWrites.review,

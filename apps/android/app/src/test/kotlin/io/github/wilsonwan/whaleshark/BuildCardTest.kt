@@ -21,6 +21,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertArrayEquals
@@ -197,6 +198,22 @@ class BuildCardTest : ShellFixture() {
         tap("open-build")
         settle()
         assertEquals(listOf("b1" to "phone-1"), fake.builds.opened)
+    }
+
+    @Test
+    fun anEmulatorThatCannotBeUsedIsNotOffered() = runTest {
+        enter()
+        assertEquals(1, count("open-build"))
+        fake.devices.has(PIXEL, "isStopping" to JsonPrimitive(true))
+        settle()
+        assertEquals(0, count("open-build"))
+        fake.devices.has(PIXEL, "isStopping" to null)
+        settle()
+        assertEquals(1, count("open-build"))
+        fake.devices.offerEmulators(problem = "kvm-closed")
+        fake.devices.becomes(PIXEL, "off")
+        settle()
+        assertEquals(0, count("open-build"))
     }
 
     @Test

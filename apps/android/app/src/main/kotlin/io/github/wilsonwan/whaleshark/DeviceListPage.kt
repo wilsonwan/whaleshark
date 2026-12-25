@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_PAIR
 import io.github.wilsonwan.whaleshark.protocol.Device
 import io.github.wilsonwan.whaleshark.protocol.DeviceKind
 import io.github.wilsonwan.whaleshark.protocol.DeviceList
@@ -93,6 +94,8 @@ internal fun DeviceListPage(
     val live = book.isLive(connection)
     val list = book.list
     val name = computer.marked()
+    val takesPhones = book.takesPhones(connection)
+    val connectPhone = { book.phones.open(session) }
     val awaited = book.awaited[session]?.takeIf { id -> ready.any { it.id == id } }
     LaunchedEffect(awaited) { awaited?.let(choose) }
     DisposableEffect(desk) { onDispose { desk.problems.clear() } }
@@ -104,7 +107,10 @@ internal fun DeviceListPage(
         detail = { Detail(name) },
     ) {
         val nothing = list.nothing(name)
-        if (nothing != null) Quiet(LineIcons.smartphone, nothing, Modifier.weight(1f))
+        if (nothing != null)
+            Quiet(LineIcons.smartphone, nothing, Modifier.weight(1f)) {
+                if (takesPhones) Action(CONNECT_PHONE, "connect-phone", onClick = connectPhone)
+            }
         else if (list != null)
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp)
@@ -115,14 +121,17 @@ internal fun DeviceListPage(
                     val open = { choose(device.id) }.takeIf { device in ready }
                     DeviceRow(book, device, live, session, userOf, open)
                 }
-                if (emulators != null && emulators.problem == null) {
-                    if (emulators.versions.isNotEmpty()) {
-                        NavRow("New emulator", "new-emulator", LineIcons.plus, enabled = live) {
-                            desk.edit(session, null)
-                        }
-                        Problem(desk, EmulatorDesk.NEW)
+                val runs = emulators?.takeIf { it.problem == null }
+                if (runs?.versions?.isNotEmpty() == true) {
+                    NavRow("New emulator", "new-emulator", LineIcons.plus, enabled = live) {
+                        desk.edit(session, null)
                     }
-                    EmulatorLimit(emulators, name, live, desk::setAtOnce)
+                    Problem(desk, EmulatorDesk.NEW)
+                }
+                if (takesPhones)
+                    NavRow(CONNECT_PHONE, "connect-phone", LineIcons.cable, onClick = connectPhone)
+                if (runs != null) {
+                    EmulatorLimit(runs, name, live, desk::setAtOnce)
                     Problem(desk, EmulatorDesk.AT_ONCE)
                 }
             }
@@ -131,6 +140,12 @@ internal fun DeviceListPage(
         ?.takeIf { it.session == session }
         ?.let { form ->
             EmulatorSheet(desk, form, live, form.device?.use?.let { userOf(it) }?.tester)
+        }
+    book.phones.form
+        ?.takeIf { it.session == session }
+        ?.let { form ->
+            val pairs = DEVICE_PAIR in connection?.features.orEmpty()
+            ConnectPhoneSheet(book.phones, form, name, live, pairs)
         }
 }
 
@@ -216,12 +231,18 @@ private fun DeviceRow(
     var asked by rememberSaveable { mutableStateOf(false) }
     val asking = asked && user != null
     val waiting = device.waiting(book, userOf)
-    val needsYes = device.state == DeviceState.UNAUTHORIZED
+    val obstacle =
+        when {
+            device.state == DeviceState.UNAUTHORIZED ->
+                "Say yes on the phone to “Allow USB debugging?”"
+            device.needsUsbRules -> "Linux needs the USB rules for Android"
+            else -> null
+        }
     val details =
         when {
             asking -> AnnotatedString("${user.tester} is testing on it. Stop it?")
             waiting != null -> AnnotatedString("Waits $waiting")
-            needsYes -> AnnotatedString("Say yes on the phone to “Allow USB debugging?”")
+            obstacle != null -> AnnotatedString(obstacle)
             else -> device.details(user)
         }
     val emulators = book.list?.emulators
@@ -273,7 +294,7 @@ private fun DeviceRow(
                     if (asking) Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                     else Modifier,
                     color =
-                        if (asking || needsYes)
+                        if (asking || obstacle != null)
                             LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg]
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 5,

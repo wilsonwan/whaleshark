@@ -97,6 +97,7 @@ export const lucideIcons = {
   panelLeftClose: "panel-left-close",
   panelLeftOpen: "panel-left-open",
   paperclip: "paperclip",
+  cable: "cable",
   pause: "pause",
   pencil: "pencil",
   pin: "pin",

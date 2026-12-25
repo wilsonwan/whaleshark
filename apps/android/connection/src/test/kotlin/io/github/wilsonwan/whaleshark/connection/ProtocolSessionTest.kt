@@ -87,6 +87,8 @@ class ProtocolSessionTest {
                     "build-files",
                     "device-start",
                     "device-make",
+                    "device-phones",
+                    "device-pair",
                     "message-keys",
                     "skills",
                 ),
