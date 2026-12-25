@@ -39,15 +39,15 @@ private fun Options(
 }
 
 @Composable
-private fun FilterField(
+internal fun FilterField(
     label: String,
     value: () -> String?,
     suggestions: List<String> = emptyList(),
     more: Boolean = false,
+    field: TextFieldState = remember { TextFieldState(value().orEmpty()) },
     change: (String?) -> Unit,
 ) {
     val shown = value().orEmpty()
-    val field = remember { TextFieldState(shown) }
     LaunchedEffect(shown) {
         val latest = value().orEmpty()
         if (field.text.toString() != latest) field.setTextAndPlaceCursorAtEnd(latest)

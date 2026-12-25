@@ -1,6 +1,9 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
@@ -14,6 +17,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 import kotlinx.coroutines.ThreadContextElement
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.*
 import org.junit.Test
 
 /** Does [work] once, when the page has gone on with its own work [after] times more. */
@@ -66,6 +70,24 @@ class ForgeTypingTest private constructor(private val between: Between) :
         }
         awaitTag("filter-fields")
         typedWhileBehind("field-Branch")
+    }
+
+    @Test
+    @OptIn(ExperimentalFoundationApi::class)
+    fun aFilterFollowsAnUndo() = runTest {
+        val field = TextFieldState()
+        var branch: String? by mutableStateOf(null)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                WhalesharkTheme { FilterField("Branch", { branch }, field = field) { branch = it } }
+            }
+        }
+        tag("field-Branch").performTextInput("main")
+        assertEquals("main", branch)
+        compose.runOnIdle { field.undoState.undo() }
+        compose.waitForIdle()
+        assertEquals("", field.text.toString())
+        assertNull(branch)
     }
 
     private fun typedWhileBehind(field: String) {
