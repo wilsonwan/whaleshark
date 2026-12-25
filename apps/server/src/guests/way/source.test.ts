@@ -68,6 +68,9 @@ test("the program comes from the release of this server and is kept for the user
   chmodSync(path, 0o700);
   writeFileSync(path, "another program");
   expect(source.path()).toBeUndefined();
+  rmSync(path);
+  mkdirSync(path);
+  expect(source.path()).toBeUndefined();
 });
 
 test.each<[string, Get]>([

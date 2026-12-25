@@ -634,7 +634,12 @@ const guestStates = [
       to: "anyone",
       is: "on",
       name: "whaleshark-guests.kite.ts.net",
-      notes: ["The links do not work from outside yet. That can take up to 10 minutes."],
+      notes: [
+        {
+          text: "The links do not work from outside yet. That can take up to 10 minutes.",
+          act: false,
+        },
+      ],
       signedIn: true,
     },
   },

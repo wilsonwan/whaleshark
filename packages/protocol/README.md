@@ -1330,7 +1330,7 @@ Without a choice of the person, links work on the computer of the hub alone. Whe
 | `link`     | The page of Tailscale on which the person does it. A client opens only this one, and shows it as it is.  |
 | `confirm`  | The name that the person is asked to agree to.                                                           |
 | `name`     | The name that the person agreed to.                                                                      |
-| `notes`    | At most 5 texts that the person should know meanwhile, for example that a repair is needed.              |
+| `notes`    | At most 5 things to know meanwhile, each with its `text` and `act`: whether the person has to do it.     |
 | `signedIn` | Whether the computer holds a sign-in to Tailscale, which `forget` ends.                                  |
 
 | `is`      | Meaning                                                                                                  |
