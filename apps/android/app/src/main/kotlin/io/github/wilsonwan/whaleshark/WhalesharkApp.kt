@@ -213,7 +213,7 @@ open class WhalesharkApp : Application() {
                 sessions.setups.keepOpen = { signInHold.keep(connection) }
                 sessions.mcp.signIn.keepOpen = { signInHold.keep(connection) }
                 sessions.mcp.signIn.leaveBrowser = { comeToFront() }
-                sessions.closing = { updates.install?.closing == true }
+                sessions.closing = { updates.install?.closing == true || builds.closing }
                 sessions.drawing = { drawing.busy }
                 sessions.installs = builds
                 sessions.visualNotes = visualNotes

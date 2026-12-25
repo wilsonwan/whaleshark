@@ -373,6 +373,10 @@ In the phone app, **Install on this phone** brings the app to the phone itself. 
 installs it, and the first time also whether Whaleshark may install apps. Google may offer to scan an
 app that it has not seen before. After **Open here** on a narrow screen, press **Show** to see the app.
 
+A build of the Whaleshark app itself can take the place of the app that you are using. Whaleshark closes
+for a moment while the phone installs it. If it does not come back by itself, open it again. The card then
+says that the build is installed.
+
 The card keeps the app as it was when the agent offered it. When the agent offers a newer build of the
 same app, use the newer card.
 
