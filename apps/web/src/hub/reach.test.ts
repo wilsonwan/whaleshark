@@ -1,7 +1,7 @@
 import { hubFeature, otherComputersFeature, savedSettingsFeature } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import { flush } from "../test/server";
-import { idOf, testHub } from "./test-hub";
+import { idOf, testHub } from "../test/hub";
 import { reachedPlaces } from "./words";
 
 const stamp = (at: number) => ({ at, count: 0, by: "another-device" });

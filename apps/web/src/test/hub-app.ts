@@ -3,10 +3,10 @@ import { onTestFinished } from "vite-plus/test";
 import { ownKept } from "../saved-settings";
 import type { SessionSource } from "../sessions";
 import type { SettingsPage } from "../shell";
-import { createWorkspace, openSettings, renderApp } from "../test/app";
-import { fakeMachines } from "../test/machines";
-import { flush } from "../test/server";
-import { testComputer, wayTo, type Computer } from "./test-hub";
+import { createWorkspace, openSettings, renderApp } from "./app";
+import { fakeMachines } from "./machines";
+import { flush } from "./server";
+import { testComputer, wayTo, type Computer } from "./hub";
 
 /** The app with its connections, on a page of the settings. */
 export async function openPage(

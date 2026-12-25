@@ -10,12 +10,11 @@ import {
   type Params,
 } from "@whaleshark/protocol";
 import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop";
+import { createHubChoice, createHubComputers } from "../hub";
 import type { HubWay, MachineSummary, TrustedWay } from "../machines";
 import { createKept, type Kept } from "../saved-settings";
-import { localSummary, sshSummary } from "../test/machines";
-import { connectedState } from "../test/server";
-import { createHubChoice } from "./choice";
-import { createHubComputers } from "./computers";
+import { localSummary, sshSummary } from "./machines";
+import { connectedState } from "./server";
 
 export const idOf = (index: number) => `${index}f0e8c52-7a3b-4d69-9c1e-0b2a4d6f8e10`;
 const keyOf = (index: number) => `ssh-ed25519 ${"A".repeat(67)}${index}`;

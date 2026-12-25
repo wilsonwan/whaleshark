@@ -1,8 +1,8 @@
 import { guestHidingText, guestsFeature, type GuestsOutside } from "@whaleshark/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test } from "vite-plus/test";
-import { openApp, openPage } from "../hub/test-app";
-import type { Computer } from "../hub/test-hub";
+import { openApp, openPage } from "../test/hub-app";
+import type { Computer } from "../test/hub";
 import { showView } from "../test/app";
 import { flush } from "../test/server";
 import { createMockSource, session } from "../test/sessions";
