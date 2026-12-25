@@ -15,13 +15,29 @@ export function sdkFolders(env: Environment, home: string): string[] {
   );
 }
 
-export async function findAdb(env: Environment, home: string): Promise<string | undefined> {
+export const clean = (text: string, limit: number) =>
+  Array.from(text.replace(/[\p{Cc}\p{Cs}]/gu, "").trim())
+    .slice(0, limit)
+    .join("");
+
+export const findAdb = (env: Environment, home: string) =>
+  findTool(env, home, "platform-tools", "adb");
+
+export const findEmulator = (env: Environment, home: string) =>
+  findTool(env, home, "emulator", "emulator");
+
+async function findTool(
+  env: Environment,
+  home: string,
+  part: string,
+  name: string,
+): Promise<string | undefined> {
   const folders = [
-    ...sdkFolders(env, home).map((folder) => join(folder, "platform-tools")),
+    ...sdkFolders(env, home).map((folder) => join(folder, part)),
     ...(env.PATH ?? "").split(delimiter).filter((folder) => isAbsolute(folder)),
   ];
   for (const folder of folders) {
-    const path = join(folder, "adb");
+    const path = join(folder, name);
     const runs = await access(path, constants.X_OK).then(
       () => true,
       () => false,

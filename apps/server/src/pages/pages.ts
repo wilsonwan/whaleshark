@@ -186,11 +186,22 @@ export class Pages {
   }
 
   find(session: string, page: string): Page {
-    return facts(this.#present(session, page));
+    return facts(this.#shown(session, page));
+  }
+
+  /** A page that the session's conversation can show: its own, or one of a session it is a copy of. */
+  #shown(session: string, page: string): StoredPage {
+    const row = this.#options.store.db
+      .prepare(`WITH RECURSIVE from_sessions (id) AS (
+          SELECT ? UNION SELECT s.copied_from FROM sessions s JOIN from_sessions f ON f.id = s.id
+            WHERE s.copied_from IS NOT NULL)
+        SELECT session_id FROM pages WHERE id = ? AND session_id IN from_sessions`)
+      .get(session, page);
+    return this.#present(row ? String(row.session_id) : session, page);
   }
 
   read({ session, page, version }: ParsedParams<"pages.read">): Result<"pages.read"> {
-    const found = this.#version(this.#present(session, page), version);
+    const found = this.#version(this.#shown(session, page), version);
     return { page: facts(found), html: this.#files.read(found.file, found.size) };
   }
 

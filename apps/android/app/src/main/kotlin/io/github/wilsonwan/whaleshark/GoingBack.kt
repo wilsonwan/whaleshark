@@ -1,0 +1,275 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.GoesBack
+import io.github.wilsonwan.whaleshark.protocol.ItemContent
+import io.github.wilsonwan.whaleshark.protocol.LostFilesAnswer
+import io.github.wilsonwan.whaleshark.protocol.MessagePoint
+import io.github.wilsonwan.whaleshark.theme.LineIcons
+
+/** What can be done from the messages of the open conversation, with the ids of the messages. */
+internal class MessageActions(
+    val points: Map<String, MessagePoint>,
+    /** Null while the box is taken by something else. */
+    val edit: ((String, ItemContent.User) -> Unit)?,
+    val goBack: (String, ItemContent.User) -> Unit,
+    val copy: (String) -> Unit,
+)
+
+internal val LocalMessageActions = staticCompositionLocalOf<MessageActions?> { null }
+
+@Composable
+internal fun rememberMessageActions(
+    state: GoingBackState,
+    controls: ComposerState?,
+    session: EntityData.Session,
+    connection: Connected?,
+    newest: String?,
+): MessageActions? {
+    LaunchedEffect(
+        state,
+        connection,
+        session.state,
+        session.agent,
+        session.archivedAt,
+        session.wentBack,
+        newest,
+    ) {
+        if (connection != null && newest != null) state.load(connection)
+    }
+    val points = state.points
+    val editable = controls != null && (controls.canEdit || controls.replacing != null)
+    return remember(state, controls, points, editable, connection, session.archivedAt) {
+        if (connection == null || points.isEmpty() || session.archivedAt != null) null
+        else
+            MessageActions(
+                points,
+                if (editable) controls::editSent else null,
+                state::goBack,
+                state::copy,
+            )
+    }
+}
+
+private class MessageChoice(
+    val label: String,
+    val icon: ImageVector,
+    val tag: String,
+    val detail: String? = null,
+    val act: () -> Unit,
+)
+
+/** A message of the person, with a menu that opens when it is held. */
+@Composable
+internal fun OwnMessageMenu(
+    id: String,
+    message: ItemContent.User,
+    actions: MessageActions,
+    prompt: Boolean,
+    content: @Composable () -> Unit,
+) {
+    val context = LocalContext.current
+    val keeper = LocalPromptKeeper.current.takeIf { prompt && message.text.isNotEmpty() }
+    var open by remember { mutableStateOf(false) }
+    val choices =
+        remember(id, message, actions, context, keeper) {
+            buildList {
+                if (message.text.isNotEmpty())
+                    add(
+                        MessageChoice("Copy", LineIcons.copy, "message-copy") {
+                            context.copyText(message.text)
+                        }
+                    )
+                val point = actions.points[id]
+                val edit = actions.edit
+                if (point?.edit == true && edit != null)
+                    add(
+                        MessageChoice("Edit and send again", LineIcons.pencil, "message-edit") {
+                            edit(id, message)
+                        }
+                    )
+                if (point?.goBack != null)
+                    add(
+                        MessageChoice(
+                            "Go back to here",
+                            LineIcons.history,
+                            "message-go-back",
+                            if (point.goBack == GoesBack.FILES) "Also undoes the changes to files"
+                            else "The files stay as they are",
+                        ) {
+                            actions.goBack(id, message)
+                        }
+                    )
+                if (point?.copy == true)
+                    add(
+                        MessageChoice(
+                            "New session from here",
+                            LineIcons.messageSquarePlus,
+                            "message-new-session",
+                        ) {
+                            actions.copy(id)
+                        }
+                    )
+                if (keeper != null)
+                    add(
+                        MessageChoice("Save as prompt", LineIcons.bookBookmark, "keep-prompt") {
+                            keeper.keep(message.text)
+                        }
+                    )
+            }
+        }
+    if (choices.isEmpty()) return content()
+    Box(
+        Modifier.pointerInput(Unit) { detectTapGestures(onLongPress = { open = true }) }
+            .semantics {
+                onLongClick("Show what can be done") {
+                    open = true
+                    true
+                }
+                customActions = choices.map {
+                    CustomAccessibilityAction(it.label) {
+                        it.act()
+                        true
+                    }
+                }
+            }
+    ) {
+        content()
+        RoundMenu(open, { open = false }) {
+            for (choice in choices) MenuItem(
+                choice.label,
+                choice.icon,
+                choice.tag,
+                choice.detail,
+            ) {
+                open = false
+                choice.act()
+            }
+        }
+    }
+}
+
+/** The end of a conversation that went back. */
+@Composable
+internal fun WentBackLine(enabled: Boolean, undo: () -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = touchTarget).testTag("went-back"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            LineIcons.history,
+            contentDescription = null,
+            Modifier.padding(end = 8.dp).size(18.dp),
+            tint = muted,
+        )
+        Text(
+            "Went back",
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            color = muted,
+            style = quietText,
+        )
+        Text(" ·", Modifier.clearAndSetSemantics {}, color = muted, style = quietText)
+        TextButton(undo, Modifier.heightIn(min = touchTarget).testTag("undo-went-back"), enabled) {
+            Text("Undo")
+        }
+    }
+}
+
+/** Names the files that would lose what someone other than the agent did in them. */
+@Composable
+internal fun LostFilesDialog(question: LostFilesQuestion, dismiss: () -> Unit) {
+    CoverConversation()
+    val lost = question.lost
+    AlertDialog(
+        onDismissRequest = dismiss,
+        modifier = Modifier.testTag("lost-files"),
+        title = { Text("Some changes are not from the agent") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                Arrangement.spacedBy(8.dp),
+            ) {
+                Text("These files change too, and what was done in them goes away:")
+                for (path in lost.paths) Text(
+                    revealHidden(path),
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (lost.more > 0) Text("and ${lost.more} more")
+            }
+        },
+        confirmButton = {
+            Action(
+                if (question.undoes) "Undo" else "Go back",
+                "change-files",
+                look = Look.FILLED,
+            ) {
+                question.answer(LostFilesAnswer.Change(lost.token))
+            }
+        },
+        dismissButton = {
+            Action("Keep all files as they are", "keep-files") {
+                question.answer(LostFilesAnswer.Keep)
+            }
+        },
+    )
+}
+
+/** Says in the box that the next message takes the place of an earlier one. */
+@Composable
+internal fun ReplacesLine(enabled: Boolean, stop: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 18.dp, top = 4.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "Takes the place of your earlier message and all that came after it",
+            Modifier.weight(1f).testTag("replaces").semantics {
+                liveRegion = LiveRegionMode.Polite
+            },
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = quietText,
+        )
+        IconAction(LineIcons.x, "Stop editing", "stop-replacing", enabled = enabled, onClick = stop)
+    }
+}

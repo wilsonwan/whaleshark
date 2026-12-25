@@ -2,6 +2,9 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import type { Device, DeviceAct, DeviceKey, DeviceList, DevicePlace } from "@whaleshark/protocol";
+import type { SessionClock } from "../timeline.ts";
+import { startDevice } from "./agent-starts.ts";
+import { DeviceBusy } from "./device-use.ts";
 import type { Devices } from "./devices.ts";
 import { encodeJpeg, shrink } from "./jpeg.ts";
 import {
@@ -15,6 +18,8 @@ import {
 import type { ScreenSize } from "./scrcpy-stream.ts";
 
 const maxReadings = 32;
+/** How long after an answer that did not come an emulator may still be ending. */
+const crashMs = 2_000;
 const pictureLength = 1024;
 const pictureQuality = 70;
 const maxAppBytes = 4 * 1024 ** 3;
@@ -63,6 +68,7 @@ interface Aim {
 
 export interface AgentDevicesOptions {
   devices: Devices;
+  clock: SessionClock;
   /** Where the agent of a session works. */
   folder(session: string): Promise<string>;
 }
@@ -126,6 +132,8 @@ export class AgentDevices {
   readonly #options: AgentDevicesOptions;
   readonly #readings = new Map<string, Reading>();
   readonly #acts = new Map<string, number>();
+  /** The device that each session used last. */
+  readonly #last = new Map<string, Device>();
 
   constructor(options: AgentDevicesOptions) {
     this.#options = options;
@@ -211,6 +219,27 @@ export class AgentDevices {
     });
   }
 
+  start(call: ActingCall): Promise<Device> {
+    return startDevice(this.#options.devices, this.#options.clock, call);
+  }
+
+  /** Stops an emulator that an agent started. */
+  stop(call: ActingCall): Promise<Device> {
+    const { starts } = this.#options.devices;
+    return this.#with(call, async (device) => {
+      if (!starts.isStartedByAgent(device.id))
+        throw new DeviceRefused(
+          "No agent started this device, so only the person stops it. Leave it as it is.",
+        );
+      await call.approve(device);
+      return this.#run(call, device.id, "stop", async () => {
+        call.check();
+        await starts.stop(device.id, call.session);
+        return device;
+      });
+    });
+  }
+
   #remember(key: string, reading: Reading): void {
     this.#readings.delete(key);
     this.#readings.set(key, reading);
@@ -288,10 +317,28 @@ export class AgentDevices {
   ): Promise<T> {
     const { list, stop } = this.#options.devices.follow();
     try {
-      return await work(choose(await list, session, wanted));
+      const device = choose(await list, session, wanted);
+      this.#last.set(session, device);
+      return await work(device);
+    } catch (error) {
+      await this.#refuseCrashed(session, wanted, error);
+      throw error;
     } finally {
       stop();
     }
+  }
+
+  /** Says once that the emulator itself ended, as it looks like a fault of the app. */
+  async #refuseCrashed(session: string, wanted: string | undefined, error: unknown): Promise<void> {
+    const last = this.#last.get(session);
+    if (!last || (wanted !== undefined && wanted !== last.id)) return;
+    const isCertain = error instanceof DeviceRefused || error instanceof DeviceBusy;
+    const { emulators } = this.#options.devices.platform;
+    if (!(await emulators?.hasCrashed(last.id, isCertain ? 0 : crashMs))) return;
+    this.#last.delete(session);
+    throw new DeviceRefused(
+      `${last.name} stopped by itself. That is a fault of the emulator and not of the app. Start it again with device_start, and open the app again.`,
+    );
   }
 }
 
@@ -311,8 +358,10 @@ function choose({ tools, devices }: DeviceList, session: string, wanted?: string
     throw new DeviceRefused(
       running.length
         ? "Several devices run. Name one of device_list."
-        : "No device is ready. An emulator must run, and have started.",
+        : "No device is ready. Start an emulator with device_start.",
     );
+  if (device.state === "off")
+    throw new DeviceRefused(`${device.name} is off. Start it with device_start.`);
   if (device.state !== "ready")
     throw new DeviceRefused(`${device.name} is not ready yet. Try again in a moment.`);
   return device;

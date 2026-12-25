@@ -608,6 +608,7 @@ describe("open", () => {
       expect(events).toEqual([
         { type: "reference", reference: "thread-1" },
         { type: "commands", commands: [] },
+        { type: "point", point: { after: "turn-1" } },
         { type: "turn-ended", outcome: "done" },
       ]);
       expect(h.received()).toEqual([
@@ -745,6 +746,27 @@ describe("open", () => {
         params: { threadId: "copied-thread" },
       });
       expect(events[0]).toEqual({ type: "reference", reference: "copied-thread" });
+    });
+
+    test("a copy ends with the turn it is given, and each turn says where it is", async () => {
+      const h = harness();
+      const { session, events } = await open(
+        h,
+        { FAKE_THREAD_ID: "copied-thread" },
+        { copyOf: { reference: "old-thread", upTo: { after: "turn-7" } } },
+      );
+      await session.startTurn("aside", []);
+      await vi.waitFor(
+        () => expect(events.map((event) => event.type)).toContain("turn-ended"),
+        wait,
+      );
+      expect(h.received().find((message) => message.method === "thread/fork")).toMatchObject({
+        params: { threadId: "old-thread", lastTurnId: "turn-7" },
+      });
+      expect(events.slice(-2)).toMatchObject([
+        { type: "point", point: { after: "turn-1" } },
+        { type: "turn-ended" },
+      ]);
     });
 
     test("a copy that Codex answers with the thread itself never takes a message", async () => {

@@ -73,13 +73,16 @@ connection. It shows each step and goes on when it is done. You can look around 
 app open. **Cancel** stops it.
 
 If it did not work, the phone says why, and **Try again** starts it once more. If you closed the app in
-the middle, or removed Whaleshark from the computer later, press **Set up** where the phone says
-**Whaleshark is not installed**, then **Install the server**.
+the middle or lost the connection, it goes on by itself the next time the phone connects, until it has
+worked once or you press **Cancel**.
+
+If you removed Whaleshark from the computer later, press **Install** in **Connection help**, or
+**Install the server** on the page of the computer.
 
 If agents have to go on working after you log out of the computer, open **Settings**, then
 **Connections**, then the computer, then **Server**, and press **Keep it running** if it is there.
 
-If you see **This build of the app carries no server release**,
+If you see **This build of the app has no server to install**,
 [install the server by hand](../CONTRIBUTING.md#install-the-server-from-a-checkout).
 
 ### Updates of the server

@@ -40,6 +40,7 @@ interface Active {
   observed: boolean;
   early?: boolean;
   checkId?: string;
+  pointAsked?: true;
 }
 
 const moved =
@@ -216,6 +217,8 @@ export class PiConversation {
       }
     };
     if (this.#ready) return prompt();
+    const upTo = this.#output.reference === undefined ? this.#output.copyOf?.upTo : undefined;
+    if (upTo && "before" in upTo) this.#cutCopy(upTo.before);
     this.#rpc.send("get_state", (record) => {
       if (!record.success) return this.#fail(piError(record.error, this.#output.clean));
       const id = fields(record.data) ? record.data.sessionId : undefined;
@@ -268,6 +271,32 @@ export class PiConversation {
           })
           .catch(() => this.#fail("Pi could not restore the requested model and thinking level."));
       } else ready();
+    });
+  }
+
+  /** Pi copies a whole conversation only, so its copy is copied once more, up to the entry. */
+  #cutCopy(entryId: string) {
+    this.#rpc.send(
+      "fork",
+      (record) => {
+        if (!record.success || (fields(record.data) && record.data.cancelled === true))
+          this.#fail(
+            piError(record.error, this.#output.clean, "Pi could not go back to that message."),
+          );
+      },
+      { entryId },
+    );
+  }
+
+  /** Pi has stored the turn's own message by the time it starts to answer. */
+  #askPoint(active: Active) {
+    if (active.pointAsked || active.manual) return;
+    active.pointAsked = true;
+    this.#rpc.send("get_fork_messages", (record) => {
+      const messages = record.success && fields(record.data) ? record.data.messages : undefined;
+      const last: unknown = Array.isArray(messages) ? messages.at(-1) : undefined;
+      if (this.#active !== active || !fields(last) || typeof last.entryId !== "string") return;
+      this.#output.report({ type: "point", point: { before: last.entryId } });
     });
   }
 
@@ -520,6 +549,16 @@ export class PiConversation {
         }
         return;
       }
+      if (
+        fields(record) &&
+        record.type === "response" &&
+        (record.command === "get_fork_messages" || record.command === "fork")
+      )
+        line = JSON.stringify({
+          type: record.type,
+          command: record.command,
+          success: record.success,
+        });
       if (fields(record) && dialog(record))
         line = JSON.stringify({ type: record.type, method: record.method });
       this.#output.rawLog(line);
@@ -649,6 +688,12 @@ export class PiConversation {
       this.#observe(active);
       return true;
     }
+    if (
+      record.type === "message_start" &&
+      fields(record.message) &&
+      record.message.role === "assistant"
+    )
+      this.#askPoint(active);
     active.turn.model = this.#selection.current?.name ?? null;
     const handled = active.turn.event(record);
     if (handled && record.type !== "extension_error") {

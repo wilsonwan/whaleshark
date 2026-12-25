@@ -1261,6 +1261,42 @@ describe("a copy of a conversation", () => {
     expect(ofType(copy, "usage")).toMatchObject([{ input: 5, cost: 5 }]);
   });
 
+  test("ends at the point it is given, also in a copy of the copy", async () => {
+    const original = await openSession("full-access");
+    for (const text of ["remember one", "remember two", "remember three"])
+      await turn(original, text);
+    const [{ reference }] = ofType(original, "reference") as [
+      { type: "reference"; reference: string },
+    ];
+    const points = ofType(original, "point").map(({ point }) => point);
+    expect(points).toHaveLength(3);
+    const copy = await openSession("full-access", true, {
+      copyOf: { reference, upTo: points[1]! },
+    });
+    await turn(copy, "remember");
+    expect(texts(copy.events)).toEqual(["I know: remember one | remember two | remember"]);
+    const [own] = ofType(copy, "reference");
+    const again = await openSession("full-access", true, {
+      copyOf: { reference: own!.reference, upTo: points[0]! },
+    });
+    await turn(again, "remember");
+    expect(texts(again.events)).toEqual(["I know: remember one | remember"]);
+  });
+
+  test("of a point Claude Code cannot find is reported gone", async () => {
+    const original = await openSession("full-access");
+    await turn(original, "remember one");
+    const copy = await openSession("full-access", true, {
+      copyOf: {
+        reference: ofType(original, "reference")[0]!.reference,
+        upTo: { after: "00000000-0000-4000-8000-000000000009" },
+      },
+    });
+    await copy.session.startTurn("remember", []);
+    await vi.waitFor(() => expect(ofType(copy, "conversation-gone")).toHaveLength(1), wait);
+    expect(ofType(copy, "turn-ended")).toEqual([]);
+  });
+
   test("of a conversation Claude Code cannot find is reported gone", async () => {
     const copy = await openSession("full-access", true, {
       copyOf: { reference: "00000000-0000-4000-8000-000000000009" },

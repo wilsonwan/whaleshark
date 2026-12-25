@@ -130,6 +130,14 @@ export function routed(
         : entity(target.project!, (s, project) => s.findFiles({ project }, query));
     },
     send: (id, ...args) => entity(id, (s, key) => s.send(key, ...args)),
+    sessionPoints: (id) => entity(id, (s, key) => s.sessionPoints(key)),
+    goBack: (id, ...args) => entity(id, (s, key) => s.goBack(key, ...args)),
+    undoGoBack: (id, files) => entity(id, (s, key) => s.undoGoBack(key, files)),
+    copySession: (id, item) =>
+      entity(id, async (s, key, { translate }) => {
+        const copy = await s.copySession(key, item);
+        return copy.ok ? ok(translate.key(copy.value)) : copy;
+      }),
     queue: (id) =>
       entity(id, async (s, key, { translate }) => {
         const entries = await s.queue(key);

@@ -6,7 +6,7 @@ import { matchOf, wordsOf, type Phrase } from "./words.ts";
 
 export const searchFileName = "search.db";
 
-const layout = 1;
+const layout = 2;
 /** Leaves room for this many texts with the same time, and keeps places within 2^53. */
 const placesPerMillisecond = 1024;
 const maxTime = 8e12;
@@ -63,7 +63,7 @@ export class SearchIndex {
       throw error;
     }
     const db = this.#db;
-    this.#numberOf = db.prepare("SELECT number, seq FROM sessions WHERE id = ?");
+    this.#numberOf = db.prepare("SELECT number, seq, cut_at FROM sessions WHERE id = ?");
     this.#placeOf = db.prepare("SELECT place FROM texts WHERE session = ? AND seq = ?");
     this.#taken = db.prepare(
       "SELECT max(place) AS place FROM texts WHERE place >= ? AND place < ?",
@@ -84,7 +84,7 @@ export class SearchIndex {
     if (found === layout) return;
     if (found !== 0) throw new Error(`The search index has the layout ${found}`);
     db.exec(`BEGIN;
-      CREATE TABLE sessions (number INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, seq INTEGER NOT NULL) STRICT;
+      CREATE TABLE sessions (number INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, seq INTEGER NOT NULL, cut_at INTEGER NOT NULL) STRICT;
       CREATE TABLE texts (
         place INTEGER PRIMARY KEY,
         session INTEGER NOT NULL REFERENCES sessions (number),
@@ -107,20 +107,23 @@ export class SearchIndex {
     return new Map(rows.map((row) => [String(row.id), Number(row.seq)]));
   }
 
-  readTo(session: string): number | undefined {
-    const seq = this.#numberOf.get(session)?.seq;
-    return seq === undefined ? undefined : Number(seq);
+  readTo(session: string): { seq: number; cutAt: number } | undefined {
+    const row = this.#numberOf.get(session);
+    return row && { seq: Number(row.seq), cutAt: Number(row.cut_at) };
   }
 
-  /** Keeps the latest version of the texts, and that the session was read up to `seq`. */
-  put(session: string, seq: number, texts: readonly IndexedText[]): void {
+  /**
+   * Keeps the latest version of the texts, and that the session was read up to `seq` since items
+   * last left it.
+   */
+  put(session: string, seq: number, texts: readonly IndexedText[], cutAt = 0): void {
     inTransaction(this.#db, () => {
       const number = Number(
         this.#db
           .prepare(
-            "INSERT INTO sessions (id, seq) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET seq = excluded.seq RETURNING number",
+            "INSERT INTO sessions (id, seq, cut_at) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET seq = excluded.seq, cut_at = excluded.cut_at RETURNING number",
           )
-          .get(session, seq)?.number,
+          .get(session, seq, cutAt)?.number,
       );
       for (const text of texts) this.#putText(number, text);
     });

@@ -608,6 +608,7 @@ internal class Shell(
                     }
             }
         if (!agrees) return JoinResult.OtherKey
+        added.add(entry.id)
         connections.get(entry.id)?.connect()
         return JoinResult.Joined(entry.id)
     }
@@ -647,6 +648,7 @@ internal class Shell(
             val saved = code.form.duplicate(entries)
             if (saved == null) add(code.form, code.pins, once)
             else {
+                added.add(saved.id)
                 addState.value = AddState.Saved(saved)
                 if (once != null) tellArrived(saved.id, once)
             }

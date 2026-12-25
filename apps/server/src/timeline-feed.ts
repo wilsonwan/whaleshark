@@ -74,6 +74,7 @@ export class TimelineFeed {
   #listeners = new Set<Subscriber>();
   /** The latest version of each item that can grow, of those a subscriber was sent. */
   #growing = new Map<string, TimelineItem>();
+  #seq = 0;
 
   constructor(session: string, epoch: string) {
     this.#session = session;
@@ -97,6 +98,7 @@ export class TimelineFeed {
     listener: TimelineListener,
     takesGrown = false,
   ): { result: TimelineSubscribeResult; unsubscribe: () => void } {
+    this.#seq = seq;
     const changed =
       cursor === undefined || cursor.epoch !== this.#epoch || cursor.seq > seq
         ? undefined
@@ -129,6 +131,8 @@ export class TimelineFeed {
   /** Sends a committed batch to every subscriber, as one event, or as several of at most 8 MiB. */
   publish(batch: CommittedBatch): void {
     if (this.#listeners.size === 0) return;
+    if (batch.previous !== this.#seq) this.#forgetSent();
+    this.#seq = batch.seq;
     for (const part of splitBatch(batch)) {
       const changed = items(part.bodies);
       const change: TimelineChanged = {
@@ -160,6 +164,12 @@ export class TimelineFeed {
         entry.listener({ ...change, items: changed.filter(({ id }) => !less.has(id)), grown });
       }
     }
+  }
+
+  /** After a gap in the `seq` each subscriber loads the timeline anew. */
+  #forgetSent(): void {
+    this.#growing.clear();
+    for (const { sent } of this.#listeners) sent?.clear();
   }
 
   #note({ sent }: Subscriber, item: TimelineItem): void {

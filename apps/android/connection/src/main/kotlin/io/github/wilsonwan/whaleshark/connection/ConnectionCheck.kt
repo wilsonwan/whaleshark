@@ -95,6 +95,14 @@ suspend fun Attacher.check(
     probe.reach(address)?.let {
         return unreachable(if (it == UnreachableKind.Dns) CheckStep.Find else CheckStep.Reach, it)
     }
+    return try {
+        checkSignedIn(entry, address)
+    } finally {
+        forgetSignIn()
+    }
+}
+
+private suspend fun Attacher.checkSignedIn(entry: MachineEntry, address: Address): AddressCheck {
     when (val login = signIn(entry, address, person = true)) {
         is Login.Refused -> return AddressCheck(address, login.failure.step(), login.failure)
         is Login.Ready -> withContext(NonCancellable) { login.connection.close() }

@@ -91,11 +91,15 @@ internal class ComposerState(
         get() = !dictating && machine.drafts.canEdit(key)
 
     val canRecover
-        get() = !dictating && editing == null && machine.drafts.canReserve(key)
+        get() = !dictating && editing == null && replacing == null && machine.drafts.canReserve(key)
 
     /** The queued message that is being changed in the box, by its id. */
     val editing
         get() = machine.drafts.edits(key)
+
+    /** The sent message whose place the next one takes, by its id. */
+    val replacing
+        get() = machine.drafts.replaces(key)
 
     private var before: Draft? = null
 
@@ -219,7 +223,8 @@ internal class ComposerState(
                 session.request == null &&
                 session.hold == null &&
                 session.archivedAt == null
-        val empty = draft.empty && !dictating && !reserved && conversation == null
+        val empty =
+            draft.empty && replacing == null && !dictating && !reserved && conversation == null
         return text.takeIf { waiting && empty && machine.dismissedPredictions[id] != session.turn }
     }
 
@@ -238,6 +243,10 @@ internal class ComposerState(
         if (snapshot.cursor?.epoch != epoch) return null
         return snapshot.session(id)?.data as? EntityData.Session
     }
+
+    /** A message that takes the place of a sent one ends the running turn, so it never waits. */
+    fun nextAction(session: EntityData.Session, agent: Agent?) =
+        if (replacing != null) SendAction.SEND else session.sendAction(agent)
 
     /** Without a [connection] the message waits on this phone, and so does a change to one. */
     fun send(
@@ -266,7 +275,7 @@ internal class ComposerState(
         if (entry == null && connection != null) {
             val current = machine.agents.agent(connection, agent)
             val required = if (action == SendAction.INSTEAD) SendAction.STEER else action
-            if (row.sendAction(current) != required || sent.attachmentProblem(current) != null)
+            if (nextAction(row, current) != required || sent.attachmentProblem(current) != null)
                 return false
         }
         input.invalidatePicker()
@@ -275,10 +284,12 @@ internal class ComposerState(
         if (entry != null) {
             if (machine.unsent.replace(id, entry, content)) stopEditing() else lostEdit()
         } else {
+            val replaces = replacing
             failure = null
             draft = Draft()
-            input.moveCaret(0)
-            machine.unsent.add(id, content, action.delivery, row)
+            machine.drafts.endEdit(key)
+            input.moveCaret(draft.text.length)
+            machine.unsent.add(id, content, action.delivery, row, replaces = replaces)
         }
         return true
     }
@@ -293,7 +304,7 @@ internal class ComposerState(
         val connection = machine.connection
         val agent = connection?.let { machine.agents.agent(it, session.agent) }
         val now =
-            if (editing != null) SendAction.SAVE else session.sendAction(agent) ?: return false
+            if (editing != null) SendAction.SAVE else nextAction(session, agent) ?: return false
         val action = if (chosen == SendAction.INSTEAD && now == SendAction.STEER) chosen else now
         val written = draft
         val place = if (shown) after() else null
@@ -350,6 +361,16 @@ internal class ComposerState(
     fun edit(entry: String, draft: Draft) {
         if (!canEdit || !machine.drafts.beginEdit(key, entry, draft)) return
         before = draft
+        failure = null
+        input.moveCaret(draft.text.length)
+        wantsFocus = true
+    }
+
+    /** Takes a sent [message] to the box, to send it again in its old place. */
+    fun editSent(item: String, message: ItemContent.User) {
+        if (replacing != null) stopEditing()
+        val draft = message.asDraft()
+        if (!canEdit || !machine.drafts.beginEdit(key, item, draft, sent = true)) return
         failure = null
         input.moveCaret(draft.text.length)
         wantsFocus = true

@@ -1,0 +1,50 @@
+import { goingBackFeature } from "@whaleshark/protocol";
+import { expect, test } from "vite-plus/test";
+import { connectedState, fakeServer, result } from "../test/server";
+import { ok } from "./project-actions";
+import { createServerSource } from "./server-source";
+
+function connected(features: string[]) {
+  const fake = fakeServer();
+  const source = createServerSource(fake.server);
+  fake.setState(connectedState(1, undefined, features));
+  fake.requests.length = 0;
+  return { fake, source, asked: () => fake.requests.map((it) => [it.method, it.params]) };
+}
+
+test("an older server is not asked what can be done with a message", async () => {
+  const { source, asked } = connected([]);
+  expect(await source.sessionPoints("s1")).toEqual(ok([]));
+  expect(asked()).toEqual([]);
+});
+
+test("each call reaches the server, and tells the files that would be lost", async () => {
+  const { fake, source, asked } = connected([goingBackFeature]);
+  const back = source.goBack("s1", "m1");
+  void source.sessionPoints("s1");
+  void source.goBack("s1", "m1", { confirmed: "t" });
+  void source.undoGoBack("s1", { keepFiles: true });
+  void source.copySession("s1", "m1");
+  void source.send("s1", "Why?", "start", ["f1"], true, "k1", "m1");
+  expect(asked()).toEqual([
+    ["sessions.goBack", { session: "s1", item: "m1" }],
+    ["sessions.points", { session: "s1" }],
+    ["sessions.goBack", { session: "s1", item: "m1", confirmed: "t" }],
+    ["sessions.undoGoBack", { session: "s1", keepFiles: true }],
+    ["sessions.copy", { session: "s1", item: "m1" }],
+    [
+      "sessions.send",
+      {
+        session: "s1",
+        text: "Why?",
+        attachments: ["f1"],
+        again: true,
+        key: "k1",
+        replaces: "m1",
+      },
+    ],
+  ]);
+  const lost = { paths: ["notes.md"], more: 0, token: "t" };
+  fake.reply(result({ lost }));
+  expect(await back).toEqual(ok(lost));
+});

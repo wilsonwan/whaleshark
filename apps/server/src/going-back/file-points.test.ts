@@ -1,0 +1,375 @@
+import { spawn } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { gitRunner } from "../git-run.ts";
+import {
+  commitAll,
+  git,
+  initRepository,
+  testGitEnvironment,
+  write,
+  type GitEnvironment,
+} from "../git-test-support.ts";
+import { systemSessionClock } from "../timeline.ts";
+import { FilePoints, type Folder } from "./file-points.ts";
+
+let root: string;
+let work: string;
+let env: GitEnvironment;
+let points: FilePoints;
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "ws-points-")));
+  work = join(root, "work");
+  env = testGitEnvironment(root);
+  initRepository(env, work);
+  points = new FilePoints({
+    git: gitRunner({ environment: () => Promise.resolve(env), clock: systemSessionClock }),
+    clock: systemSessionClock,
+    dataDir: join(root, "data"),
+  });
+});
+
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+const at = (path: string) => join(work, path);
+const text = (path: string) => (existsSync(at(path)) ? readFileSync(at(path), "utf8") : undefined);
+
+const folder = (trusted = true): Folder => ({
+  root: work,
+  gitDir: join(work, ".git"),
+  repository: join(work, ".git"),
+  working: work,
+  trusted,
+});
+
+const files = (tree: string) =>
+  git(env, work, "ls-tree", "-r", "--name-only", tree).split("\n").filter(Boolean);
+
+async function back(tree: string, where = folder()) {
+  const now = await points.take(where);
+  const changes = await points.allowed(where, now, await points.changes(where, now, tree));
+  await points.restore(where, now, changes);
+  return changes.map(({ path }) => path);
+}
+
+/** A program that leaves a mark when it runs, and passes its input on. */
+function marker(name: string) {
+  const program = join(root, name);
+  const mark = join(root, `${name}-ran`);
+  write(root, name, `#!/bin/sh\ntouch '${mark}'\ncat\n`);
+  chmodSync(program, 0o755);
+  return { program, ran: () => existsSync(mark), forget: () => rmSync(mark, { force: true }) };
+}
+
+describe("bringing files back", () => {
+  test("restores what changed, went away and is new, and leaves the index and branch alone", async () => {
+    write(work, "a.txt", "a\n");
+    write(work, "deep/b.txt", "b\n");
+    commitAll(env, work);
+    write(work, "a.txt", "staged\n");
+    git(env, work, "add", "a.txt");
+    const tree = await points.take(folder());
+    write(work, "a.txt", "later\n");
+    rmSync(at("deep"), { recursive: true });
+    write(work, "new/c.txt", "c\n");
+    const index = readFileSync(at(".git/index"));
+    const head = git(env, work, "rev-parse", "HEAD");
+
+    expect((await back(tree)).sort()).toEqual(["a.txt", "deep/b.txt", "new/c.txt"]);
+    expect([text("a.txt"), text("deep/b.txt"), existsSync(at("new"))]).toEqual([
+      "staged\n",
+      "b\n",
+      false,
+    ]);
+    expect(readFileSync(at(".git/index"))).toEqual(index);
+    expect(git(env, work, "rev-parse", "HEAD")).toBe(head);
+    expect(await points.take(folder())).toBe(tree);
+  });
+
+  test("works in a repository without a commit", async () => {
+    write(work, "a.txt", "one\n");
+    const tree = await points.take(folder());
+    write(work, "a.txt", "two\n");
+    await back(tree);
+    expect(text("a.txt")).toBe("one\n");
+  });
+
+  test("changes nothing when a file changed after the plan", async () => {
+    write(work, "a.txt", "one\n");
+    write(work, "b.txt", "one\n");
+    const tree = await points.take(folder());
+    write(work, "a.txt", "two\n");
+    write(work, "b.txt", "two\n");
+    const now = await points.take(folder());
+    const changes = await points.changes(folder(), now, tree);
+    write(work, "b.txt", "three\n");
+    await expect(points.restore(folder(), now, changes)).rejects.toThrow("changed in the meantime");
+    expect([text("a.txt"), text("b.txt")]).toEqual(["two\n", "three\n"]);
+  });
+});
+
+describe("files that are never kept, changed or removed", () => {
+  test("those that hold a secret, also when they are committed", async () => {
+    const key = "-----BEGIN OPENSSH PRIVATE KEY-----\nmade up\n";
+    write(work, "server.pem", "one\n");
+    write(work, "a.txt", "one\n");
+    commitAll(env, work);
+    write(work, ".env", "TOKEN=one\n");
+    write(work, "deploy", key);
+    const tree = await points.take(folder());
+    expect(files(tree)).toEqual(["a.txt"]);
+    write(work, ".env", "TOKEN=two\n");
+    write(work, "server.pem", "two\n");
+    write(work, "later/id_ed25519", key);
+    write(work, "a.txt", "two\n");
+    expect(await back(tree)).toEqual(["a.txt"]);
+    expect([text(".env"), text("server.pem"), text("deploy"), text("later/id_ed25519")]).toEqual([
+      "TOKEN=two\n",
+      "two\n",
+      key,
+      key,
+    ]);
+    const objects = git(env, work, "cat-file", "--batch-all-objects", "--batch-check");
+    for (const secret of [".env", "deploy"])
+      expect(objects).not.toContain(git(env, work, "hash-object", secret).trim());
+  });
+
+  test("those that Git ignores, also when they were not ignored before", async () => {
+    write(work, "out.log", "one\n");
+    const tree = await points.take(folder());
+    rmSync(at("out.log"));
+    await points.take(folder());
+    write(work, ".gitignore", "*.log\n");
+    write(work, "out.log", "ignored\n");
+    write(work, "other.log", "ignored\n");
+    await back(tree);
+    expect([text("out.log"), text("other.log"), text(".gitignore")]).toEqual([
+      "ignored\n",
+      "ignored\n",
+      undefined,
+    ]);
+  });
+
+  test("new ones over 50 MB", async () => {
+    write(work, "a.txt", "one\n");
+    write(work, "film");
+    truncateSync(at("film"), 50 * 1024 * 1024 + 1);
+    const tree = await points.take(folder());
+    expect(files(tree)).toEqual(["a.txt"]);
+    await back(tree);
+    expect(lstatSync(at("film")).size).toBe(50 * 1024 * 1024 + 1);
+  });
+});
+
+describe("a folder that the person did not trust", () => {
+  test("runs no hook, no fsmonitor and no filter, and leaves filtered files as they are", async () => {
+    const hook = marker("hook");
+    const monitor = marker("monitor");
+    const filter = marker("filter");
+    write(work, "a.txt", "one\n");
+    write(work, "big.bin", "one\n");
+    write(work, ".gitattributes", "*.bin filter=mark\n");
+    commitAll(env, work);
+    const hooks = join(root, "hooks");
+    for (const name of ["post-index-change", "post-checkout", "reference-transaction"]) {
+      write(hooks, name, readFileSync(hook.program));
+      chmodSync(join(hooks, name), 0o755);
+    }
+    git(env, work, "config", "core.hooksPath", hooks);
+    git(env, work, "config", "core.fsmonitor", monitor.program);
+    git(env, work, "config", "filter.mark.clean", filter.program);
+    git(env, work, "config", "filter.mark.smudge", filter.program);
+    git(env, work, "config", "filter.mark.required", "true");
+
+    const run = async (where: Folder) => {
+      write(work, "a.txt", "one\n");
+      write(work, "big.bin", "first\n");
+      const tree = await points.take(where);
+      write(work, "a.txt", "two\n");
+      write(work, "big.bin", "second\n");
+      const paths = await back(tree, where);
+      await points.hold(where, "s", new Map([["1-before", tree]]));
+      return paths;
+    };
+    expect(await run(folder(false))).toEqual(["a.txt"]);
+    expect([text("a.txt"), text("big.bin")]).toEqual(["one\n", "second\n"]);
+    expect([hook.ran(), monitor.ran(), filter.ran()]).toEqual([false, false, false]);
+
+    expect(await run(folder())).toEqual(["a.txt", "big.bin"]);
+    expect(text("big.bin")).toBe("first\n");
+    expect([hook.ran(), monitor.ran(), filter.ran()]).toEqual([false, false, true]);
+  });
+});
+
+describe("files that changed their kind", () => {
+  test("a link that leads out of the folder comes and goes, and nothing behind it changes", async () => {
+    const outside = join(root, "outside");
+    write(outside, "file", "outside\n");
+    write(work, "place/file", "inside\n");
+    const folders = await points.take(folder());
+    rmSync(at("place"), { recursive: true });
+    symlinkSync(outside, at("place"));
+    const link = await points.take(folder());
+
+    await back(folders);
+    expect(lstatSync(at("place")).isDirectory()).toBe(true);
+    expect(text("place/file")).toBe("inside\n");
+    expect(readFileSync(join(outside, "file"), "utf8")).toBe("outside\n");
+    await back(link);
+    expect(readlinkSync(at("place"))).toBe(outside);
+    expect(readdirSync(outside)).toEqual(["file"]);
+    expect(readFileSync(join(outside, "file"), "utf8")).toBe("outside\n");
+  });
+
+  test("an ignored link stays, and nothing is written behind it", async () => {
+    const outside = join(root, "outside");
+    mkdirSync(outside);
+    write(work, "place/file", "inside\n");
+    const tree = await points.take(folder());
+    rmSync(at("place"), { recursive: true });
+    symlinkSync(outside, at("place"));
+    write(work, ".git/info/exclude", "place\n");
+    await back(tree);
+    expect(readlinkSync(at("place"))).toBe(outside);
+    expect(readdirSync(outside)).toEqual([]);
+  });
+
+  test("a file that became a folder, and one that became a program", async () => {
+    write(work, "thing", "file\n");
+    write(work, "run.sh", "echo\n");
+    const tree = await points.take(folder());
+    rmSync(at("thing"));
+    write(work, "thing/inside", "folder\n");
+    chmodSync(at("run.sh"), 0o755);
+    const later = await points.take(folder());
+    await back(tree);
+    expect(text("thing")).toBe("file\n");
+    expect(lstatSync(at("run.sh")).mode & 0o111).toBe(0);
+    await back(later);
+    expect(text("thing/inside")).toBe("folder\n");
+  });
+
+  test("a name that changed only its case", async () => {
+    write(work, "Readme.md", "one\n");
+    commitAll(env, work);
+    const tree = await points.take(folder());
+    renameSync(at("Readme.md"), at("README.md"));
+    await back(tree);
+    expect(readdirSync(work).filter((name) => /readme/i.test(name))).toEqual(["Readme.md"]);
+  });
+});
+
+test("a submodule and what is in it stay as they are", async () => {
+  const source = join(root, "source");
+  initRepository(env, source);
+  write(source, "lib.txt", "one\n");
+  commitAll(env, source);
+  git(env, work, "-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "lib");
+  write(work, "a.txt", "one\n");
+  commitAll(env, work);
+  const tree = await points.take(folder());
+  write(work, "lib/lib.txt", "two\n");
+  commitAll(env, at("lib"));
+  write(work, "a.txt", "two\n");
+  expect(await back(tree)).toEqual(["a.txt"]);
+  expect(text("lib/lib.txt")).toBe("two\n");
+});
+
+describe("what other uses of Git see", () => {
+  const inObjects = (path: string) =>
+    git(env, work, "cat-file", "--batch-check", "--batch-all-objects").includes(
+      git(env, work, "hash-object", path).trim(),
+    );
+
+  test("no commit in the log, and nothing in a push or a fetch, except with --mirror", async () => {
+    const remote = join(root, "remote.git");
+    git(env, root, "init", "-q", "--bare", remote);
+    write(work, "a.txt", "one\n");
+    commitAll(env, work);
+    git(env, work, "remote", "add", "origin", remote);
+    write(work, "a.txt", "two\n");
+    await points.hold(folder(), "s", new Map([["1-before", await points.take(folder())]]));
+    expect(git(env, work, "log", "--all", "--format=%s").trim()).toBe("commit");
+    expect(git(env, work, "status", "--porcelain").trim()).toBe("M a.txt");
+    git(env, work, "push", "-q", "--all", "origin");
+    git(env, work, "push", "-q", "--tags", "origin");
+    git(env, work, "fetch", "-q", "--prune", "origin");
+    const there = () => git(env, remote, "for-each-ref", "--format=%(refname)").trim();
+    expect(there()).toBe("refs/heads/main");
+    expect(git(env, work, "for-each-ref", "refs/whaleshark").trim()).not.toBe("");
+    git(env, work, "push", "-q", "--mirror", "origin");
+    expect(there()).toContain("refs/whaleshark/points/s");
+  });
+
+  test("cleaning keeps what is held and takes what is let go of", async () => {
+    write(work, "a.txt", "one\n");
+    commitAll(env, work);
+    write(work, "a.txt", "held\n");
+    const tree = await points.take(folder());
+    await points.hold(folder(), "s", new Map([["1-before", tree]]));
+    write(work, "a.txt", "two\n");
+    git(env, work, "gc", "-q", "--prune=now");
+    await back(tree);
+    expect(text("a.txt")).toBe("held\n");
+    await points.hold(folder(), "s", new Map());
+    git(env, work, "gc", "-q", "--prune=now");
+    expect(inObjects("a.txt")).toBe(false);
+  });
+
+  test("files that Git cleaned are kept anew", async () => {
+    write(work, "a.txt", "one\n");
+    const tree = await points.take(folder());
+    git(env, work, "gc", "-q", "--prune=now");
+    expect(inObjects("a.txt")).toBe(false);
+    await expect(points.hold(folder(), "s", new Map([["1-before", tree]]))).rejects.toThrow();
+    git(env, work, "fsck");
+    write(work, "b.txt", "two\n");
+    const again = await points.take(folder());
+    expect(files(again)).toEqual(["a.txt", "b.txt"]);
+    expect(inObjects("a.txt")).toBe(true);
+  });
+
+  test("cleaning while files are kept leaves each point whole", async () => {
+    for (let count = 0; count < 200; count++) write(work, `many/${count}.txt`, `${count}\n`);
+    commitAll(env, work);
+    const child = spawn("sh", ["-c", "for i in 1 2 3 4 5 6 7 8; do git gc -q; done"], {
+      cwd: work,
+      env,
+      stdio: "ignore",
+    });
+    const ended = new Promise((resolve) => child.once("exit", resolve));
+    const held = new Map<string, string>();
+    for (let turn = 0; child.exitCode === null && turn < 200; turn++) {
+      for (let count = 0; count < 20; count++)
+        write(work, `many/${count}.txt`, `${turn}-${count}\n`);
+      const tree = await points.take(folder());
+      await points.hold(folder(), "s", held.set(`${turn}-before`, tree));
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    await ended;
+    expect(held.size).toBeGreaterThan(0);
+    expect(() => git(env, work, "fsck", "--no-dangling")).not.toThrow();
+    const last = [...held.values()].at(-1)!;
+    write(work, "many/0.txt", "after\n");
+    await points.take(folder());
+    await back(last);
+    expect(await points.take(folder())).toBe(last);
+  });
+});

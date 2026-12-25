@@ -61,6 +61,10 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
     var showing by mutableStateOf(machine.filesShowChanges)
         private set
 
+    /** Whether the person sees the changes now. */
+    var watched = false
+        private set
+
     /** Whether the person chooses which files go into the commit. */
     var choosing by mutableStateOf(false)
 
@@ -186,6 +190,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         get() = entries.all { folded(it.path) }
 
     fun observe(active: Boolean, connection: Connected?) {
+        watched = active && showing
         if (connection !== source) {
             source = connection
             task?.cancel()
@@ -193,6 +198,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
             loading = false
             if (active && connection != null) load()
         } else if (active && connection != null && status == null && !loading) load()
+        work.writeWanted()
     }
 
     fun load() {

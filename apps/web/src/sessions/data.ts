@@ -34,6 +34,8 @@ import type {
   ProjectRepository,
   SessionPort,
   SideChat,
+  LostFiles,
+  SessionPoint,
 } from "@whaleshark/protocol";
 import {
   createContext,
@@ -256,6 +258,12 @@ export interface TimelineListener {
   held?: (page: TimelinePage) => void;
   /** Everything held before is stale: start over from this page, the newest. */
   reload: (page: TimelinePage) => void;
+}
+
+/** What to do with the files when a conversation goes back: bring them back when neither is set. */
+export interface FilesGoingBack {
+  keepFiles?: true;
+  confirmed?: string;
 }
 
 /** `unknown` stands for any state this app does not know. Only `ready` can run. */
@@ -580,7 +588,25 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     again?: boolean,
     /** Only for a server with `message-keys`: the same key again adds nothing. */
     key?: string,
+    /** The person's earlier message it takes the place of, with all that came after it. */
+    replaces?: string,
   ) => Promise<Outcome<void>>;
+  /** What can be done from the person's messages. None from a server that cannot go back. */
+  sessionPoints: (session: string) => Promise<Outcome<readonly SessionPoint[]>>;
+  /**
+    Takes a message and all after it out of the conversation. Gives the files that the agent did
+    not change itself, and then nothing happened yet: ask again with their `confirmed` token, or
+    to keep the files.
+  */
+  goBack: (
+    session: string,
+    item: string,
+    files?: FilesGoingBack,
+  ) => Promise<Outcome<LostFiles | undefined>>;
+  /** Brings back what `goBack` took. Answers as it does. */
+  undoGoBack: (session: string, files?: FilesGoingBack) => Promise<Outcome<LostFiles | undefined>>;
+  /** Makes a session that goes on from the answer to a message. Gives its id. */
+  copySession: (session: string, item: string) => Promise<Outcome<string>>;
   /** The session's queue, oldest first. */
   queue: (session: string) => Promise<Outcome<readonly QueueEntry[]>>;
   unqueue: (session: string, entry: string) => Promise<Outcome<void>>;

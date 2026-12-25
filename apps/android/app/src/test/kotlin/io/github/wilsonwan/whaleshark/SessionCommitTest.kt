@@ -247,6 +247,65 @@ class SessionCommitTest : ShellFixture() {
         assertFalse(exists("git-undo-text"))
     }
 
+    private suspend fun TestScope.turn(fake: FakeMachine) {
+        for (state in listOf("working", "idle")) {
+            fake.change(FakeMachine.session("s1").sessionData { put("state", state) })
+            settle()
+        }
+    }
+
+    @Test
+    fun noTextIsWrittenAfterATurnWhileTheChangesAreNotShown() = runTest {
+        val fake = openList()
+        val files = fake.files
+        files.commitText = "Add the form"
+        files.status = files.status(files.changed("a.kt"))
+        fun written() = fake.params("git.writeMessage").size
+        tap("session-s1")
+        settle()
+        turn(fake)
+        assertEquals("conversation", 0, written())
+
+        tap("menu-New session")
+        press("session-files")
+        val reads = fake.params("git.status").size
+        turn(fake)
+        assertTrue(fake.params("git.status").size > reads)
+        assertEquals("files", 0, written())
+
+        press("back")
+        tap("menu-New session")
+        press("session-changes")
+        tag("git-message").assert(hasText("Add the form"))
+        assertEquals("changes", 1, written())
+        press("back")
+        turn(fake)
+        assertEquals("left", 1, written())
+    }
+
+    @Test
+    fun noTextIsWrittenForWorkThatEndsAfterThePageWasLeft() = runTest {
+        val fake = openList()
+        val files = fake.files
+        files.commitText = "Add the form"
+        files.status = files.status(files.changed("a.kt"), files.changed("b.kt"))
+        files.after["git.commit"] = files.status(files.changed("b.kt"))
+        openChanges()
+        tag("git-message").assert(hasText("Add the form"))
+        val commit = fake.hold("git.commit")
+        way("commit-only")
+        press("back")
+        commit.complete(Unit)
+        settle()
+        assertEquals(1, fake.params("git.commit").size)
+        assertEquals(1, fake.params("git.writeMessage").size)
+
+        tap("menu-New session")
+        press("session-changes")
+        tag("git-message").assert(hasText("Add the form"))
+        assertEquals(2, fake.params("git.writeMessage").size)
+    }
+
     @Test
     fun aServerThatCannotWriteTheTextGetsNoWandAndNoBranchButton() = runTest {
         val fake = openList()

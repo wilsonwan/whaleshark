@@ -16,8 +16,15 @@ import kotlinx.serialization.json.*
  */
 internal data class Origin(val project: String, val from: StartedFrom? = null)
 
-/** [since] is when the server had the file, in milliseconds since the epoch. */
-internal data class SavedFile(val attachment: Attachment, val since: Long)
+/**
+ * [since] is when the server had the file, in milliseconds since the epoch. The file of a message
+ * that was sent before goes [again], and stays on the server.
+ */
+internal data class SavedFile(
+    val attachment: Attachment,
+    val since: Long,
+    val again: Boolean = false,
+)
 
 internal data class SavedText(
     val text: String,
@@ -46,6 +53,8 @@ internal data class SavedDraft(
     val excerpts: List<Excerpt> = emptyList(),
     /** What stood in the box before the edit, or null. */
     val aside: SavedText? = null,
+    /** The sent message that this one replaces, or null. */
+    val replaces: String? = null,
 ) {
     /** Whether the box has nothing. */
     val empty
@@ -99,6 +108,7 @@ internal class DraftFiles(folder: () -> File) {
         put("text", draft.text)
         put("hidden", draft.hidden)
         put("edits", draft.edits)
+        put("replaces", draft.replaces)
         draft.origin?.let { origin ->
             put("project", origin.project)
             origin.from?.let {
@@ -126,6 +136,7 @@ internal class DraftFiles(folder: () -> File) {
                 row["edits"]?.jsonPrimitive?.contentOrNull,
                 excerpts(row),
                 row["aside"]?.jsonObject?.let(::savedText),
+                row["replaces"]?.jsonPrimitive?.contentOrNull,
             )
         return row.needed("at").toLong() to draft
     }
@@ -140,7 +151,7 @@ private fun encodeExcerpts(excerpts: List<Excerpt>) = buildJsonArray {
 }
 
 private fun encodeFiles(files: List<SavedFile>) = buildJsonArray {
-    for ((attachment, since) in files) addJsonObject {
+    for ((attachment, since, again) in files) addJsonObject {
         put("id", attachment.id)
         put("kind", attachment.kind.name)
         put("name", attachment.name)
@@ -148,6 +159,7 @@ private fun encodeFiles(files: List<SavedFile>) = buildJsonArray {
         put("mediaType", attachment.mediaType)
         put("durationMs", attachment.durationMs)
         put("since", since)
+        put("again", again)
     }
 }
 
@@ -167,7 +179,11 @@ private fun files(row: JsonObject) =
                 file.text("mediaType"),
                 file.text("durationMs")?.toLong(),
             )
-        SavedFile(attachment, file.needed("since").toLong())
+        SavedFile(
+            attachment,
+            file.needed("since").toLong(),
+            file["again"]?.jsonPrimitive?.booleanOrNull == true,
+        )
     }
 
 private fun excerpts(row: JsonObject) =

@@ -144,6 +144,8 @@ object ProtocolLimits {
     const val MAX_FIND_QUERY_LENGTH = 200
     const val MAX_FIND_PATHS = 50
     const val MAX_LOCATED_NAMES = 100
+    const val MAX_SESSION_POINTS = 50
+    const val MAX_LOST_PATHS = 100
     const val MAX_MESSAGE_LENGTH = 100_000
     const val MAX_PAGE_ERROR_LENGTH = 300
     const val MAX_PAGE_ERRORS = 5

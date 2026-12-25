@@ -14,6 +14,7 @@ import { adbPortOf, findAdb } from "./android-tools.ts";
 import type { PlatformTools } from "./platform.ts";
 import { turnCommand } from "./scrcpy.ts";
 import { FakeAdb, type FakeDevice } from "./test-adb.ts";
+import { ForgottenNotes } from "./test-platform.ts";
 import { codec, packet, session } from "./test-video.ts";
 
 let folder: string;
@@ -39,6 +40,9 @@ function android(env: Record<string, string> = {}, logs: string[] = []) {
     clock: systemSessionClock,
     log: (line) => logs.push(line),
     videoProgram,
+    notes: new ForgottenNotes(),
+    ownAvds: join(folder, "emulators"),
+    computer: { problem: async () => undefined, isSlow: false, freeDisk: async () => Infinity },
   });
 }
 

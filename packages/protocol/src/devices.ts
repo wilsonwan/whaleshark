@@ -7,6 +7,10 @@ import { boundedText } from "./messages.ts";
 export const devicesFeature = "devices";
 /** The server says in `Device.use` which agent acts on a device, and takes `devices.giveBack`. */
 export const deviceUseFeature = "device-use";
+/** The server starts and stops emulators, and says so in `DeviceList.emulators`. */
+export const deviceStartFeature = "device-start";
+/** The server makes emulators of its own, says so in `emulators.versions`, and changes them. */
+export const deviceMakeFeature = "device-make";
 
 /** The most devices a list holds. */
 export const maxDevices = 64;
@@ -29,6 +33,17 @@ export const deviceToolsStates = ["ready", "missing", "failed"] as const;
 export const deviceQualities = ["high", "low", "still"] as const;
 /** `gone`: the device stopped or was unplugged. `failed`: its picture cannot be had. */
 export const deviceEndings = ["gone", "failed"] as const;
+/**
+ * `kvm-missing`: the computer does not let programs run emulators at all. `kvm-closed`: Linux keeps
+ * `/dev/kvm` from the user. `unsupported`: there is no emulator for this kind of computer.
+ */
+export const emulatorProblems = ["kvm-missing", "kvm-closed", "unsupported"] as const;
+export const maxEmulatorsAtOnce = 3;
+export const emulatorSizes = ["small", "phone", "foldable", "tablet"] as const;
+/** In gigabytes. */
+export const emulatorMemories = [2, 4, 6] as const;
+/** The most versions of Android to choose from. */
+export const maxEmulatorVersions = 16;
 
 /** What an agent does with a device. */
 export const deviceActs = [
@@ -42,6 +57,8 @@ export const deviceActs = [
   "install",
   "open",
   "log",
+  "start",
+  "stop",
 ] as const;
 /** For how many seconds at the end the server counts down until the agent goes on. */
 export const maxDeviceCountdown = 10;
@@ -63,6 +80,14 @@ export const deviceUseSchema = z.object({
     .optional(),
 });
 
+export const emulatorSettingsSchema = z.object({
+  size: z.enum(emulatorSizes),
+  /** Of Android, such as `17`. One of `emulators.versions`. */
+  version: boundedText(maxDeviceVersionLength),
+  /** The gigabytes of memory of the device. Without it, what fits the computer. */
+  memory: z.literal(emulatorMemories).optional(),
+});
+
 export const deviceSchema = z.object({
   /** Made by the server. It names one device for as long as the device is listed. */
   id: deviceIdSchema,
@@ -73,17 +98,52 @@ export const deviceSchema = z.object({
   version: boundedText(maxDeviceVersionLength).optional(),
   state: z.enum(deviceStates),
   use: deviceUseSchema.optional(),
+  /**
+   * Only on an emulator that is off and starts as soon as there is room: the device that it waits
+   * for to stop.
+   */
+  waitsFor: deviceIdSchema.optional(),
+  /**
+   * Only on an emulator that is off: the last time it did not `start`, or ended by itself while it
+   * did `run`.
+   */
+  failure: z.enum(["start", "run"]).optional().catch(undefined),
+  /** Only on an emulator that is off: it still shuts down, and cannot start until it has. */
+  isStopping: z.literal(true).optional(),
+  /** Only on an emulator that this server made, and that it therefore changes and deletes. */
+  settings: emulatorSettingsSchema.optional().catch(undefined),
+});
+
+export const emulatorsSchema = z.object({
+  /** How many may run at once. */
+  atOnce: z.int().min(1).max(maxEmulatorsAtOnce),
+  /** The bytes of memory of the computer. */
+  memory: z.int().min(0),
+  /** Why none can start. Absent when they can. */
+  problem: z.enum(emulatorProblems).optional().catch(undefined),
+  /** The computer has no graphics card for them, so they are slow. */
+  isSlow: z.literal(true).optional(),
+  /**
+   * The versions of Android that the computer has for new emulators, the newest first. Absent when
+   * the server makes none.
+   */
+  versions: z.array(boundedText(maxDeviceVersionLength)).max(maxEmulatorVersions).optional(),
 });
 
 export const deviceListSchema = z.object({
   tools: z.enum(deviceToolsStates),
   /** In the order to show them. */
   devices: z.array(deviceSchema).max(maxDevices),
+  /** Absent when the computer has no program that runs emulators. */
+  emulators: emulatorsSchema.optional(),
 });
 
 export type DeviceAct = (typeof deviceActs)[number];
 export type DeviceUse = z.output<typeof deviceUseSchema>;
 export type Device = z.output<typeof deviceSchema>;
+export type EmulatorSize = (typeof emulatorSizes)[number];
+export type EmulatorSettings = z.output<typeof emulatorSettingsSchema>;
+export type EmulatorProblem = (typeof emulatorProblems)[number];
 export type DeviceList = z.output<typeof deviceListSchema>;
 export type DeviceQuality = (typeof deviceQualities)[number];
 export type DeviceEnding = (typeof deviceEndings)[number];
@@ -108,6 +168,35 @@ export const deviceMethods = {
   },
   /** Lets the agent go on that waits because a person used the device. */
   "devices.giveBack": { params: z.object({ device: deviceIdSchema }), result: z.object({}) },
+  /**
+   * Starts an emulator that is off, or lets it wait until there is room. `device` in the result is
+   * its id from now on.
+   */
+  "devices.start": {
+    params: z.object({ device: deviceIdSchema }),
+    result: z.object({ device: deviceIdSchema }),
+  },
+  /** Stops an emulator, whoever started it, or ends its wait. */
+  "devices.stop": { params: z.object({ device: deviceIdSchema }), result: z.object({}) },
+  /** Makes an emulator, which is off. */
+  "devices.create": {
+    params: z.object({ settings: emulatorSettingsSchema }),
+    result: z.object({ device: deviceIdSchema }),
+  },
+  /**
+   * Changes an emulator of this server. One that runs stops for it and starts again. Another
+   * version of Android removes what is on it.
+   */
+  "devices.change": {
+    params: z.object({ device: deviceIdSchema, settings: emulatorSettingsSchema }),
+    result: z.object({ device: deviceIdSchema }),
+  },
+  /** Deletes an emulator of this server with all that is on it, and stops it first. */
+  "devices.delete": { params: z.object({ device: deviceIdSchema }), result: z.object({}) },
+  "devices.setAtOnce": {
+    params: z.object({ count: z.int().min(1).max(maxEmulatorsAtOnce) }),
+    result: z.object({}),
+  },
   "devices.detach": { params: z.object({ transfer: transferSchema }), result: z.object({}) },
 };
 

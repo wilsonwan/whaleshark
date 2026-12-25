@@ -13,6 +13,7 @@ import io.github.wilsonwan.whaleshark.protocol.DATA_KIND
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.PREAMBLE
@@ -651,7 +652,62 @@ class FakeMachine(
 
     private fun items(session: String) = history.getOrPut(session) { linkedMapOf() }
 
-    private fun seq(session: String) = items(session).values.maxOfOrNull { it.number("rev") } ?: 0L
+    private fun seq(session: String) =
+        maxOf(items(session).values.maxOfOrNull { it.number("rev") } ?: 0L, cuts[session] ?: 0L)
+
+    /** The point from which a subscription begins anew, since items went away or came back. */
+    private val cuts = mutableMapOf<String, Long>()
+    private val left = mutableMapOf<String, List<JsonObject>>()
+
+    /** What a call of the `going-back` feature names instead of going back, once. */
+    var lostFiles: JsonObject? = null
+
+    /** Gives the server the `going-back` feature, and every message of the person [offers]. */
+    fun goesBack(offers: JsonObject) {
+        features = features + GOING_BACK
+        answers("sessions.points") { params ->
+            buildJsonObject {
+                putJsonArray("points") {
+                    for (item in items(params.string("session")).values) if (
+                        item.string("kind") == "user"
+                    )
+                        add(offers.updated { put("item", item.string("id")) })
+                }
+            }
+        }
+    }
+
+    /** Takes [item] and all after it out of the conversation. */
+    private suspend fun cut(id: String, item: String): Boolean {
+        val from = items(id)[item]?.number("seq") ?: return false
+        val gone = items(id).values.filter { it.number("seq") >= from }
+        left[id] = gone
+        rewrite(id) { for (row in gone) items(id).remove(row.string("id")) }
+        return true
+    }
+
+    private suspend fun rewrite(id: String, change: () -> Unit) {
+        val next = seq(id) + 2
+        change()
+        cuts[id] = next
+        publish(id)
+    }
+
+    private suspend fun goBack(call: Request, id: String, params: JsonObject): JsonObject? {
+        lostFiles?.let {
+            lostFiles = null
+            return buildJsonObject { put("lost", it) }
+        }
+        if (call.method == "sessions.goBack") {
+            if (!cut(id, params.string("item"))) return null
+            update(id) { putJsonObject("wentBack") { put("files", true) } }
+        } else {
+            val back = left.remove(id) ?: return null
+            rewrite(id) { for (row in back) items(id)[row.string("id")] = row }
+            update(id) { put("wentBack", JsonNull) }
+        }
+        return JsonObject(emptyMap())
+    }
 
     private fun held(data: JsonObject) = data["hold"]?.let { it != JsonNull } == true
 
@@ -748,6 +804,7 @@ class FakeMachine(
         val reset =
             cursor?.string("epoch") != epoch ||
                 after > seq ||
+                after < (cuts[session] ?: 0L) ||
                 delta.size > 500 ||
                 delta.sumOf { itemBytes(it).toLong() } > 8 * 1024 * 1024
         val result =
@@ -1361,6 +1418,15 @@ class FakeMachine(
         }
         if (id == null || EntityKey("session", id) !in entries) return refused("not_found")
         when (call.method) {
+            "sessions.goBack",
+            "sessions.undoGoBack" ->
+                return goBack(call, id, params)?.let(::ok) ?: refused("not_found")
+            "sessions.copy" -> {
+                val copy = "copy-${directorySeq + 1}"
+                val source = entries.getValue(EntityKey("session", id))
+                change(source.updated { put("id", copy) })
+                return ok(buildJsonObject { put("session", copy) })
+            }
             "sessions.archive" -> {
                 val value = params.getValue("archived").jsonPrimitive.boolean
                 if (value == isArchived(id)) return ok()
@@ -1577,6 +1643,11 @@ class FakeMachine(
                     put("text", params.string("text"))
                     if (files.isNotEmpty()) put("attachments", JsonArray(files))
                 }
+                params["replaces"]?.let {
+                    if (!cut(id, it.jsonPrimitive.content)) return refused("not_found")
+                    left.remove(id)
+                    running.remove(id)
+                }
                 if (!running.add(id)) {
                     val delivery = params["delivery"]?.jsonPrimitive?.content
                     if (delivery != "queue" && delivery != "steer") return refused("session_busy")
@@ -1610,6 +1681,7 @@ class FakeMachine(
                 append(id, "user", key) { message() }
                 update(id) {
                     sent(id)
+                    put("wentBack", JsonNull)
                     if (restore) put("archivedAt", JsonNull)
                     put("state", "working")
                     put("request", JsonNull)
@@ -1754,7 +1826,7 @@ class FakeMachine(
                     buildJsonObject {
                         put("session", id)
                         put("epoch", epoch)
-                        put("previous", previous)
+                        put("previous", if (rows.isEmpty()) seq(id) - 1 else previous)
                         put("seq", seq(id))
                         put("items", JsonArray(rows.toList()))
                     },

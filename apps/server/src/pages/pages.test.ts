@@ -612,3 +612,21 @@ test("removed rows cost no storage and a replacement can bring their item back",
   expect(h.read(page)).toMatchObject({ page: { title: "Restored", removed: false }, html: "ok" });
   expect(h.pageItems()).toMatchObject([{ page, removed: false }]);
 });
+
+test("a copy of a session shows the pages of that one, which only that one can change", async () => {
+  const { db, session, started, add, list, read, pages } = await open();
+  const { page } = await add();
+  const copy = await started();
+  const copyOfCopy = await started();
+  const other = await started();
+  const from = db.prepare("UPDATE sessions SET copied_from = ? WHERE id = ?");
+  from.run(session, copy);
+  from.run(copy, copyOfCopy);
+  expect(read(page, copyOfCopy)).toEqual(read(page));
+  expect(pages.find(copy, page).id).toBe(page);
+  expect(list(copy)).toEqual([]);
+  expect(() => read(page, other)).toThrow("This session has no such page.");
+  expect(() => pages.restore({ session: copy, page, version: 1 })).toThrow(
+    "This session has no such page.",
+  );
+});

@@ -56,11 +56,14 @@ describe("compatibility", () => {
       "devices",
       "device-input",
       "device-use",
+      "device-start",
+      "device-make",
       "file-names",
       "go-on",
       "project-places",
       "skills",
       "project-choices",
+      "going-back",
     ]);
   });
 

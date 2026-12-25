@@ -356,6 +356,35 @@ class UnsentMessagesTest {
         assertNotEquals(first, keys().last())
     }
 
+    private fun editSent(text: String, to: String) {
+        val file = Attachment("f1", AttachmentKind.FILE, "plan.txt", 4, null)
+        controls.draft = Draft("half a thought")
+        controls.editSent("u1", ItemContent.User(text, attachments = listOf(file)))
+        controls.draft = controls.draft.edit(to, ProtocolLimits.MAX_MESSAGE_LENGTH)
+    }
+
+    @Test
+    fun aMessageInThePlaceOfASentOneWaitsAsSuchAlsoWhenTheAppCloses() = runTest {
+        open()
+        away()
+        editSent("first words", "better words")
+        assertTrue(controls.send(null, controls.draft, "fake", SendAction.SEND))
+        rest()
+        assertEquals("half a thought", controls.draft.text)
+        assertNull(controls.replacing)
+        follow()
+        machine.failNext("sessions.send", "internal", "disk full")
+        back()
+        val sent = sends.single()
+        assertEquals("u1", sent.getValue("replaces").jsonPrimitive.content)
+        assertEquals("true", sent.getValue("again").jsonPrimitive.content)
+        assertNull(sent["delivery"])
+        assertEquals("better words", controls.draft.text)
+        assertEquals("u1", controls.replacing)
+        assertTrue(controls.draft.chips.single().again)
+        assertEquals("disk full", controls.failure)
+    }
+
     @Test
     fun theWordsForAnArchivedOrMissingSessionAreKept() = runTest {
         for (gone in listOf(false, true)) {

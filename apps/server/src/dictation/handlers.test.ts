@@ -77,11 +77,14 @@ describe("the dictation methods", () => {
         "devices",
         "device-input",
         "device-use",
+        "device-start",
+        "device-make",
         "file-names",
         "go-on",
         "project-places",
         "skills",
         "project-choices",
+        "going-back",
       ],
     });
   });

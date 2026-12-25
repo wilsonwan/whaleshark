@@ -1022,6 +1022,41 @@ export const migrations: readonly Migration[] = [
         ALTER TABLE projects ADD COLUMN icon TEXT;`);
     },
   },
+  {
+    number: 51,
+    name: "keep the points that a session can go back to",
+    run(db) {
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN copy_of TEXT;
+        ALTER TABLE sessions ADD COLUMN cut_at INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE sessions ADD COLUMN went_back TEXT;
+        ALTER TABLE sessions ADD COLUMN copied_from TEXT;
+        CREATE TABLE turn_points (
+          session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+          turn INTEGER NOT NULL,
+          at INTEGER NOT NULL,
+          agent_reference TEXT,
+          point TEXT,
+          untaken INTEGER NOT NULL DEFAULT 0,
+          shared INTEGER NOT NULL DEFAULT 0,
+          folder TEXT,
+          files_before TEXT,
+          files_after TEXT,
+          left_at INTEGER,
+          PRIMARY KEY (session_id, turn)
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE left_items (
+          session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+          seq INTEGER NOT NULL,
+          id TEXT NOT NULL,
+          rev INTEGER NOT NULL,
+          open INTEGER NOT NULL,
+          body TEXT NOT NULL,
+          child_id TEXT,
+          PRIMARY KEY (session_id, seq)
+        ) STRICT, WITHOUT ROWID;`);
+    },
+  },
 ];
 
 /**

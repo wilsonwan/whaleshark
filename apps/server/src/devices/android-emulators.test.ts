@@ -1,0 +1,290 @@
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Device } from "@whaleshark/protocol";
+import { describe, expect, onTestFinished, test } from "vite-plus/test";
+import { until } from "../terminals/test-terminals.ts";
+import { systemSessionClock } from "../timeline.ts";
+import { Android } from "./android.ts";
+import { kvmProblem, type EmulatorComputer } from "./android-emulators.ts";
+import type { FoundEmulators } from "./platform.ts";
+import { FakeAdb } from "./test-adb.ts";
+import { ForgottenNotes } from "./test-platform.ts";
+
+const abi = process.arch === "arm64" ? "arm64-v8a" : "x86_64";
+
+async function setup(program: string, options: Partial<EmulatorComputer> = {}) {
+  const home = mkdtempSync(join(tmpdir(), "ws-emulators-"));
+  const adb = new FakeAdb();
+  const port = await adb.listen();
+  const tools = join(home, "Android", "Sdk", "emulator");
+  const avd = join(home, ".android", "avd", "Pixel_9.avd");
+  mkdirSync(tools, { recursive: true });
+  mkdirSync(avd, { recursive: true });
+  const calls = join(home, "calls");
+  writeFileSync(
+    join(tools, "emulator"),
+    `#!/bin/sh\necho "$@" >> "${calls}"\necho "$ANDROID_AVD_HOME" >> "${calls}-home"\n${program}\n`,
+  );
+  chmodSync(join(tools, "emulator"), 0o755);
+  writeFileSync(join(avd, "config.ini"), "image.sysdir.1=system-images/android-37/x/\n");
+  writeFileSync(`${avd.slice(0, -4)}.ini`, "");
+  for (const image of [
+    "android-37.0/google_apis",
+    "android-36/google_apis_playstore",
+    "android-36/default",
+    "android-36/android-wear",
+    "android-Next/google_apis",
+  ]) {
+    const path = join(home, "Android", "Sdk", "system-images", image, abi);
+    mkdirSync(path, { recursive: true });
+    writeFileSync(join(path, "system.img"), "");
+  }
+  const notes = new ForgottenNotes();
+  const logs: string[] = [];
+  const android = new Android({
+    environment: async () => ({ ANDROID_ADB_SERVER_PORT: String(port), PATH: process.env.PATH }),
+    home,
+    clock: systemSessionClock,
+    log: (line) => logs.push(line),
+    notes,
+    ownAvds: join(home, "own"),
+    computer: {
+      problem: async () => undefined,
+      isSlow: false,
+      freeDisk: async () => Infinity,
+      ...options,
+    },
+  });
+  let devices: readonly Device[] = [];
+  let found: FoundEmulators | undefined;
+  const told: Device[] = [];
+  const stop = android.watch((_tools, next, emulators) => {
+    devices = next;
+    found = emulators;
+    told.push(...next);
+  });
+  onTestFinished(async () => {
+    stop();
+    await android.emulators.close();
+    await adb.close();
+    rmSync(home, { recursive: true });
+  });
+  await until(() => devices.length > 0, "the first list");
+  const lines = () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : []);
+  /** Lets adb find the device, whose system is up. */
+  const boot = (serial: string, onPowerOff: () => void = () => {}) =>
+    adb.set({
+      serial,
+      state: "device",
+      shell(command) {
+        if (command === "reboot -p") onPowerOff();
+        return command.startsWith("getprop") ? "Pixel_9\n17\n1\n" : "";
+      },
+    });
+  return {
+    android,
+    adb,
+    notes,
+    logs,
+    told,
+    lines,
+    boot,
+    home,
+    own: () => devices.find(({ settings }) => settings),
+    first: () => devices[0],
+    found: () => found,
+  };
+}
+
+const off = {
+  id: "avd:Pixel_9",
+  name: "Pixel 9",
+  kind: "emulator",
+  platform: "android",
+  version: "17",
+  state: "off",
+};
+
+describe("the emulators of a computer", () => {
+  test("start without a window, sound, animation or numbers for others, and stop", async () => {
+    const { android, adb, lines, first, boot, found, notes, logs } = await setup("exec sleep 30");
+    expect(first()).toEqual(off);
+    expect(found()).toEqual({ versions: ["17", "16"] });
+    const id = await android.emulators.start(off.id);
+    expect(id).toMatch(/^emulator-55[5-8][02468]$/);
+    expect(first()).toEqual({ ...off, id, state: "starting" });
+    await until(() => lines().length > 0, "the program");
+    expect(lines()).toEqual([
+      `-avd Pixel_9 -port ${id.slice(9)} -gpu host -no-window -no-audio -no-boot-anim -no-metrics -no-snapshot`,
+    ]);
+    boot(id);
+    await until(() => first()?.state === "ready", "the system");
+    adb.set({ serial: id, state: "offline" });
+    await until(() => first()?.state === "starting", "adb");
+    const stopped = android.emulators.stop(id);
+    expect(first()).toEqual({ ...off, id, isStopping: true });
+    await android.emulators.close();
+    await stopped;
+    expect(first()).toEqual(off);
+    expect(notes.values.hostCrash).toBeUndefined();
+    expect(logs).toEqual([]);
+  });
+
+  test("take the other way to draw when one crashes, and remember it", async () => {
+    const { android, lines, notes, first, logs, boot, told } = await setup(
+      'case "$*" in *"-gpu host"*) kill -SEGV $$;; *) exec sleep 30;; esac',
+    );
+    const id = await android.emulators.start(off.id);
+    await until(() => lines().length === 2, "the second try");
+    expect(lines()[1]).toContain(`-port ${id.slice(9)} -gpu swangle`);
+    expect(notes.values.hostCrash).toBeDefined();
+    expect(logs).toEqual(["An emulator with the graphics host ended by itself: SIGSEGV"]);
+    boot(id);
+    await until(() => first()?.state === "ready", "the system");
+    expect(told.some(({ failure }) => failure)).toBe(false);
+  });
+
+  test("end with the server, also one that does not listen", async () => {
+    const { android, lines, first } = await setup('trap "" TERM; while :; do sleep 0.05; done');
+    await android.emulators.start(off.id);
+    await until(() => lines().length > 0, "the program");
+    await android.emulators.close();
+    expect(first()).toEqual(off);
+  });
+
+  test("say that a start failed, until the next one", async () => {
+    const { android, lines, first, notes } = await setup("exit 1");
+    await android.emulators.start(off.id);
+    await until(() => first()?.state === "off", "the end");
+    expect(first()).toEqual({ ...off, failure: "start" });
+    expect(lines()).toHaveLength(1);
+    expect(notes.values.hostCrash).toBeUndefined();
+    await android.emulators.start(off.id);
+    expect(first()?.failure).toBeUndefined();
+  });
+
+  test("of others are shut down from inside", async () => {
+    const { android, adb, boot, first } = await setup("exit 1");
+    boot("emulator-5580", () => adb.set());
+    await until(() => first()?.state === "ready", "the emulator of somebody else");
+    expect(first()).toEqual({ ...off, id: "emulator-5580", state: "ready" });
+    await android.emulators.stop("emulator-5580");
+    expect(first()).toEqual(off);
+  });
+
+  test("say that they crashed, also when that is only about to show", async () => {
+    const { android, first, boot, home } = await setup(
+      'while [ ! -e "$0-crash" ]; do sleep 0.02; done; kill -SEGV $$',
+    );
+    const { emulators } = android;
+    const id = await emulators.start(off.id);
+    boot(id);
+    await until(() => first()?.state === "ready", "the system");
+    expect(await emulators.hasCrashed(id, 0)).toBe(false);
+    writeFileSync(join(home, "Android", "Sdk", "emulator", "emulator-crash"), "");
+    expect(await emulators.hasCrashed(id, 4_000)).toBe(true);
+    expect(first()).toEqual({ ...off, failure: "run" });
+  });
+
+  test("say what keeps them from running", async () => {
+    const { found, android } = await setup("exit 1", {
+      problem: async () => "kvm-closed",
+      isSlow: true,
+    });
+    expect(found()).toMatchObject({ problem: "kvm-closed", isSlow: true });
+    await expect(android.emulators.start("avd:None")).rejects.toThrow("not there any more");
+  });
+});
+
+describe("an emulator of the server's own", () => {
+  const settings = { size: "phone", version: "17" } as const;
+
+  test("is made beside those of the person, and starts from its own folder", async () => {
+    const { android, own, home } = await setup("exec sleep 30");
+    const { emulators } = android;
+    const id = await emulators.create(settings);
+    expect(own()).toEqual({ ...off, id, name: "Phone", settings });
+    const files = join(home, "own", `${id.slice(4)}.avd`);
+    const config = readFileSync(join(files, "config.ini"), "utf8");
+    expect(config).toContain("hw.lcd.width=1080\nhw.lcd.height=2400\nhw.lcd.density=420\n");
+    expect(config).toContain(`image.sysdir.1=system-images/android-37.0/google_apis/${abi}/\n`);
+    expect(readdirSync(join(home, ".android", "avd"))).toEqual(["Pixel_9.avd", "Pixel_9.ini"]);
+    const running = await emulators.start(id);
+    expect(emulators.offIdOf(running)).toBe(id);
+    expect(own()).toEqual({ ...off, id: running, name: "Phone", state: "starting", settings });
+    await until(() => existsSync(join(home, "calls-home")), "the program");
+    expect(readFileSync(join(home, "calls-home"), "utf8")).toBe(`${join(home, "own")}\n`);
+    await expect(emulators.change(id, settings)).rejects.toThrow("runs");
+    await expect(emulators.delete(id)).rejects.toThrow("runs");
+  });
+
+  test("changes, is emptied for another Android, and is deleted", async () => {
+    const { android, own, home } = await setup("exec sleep 30");
+    const { emulators } = android;
+    const id = await emulators.create(settings);
+    const files = join(home, "own", `${id.slice(4)}.avd`);
+    writeFileSync(join(files, "userdata-qemu.img"), "apps");
+    mkdirSync(join(files, "snapshots"));
+    const larger = { ...settings, size: "tablet", memory: 6 } as const;
+    await emulators.change(id, larger);
+    expect(own()).toMatchObject({ id, name: "Tablet", settings: larger });
+    expect(emulators.memoryFor(id)).toBe(8 * 1024 ** 3);
+    expect(readdirSync(files)).toContain("userdata-qemu.img");
+    await emulators.change(id, { ...larger, version: "16" });
+    expect(own()).toMatchObject({ id, name: "Tablet", version: "16" });
+    expect(readdirSync(files).sort()).toEqual(["config.ini", "whaleshark.json"]);
+    await emulators.delete(id);
+    expect(own()).toBeUndefined();
+    expect(readdirSync(join(home, "own"))).toEqual([]);
+  });
+
+  test("has a name of its own, and an Android that is there", async () => {
+    const { android } = await setup("exit 1");
+    const { emulators } = android;
+    for (let made = 0; made < 2; made++) await emulators.create(settings);
+    expect(emulators.avds.map(({ title }) => title).sort()).toEqual([
+      "Phone",
+      "Phone 2",
+      "Pixel 9",
+    ]);
+    await expect(emulators.create({ ...settings, version: "15" })).rejects.toThrow(
+      "does not have Android 15",
+    );
+  });
+
+  test("is not made when it would fill the disk", async () => {
+    const { android, own, home } = await setup("exit 1", { freeDisk: async () => 7 * 1024 ** 3 });
+    await expect(android.emulators.create(settings)).rejects.toThrow("8 GB of free space");
+    expect(own()).toBeUndefined();
+    expect(readdirSync(join(home, "own"))).toEqual([]);
+  });
+
+  test("is the only one that is changed or deleted", async () => {
+    const { android, first } = await setup("exit 1");
+    const refusal = "Whaleshark did not make this emulator";
+    await expect(android.emulators.change(off.id, settings)).rejects.toThrow(refusal);
+    await expect(android.emulators.delete(off.id)).rejects.toThrow(refusal);
+    expect(first()).toEqual(off);
+  });
+});
+
+test("Linux says whether the person may run emulators", async () => {
+  expect(await kvmProblem("/nowhere/kvm")).toBe("kvm-missing");
+  const folder = mkdtempSync(join(tmpdir(), "ws-kvm-"));
+  onTestFinished(() => rmSync(folder, { recursive: true }));
+  const kvm = join(folder, "kvm");
+  writeFileSync(kvm, "");
+  expect(await kvmProblem(kvm)).toBeUndefined();
+  chmodSync(kvm, 0o000);
+  if (process.getuid?.() !== 0) expect(await kvmProblem(kvm)).toBe("kvm-closed");
+});

@@ -295,11 +295,11 @@ internal fun UserText(
     }
     BoxWithConstraints(Modifier.fillMaxWidth(), Alignment.CenterEnd) {
         Box(Modifier.widthIn(max = maxWidth * WIDEST_MESSAGE)) {
-            if (message.text.isEmpty()) Body()
-            else
-                Copyable(message.text, prompt = author == null && message.automatic == null) {
-                    Body()
-                }
+            val actions = LocalMessageActions.current
+            val prompt = author == null && message.automatic == null
+            if (actions != null && id != null && author == null)
+                OwnMessageMenu(id, message, actions, prompt) { Body() }
+            else if (message.text.isEmpty()) Body() else Copyable(message.text, prompt) { Body() }
         }
     }
 }
