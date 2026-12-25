@@ -577,12 +577,11 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
                 }
             }
         }
-        val matches =
-            names.filter { name ->
-                name.contains(query.trim(), true) &&
-                    pull.available(name) &&
-                    form.reviewers.none { it.equals(name, true) }
-            }
+        val matches = names.filter { name ->
+            name.contains(query.trim(), true) &&
+                pull.available(name) &&
+                form.reviewers.none { it.equals(name, true) }
+        }
         if (form.reviewers.isNotEmpty()) Spacer(Modifier.height(8.dp))
         LazyColumn(Modifier.heightIn(max = 240.dp)) {
             items(matches, key = { it }) { name ->
