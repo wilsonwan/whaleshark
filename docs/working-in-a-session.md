@@ -334,9 +334,19 @@ locked, the list shows the command that unlocks them.
 
 ### Your own phone
 
-Press **Connect a phone** in the list to see how. When you plug a phone into the session's computer, it
-asks **Allow USB debugging?**. Say yes, and it is in the list. A phone that `adb` already reaches over
-Wi-Fi is there too. It opens only when you choose it.
+Press **Connect a phone** in the list. There are two ways:
+
+- **With a cable.** Plug the phone into the session's computer. It asks **Allow USB debugging?**. Say
+  yes, and it is in the list. On Linux the list may say that the USB rules for Android are missing. On
+  Ubuntu, `sudo apt-get install android-sdk-platform-tools-common` adds them. Other systems have them
+  in a package of their own. Plug the phone in again afterwards.
+- **Over Wi-Fi.** On the phone, open **Wireless debugging** in the developer options, choose **Pair
+  device with pairing code**, and type the code into the desktop app. If the computer does not find the
+  phone, for example because it is in another network, the app asks for the address that the phone
+  shows. A phone in the same network connects by itself from then on, while its wireless debugging is
+  on.
+
+A phone that `adb` already reaches is there too. A phone opens only when you choose it.
 
 Whaleshark leaves your phone as it was:
 

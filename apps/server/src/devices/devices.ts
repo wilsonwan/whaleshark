@@ -21,7 +21,7 @@ import { EmulatorStarts, type ComputerMemory } from "./emulator-starts.ts";
 import { Fingers } from "./fingers.ts";
 import { PictureLine } from "./picture-line.ts";
 import { PhoneCare } from "./phone-care.ts";
-import type { DevicePlatform } from "./platform.ts";
+import { DeviceRefused, type DevicePlatform, type PlatformPairing } from "./platform.ts";
 import { SharedVideo } from "./shared-video.ts";
 import { stillVideo } from "./stills.ts";
 
@@ -157,6 +157,19 @@ export class Devices {
     const known = await list;
     stop();
     return known;
+  }
+
+  /** Does it while the devices are followed, as only then their tools answer. */
+  async pairing<T>(work: (phones: PlatformPairing) => Promise<T>): Promise<T> {
+    const { pairing } = this.#options.platform;
+    const { list, stop } = this.follow();
+    try {
+      if (!pairing || (await list).tools !== "ready")
+        throw new DeviceRefused("The Android tools of this computer do not answer.");
+      return await work(pairing);
+    } finally {
+      stop();
+    }
   }
 
   async attach(

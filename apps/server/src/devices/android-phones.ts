@@ -52,6 +52,8 @@ export function describePhones(
         ...(details?.version && { version: details.version }),
         state: isReady ? "ready" : state === "device" ? "starting" : (states[state] ?? "offline"),
         connection: isWireless ? "wifi" : "cable",
+        ...(details?.isTablet && { isTablet: true }),
+        ...(state === "no permissions" && { problem: "usb-rules" }),
         ...(details?.mark && { mark: details.mark }),
       },
     };

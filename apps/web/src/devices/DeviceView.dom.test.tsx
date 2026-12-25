@@ -580,17 +580,78 @@ test("an emulator of our own is made, changed and deleted from the list", async 
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
+test("a phone is paired by its code, and by its address when it is not found", async () => {
+  const at = await start(["devices", "device-phones", "device-pair"]);
+  await openTab(at.user);
+  await at.list({ tools: "ready", devices: [] });
+  const open = async () => {
+    await at.user.click(screen.getByRole("button", { name: "Connect a phone" }));
+    await screen.findByRole("dialog", { name: "Connect a phone" });
+  };
+  const last = (method: string) => at.requests(method).at(-1)?.params;
+  const answer = (method: "devices.pair" | "devices.connect", value: object) =>
+    act(async () => {
+      at.fake.replyTo(method, result(value));
+      await flush();
+    });
+  const type = async (code: string) => {
+    await at.user.click(screen.getByRole("textbox", { name: "Code" }));
+    await at.user.keyboard(code);
+  };
+  const closed = () => waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  await open();
+  await type("04821");
+  expect(at.requests("devices.pair")).toEqual([]);
+  await at.user.keyboard("3");
+  expect(last("devices.pair")).toEqual({ code: "048213" });
+  screen.getByText("Looking for the phone…");
+  await answer("devices.pair", { state: "connected" });
+  await closed();
+
+  await open();
+  await type("048213");
+  await answer("devices.pair", { state: "not-found" });
+  const address = screen.getByRole("textbox", { name: /^The phone was not found/ });
+  await at.user.type(address, "192.168.0.7");
+  const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+  expect(button("Pair").disabled).toBe(true);
+  await at.user.type(address, ":37123{Enter}");
+  expect(last("devices.pair")).toEqual({ code: "048213", address: "192.168.0.7:37123" });
+  await act(async () => {
+    at.fake.replyTo("devices.pair", {
+      outcome: "error",
+      connection: 1,
+      code: "failed",
+      message: "The phone did not take this code.",
+    } as never);
+    await flush();
+  });
+  expect(screen.getByRole("alert").textContent).toBe("The phone did not take this code.");
+  await type("112233");
+  expect(at.requests("devices.pair")).toEqual([]);
+  await at.user.click(button("Pair"));
+  await answer("devices.pair", { state: "paired" });
+  await at.user.type(screen.getByRole("textbox", { name: /^Paired/ }), "192.168.0.7:41235{Enter}");
+  expect(last("devices.connect")).toEqual({ address: "192.168.0.7:41235" });
+  await answer("devices.connect", {});
+  await closed();
+});
+
 test("real phones are listed with their connection, and shown only when somebody chose one", async () => {
   const at = await start(["devices", "device-use", "device-phones"]);
   await openTab(at.user);
   const closed: Device = { ...phone, id: "phone-2", name: "Phone", state: "unauthorized" };
   delete closed.version;
-  await at.list({ tools: "ready", devices: [phone, { ...closed, connection: "cable" }] });
+  const kept: Device = { ...closed, id: "phone-3", state: "offline", problem: "usb-rules" };
+  await at.list({ tools: "ready", devices: [phone, { ...closed, connection: "cable" }, kept] });
+  screen.getByText("Linux needs the USB rules for Android");
   screen.getByText("Android 17 over Wi-Fi");
   screen.getByText("Say yes on the phone to “Allow USB debugging?”");
   await at.user.click(screen.getByRole("button", { name: "Connect a phone" }));
   const dialog = await screen.findByRole("dialog", { name: "Connect a phone" });
   within(dialog).getByText(/Plug it into this computer/);
+  expect(within(dialog).queryByRole("textbox")).toBeNull();
   await at.user.click(within(dialog).getByRole("button", { name: "Close" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(at.requests("devices.attach")).toEqual([]);
