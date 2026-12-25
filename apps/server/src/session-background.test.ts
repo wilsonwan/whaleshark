@@ -6,6 +6,7 @@ import { AgentModes } from "./agent-modes.ts";
 import { Directory } from "./directory.ts";
 import { maxProjects, Projects } from "./projects.ts";
 import { backgroundLimitMs } from "./session-background.ts";
+import { forgetAfterMs, goOnAfterMs } from "./cut-off.ts";
 import { idleCloseMs, maxQueued, maxSessions, Sessions, stopTimeoutMs } from "./sessions.ts";
 import { memoryDatabase } from "./test-connection.ts";
 import {
@@ -72,6 +73,7 @@ function setup(db = memoryDatabase()) {
   sessions.recover();
   projects.load();
   sessions.load();
+  sessions.goOnAfterRestart();
   const { report } = agent;
   const send = async (session: string, text = "go") => {
     sessions.send({ session, text });
@@ -393,4 +395,134 @@ test("a turn the agent begins while the session is being stopped is refused", as
   expect(h.agent.last().interrupts).toBe(2);
   h.clock.advance(stopTimeoutMs);
   await stopped;
+});
+
+const wentOn = (what: string) =>
+  `Whaleshark restarted, and what still ran in the background ended: ${what}. Start it again if you still need it.`;
+const review = { kind: "subagent", text: "Review three pull requests" } as const;
+
+/** A session that rests while something of it runs, on a server that then stops or crashes. */
+async function cutOff(...works: Partial<BackgroundWork>[]) {
+  const h = setup();
+  const id = await h.running();
+  h.runs(...works);
+  h.done();
+  return { ...h, id };
+}
+
+async function restart(db: ReturnType<typeof setup>["db"], after = goOnAfterMs) {
+  const h = setup(db);
+  h.clock.advance(after);
+  await tick();
+  return h;
+}
+
+test.each(["stop", "crash"])(
+  "a session goes on by itself after a %s of the server",
+  async (how) => {
+    const { db, id, sessions } = await cutOff(review);
+    if (how === "stop") await sessions.close();
+    const h = await restart(db, goOnAfterMs - 1);
+    expect(h.data(id).state).toBe("done");
+    h.clock.advance(1);
+    await tick();
+    expect(h.data(id).state).toBe("working");
+    const text = wentOn("the subagent “Review three pull requests”");
+    expect(h.items(id).at(-1)).toMatchObject({ kind: "notice", text, startsTurn: true });
+    expect(h.agent.last().turns).toEqual([`[From Whaleshark, not written by the person] ${text}`]);
+    h.done();
+    expect(h.data(id).state).toBe("done");
+  },
+);
+
+test("commands wake the agent as well, and all that ended is in one line each", async () => {
+  const { db, id } = await cutOff({ text: "pnpm test" }, { text: "pnpm lint" });
+  const h = await restart(db);
+  expect(h.data(id).state).toBe("working");
+  expect(h.notices(id)).toEqual([
+    expect.stringContaining("- the command “pnpm test”\n- the command “pnpm lint”"),
+  ]);
+});
+
+test("a server that crashes again and again begins one turn, and tells the rest with the next message", async () => {
+  const { db, id } = await cutOff(review);
+  for (let crash = 0; crash < 3; crash++) await restart(db, goOnAfterMs - 1);
+  let h = await restart(db);
+  expect(h.data(id).state).toBe("working");
+  h.runs({ text: "pnpm test" });
+  h.done();
+  for (let crash = 0; crash < 3; crash++) {
+    h = await restart(db);
+    expect(h.data(id).state).toBe("done");
+    expect(h.agent.opened).toHaveLength(0);
+  }
+  await h.send(id, "And now?");
+  expect(h.agent.last().turns).toEqual([
+    expect.stringMatching(/^\[From Whaleshark.*“pnpm test”[^]*\n\nAnd now\?$/),
+  ]);
+  expect(h.items(id).slice(-2)).toMatchObject([
+    { kind: "notice", text: wentOn("the command “pnpm test”") },
+    { kind: "user", text: "And now?" },
+  ]);
+  h.runs({ text: "pnpm lint" });
+  h.done();
+  h = await restart(db);
+  expect(h.data(id).state).toBe("working");
+});
+
+test("a turn that the restart itself began and cut off is not begun again", async () => {
+  const { db, id } = await cutOff(review);
+  await restart(db);
+  const h = await restart(db);
+  expect(h.data(id).state).toBe("stopped");
+  expect(h.agent.opened).toHaveLength(0);
+});
+
+test("nothing goes on that was stopped by the person, archived, or stopped at a limit or by an error", async () => {
+  const stopped = setup();
+  const id = await stopped.running();
+  stopped.runs(review);
+  const stop = stopped.sessions.stop({ session: id });
+  stopped.report({ type: "turn-ended", outcome: "interrupted" });
+  await stop;
+  expect((await restart(stopped.db)).data(id).state).toBe("stopped");
+
+  const ended = await cutOff(review);
+  await ended.sessions.stop({ session: ended.id });
+  const after = await restart(ended.db);
+  expect(after.data(ended.id).state).toBe("done");
+  expect(after.notices(ended.id)).toEqual([]);
+
+  const archived = await cutOff(review);
+  await archived.sessions.archive({ session: archived.id, archived: true });
+  expect((await restart(archived.db)).agent.opened).toHaveLength(0);
+
+  const limited = setup();
+  const other = await limited.running();
+  limited.runs(review);
+  limited.report({ type: "turn-ended", outcome: "failed", error: "No more today" });
+  expect((await restart(limited.db)).data(other).state).toBe("error");
+});
+
+test("what ended before the restart is not told, apart from the moment the stop itself takes", async () => {
+  const before = await cutOff(review);
+  before.runs({ ...review, end: { at: 1, how: "done" } });
+  before.clock.advance(forgetAfterMs);
+  expect((await restart(before.db)).data(before.id).state).toBe("done");
+
+  const together = await cutOff(review);
+  together.report({ type: "exited", code: null, signal: "SIGTERM" });
+  await together.sessions.close();
+  expect((await restart(together.db)).data(together.id).state).toBe("working");
+});
+
+test("a message sent first tells the agent, and then nothing goes on by itself", async () => {
+  const { db, id } = await cutOff(review);
+  const h = await restart(db, 1);
+  await h.send(id, "Are you there?");
+  h.done();
+  h.clock.advance(goOnAfterMs);
+  await tick();
+  expect(h.agent.last().turns).toHaveLength(1);
+  expect(h.agent.last().turns[0]).toContain("“Review three pull requests”");
 });

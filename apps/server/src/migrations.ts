@@ -1071,6 +1071,18 @@ export const migrations: readonly Migration[] = [
         ) STRICT;`);
     },
   },
+  {
+    number: 53,
+    name: "keep what runs in the background for the next start",
+    run(db) {
+      db.exec(`
+        CREATE TABLE background_work (
+          session_id TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
+          works TEXT NOT NULL,
+          went_on INTEGER NOT NULL
+        ) STRICT;`);
+    },
+  },
 ];
 
 /**

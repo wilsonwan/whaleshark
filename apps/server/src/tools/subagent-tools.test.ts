@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { subagentWord } from "@whaleshark/protocol";
 import { expect, test, vi, onTestFinished } from "vite-plus/test";
+import { goOnAfterMs } from "../cut-off.ts";
 import { fakeAuthor, fakeModel, questions } from "../fake-scripts.ts";
 import { MethodError } from "../method-error.ts";
 import { SessionStore } from "../session-store.ts";
@@ -438,6 +439,26 @@ test("a crash closes each child run with one notice, without resuming or drainin
   expect(after.data(child).state).toBe("stopped");
   expect(after.queue(h.caller)).toEqual([]);
   expect(after.agent.opened).toHaveLength(0);
+});
+
+test("a session that waited for a subagent goes on after a crash, and is told where to read it", async () => {
+  const h = scene();
+  h.sessions.send({ session: h.caller, ...input });
+  const child = await h.child();
+  h.finish(h.caller);
+  await h.sessions.close();
+  const after = scene({ db: h.db });
+  after.sessions.recover();
+  after.sessions.load();
+  after.sessions.goOnAfterRestart();
+  after.clock.advance(goOnAfterMs);
+  await tick();
+  expect(after.data(h.caller).state).toBe("working");
+  expect(after.data(child).state).toBe("stopped");
+  expect(after.opened(h.caller).turns).toEqual([
+    expect.stringMatching(new RegExp(`ended: the subagent .*${child}, .*subagent_read`)),
+  ]);
+  expect(after.items(h.caller).filter((i) => i.kind === "notice")).toHaveLength(1);
 });
 
 test("a run outlives the parent turn and adapter, and an item stops only that turn", async () => {
