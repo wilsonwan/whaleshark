@@ -1,8 +1,18 @@
 import type { Mark } from "./reviews";
 
 const maxSide = 1600;
-/** The colours of `--mark` and `--mark-fg`, which a canvas cannot read. */
-const pin = { fill: "#f5a524", text: "#201400", edge: "#ffffff" };
+
+/** The colours of a mark. A canvas does not read custom properties itself. */
+function pinColours() {
+  const probe = document.createElement("span");
+  probe.style.color = "var(--mark-fg)";
+  probe.style.backgroundColor = "var(--mark)";
+  document.body.append(probe);
+  const { color, backgroundColor } = getComputedStyle(probe);
+  const colours = { text: color, fill: backgroundColor };
+  probe.remove();
+  return colours;
+}
 
 async function pictureAt(url: string): Promise<HTMLImageElement> {
   const image = new Image();
@@ -19,7 +29,7 @@ export async function markedPicture({ frame, x, y }: Mark, number: number): Prom
   const width = (canvas.width = Math.max(1, Math.round(image.naturalWidth * scale)));
   const height = (canvas.height = Math.max(1, Math.round(image.naturalHeight * scale)));
   const context = canvas.getContext("2d")!;
-  context.fillStyle = pin.edge;
+  context.fillStyle = "white";
   context.fillRect(0, 0, width, height);
   context.drawImage(image, 0, 0, width, height);
   drawPin(context, { x: x * width, y: y * height }, number);
@@ -35,6 +45,7 @@ function drawPin(
   number: number,
 ) {
   const { width, height } = context.canvas;
+  const pin = pinColours();
   const size = Math.min(80, Math.max(26, Math.max(width, height) / 24));
   const round = size / 2;
   const isLeft = x + size > width;
@@ -52,7 +63,7 @@ function drawPin(
   context.fillStyle = pin.fill;
   context.fill();
   context.lineWidth = Math.max(2, size / 14);
-  context.strokeStyle = pin.edge;
+  context.strokeStyle = "white";
   context.stroke();
   context.fillStyle = pin.text;
   context.font = `700 ${Math.round(size * 0.55)}px sans-serif`;
