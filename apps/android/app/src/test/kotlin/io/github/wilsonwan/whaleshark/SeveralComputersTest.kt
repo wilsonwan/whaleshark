@@ -250,9 +250,10 @@ class SeveralComputersTest : ComputersFixture() {
     fun openingANotificationLeavesThePreviousFoldersRemovalBehind() = runTest {
         val office =
             computers(
-                "laptop" to listOf(atlas),
-                "office" to listOf(atlasAt("b"), notes, FakeMachine.session("s", "n")),
-            ).getValue("office")
+                    "laptop" to listOf(atlas),
+                    "office" to listOf(atlasAt("b"), notes, FakeMachine.session("s", "n")),
+                )
+                .getValue("office")
         openSettings("projects")
         press("project-row-a")
         fromMenu("Atlas", "remove-project")
@@ -293,9 +294,10 @@ class SeveralComputersTest : ComputersFixture() {
     fun aConfirmedRemovalLeavesRoomForAnotherFoldersDialog() = runTest {
         val office =
             computers(
-                "laptop" to listOf(atlas),
-                "office" to listOf(atlasAt("b"), notes, FakeMachine.session("s", "n")),
-            ).getValue("office")
+                    "laptop" to listOf(atlas),
+                    "office" to listOf(atlasAt("b"), notes, FakeMachine.session("s", "n")),
+                )
+                .getValue("office")
         openSettings("projects")
         press("project-row-a")
         fromMenu("Atlas", "remove-project")
@@ -355,9 +357,10 @@ class SeveralComputersTest : ComputersFixture() {
             FakeMachine.project("c", name, "/other/atlas", sharedKey = KEY, address = ADDRESS)
         val office =
             computers(
-                "laptop" to listOf(atlas),
-                "office" to listOf(atlasAt("b"), checkout("Second")),
-            ).getValue("office")
+                    "laptop" to listOf(atlas),
+                    "office" to listOf(atlasAt("b"), checkout("Second")),
+                )
+                .getValue("office")
         openSettings("projects")
         press("project-row-a")
         fromMenu("Atlas", "remove-project")
