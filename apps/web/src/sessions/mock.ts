@@ -2027,6 +2027,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       write(session, restored);
       return Promise.resolve(ok(pageRecord(restored)));
     },
+    timelinePosition: (session) => timeline(session).last,
     fetchTimeline(session, before) {
       const result = page(session, before);
       if (before === undefined) return Promise.resolve(result);

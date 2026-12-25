@@ -1674,7 +1674,12 @@ export function createServerSource(
     const sent = await send(session, text, "start", attachments, undefined, taken);
     return sent.ok
       ? { outcome: "started", ...created }
-      : { outcome: "not-sent", ...created, failure: sent.failure };
+      : {
+          outcome: "not-sent",
+          ...created,
+          failure: sent.failure,
+          ...(taken && { keyed: true as const }),
+        };
   }
 
   function currentMcp(target: Target) {
@@ -2103,6 +2108,10 @@ export function createServerSource(
     listPages: (session) => call("pages.list", { session }, (result) => result.pages),
     restorePage: (session, page, version) =>
       call("pages.restore", { session, page, version }, (result) => result.page),
+    timelinePosition(session) {
+      const follow = follows.get(session);
+      return follow?.state === "current" ? follow.cursor?.seq : undefined;
+    },
     fetchTimeline: async (session, before) => {
       const arriving = before === undefined && follows.get(session)?.newest;
       return (arriving && (await arriving)) || fetchPage(session, before);

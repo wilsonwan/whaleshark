@@ -12,7 +12,7 @@ import { getMemory, newMachine, remember, resetNewSession } from "../new-session
 import { chooseTarget, startNewSession } from "../new-session/start";
 import { keepTried } from "../composer";
 import { currentView, getHistory, showView } from "../history/history";
-import { ok, failed, missingMachine } from "../sessions";
+import { appFailures, ok, failed, missingMachine } from "../sessions";
 import { renderApp } from "../test/app";
 import { machinesConnected } from "../test/connections";
 import {
@@ -250,6 +250,40 @@ test.each([false, true])(
     await act(async () => b.replyTo("sessions.send", result({})));
   },
 );
+
+test("an offline message lost before the timeline catches up stays uncertain", async () => {
+  const { user, b, local, remote, machines, workspace } = await desktopApp();
+  await user.click(row(key)!);
+  await act(async () =>
+    b.replyTo(
+      "timeline.subscribe",
+      result({ epoch: "e", seq: 1, reset: true, older: false, items: [] }),
+    ),
+  );
+  const source = workspace.source.forMachine!(forgeId);
+  const send = vi.spyOn(source, "send").mockResolvedValue(failed(appFailures.connection_lost));
+  vi.spyOn(source, "queue").mockResolvedValue(ok([]));
+  vi.spyOn(source, "fetchTimeline").mockResolvedValue({
+    hasOlder: false,
+    items: [{ kind: "user", id: "other", seq: 2, rev: 2, time: Date.now(), text: "Continue" }],
+  });
+  const lost = sshState(forgeId, { state: "unavailable", connectedBefore: true, message: "lost" });
+  act(() => {
+    b.setState(lost);
+    machines.set([local, { ...remote, state: lost }]);
+  });
+  await screen.findByText("Waiting for connection");
+  const field = screen.getByPlaceholderText(/^Message /);
+  fireEvent.change(field, { target: { value: "Continue" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  act(() => {
+    b.setState(remote.state);
+    machines.set([local, remote]);
+  });
+  await act(async () => b.subscribed(1, { epoch: "e", seq: 1, reset: false, entities: [] }));
+  expect(send).toHaveBeenCalledOnce();
+  expect(screen.queryByText("May not have arrived")).toBeTruthy();
+});
 
 test("what is sent while a link is lost waits on the device and goes out once it is back, and retirement prunes its history and draft", async () => {
   const { user, b, local, remote, machines, workspace } = await desktopApp();
