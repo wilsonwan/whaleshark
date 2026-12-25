@@ -47,3 +47,37 @@ test("a run waits when a subagent of it waits, and the runs that wait come first
     ["run", "working"],
   ]);
 });
+
+test("work that a run started on another computer belongs to the run", () => {
+  const far = { machine: "desk", startedBy: "helper", startedOn: "local" };
+  const rows = [
+    run,
+    session("helper", { parent: "run", state: "done" }),
+    needing("far", "approval", 1, far),
+    session("far helper", { machine: "desk", parent: "far" }),
+    session("mine"),
+    session("for mine", { ...far, startedBy: "mine" }),
+    session("starter unknown", { ...far, startedBy: "gone" }),
+  ];
+  expect(ids(ownSessions(rows))).toEqual(["mine", "for mine", "starter unknown"]);
+  expect(runOf(rows[3]!, families(rows))).toBe(run);
+  expect(openRuns(rows).map(({ session, state }) => [session.id, state])).toEqual([
+    ["run", "needs-you"],
+  ]);
+});
+
+test("work on another computer stands in the list when the person keeps the run there", () => {
+  const rows = [
+    session("run", { automation: "a", kept: true }),
+    session("far", { machine: "desk", startedBy: "run", startedOn: "local" }),
+  ];
+  expect(ids(ownSessions(rows))).toEqual(["run", "far"]);
+});
+
+test("two computers that each name the other as the starter do not hang the list", () => {
+  const rows = [
+    session("one", { startedBy: "two", startedOn: "desk" }),
+    session("two", { machine: "desk", startedBy: "one", startedOn: "local" }),
+  ];
+  expect(ids(ownSessions(rows))).toEqual(["one", "two"]);
+});
