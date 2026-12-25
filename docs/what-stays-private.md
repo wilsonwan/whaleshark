@@ -28,7 +28,7 @@ your own computers.
 - **Read aloud** with **A model on a computer** sends the text to the computer you choose and no
   further.
 - When a computer has no tools for Android, **Device** in the tools pane asks Google for the list of
-  them, and downloads them from Google once you accept. Google sees the address of that computer, as with any
+  them, and downloads them from Google once you accept. The list of versions for a new emulator does the same. Google sees the address of that computer, as with any
   download, and nothing of what you do.
 - The screen of an emulator goes to your app while you look at it, and to an agent that you let work
   when it reads the screen, takes a picture or reads the log. Whaleshark's record holds nothing of it.

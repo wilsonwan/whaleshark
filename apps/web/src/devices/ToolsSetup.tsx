@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { DeviceSetup, DeviceToolsOffer } from "@whaleshark/protocol";
+import type { DeviceSetup, DeviceToolsOffer, EmulatorSettings } from "@whaleshark/protocol";
 import type { Outcome } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
@@ -7,70 +7,122 @@ import { Progress } from "../ui/Progress";
 import type { DevicePort } from "./source";
 import { inSize, timeLeft } from "./words";
 
-function useOffer(port: DevicePort) {
-  const [outcome, setOutcome] = useState<Outcome<DeviceToolsOffer>>();
+function useOffer(port: DevicePort, version: string | undefined, isWanted: boolean) {
+  const [answer, setAnswer] = useState<{
+    version: string | undefined;
+    outcome: Outcome<DeviceToolsOffer>;
+  }>();
   const [reads, setReads] = useState(0);
   useEffect(() => {
+    if (!isWanted) return;
     let isOver = false;
-    void port.offerTools().then((next) => {
-      if (!isOver) setOutcome(next);
+    void port.offerTools(version).then((outcome) => {
+      if (!isOver) setAnswer({ version, outcome });
     });
     return () => {
       isOver = true;
     };
-  }, [port, reads]);
+  }, [port, version, isWanted, reads]);
   const readAgain = useCallback(() => {
-    setOutcome(undefined);
+    setAnswer(undefined);
     setReads((count) => count + 1);
   }, []);
-  return { outcome, readAgain };
+  return { outcome: answer?.version === version ? answer?.outcome : undefined, readAgain };
 }
 
-function Terms({
+/** The offer of a version of Android, or of what the computer lacks, and the way to accept it. */
+export function useInstallation(port: DevicePort, version?: string, isWanted = true) {
+  const { outcome, readAgain } = useOffer(port, version, isWanted);
+  const [isBusy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<{ version: string | undefined; message: string }>();
+  const offer = outcome?.ok ? outcome.value : undefined;
+  const failure = outcome && !outcome.ok ? outcome.failure.message : undefined;
+  /** Says whether the installation has begun. */
+  const accept = async (emulator?: EmulatorSettings): Promise<boolean> => {
+    if (!offer) return false;
+    setBusy(true);
+    setRefused(undefined);
+    const begun = await port.installTools(offer.offer, emulator);
+    setBusy(false);
+    if (begun.ok) return true;
+    setRefused({ version, message: begun.failure.message });
+    readAgain();
+    return false;
+  };
+  return {
+    offer,
+    hasFailed: failure !== undefined,
+    problem: failure ?? (refused?.version === version ? refused?.message : undefined),
+    canAccept: offer !== undefined && !isBusy,
+    isBusy,
+    accept,
+    readAgain,
+  };
+}
+
+export const sizeWords = ({ download, disk }: DeviceToolsOffer) =>
+  `This happens once: ${inSize(download)} to download, about ${inSize(disk)} on the disk.`;
+
+/** Shows the terms of an offer, where they can be accepted too. */
+export function ReadTerms({
   terms,
-  isOpen,
-  setOpen,
+  canAccept,
   accept,
 }: {
   terms: string;
-  isOpen: boolean;
-  setOpen: (isOpen: boolean) => void;
+  canAccept: boolean;
   accept: () => void;
 }) {
+  const [isOpen, setOpen] = useState(false);
   return (
-    <Dialog
-      title="Google’s terms for the Android tools"
-      open={isOpen}
-      onOpenChange={setOpen}
-      footer={
-        <>
-          <DialogClose>
-            <Button variant="quiet">Close</Button>
-          </DialogClose>
-          <Button variant="primary" onClick={accept}>
-            Accept and install
-          </Button>
-        </>
-      }
-    >
-      <p className="whitespace-pre-line text-muted select-text wrap-anywhere">{terms}</p>
-    </Dialog>
+    <>
+      <Button variant="quiet" size="small" onClick={() => setOpen(true)}>
+        Read Google’s terms
+      </Button>
+      <Dialog
+        title="Google’s terms for the Android tools"
+        open={isOpen}
+        onOpenChange={setOpen}
+        footer={
+          <>
+            <DialogClose>
+              <Button variant="quiet">Close</Button>
+            </DialogClose>
+            <Button
+              variant="primary"
+              disabled={!canAccept}
+              onClick={() => {
+                setOpen(false);
+                accept();
+              }}
+            >
+              Accept and install
+            </Button>
+          </>
+        }
+      >
+        <p className="whitespace-pre-line text-muted select-text wrap-anywhere">{terms}</p>
+      </Dialog>
+    </>
   );
 }
 
 /** How far an installation is. */
 export function ToolsProgress({
   port,
+  version,
   progress: { received, total, secondsLeft, isUnpacking },
 }: {
   port: DevicePort;
+  version: string | undefined;
   progress: NonNullable<DeviceSetup["progress"]>;
 }) {
+  const what = version ? `Android ${version}` : "the Android tools";
   const [isEnding, setEnding] = useState(false);
   return (
     <div className="flex flex-col gap-2 px-2.5 py-3">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-        <span role="status">Installing the Android tools</span>
+        <span role="status">Installing {what}</span>
         <span className="text-small text-muted">
           {isUnpacking
             ? "Unpacking"
@@ -92,7 +144,7 @@ export function ToolsProgress({
         </Button>
       </div>
       <Progress
-        aria-label="Installation of the Android tools"
+        aria-label={`Installation of ${what}`}
         value={isUnpacking ? null : (received / total) * 100}
       />
     </div>
@@ -109,56 +161,30 @@ export function ToolsOffer({
   setup: DeviceSetup;
   computer: string;
 }) {
-  const { outcome, readAgain } = useOffer(port);
-  const [isReading, setReading] = useState(false);
-  const [isBusy, setBusy] = useState(false);
-  const [refused, setRefused] = useState<string>();
-  const offer = outcome?.ok ? outcome.value : undefined;
-  const problem = outcome && !outcome.ok ? outcome.failure.message : (refused ?? setup.problem);
-  const accept = async () => {
-    if (!offer) return;
-    setReading(false);
-    setBusy(true);
-    setRefused(undefined);
-    const begun = await port.installTools(offer.offer);
-    setBusy(false);
-    if (begun.ok) return;
-    setRefused(begun.failure.message);
-    readAgain();
-  };
+  const { offer, hasFailed, problem, canAccept, accept, readAgain } = useInstallation(port);
+  const said = problem ?? setup.problem;
   return (
     <div className="flex flex-col items-center gap-3 text-center">
       <p className="text-balance text-small text-muted">
         {setup.for === "emulators"
           ? `To run apps, ${computer} needs Google’s emulator.`
           : `To reach a phone, ${computer} needs Google’s program for that.`}{" "}
-        {offer &&
-          `This happens once: ${inSize(offer.download)} to download, about ${inSize(offer.disk)} on the disk.`}
+        {offer && sizeWords(offer)}
       </p>
-      {problem && (
+      {said && (
         <p role="alert" className="text-small text-error">
-          {problem}
+          {said}
         </p>
       )}
-      {outcome && !outcome.ok ? (
+      {hasFailed ? (
         <Button onClick={readAgain}>Try again</Button>
       ) : (
-        <Button variant="primary" disabled={!offer || isBusy} onClick={() => void accept()}>
+        <Button variant="primary" disabled={!canAccept} onClick={() => void accept()}>
           Accept and install
         </Button>
       )}
       {offer && (
-        <>
-          <Button variant="quiet" size="small" onClick={() => setReading(true)}>
-            Read Google’s terms
-          </Button>
-          <Terms
-            terms={offer.terms}
-            isOpen={isReading}
-            setOpen={setReading}
-            accept={() => void accept()}
-          />
-        </>
+        <ReadTerms terms={offer.terms} canAccept={canAccept} accept={() => void accept()} />
       )}
     </div>
   );

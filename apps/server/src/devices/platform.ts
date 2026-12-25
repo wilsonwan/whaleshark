@@ -9,6 +9,7 @@ import type {
   DeviceToolsOffer,
   EmulatorProblem,
   EmulatorSettings,
+  MoreVersion,
   PhonePairing,
 } from "@whaleshark/protocol";
 import type { ScreenSize } from "./scrcpy-stream.ts";
@@ -98,6 +99,8 @@ export interface FoundEmulators {
   isSlow?: true;
   /** The versions of Android for new ones, the newest first. */
   versions?: string[];
+  /** `PlatformSetup.moreVersions` says which others there are. */
+  hasMoreVersions?: true;
 }
 
 /** Starts and stops the emulators of a platform. */
@@ -142,9 +145,12 @@ export interface PlatformPairing {
 
 /** Installs the tools that a computer lacks. Its failures are for people. */
 export interface PlatformSetup {
-  offer(): Promise<DeviceToolsOffer>;
-  /** Resolves once it has begun. */
-  install(offer: string): Promise<void>;
+  /** The versions for new emulators that could be installed, the newest first. */
+  moreVersions(): Promise<MoreVersion[]>;
+  /** For one of those versions, or for what is missing. */
+  offer(version?: string): Promise<DeviceToolsOffer>;
+  /** Resolves once it has begun. At its end it makes `emulator`, which has the version offered. */
+  install(offer: string, emulator?: EmulatorSettings): Promise<void>;
   /** Ends an installation and removes what it left. */
   cancel(): Promise<void>;
   /** Ends an installation, which a later one takes up where it was. */

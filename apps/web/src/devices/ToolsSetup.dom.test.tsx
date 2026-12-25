@@ -132,3 +132,67 @@ test("sizes and times are short", () => {
   expect(inSize(10_041_671_101)).toBe("10 GB");
   expect([20, 240, 7_300].map(timeLeft)).toEqual(["1 min left", "4 min left", "2 h left"]);
 });
+
+const memory = 32 * 1024 ** 3;
+const ready = {
+  tools: "ready" as const,
+  devices: [],
+  emulators: { atOnce: 1, memory, versions: ["17"], hasMoreVersions: true as const },
+};
+
+test("a new emulator can have an Android that is installed first", async () => {
+  const at = await start(["devices", "device-make", "device-tools"]);
+  await at.list(ready);
+  await at.user.click(screen.getByRole("button", { name: "New emulator" }));
+  await screen.findByRole("dialog", { name: "New emulator" });
+  await at.user.click(screen.getByRole("button", { name: "Tablet" }));
+  expect(at.requests("devices.moreVersions")).toHaveLength(0);
+  await at.user.click(screen.getByRole("combobox", { name: "Android" }));
+  await screen.findByText("Looking for others");
+  await at.reply(
+    "devices.moreVersions",
+    result({ versions: [{ version: "15", download: 1_600_000_000 }] }),
+  );
+  await at.user.click(await screen.findByRole("option", { name: /15.*1\.6 GB to download/ }));
+
+  await waitFor(() => expect(at.requests("devices.toolsOffer")).toHaveLength(1));
+  expect(at.requests("devices.toolsOffer")[0]!.params).toEqual({ version: "15" });
+  await at.reply("devices.toolsOffer", result({ ...offer, download: 1_600_000_000 }));
+  screen.getByText(/Android 15 is not on this computer yet\. This happens once: 1\.6 GB/);
+  expect(screen.queryByRole("button", { name: "Create and start" })).toBeNull();
+  await at.user.click(screen.getByRole("button", { name: "Accept and install" }));
+  expect(at.requests("devices.installTools")[0]!.params).toEqual({
+    offer: "offer-1",
+    emulator: { size: "tablet", version: "15" },
+  });
+  await at.reply("devices.installTools", result({}));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  const setup: DeviceSetup = { for: "emulators", version: "15" };
+  const progress = { received: 800_000_000, total: 1_600_000_000 };
+  await at.changed({ ...ready, setup: { ...setup, progress } });
+  screen.getByText("Installing Android 15");
+  screen.getByText("0.8 of 1.6 GB");
+  await at.changed({ ...ready, setup: { ...setup, problem: "The disk is full." } });
+  screen.getByText("Android 15: The disk is full.");
+});
+
+test("versions that cannot be asked for leave those that are there", async () => {
+  const at = await start(["devices", "device-make", "device-tools"]);
+  await at.list(ready);
+  await at.user.click(screen.getByRole("button", { name: "New emulator" }));
+  await at.user.click(await screen.findByRole("combobox", { name: "Android" }));
+  await at.reply("devices.moreVersions", refusal("Google’s list cannot be read now."));
+  screen.getByText("Google’s list cannot be read now.");
+  await at.user.click(screen.getByRole("option", { name: "17" }));
+  expect(screen.getByRole("button", { name: "Create and start" })).toBeTruthy();
+});
+
+test("a server that installs no other Android offers only those it has", async () => {
+  const at = await start(["devices", "device-make", "device-tools"]);
+  const { hasMoreVersions: _, ...emulators } = ready.emulators;
+  await at.list({ ...ready, emulators });
+  await at.user.click(screen.getByRole("button", { name: "New emulator" }));
+  await screen.findByRole("dialog", { name: "New emulator" });
+  expect(screen.queryByRole("combobox")).toBeNull();
+});

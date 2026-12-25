@@ -20,11 +20,13 @@ test("the emulators of a computer are read from their files", async () => {
   );
   add("Small_phone", "hw.ramSize=1536M\r\n", "target=android-30\r\n");
   add("Big", "hw.ramSize=6G", `path=${join(folder, "Big.avd")}\ntarget=android-37.0\n`);
+  add("Own", "image.sysdir.1=/srv/android-4/sdk/system-images/android-35/google_apis/x86_64/\n");
   writeFileSync(join(folder, "Gone.ini"), "path=/nowhere/Gone.avd\n");
   writeFileSync(join(folder, "-gpu host.ini"), "");
   const found = await readAvds(folder);
   expect(found.sort((a, b) => a.name.localeCompare(b.name))).toEqual([
     { name: "Big", title: "Big", version: "17", memory: 8 * gigabyte, folder },
+    { name: "Own", title: "Own", version: "15", memory: 4 * gigabyte, folder },
     { name: "Pixel_9", title: "Pixel 9 for tests", version: "16", memory: 6 * gigabyte, folder },
     { name: "Small_phone", title: "Small phone", version: "11", memory: 4 * gigabyte, folder },
   ]);

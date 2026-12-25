@@ -57,7 +57,7 @@ function NoTools({
   if (setup?.progress)
     return (
       <div className="m-auto w-full max-w-120 p-4">
-        <ToolsProgress port={port} progress={setup.progress} />
+        <ToolsProgress port={port} version={setup.version} progress={setup.progress} />
       </div>
     );
   const problem = emulators?.problem;
@@ -92,7 +92,8 @@ function EmulatorTools({
   computer: string;
 }) {
   const [isOpen, setOpen] = useState(false);
-  if (setup.progress) return <ToolsProgress port={port} progress={setup.progress} />;
+  if (setup.progress)
+    return <ToolsProgress port={port} version={setup.version} progress={setup.progress} />;
   return (
     <>
       <Row
@@ -301,11 +302,22 @@ export function DeviceRows({
           ))}
         </ul>
       )}
+      {canMake && setup?.progress && (
+        <ToolsProgress port={port} version={setup.version} progress={setup.progress} />
+      )}
       {canMake && (
         <Row
           className="min-h-13"
           icon={<Plus aria-hidden />}
           title="New emulator"
+          detail={
+            setup?.version &&
+            setup.problem && (
+              <span className="text-error">
+                Android {setup.version}: {setup.problem}
+              </span>
+            )
+          }
           onClick={() => edit()}
         />
       )}
@@ -316,6 +328,8 @@ export function DeviceRows({
           key={form.number}
           port={port}
           versions={emulators?.versions ?? []}
+          hasMoreVersions={canSetUp && emulators?.hasMoreVersions === true}
+          computer={computer}
           device={form.id === undefined ? undefined : edited}
           user={edited?.use && userOf(edited.use)}
           choose={choose}

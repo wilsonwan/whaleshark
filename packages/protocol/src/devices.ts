@@ -2,6 +2,11 @@ import { z } from "zod";
 import { buildIdSchema } from "./builds.ts";
 import { deviceSetupSchema } from "./device-tools.ts";
 import { entityIdSchema } from "./directory.ts";
+import {
+  emulatorSettingsSchema,
+  maxDeviceVersionLength,
+  maxEmulatorVersions,
+} from "./emulators.ts";
 import { maxDataBytes, maxTransfer } from "./frame.ts";
 import { boundedText } from "./messages.ts";
 
@@ -22,7 +27,6 @@ export const devicePairFeature = "device-pair";
 export const maxDevices = 64;
 export const maxDeviceIdLength = 128;
 export const maxDeviceNameLength = 100;
-export const maxDeviceVersionLength = 32;
 /** The most open views of devices that one connection holds. */
 export const maxConnectionDeviceViews = 4;
 
@@ -51,11 +55,6 @@ export const phonePairings = ["connected", "paired", "not-found"] as const;
 /** What a phone shows under "Wireless debugging": an IP address, or a name for it, and a port. */
 export const phoneAddress = /^(?:[\w.-]+|\[[\da-f:.]+\]):\d{1,5}$/i;
 export const maxEmulatorsAtOnce = 3;
-export const emulatorSizes = ["small", "phone", "foldable", "tablet"] as const;
-/** In gigabytes. */
-export const emulatorMemories = [2, 4, 6] as const;
-/** The most versions of Android to choose from. */
-export const maxEmulatorVersions = 16;
 
 /** What an agent does with a device. */
 export const deviceActs = [
@@ -106,14 +105,6 @@ export const deviceBuildSchema = z.object({
   state: z.enum(deviceBuildStates),
   /** For people. */
   problem: boundedText(maxBuildProblemLength).optional(),
-});
-
-export const emulatorSettingsSchema = z.object({
-  size: z.enum(emulatorSizes),
-  /** Of Android, such as `17`. One of `emulators.versions`. */
-  version: boundedText(maxDeviceVersionLength),
-  /** The gigabytes of memory of the device. Without it, what fits the computer. */
-  memory: z.literal(emulatorMemories).optional(),
 });
 
 export const deviceSchema = z.object({
@@ -173,6 +164,8 @@ export const emulatorsSchema = z.object({
    * the server makes none.
    */
   versions: z.array(boundedText(maxDeviceVersionLength)).max(maxEmulatorVersions).optional(),
+  /** `devices.moreVersions` says which others the server can install. */
+  hasMoreVersions: z.literal(true).optional().catch(undefined),
 });
 
 export const deviceListSchema = z.object({
@@ -193,8 +186,6 @@ export type DeviceUse = z.output<typeof deviceUseSchema>;
 export type Device = z.output<typeof deviceSchema>;
 export type PhonePairing = (typeof phonePairings)[number];
 export type DeviceBuild = z.output<typeof deviceBuildSchema>;
-export type EmulatorSize = (typeof emulatorSizes)[number];
-export type EmulatorSettings = z.output<typeof emulatorSettingsSchema>;
 export type EmulatorProblem = (typeof emulatorProblems)[number];
 export type DeviceList = z.output<typeof deviceListSchema>;
 export type DeviceQuality = (typeof deviceQualities)[number];

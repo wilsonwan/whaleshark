@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { DeviceSetup } from "@whaleshark/protocol";
+import type { DeviceSetup, EmulatorSettings } from "@whaleshark/protocol";
 import { describe, expect, onTestFinished, test } from "vite-plus/test";
 import { serveContent, TestClock } from "../dictation/test-downloads.ts";
 import { until } from "../terminals/test-terminals.ts";
@@ -18,6 +18,8 @@ async function setup(parts: ToolPart[] = ["adb", "emulator", "system"], free = 1
   const google = await startGoogle();
   const clock = new TestClock();
   const installed: boolean[] = [];
+  const emulators: EmulatorSettings[] = [];
+  const versions = ["17"];
   const logs: string[] = [];
   const states: (DeviceSetup | undefined)[] = [];
   let missing = parts;
@@ -30,9 +32,11 @@ async function setup(parts: ToolPart[] = ["adb", "emulator", "system"], free = 1
       log: (line) => logs.push(line),
       freeDisk: async () => free,
       missing: async () => missing,
-      installed: async (isForEmulators) => {
+      versions: () => (missing.length ? [] : versions),
+      installed: async (isForEmulators, emulator) => {
         missing = [];
         installed.push(isForEmulators);
+        if (emulator) emulators.push(emulator);
       },
     });
   const tools = make();
@@ -45,7 +49,20 @@ async function setup(parts: ToolPart[] = ["adb", "emulator", "system"], free = 1
   const has = (path: string) => existsSync(join(folder, path));
   const now = () => tools.state(missing);
   const start = async () => tools.install((await tools.offer()).offer);
-  return { folder, google, clock, tools, make, installed, logs, states, has, now, start };
+  return {
+    folder,
+    google,
+    clock,
+    tools,
+    make,
+    installed,
+    emulators,
+    logs,
+    states,
+    has,
+    now,
+    start,
+  };
 }
 
 const systemPath = "sdk/system-images/android-37.2/google_apis/x86_64/system.img";
@@ -192,5 +209,46 @@ describe("installing the Android tools", () => {
     await until(() => at.installed.length > 0, "the end of the installation");
     expect(at.has("sdk/emulator/old")).toBe(false);
     expect(at.has("sdk/emulator/emulator")).toBe(true);
+  });
+
+  test("another version of Android is installed for one emulator", async () => {
+    const at = await setup([]);
+    expect(at.now()).toBeUndefined();
+    expect(await at.tools.moreVersions()).toEqual([
+      { version: "15", download: archives.system.length },
+    ]);
+    const tablet = { size: "tablet", version: "15" } as const;
+    const { offer, download } = await at.tools.offer("15");
+    expect(download).toBe(archives.system.length);
+    await at.tools.install(offer, tablet);
+    expect(at.now()).toMatchObject({ for: "emulators", version: "15" });
+    await expect(at.tools.install(offer, { size: "phone", version: "14" })).rejects.toThrow(
+      "Something else is being installed",
+    );
+    await until(() => at.emulators.length > 0, "the end of the installation");
+    expect(at.emulators).toEqual([tablet]);
+    expect(at.has("sdk/system-images/android-35/google_apis/x86_64/system.img")).toBe(true);
+    await expect(at.tools.offer("17")).rejects.toThrow("are there already");
+    await expect(at.tools.offer("9")).rejects.toThrow("cannot be read now");
+  });
+
+  test("a version that could not be installed says so until the next installation", async () => {
+    const at = await setup([]);
+    const path = "/android/repository/sys-img/google_apis/older.zip";
+    at.google.route(path, (request, response) =>
+      serveContent(Buffer.alloc(archives.system.length), request, response),
+    );
+    const phone = { size: "phone", version: "15" } as const;
+    await at.tools.install((await at.tools.offer("15")).offer, phone);
+    await until(() => !at.now()?.progress, "the installation to fail");
+    expect(at.now()).toEqual({
+      for: "emulators",
+      version: "15",
+      problem: "What came from Google was damaged. Try it again.",
+    });
+    at.google.route(path, (request, response) => serveContent(archives.system, request, response));
+    await at.tools.install((await at.tools.offer("15")).offer, phone);
+    await until(() => at.emulators.length > 0, "the end of the installation");
+    await until(() => at.now() === undefined, "nothing to be missing");
   });
 });

@@ -5389,6 +5389,16 @@ const deviceLists = [
   {
     tools: "ready",
     devices: [],
+    emulators: { atOnce: 1, memory: 34359738368, versions: ["17"], hasMoreVersions: true },
+    setup: {
+      for: "emulators",
+      version: "15",
+      progress: { received: 402653184, total: 1589934592, secondsLeft: 100 },
+    },
+  },
+  {
+    tools: "ready",
+    devices: [],
     emulators: { atOnce: 3, memory: 8589934592, problem: "kvm-closed", isSlow: true },
   },
   { tools: "missing", devices: [], setup: { for: "emulators" } },
@@ -5458,8 +5468,12 @@ const deviceExamples = {
     result: [{ device: "emulator-5554" }],
   },
   "devices.detach": { params: [{ transfer: 2147483650 }], result: [{}] },
-  "devices.toolsOffer": {
+  "devices.moreVersions": {
     params: [{}],
+    result: [{ versions: [{ version: "15", download: 1589934592 }] }, { versions: [] }],
+  },
+  "devices.toolsOffer": {
+    params: [{}, { version: "15" }],
     result: [
       {
         offer: "5d41402abc4b2a76",
@@ -5469,7 +5483,13 @@ const deviceExamples = {
       },
     ],
   },
-  "devices.installTools": { params: [{ offer: "5d41402abc4b2a76" }], result: [{}] },
+  "devices.installTools": {
+    params: [
+      { offer: "5d41402abc4b2a76" },
+      { offer: "5d41402abc4b2a76", emulator: { size: "tablet", version: "15", memory: 4 } },
+    ],
+    result: [{}],
+  },
   "devices.cancelTools": { params: [{}], result: [{}] },
   "builds.read": {
     params: [{ build: buildItem.build, offset: 1048576, length: 262144, transfer: 2147483651 }],

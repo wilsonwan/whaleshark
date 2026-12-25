@@ -12,6 +12,7 @@ const mebibyte = 1024 ** 2;
 const leastMemory = 2048 * mebibyte;
 /** What an emulator takes beside the memory of its device. */
 const ownMemory = 2048 * mebibyte;
+const lastSystemLevel = /.*android-(\d+)/;
 const fileName = /^([\w.-]{1,100})\.ini$/;
 
 /** An emulator as it is kept on disk, whether or not it runs. */
@@ -64,7 +65,7 @@ async function readAvd(folder: string, name: string): Promise<Avd | undefined> {
     ),
   );
   const image = config.get("image.sysdir.1") ?? pointer.get("target") ?? "";
-  const version = versionOf(Number(/android-(\d+)/.exec(image)?.[1] ?? 0));
+  const version = versionOf(Number(lastSystemLevel.exec(image)?.[1] ?? 0));
   return {
     name,
     title: titleOf(config.get("avd.ini.displayname") || name),
