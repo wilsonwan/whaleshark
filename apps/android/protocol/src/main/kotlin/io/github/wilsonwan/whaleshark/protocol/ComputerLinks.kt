@@ -29,6 +29,9 @@ data class LinkedTo(
     companion object {
         /** Nobody tried to reach it yet, also because no app told the way there. */
         const val NEW = "new"
+        const val OPEN = "open"
+        const val UNREACHABLE = "unreachable"
+        const val OTHER_KEY = "other-key"
     }
 }
 

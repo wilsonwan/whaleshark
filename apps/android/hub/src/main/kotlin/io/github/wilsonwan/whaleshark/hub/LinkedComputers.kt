@@ -268,11 +268,18 @@ class LinkedComputers(
             pair.from !in to.out
     }
 
+    private fun toOf(pair: LinkPair, ready: Map<String, Linked>) =
+        ready[pair.from]?.state?.to?.find { it.computer == pair.to }
+
     private fun isLinked(pair: LinkPair, ready: Map<String, Linked>): Boolean {
-        val to = ready.getValue(pair.from).state?.to?.find { it.computer == pair.to }
+        val to = toOf(pair, ready)
         val from = ready.getValue(pair.to).state?.from?.find { it.computer == pair.from }
         return to != null && to.key == from?.key && to.state != LinkedTo.NEW
     }
+
+    /** Whether another address or host key, which this phone may know, can open the line again. */
+    private fun needsWay(pair: LinkPair, ready: Map<String, Linked>) =
+        toOf(pair, ready)?.state in setOf(LinkedTo.UNREACHABLE, LinkedTo.OTHER_KEY)
 
     private fun linkAll() {
         val ready = ready()
@@ -289,7 +296,7 @@ class LinkedComputers(
         }
         for (pair in allowed) {
             if (pair in joining) continue
-            if (isLinked(pair, ready)) {
+            if (isLinked(pair, ready) && !needsWay(pair, ready)) {
                 forgetTry(pair)
                 continue
             }
@@ -343,6 +350,7 @@ class LinkedComputers(
         val hub = hub ?: return null
         val from = ready()[pair.from] ?: return null
         val to = ready()[pair.to] ?: return null
+        val wasLost = needsWay(pair, ready())
         val way = to.own.way()
         if (way.hostKeys.isEmpty())
             return LinkEnd.Failed(FailedLink(pair.to, JoinProblem(NO_KEY_THERE)))
@@ -359,6 +367,7 @@ class LinkedComputers(
                 is SessionResult.Failure -> return failure(pair.to, answer)
             }
         if (!mayLink(pair)) return null
+        if (wasLost && toOf(pair, ready())?.state == LinkedTo.OPEN) return null
         return when (admission) {
             is LinkAdmission.Failed ->
                 admission.waitMs?.let { LinkEnd.Later(it) }
