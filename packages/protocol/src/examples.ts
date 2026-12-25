@@ -865,6 +865,7 @@ const computerLinkStates = [
     hub: kilnId,
     uses: true,
     takes: true,
+    most: "accept-edits",
     to: [{ ...linkedTo, state: "open" }],
     from: [{ ...linkedFrom, lastAt: 1765450800000 }],
     out: [],
@@ -886,6 +887,8 @@ const computerLinksExamples = {
     params: [
       { hub: kilnId, uses: true },
       { hub: kilnId, takes: false },
+      { hub: kilnId, most: "accept-edits" },
+      { hub: kilnId, most: null },
     ],
     result: [{}],
   },
@@ -3877,6 +3880,7 @@ export const itemExamples: readonly unknown[] = [
     resultCut: false,
     duration: status === "running" ? null : 935,
     ...(status === "failed" && { error: "The build log was missing" }),
+    ...(status === "running" && { on: { computer: lampId, name: "Lamp", session: sessionId } }),
   })),
   {
     ...envelope(841),
