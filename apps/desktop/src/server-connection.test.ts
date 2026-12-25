@@ -137,6 +137,7 @@ describe("hello and states", () => {
         "devices",
         "device-input",
         "device-use",
+        "device-start",
         "file-names",
         "message-keys",
         "go-on",

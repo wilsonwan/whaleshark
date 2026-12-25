@@ -3,6 +3,9 @@ import { Smartphone } from "lucide-react";
 import { TitleText, type Session } from "../sessions";
 import { Revealed } from "../ui/Revealed";
 import { Row } from "../ui/Row";
+import { EmulatorButtons, StopQuestion, useEmulator } from "./EmulatorRow";
+import { EmulatorLimit, EmulatorsProblem } from "./Emulators";
+import type { DevicePort } from "./source";
 import { useDeviceUser, type DeviceUser } from "./use";
 import { systemOf } from "./words";
 
@@ -33,13 +36,35 @@ function Nothing({ title, hint }: { title: string; hint?: string }) {
   );
 }
 
-function Details({ device, userOf }: { device: Device; userOf: (use: DeviceUse) => DeviceUser }) {
-  const { state, use } = device;
+function Waits({ blocker, userOf }: { blocker: Device | undefined; userOf: UserOf }) {
+  if (!blocker) return "Waits until another one stops";
+  const title = blocker.use && userOf(blocker.use).title;
+  return title === undefined ? (
+    <>Waits until {blocker.name} stops</>
+  ) : (
+    <>
+      Waits until “<TitleText title={title} />” is done with {blocker.name}
+    </>
+  );
+}
+
+type UserOf = (use: DeviceUse) => DeviceUser;
+
+function Details({ device, userOf }: { device: Device; userOf: UserOf }) {
+  const { state, use, isStopping, failure } = device;
   const user = use && userOf(use);
-  const facts = [systemOf(device), state === "ready" ? "" : stateWords[state]];
+  const word = isStopping ? "Stopping" : state === "ready" ? "" : stateWords[state];
   return (
     <>
-      {facts.filter(Boolean).join(" · ")}
+      {[systemOf(device), failure ? "" : word].filter(Boolean).join(" · ")}
+      {failure && (
+        <>
+          {" · "}
+          <span className="text-error">
+            {failure === "start" ? "Did not start" : "Stopped by itself"}
+          </span>
+        </>
+      )}
       {user && (
         <>
           {" · "}
@@ -58,46 +83,98 @@ function Details({ device, userOf }: { device: Device; userOf: (use: DeviceUse) 
   );
 }
 
+function DeviceRow({
+  port,
+  device,
+  list,
+  userOf,
+  choose,
+}: {
+  port: DevicePort;
+  device: Device;
+  list: DeviceList;
+  userOf: UserOf;
+  choose: (device: string) => void;
+}) {
+  const { id, name, state, kind, use, waitsFor } = device;
+  const doing = useEmulator(port, device, choose);
+  const isReady = state === "ready";
+  return (
+    <li>
+      <Row
+        className="min-h-13"
+        icon={<DeviceIcon running={isReady} />}
+        title={<Revealed text={name} />}
+        detail={
+          doing.isAsking && use ? (
+            <StopQuestion user={userOf(use)} />
+          ) : waitsFor ? (
+            <Waits blocker={list.devices.find((each) => each.id === waitsFor)} userOf={userOf} />
+          ) : (
+            <Details device={device} userOf={userOf} />
+          )
+        }
+        onClick={isReady ? () => choose(id) : undefined}
+        end={
+          list.emulators &&
+          kind === "emulator" && (
+            <EmulatorButtons device={device} doing={doing} canStart={!list.emulators.problem} />
+          )
+        }
+      />
+      {doing.problem && (
+        <p role="alert" className="px-2.5 pb-2 text-small text-error">
+          {doing.problem}
+        </p>
+      )}
+    </li>
+  );
+}
+
 export function DeviceRows({
+  port,
   list,
   session,
   computer,
   choose,
 }: {
+  port: DevicePort;
   list: DeviceList;
   session: Session;
   computer: string;
   choose: (device: string) => void;
 }) {
   const userOf = useDeviceUser(session);
-  if (list.tools === "missing")
+  const { tools, devices, emulators } = list;
+  if (tools === "missing")
     return <Nothing title={`There are no Android tools on ${computer} yet`} />;
-  if (list.tools === "failed")
+  if (tools === "failed")
     return <Nothing title={`The Android tools on ${computer} do not answer`} />;
-  if (!list.devices.length)
-    return (
+  if (!devices.length && !emulators?.problem)
+    return emulators ? (
+      <Nothing
+        title={`There is no emulator on ${computer} yet`}
+        hint="Make one in Android Studio, and it appears here."
+      />
+    ) : (
       <Nothing
         title={`No emulator runs on ${computer}`}
         hint="Start one there, and it appears here."
       />
     );
   return (
-    <ul aria-label="Devices" className="min-h-0 flex-1 overflow-auto p-2">
-      {list.devices.map((device) => {
-        const { id, name, state } = device;
-        const isReady = state === "ready";
-        return (
-          <li key={id}>
-            <Row
-              className="min-h-13"
-              icon={<DeviceIcon running={isReady} />}
-              title={<Revealed text={name} />}
-              detail={<Details device={device} userOf={userOf} />}
-              onClick={isReady ? () => choose(id) : undefined}
-            />
-          </li>
-        );
-      })}
-    </ul>
+    <div className="min-h-0 flex-1 overflow-auto p-2">
+      {emulators?.problem && <EmulatorsProblem problem={emulators.problem} computer={computer} />}
+      {devices.length > 0 && (
+        <ul aria-label="Devices">
+          {devices.map((device) => (
+            <DeviceRow key={device.id} {...{ port, device, list, userOf, choose }} />
+          ))}
+        </ul>
+      )}
+      {emulators && !emulators.problem && (
+        <EmulatorLimit port={port} emulators={emulators} computer={computer} />
+      )}
+    </div>
   );
 }

@@ -77,6 +77,7 @@ describe("the dictation methods", () => {
         "devices",
         "device-input",
         "device-use",
+        "device-start",
         "file-names",
         "go-on",
         "project-places",

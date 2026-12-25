@@ -7,6 +7,7 @@ import {
 } from "@whaleshark/protocol";
 import { z } from "zod";
 import type { AgentAction, AgentDevices } from "../devices/agent-devices.ts";
+import { NoRoom } from "../devices/agent-starts.ts";
 import { DeviceBusy } from "../devices/device-use.ts";
 import { DeviceRefused, type ScreenItem } from "../devices/platform.ts";
 import {
@@ -42,7 +43,22 @@ const failure = (code: ToolErrorCode, message: string): ToolOutcome => ({
   code,
 });
 
+/** The session for the agent that reads it, such as `the session “Fix the list”`. */
+function sessionName(session: string, call: ToolCall<unknown>): string {
+  const title = call.conversation?.active().find(({ id }) => id === session)?.data.title;
+  return title ? `the session “${title}”` : "another session";
+}
+
+function roomProblem({ device: wanted, waitsFor }: NoRoom, call: ToolCall<unknown>): string {
+  const user = waitsFor?.use?.session;
+  const why = !waitsFor
+    ? ""
+    : ` ${waitsFor.name} runs${user && user !== call.session ? ` for ${sessionName(user, call)}` : ""}, and there is no room for both.`;
+  return `${wanted.name} was not started.${why} Try again later, or use what runs.`;
+}
+
 function problemOf(error: unknown, call: ToolCall<unknown>, name: string): ToolOutcome {
+  if (error instanceof NoRoom) return failure(errorCode.sessionBusy, roomProblem(error, call));
   if (error instanceof DeviceBusy) {
     const { session } = error;
     if (session === call.session)
@@ -52,10 +68,9 @@ function problemOf(error: unknown, call: ToolCall<unknown>, name: string): ToolO
         errorCode.sessionBusy,
         "The person uses the device now, so nothing was done. Looking still works. Try again later.",
       );
-    const title = call.conversation?.active().find(({ id }) => id === session)?.data.title;
     return failure(
       errorCode.sessionBusy,
-      `The agent of ${title ? `the session “${title}”` : "another session"} uses the device now, so nothing was done. Try again later.`,
+      `The agent of ${sessionName(session, call)} uses the device now, so nothing was done. Try again later.`,
     );
   }
   if (error instanceof DeviceRefused) return failure(errorCode.failed, error.message);
@@ -147,7 +162,7 @@ const list = lookingTool({
   name: "device_list",
   title: "List devices",
   description:
-    "List the Android emulators that run on this computer, with their ids, names, Android versions and states, and which session's agent uses each. Only one agent acts on a device at a time. When the person touches a device, your actions there wait until they give it back.",
+    "List the Android emulators of this computer, with their ids, names, Android versions and states, and which session's agent uses each. One that is off starts with device_start, and has another id while it runs. Only one agent acts on a device at a time. When the person touches a device, your actions there wait until they give it back.",
   input: z.strictObject({}),
   async run(devices, { session }) {
     const { tools, devices: found } = await devices.list();
@@ -237,6 +252,34 @@ const log = lookingTool({
       result.left_out += lines.splice(0, count).length;
     }
     return json(result);
+  },
+});
+
+const start = actingTool({
+  name: "device_start",
+  title: "Start an emulator",
+  description:
+    "Start an Android emulator of this computer that is off, and wait until it is ready. Takes 10 seconds to 3 minutes. As a rule only one runs at a time: this waits up to a minute for room, and then tells you what runs instead. Use the id that it returns. Stop it with device_stop when you no longer need it.",
+  input: z.strictObject({
+    device: device.describe("An id of device_list. Left out, the only one."),
+  }),
+  ask: (name) => `Start ${name}?`,
+  async run(devices, call) {
+    const { id, name, state } = await devices.start(call);
+    return { device: id, name, state };
+  },
+});
+
+const stop = actingTool({
+  name: "device_stop",
+  title: "Stop an emulator",
+  description:
+    "Stop an emulator that an agent started with device_start. One that the person started goes on, and only they stop it.",
+  input: z.strictObject({ device }),
+  ask: (name) => `Stop ${name}?`,
+  async run(devices, call) {
+    const { name } = await devices.stop(call);
+    return { stopped: name };
   },
 });
 
@@ -336,4 +379,14 @@ const act = actingTool({
   },
 });
 
-export const deviceTools: ToolEntry[] = [list, read, screenshot, act, install, openTool, log];
+export const deviceTools: ToolEntry[] = [
+  list,
+  start,
+  read,
+  screenshot,
+  act,
+  install,
+  openTool,
+  log,
+  stop,
+];

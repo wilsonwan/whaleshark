@@ -56,6 +56,7 @@ describe("compatibility", () => {
       "devices",
       "device-input",
       "device-use",
+      "device-start",
       "file-names",
       "go-on",
       "project-places",

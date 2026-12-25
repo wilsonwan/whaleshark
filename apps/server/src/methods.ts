@@ -20,7 +20,7 @@ import {
 } from "@whaleshark/protocol";
 import { audioFeature } from "./attachments/older-clients.ts";
 import { keepVariables, leavesOutVariables } from "./older-phones.ts";
-import { homedir, userInfo } from "node:os";
+import { freemem, homedir, totalmem, userInfo } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
 import { AgentSetups } from "./agent-setup/runs.ts";
@@ -116,6 +116,7 @@ import { WorktreePresence, type PresenceFiles } from "./worktree-presence.ts";
 import { createDeviceHandlers } from "./devices/handlers.ts";
 import { AgentDevices } from "./devices/agent-devices.ts";
 import { Android } from "./devices/android.ts";
+import { DeviceNotes } from "./devices/device-notes.ts";
 import { Devices } from "./devices/devices.ts";
 import type { DevicePlatform } from "./devices/platform.ts";
 import { findVideoProgram } from "./devices/video-program.ts";
@@ -808,7 +809,13 @@ function serverHandlers(
         nodePath: process.execPath,
       }),
   });
+  const notes = new DeviceNotes(parts.dataDir, parts.log);
   const devices = new Devices({
+    notes,
+    memory: () => ({
+      total: totalmem(),
+      free: process.platform === "linux" ? freemem() : undefined,
+    }),
     isWorking: (session) => sessions.turnRunning(session),
     clock: sessionClock,
     log: parts.log,
@@ -820,13 +827,15 @@ function serverHandlers(
         clock: sessionClock,
         log: parts.log,
         videoProgram: findVideoProgram(),
+        notes,
       }),
   });
   const agentDevices = new AgentDevices({
     devices,
+    clock: sessionClock,
     folder: async (session) => (await gitTargets.workingFolder({ session })).path,
   });
-  parts.onStop(async () => devices.stop());
+  parts.onStop(() => devices.stop());
   const cleanup = new WorktreeCleanup({
     clock: sessionClock,
     store: new SessionStore(parts.db),

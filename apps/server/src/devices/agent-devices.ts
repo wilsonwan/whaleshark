@@ -2,6 +2,8 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import type { Device, DeviceAct, DeviceKey, DeviceList, DevicePlace } from "@whaleshark/protocol";
+import type { SessionClock } from "../timeline.ts";
+import { startDevice } from "./agent-starts.ts";
 import type { Devices } from "./devices.ts";
 import { encodeJpeg, shrink } from "./jpeg.ts";
 import {
@@ -63,6 +65,7 @@ interface Aim {
 
 export interface AgentDevicesOptions {
   devices: Devices;
+  clock: SessionClock;
   /** Where the agent of a session works. */
   folder(session: string): Promise<string>;
 }
@@ -211,6 +214,27 @@ export class AgentDevices {
     });
   }
 
+  start(call: ActingCall): Promise<Device> {
+    return startDevice(this.#options.devices, this.#options.clock, call);
+  }
+
+  /** Stops an emulator that an agent started. */
+  stop(call: ActingCall): Promise<Device> {
+    const { starts } = this.#options.devices;
+    return this.#with(call, async (device) => {
+      if (!starts.isStartedByAgent(device.id))
+        throw new DeviceRefused(
+          "No agent started this device, so only the person stops it. Leave it as it is.",
+        );
+      await call.approve(device);
+      return this.#run(call, device.id, "stop", async () => {
+        call.check();
+        await starts.stop(device.id, call.session);
+        return device;
+      });
+    });
+  }
+
   #remember(key: string, reading: Reading): void {
     this.#readings.delete(key);
     this.#readings.set(key, reading);
@@ -311,8 +335,10 @@ function choose({ tools, devices }: DeviceList, session: string, wanted?: string
     throw new DeviceRefused(
       running.length
         ? "Several devices run. Name one of device_list."
-        : "No device is ready. An emulator must run, and have started.",
+        : "No device is ready. Start an emulator with device_start.",
     );
+  if (device.state === "off")
+    throw new DeviceRefused(`${device.name} is off. Start it with device_start.`);
   if (device.state !== "ready")
     throw new DeviceRefused(`${device.name} is not ready yet. Try again in a moment.`);
   return device;

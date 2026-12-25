@@ -157,6 +157,7 @@ describe("hello and ping", () => {
         "devices",
         "device-input",
         "device-use",
+        "device-start",
         "file-names",
         "go-on",
         "project-places",

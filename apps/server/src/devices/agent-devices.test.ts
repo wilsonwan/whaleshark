@@ -8,21 +8,23 @@ import { TestClock } from "../test-sessions.ts";
 import { AgentDevices } from "./agent-devices.ts";
 import { Devices } from "./devices.ts";
 import type { ScreenItem } from "./platform.ts";
-import { FakePlatform, item, pixel } from "./test-platform.ts";
+import { FakePlatform, item, pixel, roomy } from "./test-platform.ts";
 
 function setup(...devices: Device[]) {
   const platform = new FakePlatform();
   if (devices.length) platform.devices = devices;
   const folder = mkdtempSync(join(tmpdir(), "ws-agent-devices-"));
   onTestFinished(() => rmSync(folder, { recursive: true }));
+  const clock = new TestClock();
   const all = new Devices({
     platform,
-    clock: new TestClock(),
+    clock,
     log: () => {},
     isWorking: () => true,
+    ...roomy(),
   });
   onTestFinished(() => all.stop());
-  const agent = new AgentDevices({ devices: all, folder: async () => folder });
+  const agent = new AgentDevices({ devices: all, clock, folder: async () => folder });
   const approve = vi.fn(async (_device: Device, _item?: ScreenItem) => false);
   const check = vi.fn();
   const call = { session: "one", signal: new AbortController().signal, approve, check };
