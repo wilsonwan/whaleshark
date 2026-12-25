@@ -145,6 +145,7 @@ export interface PlatformPairing {
 
 /** Installs the tools that a computer lacks. Its failures are for people. */
 export interface PlatformSetup {
+  readonly busy: boolean;
   /** The versions for new emulators that could be installed, the newest first. */
   moreVersions(): Promise<MoreVersion[]>;
   /** For one of those versions, or for what is missing. */

@@ -21,6 +21,9 @@ async function setup(options: Parameters<typeof setupSessions>[0] = {}) {
   const progress = { received: 0, total: offer.download };
   const installed: string[] = [];
   const installing: PlatformSetup = {
+    get busy() {
+      return !!platform.lacking?.progress;
+    },
     moreVersions: async () => [],
     offer: async () => offer,
     install: async (name) => {
