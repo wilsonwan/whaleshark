@@ -102,3 +102,34 @@ test("a port is open, or refuses", async () => {
   await new Promise((resolve) => server.once("close", resolve));
   expect(await tcpConnect("127.0.0.1", port, 2000)).toBe("refused");
 });
+
+test("the addresses that the server told are tried too, and each says whether it answers", async () => {
+  const ways = [
+    { address: "100.101.1.5", port: 22 },
+    { address: "192.168.1.5", port: 2222 },
+  ];
+  const away = deps({
+    lookup: () => Promise.reject(new Error("ENOTFOUND")),
+    connect: async () => "timeout",
+    ways,
+    answers: async ({ port }) => port === 22,
+  });
+  expect(await checkStep(entry, "address", away)).toEqual({
+    outcome: "skipped",
+    detail: "Cannot find harbor.example. The other ways are tried next.",
+  });
+  const detail = (tailscale: string) =>
+    [
+      "No answer from harbor.example on port 22.",
+      `Tailscale (100.101.1.5) ${tailscale}`,
+      "Local network (192.168.1.5 port 2222) does not answer.",
+    ].join("\n");
+  expect(await checkStep(entry, "port", away)).toEqual({
+    outcome: "passed",
+    detail: detail("answers."),
+  });
+  expect(await checkStep(entry, "port", { ...away, answers: async () => false })).toMatchObject({
+    outcome: "failed",
+    detail: detail("does not answer."),
+  });
+});

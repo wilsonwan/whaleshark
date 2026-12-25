@@ -36,6 +36,14 @@ internal fun compareDevices(raw: JsonObject, read: DeviceList) {
         assertEquals(build?.text("state"), device.opened?.state?.name?.lowercase())
         assertEquals(build?.text("problem"), device.opened?.problem)
         assertEquals(one.text("state"), device.state.name.lowercase())
+        assertEquals("isTablet" in one, device.isTablet)
+        assertEquals("isStopping" in one, device.isStopping)
+        assertEquals(one.text("waitsFor"), device.waitsFor)
+        assertEquals(one.text("failure"), device.failure?.name?.lowercase())
+        val settings = one["settings"]?.jsonObject
+        assertEquals(settings?.text("size"), device.settings?.size?.name?.lowercase())
+        assertEquals(settings?.text("version"), device.settings?.version)
+        assertEquals(settings?.text("memory"), device.settings?.memory?.toString())
         val use = one["use"]?.jsonObject
         assertEquals(use?.text("session"), device.use?.session)
         assertEquals(use?.text("act"), device.use?.act?.name?.lowercase())
@@ -43,6 +51,18 @@ internal fun compareDevices(raw: JsonObject, read: DeviceList) {
         assertEquals(person == null, device.use?.person == null)
         assertEquals(person?.text("goesOnIn"), device.use?.person?.goesOnIn?.toString())
     }
+    val emulators = raw["emulators"]?.jsonObject
+    assertEquals(emulators?.text("atOnce"), read.emulators?.atOnce?.toString())
+    assertEquals(emulators?.text("memory"), read.emulators?.memory?.toString())
+    assertEquals(
+        emulators?.text("problem"),
+        read.emulators?.problem?.name?.lowercase()?.replace('_', '-'),
+    )
+    assertEquals(emulators?.contains("isSlow") == true, read.emulators?.isSlow == true)
+    assertEquals(
+        emulators?.get("versions")?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(),
+        read.emulators?.versions.orEmpty(),
+    )
 }
 
 class DevicesTest {
@@ -110,6 +130,29 @@ class DevicesTest {
         assertThrows(JsonReadException::class.java) {
             read(JsonObject(mapOf("session" to session, "person" to late)))
         }
+    }
+
+    @Test
+    fun settingsOfALaterVersionAreLeftOut() {
+        val made =
+            events
+                .objects("devices.changed")
+                .flatMap { it.getValue("devices").jsonArray }
+                .map { it.jsonObject }
+                .first { "settings" in it }
+        fun read(vararg changes: Pair<String, JsonPrimitive>): Device {
+            val settings = JsonObject(made.getValue("settings").jsonObject + changes)
+            val device =
+                JsonObject(made + ("settings" to settings) + ("failure" to JsonPrimitive("rust")))
+            val list =
+                mapOf("tools" to JsonPrimitive("ready"), "devices" to JsonArray(listOf(device)))
+            val change = readDeviceChange(Event("devices.changed", JsonObject(list)))
+            return (change as DeviceChange.Changed).list.devices.single()
+        }
+        assertEquals(6, read("memory" to JsonPrimitive(6)).settings?.memory)
+        assertNull(read().failure)
+        assertNull(read("memory" to JsonPrimitive(7)).settings)
+        assertNull(read("size" to JsonPrimitive("watch")).settings)
     }
 
     @Test

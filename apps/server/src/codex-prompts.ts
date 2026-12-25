@@ -19,7 +19,7 @@ import {
 } from "./codex-rpc.ts";
 
 export type Edit = Extract<ApprovalSubject, { kind: "edit" }>;
-type Reply = { questions: string[] } | { choices: string[]; grant?: Fields };
+type Reply = { questions: string[] } | { choices: string[]; deny?: "cancel"; grant?: Fields };
 
 export function validId(id: unknown): id is string {
   return typeof id === "string" && id.length > 0 && id.length <= 256;
@@ -36,6 +36,8 @@ const choices = [
   },
   { id: "deny", label: "Deny", allows: false, reach: undefined, decision: "decline" },
 ] as const;
+
+const denyAndStop = "Deny and stop";
 
 function text(value: unknown): string {
   if (typeof value !== "string" || /[\p{Cc}\p{Cs}]/u.test(value.replace(/\r\n|[\t\n]/gu, "")))
@@ -204,6 +206,7 @@ export function codexPrompt(
     let title: string;
     let subject: ApprovalSubject;
     let decisions = ["accept", "decline"];
+    let deny: "cancel" | undefined;
     let grant: Fields | undefined;
     const more: string[] = [];
     if (params.environmentId != null) more.push("runs in another environment");
@@ -238,6 +241,7 @@ export function codexPrompt(
           (d): d is string =>
             typeof d === "string" && (kind === "command" || d !== "acceptForSession"),
         );
+        if (!decisions.includes("decline") && decisions.includes("cancel")) deny = "cancel";
       }
     } else if (method === editApproval) {
       title = "Edit files";
@@ -273,12 +277,12 @@ export function codexPrompt(
       };
     } else return;
     const offered = choices
-      .filter((c) => decisions.includes(c.decision))
+      .filter((c) => decisions.includes(c.id === "deny" && deny ? deny : c.decision))
       .map(({ id, label, allows, reach }) => {
         const turn = grant !== undefined && id === "allow-once";
         return {
           id,
-          label: turn ? "Allow for this turn" : label,
+          label: turn ? "Allow for this turn" : id === "deny" && deny ? denyAndStop : label,
           allows,
           ...(reach && { reach: turn ? ("turn" as const) : reach }),
         };
@@ -291,11 +295,12 @@ export function codexPrompt(
         subject,
         choices: offered,
       },
-      { choices: offered.map((c) => c.id), ...(grant && { grant }) },
+      { choices: offered.map((c) => c.id), ...(deny && { deny }), ...(grant && { grant }) },
     );
     if (!prompt) return;
     const folder = typeof params.cwd === "string" ? params.cwd : undefined;
     const context: RequestContext = {
+      ...(deny && { denyStops: true }),
       ...(folder && { folder }),
       ...(more.length > 0 && { more: capitalized(more.join(", ")) }),
     };
@@ -325,5 +330,6 @@ export function codexResult(reply: Reply, answer: Answer): Fields | undefined {
       permissions: answer.choice === "deny" ? {} : reply.grant,
       scope: answer.choice === "allow-session" ? "session" : "turn",
     };
+  if (answer.choice === "deny" && reply.deny) return { decision: reply.deny };
   return { decision: choices.find((c) => c.id === answer.choice)?.decision };
 }

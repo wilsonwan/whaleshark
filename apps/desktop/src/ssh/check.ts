@@ -3,6 +3,7 @@ import { isIP, Socket } from "node:net";
 import type { OpenSshCheck } from "./openssh";
 import type { MachineEntry } from "./entry";
 import { parseConfigView, readConfig, type TailnetDeps } from "./tailnet";
+import { wayKind, type LearnedWay } from "./ways";
 
 export const checkSteps = ["ssh", "address", "port"] as const;
 export type CheckStep = (typeof checkSteps)[number];
@@ -28,6 +29,10 @@ export interface CheckDeps {
     port: number,
     limitMs: number,
   ) => Promise<"open" | "refused" | "timeout" | "other">;
+  /** The addresses that the server told, which are tried too. */
+  ways?: readonly LearnedWay[];
+  /** Whether the computer of the connection is the one that answers there. */
+  answers?: (way: LearnedWay) => Promise<boolean>;
 }
 
 export interface Target {
@@ -92,8 +97,34 @@ export function tcpConnect(
   });
 }
 
+const shownWay = ({ address, port }: LearnedWay) =>
+  `${wayKind(address) === "tailnet" ? "Tailscale" : "Local network"} (${address}${port === 22 ? "" : ` port ${port}`})`;
+
 /** Runs one step of the check of an SSH connection, on this computer only. */
 export async function checkStep(
+  entry: MachineEntry,
+  step: CheckStep,
+  deps: CheckDeps,
+): Promise<StepResult> {
+  const { ways = [], answers = async () => false } = deps;
+  if (!ways.length || step === "ssh") return checkTyped(entry, step, deps);
+  if (step === "address") {
+    const found = await checkTyped(entry, step, deps);
+    return found.outcome === "failed"
+      ? { outcome: "skipped", detail: `${found.detail} The other ways are tried next.` }
+      : found;
+  }
+  const [typed, ...others] = await Promise.all([
+    checkTyped(entry, step, deps),
+    ...ways.map(async (way) => ((await answers(way)) ? "answers." : "does not answer.")),
+  ]);
+  const detail = [typed.detail, ...ways.map((way, index) => `${shownWay(way)} ${others[index]}`)];
+  if (typed.outcome !== "failed" || !others.includes("answers."))
+    return { ...typed, detail: detail.join("\n") };
+  return { outcome: "passed", detail: detail.join("\n") };
+}
+
+async function checkTyped(
   entry: MachineEntry,
   step: CheckStep,
   deps: CheckDeps,

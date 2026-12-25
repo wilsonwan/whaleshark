@@ -339,6 +339,8 @@ const registry = new MachineRegistry({
   knownKeys: links.knownKeys,
   keyLine: links.keyLine,
   target: links.target,
+  acceptsWay: links.acceptsWay,
+  typedWay: links.typedWay,
   files: ownSshFiles,
   deviceName: () => hostname().split(".", 1)[0]!,
   // Electron has no event for a change of this, and `net` works only once the app is ready.

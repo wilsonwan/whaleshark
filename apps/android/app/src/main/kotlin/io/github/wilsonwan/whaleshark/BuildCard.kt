@@ -199,7 +199,9 @@ private fun ReadyBuild(
                         ) {
                             refusal = it
                         }
-                    if (installs != null && (BUILD_FILES in features || stage != null))
+                    if (installs != null && (BUILD_FILES in features || stage != null)) {
+                        val replaces = installs.replacesThisApp(build) && installed == null
+                        if (replaces && stage !is BuildStage.Failed) ClosesFirst()
                         InstallHere(
                             installs,
                             desk.machine,
@@ -209,11 +211,21 @@ private fun ReadyBuild(
                             installed,
                             if (opens) Look.TONAL else Look.FILLED,
                         )
+                    }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun ClosesFirst() =
+    Text(
+        "Whaleshark closes for a moment when you install this. If it does not come back, open it again.",
+        Modifier.testTag("build-closes").padding(vertical = 4.dp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall,
+    )
 
 @Composable
 private fun BuildFacts(build: ItemContent.Build, time: Long, line: CardLine) {

@@ -280,7 +280,7 @@ describe("on one server", () => {
     expect(await waitForEnd(client, session, from)).toBe("done");
   });
 
-  test("a server killed while a request waits: at the next start the request is cancelled, the turn interrupted, and the next send resumes", async () => {
+  test("a server killed while a request waits: at the next start the request is cancelled, nothing is allowed, and the session goes on", async () => {
     const client = await connect();
     const session = await askingSession(client);
     const [request] = await asked(client, session, "approval");
@@ -294,7 +294,7 @@ describe("on one server", () => {
       outcome: "cancelled",
     });
     expect(items.at(-1)).toMatchObject({ kind: "turn-end", outcome: "interrupted" });
-    expect(await snapshotOf(later, session)).toMatchObject({ state: "stopped", request: null });
+    expect(await snapshotOf(later, session)).toMatchObject({ state: "working", request: null });
     expect(server.stderr()).toContain(
       `Closed the approval ${request?.request} in session ${session} as cancelled`,
     );

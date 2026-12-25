@@ -88,6 +88,26 @@ Press the cross next to a computer to remove it. The hub takes nothing more from
 the MCP servers of the hub, also in the middle of a call. It stays away, also when you choose another
 hub, until you press **Add**.
 
+## When the hub uses Tailscale SSH
+
+With **Tailscale SSH** switched on, Tailscale itself answers SSH at the Tailscale address of the hub, in
+place of the SSH server there. Your computers notice this and hand over their notices, use the MCP
+servers and lead your devices as always. There is nothing to set up, as long as the SSH rules of your
+tailnet let the computer sign in to the account that runs Whaleshark on the hub.
+
+- **The rules ask for a check.** With `"action": "check"`, Tailscale wants a person to confirm in a
+  browser. Whaleshark works in the background and cannot do that. Change it to `"accept"` for the hub, or
+  run `tailscale set --ssh=false` on the hub so that its own SSH server answers again.
+- **The rules do not let the computer in.** Allow it in **Access controls** on Tailscale's website, or
+  switch Tailscale SSH off on the hub as above.
+
+The rules of your tailnet decide who may sign in like this, and whoever may has a terminal on the hub.
+Whaleshark still refuses a computer that you removed from the hub, but it does not take away that
+terminal. To do that, change the rules.
+
+A computer remembers at which address it last reached the hub and tries that one first. A laptop that
+joined at home goes on through Tailscale when you leave, and the other way round.
+
 ## Reach a computer through the hub
 
 Your laptop or phone is away from home, and a computer there has no address that it can reach. When
@@ -145,6 +165,8 @@ shows what the computer itself says.
 
 Each computer makes a key of its own for this and never sends the private half. The hub keeps the
 public half in `~/.ssh/authorized_keys`, on a line that allows nothing but these three things.
+[Tailscale SSH](#when-the-hub-uses-tailscale-ssh) does not read this file and goes by the rules of your
+tailnet.
 
 ## Turn it off, or choose another
 

@@ -252,6 +252,8 @@ class MachineSshTest {
                     "device-use",
                     "builds",
                     "build-files",
+                    "device-start",
+                    "device-make",
                     "message-keys",
                     "skills",
                 ),

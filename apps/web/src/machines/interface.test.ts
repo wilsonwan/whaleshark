@@ -159,6 +159,21 @@ describe("the list", () => {
     expect(summary).not.toHaveProperty("port");
   });
 
+  test("reads the ways to a computer, and drops what is not one", async () => {
+    const { raw } = rawMachines();
+    const ways = [
+      { kind: "named", name: "forge" },
+      { kind: "local", address: "192.168.1.5", port: 22, inUse: true },
+    ];
+    raw.list.mockResolvedValueOnce([
+      { ...sshSummary, ways: [...ways, null, { kind: "relay", address: "1.2.3.4" }] },
+      { ...sshSummary, id: "ba9876543210", ways: "home" },
+    ]);
+    const [first, second] = await readMachines(raw)!.list();
+    expect(first!.ways).toEqual(ways);
+    expect(second).not.toHaveProperty("ways");
+  });
+
   test("reads where an update stands, and drops one that it does not know", async () => {
     const { raw } = rawMachines();
     const readUpdate = async (update: unknown) => {

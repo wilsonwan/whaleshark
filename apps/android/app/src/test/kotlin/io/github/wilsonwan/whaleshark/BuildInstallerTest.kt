@@ -45,14 +45,29 @@ class BuildInstallerTest {
         val session = builds.begin(build())
         assertEquals("com.example.pantry", sessions.single().appPackageName)
         assertEquals("Pantry", sessions.single().appLabel)
+        val own = builds.begin(build().copy(app = app.packageName))
         PhoneInstaller(app).clean()
-        assertEquals(listOf(session), sessions.map { it.sessionId })
+        assertEquals(setOf(session, own), sessions.map { it.sessionId }.toSet())
         val params = SessionParams(SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(app.packageName)
         val update = app.packageManager.packageInstaller.createSession(params)
         builds.clean()
         assertEquals(listOf(update), sessions.map { it.sessionId })
         builds.abandon(session)
+    }
+
+    @Test
+    fun noAnswerAsksToRemoveTheAppThatThePersonIsIn() {
+        fun own(status: Int, detail: String? = null) =
+            (buildAnswer(status, detail, null, itself = true) as BuildAnswer.Refused).message
+        val signature = own(PackageInstaller.STATUS_FAILURE_CONFLICT)
+        assertTrue("another signature" in signature && "Remove" !in signature)
+        val older =
+            own(
+                PackageInstaller.STATUS_FAILURE_INCOMPATIBLE,
+                "INSTALL_FAILED_VERSION_DOWNGRADE: Downgrade detected",
+            )
+        assertTrue("older" in older && "Remove" !in older)
     }
 
     @Test

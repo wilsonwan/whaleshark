@@ -110,7 +110,7 @@ function computer(
     },
     notify: (notice) => notifications.say(notice),
     inWsl: false,
-    deliver: async (_folder, _way, notices) => {
+    deliver: async (_way, notices) => {
       sent.push([...notices]);
       return answers.shift() ?? "taken";
     },

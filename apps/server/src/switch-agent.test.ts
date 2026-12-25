@@ -1143,7 +1143,9 @@ test("a crash after the resume reference but before submission keeps the prefix 
   const restarted = scene(h.db);
   await restarted.send(session, "new message");
   expect(restarted.other.last().options.reference).toBe("early");
-  expect(restarted.other.last().turns).toEqual([h.prefix(session) + "new message"]);
+  const [prompt] = restarted.other.last().turns;
+  expect(prompt).toContain("may not have reached you:\n\nlost before submission\n\n");
+  expect(prompt?.endsWith(h.prefix(session) + "new message")).toBe(true);
 });
 
 test("a move and an agent switch claim the same session in both directions", async () => {

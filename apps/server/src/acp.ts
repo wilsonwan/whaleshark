@@ -827,6 +827,7 @@ class AcpSession implements AdapterSession {
     }
     const fresh = this.#open.reference === undefined;
     this.#models.observe(answer, fresh);
+    if (!fresh && this.#open.thinkingLevel === null) this.#models.keepLevel();
     const mode = this.#modes.mode;
     const result =
       this.#modes.open(answer, evidence?.state === "accepted") ??

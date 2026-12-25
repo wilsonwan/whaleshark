@@ -4,13 +4,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import { describeMachine } from "./describe";
 import { setStandIn, standInCalls, writeStandInSsh } from "./stand-in";
 import {
-  isTailnetHost,
   tailnetHint,
   tailscaleAddressMessage,
   tailscaleMaxBytes,
   tailscaleOffMessage,
 } from "./tailnet";
 import { temporaryFolder } from "./test-support";
+import { isTailnetHost } from "./ways";
 
 let root: string;
 let remove: () => Promise<void>;

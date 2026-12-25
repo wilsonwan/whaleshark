@@ -18,6 +18,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
@@ -39,6 +40,8 @@ internal class NotingPhone : AppInstalls {
     @Volatile var full = false
     @Volatile var installed: Long? = null
     private var sessions = 0
+
+    override var itself = "com.example.whaleshark"
 
     override fun clean() = Unit
 
@@ -282,6 +285,51 @@ class BuildCardTest : ShellFixture() {
         installs.answered(2, BuildAnswer.Cancelled)
         until { count("install-build") == 1 }
         until { words() == "Quick add" }
+    }
+
+    @Test
+    fun aBuildOfThisAppSaysThatItClosesAndIsKnownAfterwards() = runTest {
+        phone.itself = "com.example.pantry"
+        phone.installed = 77
+        enter()
+        tag("build-closes").assertTextContains("closes for a moment", substring = true)
+        tap("install-build")
+        until { phone.committed.isNotEmpty() }
+        assertTrue(installs.closing)
+        phone.installed = 78
+        val known = app.getSharedPreferences("test-builds", 0)
+        val build = build(size = file.size.toLong())
+        val next = BuildInstalls(backgroundScope, phone, testScheduler.timeSource) { known }
+        val found = async { next.installed(build) }
+        until { found.isCompleted }
+        assertEquals(null, checkNotNull(found.await()).open)
+        assertEquals(setOf("com.example.pantry"), known.all.keys)
+    }
+
+    @Test
+    fun aBuildOfThisAppThatWasNotInstalledIsNotSaidToBe() = runTest {
+        phone.itself = "com.example.pantry"
+        phone.installed = 77
+        enter()
+        tap("install-build")
+        until { phone.committed.size == 1 }
+        val known = app.getSharedPreferences("test-builds", 0)
+        val build = build(size = file.size.toLong())
+        val next = BuildInstalls(backgroundScope, phone, testScheduler.timeSource) { known }
+        val found = async { next.installed(build) }
+        until { found.isCompleted }
+        assertEquals(null, found.await())
+        assertTrue(known.all.isEmpty())
+        installs.answered(1, BuildAnswer.Cancelled)
+        until { count("install-build") == 1 && !installs.closing }
+        assertEquals(1, count("build-closes"))
+        tap("install-build")
+        until { phone.committed.size == 2 }
+        installs.answered(2, BuildAnswer.Refused("Android blocked this app."))
+        until { words() == "Android blocked this app." }
+        assertEquals(0, count("build-closes"))
+        phone.installed = 78
+        assertEquals(null, installs.installed(build))
     }
 
     @Test

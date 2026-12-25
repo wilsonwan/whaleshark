@@ -15,6 +15,8 @@ export interface RequestContext {
   folder?: string;
   /** What a yes allows beyond the subject, such as the network. The question then claims nothing. */
   more?: string;
+  /** A no also ends the turn, as the agent offers no other. */
+  denyStops?: true;
 }
 
 const maxName = 80;

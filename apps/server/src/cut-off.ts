@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { maxNoticeLength, type SessionBackground } from "@whaleshark/protocol";
+import { maxMessageLength, maxNoticeLength, type SessionBackground } from "@whaleshark/protocol";
 import { cutString } from "./item-size.ts";
 
 /**
@@ -42,6 +42,10 @@ export type CutTurn = "goes-on" | "told" | "stopping";
 export interface CutOff {
   works: readonly CutWork[];
   turn?: Exclude<CutTurn, "stopping">;
+  /** The agent waited for an answer of the person. */
+  asked?: boolean;
+  /** The agent has nothing of the turn, so it gets the same message once more. */
+  again?: boolean;
 }
 
 const turnWords = {
@@ -50,9 +54,16 @@ const turnWords = {
   told: "Whaleshark restarted in the middle of the last turn. Look at what is already done before you repeat anything.",
 };
 
-function lines({ works, turn }: CutOff, detail: (work: CutWork) => string): string {
+const askedWords =
+  "What you had asked the person ended without an answer: nothing was allowed or refused. Ask again if you still need it.";
+
+function lines({ works, turn, asked, again }: CutOff, detail: (work: CutWork) => string): string {
+  if (again)
+    return "Whaleshark restarted before the agent began, so it gets the last message again.";
   const background = works.length ? workLines(works, !turn, detail) : "";
-  return [turn && turnWords[turn], background].filter(Boolean).join("\n\n");
+  return [turn && turnWords[turn], turn && asked && askedWords, background]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 function workLines(
@@ -82,21 +93,58 @@ export const cutOffNotice = (cut: CutOff) =>
 
 const byAgent = new Set<string | undefined>(["agent", "thinking", "tool", "subagent", "request"]);
 
-/** The message of the last turn of `items`, unless the agent did something with it. */
-export function unansweredMessage(
-  items: readonly { kind?: string; text?: string; startsTurn?: boolean }[],
-): string | undefined {
-  const start = items.findLastIndex(({ kind, startsTurn }) => kind === "user" || startsTurn);
-  const message = items[start];
-  if (message?.kind !== "user" || items.slice(start).some(({ kind }) => byAgent.has(kind))) return;
-  return message.text;
+interface CutItem {
+  kind?: string;
+  text?: string;
+  startsTurn?: boolean;
+  outcome?: string;
+  attachments?: readonly { id: string }[];
 }
 
-/** What the agent is told. `message` is one that it may not have received. */
-export const cutOffPrompt = (cut: CutOff, message?: string) =>
-  `[From Whaleshark, not written by the person] ${lines(cut, ({ session }) =>
+export interface CutMessage {
+  text: string;
+  attachments: string[];
+}
+
+/**
+ * What the last turn of `items` was in the middle of. `message` is what began it, unless the agent
+ * did something with it, also when a restart gave it again.
+ */
+export function lastTurn(items: readonly CutItem[]): { asked: boolean; message?: CutMessage } {
+  const start = items.findLastIndex(({ kind, startsTurn }) => kind === "user" || startsTurn);
+  const asked = items
+    .slice(Math.max(start, 0))
+    .some(({ kind, outcome }) => kind === "request" && outcome === "cancelled");
+  const from = items.findLastIndex(({ kind }) => kind === "user");
+  const message = items[from];
+  const isAnswered = items
+    .slice(from)
+    .some(
+      ({ kind, outcome }) =>
+        byAgent.has(kind) || (kind === "turn-end" && outcome !== "interrupted"),
+    );
+  if (!message || isAnswered) return { asked };
+  const attachments = message.attachments?.map(({ id }) => id) ?? [];
+  return { asked, message: { text: message.text ?? "", attachments } };
+}
+
+const lostWords = "The last turn began with this message, which may not have reached you:";
+
+/**
+ * What the agent is told. `message` is one that it may not have received, cut so that the whole
+ * leaves space for `beside` characters more in a message.
+ */
+export function cutOffPrompt(cut: CutOff, message?: string, beside = 0): string {
+  const told = `[From Whaleshark, not written by the person] ${lines(cut, ({ session }) =>
     session === undefined ? "" : ` (${session}, read what it did with subagent_read)`,
-  )}${message ? `\n\nThe last turn began with this message, which may not have reached you:\n\n${message}` : ""}`;
+  )}`;
+  if (!message) return told;
+  const head = `${told}\n\n${lostWords}\n\n`;
+  const space = maxMessageLength - beside - head.length - 2;
+  return space > 0 ? head + cutString(message, space) : told;
+}
+
+const wentOnValue = { afterCrash: 1, stopped: 2 };
 
 /** Keeps what runs in the background of each session, for the start after a restart. */
 export class CutOffStore {
@@ -106,8 +154,10 @@ export class CutOffStore {
   /** What was written down of what runs now. */
   #running = new Map<string, CutWork[]>();
   #turns = new Map<string, CutTurn>();
-  /** The sessions whose last turn was begun because of a restart. */
+  /** The sessions whose last turn was begun because the server had crashed. */
   #wentOn = new Set<string>();
+  /** The sessions that were cut off by a stop that the server was told to make. */
+  #stopped = new Set<string>();
 
   constructor(db: DatabaseSync) {
     this.#db = db;
@@ -122,13 +172,31 @@ export class CutOffStore {
       const id = String(row.session_id);
       const works = JSON.parse(String(row.works)) as CutWork[];
       if (works.length) this.#left.set(id, works);
-      if (row.went_on === 1) this.#wentOn.add(id);
+      if (row.went_on === wentOnValue.afterCrash) this.#wentOn.add(id);
+      if (row.went_on === wentOnValue.stopped) this.#stopped.add(id);
       if (row.turn !== null) this.#turns.set(id, String(row.turn) as CutTurn);
+    }
+  }
+
+  /**
+   * Notes for `sessions` that the server stops because it was told to. Only a crash uses up the one
+   * time that a session goes on by itself.
+   */
+  stops(sessions: Iterable<string>): void {
+    for (const session of sessions) {
+      this.#wentOn.delete(session);
+      this.#stopped.add(session);
+      this.#write(session);
     }
   }
 
   get sessions(): string[] {
     return [...new Set([...this.#left.keys(), ...this.#turns.keys()])];
+  }
+
+  /** Whether something of the session would be cut off now, or was before and is not told yet. */
+  has(session: string): boolean {
+    return this.#left.has(session) || this.#turns.has(session) || this.#running.has(session);
   }
 
   left(session: string): CutOff | undefined {
@@ -152,7 +220,7 @@ export class CutOffStore {
     if (this.#turns.get(session) === "goes-on") this.setTurn(session, "told");
   }
 
-  /** Whether the session's last turn was one that a restart began, so that another is not. */
+  /** Whether the session's last turn was one that began after a crash, so that another does not. */
   wentOn(session: string): boolean {
     return this.#wentOn.has(session);
   }
@@ -175,18 +243,24 @@ export class CutOffStore {
   /** Notes a turn that begins. `told` says that it tells the agent what was left. */
   turnBegins(session: string, { goesOn, told }: { goesOn: boolean; told: boolean }): void {
     const turn = this.#turns.get(session);
-    if (!told && !turn && this.#wentOn.has(session) === goesOn) return;
+    const afterCrash = goesOn && !this.#stopped.has(session);
+    const isNoted = !this.#stopped.delete(session) && this.#wentOn.has(session) === afterCrash;
+    if (!told && !turn && isNoted) return;
     if (told) this.#left.delete(session);
     if (told || turn === "stopping") this.#turns.delete(session);
     else if (turn) this.#turns.set(session, "told");
-    if (goesOn) this.#wentOn.add(session);
+    if (afterCrash) this.#wentOn.add(session);
     else this.#wentOn.delete(session);
     this.#write(session);
   }
 
   #write(session: string): void {
     const works = [...(this.#left.get(session) ?? []), ...(this.#running.get(session) ?? [])];
-    const wentOn = this.#wentOn.has(session);
+    const wentOn = this.#stopped.has(session)
+      ? wentOnValue.stopped
+      : this.#wentOn.has(session)
+        ? wentOnValue.afterCrash
+        : 0;
     const turn = this.#turns.get(session) ?? null;
     if (!works.length && !wentOn && turn === null) {
       this.#db.prepare("DELETE FROM background_work WHERE session_id = ?").run(session);
@@ -198,6 +272,6 @@ export class CutOffStore {
          ON CONFLICT (session_id) DO UPDATE SET works = excluded.works, went_on = excluded.went_on,
          turn = excluded.turn`,
       )
-      .run(session, JSON.stringify(works), Number(wentOn), turn);
+      .run(session, JSON.stringify(works), wentOn, turn);
   }
 }

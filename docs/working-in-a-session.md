@@ -306,12 +306,13 @@ On the desktop:
 5. Choose **Open in a window of its own** to put the device beside other programs. It stays there
    when you go to another session. **Back beside the conversation** brings it back.
 
-In the phone app, you can see and use a device that runs, but not start one yet. The phone that you hold
-is not in its list.
+In the phone app, the list and what you can do with it are the same. The phone that you hold is not in
+its list, and a phone is connected from the desktop app.
 
 1. Open the menu of the session and choose **Device**, or press the small phone next to what the agent
    does. It shows the device that the agent of the session uses. If none is in use and several run,
-   you choose one from the list.
+   you choose one from the list. If none runs, press **Start** beside one, and it shows when it is
+   ready.
 2. On an unfolded phone, the conversation stays beside it. When the device is held sideways, it fills
    the whole screen of a phone. Press the screen to see the way back.
 3. Press **Take control** to use the device with your fingers. A blue line around it shows that you
@@ -326,7 +327,8 @@ no room waits until another one stops, and the list says for which.
 
 An emulator that you started, here or in another program, runs until you stop it. One that an agent
 started stops when nobody has used or watched it for 30 minutes, or when another one needs its place.
-Those that were started here also stop with the server.
+Those that were started here also stop with the server. The list says so when an emulator stopped by
+itself, and it stays off until you or an agent start it again.
 
 Press **New emulator** for one of a size, a version of Android and an amount of memory that you
 choose. The list has the versions whose system images are on that computer. The
@@ -370,6 +372,10 @@ opens until you choose it.
 In the phone app, **Install on this phone** brings the app to the phone itself. Android asks before it
 installs it, and the first time also whether Whaleshark may install apps. Google may offer to scan an
 app that it has not seen before. After **Open here** on a narrow screen, press **Show** to see the app.
+
+A build of the Whaleshark app itself can take the place of the app that you are using. Whaleshark closes
+for a moment while the phone installs it. If it does not come back by itself, open it again. The card then
+says that the build is installed.
 
 The card keeps the app as it was when the agent offered it. When the agent offers a newer build of the
 same app, use the newer card.

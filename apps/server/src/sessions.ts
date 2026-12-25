@@ -23,6 +23,8 @@ import {
   maxArchivedReads,
   maxHoldReasonLength,
   maxNoticeLength,
+  maxMessageAttachmentBytes,
+  maxMessageAttachments,
   maxMessageLength,
   subagentLimits,
   maxQueryWords,
@@ -151,6 +153,7 @@ import type { FolderFiles, Plan } from "./going-back/folder-files.ts";
 import { PointsError } from "./going-back/file-points.ts";
 import { PointStore, type Head, type TurnPoint, type WentBack } from "./going-back/store.ts";
 import {
+  type CutMessage,
   type CutOff,
   CutOffStore,
   cutOffNotice,
@@ -158,7 +161,7 @@ import {
   forgetAfterMs,
   goOnAfterMs,
   goOnWithinMs,
-  unansweredMessage,
+  lastTurn,
 } from "./cut-off.ts";
 import { copyTitle, filesNewerNote } from "./going-back/words.ts";
 import { firstTitle, prefix } from "./session-title.ts";
@@ -446,7 +449,7 @@ interface Turn {
   /** The files may be newer than what the agent knows after its conversation went back. */
   filesNewer: boolean;
   /** What a restart cut off, for an agent that is told with the message of someone else. */
-  cutOff?: string;
+  cutOff?: { text: string; attachments: StoredAttachment[] };
   /** The go-backs the agent was told of in this turn, by the queued message that told it or `start`. */
   told: Map<string, GoBack[]>;
   run?: { id: string; seq: number; time: number };
@@ -463,6 +466,8 @@ interface Turn {
   startedIn?: AdapterSession;
   /** What an agent of an earlier turn was given and has not reacted to yet. */
   untaken?: GivenInput;
+  /** What the person wants done instead of what they denied, when their no ends the turn. */
+  instead?: string;
   /** The agent began it by itself. */
   own: boolean;
   suggestion?: string;
@@ -1000,15 +1005,9 @@ export class Sessions implements ToolSessions {
         });
         if (record.wentBack)
           this.#points.setWentBack(record.id, { ...record.wentBack, sent: false });
-        if (
-          record.reference !== undefined &&
-          record.pendingHandover === undefined &&
-          !compactions.includes("manual")
-        )
-          this.#cutOff.setTurn(
-            record.id,
-            record.state === "needs-you" || this.#cutOff.isStopping(record.id) ? "told" : "goes-on",
-          );
+        const canGoOn = record.reference !== undefined || !!this.#lastTurn(record.id).message;
+        if (canGoOn && !compactions.includes("manual"))
+          this.#cutOff.setTurn(record.id, this.#cutOff.isStopping(record.id) ? "told" : "goes-on");
         if (record.parent) {
           const parent = this.#store.session(record.parent)!;
           const title = oneLine(record.title, subagentLimits.name);
@@ -2439,6 +2438,7 @@ export class Sessions implements ToolSessions {
       ...(instead !== undefined && !follows && { instead }),
     });
     const key = "key" in request ? request.key : undefined;
+    const stopped = "denyStops" in request && request.denyStops ? live.turn : undefined;
     queueMicrotask(() => {
       if (key === undefined) return;
       try {
@@ -2453,7 +2453,9 @@ export class Sessions implements ToolSessions {
           `Cannot hand the answer to request ${request.id} of session ${live.record.id} to its agent: ${errorKind(error)}`,
         );
       }
-      if (follows) this.#sendInstead(live, instead);
+      if (!follows) return;
+      if (stopped && live.turn === stopped) stopped.instead = instead;
+      else this.#sendInstead(live, instead);
     });
     return {};
   }
@@ -2998,6 +3000,10 @@ export class Sessions implements ToolSessions {
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
+    this.#guard(() => {
+      const cut = [...this.#sessions].filter(([id, { turn }]) => turn || this.#cutOff.has(id));
+      this.#cutOff.stops(cut.map(([id]) => id));
+    });
     for (const claim of this.#claims.values()) claim.cancel();
     this.#continues.close();
     const scheduledWork = this.#schedules?.close();
@@ -3214,14 +3220,16 @@ export class Sessions implements ToolSessions {
         const retry = await this.inWorktree(id, () => {
           if (this.#closed) return false;
           if (this.#claims.has(id)) return true;
-          const left = this.#cutOff.left(id);
+          const left = this.#leftOff(id);
           if (!left || !this.#goesOn(id)) return false;
           const live = this.#get(id);
-          const text = cutOffPrompt(left, this.#unanswered(id, left));
+          const { message, again } = left;
+          const text = again && message ? message.text : cutOffPrompt(left, message?.text);
+          const attachments = this.#stillStored(live, message?.attachments ?? []);
           this.#startTurn(
             live,
             this.adapter(live.record.agent),
-            { kind: "message", text, automatic: "restart", attachments: [] },
+            { kind: "message", text, automatic: "restart", attachments },
             { lastActivity: this.#clock.now() },
           );
           this.#options.log(
@@ -3237,11 +3245,40 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  /** The message that began the turn, when the restart may have come before the agent had it. */
-  #unanswered(id: string, { turn }: CutOff): string | undefined {
-    if (!turn) return;
+  /** What a restart cut off in the session, with what its last turn was in the middle of. */
+  #leftOff(id: string): (CutOff & { message?: CutMessage }) | undefined {
+    const left = this.#cutOff.left(id);
+    if (!left?.turn) return left;
+    const last = this.#lastTurn(id);
+    const isNew = this.#get(id).record.reference === undefined;
+    return { ...left, ...last, again: isNew && last.message !== undefined };
+  }
+
+  #lastTurn(id: string) {
     const { bodies } = this.#store.page(id);
-    return unansweredMessage(bodies.map((body) => JSON.parse(body) as { kind?: string }));
+    return lastTurn(bodies.map((body) => JSON.parse(body) as { kind?: string }));
+  }
+
+  /** Those of `wanted` that the agent can still get in one message with `beside`. */
+  #stillStored(
+    live: Live,
+    wanted: readonly string[],
+    beside: readonly StoredAttachment[] = [],
+  ): StoredAttachment[] {
+    const { id, agent } = live.record;
+    let bytes = beside.reduce((sum, { size }) => sum + size, 0);
+    return wanted.slice(0, maxMessageAttachments - beside.length).flatMap((attachment) => {
+      try {
+        const takes = takenKinds(this.adapter(agent));
+        const found = this.#options.attachments.check([attachment], agent, takes, true);
+        bytes += found.reduce((sum, { size }) => sum + size, 0);
+        return bytes > maxMessageAttachmentBytes ? [] : found;
+      } catch (error) {
+        if (!(error instanceof MethodError)) throw error;
+        this.#options.log(`Session ${id} goes on without an attachment: ${error.code}`);
+        return [];
+      }
+    });
   }
 
   cancelContinues() {
@@ -4157,10 +4194,11 @@ export class Sessions implements ToolSessions {
         }
         if (turn.filesNewer && !input.text.startsWith("/"))
           prompt = filesNewerNote + "\n\n" + prompt;
-        if (turn.cutOff !== undefined) prompt = turn.cutOff + "\n\n" + prompt;
+        if (turn.cutOff) prompt = turn.cutOff.text + "\n\n" + prompt;
+        const attachments = [...(turn.cutOff?.attachments ?? []), ...input.attachments];
         const taker = opened;
         await turn.record.step("send_message", async () =>
-          taker.startTurn(prompt, this.#handed(input.attachments)),
+          taker.startTurn(prompt, this.#handed(attachments)),
         );
         if (live.turn !== turn || live.adapter !== opened) return;
         turn.startedIn = opened;
@@ -4413,6 +4451,7 @@ export class Sessions implements ToolSessions {
       background,
       folder,
       more,
+      denyStops,
     }: Extract<AdapterEvent, { type: "request" }>,
   ): void {
     if (!live.turn && live.switching.has("mode") && live.adapter?.replacesProcessOnModeChange)
@@ -4465,6 +4504,7 @@ export class Sessions implements ToolSessions {
         key,
         form: answerForm(details),
         ...(details.kind === "question" && personOnly && { personOnly }),
+        ...(denyStops && { denyStops }),
       },
       next,
     );
@@ -5094,7 +5134,9 @@ export class Sessions implements ToolSessions {
           next.id,
           live.secrets.scrub("Work was not moved because the turn did not finish normally."),
         );
-    } else if (outcome.kind === "done" && !this.#stopping.has(next.id)) this.#drain(live);
+    } else if (outcome.kind !== "stopped" && turn.instead !== undefined && !this.#closed)
+      this.#sendInstead(live, turn.instead);
+    else if (outcome.kind === "done" && !this.#stopping.has(next.id)) this.#drain(live);
   }
 
   #cleanPair(live: Live, parent: Live, text: string) {
@@ -5229,7 +5271,7 @@ export class Sessions implements ToolSessions {
     const parent = next.parent ? this.#get(next.parent) : undefined;
     live.timeline.beginTurn();
     let run: Turn["run"];
-    let cutOff: string | undefined;
+    let cutOff: Turn["cutOff"];
     Timeline.commitAll(parent ? [live.timeline, parent.timeline] : [live.timeline], () => {
       if (cut) {
         Object.assign(next, this.#cut(live, cut, true), { state: next.state });
@@ -5241,15 +5283,23 @@ export class Sessions implements ToolSessions {
       if (parent)
         run = parent.timeline.startChild(next.id, this.#childItem(live, parent, next.title), now);
       if (entry !== undefined) this.#store.removeEntry(live.record.id, entry);
-      const left = this.#cutOff.left(next.id);
+      const left = this.#leftOff(next.id);
       const goesOn = input.kind === "message" && input.automatic === "restart";
       const told = left && input.kind === "message" && (goesOn || !input.text.startsWith("/"));
       if (told) {
-        const notice = { kind: "notice", text: cutOffNotice(left) } as const;
+        const cut = goesOn ? left : { ...left, again: false };
+        const notice = { kind: "notice", text: cutOffNotice(cut) } as const;
         const starts = goesOn && ({ startsTurn: true } as const);
         const { seq } = live.timeline.addNow(randomUUID(), { ...notice, ...starts }, now);
         if (goesOn) firstSeq = seq;
-        else cutOff = cutOffPrompt(left);
+        else {
+          const lost = left.turn === "goes-on" ? left.message : undefined;
+          const ids = lost?.attachments ?? [];
+          cutOff = {
+            text: cutOffPrompt(cut, lost?.text, input.text.length),
+            attachments: this.#stillStored(live, ids, input.attachments),
+          };
+        }
       }
       this.#cutOff.turnBegins(next.id, { goesOn, told: !!told });
       if (input.kind === "own") {
@@ -5355,7 +5405,10 @@ export class Sessions implements ToolSessions {
       ),
     };
     if (input.kind === "message") {
-      this.#options.attachments.hold(turn, ids(input.attachments));
+      this.#options.attachments.hold(
+        turn,
+        ids([...(cutOff?.attachments ?? []), ...input.attachments]),
+      );
       if (adapter.id === "opencode" && next.reference === undefined && !next.copyOf) {
         if (this.#options.titleWriter?.())
           turn.firstTitle = { title: from.title ?? firstTitle(input.text) };

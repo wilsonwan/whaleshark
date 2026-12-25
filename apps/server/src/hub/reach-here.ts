@@ -4,7 +4,13 @@ import { connectStream, type ForwardSocketFactory, type Refusal } from "../forwa
 import type { Endpoint } from "../phones/ssh.ts";
 import { hubChanged } from "../record/hub.ts";
 import type { SessionClock } from "../timeline.ts";
-import { openLineToHub, telling, type NoLine, type startSsh, type Way } from "./courier.ts";
+import {
+  atEachAddress,
+  openLineToHub,
+  type NoLine,
+  type startSsh,
+  type WayToHub,
+} from "./courier.ts";
 import { reachProblem } from "./problems.ts";
 import { hubReachWord } from "./program.ts";
 import { answerMs, askMs, ReachPipe, reachVersion } from "./reach-pipe.ts";
@@ -30,6 +36,8 @@ const lasting: readonly ReachState[] = [
   "gone",
   "refused",
   "other-key",
+  "tailscale-check",
+  "tailscale-refused",
   "no-program",
   "old",
 ];
@@ -37,8 +45,8 @@ const lasting: readonly ReachState[] = [
 export interface ReachHereOptions {
   clock: SessionClock;
   log: (line: string) => void;
-  /** The folder of the key, and how to reach the hub, once this computer joined. */
-  way: () => (Pick<Way, "user" | "addresses"> & { folder: string }) | undefined;
+  /** How to reach the hub, once this computer joined. */
+  way: () => WayToHub | undefined;
   /** This computer's own SSH server, at the port at which devices know it. */
   sshServer: (signal: AbortSignal) => Promise<Endpoint | "blocked" | undefined>;
   /** Differs after the computer's own addresses changed. */
@@ -213,21 +221,19 @@ export class ReachHere {
     const server = await this.#find(signal);
     if (signal.aborted) return;
     if (!server) return this.#over(signal, "no-ssh");
-    let failure: ReachState = "unreachable";
-    for (const address of way.addresses) {
-      const { state, wasOpen } = await this.#open(way, address, signal);
-      if (signal.aborted) return;
-      if (wasOpen || !telling.includes(state)) return this.#over(signal, state);
-      if (telling.indexOf(state) < telling.indexOf(failure)) failure = state;
-    }
-    this.#over(signal, failure);
+    const state = await atEachAddress(
+      way,
+      (address, connectSeconds) =>
+        this.#open({ way, address, word: hubReachWord }, { signal, connectSeconds }),
+      signal,
+    );
+    this.#over(signal, state);
   }
 
   /** Resolves with why the line did not open, or after it was open with how it ended. */
   #open(
-    { folder, user }: { folder: string; user: string },
-    address: Way["addresses"][number],
-    signal: AbortSignal,
+    question: Parameters<typeof openLineToHub>[0],
+    { signal, connectSeconds }: { signal: AbortSignal; connectSeconds: number },
   ): Promise<{ state: ReachState; wasOpen: boolean }> {
     const { clock, log, start } = this.#options;
     return new Promise((resolve) => {
@@ -241,7 +247,7 @@ export class ReachHere {
         resolve({ state, wasOpen: openedAt !== undefined });
         attempt.abort();
       };
-      const opened = (rest: Buffer) => {
+      const opened = (child: ReturnType<typeof startSsh>, rest: Buffer) => {
         const pipe = new ReachPipe({
           output: child.stdin,
           clock,
@@ -265,11 +271,11 @@ export class ReachHere {
         both.addEventListener("abort", () => pipe.end(), { once: true });
         pipe.receive(rest);
       };
-      const child = openLineToHub(
-        { folder, user, address, word: hubReachWord },
+      openLineToHub(
+        question,
         `${JSON.stringify({ reach: reachVersion })}\n`,
         { opened, ended: (why) => done(why ?? "unreachable") },
-        { signal: both, start, aliveSeconds: askMs / second },
+        { signal: both, start, aliveSeconds: askMs / second, connectSeconds },
       );
     });
   }

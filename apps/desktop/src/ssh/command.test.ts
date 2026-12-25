@@ -57,6 +57,29 @@ const forced = [
 ];
 
 describe("the ssh arguments", () => {
+  test("lead to another address with the person's own settings for the host", () => {
+    const result = sshArguments(
+      { ...entry, host: "build", user: "sam", port: 2200, identityFile: "/keys/build" },
+      control,
+      { way: { address: "192.168.1.5", port: 22 } },
+    );
+    if (!result.ok) throw new Error(result.message);
+    const { args } = result;
+    expect(args.slice(0, 6)).toEqual([
+      "-o",
+      "HostName=192.168.1.5",
+      "-o",
+      "ProxyCommand=none",
+      "-o",
+      "ProxyJump=none",
+    ]);
+    const after = (option: string) => args[args.indexOf(option) + 1];
+    expect(after("-p")).toBe("22");
+    expect(after("-l")).toBe("sam");
+    expect(after("-i")).toBe("/keys/build");
+    expect(after("--")).toBe("build");
+  });
+
   test("hold the forced options in order, then the host and the fixed remote command", () => {
     expect(sshArguments(entry, control)).toEqual({
       ok: true,

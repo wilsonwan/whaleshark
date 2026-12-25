@@ -11,19 +11,20 @@ import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import java.io.IOException
 import java.io.OutputStream
 
-/** Whether a session installs another app than this one, which only a build does. */
-internal fun PackageInstaller.SessionInfo.isBuild(own: String) = appPackageName.let {
-    it != null && it != own
-}
+/** Whether a session installs a build. An update of this app gives its session no label. */
+internal val PackageInstaller.SessionInfo.isBuild
+    get() = appLabel != null
 
 internal class BuildInstaller(private val context: Context) : AppInstalls {
     private val packages = context.packageManager
     private val installer
         get() = packages.packageInstaller
 
+    override val itself: String
+        get() = context.packageName
+
     override fun clean() {
-        for (session in installer.mySessions) if (session.isBuild(context.packageName))
-            abandon(session.sessionId)
+        for (session in installer.mySessions) if (session.isBuild) abandon(session.sessionId)
     }
 
     override fun begin(build: ItemContent.Build): Int {
@@ -84,8 +85,16 @@ internal class BuildInstaller(private val context: Context) : AppInstalls {
 
 private const val BLOCKED = "Android blocked this app."
 
-/** What Android's [status] for a build means. Its [detail] begins with the name of the reason. */
-internal fun buildAnswer(status: Int, detail: String?, request: Intent?): BuildAnswer {
+/**
+ * What Android's [status] for a build means. Its [detail] begins with the name of the reason.
+ * [itself] is true for a build of this very app.
+ */
+internal fun buildAnswer(
+    status: Int,
+    detail: String?,
+    request: Intent?,
+    itself: Boolean = false,
+): BuildAnswer {
     fun because(reason: String) = detail?.startsWith("INSTALL_FAILED_$reason") == true
     return when {
         status == PackageInstaller.STATUS_SUCCESS -> BuildAnswer.Installed
@@ -97,10 +106,17 @@ internal fun buildAnswer(status: Int, detail: String?, request: Intent?): BuildA
                 "This is a test build, which Android installs only from a computer. Ask for one that is not testOnly."
             )
         because("VERSION_DOWNGRADE") ->
-            BuildAnswer.Refused("A newer version is on this phone. Remove it first.")
+            BuildAnswer.Refused(
+                if (itself)
+                    "This build is older than the Whaleshark you are using. Ask for one that is not."
+                else "A newer version is on this phone. Remove it first."
+            )
         status == PackageInstaller.STATUS_FAILURE_CONFLICT ->
             BuildAnswer.Refused(
-                "This app is on this phone with another signature. Remove it first, which deletes its data."
+                if (itself)
+                    "This build has another signature than the Whaleshark you are using. Ask for one with its own app id, which is installed beside it."
+                else
+                    "This app is on this phone with another signature. Remove it first, which deletes its data."
             )
         status == PackageInstaller.STATUS_FAILURE_BLOCKED -> BuildAnswer.Refused(BLOCKED)
         status == PackageInstaller.STATUS_FAILURE_STORAGE -> BuildAnswer.Refused(NO_ROOM)
@@ -117,11 +133,13 @@ class BuildResult : BroadcastReceiver() {
             intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val request = intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
         val detail = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+        val itself =
+            intent.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME) == context.packageName
         (context.applicationContext as WhalesharkApp)
             .builds
             .answered(
                 intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1),
-                buildAnswer(status, detail, request),
+                buildAnswer(status, detail, request, itself),
             )
     }
 }

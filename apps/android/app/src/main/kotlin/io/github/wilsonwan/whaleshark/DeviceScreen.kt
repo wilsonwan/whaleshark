@@ -3,15 +3,11 @@ package io.github.wilsonwan.whaleshark
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -74,23 +70,12 @@ private val Device.system
             .joinToString(" ")
 
 /** The system with how a real phone is connected. */
-private val Device.place
+internal val Device.place
     get() =
         when (connection) {
             null -> system
             DeviceConnection.CABLE -> "$system by cable"
             DeviceConnection.WIFI -> "$system over Wi-Fi"
-        }
-
-/** What keeps the screen of a device from being seen, or null when nothing does. */
-private val Device.obstacle
-    get() =
-        when (state) {
-            DeviceState.READY -> null
-            DeviceState.STARTING -> "Starting"
-            DeviceState.OFF -> "Off"
-            DeviceState.UNAUTHORIZED -> "Say yes on the phone to “Allow USB debugging?”"
-            DeviceState.OFFLINE -> "Not reachable"
         }
 
 /** Keeps the list of devices up to date while a session is on the screen. */
@@ -136,6 +121,7 @@ internal fun DeviceRoute(
     if (device == null)
         DeviceListPage(
             book,
+            id,
             sessions.name,
             connection,
             beside,
@@ -143,7 +129,7 @@ internal fun DeviceRoute(
             back,
         ) {
             fromList = true
-            book.shown[id] = it.id
+            book.show(id, it)
         }
     else
         key(sessions, device) {
@@ -156,18 +142,21 @@ internal fun DeviceRoute(
                 connection,
                 active,
                 beside,
-                toList.takeIf { book.list?.devices.orEmpty().any { it.id != device } },
+                toList.takeIf {
+                    book.list?.emulators != null ||
+                        book.list?.devices.orEmpty().any { it.id != device }
+                },
                 leave,
             )
         }
 }
 
 @Composable
-private fun closing(beside: Boolean, back: () -> Unit): (@Composable () -> Unit)? =
+internal fun closing(beside: Boolean, back: () -> Unit): (@Composable () -> Unit)? =
     if (!beside) null else ({ RoundAction(LineIcons.x, "Close", "close-device", onClick = back) })
 
 @Composable
-private fun Detail(text: String) =
+internal fun Detail(text: String) =
     Text(
         text,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -175,70 +164,6 @@ private fun Detail(text: String) =
         overflow = TextOverflow.Ellipsis,
         style = MaterialTheme.typography.bodySmall,
     )
-
-@Composable
-private fun DeviceListPage(
-    book: DeviceBook,
-    computer: String,
-    connection: Connected?,
-    beside: Boolean,
-    userOf: @Composable (DeviceUse) -> DeviceUser,
-    back: () -> Unit,
-    choose: (Device) -> Unit,
-) {
-    val ready = book.ready(connection)
-    val devices = book.list?.devices.orEmpty()
-    Page(
-        "Devices",
-        back.takeIf { !beside },
-        Modifier.testTag("devices"),
-        leading = closing(beside, back),
-        detail = { Detail(computer.marked()) },
-    ) {
-        if (devices.isEmpty())
-            Quiet(
-                LineIcons.smartphone,
-                "No device runs on ${computer.marked()}.",
-                Modifier.weight(1f),
-            )
-        else
-            Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp)
-            ) {
-                for (device in devices) key(device.id) {
-                    val needsYes = device.state == DeviceState.UNAUTHORIZED
-                    NavRow(
-                        device.name.marked(),
-                        "device-${device.id}",
-                        detail =
-                            if (needsYes) device.obstacle
-                            else
-                                listOfNotNull(
-                                        device.place,
-                                        device.obstacle,
-                                        device.use?.let { userOf(it).inList },
-                                    )
-                                    .joinToString(" · "),
-                        detailColor =
-                            if (needsYes)
-                                LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg]
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        enabled = device in ready,
-                        leading = {
-                            Icon(
-                                LineIcons.smartphone,
-                                contentDescription = null,
-                                Modifier.size(iconSize),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        },
-                    ) {
-                        choose(device)
-                    }
-                }
-            }
-    }
-}
 
 @Composable
 private fun DevicePage(
@@ -315,7 +240,8 @@ private fun DevicePage(
         when {
             connection == null -> if (shown.showing) null else "Not connected to $computer."
             sessions.devices.list == null -> null
-            device == null || device.state == DeviceState.OFF -> "$name does not run any more."
+            device == null -> "$name does not run any more."
+            device.state == DeviceState.OFF -> device.away(name, sessions.devices, userOf)
             device.state == DeviceState.STARTING -> "$name is starting."
             device.state == DeviceState.UNAUTHORIZED ->
                 "Say yes on $name to “Allow USB debugging?”."
@@ -363,7 +289,11 @@ private fun DevicePage(
                         }
                     }),
         ) {
-            if (obstacle != null) Quiet(LineIcons.smartphone, obstacle, Modifier.weight(1f))
+            if (obstacle != null)
+                Quiet(device.icon, obstacle, Modifier.weight(1f).testTag("device-away")) {
+                    if (device != null)
+                        StartOrCancel(sessions.devices, device, sessionId, connection)
+                }
             else
                 DeviceInFrame(
                     shown,

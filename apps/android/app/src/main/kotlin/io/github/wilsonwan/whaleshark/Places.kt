@@ -275,7 +275,12 @@ internal fun ListGround(modifier: Modifier = Modifier, content: @Composable () -
 internal val paneGap = 8.dp
 
 @Composable
-internal fun Quiet(icon: ImageVector, text: String, modifier: Modifier = Modifier) {
+internal fun Quiet(
+    icon: ImageVector,
+    text: String,
+    modifier: Modifier = Modifier,
+    under: @Composable () -> Unit = {},
+) {
     val colors = MaterialTheme.colorScheme
     Column(
         modifier.fillMaxWidth().padding(32.dp),
@@ -294,6 +299,7 @@ internal fun Quiet(icon: ImageVector, text: String, modifier: Modifier = Modifie
             )
         }
         Text(text, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+        under()
     }
 }
 
