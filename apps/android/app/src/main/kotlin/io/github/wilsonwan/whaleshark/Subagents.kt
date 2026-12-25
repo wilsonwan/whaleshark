@@ -39,6 +39,7 @@ internal val EntityData.Session.subagentState
 internal fun ItemContent.Subagent.title(agents: Set<String>): String {
     val asked = description.oneLine()
     val own = name?.oneLine().orEmpty()
+    if (on != null) return own.ifEmpty { asked }.ifEmpty { "Subagent" }
     return if (asked.isEmpty() || own.isNotEmpty() && description in agents)
         own.ifEmpty { "Subagent" }
     else asked
@@ -96,6 +97,7 @@ internal fun DirectorySnapshot.subagents(id: String): List<SessionRow> =
 
 /** Whether the item tells about a run of [child], which then has its own place in the list. */
 internal fun ItemContent.Subagent.tellsOf(child: SessionRow): Boolean {
+    if (on != null) return false
     val title = name?.oneLine()?.removeSuffix("…") ?: return false
     return description == child.session.agent && child.session.title.oneLine().startsWith(title)
 }
@@ -148,6 +150,22 @@ internal fun List<HomeRow>.nested(): List<HomeRow> {
     }
 }
 
+/**
+ * The row that each of these stands below, by its key: that of the session of another computer that
+ * started it. One that needs the person stands by itself, as a subagent does.
+ */
+internal fun List<HomeRow>.starters(across: SessionsAcross): Map<String, HomeRow> {
+    val listed = associateBy { it.at }
+    return buildMap {
+        for (row in this@starters) {
+            if (row.asks) continue
+            val above = across.above(row.at).orEmpty().mapNotNull(listed::get)
+            val place = above.find { it.asks } ?: above.lastOrNull()
+            if (place != null) put(row.key, place)
+        }
+    }
+}
+
 /** The stops that the person asked for, by the key of what stops. */
 @Stable
 internal class Stops(private val machine: MachineSessions) {
@@ -158,14 +176,19 @@ internal class Stops(private val machine: MachineSessions) {
 
     fun problem(key: String) = problems[key]
 
-    fun stop(key: String, stop: suspend SessionActions.Writes.() -> SessionResult<Unit>) {
-        val connection = machine.connection ?: return
+    /** Stops it [on] the computer where it runs. */
+    fun stop(
+        key: String,
+        on: MachineSessions = machine,
+        stop: suspend SessionActions.Writes.() -> SessionResult<Unit>,
+    ) {
+        val connection = on.connection ?: return
         if (key in running) return
         running[key] = Unit
         problems -= key
         machine.scope.launch {
             try {
-                val result = machine.actions.write(connection, stop)
+                val result = on.actions.write(connection, stop)
                 if (result is SessionResult.Failure) problems[key] = result.message
             } finally {
                 running -= key
@@ -198,14 +221,6 @@ internal class SubagentBook(private val machine: MachineSessions, val session: S
     fun stopping(subagent: Subagent) = stops.stopping(subagent.key)
 
     fun problem(subagent: Subagent) = stops.problem(subagent.key)
-
-    fun stop(subagent: Subagent) =
-        stops.stop(subagent.key) {
-            when (subagent) {
-                is Subagent.Child -> stop(subagent.key)
-                is Subagent.Task -> stopSubagent(session, subagent.key)
-            }
-        }
 
     fun hasOlder(snapshot: TimelineSnapshot) =
         if (next == null) snapshot.older && snapshot.items.isNotEmpty() else !ended

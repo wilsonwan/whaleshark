@@ -101,7 +101,8 @@ sealed interface ItemContent {
     /**
      * An agent that the session's agent started for a part of the work. [error] is set exactly when
      * it failed. [depth] counts how many agents stand above it, and is null when the agent does not
-     * say.
+     * say. [on] is null for one that works on the same computer. For another one [name] is its
+     * title and [description] is its agent.
      */
     data class Subagent(
         val name: String?,
@@ -114,6 +115,7 @@ sealed interface ItemContent {
         /** In milliseconds. */
         val duration: Long?,
         val depth: Int?,
+        val on: SubagentPlace? = null,
     ) : ItemContent
 
     data class TurnEnd(
@@ -164,6 +166,9 @@ enum class SubagentStatus {
     FAILED,
     STOPPED,
 }
+
+/** The computer, with its [name], where a subagent works, and its session there. */
+data class SubagentPlace(val computer: String, val name: String, val session: String)
 
 data class SubagentProgress(
     val tokens: Long,
@@ -344,6 +349,18 @@ private fun readTool(f: Fields): Tool {
     }
 }
 
+private fun readSubagentPlace(value: JsonElement, path: String): SubagentPlace? =
+    try {
+        val place = Fields(readObject(value, path), path)
+        SubagentPlace(
+            place.matching("computer", serverId),
+            place.text("name", ProtocolLimits.MAX_MACHINE_NAME_LENGTH),
+            place.text("session", MAX_AWAY_SESSION_LENGTH),
+        )
+    } catch (_: JsonReadException) {
+        null
+    }
+
 private fun readSubagent(f: Fields): ItemContent.Subagent {
     fun words(from: Fields, key: String, max: Int): String {
         val text = from.string(key)
@@ -395,6 +412,7 @@ private fun readSubagent(f: Fields): ItemContent.Subagent {
                     invalid(path, "expected 1 to ${ProtocolLimits.MAX_SUBAGENT_DEPTH}")
                 depth.toInt()
             },
+        on = f.optional("on", ::readSubagentPlace),
     )
 }
 

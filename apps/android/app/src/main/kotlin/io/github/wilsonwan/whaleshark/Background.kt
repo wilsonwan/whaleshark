@@ -145,11 +145,7 @@ internal class BackgroundBook(private val machine: MachineSessions, private val 
 
     fun stop(row: BackgroundRow) =
         stops.stop(row.key) {
-            when {
-                row.entry != null -> stopBackground(session, row.key)
-                row.subagent is Subagent.Child -> stop(row.key)
-                else -> stopSubagent(session, row.key)
-            }
+            stopBackground(session, row.key)
         }
 }
 
@@ -207,11 +203,14 @@ internal class BackgroundShown(
     }
 
     fun canStop(row: BackgroundRow) =
-        connection != null &&
-            row.goesOn &&
-            (row.entry?.canStop ?: (row.subagent != null && subagents.canStop(row.subagent)))
+        row.goesOn &&
+            if (row.entry != null) connection != null && row.entry.canStop
+            else row.subagent != null && subagents.canStop(row.subagent)
 
-    fun stop(row: BackgroundRow) = book.stop(row)
+    fun stop(row: BackgroundRow) {
+        if (row.entry != null) book.stop(row)
+        else row.subagent?.let { subagents.stop(it, book.stops) }
+    }
 }
 
 @Composable

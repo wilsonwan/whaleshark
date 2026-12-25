@@ -27,6 +27,7 @@ private fun session(
     line: SessionLine? = null,
     request: SessionRequest? = null,
     archivedAt: Long? = null,
+    startedBy: String? = null,
 ) =
     EntityData.Session(
         "p",
@@ -43,6 +44,7 @@ private fun session(
         snoozedUntil = null,
         line = line,
         archivedAt = archivedAt,
+        startedBy = startedBy,
     )
 
 private fun list(vararg sessions: Pair<String, EntityData.Session>) =
@@ -70,6 +72,28 @@ class KeptListsTest {
         lists.write("m", kept)
         assertEquals(kept, lists.read("m"))
         assertNull(lists.read("other"))
+    }
+
+    @Test
+    fun onlyAStarterOnAnotherComputerIsKept() {
+        val away = "away-from:8c3d5e7f-1a2b-4c3d-8e9f-a0b1c2d3e4f5:s"
+        val kept =
+            list("a" to session("First", startedBy = away), "b" to session("B", startedBy = "a"))
+                .forTheList()
+        lists.write("m", kept)
+        val read = lists.read("m")!!.entities.values.mapNotNull { it.data as? EntityData.Session }
+        assertEquals(listOf(away, null), read.map { it.startedBy })
+    }
+
+    @Test
+    fun aListOfTheVersionBeforeIsStillRead() {
+        val kept = list("a" to session("First")).forTheList()
+        lists.write("m", kept)
+        val file = files().single()
+        val old = file.readBytes().dropLast(1).toByteArray()
+        old[3] = 1
+        Files.write(file.toPath(), old)
+        assertEquals(kept, lists.read("m"))
     }
 
     @Test

@@ -20,7 +20,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val VERSION = 1
+private const val VERSION = 2
+private const val WITHOUT_STARTERS = 1
 private const val MAX_LIST_BYTES = 2 * 1024 * 1024
 private const val MAX_WORDS = 200
 private val WRITE_EVERY = 2.minutes
@@ -64,6 +65,7 @@ private fun EntityData.forTheList() =
                         line
                             ?.takeIf { it.kind != SessionLineKind.REQUEST }
                             ?.let { it.copy(text = it.text.words()) },
+                    startedBy = startedBy?.takeIf { AwaySession.ofStarter(it) != null },
                 )
         else -> null
     }
@@ -83,8 +85,9 @@ internal class KeptLists(folder: () -> File) {
         return try {
             require(file.length() <= MAX_LIST_BYTES)
             DataInputStream(file.readBytes().inputStream()).use {
-                require(it.readInt() == VERSION)
-                it.snapshot()
+                val version = it.readInt()
+                require(version in WITHOUT_STARTERS..VERSION)
+                it.snapshot(starters = version > WITHOUT_STARTERS)
             }
         } catch (_: Exception) {
             file.delete()
@@ -194,10 +197,11 @@ private fun DataOutputStream.write(list: DirectorySnapshot) {
             writeUTF(it.kind.wire)
             writeUTF(it.text)
         }
+        optional(session.startedBy, ::writeUTF)
     }
 }
 
-private fun DataInputStream.snapshot(): DirectorySnapshot {
+private fun DataInputStream.snapshot(starters: Boolean): DirectorySnapshot {
     fun <T> optional(read: () -> T) = if (readBoolean()) read() else null
     val count = readInt()
     require(count in 0..MAX_ENTITIES)
@@ -232,6 +236,7 @@ private fun DataInputStream.snapshot(): DirectorySnapshot {
                                     readUTF(),
                                 )
                             },
+                        startedBy = if (starters) optional(::readUTF) else null,
                     )
             Entity(id, seq, data)
         }

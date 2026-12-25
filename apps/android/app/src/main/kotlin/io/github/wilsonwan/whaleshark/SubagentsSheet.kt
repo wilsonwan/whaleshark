@@ -16,6 +16,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
+import io.github.wilsonwan.whaleshark.protocol.SubagentPlace
 import io.github.wilsonwan.whaleshark.protocol.SubagentStatus
 import io.github.wilsonwan.whaleshark.protocol.TimelineItem
 import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
@@ -42,6 +43,9 @@ internal fun SubagentsLine(items: List<TimelineItem>, links: SubagentLinks) {
     val running = all.count { it.status == SubagentStatus.RUNNING }
     val failed = all.count { it.status == SubagentStatus.FAILED }
     val only = all.singleOrNull()
+    only?.on?.let {
+        return AwaySubagentLine(only, it, links)
+    }
     val title =
         remember(only, all.size, links) { only?.title(links.agents) ?: "${all.size} subagents" }
     val end =
@@ -73,6 +77,52 @@ internal fun SubagentsLine(items: List<TimelineItem>, links: SubagentLinks) {
     }
 }
 
+/** One on another computer. It opens the session there, where all that it did can be read. */
+@Composable
+private fun AwaySubagentLine(
+    subagent: ItemContent.Subagent,
+    on: SubagentPlace,
+    links: SubagentLinks,
+) {
+    val known = knownComputer(on)
+    val doors = LocalProjectDoors.current
+    val title = remember(subagent, links) { subagent.title(links.agents) }
+    val place = subagent.placeWords(known).orEmpty()
+    val end = subagent.state.words.takeUnless { subagent.status == SubagentStatus.DONE }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    QuietLine(
+        title,
+        "subagents",
+        listOfNotNull("Subagent: $title", place, end).joinToString(", "),
+        LineIcons.bot,
+        end = {
+            Text("·", color = muted, style = quietText)
+            Text(
+                remember(place) { revealHidden(place) },
+                Modifier.weight(1f, fill = false).testTag("subagent-computer"),
+                color = muted,
+                inlineContent = marks,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = quietText,
+            )
+            if (end != null)
+                Text(
+                    end,
+                    color =
+                        if (subagent.status == SubagentStatus.FAILED)
+                            MaterialTheme.colorScheme.error
+                        else muted,
+                    maxLines = 1,
+                    style = quietText,
+                )
+        },
+        open =
+            if (known?.hasSession != true || doors == null) null
+            else ({ doors.session(known.connection, on.session) }),
+    )
+}
+
 /** Which subagents the sheet shows. A null [among] means all, and a [direct] one has no list. */
 @Stable
 internal class SubagentsView(
@@ -91,6 +141,7 @@ internal class SubagentsShown(
     val timeline: TimelineSnapshot,
     val connection: Connected?,
     val stopsTasks: Boolean,
+    val computers: Map<SubagentPlace, KnownComputer> = emptyMap(),
 ) {
     val list = subagentList(book.session, children, runs)
 
@@ -102,7 +153,15 @@ internal class SubagentsShown(
         it.session.parent == book.session && run.content.tellsOf(it)
     }
 
+    fun computerOf(subagent: Subagent) =
+        (subagent as? Subagent.Task)?.content?.on?.let(computers::get)
+
     fun canStop(subagent: Subagent) =
+        if (subagent is Subagent.Task && subagent.content.on != null)
+            subagent.state == SubagentState.RUNNING && computerOf(subagent)?.canStop == true
+        else canStopHere(subagent)
+
+    private fun canStopHere(subagent: Subagent) =
         connection != null &&
             when (subagent) {
                 is Subagent.Child ->
@@ -113,6 +172,26 @@ internal class SubagentsShown(
                     subagent.state == SubagentState.RUNNING &&
                         (stopsTasks || childOf(subagent) != null)
             }
+
+    fun stop(subagent: Subagent, stops: Stops = book.stops) {
+        val key = subagent.key
+        when (subagent) {
+            is Subagent.Child -> stops.stop(key) { stop(key) }
+            is Subagent.Task -> {
+                val on = subagent.content.on
+                if (on == null) stops.stop(key) { stopSubagent(book.session, key) }
+                else
+                    computerOf(subagent)?.sessions?.let { stops.stop(key, it) { stop(on.session) } }
+            }
+        }
+    }
+
+    /** The agent of one on another computer, and that computer. */
+    fun placeWords(task: Subagent.Task): List<String> {
+        val place = task.content.placeWords(computerOf(task)) ?: return emptyList()
+        val agent = task.content.description
+        return listOfNotNull(agents.name(agent).oneLine().ifEmpty { null }, place)
+    }
 
     fun title(subagent: Subagent) =
         when (subagent) {
@@ -141,6 +220,7 @@ internal fun SubagentsSheet(
     view: SubagentsView,
     shown: SubagentsShown,
     openSession: (String) -> Unit,
+    openAway: (KnownComputer, session: String) -> Unit,
     close: () -> Unit,
 ) {
     var stopping by remember { mutableStateOf<Subagent?>(null) }
@@ -153,14 +233,14 @@ internal fun SubagentsSheet(
         if (task != null) {
             if (view.direct) SheetHeader("Subagent", LineIcons.x, "Close", "close-subagent", close)
             else SheetHeader("Subagent", LineIcons.arrowLeft, "Back", "subagent-back", back)
-            SubagentDetail(task, shown, openSession) { stopping = task }
+            SubagentDetail(task, shown, openSession, openAway) { stopping = task }
         } else {
             SheetHeader("Subagents", LineIcons.x, "Close", "close-subagents", close)
             SubagentRows(view, shown, openSession) { stopping = it }
         }
     }
     stopping?.let { subagent ->
-        StopSubagent(shown.title(subagent), { stopping = null }) { shown.book.stop(subagent) }
+        StopSubagent(shown.title(subagent), { stopping = null }) { shown.stop(subagent) }
     }
 }
 
@@ -244,6 +324,7 @@ private fun SubagentRow(
             is Subagent.Task ->
                 listOfNotNull(
                     subagent.content.name?.oneLine()?.takeIf { it != title },
+                    *shown.placeWords(subagent).toTypedArray(),
                     subagent.timed(),
                     subagent.content.progress?.toolUses?.let(::tools),
                     subagent.content.progress?.lastTool?.oneLine()?.takeIf {
@@ -321,6 +402,7 @@ private fun ColumnScope.SubagentDetail(
     task: Subagent.Task,
     shown: SubagentsShown,
     openSession: (String) -> Unit,
+    openAway: (KnownComputer, session: String) -> Unit,
     stop: () -> Unit,
 ) {
     val content = task.content
@@ -331,6 +413,7 @@ private fun ColumnScope.SubagentDetail(
     val figures =
         listOfNotNull(
                 content.name?.oneLine()?.takeIf { it != title },
+                *shown.placeWords(task).toTypedArray(),
                 progress?.toolUses?.let(::tools),
                 progress?.tokens?.takeIf { it > 0 }?.let { "${it.grouped()} tokens" },
                 content.depth?.takeIf { it > 1 }?.let { "Depth $it" },
@@ -389,6 +472,12 @@ private fun ColumnScope.SubagentDetail(
                 openSession(child.id)
             }
         }
+        val on = content.on
+        val computer = shown.computerOf(task)
+        if (on != null && computer?.hasSession == true)
+            Action("Open its session", "open-subagent", icon = LineIcons.messagesSquare) {
+                openAway(computer, on.session)
+            }
         content.result
             ?.takeIf { it.isNotEmpty() }
             ?.let { result ->

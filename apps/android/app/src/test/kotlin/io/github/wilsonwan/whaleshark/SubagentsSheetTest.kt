@@ -14,7 +14,7 @@ class SubagentsSheetTest : ConversationFixture() {
     private val failed = 83
 
     private fun subagent(seq: Int, kind: Int, change: JsonObjectBuilder.() -> Unit = {}) =
-        example(kind).changed {
+        JsonObject(example(kind) - "on").changed {
             put("id", "i$seq")
             put("seq", seq)
             put("rev", seq)

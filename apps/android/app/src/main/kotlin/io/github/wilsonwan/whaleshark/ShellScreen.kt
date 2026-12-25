@@ -705,6 +705,7 @@ internal fun ShellScreen(shell: Shell) {
                             key(showing.sessions) {
                                 ArchivePane(
                                     showing.source(),
+                                    sources.across(),
                                     all.size > 1,
                                     opened.takeIf { selected == showing.entry.id },
                                     {

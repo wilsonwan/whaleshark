@@ -1,0 +1,169 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.protocol.MachineIcon
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+private const val LAMP = "8c3d5e7f-1a2b-4c3d-8e9f-a0b1c2d3e4f5"
+
+class AwaySubagentTest : ConversationFixture() {
+    private val opened = mutableListOf<String>()
+
+    private fun subagent(
+        seq: Int,
+        status: String = "running",
+        change: JsonObjectBuilder.() -> Unit = {},
+    ) =
+        example(if (status == "running") 81 else 82).changed {
+            put("id", "i$seq")
+            put("seq", seq)
+            put("rev", seq)
+            put("time", 1)
+            put("name", "Try it on Lamp")
+            put("description", "fake")
+            putJsonObject("on") {
+                put("computer", LAMP)
+                put("name", "Lamp")
+                put("session", "there")
+            }
+            change()
+        }
+
+    /** The conversation, in an app that also knows Lamp with [sessions]. */
+    private suspend fun TestScope.openBeside(
+        vararg sessions: String,
+        rowAt: (Int) -> JsonObject = { subagent(it) },
+        count: Int = 1,
+    ): FakeMachine {
+        val lamp =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project()) + sessions.map { FakeMachine.session(it) },
+            )
+        lamp.connect()
+        val machine =
+            Machine(
+                MachineEntry("l", "Lamp", "sam", listOf(Address("lamp.example", 22))),
+                "Lamp",
+                null,
+                MutableStateFlow(null),
+                MachineSessions(
+                    lamp,
+                    "Lamp",
+                    backgroundScope,
+                    MutableStateFlow(null),
+                    StandardTestDispatcher(testScheduler),
+                    machineId = "l",
+                    clock = testScheduler.timeSource,
+                ),
+                null,
+                null,
+                MachineIcon.SERVER,
+                LAMP,
+            )
+        val doors =
+            ProjectDoors(
+                { _, _ -> },
+                { connection, id -> opened += "$connection/$id" },
+                { _, _, _ -> },
+            )
+        around = { content ->
+            CompositionLocalProvider(
+                LocalServers provides listOf(machine),
+                LocalProjectDoors provides doors,
+            ) {
+                content()
+            }
+        }
+        open(count, rowAt)
+        settle()
+        return lamp
+    }
+
+    private fun tag(name: String) = compose.onNodeWithTag(name)
+
+    private fun press(name: String) {
+        tag(name).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun theLineNamesTheComputerAndOpensTheSessionThere() = runTest {
+        openBeside("there")
+        tag("subagents").assertContentDescriptionEquals("Subagent: Try it on Lamp, Lamp, Running")
+        press("subagents")
+        assertEquals(listOf("l/there"), opened)
+        tag("subagent-detail").assertDoesNotExist()
+        assertTrue(openedSessions.isEmpty())
+    }
+
+    @Test
+    fun theLineOfARunningOneSaysThatItsComputerIsAway() = runTest {
+        val lamp = openBeside("there")
+        lamp.drop()
+        settle()
+        tag("subagents")
+            .assertContentDescriptionEquals("Subagent: Try it on Lamp, Lamp is away, Running")
+            .assertHasClickAction()
+    }
+
+    @Test
+    fun oneThatEndedDoesNotSayThatItsComputerIsAway() = runTest {
+        val lamp = openBeside("there", rowAt = { subagent(it, "done") })
+        lamp.drop()
+        settle()
+        tag("subagents").assertContentDescriptionEquals("Subagent: Try it on Lamp, Lamp")
+    }
+
+    @Test
+    fun theLineIsPlainWithoutTheSession() = runTest {
+        openBeside("another")
+        tag("subagents")
+            .assertContentDescriptionEquals("Subagent: Try it on Lamp, Lamp, Running")
+            .assertHasNoClickAction()
+    }
+
+    @Test
+    fun eachOnAnotherComputerHasALineOfItsOwn() = runTest {
+        openBeside("there", count = 3)
+        compose.onAllNodesWithTag("subagents").assertCountEquals(3)
+    }
+
+    @Test
+    fun theListShowsItsNameAndStopsAndOpensItThere() = runTest {
+        val lamp = openBeside("there")
+        compose.onNodeWithContentDescription("Menu").performClick()
+        press("menu-subagents")
+        tag("subagent-i1")
+            .assert(hasText("Try it on Lamp") or hasAnyDescendant(hasText("Try it on Lamp")))
+        press("stop-i1")
+        press("confirm-stop")
+        settle()
+        assertEquals(
+            JsonPrimitive("there"),
+            lamp.calls.single { it.method == "sessions.stop" }.params.jsonObject["session"],
+        )
+        press("subagent-i1")
+        press("open-subagent")
+        assertEquals(listOf("l/there"), opened)
+    }
+
+    @Test
+    fun theListOffersNoStopWhileTheComputerIsAway() = runTest {
+        openBeside("there").drop()
+        settle()
+        compose.onNodeWithContentDescription("Menu").performClick()
+        press("menu-subagents")
+        tag("subagent-i1").assertExists()
+        tag("stop-i1").assertDoesNotExist()
+    }
+}
