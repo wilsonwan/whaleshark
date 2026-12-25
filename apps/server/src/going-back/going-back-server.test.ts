@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { LostFiles, SessionPoint } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { backgroundEndedText } from "../claude-code-stand-in-scripts.ts";
@@ -9,6 +10,7 @@ import { git, testGitEnvironment, type GitEnvironment } from "../git-test-suppor
 import {
   addProject,
   connect,
+  dataDir,
   entityData,
   folder,
   home,
@@ -149,6 +151,70 @@ describe("going back to a message", () => {
     ]);
   });
 
+  test.each([false, true])("leaves files alone after 30 days (restart: %s)", async (restart) => {
+    const { server, client, session } = await begin("write app.ts two");
+    const item = await message(client, session, "write app.ts two");
+    if (restart) {
+      client.close();
+      await stop(server);
+    }
+    const db = new DatabaseSync(join(dataDir, "server.db"));
+    db.prepare("UPDATE turn_points SET at = ? WHERE session_id = ?").run(
+      Date.now() - 31 * 24 * 60 * 60_000,
+      session,
+    );
+    db.close();
+    if (restart) await start("sessions");
+    const current = restart ? await connect() : client;
+    expect(await points(current, session)).toMatchObject([{ item, goBack: "conversation" }]);
+    if (restart) await vi.waitFor(() => expect(kept()).toEqual([]), 10_000);
+    await current.client.call("sessions.goBack", { session, item });
+    expect(await timeline(current, session)).toEqual([]);
+    expect(read("app.ts")).toBe("two\n");
+  });
+
+  test("undo restores only the conversation after its files expire", async () => {
+    const { server, client, session } = await begin("write app.ts two");
+    await goBack(client, session, "write app.ts two");
+    client.close();
+    await stop(server);
+    const db = new DatabaseSync(join(dataDir, "server.db"));
+    expect(
+      db
+        .prepare(
+          "SELECT json_extract(went_back, '$.files.capturedAt') AS at FROM sessions WHERE id = ?",
+        )
+        .get(session)?.at,
+    ).toEqual(expect.any(Number));
+    const old = Date.now() - 31 * 24 * 60 * 60_000;
+    db.prepare("UPDATE turn_points SET at = ? WHERE session_id = ?").run(old, session);
+    db.prepare(
+      "UPDATE sessions SET went_back = json_set(went_back, '$.files.capturedAt', ?) WHERE id = ?",
+    ).run(old, session);
+    db.close();
+    await start("sessions");
+    const again = await connect();
+    expect((await entityData(again, "session", session)).wentBack).toEqual({ files: false });
+    await again.client.call("sessions.undoGoBack", { session });
+    expect(await words(again, session)).toContain("write app.ts two");
+    expect(read("app.ts")).toBe("one\n");
+    await vi.waitFor(() => expect(kept()).toEqual([]), 10_000);
+  });
+
+  test("retries expired files when the repository returns", async () => {
+    const { server, client, session } = await begin("write app.ts two");
+    client.close();
+    await stop(server);
+    const db = new DatabaseSync(join(dataDir, "server.db"));
+    db.prepare("UPDATE turn_points SET at = 0 WHERE session_id = ?").run(session);
+    db.close();
+    renameSync(file(".git"), file("offline"));
+    await stop(await start("sessions"));
+    renameSync(file("offline"), file(".git"));
+    await start("sessions");
+    await vi.waitFor(() => expect(kept()).toEqual([]), 10_000);
+  });
+
   test("can be undone after a restart, and twice as one", async () => {
     const { server, client, session } = await begin(
       "remember one",
@@ -186,6 +252,98 @@ describe("going back to a message", () => {
     await turn(client, session, "remember");
     expect(await words(client, session)).toEqual(["remember", "I know: remember"]);
   });
+
+  test("asks before losing a personal change after a declined edit", async () => {
+    const { client, session } = await begin("write app.ts mine");
+    const db = new DatabaseSync(join(dataDir, "server.db"));
+    db.prepare(`UPDATE timeline_items SET body = json_set(body, '$.status', 'declined')
+      WHERE session_id = ? AND json_extract(body, '$.tool.kind') = 'edit'`).run(session);
+    db.close();
+    expect(await goBack(client, session, "write app.ts mine")).toMatchObject({ paths: ["app.ts"] });
+    expect(read("app.ts")).toBe("mine\n");
+  });
+
+  test("asks again when the same file changes after confirmation was requested", async () => {
+    const { client, session } = await begin("write app.ts two");
+    write("app.ts", "mine\n");
+    const lost = await goBack(client, session, "write app.ts two");
+    write("app.ts", "newer\n");
+    const again = await goBack(client, session, "write app.ts two", { confirmed: lost!.token });
+    expect(again).toMatchObject({ paths: ["app.ts"] });
+    expect(again?.token).not.toBe(lost!.token);
+    expect(read("app.ts")).toBe("newer\n");
+  });
+
+  test("undo leaves a personal file that became visible again", async () => {
+    write("out.log", "old\n");
+    const { client, session } = await begin("remember one");
+    write(".gitignore", "*.log\n");
+    write("out.log", "mine\n");
+    const lost = await goBack(client, session, "remember one");
+    expect(lost?.paths).toEqual([".gitignore"]);
+    await goBack(client, session, "remember one", { confirmed: lost!.token });
+    expect(read("out.log")).toBe("mine\n");
+    expect(await client.client.call("sessions.undoGoBack", { session })).toEqual({});
+    expect(read("out.log")).toBe("mine\n");
+    expect(read(".gitignore")).toBe("*.log\n");
+  });
+
+  test("undo preserves files revealed by each of two steps back", async () => {
+    write("notes.txt", "personal\n");
+    write("out.log", "old\n");
+    const { client, session } = await begin("remember one", "remember two");
+    write(".gitignore", "*.txt\n");
+    const first = await goBack(client, session, "remember two");
+    await goBack(client, session, "remember two", { confirmed: first!.token });
+    write(".gitignore", "*.log\n");
+    write("out.log", "mine\n");
+    const second = await goBack(client, session, "remember one");
+    await goBack(client, session, "remember one", { confirmed: second!.token });
+    expect(read(".gitignore")).toBeUndefined();
+    expect(await client.client.call("sessions.undoGoBack", { session })).toEqual({});
+    expect([read("notes.txt"), read("out.log")]).toEqual(["personal\n", "mine\n"]);
+  });
+
+  test("undo releases its extra trees and keeps the turn snapshots", async () => {
+    const { client, session } = await begin("write app.ts two");
+    const original = kept();
+    await goBack(client, session, "write app.ts two");
+    expect(kept()).toEqual([...original, "now", "was"]);
+    expect(await client.client.call("sessions.undoGoBack", { session })).toEqual({});
+    await vi.waitFor(() => expect(kept()).toEqual(original), 10_000);
+  });
+
+  test("switching agents releases files from discarded turns", async () => {
+    const { client, session } = await begin("write app.ts two");
+    await goBack(client, session, "write app.ts two");
+    await client.client.call("sessions.switchAgent", { session, agent: "fake" });
+    await vi.waitFor(() => expect(kept()).toEqual([]), 10_000);
+  });
+
+  test.each([false, true])(
+    "asks before losing an edit during an earlier command (later edit: %s)",
+    async (later) => {
+      const { client, session } = await begin();
+      write(".git/hold", "");
+      const text = "shell output.txt done";
+      const ended = turn(client, session, text);
+      await vi.waitFor(() => expect(kept()).toHaveLength(1), 20_000);
+      write("app.ts", "mine\n");
+      rmSync(file(".git/hold"));
+      expect(await ended).toBe("done");
+      await vi.waitFor(() => expect(kept()).toHaveLength(2), 20_000);
+      if (later) {
+        await turnWithFiles(client, session, "write app.ts agent");
+        expect(await goBack(client, session, "write app.ts agent")).toBeUndefined();
+        expect(read("app.ts")).toBe("mine\n");
+      }
+      expect(await goBack(client, session, text)).toMatchObject({
+        paths: ["app.ts", "output.txt"],
+        more: 0,
+      });
+      expect(read("app.ts")).toBe("mine\n");
+    },
+  );
 
   test("names the files that the person changed, and changes nothing before a yes", async () => {
     const { client, session } = await begin("write app.ts two");

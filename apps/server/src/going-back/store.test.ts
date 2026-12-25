@@ -102,3 +102,16 @@ test("a copy of a conversation knows the last change of agent in it", () => {
   store.copy(session, "s2", 800);
   expect(store.switchedAt("s2")).toBe(500);
 });
+
+test.each([
+  { reason: "age", turn: 996, before: 1 },
+  { reason: "50 newer turns", turn: 746, before: 0 },
+])("prunes a turn with only its final files because of $reason", ({ turn, before }) => {
+  const db = longSession();
+  db.prepare("UPDATE turn_points SET files_after = 'tree' WHERE turn = ?").run(turn);
+  const store = new PointStore(db);
+  expect(store.prune(session, before, 50)).toEqual([]);
+  expect(
+    db.prepare("SELECT files_before, files_after FROM turn_points WHERE turn = ?").get(turn),
+  ).toEqual({ files_before: null, files_after: null });
+});
