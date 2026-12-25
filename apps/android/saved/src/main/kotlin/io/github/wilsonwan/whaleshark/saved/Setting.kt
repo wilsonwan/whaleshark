@@ -240,6 +240,7 @@ object SettingNames {
             "dictation.shortcut",
             "dictation.microphone",
             "readAloud.deviceVoice",
+            "proofs.aloud",
             "notify.on",
             "notify.approval",
             "notify.question",
