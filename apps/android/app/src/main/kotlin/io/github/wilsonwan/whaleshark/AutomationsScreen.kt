@@ -352,7 +352,9 @@ private fun AutomationRow.facts(words: TimeWords, now: Long): AnnotatedString {
     val data = automation.data
     val detail = automation.detail
     val last = data.lastRun
-    val outcome = last?.outcome?.words()
+    val directory = source.directory
+    val session = remember(directory, automation.id, last) { automation.lastSession(directory) }
+    val outcome = last?.outcome?.words(session)
     val tint = outcome?.tint() ?: Color.Unspecified
     val alarm = LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg]
     return buildAnnotatedString {
