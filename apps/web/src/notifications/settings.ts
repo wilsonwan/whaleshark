@@ -1,11 +1,5 @@
 import { savedSettings } from "@whaleshark/protocol";
-import { useSyncExternalStore } from "react";
-import {
-  readSavedSetting,
-  useSavedSetting,
-  watchSavedSettings,
-  writeSavedSetting,
-} from "../saved-settings/store";
+import { readSavedSetting, useSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import type { DesktopNotifications } from "../desktop";
 import type { Kind, Setting } from "./display";
 
@@ -75,8 +69,6 @@ const kindNames = [
   "notify.failed",
   "notify.automation",
 ] as const;
-const watchKinds = (listener: () => void) => watchSavedSettings(kindNames, listener);
-const anyKindOn = () => kindNames.some((name) => readSavedSetting(name) !== "off");
 
 /**
  * Whether notifications are on, and a function that turns all of them on or off. Each kind keeps
@@ -84,11 +76,10 @@ const anyKindOn = () => kindNames.some((name) => readSavedSetting(name) !== "off
  */
 export function useAlertsOn() {
   const [on, setOn] = useSavedSetting("notify.on");
-  const anyKind = useSyncExternalStore(watchKinds, anyKindOn);
   function turn(next: boolean) {
-    if (next && !anyKind)
+    if (next && kindNames.every((name) => readSavedSetting(name) === "off"))
       for (const name of kindNames) writeSavedSetting(name, savedSettings[name].initial);
     setOn(next);
   }
-  return [on && anyKind, turn] as const;
+  return [on, turn] as const;
 }
