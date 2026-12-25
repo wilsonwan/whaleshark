@@ -8,6 +8,7 @@ import {
   type DeviceInput,
   type DeviceList,
   type DeviceQuality,
+  type EmulatorSettings,
   type MethodName,
   type Params,
   type Result,
@@ -40,6 +41,11 @@ export interface DevicePort {
   /** Stops an emulator, or ends its wait. */
   stop(device: string): Promise<Outcome<unknown>>;
   setAtOnce(count: number): Promise<Outcome<unknown>>;
+  /** Makes an emulator, which is off. */
+  create(settings: EmulatorSettings): Promise<Outcome<{ device: string }>>;
+  /** Changes one that the server made. One that runs starts again. */
+  change(device: string, settings: EmulatorSettings): Promise<Outcome<{ device: string }>>;
+  delete(device: string): Promise<Outcome<unknown>>;
 }
 
 /** The devices behind one connection. */
@@ -91,6 +97,9 @@ export function createDeviceServerSource(server: DesktopServer): DeviceSource {
       },
       start: (device) => call("devices.start", { device }),
       stop: (device) => call("devices.stop", { device }),
+      create: (settings) => call("devices.create", { settings }),
+      change: (device, settings) => call("devices.change", { device, settings }),
+      delete: (device) => call("devices.delete", { device }),
       setAtOnce: (count) => call("devices.setAtOnce", { count }),
       show(device, quality, receive) {
         const transfer = reserve(server);

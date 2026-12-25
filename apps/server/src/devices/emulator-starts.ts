@@ -1,4 +1,4 @@
-import type { Device, DeviceList } from "@whaleshark/protocol";
+import type { Device, DeviceList, EmulatorSettings } from "@whaleshark/protocol";
 import type { SessionClock } from "../timeline.ts";
 import type { DeviceNotes } from "./device-notes.ts";
 import { DeviceRefused, type PlatformEmulators } from "./platform.ts";
@@ -133,6 +133,55 @@ export class EmulatorStarts {
       if (!emulators || row.kind !== "emulator")
         throw new DeviceRefused("This device cannot be stopped from here.");
       await emulators.stop(device);
+    } finally {
+      this.#rest();
+    }
+  }
+
+  async create(settings: EmulatorSettings): Promise<string> {
+    const { emulators } = this.#options;
+    const list = await this.#follow();
+    try {
+      if (!emulators || !list.emulators?.versions)
+        throw new DeviceRefused("This computer cannot make emulators.");
+      return await emulators.create(settings);
+    } finally {
+      this.#rest();
+    }
+  }
+
+  /** Resolves with its id from now on. One that runs stops for it and starts again. */
+  async change(device: string, settings: EmulatorSettings): Promise<string> {
+    return this.#whileOff(device, async (emulators, id, didRun) => {
+      await emulators.change(id, settings);
+      return didRun ? (await this.start(id)).device : id;
+    });
+  }
+
+  async delete(device: string): Promise<void> {
+    await this.#whileOff(device, async (emulators, id) => {
+      this.giveUp(id);
+      await emulators.delete(id);
+    });
+  }
+
+  /** Stops an emulator that this server made, and gives the id that it has while it is off. */
+  async #whileOff<T>(
+    device: string,
+    work: (emulators: PlatformEmulators, id: string, didRun: boolean) => Promise<T>,
+  ): Promise<T> {
+    const { emulators } = this.#options;
+    const { devices } = await this.#follow();
+    try {
+      const row = devices.find(({ id }) => id === device);
+      if (!row || !emulators) throw new DeviceRefused("This emulator is not there any more.");
+      if (!row.settings)
+        throw new DeviceRefused("Whaleshark did not make this emulator, so it leaves it as it is.");
+      if (!runs(row)) return await work(emulators, device, false);
+      const off = emulators.offIdOf(device);
+      if (off === undefined) throw new DeviceRefused("Stop this emulator first.");
+      await emulators.stop(device);
+      return await work(emulators, off, true);
     } finally {
       this.#rest();
     }

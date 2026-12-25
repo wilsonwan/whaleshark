@@ -41,7 +41,8 @@ function android(env: Record<string, string> = {}, logs: string[] = []) {
     log: (line) => logs.push(line),
     videoProgram,
     notes: new ForgottenNotes(),
-    computer: { problem: async () => undefined, graphics: ["host", "swangle"], isSlow: false },
+    ownAvds: join(folder, "emulators"),
+    computer: { problem: async () => undefined, isSlow: false, freeDisk: async () => Infinity },
   });
 }
 

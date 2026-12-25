@@ -4,6 +4,7 @@ import { basename, resolve } from "node:path";
 import type { Device, DeviceAct, DeviceKey, DeviceList, DevicePlace } from "@whaleshark/protocol";
 import type { SessionClock } from "../timeline.ts";
 import { startDevice } from "./agent-starts.ts";
+import { DeviceBusy } from "./device-use.ts";
 import type { Devices } from "./devices.ts";
 import { encodeJpeg, shrink } from "./jpeg.ts";
 import {
@@ -17,6 +18,8 @@ import {
 import type { ScreenSize } from "./scrcpy-stream.ts";
 
 const maxReadings = 32;
+/** How long after an answer that did not come an emulator may still be ending. */
+const crashMs = 2_000;
 const pictureLength = 1024;
 const pictureQuality = 70;
 const maxAppBytes = 4 * 1024 ** 3;
@@ -129,6 +132,8 @@ export class AgentDevices {
   readonly #options: AgentDevicesOptions;
   readonly #readings = new Map<string, Reading>();
   readonly #acts = new Map<string, number>();
+  /** The device that each session used last. */
+  readonly #last = new Map<string, Device>();
 
   constructor(options: AgentDevicesOptions) {
     this.#options = options;
@@ -312,10 +317,28 @@ export class AgentDevices {
   ): Promise<T> {
     const { list, stop } = this.#options.devices.follow();
     try {
-      return await work(choose(await list, session, wanted));
+      const device = choose(await list, session, wanted);
+      this.#last.set(session, device);
+      return await work(device);
+    } catch (error) {
+      await this.#refuseCrashed(session, wanted, error);
+      throw error;
     } finally {
       stop();
     }
+  }
+
+  /** Says once that the emulator itself ended, as it looks like a fault of the app. */
+  async #refuseCrashed(session: string, wanted: string | undefined, error: unknown): Promise<void> {
+    const last = this.#last.get(session);
+    if (!last || (wanted !== undefined && wanted !== last.id)) return;
+    const isCertain = error instanceof DeviceRefused || error instanceof DeviceBusy;
+    const { emulators } = this.#options.devices.platform;
+    if (!(await emulators?.hasCrashed(last.id, isCertain ? 0 : crashMs))) return;
+    this.#last.delete(session);
+    throw new DeviceRefused(
+      `${last.name} stopped by itself. That is a fault of the emulator and not of the app. Start it again with device_start, and open the app again.`,
+    );
   }
 }
 

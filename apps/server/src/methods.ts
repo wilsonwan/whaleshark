@@ -849,6 +849,7 @@ function serverHandlers(
         log: parts.log,
         videoProgram: findVideoProgram(),
         notes,
+        ownAvds: join(parts.dataDir, "emulators"),
       }),
   });
   const agentDevices = new AgentDevices({
