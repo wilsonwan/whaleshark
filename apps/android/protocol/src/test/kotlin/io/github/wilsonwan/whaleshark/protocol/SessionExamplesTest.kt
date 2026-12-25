@@ -76,6 +76,7 @@ class SessionExamplesTest {
             is ItemContent.AgentSwitch -> compareFields(raw, c)
             is ItemContent.Subagent -> compareFields(raw, c)
             is ItemContent.Page -> compareFields(raw, c)
+            is ItemContent.Build -> compareFields(raw, c)
             is ItemContent.Notice ->
                 assertEquals(ItemContent.Notice(raw.str("text"), "startsTurn" in raw), c)
             is ItemContent.User -> {
@@ -657,6 +658,14 @@ class SessionExamplesTest {
                 )
             "devices.detach" -> detachDevice(p.num("transfer"))
             "devices.giveBack" -> giveDeviceBack(p.str("device"))
+            "devices.openBuild" -> openBuild(p.str("build"), p["device"]?.jsonPrimitive?.content)
+            "builds.read" ->
+                readBuild(
+                    p.str("build"),
+                    p.num("offset"),
+                    p.num("length").toInt(),
+                    p.num("transfer"),
+                )
             "files.list",
             "files.read",
             "files.search",
@@ -1144,6 +1153,8 @@ class SessionExamplesTest {
                 "devices.attach",
                 "devices.detach",
                 "devices.giveBack",
+                "devices.openBuild",
+                "builds.read",
             ) + McpMethods.all.map { it.name }
         assertEquals(expected, SessionMethods.readers.keys)
         val plansOfSchedules = setOf(SessionMethods.createSchedule, SessionMethods.updateSchedule)
@@ -1327,6 +1338,7 @@ class SessionExamplesTest {
                                     "projects.clone" -> "clone"
                                     "sessions.worktree" -> "sessionFolder"
                                     "sessions.copy" -> "session"
+                                    "devices.openBuild" -> "device"
                                     else -> "run"
                                 }
                             ),

@@ -1,4 +1,6 @@
 import {
+  buildAboutSchema,
+  buildNameSchema,
   deviceKeys,
   errorCode,
   maxDeviceIdLength,
@@ -318,6 +320,27 @@ const openTool = actingTool({
   },
 });
 
+const offerBuild = defineTool({
+  name: "device_offer_build",
+  title: "Offer a build to the person",
+  description:
+    "Offer an app that you built to the person, so that they can try it. Your reply then shows a card with its name and a button that opens it on a device. Call it when a build is ready for them, or when they ask for one, and not for the builds that you only test yourself. The file is copied. A later offer of the same app takes the place of the earlier one. Then say in a sentence what to try, without the path.",
+  area: "devices",
+  core: false,
+  askFirst: false,
+  needsTurn: true,
+  input: z.strictObject({
+    path: textInput(maxPathLength).describe(
+      "The .apk file, as a path from the session's folder, at most 1 GiB. It has to be inside that folder.",
+    ),
+    name: buildNameSchema.describe("The name of the app, as its icon shows it."),
+    about: buildAboutSchema.describe(
+      "What is new to try in it, in a few words, such as Quick add for the shopping list.",
+    ),
+  }),
+  run: ({ session, input, sessions, signal }) => sessions.offerBuild(session, input, signal),
+});
+
 const actInput = z.strictObject({
   device,
   action: z.enum(["tap", "long_press", "swipe", "type", "key", "rotate"]).meta({ maxLength: 10 }),
@@ -388,6 +411,7 @@ export const deviceTools: ToolEntry[] = [
   act,
   install,
   openTool,
+  offerBuild,
   log,
   stop,
 ];

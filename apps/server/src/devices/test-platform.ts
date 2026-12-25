@@ -10,6 +10,7 @@ import type {
   PlatformEmulators,
   PlatformPairing,
   PlatformPhones,
+  PlatformSetup,
   DeviceScreen,
   OpenTarget,
   Photo,
@@ -68,6 +69,12 @@ export const roomy = () => ({
   notes: new ForgottenNotes(),
   memory: () => ({ total: 64 * 1024 ** 3, free: 60 * 1024 ** 3 }),
 });
+
+export const noBuilds = {
+  find: () => {
+    throw new Error("These tests open no build");
+  },
+};
 
 /** Starts and stops the devices of a `FakePlatform`. */
 export class FakeEmulators implements PlatformEmulators {
@@ -186,6 +193,7 @@ export class FakePlatform implements DevicePlatform {
   emulators?: FakeEmulators;
   readonly phones = new FakePhones();
   pairing?: PlatformPairing;
+  setup?: PlatformSetup;
   readonly videos: {
     quality: VideoQuality;
     sink: VideoSink;

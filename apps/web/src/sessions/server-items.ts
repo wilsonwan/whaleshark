@@ -103,6 +103,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
         text: item.text,
         ...(item.startsTurn && { startsTurn: true }),
       };
+    case "build":
     case "subagent":
     case "agent-switch":
       return item;

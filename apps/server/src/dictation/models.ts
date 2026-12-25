@@ -1,12 +1,24 @@
 import type { ModelMeasures } from "@whaleshark/protocol";
 
-/** A file of a model folder, by its name there. */
-export interface StoredFile {
+interface NamedFile {
   file: string;
   bytes: number;
+}
+
+/** A file of a model folder, by its name there. */
+export interface StoredFile extends NamedFile {
   /** 64 lowercase hex characters. */
   sha256: string;
 }
+
+/** A file at an https address, whose publisher gives only its SHA-1. */
+export interface Sha1File extends NamedFile {
+  url: string;
+  /** 40 lowercase hex characters. */
+  sha1: string;
+}
+
+export type CheckedFile = StoredFile | Sha1File;
 
 /** A file of a Hugging Face repository. */
 export interface HubFile extends StoredFile {
@@ -22,6 +34,7 @@ export interface AddressedFile extends StoredFile {
 }
 
 export type ModelFile = HubFile | AddressedFile;
+export type DownloadFile = ModelFile | Sha1File;
 
 export interface ModelEntry extends HubFile {
   id: string;
@@ -174,7 +187,7 @@ export const modelList: ModelList = {
   },
 };
 
-export function modelFileUrl(file: ModelFile): string {
+export function modelFileUrl(file: DownloadFile): string {
   if ("url" in file) return file.url;
   return `https://huggingface.co/${file.repository}/resolve/${file.revision}/${file.path ?? file.file}`;
 }

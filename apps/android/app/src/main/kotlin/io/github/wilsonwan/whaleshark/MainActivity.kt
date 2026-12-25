@@ -91,6 +91,10 @@ class MainActivity : ComponentActivity() {
                         (application as WhalesharkApp).updates,
                         (application as WhalesharkApp).lock,
                     )
+                    BuildQuestion(
+                        (application as WhalesharkApp).builds,
+                        (application as WhalesharkApp).lock,
+                    )
                 }
             }
         }

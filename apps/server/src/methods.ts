@@ -118,6 +118,7 @@ import { VisualChecks } from "./visual-checks.ts";
 import { worktreeFolder, Worktrees } from "./worktrees.ts";
 import { windowsHomes } from "./wsl.ts";
 import { WorktreePresence, type PresenceFiles } from "./worktree-presence.ts";
+import { createBuildHandlers } from "./builds/handlers.ts";
 import { createDeviceHandlers } from "./devices/handlers.ts";
 import { AgentDevices } from "./devices/agent-devices.ts";
 import { Android } from "./devices/android.ts";
@@ -587,6 +588,7 @@ function serverHandlers(
       dataDir: parts.dataDir,
       uid: parts.uid,
       readPage: (id, path, signal) => files.readPage(id, path, signal),
+      readBuild: (id, path, signal, keep) => files.readBuild(id, path, signal, keep),
     },
     archivedCount: (count) => parts.machine.setArchivedSessions(count),
     shared: (id) => guests?.shared(id),
@@ -857,6 +859,7 @@ function serverHandlers(
         videoProgram: findVideoProgram(),
         notes,
         ownAvds: join(parts.dataDir, "emulators"),
+        ownTools: join(parts.dataDir, "android"),
       }),
   });
   const agentDevices = new AgentDevices({
@@ -1006,6 +1009,7 @@ function serverHandlers(
   closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
   attachments.start();
   sessions.pages.start();
+  sessions.builds.start();
   sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
   sessions.goOnAfterRestart();
@@ -1019,6 +1023,7 @@ function serverHandlers(
     forges.stop();
     attachments.stop();
     sessions.pages.stop();
+    sessions.builds.stop();
     sessions.usage.stop();
     jobs.stop();
     terminals.stop();
@@ -1220,7 +1225,8 @@ function serverHandlers(
         ].some(({ busy }) => busy) || (await terminals.busy()),
     }),
     ...createTerminalHandlers(terminals),
-    ...createDeviceHandlers(devices),
+    ...createDeviceHandlers(devices, sessions.builds),
+    ...createBuildHandlers(sessions.builds),
     connected: (peer) => {
       phones.greeted(peer);
       shared.appConnected();

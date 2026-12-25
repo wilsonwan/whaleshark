@@ -3,10 +3,15 @@ import type { AgentCapabilities, KnownItem, SessionEntity } from "@whaleshark/pr
 import type { AgentAdapter } from "../adapter.ts";
 import { AgentModes } from "../agent-modes.ts";
 import { Directory } from "../directory.ts";
-import type { PageStorage } from "../pages/pages.ts";
 import { maxProjects, Projects } from "../projects.ts";
 import { entryText } from "../raw-log.ts";
-import { idleCloseMs, maxQueued, maxSessions, Sessions } from "../sessions.ts";
+import {
+  idleCloseMs,
+  maxQueued,
+  maxSessions,
+  Sessions,
+  type SessionsOptions,
+} from "../sessions.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import type { AgentVariablesReader } from "../variables.ts";
 import {
@@ -46,7 +51,7 @@ export function setup(
     continueAfterLimit?: boolean;
     db?: DatabaseSync;
     clock?: TestClock;
-    pages?: PageStorage;
+    pages?: SessionsOptions["pages"];
     capabilities?: Partial<AgentCapabilities>;
     promptSuggestions?: boolean;
     variables?: AgentVariablesReader;

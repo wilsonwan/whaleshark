@@ -20,21 +20,24 @@ export const clean = (text: string, limit: number) =>
     .slice(0, limit)
     .join("");
 
-export const findAdb = (env: Environment, home: string) =>
-  findTool(env, home, "platform-tools", "adb");
+/** `ownSdk` is that of this server, which comes after everything of the person. */
+export const findAdb = (env: Environment, home: string, ownSdk?: string) =>
+  findTool(env, home, "platform-tools", "adb", ownSdk);
 
-export const findEmulator = (env: Environment, home: string) =>
-  findTool(env, home, "emulator", "emulator");
+export const findEmulator = (env: Environment, home: string, ownSdk?: string) =>
+  findTool(env, home, "emulator", "emulator", ownSdk);
 
 async function findTool(
   env: Environment,
   home: string,
   part: string,
   name: string,
+  ownSdk: string | undefined,
 ): Promise<string | undefined> {
   const folders = [
     ...sdkFolders(env, home).map((folder) => join(folder, part)),
     ...(env.PATH ?? "").split(delimiter).filter((folder) => isAbsolute(folder)),
+    ...(ownSdk ? [join(ownSdk, part)] : []),
   ];
   for (const folder of folders) {
     const path = join(folder, name);

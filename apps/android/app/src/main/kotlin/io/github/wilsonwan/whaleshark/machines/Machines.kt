@@ -86,13 +86,15 @@ class Machines(
     }
     val connections by engine
 
-    private val network =
-        DefaultNetworkWatcher(connectivity) {
-            if (engine.isInitialized()) connections.networkChanged()
-            onNetworkChange()
-        }
+    private val network = DefaultNetworkWatcher(connectivity, ::networkChanged)
+    private val carrying = CarryingNetworkWatcher(connectivity, vpn, ::networkChanged)
     private val visibility =
         VisibilityWatcher(application, { setVisible(true) }, { setVisible(false) })
+
+    private fun networkChanged() {
+        if (engine.isInitialized()) connections.networkChanged()
+        onNetworkChange()
+    }
 
     private fun setVisible(value: Boolean) {
         visible = value
@@ -143,6 +145,7 @@ class Machines(
     override fun close() {
         visibility.close()
         network.close()
+        carrying.close()
         vpn.close()
         scope.cancel()
     }

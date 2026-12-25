@@ -1,0 +1,183 @@
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
+import { deleteProjectRecords } from "../project-records.ts";
+import { testPages } from "../test-sessions.ts";
+import { setupConnection, setupHandlers } from "../test-connection.ts";
+import { projectId, setup, tick } from "../tools/test-secrets.ts";
+import type { BuildsOptions } from "./builds.ts";
+import { createBuildHandlers } from "./handlers.ts";
+import { otherArchive, testApk } from "./test-apk.ts";
+
+const hour = 60 * 60_000;
+const pantry = { path: "out/pantry.apk", name: "Pantry", about: "Quick add" };
+
+async function open(buildBytes?: number) {
+  const dataDir = mkdtempSync(join(tmpdir(), "ws-builds-"));
+  onTestFinished(() => rmSync(dataDir, { recursive: true }));
+  const files = new Map([[pantry.path, testApk()]]);
+  const readBuild: BuildsOptions["readBuild"] = (_session, path, _signal, keep) => {
+    const bytes = files.get(path)!;
+    async function* pieces() {
+      yield bytes.subarray(0, 10);
+      yield bytes.subarray(10);
+    }
+    return keep(bytes.length, pieces());
+  };
+  const h = setup({
+    pages: { ...testPages, dataDir, readBuild, ...(buildBytes && { buildBytes }) },
+  });
+  const { builds } = h.sessions;
+  const session = await h.started();
+  const offer = async (input: object = pantry, id = session) => {
+    if (!h.sessions.turnRunning(id)) h.sessions.send({ session: id, text: "Build it" });
+    await tick();
+    const { result } = h.call(id, "device_offer_build", input);
+    const answer = await result;
+    return "text" in answer
+      ? (JSON.parse(answer.text) as { build: string; app: string; size: number })
+      : answer;
+  };
+  const offered = async (input?: object, id?: string) => {
+    const answer = await offer(input, id);
+    if (!("build" in answer)) throw new Error(JSON.stringify(answer));
+    return answer.build;
+  };
+  const cards = (id = session) => h.items(id).filter((item) => item.kind === "build");
+  const folder = join(dataDir, "builds");
+  const kept = () =>
+    existsSync(folder)
+      ? readdirSync(folder)
+          .flatMap((name) => readdirSync(join(folder, name)))
+          .sort()
+      : [];
+  return { ...h, kept, builds, session, files, offer, offered, cards, folder };
+}
+
+test("a build that an agent offers is a card, and stays as it was offered", async () => {
+  const h = await open();
+  const { size, build, app } = (await h.offer()) as { build: string; app: string; size: number };
+  expect({ size, app }).toEqual({ size: testApk().length, app: "com.example.pantry" });
+  expect(h.cards()).toMatchObject([
+    {
+      kind: "build",
+      build,
+      name: "Pantry",
+      about: "Quick add",
+      platform: "android",
+      app: "com.example.pantry",
+      size,
+      state: "ready",
+    },
+  ]);
+  h.files.set(pantry.path, testApk("com.example.pantry", { more: "changed" }));
+  expect(readFileSync(h.builds.find(build).file).equals(testApk())).toBe(true);
+});
+
+test("a newer build of the same app takes the place of the earlier one in its session", async () => {
+  const h = await open();
+  const first = await h.offered();
+  h.files.set("other.apk", testApk("com.example.other"));
+  const other = await h.offered({ ...pantry, path: "other.apk", name: "Other" });
+  const elsewhere = await h.offered(pantry, await h.started());
+  const second = await h.offered();
+  expect(h.cards().map(({ build, state }) => [build, state])).toEqual([
+    [first, "replaced"],
+    [other, "ready"],
+    [second, "ready"],
+  ]);
+  expect(() => h.builds.find(first)).toThrow("This build is not kept any more.");
+  expect(h.builds.find(elsewhere).app).toBe("com.example.pantry");
+  expect(h.kept()).toEqual([other, elsewhere, second].map((id) => `${id}.apk`).sort());
+});
+
+test("the oldest builds go when there is no room, and one that is too large is refused", async () => {
+  const { length } = testApk();
+  const h = await open(length * 2);
+  const first = await h.offered();
+  const other = await h.started();
+  const second = await h.offered(pantry, other);
+  const third = await h.offered(pantry, await h.started());
+  expect(h.cards()).toMatchObject([{ build: first, state: "gone" }]);
+  expect(h.cards(other)).toMatchObject([{ build: second, state: "ready" }]);
+  h.files.set(pantry.path, testApk("com.example.pantry", { more: "x".repeat(3 * length) }));
+  h.files.set("big.apk", Buffer.concat([testApk(), Buffer.alloc(2 * length)]));
+  expect(await h.offer({ ...pantry, path: "big.apk" })).toEqual({
+    error: "storage_full: There is no room for this build.",
+  });
+  expect(h.kept()).toEqual([`${second}.apk`, `${third}.apk`].sort());
+});
+
+test("only an app is offered, and nothing stays of another file", async () => {
+  const h = await open();
+  h.files.set("readme.apk", otherArchive);
+  expect(await h.offer({ ...pantry, path: "readme.apk" })).toEqual({
+    error: "invalid_params: Give an .apk file, as the build of an Android app makes it.",
+  });
+  for (const input of [
+    { ...pantry, name: "Two\nlines" },
+    { ...pantry, name: "" },
+    { ...pantry, about: "x".repeat(200) },
+  ])
+    expect(await h.offer(input)).toMatchObject({
+      error: expect.stringContaining("does not fit"),
+    });
+  expect(h.cards()).toEqual([]);
+  expect(h.kept()).toEqual([]);
+});
+
+test("files without a build go each hour, and those of a project with it", async () => {
+  const h = await open();
+  const build = await h.offered();
+  const left = join(h.folder, h.session, "left.apk");
+  writeFileSync(left, "x");
+  h.builds.start();
+  onTestFinished(() => h.builds.stop());
+  expect(h.kept()).toEqual([`${build}.apk`]);
+  writeFileSync(left, "x");
+  h.clock.advance(hour);
+  expect(h.kept()).toEqual([`${build}.apk`]);
+  h.builds.removeSessions(deleteProjectRecords(h.db, projectId, h.clock.now()).sessions);
+  expect(h.kept()).toEqual([]);
+});
+
+test("a client reads the file part by part, each before its reply, until the build is gone", async () => {
+  const h = await open();
+  const build = await h.offered();
+  const client = setupConnection({
+    handlers: { ...setupHandlers(), ...createBuildHandlers(h.builds) },
+  });
+  client.hello();
+  let id = 0;
+  const read = async (offset: number, length: number) => {
+    const own = ++id;
+    client.request(own, "builds.read", { build, offset, length, transfer: own });
+    return vi.waitFor(() => {
+      const reply = client.sent.find((each) => each.type === "reply" && each.id === own);
+      if (!reply) throw new Error("No reply yet");
+      return {
+        reply,
+        bytes: client.data.filter(({ transfer }) => transfer === own).map(({ bytes }) => bytes),
+      };
+    });
+  };
+  const whole = testApk();
+  const first = await read(0, 100);
+  const rest = await read(100, 1024 * 1024);
+  expect(first.reply).toMatchObject({ result: {} });
+  expect(Buffer.concat([...first.bytes, ...rest.bytes]).equals(whole)).toBe(true);
+  expect([first.bytes.length, rest.bytes.length]).toEqual([1, 1]);
+  expect(await read(whole.length, 100)).toMatchObject({
+    reply: { error: { code: "invalid_params" } },
+    bytes: [],
+  });
+  expect(await read(0, 1024 * 1024 + 1)).toMatchObject({
+    reply: { error: { code: "invalid_params" } },
+  });
+  await h.offered();
+  expect(await read(0, 100)).toMatchObject({
+    reply: { error: { code: "not_found", message: "This build is not kept any more." } },
+    bytes: [],
+  });
+});

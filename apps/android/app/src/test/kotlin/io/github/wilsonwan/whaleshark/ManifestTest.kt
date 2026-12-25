@@ -64,6 +64,15 @@ class ManifestTest {
     }
 
     @Test
+    fun anInstalledBuildCanBeSeen() {
+        val queries = manifest.getElementsByTagName("queries").item(0) as Element
+        val actions = queries.elements().filter { it.tagName == "action" }
+        assertTrue(
+            "android.intent.action.MAIN" in actions.map { it.getAttributeNS(ANDROID, "name") }
+        )
+    }
+
+    @Test
     fun onlyTheAppCanStartWatchingOrRouteTaps() {
         fun component(name: String) =
             application
@@ -78,6 +87,7 @@ class ManifestTest {
         assertEquals("activity", component("TapActivity").tagName)
         assertEquals("activity", component("WidgetSettingsActivity").tagName)
         assertEquals("receiver", component("NoticeDismissed").tagName)
+        assertEquals("receiver", component("BuildResult").tagName)
         assertEquals("receiver", component("InstallResult").tagName)
         assertEquals("receiver", component("HubWake").tagName)
         val reading = component("ReadAloudService")

@@ -15,7 +15,7 @@ import { TestClock } from "../test-sessions.ts";
 import { Devices } from "./devices.ts";
 import { DeviceRefused } from "./platform.ts";
 import { createDeviceHandlers } from "./handlers.ts";
-import { FakePlatform, pixel, roomy } from "./test-platform.ts";
+import { FakePlatform, noBuilds, pixel, roomy } from "./test-platform.ts";
 
 const picture = (time: number, isFull = false): DevicePicture => ({
   isFull,
@@ -37,7 +37,7 @@ function setup() {
     isWorking: () => true,
     ...roomy(),
   });
-  const handlers = { ...setupHandlers(), ...createDeviceHandlers(devices) };
+  const handlers = { ...setupHandlers(), ...createDeviceHandlers(devices, noBuilds) };
   const connect = () => {
     const made = setupConnection({ handlers });
     made.hello();
@@ -293,6 +293,38 @@ describe("the devices of a server", () => {
     }
     expect(client.events("devices.ended")).toEqual([{ transfer: 7, reason: "failed" }]);
   });
+});
+
+test("tools are offered, installed and cancelled through the handlers", async () => {
+  const { platform, devices, connect } = setup();
+  const client = connect();
+  expect(await client.call("devices.toolsOffer")).toMatchObject({
+    error: { message: "This computer installs no tools for devices." },
+  });
+  const asked: string[] = [];
+  const offer = { offer: "offer-1", download: 10, disk: 20, terms: "Terms" };
+  platform.setup = {
+    offer: async () => offer,
+    install: async (name) => {
+      asked.push(name);
+      if (name !== offer.offer) throw new DeviceRefused("Look at it once more.");
+    },
+    cancel: async () => void asked.push("cancel"),
+    close: async () => void asked.push("close"),
+  };
+  expect(await client.call("devices.toolsOffer")).toMatchObject({ result: offer });
+  await client.call("devices.installTools", { offer: "offer-1" });
+  expect(await client.call("devices.installTools", { offer: "offer-0" })).toMatchObject({
+    error: { message: "Look at it once more." },
+  });
+  await client.call("devices.cancelTools");
+  await client.call("devices.list", { watch: true });
+  platform.changed("missing", [], undefined, { for: "emulators" });
+  expect(client.events("devices.changed")).toEqual([
+    { tools: "missing", devices: [], setup: { for: "emulators" } },
+  ]);
+  await devices.stop();
+  expect(asked).toEqual(["offer-1", "offer-0", "cancel", "close"]);
 });
 
 test("a phone is paired and connected through the handlers, and a refusal says why", async () => {

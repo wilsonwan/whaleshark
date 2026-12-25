@@ -1,0 +1,155 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Device, DeviceList } from "@whaleshark/protocol";
+import { describe, expect, onTestFinished, test } from "vite-plus/test";
+import type { StoredBuild } from "../builds/builds.ts";
+import { TestClock } from "../test-sessions.ts";
+import { Devices } from "./devices.ts";
+import { DeviceRefused } from "./platform.ts";
+import { FakePlatform, phone, pixel, roomy, tablet } from "./test-platform.ts";
+
+const app = "com.example.pantry";
+const minute = 60_000;
+
+async function setup(...running: Device[]) {
+  const platform = new FakePlatform();
+  const emulators = platform.addEmulators(...running);
+  const clock = new TestClock();
+  const devices = new Devices({
+    ...roomy(),
+    platform,
+    clock,
+    log: () => {},
+    isWorking: () => true,
+  });
+  const folder = mkdtempSync(join(tmpdir(), "ws-opens-"));
+  const file = join(folder, "app.apk");
+  writeFileSync(file, "the app");
+  onTestFinished(async () => {
+    await devices.stop();
+    rmSync(folder, { recursive: true });
+  });
+  let last: DeviceList = { tools: "ready", devices: [] };
+  const { list } = devices.follow((next) => (last = next));
+  last = await list;
+  const build: StoredBuild = { id: "build-1", session: "one", app, size: 7, file };
+  const row = (id: string) => last.devices.find((device) => device.id === id);
+  const reaches = (id: string, state: string) =>
+    expect.poll(() => row(id)?.build?.state).toBe(state);
+  const { opens } = devices;
+  return { platform, emulators, devices, opens, clock, build, row, reaches };
+}
+
+const second: Device = { ...pixel, id: "emulator-5556", name: "Small phone" };
+
+describe("a build", () => {
+  test("is installed and opened on the emulator that runs", async () => {
+    const { opens, build, row, reaches, platform } = await setup(pixel);
+    expect(await opens.open(build)).toBe(pixel.id);
+    await reaches(pixel.id, "open");
+    expect(row(pixel.id)?.build).toEqual({ id: build.id, state: "open" });
+    expect(platform.installed.map(String)).toEqual(["the app"]);
+    expect(platform.opened).toEqual([{ app, isFresh: true }]);
+  });
+
+  test("starts an emulator when none runs, and waits until it is ready", async () => {
+    const { opens, build, row, reaches, emulators, platform } = await setup();
+    const id = await opens.open(build);
+    expect(row(id)).toMatchObject({ state: "starting", build: { state: "starting" } });
+    expect(platform.installed).toEqual([]);
+    emulators.boot(id);
+    await reaches(id, "open");
+  });
+
+  test("goes where the agent of its session works, and not where another one does", async () => {
+    const signal = new AbortController().signal;
+    const { opens, build, devices } = await setup(pixel, second);
+    const uses = (id: string, session: string) =>
+      devices.uses.run(id, session, "tap", signal, () => Promise.resolve());
+    await uses(pixel.id, "two");
+    expect(await opens.open(build)).toBe(second.id);
+    await uses(second.id, "two").catch(() => {});
+    devices.uses.giveBack(pixel.id);
+    expect(await opens.open(build, pixel.id)).toBe(pixel.id);
+  });
+
+  test("goes to a real phone only when it is named or there is nothing else", async () => {
+    const { opens, build } = await setup(phone, pixel);
+    expect(await opens.open(build)).toBe(pixel.id);
+    expect(await opens.open(build, phone.id)).toBe(phone.id);
+    const only = await setup(phone);
+    only.emulators.found = { problem: "kvm-missing" };
+    only.platform.tell();
+    expect(await only.opens.open(build)).toBe(phone.id);
+  });
+
+  test("is refused where nothing can open it", async () => {
+    const { opens, build, platform } = await setup();
+    await expect(opens.open(build, "emulator-1")).rejects.toThrow("cannot open it now");
+    platform.devices = [];
+    platform.tell();
+    await expect(opens.open(build)).rejects.toThrow("There is no device yet");
+  });
+
+  test("makes the agent wait, as the person uses the device then", async () => {
+    const { opens, build, devices, reaches, row } = await setup(pixel);
+    const signal = new AbortController().signal;
+    await devices.uses.run(pixel.id, "one", "tap", signal, () => Promise.resolve());
+    await opens.open(build);
+    await reaches(pixel.id, "open");
+    expect(row(pixel.id)?.use?.person).toEqual({});
+  });
+
+  test("tells the person why it was not installed", async () => {
+    const { opens, build, row, reaches, platform } = await setup(pixel);
+    platform.install = () => Promise.reject(new DeviceRefused("The device has too little space."));
+    await opens.open(build);
+    await reaches(pixel.id, "failed");
+    expect(row(pixel.id)?.build?.problem).toBe("The device has too little space.");
+    platform.install = () => Promise.reject(new Error("adb: 192.168.0.7 is gone"));
+    await opens.open(build);
+    await expect.poll(() => row(pixel.id)?.build?.problem).toBe("The device did not answer.");
+  });
+
+  test("fails on the emulator that did not start, or that takes too long", async () => {
+    const { opens, build, reaches, emulators, clock } = await setup();
+    const first = await opens.open(build);
+    await reaches(first, "starting");
+    emulators.end(first);
+    await reaches(tablet.id, "failed");
+    const id = await opens.open(build);
+    clock.advance(5 * minute);
+    await reaches(id, "failed");
+  });
+
+  test("waits for room, and is forgotten when the person ends the wait", async () => {
+    const { opens, build, row, devices } = await setup(pixel);
+    expect(await opens.open(build, tablet.id)).toBe(tablet.id);
+    expect(row(tablet.id)).toMatchObject({ waitsFor: pixel.id, build: { state: "starting" } });
+    await devices.starts.stop(tablet.id);
+    await expect.poll(() => row(tablet.id)?.build).toBeUndefined();
+  });
+
+  test("gives its place to the one that is opened after it", async () => {
+    const { opens, build, row, emulators, platform, reaches } = await setup();
+    const id = await opens.open(build);
+    expect(await opens.open({ ...build, id: "build-2" }, id)).toBe(id);
+    emulators.boot(id);
+    await reaches(id, "open");
+    expect(row(id)?.build?.id).toBe("build-2");
+    expect(platform.installed).toHaveLength(1);
+  });
+
+  test("is not what a device shows any more once it stopped or an agent installed another", async () => {
+    const { opens, build, row, emulators, reaches } = await setup(pixel);
+    await opens.open(build);
+    await reaches(pixel.id, "open");
+    opens.forget(pixel.id);
+    expect(row(pixel.id)?.build).toBeUndefined();
+    await opens.open(build);
+    await reaches(pixel.id, "open");
+    emulators.end(pixel.id);
+    expect(row(`avd:${pixel.name}`)?.build).toBeUndefined();
+  });
+});

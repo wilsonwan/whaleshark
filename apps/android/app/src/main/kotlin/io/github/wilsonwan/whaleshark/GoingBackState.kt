@@ -3,7 +3,9 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
 import io.github.wilsonwan.whaleshark.protocol.GoneBack
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
@@ -13,7 +15,14 @@ import io.github.wilsonwan.whaleshark.protocol.MessagePoint
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -25,6 +34,8 @@ internal class LostFilesQuestion(
 )
 
 private val listingTime = 10.seconds
+private val leavingTime = 60.seconds
+private val leavingPause = 2.seconds
 
 /** What can be done from the messages of a [session], and what was done last. */
 internal class GoingBackState(private val machine: MachineSessions, private val session: String) {
@@ -46,6 +57,7 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
         private set
 
     private var words: Draft? = null
+    private var unanswered: Job? = null
 
     suspend fun load(connection: Connected) {
         if (GOING_BACK !in connection.features) {
@@ -68,7 +80,11 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
         machine.composer?.takeIf { it.id == session }?.failure = result.displayMessage()
     }
 
-    private fun <T> call(ask: suspend (Connected) -> SessionResult<T>, done: suspend (T) -> Unit) {
+    private fun <T> call(
+        ask: suspend (Connected) -> SessionResult<T>,
+        lost: (SessionResult.Failure) -> Unit = {},
+        done: suspend (T) -> Unit,
+    ) {
         val connection = machine.connection
         if (busy || connection == null || machine.drafts.protected(key)) return
         busy = true
@@ -77,7 +93,10 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 when (val result = ask(connection)) {
-                    is SessionResult.Failure -> fail(result)
+                    is SessionResult.Failure -> {
+                        fail(result)
+                        if (result.replyLost) lost(result)
+                    }
                     is SessionResult.Success -> done(result.value)
                 }
             } finally {
@@ -90,13 +109,79 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
         undoes: Boolean,
         answer: LostFilesAnswer?,
         ask: suspend (Connected, LostFilesAnswer?) -> SessionResult<GoneBack>,
+        lost: (SessionResult.Failure) -> Unit = {},
         done: () -> Unit,
     ) {
-        call({ ask(it, answer) }) { result ->
-            val lost = result.lost
-            if (lost == null) done()
-            else question = LostFilesQuestion(undoes, lost) { change(undoes, it, ask, done) }
+        call({ ask(it, answer) }, lost) { result ->
+            val files = result.lost
+            if (files == null) {
+                stopWaiting()
+                done()
+            } else
+                question = LostFilesQuestion(undoes, files) { change(undoes, it, ask, lost, done) }
         }
+    }
+
+    /** Gives up on a reply that was lost, as a newer step decided what the conversation holds. */
+    fun stopWaiting() {
+        unanswered?.cancel()
+    }
+
+    /** The messages that are listed once [item] left, or null when it stays. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun listedWithout(item: String): Set<String>? =
+        combine(machine.link.state, machine.link.directory.activity) { state, activity ->
+                (state as? Connected)?.takeIf { activity.current }
+            }
+            .distinctUntilChanged()
+            .mapLatest { connection ->
+                connection?.let {
+                    val listed =
+                        withTimeoutOrNull(leavingTime) {
+                            var listed = listedWithout(it, item)
+                            while (listed == null) {
+                                delay(leavingPause)
+                                listed = listedWithout(it, item)
+                            }
+                            listed
+                        }
+                    Result.success(listed)
+                }
+            }
+            .filterNotNull()
+            .first()
+            .getOrNull()
+
+    private suspend fun listedWithout(connection: Connected, item: String): Set<String>? {
+        val points = machine.actions.goingBack.points(connection, session)
+        if (points !is SessionResult.Success) return null
+        val row = machine.link.directory.snapshot.value.session(session)?.data
+        val wentBack = (row as? EntityData.Session)?.wentBack != null
+        val listed = points.value.mapTo(HashSet()) { it.item }
+        return listed.takeIf { item !in it && (wentBack || it.isNotEmpty()) }
+    }
+
+    /** Whether the answer to a newer step is awaited, which may decide what the box holds. */
+    private fun newerStep() = busy || machine.drafts.outbox[key].any { it.replaces != null }
+
+    private fun takeLater(item: String, message: ItemContent.User, failure: SessionResult.Failure) {
+        val box = machine.composer?.takeIf { it.id == session }
+        stopWaiting()
+        unanswered =
+            machine.scope.launch {
+                val listed = listedWithout(item) ?: return@launch
+                snapshotFlow { machine.drafts.protected(key) || newerStep() }.first { !it }
+                val edited = machine.drafts.replaces(key)
+                if (edited != null && edited !in listed) machine.drafts.endEdit(key)
+                take(message)
+                if (box?.failure == failure.displayMessage()) box.failure = null
+            }
+    }
+
+    private fun take(message: ItemContent.User) {
+        words?.let { machine.drafts.takeBack(key, it) }
+        words = message.asDraft().also { machine.drafts.giveBack(key, it) }
+        if (machine.drafts.replaces(key) == null) moveCaret()
     }
 
     /** Takes the message and all after it out of the conversation, and its words to the box. */
@@ -105,11 +190,10 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
             undoes = false,
             null,
             { on, answer -> machine.actions.goingBack.goBack(on, session, item, answer) },
+            { takeLater(item, message, it) },
         ) {
             if (machine.drafts.replaces(key) != null) machine.drafts.dropEdit(key)
-            words?.let { machine.drafts.takeBack(key, it) }
-            words = message.asDraft().also { machine.drafts.giveBack(key, it) }
-            moveCaret()
+            take(message)
         }
     }
 

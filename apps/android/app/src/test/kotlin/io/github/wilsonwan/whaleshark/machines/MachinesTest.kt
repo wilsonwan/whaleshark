@@ -91,7 +91,7 @@ class MachinesTest {
         val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).closedAfter()
         val address = Address(server.inetAddress.hostAddress!!, server.localPort)
         val machines = machines()
-        assertEquals(2, callbacks().size)
+        assertEquals(3, callbacks().size)
         assertEquals(1, application.lifecycleCallbacks)
         machines.connections.update(listOf(MachineEntry("m", "workstation", "me", listOf(address))))
         Robolectric.buildActivity(ComponentActivity::class.java).setup()
@@ -121,6 +121,32 @@ class MachinesTest {
         assertEquals(1, changes)
         watcher.close()
         assertEquals(emptySet<NetworkCallback>(), callbacks())
+    }
+
+    @Test
+    fun aNetworkBackUnderAVpnIsAChangeUntilTheWatcherIsClosed() {
+        var changes = 0
+        var vpn = true
+        val watcher = CarryingNetworkWatcher(connectivity, { vpn }) { changes++ }
+        val callback = callbacks().single()
+        val wifi = ShadowNetwork.newInstance(1)
+        callback.onAvailable(wifi)
+        assertEquals(0, changes)
+        callback.onLost(wifi)
+        callback.onAvailable(wifi)
+        assertEquals(1, changes)
+        vpn = false
+        callback.onLost(wifi)
+        callback.onAvailable(wifi)
+        assertEquals(1, changes)
+        watcher.close()
+        assertEquals(emptySet<NetworkCallback>(), callbacks())
+    }
+
+    @Test
+    fun theNetworksUnderAVpnAreNoVpn() {
+        assertTrue(carryingNetwork.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN))
+        assertTrue(carryingNetwork.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
     }
 
     @Test

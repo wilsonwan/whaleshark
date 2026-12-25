@@ -258,6 +258,7 @@ test("a client that lists once sees exactly the offered tools on every connectio
     findPage: vi.fn(),
     readPage: vi.fn(),
     showPage: vi.fn(),
+    offerBuild: vi.fn(),
   };
   const change = vi.fn();
   const server = endpoint.serve({

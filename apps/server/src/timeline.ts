@@ -294,6 +294,7 @@ export class Timeline {
       content.kind === "user" ||
       content.kind === "agent-switch" ||
       content.kind === "page" ||
+      content.kind === "build" ||
       content.kind === "turn-end" ||
       content.kind === "request"
     ) {

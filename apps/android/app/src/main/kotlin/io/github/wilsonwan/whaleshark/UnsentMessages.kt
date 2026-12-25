@@ -222,6 +222,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
 
     private suspend fun took(place: DraftKey, message: UnsentMessage) {
         waited -= message.key
+        if (message.replaces != null) machine.goingBack(checkNotNull(place.session)).stopWaiting()
         outbox.change(place) { all -> all.filter { it.key != message.key } }
         if (message.delivery != Delivery.STEER) {
             val taken = message.copy(state = UnsentState.TAKEN)

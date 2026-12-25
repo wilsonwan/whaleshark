@@ -3,7 +3,7 @@ import { setupConnection, setupHandlers } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
 import { Devices } from "./devices.ts";
 import { createDeviceHandlers } from "./handlers.ts";
-import { FakePlatform, phone, pixel, roomy } from "./test-platform.ts";
+import { FakePlatform, noBuilds, phone, pixel, roomy } from "./test-platform.ts";
 
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -20,7 +20,7 @@ async function setup() {
   });
   onTestFinished(() => devices.stop());
   const made = setupConnection({
-    handlers: { ...setupHandlers(), ...createDeviceHandlers(devices) },
+    handlers: { ...setupHandlers(), ...createDeviceHandlers(devices, noBuilds) },
   });
   made.hello();
   let id = 0;

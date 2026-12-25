@@ -203,7 +203,9 @@ export class AgentDevices {
       return await this.#use(call, "install", async (device) => {
         call.check();
         const bytes = handle.createReadStream({ start: 0, end: info.size - 1, autoClose: false });
-        await this.#options.devices.platform.install(device.id, bytes, info.size, call.signal);
+        const { platform, opens } = this.#options.devices;
+        await platform.install(device.id, bytes, info.size, call.signal);
+        opens.forget(device.id);
         return { device, file: basename(file) };
       });
     } finally {

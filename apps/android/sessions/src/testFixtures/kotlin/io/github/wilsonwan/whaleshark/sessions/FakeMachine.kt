@@ -274,6 +274,7 @@ class FakeMachine(
     val files = ScriptedFiles()
     val terminals = ScriptedTerminals(this)
     val devices = ScriptedDevices(this)
+    val builds = ScriptedBuilds(this)
     val usage = ScriptedUsage()
     val schedules = ScriptedSchedules()
     val forge by lazy { ScriptedForge() }
@@ -351,6 +352,14 @@ class FakeMachine(
     /** Also answers [method], as a part of the server that no session needs. */
     fun answers(method: String, answer: (params: JsonObject) -> JsonObject) {
         more[method] = answer
+    }
+
+    private val before = mutableMapOf<String, suspend (params: JsonObject) -> ReplyError?>()
+
+    /** Answers [method] with nothing or an error, after what [send] sent before that. */
+    fun sends(method: String, send: suspend (params: JsonObject) -> ReplyError?) {
+        before[method] = send
+        answers(method) { JsonObject(emptyMap()) }
     }
 
     /** Gives the server the `saved-settings` feature. */
@@ -500,8 +509,13 @@ class FakeMachine(
                             scope.launch {
                                 stall?.await()
                                 if (peer !== client) return@launch
+                                val problem =
+                                    error
+                                        ?: before[message.method]?.invoke(
+                                            recorded.params.jsonObject
+                                        )
                                 val reply =
-                                    if (error != null) Reply.Failure(recorded.id, error)
+                                    if (problem != null) Reply.Failure(recorded.id, problem)
                                     else respond(recorded)
                                 if (gate == null) client.receive(encodeMessage(reply))
                                 else

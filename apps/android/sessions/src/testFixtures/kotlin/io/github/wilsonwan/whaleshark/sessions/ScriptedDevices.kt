@@ -53,11 +53,17 @@ class ScriptedDevices(private val machine: FakeMachine) {
         put("devices", JsonArray(rows.values.toList()))
     }
 
-    fun add(id: String, name: String, state: String = "ready", mark: String? = null) {
+    fun add(
+        id: String,
+        name: String,
+        state: String = "ready",
+        mark: String? = null,
+        kind: String = "emulator",
+    ) {
         rows[id] = buildJsonObject {
             put("id", id)
             put("name", name)
-            put("kind", "emulator")
+            put("kind", kind)
             put("platform", "android")
             put("version", "17")
             put("state", state)
@@ -85,6 +91,13 @@ class ScriptedDevices(private val machine: FakeMachine) {
 
     suspend fun becomes(id: String, state: String) {
         rows[id] = JsonObject(rows.getValue(id) + ("state" to JsonPrimitive(state)))
+        tell()
+    }
+
+    /** Says how far the [build] is that a person opened on the device [id]. */
+    suspend fun has(id: String, state: String, build: JsonObject) {
+        val row = rows.getValue(id) + ("state" to JsonPrimitive(state)) + ("build" to build)
+        rows[id] = JsonObject(row)
         tell()
     }
 

@@ -15,7 +15,7 @@ import { bestMatches } from "./files-find-match.ts";
 import { locate } from "./files-locate.ts";
 import { readImageFile, type ImagePage, type ImageStart } from "./images.ts";
 import { listFolder } from "./files-list.ts";
-import { readFile, readHtmlFile } from "./files-read.ts";
+import { readBuildFile, readFile, readHtmlFile } from "./files-read.ts";
 import { searchFolder, searchTimedOutMessage, searchTimeLimitMs } from "./files-search.ts";
 import { systemFiles, type FilesSystem } from "./files-system.ts";
 import type { RunGit } from "./git-run.ts";
@@ -25,6 +25,7 @@ import type { SessionClock } from "./timeline.ts";
 
 export const maxRunningFileCalls = 8;
 const maxWaitingFileCalls = 64;
+const buildTimeLimitMs = 60_000;
 
 export interface FilesOptions {
   dataDir: string;
@@ -42,7 +43,8 @@ type FilesMethod =
   | "files.search"
   | "files.find"
   | "files.locate"
-  | "show_page";
+  | "show_page"
+  | "device_offer_build";
 
 interface CallSettings {
   timeLimitMs: number;
@@ -164,6 +166,26 @@ export class Files {
         signal,
       },
       (call) => readHtmlFile(call, path),
+    );
+  }
+
+  /** Gives the bytes of an app's file in the session's folder to `keep`. */
+  readBuild<T>(
+    session: string,
+    path: string,
+    signal: AbortSignal,
+    keep: (size: number, pieces: AsyncIterable<Buffer>) => Promise<T>,
+  ): Promise<T> {
+    return this.#call(
+      "device_offer_build",
+      { session },
+      {
+        timeLimitMs: buildTimeLimitMs,
+        timedOutMessage: "The file took longer than a minute to read.",
+        unloggedCode: errorCode.notFound,
+        signal,
+      },
+      (call) => readBuildFile(call, path, keep),
     );
   }
 

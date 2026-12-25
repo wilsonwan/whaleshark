@@ -3190,6 +3190,18 @@ const pageItem = {
   versions: page.versions,
 };
 
+const buildItem = {
+  ...envelope(77, 77),
+  kind: "build",
+  build: "build-1",
+  name: "Pantry",
+  about: "Quick add",
+  platform: "android",
+  app: "com.example.pantry",
+  size: 14_680_064,
+  state: "ready",
+};
+
 const moveToWorktree = {
   params: [{ session: sessionId, branch: "ws/fix-login", hint: "Fix login" }],
   result: [
@@ -3669,6 +3681,7 @@ export const itemExamples: readonly unknown[] = [
     tokensAfter: null,
   },
   pageItem,
+  buildItem,
   {
     ...envelope(78),
     kind: "turn-end",
@@ -5293,6 +5306,7 @@ const shownDevices = [
     kind: "emulator",
     platform: "android",
     state: "starting",
+    build: { id: "build-1", state: "starting" },
   },
   {
     id: "avd:Tall_phone",
@@ -5348,6 +5362,11 @@ const shownDevices = [
     state: "ready",
     connection: "cable",
     isTablet: true,
+    build: {
+      id: "build-1",
+      state: "failed",
+      problem: "The device has too little space left.",
+    },
   },
   {
     id: "phone-0f1e2d3c4b",
@@ -5372,6 +5391,24 @@ const deviceLists = [
     devices: [],
     emulators: { atOnce: 3, memory: 8589934592, problem: "kvm-closed", isSlow: true },
   },
+  { tools: "missing", devices: [], setup: { for: "emulators" } },
+  {
+    tools: "missing",
+    devices: [],
+    setup: {
+      for: "emulators",
+      progress: { received: 966367641, total: 2869048886, secondsLeft: 240 },
+    },
+  },
+  {
+    tools: "ready",
+    devices: [],
+    setup: {
+      for: "phones",
+      progress: { received: 9571024, total: 9571024, isUnpacking: true },
+    },
+  },
+  { tools: "missing", devices: [], setup: { for: "phones", problem: "The disk is full." } },
 ];
 const deviceEndings = [
   { transfer: 2147483650, reason: "gone" },
@@ -5416,7 +5453,28 @@ const deviceExamples = {
     result: [{ state: "connected" }, { state: "paired" }, { state: "not-found" }],
   },
   "devices.connect": { params: [{ address: "192.168.0.7:41235" }], result: [{}] },
+  "devices.openBuild": {
+    params: [{ build: buildItem.build }, { build: buildItem.build, device: "emulator-5554" }],
+    result: [{ device: "emulator-5554" }],
+  },
   "devices.detach": { params: [{ transfer: 2147483650 }], result: [{}] },
+  "devices.toolsOffer": {
+    params: [{}],
+    result: [
+      {
+        offer: "5d41402abc4b2a76",
+        download: 2869048886,
+        disk: 10041671101,
+        terms: "Terms and Conditions\n\nThis is the licence.",
+      },
+    ],
+  },
+  "devices.installTools": { params: [{ offer: "5d41402abc4b2a76" }], result: [{}] },
+  "devices.cancelTools": { params: [{}], result: [{}] },
+  "builds.read": {
+    params: [{ build: buildItem.build, offset: 1048576, length: 262144, transfer: 2147483651 }],
+    result: [{}],
+  },
 };
 const recordTrace = "4bf92f3577b34da6a3ce929d0e0e4736";
 const recordExamples = {

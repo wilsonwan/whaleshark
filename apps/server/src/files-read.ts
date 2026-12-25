@@ -1,6 +1,7 @@
 import {
   errorCode,
   isGitPath,
+  maxBuildBytes,
   maxFilePageBytes,
   maxPageHtmlBytes,
   type FileContent,
@@ -14,6 +15,7 @@ import { MethodError } from "./method-error.ts";
 
 const maxCharacterBytes = 4;
 const newline = 0x0a;
+const buildPieceBytes = 4 * 1024 * 1024;
 
 const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -90,6 +92,29 @@ export async function readHtmlFile(call: FileCall, path: string): Promise<string
     } catch {
       throw new MethodError(errorCode.invalidParams, "The page must be valid UTF-8.");
     }
+  });
+}
+
+/** Reads the file of an app for Android piece by piece, each before the next one is asked for. */
+export async function readBuildFile<T>(
+  call: FileCall,
+  path: string,
+  keep: (size: number, pieces: AsyncIterable<Buffer>) => Promise<T>,
+): Promise<T> {
+  if (!isGitPath(path)) throw outsideFolder();
+  return withFile(call, path, (file, stat) => {
+    if (stat.size > maxBuildBytes)
+      throw new MethodError(errorCode.invalidParams, "A build is at most 1 GiB.");
+    const size = Number(stat.size);
+    async function* pieces() {
+      for (let from = 0; from < size;) {
+        const piece = await readBytes(call, file, from, Math.min(buildPieceBytes, size - from));
+        if (!piece.length) return;
+        from += piece.length;
+        yield piece;
+      }
+    }
+    return keep(size, pieces());
   });
 }
 

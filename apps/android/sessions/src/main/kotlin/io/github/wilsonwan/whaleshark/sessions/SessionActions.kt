@@ -202,6 +202,7 @@ class SessionActions(
     val readAloud = ReadAloudCalls(client, dispatcher)
     val terminals = TerminalCalls(client, dispatcher)
     val devices = DeviceCalls(client, dispatcher, terminals::transfer)
+    val builds = BuildCalls(client, dispatcher, terminals::transfer)
     val sideChats = SideChatCalls(client, dispatcher)
     val goingBack = GoingBackCalls(client, dispatcher)
     private val timelines = Timelines(client, owner, dispatcher, random, log)

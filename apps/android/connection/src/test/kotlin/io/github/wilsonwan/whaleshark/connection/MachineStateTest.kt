@@ -274,7 +274,7 @@ class MachineStateTest {
     }
 
     @Test
-    fun aNetworkChangeEndsAWaitAndAnyAttemptItMeets() = phoneTest { phone ->
+    fun aNetworkChangeEndsAWaitAndTheAttemptItMeetsAndShortensTheNextWaits() = phoneTest { phone ->
         val machine = phone.machine()
         machine.start()
         repeat(6) {
@@ -283,15 +283,40 @@ class MachineStateTest {
             phone.noAttempt()
             machine.networkChanged()
         }
-        val attempt = phone.attemptNow()
+        phone.attemptNow()
         machine.networkChanged()
         phone.settle()
-        phone.noAttempt()
-        attempt.end(notFound)
+        assertEquals(1, phone.running)
         phone.attemptNow().end(notFound)
         phone.settle()
-        assertEquals(NOW + 30_000, (machine.state.value as MachineState.Failed).nextAttemptAt)
-        phone.attemptAfter(30.seconds)
+        assertEquals(NOW + 1_000, (machine.state.value as MachineState.Failed).nextAttemptAt)
+        phone.attemptAfter(1.seconds)
+    }
+
+    @Test
+    fun aNetworkChangeLeavesTheAttemptOfThePersonAloneAndFollowsItAtOnce() = phoneTest { phone ->
+        val machine = phone.machine()
+        machine.connect()
+        val attempt = phone.next()
+        machine.networkChanged()
+        delay(5.seconds)
+        phone.noAttempt()
+        attempt.end(notFound)
+        assertEquals(false, phone.attemptNow().person)
+    }
+
+    @Test
+    fun comingToTheForegroundReplacesOnlyAnAttemptThatTakesLong() = phoneTest { phone ->
+        val machine = phone.machine()
+        machine.start()
+        phone.next()
+        machine.foreground()
+        delay(1.seconds)
+        phone.noAttempt()
+        delay(2.seconds)
+        machine.foreground()
+        phone.attemptNow()
+        assertEquals(1, phone.running)
     }
 
     @Test
@@ -307,13 +332,17 @@ class MachineStateTest {
         phone.settle()
         repeat(5) { machine.foreground() }
         attempt = phone.attemptAfter(2.seconds)
+        for (wait in waits.take(4)) {
+            attempt.end(notFound)
+            attempt = phone.attemptAfter(wait.seconds)
+        }
         attempt.end(notFound)
         delay(10.seconds)
         phone.noAttempt()
         machine.foreground()
         phone.attemptNow().end(notFound)
         phone.settle()
-        phone.attemptAfter(30.seconds)
+        phone.attemptAfter(1.seconds)
     }
 
     @Test

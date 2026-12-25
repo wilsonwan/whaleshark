@@ -279,7 +279,7 @@ class MachineRacesTest {
     @Test
     fun aConnectionMadeDuringANetworkChangeIsChecked() = phoneTest { phone ->
         val machine = phone.machine()
-        machine.start()
+        machine.connect()
         val attempt = phone.attempts.receive()
         machine.networkChanged()
         phone.settle()

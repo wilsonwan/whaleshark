@@ -329,12 +329,50 @@ started stops when nobody has used or watched it for 30 minutes, or when another
 Those that were started here also stop with the server.
 
 Press **New emulator** for one of a size, a version of Android and an amount of memory that you
-choose. The list has the versions whose system images are in the Android SDK of that computer. The
+choose. The list has the versions whose system images are on that computer. The
 button beside such an emulator opens its settings, where you can also delete it. Another version of
 Android begins empty: the apps and data on it are deleted.
 
 Emulators need a computer with macOS, or with Linux and an Intel or AMD processor. If Linux keeps them
 locked, the list shows the command that unlocks them.
+
+### Install the Android tools
+
+A computer needs Google's tools for Android, which come with Android Studio. If it has none, Whaleshark
+installs them for you:
+
+1. Open the tools pane and choose **Device**. It says how much there is to download and how much space
+   it takes on the disk.
+2. Press **Read Google's terms** if you want to read them first.
+3. Press **Accept and install**. The rest goes on by itself, also when you close the app. A first
+   emulator is then in the list, and you press **Start** beside it.
+
+A download that was interrupted goes on where it stopped. When the computer already has a part of the
+tools, only what is missing is offered, under **New emulator** in the list. A computer that cannot run
+emulators gets only the small program that reaches phones.
+
+Everything goes into the folder `~/.whaleshark/android` on that computer. Whaleshark never changes an
+Android Studio that is there, and uses its tools first. To remove the tools again, delete the emulators
+that you made here, and then that folder.
+
+### Try a build
+
+Ask the agent for a build that you can try. When it has built the app, its reply shows a card with the
+name of the app. An agent can also offer a build by itself when something is ready for you. Nothing
+opens until you choose it.
+
+1. Press **Open here**. Whaleshark installs the app on an emulator and opens it beside the
+   conversation. It takes the emulator that runs, or starts one.
+2. The arrow beside the button lists the devices that can open it, also your own phone when it is
+   connected. Choose one of them.
+3. While the app is open, **Show** brings you back to it.
+
+In the phone app, **Install on this phone** brings the app to the phone itself. Android asks before it
+installs it, and the first time also whether Whaleshark may install apps. Google may offer to scan an
+app that it has not seen before. After **Open here** on a narrow screen, press **Show** to see the app.
+
+The card keeps the app as it was when the agent offered it. When the agent offers a newer build of the
+same app, use the newer card.
 
 ### Your own phone
 

@@ -1,7 +1,8 @@
 import { useState } from "react";
-import type { Device, DeviceList, DeviceUse } from "@whaleshark/protocol";
+import type { Device, DeviceList, DeviceSetup, DeviceUse } from "@whaleshark/protocol";
 import { Plus, SlidersHorizontal, Smartphone, Tablet } from "lucide-react";
 import { TitleText, type Session } from "../sessions";
+import { Dialog } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { Row } from "../ui/Row";
@@ -11,6 +12,7 @@ import { EmulatorLimit, EmulatorsProblem } from "./Emulators";
 import type { DevicePort } from "./source";
 import { useDeviceUser, type DeviceUser } from "./use";
 import { ConnectPhone } from "./ConnectPhone";
+import { ToolsOffer, ToolsProgress } from "./ToolsSetup";
 import { placeOf } from "./words";
 
 const stateWords: Record<Exclude<Device["state"], "ready" | "unauthorized">, string> = {
@@ -37,6 +39,81 @@ function Nothing({ title, hint }: { title: string; hint?: string }) {
       <p>{title}</p>
       {hint && <p className="text-small text-muted">{hint}</p>}
     </div>
+  );
+}
+
+/** What stands in place of a list, as long as the computer has no tools for devices. */
+function NoTools({
+  port,
+  list: { emulators, setup },
+  computer,
+  canSetUp,
+}: {
+  port: DevicePort;
+  list: DeviceList;
+  computer: string;
+  canSetUp: boolean;
+}) {
+  if (setup?.progress)
+    return (
+      <div className="m-auto w-full max-w-120 p-4">
+        <ToolsProgress port={port} progress={setup.progress} />
+      </div>
+    );
+  const problem = emulators?.problem;
+  const title = `There are no Android tools on ${computer} yet`;
+  if (!setup)
+    return (
+      <Nothing
+        title={title}
+        {...(canSetUp && { hint: "Google has none for this kind of computer." })}
+      />
+    );
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-auto p-2">
+      {problem && <EmulatorsProblem problem={problem} computer={computer} />}
+      <div className="m-auto flex max-w-90 flex-col items-center gap-2 p-4">
+        <Smartphone aria-hidden className="size-8 stroke-[1.5] text-muted" />
+        <p className="text-center">{title}</p>
+        <ToolsOffer port={port} setup={setup} computer={computer} />
+      </div>
+    </div>
+  );
+}
+
+/** Stands for the first emulator where only what runs it is missing. */
+function EmulatorTools({
+  port,
+  setup,
+  computer,
+}: {
+  port: DevicePort;
+  setup: DeviceSetup;
+  computer: string;
+}) {
+  const [isOpen, setOpen] = useState(false);
+  if (setup.progress) return <ToolsProgress port={port} progress={setup.progress} />;
+  return (
+    <>
+      <Row
+        className="min-h-13"
+        icon={<Plus aria-hidden />}
+        title="New emulator"
+        detail={
+          setup.problem ? (
+            <span className="text-error">{setup.problem}</span>
+          ) : (
+            "Needs Google’s tools first"
+          )
+        }
+        onClick={() => setOpen(true)}
+      />
+      <Dialog title="Install the Android tools" open={isOpen} onOpenChange={setOpen}>
+        <div className="pb-3">
+          <ToolsOffer port={port} setup={setup} computer={computer} />
+        </div>
+      </Dialog>
+    </>
   );
 }
 
@@ -170,6 +247,7 @@ export function DeviceRows({
   computer,
   hasPhones,
   canPair,
+  canSetUp,
   choose,
 }: {
   port: DevicePort;
@@ -179,6 +257,8 @@ export function DeviceRows({
   /** Whether the server lists real phones. */
   hasPhones: boolean;
   canPair: boolean;
+  /** Whether the server installs what is missing. */
+  canSetUp: boolean;
   choose: (device: string) => void;
 }) {
   const userOf = useDeviceUser(session);
@@ -186,13 +266,12 @@ export function DeviceRows({
   const edit = (id?: string) =>
     setForm((last) => ({ number: (last?.number ?? 0) + 1, isOpen: true, ...(id && { id }) }));
   const edited = useLastFound(list.devices, form?.id);
-  const { tools, devices, emulators } = list;
-  if (tools === "missing")
-    return <Nothing title={`There are no Android tools on ${computer} yet`} />;
+  const { tools, devices, emulators, setup } = list;
+  if (tools === "missing") return <NoTools {...{ port, list, computer, canSetUp }} />;
   if (tools === "failed")
     return <Nothing title={`The Android tools on ${computer} do not answer`} />;
   const canMake = !emulators?.problem && (emulators?.versions?.length ?? 0) > 0;
-  const isEmpty = !devices.length && !emulators?.problem && !canMake;
+  const isEmpty = !devices.length && !emulators?.problem && !canMake && !setup;
   const nothing =
     isEmpty &&
     (emulators ? (
@@ -230,6 +309,7 @@ export function DeviceRows({
           onClick={() => edit()}
         />
       )}
+      {!canMake && setup && <EmulatorTools port={port} setup={setup} computer={computer} />}
       {hasPhones && <ConnectPhone port={port} computer={computer} canPair={canPair} />}
       {form && (
         <EmulatorDialog

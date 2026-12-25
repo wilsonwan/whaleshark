@@ -29,6 +29,11 @@
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" />
         </intent>
+        <!-- Android hides an app also from the one that installed it. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application
@@ -92,6 +97,7 @@
             android:targetActivity=".TapActivity" />
         <receiver android:name=".NoticeDismissed" android:exported="false" />
         <receiver android:name=".InstallResult" android:exported="false" />
+        <receiver android:name=".BuildResult" android:exported="false" />
         <receiver android:name=".HubWake" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
