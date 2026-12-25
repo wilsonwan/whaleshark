@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { agentRunning } from "../sessions/current";
 import {
+  ready,
   useSource,
   useSourceState,
   type SessionSource,
@@ -19,7 +20,7 @@ export const activeSubagent = (session: Session) => agentRunning(session) || ses
 interface Search {
   view: FeedView;
   failed: boolean;
-  looks: number;
+  searching: boolean;
 }
 
 interface SharedSearch {
@@ -30,43 +31,57 @@ interface SharedSearch {
   listeners: Set<() => void>;
   lookFurther(): void;
   retry(): void;
+  close(): void;
 }
 
 const searches = new WeakMap<SessionSource, Map<string, SharedSearch>>();
 
 function startSearch(source: SessionSource, session: string): SharedSearch {
   const feed = openFeed(source, session);
+  let searchEnd: number | undefined;
   const shared: SharedSearch = {
     feed,
-    search: { view: feed.getView(), failed: false, looks: 1 },
+    search: { view: emptyView, failed: false, searching: true },
     users: 0,
     asked: undefined,
     listeners: new Set(),
     lookFurther() {
-      update(shared.search.looks + 1);
+      searchEnd = feed.getView().timeline.from - 1;
+      update();
+    },
+    close() {
+      unsubscribe();
+      feed.close();
     },
     retry() {
       shared.asked = undefined;
-      update(shared.search.looks);
+      update();
     },
   };
-  function update(looks: number) {
+  function update() {
     const view = feed.getView();
     const { timeline, loadingOlder } = view;
-    const due =
-      timeline.items.length < looks * itemsPerLook &&
-      timeline.loaded &&
-      timeline.hasOlder &&
-      !loadingOlder;
-    if (due && shared.asked !== timeline.from) {
+    const online = ready(source.getConnection());
+    if (!online || view.reloads !== shared.search.view.reloads) shared.asked = undefined;
+    searchEnd ??= timeline.items.at(-1)?.seq;
+    const lastInBatch = timeline.items[itemsPerLook - 1];
+    const searching =
+      !timeline.loaded ||
+      (timeline.hasOlder &&
+        (!lastInBatch || searchEnd === undefined || lastInBatch.seq > searchEnd));
+    const due = online && searching && timeline.loaded && !loadingOlder;
+    const failed = due && shared.asked === timeline.from;
+    shared.search = { view, failed, searching: searching && !failed };
+    if (due && !failed) {
       shared.asked = timeline.from;
       feed.loadOlder();
       if (feed.getView() !== view) return;
     }
-    shared.search = { view, failed: due && shared.asked === timeline.from, looks };
     for (const listener of shared.listeners) listener();
   }
-  feed.subscribe(() => update(shared.search.looks));
+  const unsubscribe = source.subscribeConnection(update);
+  feed.subscribe(update);
+  update();
   return shared;
 }
 
@@ -80,7 +95,7 @@ function join(source: SessionSource, session: string) {
   const leave = () => {
     shared.users--;
     if (shared.users > 0) return;
-    shared.feed.close();
+    shared.close();
     shared.listeners.clear();
     sessions.delete(session);
   };
@@ -121,7 +136,6 @@ export function useSubagents(session: Session) {
   const view = current?.search.view ?? emptyView;
   const { timeline } = view;
   const failed = current?.search.failed ?? false;
-  const looks = current?.search.looks ?? 1;
   const children = runningFirst(
     byLastActivity(families(state?.sessions).descendants.get(session.id) ?? []),
     activeSubagent,
@@ -138,9 +152,7 @@ export function useSubagents(session: Session) {
     reloads: view.reloads,
     hasOlder: timeline.hasOlder,
     failed,
-    searching:
-      !timeline.loaded ||
-      (timeline.hasOlder && timeline.items.length < looks * itemsPerLook && !failed),
+    searching: current?.search.searching ?? true,
     retry: () => current?.shared.retry(),
     lookFurther: () => current?.shared.lookFurther(),
   };

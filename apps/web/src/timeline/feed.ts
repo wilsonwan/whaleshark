@@ -4,7 +4,7 @@ import { outcomeLabels, pageSize, type TimelineItem, type TimelinePage } from ".
 
 /*
   It subscribes to the live stream first and then fetches the newest page, unless the source still
-  holds it, so nothing written in between is lost. Versions from the stream are merged at most once per animation frame.
+  holds it, so nothing written in between is lost.
 */
 
 export interface FeedView {
@@ -15,7 +15,7 @@ export interface FeedView {
 
 export interface Feed {
   getView(): FeedView;
-  /** Includes revisions waiting for the next animation frame. */
+  /** Includes revisions waiting to be merged. */
   latest(id: string): TimelineItem | undefined;
   subscribe(listener: () => void): () => void;
   /** Fetches the page before the oldest loaded item, unless one is running or none is older. */
@@ -40,8 +40,37 @@ export interface FeedOptions {
 const pagesAtOnce = 8;
 
 function animationFrame(callback: () => void) {
-  const id = requestAnimationFrame(callback);
-  return () => cancelAnimationFrame(id);
+  const cancel = () => {
+    cancelAnimationFrame(id);
+    clearTimeout(timer);
+  };
+  const run = () => {
+    cancel();
+    callback();
+  };
+  const id = requestAnimationFrame(run);
+  const timer = setTimeout(run, 100);
+  return cancel;
+}
+
+function announcement(item: TimelineItem, previous?: TimelineItem) {
+  if (
+    item.kind === "agent" &&
+    !item.streaming &&
+    (!previous || previous.kind !== "agent" || previous.streaming)
+  ) {
+    return `${item.author} replied`;
+  } else if (item.kind === "turn-end" && !previous) {
+    return outcomeLabels[item.outcome];
+  } else if (
+    item.kind === "tool" &&
+    item.tool.kind === "command" &&
+    item.status === "failed" &&
+    (!previous || previous.kind !== "tool" || previous.status !== "failed")
+  ) {
+    return "Command failed";
+  }
+  return null;
 }
 
 export function announcements(
@@ -54,23 +83,7 @@ export function announcements(
     if (said.has(item.id)) continue;
     const previous = before.get(item.id);
     if (previous && previous.rev >= item.rev) continue;
-    let text: string | null = null;
-    if (
-      item.kind === "agent" &&
-      !item.streaming &&
-      (!previous || previous.kind !== "agent" || previous.streaming)
-    ) {
-      text = `${item.author} replied`;
-    } else if (item.kind === "turn-end" && !previous) {
-      text = outcomeLabels[item.outcome];
-    } else if (
-      item.kind === "tool" &&
-      item.tool.kind === "command" &&
-      item.status === "failed" &&
-      (!previous || previous.kind !== "tool" || previous.status !== "failed")
-    ) {
-      text = "Command failed";
-    }
+    const text = announcement(item, previous);
     if (text) {
       said.add(item.id);
       texts.push(text);
@@ -86,7 +99,8 @@ export function openFeed(
 ): Feed {
   let view: FeedView = { timeline: emptyTimeline, loadingOlder: false, reloads: 0 };
   let closed = false;
-  let queue: TimelineItem[] = [];
+  const queue = new Map<string, TimelineItem>();
+  const notices = new Map<string, TimelineItem>();
   let cancelFrame: (() => void) | null = null;
   const listeners = new Set<() => void>();
 
@@ -98,12 +112,13 @@ export function openFeed(
 
   function flush() {
     cancelFrame = null;
-    const received = queue;
-    queue = [];
-    const before = view.timeline.versions;
+    const received = [...queue.values()];
+    queue.clear();
+    const texts = announcements(view.timeline.versions, [...notices.values()]);
+    notices.clear();
     const timeline = mergeTimeline(view.timeline, received);
     if (timeline !== view.timeline) set({ ...view, timeline });
-    if (announce) for (const text of announcements(before, received)) announce(text);
+    if (announce) for (const text of texts) announce(text);
   }
 
   function hold(page: TimelinePage) {
@@ -114,13 +129,19 @@ export function openFeed(
   const unsubscribe = source.subscribeTimeline(session, {
     item(item) {
       if (closed) return;
-      queue.push(item);
+      const pending = queue.get(item.id);
+      if (!pending || pending.rev < item.rev) queue.set(item.id, item);
+      if (announce && announcement(item)) {
+        const notice = notices.get(item.id);
+        if (!notice || notice.rev < item.rev) notices.set(item.id, item);
+      }
       cancelFrame ??= frame(flush);
     },
     held: hold,
     reload(page) {
       if (closed) return;
-      queue = [];
+      queue.clear();
+      notices.clear();
       cancelFrame?.();
       cancelFrame = null;
       set({
@@ -188,11 +209,9 @@ export function openFeed(
   return {
     getView: () => view,
     latest(id) {
-      let latest = view.timeline.versions.get(id);
-      for (const item of queue) {
-        if (item.id === id && (!latest || item.rev > latest.rev)) latest = item;
-      }
-      return latest;
+      const held = view.timeline.versions.get(id);
+      const pending = queue.get(id);
+      return pending && (!held || pending.rev > held.rev) ? pending : held;
     },
     subscribe(listener) {
       listeners.add(listener);
@@ -224,6 +243,8 @@ export function openFeed(
     close() {
       closed = true;
       unsubscribe();
+      queue.clear();
+      notices.clear();
       cancelFrame?.();
       listeners.clear();
     },

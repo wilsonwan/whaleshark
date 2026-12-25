@@ -314,3 +314,47 @@ describe("announcements", () => {
     expect(announcements(new Map([["i2", done]]), [done])).toEqual([]);
   });
 });
+
+test("a suspended frame only has to read the newest revision per item", () => {
+  const { source, listener } = heldSource();
+  const frames = manualFrames();
+  const announce = vi.fn();
+  const feed = openFeed(source, "a", { frame: frames.frame, announce });
+  const read = new Set<number>();
+  for (let rev = 1; rev <= 2000; rev++) {
+    listener().item({
+      ...agentItem(1, "Reply", { rev, streaming: true }),
+      get id() {
+        read.add(rev);
+        return "i1";
+      },
+    });
+  }
+  read.clear();
+  expect(feed.latest("i1")?.rev).toBe(2000);
+  frames.run();
+  expect(read.size).toBeLessThanOrEqual(1);
+  listener().item(agentItem(1, "Done", { rev: 2001 }));
+  listener().item(agentItem(1, "Again", { rev: 2002, streaming: true }));
+  frames.run();
+  expect(announce.mock.calls).toEqual([["Claude Code replied"]]);
+  expect(feed.latest("i1")?.rev).toBe(2002);
+  feed.close();
+});
+
+test("a stalled animation frame still delivers the pending items", () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("requestAnimationFrame", () => 1);
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  try {
+    const { source, listener } = heldSource();
+    const feed = openFeed(source, "a");
+    listener().item(userItem(1));
+    vi.advanceTimersByTime(1000);
+    expect(feed.getView().timeline.versions.get("i1")).toEqual(userItem(1));
+    feed.close();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
