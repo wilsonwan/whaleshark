@@ -249,7 +249,9 @@ internal class Notices(
                     extras.getString("epoch").orEmpty(),
                     extras.getCharSequence(Notification.EXTRA_TITLE).toString(),
                     extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
-                    extras.getString("asked"),
+                    extras.getString("asked")
+                        ?: if (notice.subject.change) null
+                        else extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
                     extras.getString("hub")?.let { FromHub(it, 0, null) },
                     extras.getStringArray("computers").orEmpty().toList(),
                 )
@@ -404,8 +406,10 @@ internal class Notices(
             row.state == SessionState.WORKING ||
                 (row.request != null && row.request?.id == notice.request?.id)
         over = if (goesOn) null else over ?: elapsed()
-        return over?.let { elapsed() - it >= RESULT_GRACE } == true
+        return resultWaitExpired()
     }
+
+    private fun Child.resultWaitExpired() = over?.let { elapsed() - it >= RESULT_GRACE } == true
 
     private fun step(row: EntityData.Session?) =
         row?.line
@@ -449,7 +453,7 @@ internal class Notices(
         summary()
     }
 
-    /** When [reconcile] has to be called again, although nothing came from a computer. */
+    /** When the next wait for a result ends, even if the computer is offline. */
     val due
         get() = children.values.mapNotNull { it.over?.plus(RESULT_GRACE) }.minOrNull()
 
@@ -457,9 +461,8 @@ internal class Notices(
     val running
         get() = children.filterValues { it.works || it.notice.cause == "needs-you" }.keys.toSet()
 
-    /** Nothing tells how the work goes on any other machine. */
     fun retainWork(machines: Set<String>) = remove { key, child ->
-        child.works && key.machine !in machines
+        child.works && (key.machine !in machines || child.resultWaitExpired())
     }
 
     private fun Child.isOver(directory: DirectorySnapshot) =
@@ -604,7 +607,9 @@ internal class Notices(
 
     /** Leaves out what was asked and how answers start, as the person wants from now on. */
     fun hideTexts() {
-        for ((key, child) in children.toMap()) if (child.ending != null) hideText(key, child)
+        for ((key, child) in children.toMap()) {
+            if (child.ending != null && child.notice.cause != "device-let-in") hideText(key, child)
+        }
     }
 
     private fun hideText(key: NoticeDestination, child: Child) {
@@ -620,6 +625,7 @@ internal class Notices(
                 computers = child.computers,
             )
         plain.listed = child.listed
+        plain.over = child.over
         child.actions?.cancel()
         children[key] = plain
         render(key, plain)

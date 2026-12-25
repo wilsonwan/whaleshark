@@ -3,8 +3,8 @@ package io.github.wilsonwan.whaleshark
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -95,8 +95,10 @@ internal fun ChangesPage(
             ?: if (history) "Commits" else changes.status?.repository?.title() ?: "Changes",
         back,
         Modifier.testTag("changes-page"),
-        menu = reviewMenu(changes, list) { close(null) } + comparisonMenu(changes) +
-            if (history) emptyList() else gitMenu(changes),
+        menu =
+            reviewMenu(changes, list) { close(null) } +
+                comparisonMenu(changes) +
+                if (history) emptyList() else gitMenu(changes),
         actions = listOfNotNull(links),
         detail = {
             val total = changes.total
@@ -132,9 +134,10 @@ private fun comparisonMenu(changes: SessionChanges): List<MenuEntry> {
         if (changes.selected == null && changes.history) null
         else MenuEntry("Commits", LineIcons.history, tag = "changes-commits") { changes.browse() },
         if (!changes.history) null
-        else MenuEntry("Not committed", LineIcons.gitBranch, tag = "changes-working") {
-            changes.leaveHistory()
-        },
+        else
+            MenuEntry("Not committed", LineIcons.gitBranch, tag = "changes-working") {
+                changes.leaveHistory()
+            },
     )
 }
 
@@ -155,7 +158,10 @@ private fun ColumnScope.CommitList(
     ) {
         if (selected != null) {
             item {
-                Caption(fileLabel(selected.subject).text, Modifier.padding(horizontal = reviewSide, vertical = 8.dp))
+                Caption(
+                    fileLabel(selected.subject).text,
+                    Modifier.padding(horizontal = reviewSide, vertical = 8.dp),
+                )
             }
             review(changes, changes.entries, false, files)
             if (changes.commitFiles?.isEmpty() == true) item { Caption("No changes") }
@@ -164,7 +170,8 @@ private fun ColumnScope.CommitList(
         } else if (page != null) {
             items(page.commits) { commit ->
                 Column(
-                    Modifier.fillMaxWidth().clickable { changes.browse(commit) }
+                    Modifier.fillMaxWidth()
+                        .clickable { changes.browse(commit) }
                         .padding(horizontal = reviewSide, vertical = 8.dp)
                 ) {
                     Text(
@@ -176,20 +183,25 @@ private fun ColumnScope.CommitList(
                     val id = commit.id.take(8)
                     Caption(
                         "$id · ${ago(commit.at, now)}",
-                        Modifier.semantics { contentDescription = "$id · ${time.dated(commit.at)}" },
+                        Modifier.semantics {
+                            contentDescription = "$id · ${time.dated(commit.at)}"
+                        },
                     )
                 }
             }
-            if (page.commits.isEmpty()) item {
-                Caption(
-                    if (page.base == null) "This repository names no default branch." else "No commits on this branch",
-                    Modifier.padding(horizontal = reviewSide),
-                )
-            }
+            if (page.commits.isEmpty())
+                item {
+                    Caption(
+                        if (page.base == null) "This repository names no default branch."
+                        else "No commits on this branch",
+                        Modifier.padding(horizontal = reviewSide),
+                    )
+                }
             if (page.more && !changes.readingHistory && changes.historyFailure == null)
                 item { Action("Show more", "more-commits") { changes.browse(more = true) } }
         }
-        if (changes.readingHistory) item { Caption("Loading…", Modifier.padding(horizontal = reviewSide)) }
+        if (changes.readingHistory)
+            item { Caption("Loading…", Modifier.padding(horizontal = reviewSide)) }
         changes.historyFailure?.let { why ->
             item { FailureLine(why, "commits-retry") { changes.retryHistory() } }
         }

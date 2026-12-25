@@ -11,6 +11,9 @@ import java.io.File
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -267,6 +270,23 @@ class WidgetViewsTest {
     private fun View.tapped(): Intent {
         assertTrue(performClick())
         return shadowOf(app).nextStartedActivity
+    }
+
+    @Test
+    fun enablingAppLockMasksTheWidgetBeforeTheSettingIsWritten() = runTest {
+        val widgets = Widgets(app)
+        val state = WidgetState(Known(listOf(live("a", "1", true)), 7, true))
+        assertEquals("Title 1", widgets.shownSessions(state).items.single().title)
+        val redraw =
+            launch(Dispatchers.Unconfined) {
+                app.lock.settings.first { it?.enabled == true }
+                assertFalse(storedLock(app).enabled)
+                val shown = widgets.shownSessions(state).items.single()
+                assertEquals("Session in notes", shown.title)
+                assertNull(shown.line)
+            }
+        app.lock.turn(true)
+        redraw.join()
     }
 
     @Test

@@ -126,14 +126,18 @@ class SessionChangesTest : ShellFixture() {
         awaitNode(hasText("Latest"))
         val time = TimeWords(ZoneId.systemDefault(), DateFormat.is24HourFormat(compose.activity))
         val at = 1700000000000L
-        compose.onNodeWithText("bbbbbbbb · ${ago(at, System.currentTimeMillis())}")
+        compose
+            .onNodeWithText("bbbbbbbb · ${ago(at, System.currentTimeMillis())}")
             .assert(hasContentDescription("bbbbbbbb · ${time.dated(at)}"))
         tag("git-next").assertDoesNotExist()
         tap("more-commits")
         awaitNode(hasText("Previous")).performClick()
         awaitNode(line("Line 1, added: saved"))
         assertEquals(id, fake.params("git.diff").last().getValue("commit").jsonPrimitive.content)
-        assertEquals(id, fake.params("git.baseFiles").last().getValue("commit").jsonPrimitive.content)
+        assertEquals(
+            id,
+            fake.params("git.baseFiles").last().getValue("commit").jsonPrimitive.content,
+        )
         tag("git-next").assertDoesNotExist()
         tag("git-message").assertDoesNotExist()
         openMenu()
@@ -429,7 +433,8 @@ class SessionChangesTest : ShellFixture() {
 }
 
 internal fun TestScope.machineWithCommits(): FakeMachine {
-    val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+    val fake =
+        FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
     fake.features = fake.features + "git-commits"
     fake.files.ahead = true
     fake.files.commits = { params ->
