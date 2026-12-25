@@ -15,6 +15,7 @@ import type { Transfers } from "../connection.ts";
 import { MethodError } from "../method-error.ts";
 import type { Call } from "../methods.ts";
 import type { SessionClock } from "../timeline.ts";
+import { BuildOpens } from "./build-opens.ts";
 import type { DeviceNotes } from "./device-notes.ts";
 import { DeviceUses } from "./device-use.ts";
 import { EmulatorStarts, type ComputerMemory } from "./emulator-starts.ts";
@@ -65,6 +66,7 @@ export class Devices {
   readonly #slowUntil = new Map<string, number>();
   readonly uses: DeviceUses;
   readonly starts: EmulatorStarts;
+  readonly opens: BuildOpens;
   /** Undefined for a platform without real phones. */
   readonly #care: PhoneCare | undefined;
   #found: DeviceList | undefined;
@@ -87,6 +89,13 @@ export class Devices {
       emulators: options.platform.emulators,
       follow: (changed) => this.follow(changed),
       isUsed: (device) => isUsedByAgent(device) || isViewed(device),
+      changed: () => this.#tell(),
+    });
+    this.opens = new BuildOpens({
+      ...options,
+      uses: this.uses,
+      starts: this.starts,
+      follow: (changed) => this.follow(changed),
       changed: () => this.#tell(),
     });
     const { phones } = options.platform;
@@ -138,12 +147,19 @@ export class Devices {
   #tell(): void {
     if (!this.#found) return;
     this.#care?.check(this.#found.devices);
+    this.opens.keep(new Set(this.#found.devices.map(({ id }) => id)));
     const next = this.starts.shown({
       ...this.#found,
       devices: this.#found.devices.map((device) => {
         const use = this.uses.of(device.id);
         const isAsleep = this.#care?.isAsleep(device.id);
-        return { ...device, ...(use && { use }), ...(isAsleep && { isAsleep }) };
+        const build = this.opens.of(device.id);
+        return {
+          ...device,
+          ...(use && { use }),
+          ...(isAsleep && { isAsleep }),
+          ...(build && { build }),
+        };
       }),
     });
     if (isDeepStrictEqual(next, this.#list)) return;
@@ -245,6 +261,7 @@ export class Devices {
   async stop(): Promise<void> {
     for (const view of this.#views) this.#remove(view);
     this.uses.stop();
+    this.opens.stop();
     const closed = [this.starts.close(), this.#care?.stop() ?? Promise.resolve()];
     this.#watchers.clear();
     this.#unfollow();

@@ -181,6 +181,7 @@ export function fitsContent(content: ItemContent, budget = maxContentBytes): boo
 function cutStrings(content: ItemContent): ItemContent {
   switch (content.kind) {
     case "agent-switch":
+    case "build":
     case "page":
     case "user":
     case "thinking":

@@ -4,35 +4,17 @@ import {
   encodeDevicePicture,
   encodeDeviceSize,
   type Device,
-  type DeviceList,
   type Params,
 } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { showView } from "../history";
 import { moveDevicesOut } from "./moved-out";
-import type { Desktop } from "../desktop";
-import { fakeMachines, localSummary } from "../test/machines";
-import { createWorkspace, renderApp, resetToolTabs } from "../test/app";
+import { resetToolTabs } from "../test/app";
 import { agentWith } from "../test/agents";
-import { connectedState, fakeServer, flush, machine, result, sessionEntity } from "../test/server";
+import { showView } from "../history";
+import { openDeviceTab, phone, pixel, startApp, tablet } from "../test/devices";
+import { flush, result, sessionEntity } from "../test/server";
 
-const pixel: Device = {
-  id: "emulator-5554",
-  name: "Pixel 9",
-  kind: "emulator",
-  platform: "android",
-  version: "17",
-  state: "ready",
-};
-const tablet: Device = { ...pixel, id: "emulator-5556", name: "Pixel Tablet", version: "16" };
-const phone: Device = {
-  ...pixel,
-  id: "phone-1",
-  name: "Pixel 6",
-  kind: "phone",
-  connection: "wifi",
-};
 const drawImage = vi.fn();
 
 beforeEach(() => {
@@ -48,88 +30,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function start(features = ["devices"]) {
-  const state = connectedState(1, "0.0.0", features);
-  const fake = fakeServer(state);
-  const machines = fakeMachines([localSummary(state)]);
-  machines.part.server = () => fake.server;
-  const desktop: Desktop = { server: fake.server, machines: machines.part };
-  const workspace = createWorkspace(desktop);
-  const { user } = renderApp({ workspace, desktop });
-  await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
-  await act(async () => {
-    fake.subscribed(1, {
-      epoch: "e",
-      seq: 3,
-      reset: true,
-      entities: [
-        machine("office", 1),
-        { kind: "project", id: "p1", seq: 2, data: { name: "pantry", path: "/p" } } as never,
-        sessionEntity("s1", 3),
-      ],
-    });
-    await flush();
-  });
-  const id = await waitFor(() => {
-    const [session] = workspace.source.getState()?.sessions ?? [];
-    expect(session).toBeDefined();
-    return session!.id;
-  });
-  await act(async () => showView({ kind: "session", id }));
-  const requests = (method: string) => fake.requests.filter((each) => each.method === method);
-  return {
-    fake,
-    user,
-    requests,
-    async list(list: DeviceList) {
-      await act(async () => {
-        fake.replyTo("devices.list", result(list));
-        await flush();
-      });
-    },
-    async changed(list: DeviceList) {
-      await act(async () =>
-        fake.emit({ kind: "event", connection: 1, name: "devices.changed", data: list }),
-      );
-    },
-    async attached() {
-      const params = await waitFor(() => {
-        const request = requests("devices.attach")[0];
-        expect(request).toBeDefined();
-        return request!.params as Params<"devices.attach">;
-      });
-      await act(async () => {
-        fake.replyTo("devices.attach", result({}));
-        await flush();
-      });
-      return params;
-    },
-    async frames(transfer: number, ...frames: Uint8Array[]) {
-      await act(async () => {
-        for (const bytes of frames)
-          fake.frame({ kind: "data", machine: "local", connection: 1, transfer, bytes });
-        await flush();
-      });
-    },
-  };
-}
-
-async function openTab(user: Awaited<ReturnType<typeof start>>["user"]) {
-  if (!screen.queryByRole("heading", { name: "Open beside the session" }))
-    await user.click(screen.getByRole("button", { name: "Tools pane" }));
-  await user.click(await screen.findByRole("button", { name: /^Device/ }));
-}
-
 test("a server without devices has no tab for them", async () => {
-  const { user } = await start([]);
+  const { user } = await startApp([]);
   await user.click(screen.getByRole("button", { name: "Tools pane" }));
   await screen.findByRole("heading", { name: "Open beside the session" });
   expect(screen.queryByRole("button", { name: /^Device/ })).toBeNull();
 });
 
 test("the only device is shown at once, each frame is confirmed, and closing the tab ends it", async () => {
-  const at = await start();
-  await openTab(at.user);
+  const at = await startApp();
+  await openDeviceTab(at.user);
   await at.list({ tools: "ready", devices: [pixel] });
   const { device, transfer, quality } = await at.attached();
   expect([device, quality]).toEqual([pixel.id, "still"]);
@@ -151,8 +61,8 @@ test("the only device is shown at once, each frame is confirmed, and closing the
 });
 
 test("several devices are listed, one is chosen, and the list comes back when it is gone", async () => {
-  const at = await start();
-  await openTab(at.user);
+  const at = await startApp();
+  await openDeviceTab(at.user);
   await at.list({ tools: "ready", devices: [pixel, { ...tablet, state: "starting" }] });
   await at.user.click(await screen.findByRole("button", { name: /Show all devices/ }));
   const rows = within(screen.getByRole("list", { name: "Devices" })).getAllByRole("listitem");
@@ -169,8 +79,8 @@ test("several devices are listed, one is chosen, and the list comes back when it
 });
 
 test("a screen that cannot be shown says so, and can be tried again", async () => {
-  const at = await start();
-  await openTab(at.user);
+  const at = await startApp();
+  await openDeviceTab(at.user);
   await at.list({ tools: "ready", devices: [pixel] });
   const { transfer } = await at.attached();
   await act(async () =>
@@ -187,8 +97,8 @@ test("a screen that cannot be shown says so, and can be tried again", async () =
 });
 
 test("a stream that breaks too often is closed before the screen says so", async () => {
-  const at = await start();
-  await openTab(at.user);
+  const at = await startApp();
+  await openDeviceTab(at.user);
   await at.list({ tools: "ready", devices: [pixel] });
   const transfers: number[] = [];
   const torn = Uint8Array.of(3, 1);
@@ -207,8 +117,8 @@ test("a stream that breaks too often is closed before the screen says so", async
 });
 
 test("a computer without Android tools, and one whose tools do not answer, say so", async () => {
-  const at = await start();
-  await openTab(at.user);
+  const at = await startApp();
+  await openDeviceTab(at.user);
   await at.list({ tools: "missing", devices: [] });
   screen.getByText("There are no Android tools on this computer yet");
   await at.changed({ tools: "failed", devices: [] });
@@ -246,8 +156,8 @@ const videoFrames = encodeDevicePicture(
 test("Back, Home, turning and the keyboard reach the device while its video shows", async () => {
   vi.stubGlobal("VideoDecoder", QuickDecoder);
   vi.stubGlobal("EncodedVideoChunk", class {});
-  const at = await start(["devices", "device-input"]);
-  await openTab(at.user);
+  const at = await startApp(["devices", "device-input"]);
+  await openDeviceTab(at.user);
   await at.list({ tools: "ready", devices: [pixel] });
   const { transfer, quality } = await at.attached();
   expect(quality).toBe("high");
@@ -270,8 +180,8 @@ test("Back, Home, turning and the keyboard reach the device while its video show
 });
 
 test("a server that takes no input has no buttons for it", async () => {
-  const at = await start();
-  await openTab(at.user);
+  const at = await startApp();
+  await openDeviceTab(at.user);
   await at.list({ tools: "ready", devices: [pixel] });
   await at.attached();
   screen.getByRole("img", { name: "Screen of Pixel 9" });
@@ -279,7 +189,7 @@ test("a server that takes no input has no buttons for it", async () => {
 });
 
 test("a picture of the screen goes into the message, and one that does not come says so", async () => {
-  const at = await start();
+  const at = await startApp();
   const agents = [agentWith("fake", { images: true })];
   await act(async () => {
     while (at.fake.waiting().includes("agents.list")) {
@@ -288,7 +198,7 @@ test("a picture of the screen goes into the message, and one that does not come 
     }
   });
   at.fake.upload.mockReturnValue(new Promise(() => {}));
-  await openTab(at.user);
+  await openDeviceTab(at.user);
   await at.list({ tools: "ready", devices: [pixel] });
   await at.attached();
   const camera = await screen.findByRole("button", { name: "Add a picture to your message" });
@@ -329,8 +239,8 @@ function secondWindow() {
 
 async function movedOut() {
   const second = secondWindow();
-  const at = await start(["devices", "device-input"]);
-  await openTab(at.user);
+  const at = await startApp(["devices", "device-input"]);
+  await openDeviceTab(at.user);
   await at.list({ tools: "ready", devices: [pixel] });
   const { transfer } = await at.attached();
   await at.user.click(screen.getByRole("button", { name: "Open in a window of its own" }));
@@ -356,7 +266,7 @@ test("the device moves into a window of its own and back beside the conversation
 
 test("closing the window ends the view, and the tab says where the device is until then", async () => {
   const at = await movedOut();
-  await openTab(at.user);
+  await openDeviceTab(at.user);
   screen.getByText("The device has a window of its own");
   await act(async () => at.own.dispatchEvent(new Event("pagehide")));
   expect(screen.queryByText("The device has a window of its own")).toBeNull();
@@ -364,8 +274,8 @@ test("closing the window ends the view, and the tab says where the device is unt
 });
 
 test("under the device stands what the agent does, and the person can give the device back", async () => {
-  const at = await start(["devices", "device-input", "device-use"]);
-  await openTab(at.user);
+  const at = await startApp(["devices", "device-input", "device-use"]);
+  await openDeviceTab(at.user);
   await at.list({ tools: "ready", devices: [pixel] });
   await at.attached();
   const used = (use: Device["use"]) =>
@@ -391,20 +301,20 @@ test("under the device stands what the agent does, and the person can give the d
 });
 
 test("a server that does not say who uses a device has no line for it", async () => {
-  const at = await start(["devices", "device-input"]);
-  await openTab(at.user);
+  const at = await startApp(["devices", "device-input"]);
+  await openDeviceTab(at.user);
   await at.list({ tools: "ready", devices: [{ ...pixel, use: { session: "s1", act: "tap" } }] });
   await at.attached();
   expect(screen.queryByText("taps")).toBeNull();
 });
 
 test("the agent of another session is named, under the device and in the list", async () => {
-  const at = await start(["devices", "device-use"]);
+  const at = await startApp(["devices", "device-use"]);
   await act(async () => {
     at.fake.changed(1, "e", 3, 4, [sessionEntity("s2", 4, { title: "Check the dark colours" })]);
     await flush();
   });
-  await openTab(at.user);
+  await openDeviceTab(at.user);
   const use = { session: "s2", act: "tap" } as const;
   await at.list({ tools: "ready", devices: [{ ...pixel, use }] });
   const isSaid = (words: string) =>
@@ -422,8 +332,8 @@ test("the agent of another session is named, under the device and in the list", 
 });
 
 test("emulators start, wait and stop from the list", async () => {
-  const at = await start(["devices", "device-use", "device-start"]);
-  await openTab(at.user);
+  const at = await startApp(["devices", "device-use", "device-start"]);
+  await openDeviceTab(at.user);
   const emulators = { atOnce: 1, memory: 32 * 1024 ** 3 };
   const off: Device = { ...tablet, id: "avd:Tablet", state: "off" };
   const show = (...devices: Device[]) => at.changed({ tools: "ready", devices, emulators });
@@ -476,8 +386,8 @@ test("emulators start, wait and stop from the list", async () => {
 });
 
 test("a start that is refused says why", async () => {
-  const at = await start(["devices", "device-start"]);
-  await openTab(at.user);
+  const at = await startApp(["devices", "device-start"]);
+  await openDeviceTab(at.user);
   const devices: Device[] = [{ ...pixel, id: "avd:Pixel_9", state: "off" }];
   await at.list({ tools: "ready", devices, emulators: { atOnce: 1, memory: 0 } });
   await at.user.click(screen.getByRole("button", { name: "Start Pixel 9" }));
@@ -494,8 +404,8 @@ test("a start that is refused says why", async () => {
 });
 
 test("a computer that cannot run emulators says what helps", async () => {
-  const at = await start(["devices", "device-start"]);
-  await openTab(at.user);
+  const at = await startApp(["devices", "device-start"]);
+  await openDeviceTab(at.user);
   const devices: Device[] = [{ ...pixel, id: "avd:Pixel_9", state: "off" }];
   const emulators = { atOnce: 1, memory: 0 };
   await at.list({ tools: "ready", devices, emulators: { ...emulators, problem: "kvm-closed" } });
@@ -513,8 +423,8 @@ test("a computer that cannot run emulators says what helps", async () => {
 });
 
 test("an emulator of our own is made, changed and deleted from the list", async () => {
-  const at = await start(["devices", "device-use", "device-start", "device-make"]);
-  await openTab(at.user);
+  const at = await startApp(["devices", "device-use", "device-start", "device-make"]);
+  await openDeviceTab(at.user);
   const emulators = { atOnce: 1, memory: 32 * 1024 ** 3, versions: ["17", "16"] };
   const show = (...devices: Device[]) => at.changed({ tools: "ready", devices, emulators });
   const press = (name: string) => at.user.click(screen.getByRole("button", { name }));
@@ -581,8 +491,8 @@ test("an emulator of our own is made, changed and deleted from the list", async 
 });
 
 test("a phone is paired by its code, and by its address when it is not found", async () => {
-  const at = await start(["devices", "device-phones", "device-pair"]);
-  await openTab(at.user);
+  const at = await startApp(["devices", "device-phones", "device-pair"]);
+  await openDeviceTab(at.user);
   await at.list({ tools: "ready", devices: [] });
   const open = async () => {
     await at.user.click(screen.getByRole("button", { name: "Connect a phone" }));
@@ -639,8 +549,8 @@ test("a phone is paired by its code, and by its address when it is not found", a
 });
 
 test("real phones are listed with their connection, and shown only when somebody chose one", async () => {
-  const at = await start(["devices", "device-use", "device-phones"]);
-  await openTab(at.user);
+  const at = await startApp(["devices", "device-use", "device-phones"]);
+  await openDeviceTab(at.user);
   const closed: Device = { ...phone, id: "phone-2", name: "Phone", state: "unauthorized" };
   delete closed.version;
   const kept: Device = { ...closed, id: "phone-3", state: "offline", problem: "usb-rules" };
@@ -660,8 +570,8 @@ test("real phones are listed with their connection, and shown only when somebody
 });
 
 test("the phone that the agent of the session uses is shown, and says when it sleeps", async () => {
-  const at = await start(["devices", "device-use", "device-phones"]);
-  await openTab(at.user);
+  const at = await startApp(["devices", "device-use", "device-phones"]);
+  await openDeviceTab(at.user);
   const used: Device = { ...phone, use: { session: "s1", act: "tap" } };
   await at.list({ tools: "ready", devices: [used] });
   const { device, transfer } = await at.attached();

@@ -141,6 +141,7 @@ describe("hello and states", () => {
         "device-make",
         "device-phones",
         "device-pair",
+        "builds",
         "file-names",
         "message-keys",
         "go-on",

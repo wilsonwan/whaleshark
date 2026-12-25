@@ -15,6 +15,7 @@ import {
   type Result,
 } from "@whaleshark/protocol";
 import type { DesktopServer } from "../desktop";
+import { shareWatch } from "./shared-watch";
 import { appFailures, failed, ok, type Outcome } from "../sessions";
 
 /** `null` when this page missed something, so that what it has is no longer whole. */
@@ -51,6 +52,8 @@ export interface DevicePort {
   pair(code: string, address?: string): Promise<Outcome<{ state: PhonePairing }>>;
   /** Connects a phone that is paired. */
   connect(address: string): Promise<Outcome<unknown>>;
+  /** Installs and opens a build, on the device that fits best without `device`. */
+  openBuild(build: string, device?: string): Promise<Outcome<{ device: string }>>;
 }
 
 /** The devices behind one connection. */
@@ -66,6 +69,7 @@ function reserve(server: DesktopServer): number {
 }
 
 export function createDeviceServerSource(server: DesktopServer): DeviceSource {
+  const watches = new Map<number, DevicePort["watch"]>();
   return (connection) => {
     async function call<M extends `devices.${string}` & MethodName>(
       method: M,
@@ -78,25 +82,28 @@ export function createDeviceServerSource(server: DesktopServer): DeviceSource {
         return failed(appFailures.connection_lost, "connection_lost");
       return ok(reply.result);
     }
+    const follow = (changed: (list: Outcome<DeviceList>) => void) => {
+      let isStopped = false;
+      const list = async () => {
+        const outcome = await call("devices.list", { watch: true });
+        if (!isStopped) changed(outcome);
+      };
+      const stop = server.onEvent((event) => {
+        if (event.kind === "invalid") void list();
+        else if (event.connection === connection && event.name === "devices.changed")
+          changed(ok(event.data));
+      });
+      void list();
+      return () => {
+        isStopped = true;
+        stop();
+        void call("devices.unwatch", {});
+      };
+    };
+    const watch = watches.get(connection) ?? shareWatch(follow);
+    watches.set(connection, watch);
     return {
-      watch(changed) {
-        let isStopped = false;
-        const list = async () => {
-          const outcome = await call("devices.list", { watch: true });
-          if (!isStopped) changed(outcome);
-        };
-        const stop = server.onEvent((event) => {
-          if (event.kind === "invalid") void list();
-          else if (event.connection === connection && event.name === "devices.changed")
-            changed(ok(event.data));
-        });
-        void list();
-        return () => {
-          isStopped = true;
-          stop();
-          void call("devices.unwatch", {});
-        };
-      },
+      watch,
       giveBack(device) {
         void call("devices.giveBack", { device });
       },
@@ -106,6 +113,7 @@ export function createDeviceServerSource(server: DesktopServer): DeviceSource {
       change: (device, settings) => call("devices.change", { device, settings }),
       delete: (device) => call("devices.delete", { device }),
       pair: (code, address) => call("devices.pair", { code, ...(address && { address }) }),
+      openBuild: (build, device) => call("devices.openBuild", { build, ...(device && { device }) }),
       connect: (address) => call("devices.connect", { address }),
       setAtOnce: (count) => call("devices.setAtOnce", { count }),
       show(device, quality, receive) {

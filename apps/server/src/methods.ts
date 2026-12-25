@@ -587,6 +587,7 @@ function serverHandlers(
       dataDir: parts.dataDir,
       uid: parts.uid,
       readPage: (id, path, signal) => files.readPage(id, path, signal),
+      readBuild: (id, path, signal, keep) => files.readBuild(id, path, signal, keep),
     },
     archivedCount: (count) => parts.machine.setArchivedSessions(count),
     shared: (id) => guests?.shared(id),
@@ -1006,6 +1007,7 @@ function serverHandlers(
   closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
   attachments.start();
   sessions.pages.start();
+  sessions.builds.start();
   sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
   sessions.goOnAfterRestart();
@@ -1019,6 +1021,7 @@ function serverHandlers(
     forges.stop();
     attachments.stop();
     sessions.pages.stop();
+    sessions.builds.stop();
     sessions.usage.stop();
     jobs.stop();
     terminals.stop();
@@ -1220,7 +1223,7 @@ function serverHandlers(
         ].some(({ busy }) => busy) || (await terminals.busy()),
     }),
     ...createTerminalHandlers(terminals),
-    ...createDeviceHandlers(devices),
+    ...createDeviceHandlers(devices, sessions.builds),
     connected: (peer) => {
       phones.greeted(peer);
       shared.appConnected();

@@ -82,6 +82,7 @@ function toolsOf(started: Started, session: string) {
       findPage: unused,
       readPage: unused,
       showPage: unused,
+      offerBuild: unused,
       addNotice: unused,
       setHold: unused,
       askForApproval: unused,
