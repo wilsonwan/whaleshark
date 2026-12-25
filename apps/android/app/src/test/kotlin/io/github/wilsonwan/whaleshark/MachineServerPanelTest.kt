@@ -256,12 +256,14 @@ class MachineServerPanelTest : ShellFixture() {
         assertNull(panel.current().progress.result as? Outcome.Installed)
     }
 
-    private fun connectAdded() {
+    private fun connectAdded(): Probe? {
         peer.installed = "none"
         peer.missing = true
         added.add("m")
         start()
+        val factsBeforeConnecting = panel.current().offer?.facts
         compose.runOnUiThread { machine.start() }
+        return factsBeforeConnecting
     }
 
     @Test
@@ -352,8 +354,7 @@ class MachineServerPanelTest : ShellFixture() {
     @Test
     fun anAddedConnectionNeverReplacesAServerWithoutAsking() {
         peer.service = "yes"
-        connectAdded()
-        val before = panel.current().offer?.facts
+        val before = connectAdded()
         var view = panel.current()
         awaitState {
             view = panel.current()
