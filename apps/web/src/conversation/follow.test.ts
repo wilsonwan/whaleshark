@@ -1,9 +1,9 @@
 import { expect, test, vi } from "vite-plus/test";
 import type { SessionSource } from "../sessions";
-import { session } from "../test/sessions";
+import { needing, session } from "../test/sessions";
 import { follow } from "./VoiceConversation";
 
-test("a turn that starts while the last one's answer is still being fetched is told after its end", async () => {
+async function followLateAnswer(next: ReturnType<typeof session>) {
   let state = session("a", { state: "working" });
   const listeners = new Set<() => void>();
   let fetched: (() => void) | undefined;
@@ -17,7 +17,7 @@ test("a turn that starts while the last one's answer is still being fetched is t
       new Promise((resolve) => {
         fetched = () => resolve({ items: [] });
       }),
-    requestDetails: async () => ({ ok: false }),
+    requestDetails: async () => ({ ok: true, value: { id: "a-r" } }),
   } as unknown as SessionSource;
   const calls: string[] = [];
   const conversation = {
@@ -33,12 +33,22 @@ test("a turn that starts while the last one's answer is still being fetched is t
   };
   const stop = follow(conversation, source, "a");
   set(session("a", { state: "done" }));
-  set(session("a", { state: "working" }));
+  set(next);
+  await Promise.resolve();
   fetched!();
   await Promise.resolve();
   await Promise.resolve();
-  expect(calls).toEqual(["started", "ended", "started"]);
   stop();
+  return calls;
+}
+
+test("a turn that starts while the last one's answer is still being fetched is told after its end", async () => {
+  const calls = await followLateAnswer(session("a", { state: "working" }));
+  expect(calls).toEqual(["started", "ended", "started"]);
+});
+
+test("a late answer cannot end a newer turn waiting for a reply", async () => {
+  expect(await followLateAnswer(needing("a"))).toEqual(["started", "opened"]);
 });
 
 test("a turn that was over before the conversation came to the session it started is told", async () => {

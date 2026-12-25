@@ -245,7 +245,7 @@ export function follow(
     if (!now && running) {
       const ended = turns;
       void source.fetchTimeline(id).then((page) => {
-        if (closed) return;
+        if (closed || (turns !== ended && request !== null)) return;
         conversation.turnEnded(lastAnswer(page.items));
         if (turns !== ended && running) conversation.turnStarted();
       });

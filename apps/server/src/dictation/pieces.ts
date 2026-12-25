@@ -75,11 +75,11 @@ export class PieceCutter {
   }
 
   /** Cuts everything held, with the samples after the last whole frame, as the last piece. */
-  finish(rest: Int16Array): Piece {
+  finish(rest: Int16Array, voiceReply = false): Piece {
     const samples = this.#samples;
     if (samples === undefined) return null;
     samples.set(rest, this.heldSamples);
-    const piece = this.#trim(this.#frames, rest.length);
+    const piece = this.#trim(this.#frames, rest.length, voiceReply ? msToSamples(160) : minSpeech);
     this.#start = this.#start + this.#frames * frameSamples + rest.length;
     this.#frames = 0;
     this.#pauseFrames = 0;
@@ -134,7 +134,7 @@ export class PieceCutter {
     return (this.#probabilities[frame] as number) >= speechProbability;
   }
 
-  #trim(frames: number, extra: number): Piece {
+  #trim(frames: number, extra: number, minimum = minSpeech): Piece {
     const samples = this.#samples as Int16Array;
     let first = -1;
     let last = -1;
@@ -145,7 +145,7 @@ export class PieceCutter {
       last = frame;
       speech++;
     }
-    if (speech * frameSamples < minSpeech) return null;
+    if (speech * frameSamples < minimum) return null;
     const total = frames * frameSamples + extra;
     const segments: [number, number][] = [];
     const keep = (from: number, to: number) => {

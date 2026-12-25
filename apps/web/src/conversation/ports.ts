@@ -2,7 +2,7 @@ import { errorCode, type Params } from "@whaleshark/protocol";
 import type { Microphone } from "../dictation/microphone";
 import { busyMessage, encodePcm, maxInFlight, microphoneFailure } from "../dictation/record";
 import type { DictationEvent, DictationSource } from "../dictation/source";
-import { type Player, type ReadTarget, type VoiceRequest } from "../read-aloud";
+import { type Player, type VoiceRequest } from "../read-aloud";
 import type { Ears, Mouth, Said, Transcriber, Transcription } from "./conversation";
 import type { Failure } from "../sessions";
 import { readSavedSetting } from "../saved-settings/store";
@@ -49,7 +49,7 @@ export function dictationTranscriber(
   const problem = ({ code, message }: Failure) =>
     code === "connection_lost" ? lostText(machine) : message;
   return {
-    begin(): Transcription {
+    begin(voiceReply = false): Transcription {
       let dictation: string | undefined;
       let failure: string | undefined;
       let cancelled = false;
@@ -101,7 +101,8 @@ export function dictationTranscriber(
         if (!inFlight && !waiting.length) drained?.();
       }
 
-      const started = source.begin(onEvent, params()).then((reply) => {
+      const options = voiceReply ? { ...params(), voiceReply } : params();
+      const started = source.begin(onEvent, options).then((reply) => {
         if (!reply.ok) {
           const { code, message } = reply.failure;
           failure = code === errorCode.dictationBusy ? busyMessage(machine) : message;
@@ -122,11 +123,13 @@ export function dictationTranscriber(
         },
         async finish() {
           await started;
+          if (cancelled) return "";
           await new Promise<void>((resolve) => {
             drained = resolve;
             if (dictation === undefined) resolve();
             else pump();
           });
+          if (cancelled) return "";
           if (failure) throw new Error(failure);
           const finished = await source.finish(dictation!);
           if (!finished.ok) throw new Error(problem(finished.failure));
@@ -134,6 +137,8 @@ export function dictationTranscriber(
         },
         cancel() {
           cancelled = true;
+          settle?.done("");
+          drained?.();
           unsubscribe();
           waiting.length = 0;
           if (dictation !== undefined) void source.cancel(dictation);
@@ -149,38 +154,15 @@ export function playerMouth(
   session: string,
   voice: () => VoiceRequest | null,
 ): Mouth {
-  let stopping = false;
   return {
     say(units, item = "conversation") {
-      const target: ReadTarget = { session, item };
       const chosen = voice();
       if (!chosen) return Promise.resolve({ failure: "The voice for reading aloud is not ready." });
-      return new Promise<Said>((resolve) => {
-        let begun = false;
-        const unsubscribe = player.subscribe(() => {
-          const state = player.state();
-          if (state.target === target) {
-            begun = true;
-            if (state.status !== "idle") return;
-            unsubscribe();
-            return resolve(state.failure ? { failure: state.failure } : "done");
-          }
-          if (!begun && state.status === "idle" && !state.failure) return;
-          unsubscribe();
-          resolve(stopping ? "stopped" : "done");
-        });
-        stopping = false;
-        player.play({
-          target,
-          units,
-          ...chosen,
-        });
+      return new Promise<Said>((onEnd) => {
+        player.play({ target: { session, item }, units, ...chosen, onEnd });
       });
     },
-    stop() {
-      stopping = true;
-      player.stop();
-    },
+    stop: () => player.stop(),
     pause: () => player.pause(),
     resume: () => player.resume(),
   };

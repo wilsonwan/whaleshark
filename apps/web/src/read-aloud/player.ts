@@ -39,6 +39,7 @@ export interface AudioOutput {
 export interface PlayRequest extends VoiceRequest {
   target: ReadTarget;
   units: readonly SpokenUnit[];
+  onEnd?: (result: "done" | "stopped" | { failure: string }) => void;
 }
 
 export interface PlayerOptions {
@@ -85,6 +86,7 @@ export function createPlayer(options: PlayerOptions) {
   let state = idle;
   let run = 0;
   let output: AudioOutput | null = null;
+  let onEnd: PlayRequest["onEnd"];
   let stopReading: (() => void) | undefined;
   const listeners = new Set<() => void>();
 
@@ -93,15 +95,18 @@ export function createPlayer(options: PlayerOptions) {
     for (const listener of listeners) listener();
   }
 
-  function finish(token: number, failure: string | null = null) {
+  function finish(token: number, failure: string | null = null, completed = false) {
     if (token !== run) return;
     run++;
+    const ended = onEnd;
+    onEnd = undefined;
     stopReading?.();
     stopReading = undefined;
     output?.close();
     output = null;
     options.speech()?.cancel();
     set({ ...idle, speed: state.speed, failure, target: failure ? state.target : null });
+    ended?.(failure ? { failure } : completed ? "done" : "stopped");
   }
 
   async function fromModel(token: number, source: ReadAloudSource, request: PlayRequest) {
@@ -132,8 +137,10 @@ export function createPlayer(options: PlayerOptions) {
       let from = 0;
       let reading = "";
       let pieces: readonly { start: number; end: number }[] = [];
+      let speed: number | undefined;
       const open = async (at: number) => {
-        const opened = await source.start({ text: text.slice(at), ...voice, speed: state.speed });
+        speed = state.speed;
+        const opened = await source.start({ text: text.slice(at), ...voice, speed });
         if (token !== run) {
           if (opened.ok) source.stop(opened.value.reading);
           return false;
@@ -149,7 +156,6 @@ export function createPlayer(options: PlayerOptions) {
         return true;
       };
       if (!(await open(0))) return;
-      let speed = state.speed;
       let reopened = false;
       for (let made = 0; made < pieces.length;) {
         while (queued - heard > piecesAhead) {
@@ -189,14 +195,14 @@ export function createPlayer(options: PlayerOptions) {
       await new Promise<void>((resolve) => (wake = resolve));
       if (token !== run) return;
     }
-    finish(token);
+    finish(token, null, true);
   }
 
   async function fromDevice(token: number, speech: SpeechSynthesis, request: PlayRequest) {
     const voice = voiceFor(speech.getVoices(), request.voice);
     for (let unit = 0; unit < request.units.length; unit++) {
       for (const sentence of sentencesOf(request.units[unit]!.text)) {
-        const said = await new Promise<boolean>((resolve) => {
+        const said = await new Promise<"done" | "stopped" | "failed">((resolve) => {
           const utterance = new SpeechSynthesisUtterance(sentence);
           if (voice) utterance.voice = voice;
           utterance.rate = state.speed;
@@ -204,16 +210,19 @@ export function createPlayer(options: PlayerOptions) {
             if (token === run)
               set({ status: "playing", unit, leaf: request.units[unit]?.leaf ?? null });
           };
-          utterance.onend = () => resolve(true);
+          utterance.onend = () => resolve("done");
           utterance.onerror = (event) =>
-            resolve(event.error === "interrupted" || event.error === "canceled");
+            resolve(
+              event.error === "interrupted" || event.error === "canceled" ? "stopped" : "failed",
+            );
           speech.speak(utterance);
         });
         if (token !== run) return;
-        if (!said) return finish(token, "This device could not say it.");
+        if (said === "stopped") return finish(token);
+        if (said === "failed") return finish(token, "This device could not say it.");
       }
     }
-    finish(token);
+    finish(token, null, true);
   }
 
   return {
@@ -227,6 +236,7 @@ export function createPlayer(options: PlayerOptions) {
     play(request: PlayRequest) {
       finish(run);
       const token = run;
+      onEnd = request.onEnd;
       set({
         status: "loading",
         target: request.target,

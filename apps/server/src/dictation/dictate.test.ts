@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 import {
   begin,
   closeDictations,
+  connect,
   join16,
   setup,
   silence,
@@ -47,6 +48,17 @@ describe("on one loaded engine", () => {
       message: null,
       cleanUp: null,
     });
+  });
+
+  test("a short voice reply is transcribed while the same ordinary dictation is dropped", async () => {
+    const audio = join16(speech(200), silence(800));
+    expect((await dictate(audio)).dictation.texts()).toEqual([]);
+    const client = connect(world.handlers, ["voice-replies"]);
+    const reply = begin(client, undefined, undefined, { voiceReply: true });
+    reply.send(audio);
+    reply.finish();
+    await reply.untilEnded();
+    expect(reply.texts()).toHaveLength(1);
   });
 
   test("only silence gives no text, and the dictation finishes", async () => {

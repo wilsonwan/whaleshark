@@ -316,6 +316,7 @@ export const wordListMethods = {
 export const maxBeginTerms = wordListLimit;
 
 export const dictationBeginParamsSchema = z.object({
+  voiceReply: z.boolean().optional(),
   /** A project of this server, whose word list is used. */
   project: entityIdSchema.optional(),
   agent: agentIdSchema.optional(),
