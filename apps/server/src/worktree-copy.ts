@@ -160,6 +160,8 @@ interface Plan {
 interface Sink {
   protectedFolder?(folder: OpenFolder, real: Buffer): Promise<boolean>;
   skip(path: Buffer, reason: "link" | "outside" | "unreadable"): void;
+  /** Hears of a folder below the depth that is walked. */
+  tooDeep?(): void;
   tick(): void;
   files(level: Level, names: readonly Buffer[]): Promise<void>;
   unknown(level: Level, names: readonly Buffer[]): void;
@@ -245,7 +247,10 @@ class Walk {
         if (child.kind === "link") this.#sink.skip(joinNames([...level.rel, child.name]), "link");
         else if (child.kind === "file") {
           if (plan.collectFiles) await pending.add(child.name);
-        } else if (child.kind === "folder") await plan.enter?.(child.name);
+        } else if (child.kind === "folder") {
+          if (plan.enter) await plan.enter(child.name);
+          else this.#sink.tooDeep?.();
+        }
       }
     } catch (error) {
       if (!isSystemError(error)) throw error;
@@ -762,7 +767,12 @@ class Comparer implements Sink {
   }
 
   skip(path: Buffer, reason: "link" | "outside" | "unreadable"): void {
-    if (reason === "unreadable") this.#changed(path);
+    if (reason === "unreadable") this.#unverified = true;
+    else if (reason === "link") this.#options.visit(path);
+  }
+
+  tooDeep(): void {
+    this.#unverified = true;
   }
 
   unknown(): void {
@@ -865,7 +875,8 @@ class Comparer implements Sink {
     }
     try {
       const theirStat = await theirs.stat();
-      if (theirStat.kind !== "file" || theirStat.size !== stat.size) return true;
+      if (theirStat.kind !== "file" || theirStat.size !== stat.size || theirStat.mode !== stat.mode)
+        return true;
       const size = Number(stat.size);
       if (this.#bytes + size > maxCopiedBytes) throw new Stop("bytes");
       this.#bytes += size;

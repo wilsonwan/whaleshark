@@ -29,10 +29,11 @@ import {
 import { TestClock } from "./test-sessions.ts";
 import {
   changedIgnored,
-  copyIgnored,
   type ChangedIgnored,
+  copyIgnored,
   type CopyResult,
   type IgnoredPaths,
+  maxCopyDepth,
 } from "./worktree-copy.ts";
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -559,12 +560,31 @@ describe("changedIgnored", () => {
     expect(result.paths).toEqual(["early.bin", "late.bin"]);
   });
 
+  test("an unreadable ignored directory leaves the comparison incomplete", async () => {
+    prepare("/vault/");
+    write(worktree, "vault/key", "keep");
+    const files = fakeFiles({
+      async openFolder(path) {
+        if (endsWith(path, "vault")) throw systemError("EACCES");
+        return systemFiles.openFolder(path);
+      },
+    });
+    expect((await compare(["vault"], { files })).complete).toBe(false);
+  });
+
   test("a link in the worktree is not compared", async () => {
     prepare(".env");
     write(root, "elsewhere", "x");
     symlinkSync(join(root, "elsewhere"), join(worktree, ".env"));
     const result = await compare([".env"]);
     expect(result).toEqual({ count: 0, paths: [], complete: true });
+  });
+
+  test("a folder below the depth that is walked leaves the comparison incomplete", async () => {
+    prepare("/deep/");
+    const levels = Array.from({ length: maxCopyDepth + 2 }, () => "d").join("/");
+    write(worktree, `deep/${levels}/key`, "keep");
+    expect((await compare(["deep"])).complete).toBe(false);
   });
 
   test("stops incomplete after 1,000 files compared", async () => {
