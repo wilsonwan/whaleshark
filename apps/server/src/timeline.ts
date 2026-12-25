@@ -201,6 +201,7 @@ export class Timeline {
   #published: number;
   #unpublished: StoredItem[] = [];
   #failed = false;
+  #jumped = false;
 
   constructor(options: TimelineOptions) {
     this.#options = options;
@@ -251,6 +252,16 @@ export class Timeline {
     const version = this.#version(entry, now);
     this.#write([...versions, version]);
     return version;
+  }
+
+  /**
+   * Leaves a gap that no client has a version for, so that every one loads the timeline anew. For
+   * a change that takes stored items away. The caller runs it through `commit`, while no turn runs.
+   */
+  jump(): void {
+    this.#seq += 2;
+    this.#jumped = true;
+    this.#options.save(this.#seq);
   }
 
   /** Writes a new version of an item that is not in the turn's batch. The caller runs it through `commit`. */
@@ -540,6 +551,7 @@ export class Timeline {
     } catch (error) {
       for (const timeline of timelines) {
         timeline.#unpublished = [];
+        timeline.#jumped = false;
         timeline.#failed = true;
       }
       first.#options.fail(error);
@@ -741,9 +753,11 @@ export class Timeline {
 
   #publish(): void {
     const versions = this.#unpublished;
-    if (versions.length === 0) return;
+    const jumped = this.#jumped;
+    if (versions.length === 0 && !jumped) return;
     this.#unpublished = [];
-    const previous = this.#published;
+    this.#jumped = false;
+    const previous = this.#published + (jumped ? 1 : 0);
     this.#published = this.#seq;
     this.#options.publish?.({ previous, seq: this.#seq, versions });
   }

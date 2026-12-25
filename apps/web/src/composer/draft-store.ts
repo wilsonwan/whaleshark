@@ -27,10 +27,15 @@ export interface SavedDraft {
   from?: StartedFrom;
   base?: WorktreeBase;
   project?: string;
+  /** The earlier message it takes the place of, by its item, and the words that one had. */
+  replaces?: { item: string; text: string };
   /** Whether a key in it was masked. */
   hidden?: true;
-  /** `since` is when the server had the file, in milliseconds since the epoch. */
-  files?: { file: Attachment; since: number }[];
+  /**
+   * `since` is when the server had the file, in milliseconds since the epoch. A file of a message
+   * that was sent, which `again` tells, does not go away.
+   */
+  files?: { file: Attachment; since: number; again?: true }[];
 }
 
 export const mostSavedDrafts = 100;
@@ -112,6 +117,11 @@ export function excerptsOf({ quote, excerpts }: Record<string, unknown>): Excerp
   });
 }
 
+export function replacedOf(value: unknown): SavedDraft["replaces"] {
+  const { item, text } = record(value) ?? {};
+  return typeof item === "string" && typeof text === "string" ? { item, text } : undefined;
+}
+
 function parse(raw: string): SavedDraft | null {
   let value: Record<string, unknown> | undefined;
   try {
@@ -123,10 +133,12 @@ function parse(raw: string): SavedDraft | null {
   const from = itemOf(value.from);
   const kind = record(value.from)?.kind;
   const base = worktreeBaseSchema.safeParse(value.base);
+  const replaces = replacedOf(value.replaces);
   const files = (Array.isArray(value.files) ? (value.files as unknown[]) : []).flatMap((row) => {
     const file = attachmentSchema.safeParse(record(row)?.file);
     const since = record(row)?.since;
-    return file.success && typeof since === "number" ? [{ file: file.data, since }] : [];
+    const again = record(row)?.again === true && { again: true as const };
+    return file.success && typeof since === "number" ? [{ file: file.data, since, ...again }] : [];
   });
   return {
     at: value.at,
@@ -136,6 +148,7 @@ function parse(raw: string): SavedDraft | null {
     ...(from && (kind === "issue" || kind === "pullRequest") && { from: { ...from, kind } }),
     ...(base.success && { base: base.data }),
     project: string(value.project),
+    ...(replaces && { replaces }),
     ...(value.hidden === true && { hidden: true }),
     files,
   };
@@ -198,8 +211,13 @@ export function writeDraft(place: Place, draft: Omit<SavedDraft, "at" | "hidden"
     const excerpts = draft.excerpts?.map((row) => ({ ...row, text: hideKeys(row.text) }));
     const hidden =
       text !== draft.text || excerpts?.some((row, i) => row.text !== draft.excerpts?.[i]?.text);
+    const replaces = draft.replaces && {
+      ...draft.replaces,
+      text: hideKeys(draft.replaces.text),
+    };
     const raw = JSON.stringify({
       ...draft,
+      replaces,
       text,
       excerpts,
       ...(hidden && { hidden: true }),

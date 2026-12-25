@@ -9,6 +9,7 @@ import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
 import { skillsFeature } from "./commands.ts";
 import { fileNamesFeature } from "./files.ts";
+import { goingBackFeature } from "./going-back.ts";
 import { conversationSearchFeature } from "./session-search.ts";
 import { deviceInputFeature } from "./device-input.ts";
 import { devicesFeature, deviceStartFeature, deviceUseFeature } from "./devices.ts";
@@ -89,6 +90,7 @@ export const supportedFeatures: readonly string[] = [
   projectPlacesFeature,
   skillsFeature,
   projectChoicesFeature,
+  goingBackFeature,
 ];
 
 /**
@@ -171,6 +173,8 @@ export const androidAppName = "whaleshark-android";
  * `skills`: it finds the skills of an agent before it starts with `skills.list`.
  * `project-choices`: a project keeps the agent, model and permission mode of its new sessions and its
  * icon, with `projects.setChoices` and `projects.icons`.
+ * `going-back`: it answers `sessions.points`, `sessions.goBack`, `sessions.undoGoBack` and
+ * `sessions.copy`, and `sessions.send` takes `replaces`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -231,6 +235,7 @@ export const serverFeatures: readonly string[] = [
   projectPlacesFeature,
   skillsFeature,
   projectChoicesFeature,
+  goingBackFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

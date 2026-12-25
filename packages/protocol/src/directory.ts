@@ -619,6 +619,11 @@ export const entityKinds = {
          */
         worktree: sessionWorktreeSchema.nullable().optional(),
         pullRequest: pullRequestSummarySchema.nullable().optional(),
+        /**
+         * It went back to an earlier message, which `sessions.undoGoBack` can still undo. `files` says
+         * whether the files went back too.
+         */
+        wentBack: z.object({ files: z.boolean() }).optional(),
         /** Absent while nothing is linked, and from older servers. */
         links: linksSummarySchema.optional(),
         /**

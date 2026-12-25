@@ -93,6 +93,10 @@ export interface SideChatsOptions {
   fail: (error: unknown) => void;
 }
 
+/** What a session's agent knows, also when it went back and has not gone on yet. */
+const conversationOf = ({ reference, copyOf }: SideChatSource["session"]) =>
+  reference === undefined ? copyOf : { reference };
+
 const gone = () => new MethodError(errorCode.notFound, "This side chat no longer exists.");
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -314,7 +318,7 @@ export class SideChats {
     const adapter = this.#adapter(session.agent);
     if (!adapter || !hasSideChats(adapter))
       throw new MethodError(errorCode.notAllowed, "This agent cannot have a side chat.");
-    if (session.reference === undefined)
+    if (conversationOf(session) === undefined)
       throw new MethodError(errorCode.notAllowed, nothingToCopyText);
   }
 
@@ -495,8 +499,7 @@ export class SideChats {
         ...(same && session.fast && { fast: true }),
         trusted,
         reference,
-        ...(reference === undefined &&
-          session.reference !== undefined && { copyOf: { reference: session.reference } }),
+        ...(reference === undefined && { copyOf: conversationOf(session) }),
         usageSoFar: reference ? live.record.usageSoFar : options.usage.soFar(session.id),
         onlyTools: true,
         tools: granted.tools,

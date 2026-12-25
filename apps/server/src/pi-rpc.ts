@@ -91,6 +91,10 @@ function validReply(command: Command, record: Fields) {
       return fields(data) && typeof data.provider === "string" && typeof data.id === "string";
     case "get_last_assistant_text":
       return fields(data) && (typeof data.text === "string" || data.text === null);
+    case "fork":
+      return fields(data) && typeof data.cancelled === "boolean";
+    case "get_fork_messages":
+      return fields(data) && Array.isArray(data.messages);
     case "get_available_models":
       return fields(data) && Array.isArray(data.models);
     case "get_available_thinking_levels":
@@ -120,7 +124,9 @@ type Command =
   | "prompt"
   | "get_state"
   | "abort"
-  | "clear_queue";
+  | "clear_queue"
+  | "fork"
+  | "get_fork_messages";
 interface Pending {
   type: Command;
   reply: (record: Fields) => void;

@@ -62,6 +62,7 @@ describe("compatibility", () => {
       "project-places",
       "skills",
       "project-choices",
+      "going-back",
     ]);
   });
 
