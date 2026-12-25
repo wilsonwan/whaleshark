@@ -190,6 +190,120 @@ class SubagentsSheetTest : ConversationFixture() {
     }
 
     @Test
+    fun lookingBackAfterAnEarlyEditFindsSubagentsInTheGap() = runTest {
+        val machine =
+            open(
+                120,
+                {
+                    when (it) {
+                        3 -> subagent(it, running)
+                        40,
+                        110 -> subagent(it, done)
+                        else -> row(it)
+                    }
+                },
+            )
+        settle()
+        machine.publish("s", subagent(3, done) { put("rev", 121) })
+        settle()
+        openMenuList()
+        press("look-back")
+        settle()
+        tag("subagent-i40").assertExists()
+    }
+
+    @Test
+    fun lookingBackSkipsASubagentAlreadyShownByAnUpdate() = runTest {
+        val machine = open(120, { if (it in setOf(3, 40)) subagent(it, running) else row(it) })
+        settle()
+        machine.publish("s", row(1, 121), subagent(40, done) { put("rev", 122) })
+        settle()
+        openMenuList()
+        tag("subagent-i40").assertExists()
+        press("look-back")
+        settle()
+        tag("subagent-i3").assertExists()
+    }
+
+    @Test
+    fun lookingBackSkipsARunAlreadyListedAsAChildSession() = runTest {
+        open(
+            120,
+            {
+                when (it) {
+                    3 -> subagent(it, done)
+                    40 ->
+                        subagent(it, done) {
+                            put("name", "Tides")
+                            put("description", "fake")
+                        }
+                    else -> row(it)
+                }
+            },
+        ) {
+            change(child("c", "working", "Tides"))
+        }
+        settle()
+        openMenuList()
+        tag("subagent-c").assertExists()
+        press("look-back")
+        settle()
+        tag("subagent-i40").assertDoesNotExist()
+        tag("subagent-i3").assertExists()
+    }
+
+    @Test
+    fun lookingBackStartsFromTheNewHistoryAfterAReset() = runTest {
+        val machine = open(120, { if (it == 3) subagent(it, done) else row(it) })
+        settle()
+        openMenuList()
+        press("look-back")
+        settle()
+        tag("subagent-i3").assertExists()
+        press("close-subagents")
+        machine.drop()
+        settle()
+        val added = (121..621).map { if (it == 200) subagent(it, done) else row(it) }
+        machine.publish("s", *added.toTypedArray())
+        machine.connect()
+        settle()
+        assertEquals(572L, sessions.timeline.value!!.snapshot.value.pageBoundary)
+        openMenuList()
+        repeat(2) {
+            press("look-back")
+            settle()
+        }
+        tag("subagent-i200").assertExists()
+    }
+
+    @Test
+    fun returningToLatestRestartsTheLookupEvenWithoutNewMessages() = runTest {
+        open(1100, { if (it in setOf(3, 1000)) subagent(it, done) else row(it) })
+        await(hasText("message 1100"))
+        val store = sessions.timeline.value!!
+        val cursor = store.snapshot.value.cursor
+        assertTrue(store.loadTo(90))
+        settle()
+        assertTrue(store.snapshot.value.detached)
+        openMenuList()
+        tag("subagent-i1000").assertExists()
+        press("look-back")
+        settle()
+        tag("subagent-i3").assertExists()
+        tag("look-back").assertDoesNotExist()
+        press("close-subagents")
+        jump().performClick()
+        settle()
+        await(hasText("message 1100"))
+        assertEquals(cursor, store.snapshot.value.cursor)
+        assertEquals(1051L, store.snapshot.value.pageBoundary)
+        openMenuList()
+        press("look-back")
+        settle()
+        tag("subagent-i1000").assertExists()
+    }
+
+    @Test
     fun lookingFurtherBackFindsTheOlderOnes() = runTest {
         open(900, { if (it in setOf(3, 890)) subagent(it, done) else row(it) })
         settle()

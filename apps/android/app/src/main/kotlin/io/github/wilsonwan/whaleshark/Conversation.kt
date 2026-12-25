@@ -63,6 +63,25 @@ private class Page(val snapshot: TimelineSnapshot, previousKeys: Set<String> = e
     val working = working(snapshot.items)
 }
 
+private fun TimelineSnapshot.covers(seq: Long): Boolean {
+    val first = pageBoundary ?: return false
+    val last = items.lastOrNull()?.seq ?: return false
+    return seq in first..last
+}
+
+internal suspend fun TimelineStore.loadPlace(
+    seq: Long,
+    displayed: () -> TimelineSnapshot,
+): Boolean {
+    while (loadTo(seq)) {
+        val target = minOf(seq, snapshot.value.items.lastOrNull()?.seq ?: return false)
+        val shown =
+            snapshotFlow(displayed).first { it.covers(target) || !snapshot.value.covers(target) }
+        if (shown.covers(target)) return true
+    }
+    return false
+}
+
 @Composable
 internal fun LoadingConversation(requestKind: String? = null) {
     val request = requestKind?.let(::requestHeading)
@@ -187,15 +206,13 @@ internal fun Conversation(
         }
         onDispose {}
     }
+    val shownSnapshot by rememberUpdatedState(state)
     val shownRows by rememberUpdatedState(rows)
     LaunchedEffect(store, machine.place) {
         val place = machine.place?.takeIf { it.session == store.session } ?: return@LaunchedEffect
         showsEarlier = true
-        val loaded = store.loadTo(place.seq)
-        val items = store.snapshot.value.items
-        snapshotFlow { page.snapshot.items.firstOrNull()?.seq == items.firstOrNull()?.seq }
-            .first { it }
         withFrameNanos {}
+        val loaded = store.loadPlace(place.seq) { shownSnapshot }
         val index = shownRows.indexOf(place.item, place.seq)
         if (loaded && index >= 0) {
             following = false
