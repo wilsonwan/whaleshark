@@ -20,7 +20,7 @@ const newComputer = (index: number) => {
   return { member, params: { computer: idOf(index), name: `Computer ${index}`, key } };
 };
 
-const skips = withoutSshd || withoutPenalties;
+const skips = withoutSshd || withoutPenalties();
 
 describe.skipIf(skips)("an SSH server with its default penalties", { timeout: 90_000 }, () => {
   registerPhoneHooks("yes");
