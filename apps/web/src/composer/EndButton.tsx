@@ -13,6 +13,7 @@ export type EndAction =
   | {
       kind: "send";
       label?: SendLabel;
+      alternate?: SendLabel;
       /** Why it cannot send now. */
       reason?: string;
       disabled?: boolean;
@@ -61,9 +62,9 @@ function hintOf(action: EndAction): ReactNode {
         {label}
         <KeyHint>Enter</KeyHint>
       </span>
-      {label === "Send now" && (
+      {action.alternate && (
         <span className="flex items-center justify-between gap-2">
-          Send when done
+          {action.alternate}
           <KeyHint>Alt+Enter</KeyHint>
         </span>
       )}

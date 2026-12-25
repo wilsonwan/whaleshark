@@ -1,3 +1,6 @@
+import { useSavedSetting } from "../saved-settings";
+import { Select } from "../ui/Select";
+import { useDeliveryChoice, useScope } from "./scope";
 import {
   continueAfterLimit,
   keepAwake,
@@ -8,12 +11,20 @@ import {
 import { DefaultPermissionMode } from "./MachineSetting";
 import { NewSessionAgentSetting } from "./NewSessionAgent";
 import { SwitchSetting } from "./SettingRows";
-import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
+import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 import { TitleWriterSetting } from "./TitleWriter";
 
 export const updatesByItself = "When this app has a newer server and nothing runs on the computer";
 
+const deliveries = [
+  { value: "queue", label: "Wait for the end" },
+  { value: "steer", label: "Tell it at once" },
+] as const;
+
 export function SessionsPage() {
+  const [wait, setWait] = useSavedSetting("sessions.waitForEnd");
+  const supported = useDeliveryChoice();
+  const { chosen } = useScope();
   return (
     <SettingsPageBody>
       <SettingsGroup title="New sessions">
@@ -25,6 +36,23 @@ export function SessionsPage() {
           description="After each answer. Press Tab to take it. Codex uses a little of your usage for each."
         />
       </SettingsGroup>
+      {supported && (
+        <SettingsGroup title="Sending">
+          <SettingsRow
+            name="Messages while the agent works"
+            description={chosen && "Applies to all computers"}
+            control={(id) => (
+              <Select
+                aria-labelledby={id}
+                items={deliveries}
+                value={wait ? "queue" : "steer"}
+                onValueChange={(value) => setWait(value === "queue")}
+                className="w-48"
+              />
+            )}
+          />
+        </SettingsGroup>
+      )}
       <SettingsGroup title="When a limit stops an agent">
         <SwitchSetting
           setting={continueAfterLimit}

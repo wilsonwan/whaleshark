@@ -237,6 +237,8 @@ export type ConnectionStatus =
   | {
       source: "server";
       state: ServerState;
+      /** Features of this computer before the connection dropped. */
+      lastFeatures?: readonly string[];
       /** The machine's name, once the directory has given it. */
       machine: string | null;
       /** Absent until the directory has given it, and from a server too old to be renamed. */

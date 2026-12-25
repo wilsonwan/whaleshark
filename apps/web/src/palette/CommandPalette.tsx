@@ -1,3 +1,4 @@
+import { useDeliveryChoice } from "../settings";
 import { downloadAction } from "../update/current";
 import { useAgentPickerAvailable } from "../agent-line/picker";
 import { directorySummary, machineDescription, useDesktop } from "../connection";
@@ -258,6 +259,7 @@ export function CommandPalette() {
   const state = useSourceState();
   const machines = useMachinesStore();
   const { platform } = useDesktop();
+  const deliveryChoice = useDeliveryChoice();
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [step, setStep] = useState<Step | null>(null);
@@ -406,7 +408,7 @@ export function CommandPalette() {
         .map((name) => automationChoice(state, name))
         .filter((choice) => choiceMatches(choice, text));
       if (named.length) found.push({ value: "Automations", items: choiceItems(named) });
-      const settings = findSettings(text, platform).map(settingChoice);
+      const settings = findSettings(text, platform, deliveryChoice).map(settingChoice);
       if (settings.length) found.push({ value: "Settings", items: choiceItems(settings) });
     }
     const allShown = commandsOnly && !text ? new Set(["Commands"]) : expandedGroups;

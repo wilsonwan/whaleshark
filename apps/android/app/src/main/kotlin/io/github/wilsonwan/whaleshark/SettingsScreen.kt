@@ -162,11 +162,15 @@ internal val settingsEntries =
     )
 
 /** The entries whose words hold every word of [query], or the pages when it is blank. */
-internal fun settingsMatches(query: String): List<SettingsEntry> {
+internal fun settingsMatches(query: String, sharesSettings: Boolean = false): List<SettingsEntry> {
     val terms = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
     if (terms.isEmpty()) return settingsEntries.filter { !it.place }
     return settingsEntries.filter { entry ->
-        val text = "${entry.group} ${entry.title} ${entry.words}".lowercase()
+        val delivery =
+            if (sharesSettings && entry.id == "new-sessions")
+                "messages while the agent works send wait for the end tell it at once"
+            else ""
+        val text = "${entry.group} ${entry.title} ${entry.words} $delivery".lowercase()
         terms.all { it in text }
     }
 }
@@ -175,13 +179,13 @@ internal fun settingsMatches(query: String): List<SettingsEntry> {
 internal fun SettingsScreen(
     page: String?,
     machine: Machine?,
-    connections: Int,
+    machines: List<Machine>,
     notifies: Boolean?,
     back: () -> Unit,
     open: (page: String) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf<String?>(null) }
-    val values = settingsValues(machine, connections, notifies)
+    val values = settingsValues(machine, machines.size, notifies)
     Page(
         "Settings",
         back,
@@ -199,7 +203,11 @@ internal fun SettingsScreen(
                 }
             },
     ) {
-        val shown = settingsMatches(query.orEmpty())
+        val connected = connectedTargets(machines)
+        val sharesSettings =
+            if (machines.size > 1 && connected.offersAll()) connected.any { it.sharesSettings }
+            else machine?.settingsTarget()?.sharesSettings == true
+        val shown = settingsMatches(query.orEmpty(), sharesSettings)
         LazyColumn(
             Modifier.weight(1f).testTag("settings-list"),
             contentPadding = PaddingValues(vertical = 12.dp),

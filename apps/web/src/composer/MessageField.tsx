@@ -64,8 +64,8 @@ export function MessageField({
   target: GitTarget | null;
   value: string;
   onChange: (next: string) => void;
-  /** Called for Enter, or for Alt+Enter with `queue`. Not called for a key held down. */
-  onSend: (queue: boolean) => void;
+  /** Called for Enter, or for Alt+Enter with `alt`. Not called for a key held down. */
+  onSend: (alt: boolean) => void;
   /** Called for Alt+Up. Returns whether it used the key. */
   onAltArrowUp?: () => boolean;
   placeholder: string;

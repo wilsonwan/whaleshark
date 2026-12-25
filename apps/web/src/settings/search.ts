@@ -10,6 +10,7 @@ export interface SettingsItem {
   name: string;
   /** Other words people may search it by. */
   terms?: string;
+  needsDeliveryChoice?: boolean;
   /** The systems whose desktop app has it, when that is not every app and browser with the page. */
   systems?: Systems;
   /** The page it leads to, when that is not its row on `page`. */
@@ -108,6 +109,12 @@ export const settingsItems: readonly SettingsItem[] = [
   },
   {
     page: "sessions",
+    name: "Messages while the agent works",
+    needsDeliveryChoice: true,
+    terms: "send enter return wait for the end tell it at once queue steer",
+  },
+  {
+    page: "sessions",
     name: "Continue when the limit resets",
     terms: "continue after the limit resets usage",
   },
@@ -199,11 +206,16 @@ const stem = (word: string) => (word.length > 4 ? word.replace(/e$/, "") : word)
   The items that exist on the system and whose name or other words hold every word of the query, in
   their listed order. The system is undefined in a browser.
 */
-export function findSettings(query: string, system: DesktopPlatform | undefined): SettingsItem[] {
+export function findSettings(
+  query: string,
+  system: DesktopPlatform | undefined,
+  deliveryChoice = true,
+): SettingsItem[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
   const pages = new Set(pagesOn(system).map((page) => page.id));
   return settingsItems.filter((item) => {
+    if (item.needsDeliveryChoice && !deliveryChoice) return false;
     if (!pages.has(item.page) || !existsOn(item.systems, system)) return false;
     const text = `${item.name} ${item.terms ?? ""}`.toLowerCase();
     return words.every((word) => text.includes(stem(word)));

@@ -1,7 +1,9 @@
+import { savedSettingsFeature } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import { localMachine } from "../desktop/server";
 import { inSentence, useMachineName } from "../machines/name";
 import {
+  hasFeature,
   useConnection,
   useSource,
   useSourceState,
@@ -107,4 +109,8 @@ export function useTargets(own: Own): SettingsTarget[] {
   if (machines.length === 0 || (all && !own)) return targets;
   const only = typeof own === "string" ? own : own ? source.machineId : (chosen ?? machines[0]!.id);
   return targets.filter(({ machine }) => machine === only);
+}
+
+export function useDeliveryChoice() {
+  return useTargets(false).some(({ connection }) => hasFeature(connection, savedSettingsFeature));
 }
