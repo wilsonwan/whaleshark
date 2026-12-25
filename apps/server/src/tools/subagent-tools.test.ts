@@ -591,6 +591,22 @@ test("stop crosses idle ancestors, stops deepest first, blocks starts, suppresse
   });
 });
 
+test("a crash while stopping a child does not resume its parent", async () => {
+  const h = scene();
+  h.sessions.send({ session: h.caller, ...input });
+  const child = await h.child();
+  h.opened(h.caller).options.report({ type: "reference", reference: h.caller });
+  void h.sessions.stop({ session: h.caller });
+  expect(h.opened(child).interrupts).toBe(1);
+  expect(h.opened(h.caller).interrupts).toBe(0);
+  const after = scene({ db: h.db });
+  after.sessions.goOnAfterRestart();
+  after.clock.advance(goOnAfterMs);
+  await tick();
+  expect(after.data(h.caller).state).toBe("stopped");
+  expect(after.agent.opened).toHaveLength(0);
+});
+
 test("a stop cut by a crash leaves only unfinished turns for recovery", async () => {
   const h = scene();
   const a = await h.child();

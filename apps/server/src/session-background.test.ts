@@ -8,6 +8,7 @@ import { afterAll, afterEach, expect, test } from "vite-plus/test";
 import type { AdapterEvent, BackgroundWork } from "./adapter.ts";
 import { AgentModels } from "./agent-models.ts";
 import { AgentModes } from "./agent-modes.ts";
+import { batchMs } from "./timeline.ts";
 import { Directory } from "./directory.ts";
 import { maxProjects, Projects } from "./projects.ts";
 import { backgroundLimitMs } from "./session-background.ts";
@@ -718,6 +719,45 @@ test("a stop before it goes on holds, also over another restart", async () => {
     expect(next.agent.opened).toHaveLength(0);
   }
 });
+
+test.each(["done", "interrupted"])(
+  "manual compaction keeps the warning after stopping automatic resumption when %s",
+  async (outcome) => {
+    const { db, id } = await inTurn();
+    const h = await restart(db, 1);
+    await h.sessions.stop({ session: id });
+    h.sessions.compact({ session: id });
+    await tick();
+    expect(h.agent.last().compactions).toBe(1);
+    h.report({
+      type: "item-added",
+      key: "c",
+      content: {
+        kind: "compaction",
+        trigger: "manual",
+        status: "running",
+        tokensBefore: null,
+        tokensAfter: null,
+      },
+    });
+    h.clock.advance(batchMs);
+    if (outcome === "done") h.done();
+    const next = outcome === "done" ? h : await restart(db);
+    if (outcome === "interrupted") {
+      expect(next.agent.opened).toHaveLength(0);
+      expect(next.items(id).find((item) => item.kind === "compaction")).toMatchObject({
+        status: "cancelled",
+      });
+    }
+    await next.send(id, "Go on");
+    expect(next.agent.last().turns).toEqual([
+      expect.stringMatching(/^\[From Whaleshark.*repeat anything\.\n\nGo on$/),
+    ]);
+    next.done();
+    await next.send(id, "More");
+    expect(next.agent.last().turns.at(-1)).toBe("More");
+  },
+);
 
 test("a cut turn stays as it is when it was archived, or its conversation cannot be taken up", async () => {
   const archived = await inTurn();

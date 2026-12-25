@@ -144,7 +144,7 @@ export function cutOffPrompt(cut: CutOff, message?: string, beside = 0): string 
   return space > 0 ? head + cutString(message, space) : told;
 }
 
-const wentOnValue = { afterCrash: 1, stopped: 2 };
+const wentOnValue = { afterCrash: 1, stopped: 2, compacting: 3 };
 
 /** Keeps what runs in the background of each session, for the start after a restart. */
 export class CutOffStore {
@@ -154,6 +154,7 @@ export class CutOffStore {
   /** What was written down of what runs now. */
   #running = new Map<string, CutWork[]>();
   #turns = new Map<string, CutTurn>();
+  #compacting = new Set<string>();
   /** The sessions whose last turn was begun because the server had crashed. */
   #wentOn = new Set<string>();
   /** The sessions that were cut off by a stop that the server was told to make. */
@@ -174,6 +175,7 @@ export class CutOffStore {
       if (works.length) this.#left.set(id, works);
       if (row.went_on === wentOnValue.afterCrash) this.#wentOn.add(id);
       if (row.went_on === wentOnValue.stopped) this.#stopped.add(id);
+      if (row.went_on === wentOnValue.compacting) this.#compacting.add(id);
       if (row.turn !== null) this.#turns.set(id, String(row.turn) as CutTurn);
     }
   }
@@ -215,6 +217,12 @@ export class CutOffStore {
     this.#write(session);
   }
 
+  endCompaction(session: string): boolean {
+    if (!this.#compacting.delete(session)) return false;
+    this.#write(session);
+    return true;
+  }
+
   /** The agent is not to go on by itself any more, only to be told. */
   staysCut(session: string): void {
     if (this.#turns.get(session) === "goes-on") this.setTurn(session, "told");
@@ -241,11 +249,15 @@ export class CutOffStore {
   }
 
   /** Notes a turn that begins. `told` says that it tells the agent what was left. */
-  turnBegins(session: string, { goesOn, told }: { goesOn: boolean; told: boolean }): void {
+  turnBegins(
+    session: string,
+    { goesOn, told, compact }: { goesOn: boolean; told: boolean; compact: boolean },
+  ): void {
     const turn = this.#turns.get(session);
     const afterCrash = goesOn && !this.#stopped.has(session);
     const isNoted = !this.#stopped.delete(session) && this.#wentOn.has(session) === afterCrash;
-    if (!told && !turn && isNoted) return;
+    if (compact) this.#compacting.add(session);
+    else if (!told && !turn && isNoted) return;
     if (told) this.#left.delete(session);
     if (told || turn === "stopping") this.#turns.delete(session);
     else if (turn) this.#turns.set(session, "told");
@@ -256,11 +268,13 @@ export class CutOffStore {
 
   #write(session: string): void {
     const works = [...(this.#left.get(session) ?? []), ...(this.#running.get(session) ?? [])];
-    const wentOn = this.#stopped.has(session)
-      ? wentOnValue.stopped
-      : this.#wentOn.has(session)
-        ? wentOnValue.afterCrash
-        : 0;
+    const wentOn = this.#compacting.has(session)
+      ? wentOnValue.compacting
+      : this.#stopped.has(session)
+        ? wentOnValue.stopped
+        : this.#wentOn.has(session)
+          ? wentOnValue.afterCrash
+          : 0;
     const turn = this.#turns.get(session) ?? null;
     if (!works.length && !wentOn && turn === null) {
       this.#db.prepare("DELETE FROM background_work WHERE session_id = ?").run(session);

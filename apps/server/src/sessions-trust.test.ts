@@ -104,6 +104,31 @@ describe("the trust request", () => {
     expect(last().turns).toEqual(["again"]);
   });
 
+  test.each(["before", "during"])(
+    "an agent exiting %s the folder check leaves the message for one new agent",
+    async (when) => {
+      let checking = false;
+      let finish!: (holds: boolean) => void;
+      const { sending, sessions, report, opened, state } = await undecided({
+        holdsSomethingToTrust: async () => {
+          if (!checking) return false;
+          checking = false;
+          return new Promise<boolean>((resolve) => (finish = resolve));
+        },
+      });
+      const id = await sending();
+      report({ type: "turn-ended", outcome: "done" });
+      checking = when === "during";
+      sessions.send({ session: id, text: "again" });
+      if (checking) await tick();
+      report({ type: "exited", code: 1, signal: null });
+      if (when === "during") finish(false);
+      await tick();
+      expect(state(id)).toBe("working");
+      expect(opened.map((agent) => agent.turns)).toEqual([["go"], ["again"]]);
+    },
+  );
+
   test("a turn stopped while the folder is looked at opens nothing", async () => {
     let answerLook!: (holds: boolean) => void;
     const { sending, sessions, opened, requestItems, state } = await undecided({

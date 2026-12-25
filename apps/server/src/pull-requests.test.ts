@@ -9,6 +9,7 @@ import {
 import { join } from "node:path";
 import type { ParsedParams } from "@whaleshark/protocol";
 import { onTestFinished, expect, test, vi } from "vite-plus/test";
+import { answer, connection, note } from "./forge-read-test-support.ts";
 import { job, path } from "./forge-runs-test-support.ts";
 import { state, failedRun, failedStatus, watchIn } from "./watch-test-support.ts";
 
@@ -776,6 +777,48 @@ test("the watch timer skips slow and missed checks, realigns after jumps and cle
   expect(clock.pending).toBe(0);
   clock.advance(600000);
   expect(reads()).toBe(4);
+});
+test.each([false, true])(
+  "sending a queued wake now allows another comment to wake the agent, restart %s",
+  async (again) => {
+    const h = await linked();
+    await working(h);
+    const { handlers, session, db, gh, responses, clock, watch, call, agent } = h;
+    gh.answer(none, { ...responses, Watch: state([failedStatus]) });
+    await watch();
+    const entry = watchIn(db, session)!.last!.entry!;
+    await handlers["sessions.sendQueued"]({ session, entry }, call);
+    agent.report({ type: "message-taken", key: entry });
+    expect(new SessionStore(db).queue(session)).toHaveLength(0);
+    expect(watchIn(db, session)?.last?.turn).toBeDefined();
+    agent.report({ type: "turn-ended", outcome: "done" });
+    if (again) await h.close();
+    const next = again ? restart(h).agent : agent;
+    gh.answer(none, {
+      ...responses,
+      Watch: state([failedStatus], { comments: connection([note]) }),
+      WatchBodies: answer({
+        nodes: [{ id: note.id, __typename: "IssueComment", body: "another comment" }],
+      }),
+    });
+    clock.jump(300000);
+    clock.advance((watchIn(db, session)!.offset || 60) * 1000);
+    await vi.waitFor(() => expect(next.opened.at(-1)?.turns.at(-1)).toContain("another comment"), {
+      timeout: 10000,
+    });
+  },
+);
+test("restart releases a watch whose queued message was already removed", async () => {
+  const h = await linked();
+  await working(h);
+  const { db, session, gh, responses } = h;
+  gh.answer(none, { ...responses, Watch: state([failedStatus]) });
+  await h.watch();
+  const entry = watchIn(db, session)!.last!.entry!;
+  await h.close();
+  new SessionStore(db).removeEntry(session, entry);
+  restart(h);
+  expect(watchIn(db, session)!.last!.entry).toBeUndefined();
 });
 test("a queued wake survives a restart, waits for success and drains once in the new mode", async () => {
   const h = await linked();

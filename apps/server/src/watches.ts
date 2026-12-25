@@ -150,7 +150,8 @@ export class Watches {
   }
   load() {
     const { db, clock, sessions } = this.#o;
-    for (const { link: id, watch } of activeWatches(db)) {
+    const queued = db.prepare("SELECT 1 FROM queue_entries WHERE session_id = ? AND id = ?");
+    for (const { link: id, session, watch } of activeWatches(db)) {
       if (watch.pause?.reason === "rate-limited") {
         const link = sessions.links.pullById(id);
         if (link)
@@ -158,8 +159,10 @@ export class Watches {
             .provider(link.forge)
             .restoreRateLimit(watch.pause.until - watch.offset * 1000);
       }
-      if (watch.last?.turn !== undefined) {
-        watch.last.turn = undefined;
+      const { last } = watch;
+      if (last && (last.turn !== undefined || (last.entry && !queued.get(session, last.entry)))) {
+        last.turn = undefined;
+        last.entry = undefined;
         saveWatch(db, id, watch);
       }
       this.#due.set(id, watch.pause?.until ?? nextCheck(clock.now(), watch.offset));
