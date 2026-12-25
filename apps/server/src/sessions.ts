@@ -1517,6 +1517,7 @@ export class Sessions implements ToolSessions {
       archivedAt: null,
     };
     if (live.turn === undefined && !waiting) {
+      this.#options.attachments.requireFiles(attachments);
       const automatic =
         (live.record.state === "idle" || cut?.start === true) && !live.record.titleByUser;
       this.#startTurn(
@@ -1567,6 +1568,7 @@ export class Sessions implements ToolSessions {
         `The agent ${quote(live.record.agent, 64)} cannot take a message during a turn`,
       );
     }
+    if (kind === "steer") this.#options.attachments.requireFiles(attachments);
     this.#checkRoom(live);
     const entry: QueuedEntry = {
       id: params.key ?? randomUUID(),
@@ -1738,6 +1740,7 @@ export class Sessions implements ToolSessions {
     const adapter = this.adapter(live.record.agent);
     const text = this.#text(live, entry);
     const attachments = this.#entryAttachments(live, entry);
+    this.#options.attachments.requireFiles(attachments);
     const written = {
       lastActivity: this.#clock.now(),
       continueAt: null,
@@ -3154,6 +3157,7 @@ export class Sessions implements ToolSessions {
       try {
         const takes = takenKinds(this.adapter(agent));
         const found = this.#options.attachments.check([attachment], agent, takes, true);
+        this.#options.attachments.requireFiles(found);
         bytes += found.reduce((sum, { size }) => sum + size, 0);
         return bytes > maxMessageAttachmentBytes ? [] : found;
       } catch (error) {
@@ -5486,13 +5490,15 @@ export class Sessions implements ToolSessions {
     );
     if (entry === undefined) return;
     const text = this.#text(live, entry);
+    const attachments = this.#entryAttachments(live, entry);
+    this.#options.attachments.requireFiles(attachments);
     this.#startTurn(
       live,
       this.adapter(live.record.agent),
       {
         kind: "message",
         text,
-        attachments: this.#entryAttachments(live, entry),
+        attachments,
         origin: entry.origin,
         ...automaticInput(entry),
       },
@@ -5614,6 +5620,7 @@ export class Sessions implements ToolSessions {
   }
 
   #handed(attachments: readonly StoredAttachment[]): AdapterAttachment[] {
+    this.#options.attachments.requireFiles(attachments);
     return this.#options.attachments.handed(attachments);
   }
 

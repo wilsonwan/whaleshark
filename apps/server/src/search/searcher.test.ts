@@ -102,6 +102,27 @@ test("finds the newest place of each session, newest first, archived ones too", 
   expect(places('" OR * NEAR(')).toEqual([]);
 });
 
+test("distinguishes identifiers with the same first 64 letters", () => {
+  const prefix = "x".repeat(64);
+  session("a");
+  session("b");
+  write("a", user(`${prefix}alpha`));
+  write("b", user(`${prefix}beta`));
+  expect([...searcher.fill()]).toHaveLength(2);
+  expect(places(`${prefix}alpha`)).toEqual(["a:1"]);
+  expect(places(prefix)).toEqual(["b:1", "a:1"]);
+  for (let i = 0; i < 5; i++) write("a", user(`${prefix}beta`));
+  expect(places(`${prefix}alpha`)).toEqual(["a:1"]);
+});
+
+test("finds an exact 64-letter word before another word in a phrase", () => {
+  const prefix = "x".repeat(64);
+  session("a");
+  write("a", user(`${prefix}-end`));
+  for (let i = 0; i < 5; i++) write("a", user(`${prefix}extra-end`));
+  expect(places(`${prefix}-end`)).toEqual(["a:1"]);
+});
+
 test("reads what people and agents wrote, and nothing else", () => {
   session("a");
   write("a", {

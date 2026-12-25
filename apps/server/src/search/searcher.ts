@@ -3,7 +3,7 @@ import type { Conversations, StoredSession } from "./conversations.ts";
 import { writtenText } from "./conversations.ts";
 import type { SearchIndex } from "./index-file.ts";
 import { lineAround } from "./line.ts";
-import { phrasesOf } from "./words.ts";
+import { maxKeyLength, phrasesOf } from "./words.ts";
 
 export interface Found {
   places: FoundPlace[];
@@ -71,12 +71,18 @@ export class Searcher {
     const phrases = phrasesOf(query);
     if (phrases.length === 0) return { places: [], complete };
     const places = new Map<string, FoundPlace>();
+    const mayCollide = phrases.some((phrase) =>
+      phrase.some(
+        (key, i) =>
+          key.length > maxKeyLength || (key.length === maxKeyLength && i < phrase.length - 1),
+      ),
+    );
     const tries = new Map<string, number>();
     const until = performance.now() + findMs;
     for (const { session, seq } of this.#index.find(phrases, maxTextsRead)) {
       if (places.has(session)) continue;
       const tried = tries.get(session) ?? 0;
-      if (tried === maxTriesPerSession) continue;
+      if (!mayCollide && tried === maxTriesPerSession) continue;
       tries.set(session, tried + 1);
       const item = this.#conversations.item(session, seq);
       const line = item && lineAround(writtenText(item) ?? "", phrases);

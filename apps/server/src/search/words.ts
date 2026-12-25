@@ -29,7 +29,7 @@ const wordPattern = new RegExp(
   "gu",
 );
 const unspacedStart = new RegExp(`^${unspacedLetter}`, "u");
-const maxKeyLength = 64;
+export const maxKeyLength = 64;
 
 function keyOf(text: string): string {
   return text
@@ -37,8 +37,11 @@ function keyOf(text: string): string {
     .replace(/[\u0300-\u036f]/gu, "")
     .toLowerCase()
     .replace(/[\u0300-\u036f]/gu, "")
-    .normalize("NFC")
-    .slice(0, maxKeyLength);
+    .normalize("NFC");
+}
+
+export function indexKey(key: string): string {
+  return key.slice(0, maxKeyLength);
 }
 
 /** The words of a text. In a script without spaces between words, each letter is one. */
@@ -69,7 +72,9 @@ export function phrasesOf(query: string): Phrase[] {
 
 /** The query of SQLite's full text search for the phrases. */
 export function matchOf(phrases: readonly Phrase[]): string {
-  return phrases.map((phrase) => `"${phrase.join(" ").replaceAll('"', " ")}" *`).join(" AND ");
+  return phrases
+    .map((phrase) => `"${phrase.map(indexKey).join(" ").replaceAll('"', " ")}" *`)
+    .join(" AND ");
 }
 
 /** Where a word is cut so that what comes before holds as many letters as the start searched for. */

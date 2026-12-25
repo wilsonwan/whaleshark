@@ -30,6 +30,7 @@ import { busyTimeoutMs, databaseFileName, readNumber } from "./database.ts";
 import { ExitError, exitCode, isSystemError } from "./exit.ts";
 import { acquireLock } from "./lock.ts";
 import { defaultDataDir } from "./paths.ts";
+import { removeIndex, searchFileName } from "./search/index-file.ts";
 import { writeResult } from "./self-update/job.ts";
 import { programDir, ServiceManager, unitPath, type ServiceContext } from "./service.ts";
 import { unitName } from "./unit.ts";
@@ -416,6 +417,7 @@ function restore(plan: Plan, backup: FoundBackup, hooks: RollbackHooks): Restore
     removeIfThere(`${dbPath}-wal`);
     removeIfThere(`${dbPath}-shm`);
     hooks.beforeStep("replace");
+    removeIndex(join(dataDir, searchFileName));
     renameSync(partial, dbPath);
   } catch (error) {
     removeQuietly(partial);

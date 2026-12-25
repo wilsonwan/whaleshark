@@ -2,7 +2,7 @@ import { closeSync, openSync, rmSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { busyTimeoutMs, databaseFiles, readNumber } from "../database.ts";
 import { inTransaction } from "../session-store.ts";
-import { matchOf, wordsOf, type Phrase } from "./words.ts";
+import { indexKey, matchOf, wordsOf, type Phrase } from "./words.ts";
 
 export const searchFileName = "search.db";
 
@@ -137,7 +137,7 @@ export class SearchIndex {
     if (words.length === 0) return;
     const place = this.#freePlace(time);
     this.#addPlace.run(place, session, seq);
-    this.#addWords.run(place, words.map(({ key }) => key).join(" "));
+    this.#addWords.run(place, words.map(({ key }) => indexKey(key)).join(" "));
   }
 
   #freePlace(time: number): number {

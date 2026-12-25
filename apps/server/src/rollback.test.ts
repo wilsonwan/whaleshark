@@ -23,8 +23,13 @@ import { makeBundle, setUpFakeService, type FakeService } from "./bundle/test-bu
 import { applicationId } from "./database.ts";
 import { exitCode } from "./exit.ts";
 import { acquireLock } from "./lock.ts";
+import { runMigrations } from "./migrate.ts";
+import { migrations } from "./migrations.ts";
 import { defaultDataDir } from "./paths.ts";
 import { runRollback, type RollbackOptions, type RollbackStep } from "./rollback.ts";
+import { Conversations } from "./search/conversations.ts";
+import { SearchIndex, searchFileName } from "./search/index-file.ts";
+import { Searcher } from "./search/searcher.ts";
 import { programDir, unitPath } from "./service.ts";
 import { temporaryFolder, withTimeout } from "./test-support.ts";
 
@@ -375,6 +380,49 @@ describe("a rollback", () => {
     ]);
     expect(readdirSync(backups())).toHaveLength(4);
   });
+
+  test.each([2, 3])(
+    "finds replacement text after the restored session reaches revision %i",
+    async (seq) => {
+      migratedSetUp();
+      const path = join(dataDir(), searchFileName);
+      const old = SearchIndex.open(path);
+      old.put("s", 2, [{ seq: 2, time: 2, text: "original" }]);
+      old.close();
+      expect(await rollback()).toBe(0);
+
+      const db = new DatabaseSync(dbPath());
+      runMigrations({ db, path: dbPath(), pending: migrations, from: 0, backupNote: "" });
+      db.exec("INSERT INTO projects (id, name, path) VALUES ('p', 'shop', '/shop')");
+      db.prepare(
+        "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq) VALUES ('s', 'p', 'fake', '', 'done', 1, 3, ?)",
+      ).run(seq);
+      for (let rev = 1; rev <= seq; rev++) {
+        const item = {
+          id: `i${rev}`,
+          seq: rev,
+          rev,
+          time: rev,
+          kind: "user",
+          text: rev === 2 ? "replacement" : "other",
+        };
+        db.prepare(
+          "INSERT INTO timeline_items (session_id, seq, id, rev, open, body) VALUES ('s', ?, ?, ?, 0, ?)",
+        ).run(rev, item.id, rev, JSON.stringify(item));
+      }
+      db.close();
+      const conversations = new Conversations(dbPath());
+      const index = SearchIndex.open(path);
+      try {
+        expect(new Searcher(conversations, index).find("replacement").places).toMatchObject([
+          { session: "s", seq: 2 },
+        ]);
+      } finally {
+        index.close();
+        conversations.close();
+      }
+    },
+  );
 
   test("keeps what only the newer database's write-ahead log holds", async () => {
     migratedSetUp();
