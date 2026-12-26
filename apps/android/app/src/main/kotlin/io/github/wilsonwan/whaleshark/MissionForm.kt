@@ -46,11 +46,11 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 @Composable
 internal fun NewMission(
     sources: List<HomeSource>,
+    draft: MissionDraft,
     back: (() -> Unit)?,
     started: (connection: String, id: String) -> Unit,
 ) {
     val able = sources.filter { it.takesMissions }
-    val draft = retain { MissionDraft(originalComputer = able.firstOrNull()?.id) }
     val source = sources.find { it.id == draft.computer }
     val sessions = source?.takeIf { it.takesMissions || it.connected == null }?.sessions
     fun move(id: String) {

@@ -154,7 +154,7 @@ function NewMissionDialog({
         </>
       }
     >
-      <div className="flex flex-col gap-4">
+      <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
         {computers.length > 0 && (
           <Line label="Computer">
             <Select
@@ -234,7 +234,7 @@ function NewMissionDialog({
           <FieldError error={tooLong ? "The rules are too long." : undefined} />
         </div>
         <Failure>{failure}</Failure>
-      </div>
+      </fieldset>
     </Dialog>
   );
 }

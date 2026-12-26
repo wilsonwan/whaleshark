@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
+import io.github.wilsonwan.whaleshark.protocol.MCP_EDITS
 import io.github.wilsonwan.whaleshark.protocol.McpDefinition
 import io.github.wilsonwan.whaleshark.protocol.McpKey
 import io.github.wilsonwan.whaleshark.protocol.McpMethods
@@ -107,10 +108,28 @@ class McpServers(private val link: MachineLink, private val actions: SessionActi
         old: McpServer,
         definition: McpDefinition,
     ): SessionResult<McpServer> {
-        val call =
-            updateMcpServer(old.id, definition.name, definition.enabled, definition.transport)
+        val current =
+            link.directory.snapshot.value.mcp()?.servers?.find { it.id == old.id }
+                ?: return Failure("This server is no longer here.")
+        val before = old.draft().definition()
+        val now = current.draft().definition()
+        val name = definition.name.takeUnless { it == before.name }
+        val enabled = definition.enabled.takeUnless { it == before.enabled }
+        val transport = definition.transport.takeUnless { it == before.transport }
+        fun matches(server: McpDefinition) =
+            (name == null || server.name == name) &&
+                (enabled == null || server.enabled == enabled) &&
+                (transport == null || server.transport == transport)
+        if (matches(now)) return Success(current)
+        if (
+            name != null && now.name != before.name && now.name != name ||
+                transport != null && now.transport != before.transport && now.transport != transport
+        )
+            return Failure("This server changed elsewhere. Open it again.")
+        val original = before.takeIf { MCP_EDITS in source.features }
+        val call = updateMcpServer(old.id, name, enabled, transport, original)
         return change(source, call) { list ->
-            list.servers.find { it.id == old.id && it.updatedAt > old.updatedAt }
+            list.servers.find { it.id == old.id && matches(it.draft().definition()) }
         }
     }
 

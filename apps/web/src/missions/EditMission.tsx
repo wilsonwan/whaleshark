@@ -90,7 +90,7 @@ export function EditMission({
         </>
       }
     >
-      <div className="flex flex-col gap-4">
+      <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
         <BasicFields
           value={basics}
           projects={projects}
@@ -106,7 +106,7 @@ export function EditMission({
           />
         </div>
         <Failure>{failure}</Failure>
-      </div>
+      </fieldset>
     </Dialog>
   );
 }

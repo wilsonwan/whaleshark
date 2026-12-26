@@ -298,6 +298,19 @@ class ProofReviewTest : ConversationFixture() {
     }
 
     @Test
+    fun aVideoThatCannotGetATemporaryFileCanBeRetried() = runTest {
+        start(film21)
+        folder.delete()
+        folder.writeText("blocked")
+        look()
+        until { count("proof-again") == 1 }
+        compose.onNodeWithText("This phone could not store the video.").assertExists()
+        folder.delete()
+        tag("proof-again").performClick()
+        until { count("proof-play") == 1 }
+    }
+
+    @Test
     fun aVideoThatIsNotKeptSaysSoAndIsReadAgain() = runTest {
         val fake = start(film21)
         fake.failNext("proofs.video", "not_found", "This proof is not kept any more.")

@@ -173,8 +173,11 @@ internal class BuildInstalls(
         var finished = false
         try {
             withContext(Dispatchers.IO) {
-                storing { phone.write(session, build.size) }
-                    .use { output -> download(machine, build, output) }
+                storing {
+                    phone.write(session, build.size).use { output ->
+                        download(machine, build, output)
+                    }
+                }
             }
             install(session, build)
             finished = true
@@ -203,9 +206,8 @@ internal class BuildInstalls(
                 progress = { received, moving ->
                     stages[build.build] = BuildStage.Downloading(received, moving)
                 },
-            ) {
-                storing { output.write(it) }
-            }
+                take = output::write,
+            )
         if (problem != null) throw BuildFailure(problem)
     }
 
@@ -234,9 +236,11 @@ internal class BuildInstalls(
             store().edit(commit = true) { putString(build.app, note(build.build, at)) }
         }
 
-    private fun <T> storing(write: () -> T): T =
+    private inline fun <T> storing(write: () -> T): T =
         try {
             write()
+        } catch (failure: BuildFailure) {
+            throw failure
         } catch (failure: IOException) {
             throw BuildFailure(if (failure.isFull()) NO_ROOM else NOT_STORED)
         }

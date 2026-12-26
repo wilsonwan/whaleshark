@@ -59,6 +59,7 @@ internal fun rememberMissionPlace() =
     }
 
 internal class MissionActions(
+    val draft: MissionDraft,
     val refresh: Refresh?,
     val back: () -> Unit,
     /** Opens the chat with the coordinator of a project on a connection. */
@@ -112,7 +113,7 @@ internal fun MissionRoute(
     actions: MissionActions,
 ) {
     if (route == NEW_PROJECT)
-        return NewMission(sources, actions.back) { connection, id ->
+        return NewMission(sources, actions.draft, actions.back) { connection, id ->
             place.makes = false
             place.waiting = "$connection/$id"
         }
@@ -164,7 +165,14 @@ internal fun OverChat(
     openSession: (String) -> Unit,
     show: (String?) -> Unit,
 ) {
-    val mission = remember(route) { source.directory.missionOf(session)?.mission } ?: return
+    val mission = source.directory.missionOf(session)?.mission
+    if (mission == null) {
+        Page("Project", back) {
+            if (source.connected == null) ConnectionStatus(source.state)
+            else Quiet(projectsIcon, "Loading project…")
+        }
+        return
+    }
     if (route == CHANGE_PROJECT) return ChangeMission(source, mission, back)
     MissionOverview(
         source,

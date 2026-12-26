@@ -7,9 +7,11 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 
 private const val FIRST_PART = 128 * 1024
 private const val SMALLEST_PART = 16 * 1024
@@ -41,26 +43,32 @@ internal suspend fun MachineSessions.readParts(
     progress: (received: Long, moving: Boolean) -> Unit,
     take: (ByteArray) -> Unit,
 ): String? {
-    var received = from
-    var length = FIRST_PART
-    var tries = 0
-    while (received < size) {
-        progress(received, connection != null)
-        val connected = link.state.filterIsInstance<Connected>().first()
-        val began = clock.markNow()
-        when (val part = read(connected, received, length)) {
-            is SessionResult.Failure -> {
-                if (part.code != null || ++tries == MOST_TRIES) return part.message
-                delay(pause)
-            }
-            is SessionResult.Success -> {
-                if (part.value.isEmpty()) return "The file ended too early."
-                tries = 0
-                take(part.value)
-                received += part.value.size
-                length = nextPart(length, began.elapsedNow())
+    val reader = currentCoroutineContext().job
+    val retired = scope.coroutineContext.job.invokeOnCompletion { reader.cancel() }
+    try {
+        var received = from
+        var length = FIRST_PART
+        var tries = 0
+        while (received < size) {
+            progress(received, connection != null)
+            val connected = link.state.filterIsInstance<Connected>().first()
+            val began = clock.markNow()
+            when (val part = read(connected, received, length)) {
+                is SessionResult.Failure -> {
+                    if (part.code != null || ++tries == MOST_TRIES) return part.message
+                    delay(pause)
+                }
+                is SessionResult.Success -> {
+                    if (part.value.isEmpty()) return "The file ended too early."
+                    tries = 0
+                    take(part.value)
+                    received += part.value.size
+                    length = nextPart(length, began.elapsedNow())
+                }
             }
         }
+        return null
+    } finally {
+        retired.dispose()
     }
-    return null
 }

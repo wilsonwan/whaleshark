@@ -294,6 +294,7 @@ private fun Plus(
             target.agent.images,
             target.agent.files,
             target,
+            input.photoDestination(target),
             { input.current(target) },
             open,
             { open = it },

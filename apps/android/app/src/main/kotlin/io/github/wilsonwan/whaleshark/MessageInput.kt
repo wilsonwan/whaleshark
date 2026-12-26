@@ -91,6 +91,9 @@ internal class MessageInput(
         return AttachmentTarget(this, connection, location, agent, draft, revision)
     }
 
+    fun photoDestination(target: AttachmentTarget) =
+        listOf(key.machine, key.session, key.request, target.location.epoch, project())
+
     fun current(shown: AttachmentTarget) =
         machine.connection === shown.connection && shown == attachmentTarget()
 

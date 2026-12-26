@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.RetainedEffect
 import androidx.compose.runtime.retain.retain
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import java.io.File
@@ -72,7 +73,11 @@ private class Picker(private val context: Context, private val picking: (Boolean
     }
 }
 
-private typealias LaunchSelection = (Picker, Boolean) -> Unit
+private class LaunchSelection(
+    val recover: ((List<String?>) -> Pick.Camera?)?,
+    val take: (Picker, List<String?>, Pick.Camera) -> Unit,
+    val select: (Picker, Boolean) -> Unit,
+)
 
 private val LocalSelection = staticCompositionLocalOf<LaunchSelection?> { null }
 
@@ -83,7 +88,54 @@ internal fun AttachmentPickers(content: @Composable () -> Unit) {
 
 @Composable
 private fun rememberSelection(): LaunchSelection {
+    val context = LocalContext.current.applicationContext
     var owner by retain { mutableStateOf<Picker?>(null) }
+    var destination by rememberSaveable { mutableStateOf<List<String?>?>(null) }
+    var output by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var accepted by rememberSaveable { mutableStateOf(false) }
+    fun clear() {
+        destination = null
+        output = null
+        accepted = false
+    }
+    fun capture(uri: Uri) =
+        Pick.Camera(context.cacheDir.resolve("captures/${uri.lastPathSegment}"), uri)
+    val camera =
+        rememberLauncherForActivityResult(CapturePhoto()) { success ->
+            val uri = output ?: return@rememberLauncherForActivityResult
+            val picker = owner
+            owner = null
+            context.revokeUriPermission(uri, captureFlags)
+            if (success && picker == null) accepted = true
+            else {
+                clear()
+                val request = picker?.pending as? Pick.Camera
+                if (success && picker != null && request?.uri == uri)
+                    picker.pending = Pick.Captured(request)
+                else {
+                    capture(uri).file.delete()
+                    picker?.pending = null
+                }
+            }
+        }
+    fun recover(key: List<String?>): Pick.Camera? {
+        if (!accepted || key != destination) return null
+        return output?.let { capture(it) }?.also { clear() }
+    }
+    fun take(picker: Picker, key: List<String?>, request: Pick.Camera) {
+        check(owner == null)
+        owner = picker
+        destination = key
+        output = request.uri
+        accepted = false
+        try {
+            camera.launch(request.uri)
+        } catch (e: Exception) {
+            clear()
+            owner = null
+            throw e
+        }
+    }
     fun receive(expected: Pick, uris: List<Uri>) {
         val picker = owner ?: return
         owner = null
@@ -97,7 +149,7 @@ private fun rememberSelection(): LaunchSelection {
         }
     val documents =
         rememberLauncherForActivityResult(OpenMultipleDocuments()) { receive(Pick.Documents, it) }
-    return { picker, files ->
+    return LaunchSelection(if (accepted) ::recover else null, ::take) { picker, files ->
         check(owner == null)
         owner = picker
         try {
@@ -116,6 +168,7 @@ internal fun AttachButton(
     images: Boolean,
     files: Boolean,
     token: Any,
+    destination: List<String?>,
     current: () -> Boolean,
     menu: Boolean,
     change: (Boolean) -> Unit,
@@ -123,11 +176,17 @@ internal fun AttachButton(
     picking: (Boolean) -> Unit = {},
     add: (List<PickedFile>, List<String>) -> Unit,
 ) {
-    val select = LocalSelection.current ?: rememberSelection()
+    val launchers = LocalSelection.current ?: rememberSelection()
     if (!images && !files) return
     key(token, images, files) {
         val context = LocalContext.current.applicationContext
         val picker = retain { Picker(context, picking) }
+        launchers.recover?.let { recover ->
+            LaunchedEffect(picker, destination) {
+                if (current() && picker.pending == null)
+                    recover(destination)?.let { picker.pending = Pick.Captured(it) }
+            }
+        }
         RetainedEffect(picker) { onRetire { picker.discard() } }
         fun fail(message: String) {
             picker.discard()
@@ -140,16 +199,6 @@ internal fun AttachButton(
                     if (!current()) picker.discard()
                     else if (granted) picker.pending = Pick.Prepare
                     else fail("Allow camera access to take a photo.")
-                }
-            }
-        val camera =
-            rememberLauncherForActivityResult(CapturePhoto()) { success ->
-                val request = picker.pending as? Pick.Camera
-                if (request != null) {
-                    if (success && current()) {
-                        context.revokeUriPermission(request.uri, captureFlags)
-                        picker.pending = Pick.Captured(request)
-                    } else picker.discard()
                 }
             }
         when (val request = picker.pending) {
@@ -173,7 +222,7 @@ internal fun AttachButton(
                         if (!current()) picker.discard()
                         else {
                             picker.pending = capture
-                            camera.launch(capture.uri)
+                            launchers.take(picker, destination, capture)
                             file = null
                         }
                     } catch (e: CancellationException) {
@@ -244,8 +293,8 @@ internal fun AttachButton(
                         if (allowed) open(Pick.Prepare) {}
                         else open(Pick.Permission) { permission.launch(Manifest.permission.CAMERA) }
                     },
-                    photos = { open(Pick.Photo) { select(picker, files) } },
-                    files = { open(Pick.Documents) { select(picker, files) } },
+                    photos = { open(Pick.Photo) { launchers.select(picker, files) } },
+                    files = { open(Pick.Documents) { launchers.select(picker, files) } },
                 ),
             rows = rows,
         )

@@ -82,6 +82,7 @@ private fun KeptText(
     var original by rememberSaveable { mutableStateOf("") }
     var written by rememberSaveable { mutableStateOf<String?>(null) }
     var since by rememberSaveable { mutableStateOf<Long?>(null) }
+    var awaitingRefresh by rememberSaveable { mutableStateOf(false) }
     val draft = written
     Column(missionSide.fillMaxWidth()) {
         if (draft == null) {
@@ -93,6 +94,7 @@ private fun KeptText(
                 original = text
                 written = text
                 since = stamp
+                awaitingRefresh = false
             }
             return@Column
         }
@@ -107,8 +109,18 @@ private fun KeptText(
             minLines = 4,
         )
         Row(Modifier.padding(top = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            Chip("Save", "save-$tag", enabled = able && over <= 0, filled = true) {
-                save(draft, since, original) { written = null }
+            val waiting = awaitingRefresh && stamp == since
+            val ready = able && text != null && !waiting && over <= 0
+            Chip("Save", "save-$tag", enabled = ready, filled = true) {
+                val version = if (text == original) stamp else since
+                save(draft, version, original) {
+                    if (written == draft) written = null
+                    else {
+                        original = draft
+                        since = version
+                        awaitingRefresh = version != null
+                    }
+                }
             }
             Chip("Cancel", "cancel-$tag") { written = null }
         }

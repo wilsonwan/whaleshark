@@ -22,9 +22,19 @@ export interface MockMission {
 /** Missions that are kept in the page, for the app without a server. */
 export function mockMissions(given: readonly MockMission[] = []) {
   const held = new Map(given.map((one) => [one.mission.id, { ...one }]));
+  const versions = new Map<string, number>();
+  const version = (mission: Mission, name: string) =>
+    versions.get(mission.id + "/" + name) ?? mission.createdAt;
   let sequence = 0;
   const store = createMissions(
     async <M extends MissionMethod>(method: M, params: Params<M>): Promise<RequestOutcome<M>> => {
+      if (method === "missions.writeFile") {
+        const { id, name, ifUpdatedAt } = params as Params<"missions.writeFile">;
+        const one = held.get(id);
+        const current = one?.files?.[name] === undefined ? null : version(one.mission, name);
+        if (ifUpdatedAt !== undefined && current !== ifUpdatedAt)
+          return { outcome: "error", code: "conflict", message: "The file changed elsewhere." };
+      }
       const value = answer(method, params);
       return value
         ? { outcome: "result", connection: 0, result: value as Result<M> }
@@ -94,7 +104,10 @@ export function mockMissions(given: readonly MockMission[] = []) {
     switch (method) {
       case "missions.get": {
         const { mission, parts = [], decisions = [], asks = [], files = {} } = one;
-        const names = Object.keys(files).map((name) => ({ name, updatedAt: mission.createdAt }));
+        const names = Object.keys(files).map((name) => ({
+          name,
+          updatedAt: version(mission, name),
+        }));
         return { mission, parts, decisions, asks, files: names } satisfies MissionDetail;
       }
       case "missions.update": {
@@ -125,12 +138,15 @@ export function mockMissions(given: readonly MockMission[] = []) {
       case "missions.readFile": {
         const { name } = params as Params<"missions.readFile">;
         const text = one.files?.[name];
-        return text === undefined ? undefined : { name, text, updatedAt: one.mission.createdAt };
+        return text === undefined
+          ? undefined
+          : { name, text, updatedAt: version(one.mission, name) };
       }
       case "missions.writeFile": {
         const { name, text } = params as Params<"missions.writeFile">;
         const { [name]: _, ...others } = one.files ?? {};
         const files = text === null ? others : { [missionIndexFile]: "", ...others, [name]: text };
+        versions.set(one.mission.id + "/" + name, Math.max(now(), version(one.mission, name) + 1));
         change(one, {}, { files });
         return {};
       }

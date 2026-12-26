@@ -16,6 +16,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.core.app.ActivityOptionsCompat
@@ -64,6 +66,8 @@ class AttachButtonTest : ActivityResultRegistryOwner {
             }
         }
 
+    private var state = SaveableStateRegistry(null) { true }
+
     private fun show(images: Boolean = true, files: Boolean = true) {
         provider.install(app)
         val authority = "${app.packageName}.captures"
@@ -74,19 +78,26 @@ class AttachButtonTest : ActivityResultRegistryOwner {
             activity.setContent {
                 WhalesharkTheme {
                     CompositionLocalProvider(
-                        LocalActivityResultRegistryOwner provides this@AttachButtonTest
+                        LocalSaveableStateRegistry provides state,
+                        LocalActivityResultRegistryOwner provides this@AttachButtonTest,
                     ) {
-                        var open by remember { mutableStateOf(false) }
-                        AttachButton(
-                            images,
-                            files,
-                            token.value,
-                            { current },
-                            open,
-                            { open = it },
-                        ) { additions, messages ->
-                            picked.addAll(additions)
-                            errors.addAll(messages)
+                        AttachmentPickers {
+                            val composer = remember { Any() }
+                            androidx.compose.runtime.key(composer) {
+                                var open by remember { mutableStateOf(false) }
+                                AttachButton(
+                                    images,
+                                    files,
+                                    token.value,
+                                    listOf(token.value.toString()),
+                                    { current },
+                                    open,
+                                    { open = it },
+                                ) { additions, messages ->
+                                    picked.addAll(additions)
+                                    errors.addAll(messages)
+                                }
+                            }
                         }
                     }
                 }
@@ -197,6 +208,31 @@ class AttachButtonTest : ActivityResultRegistryOwner {
         assertEquals("Could not open the camera.", errors.last())
         assertTrue(picked.isEmpty())
         assertTrue(runBlocking { app.captures.await() }.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun cameraResultReturnsToRestoredComposer() {
+        shadowOf(app).grantPermissions(Manifest.permission.CAMERA)
+        show()
+        choose("camera")
+        compose.waitUntil(30_000) { launches.isNotEmpty() }
+        val file = runBlocking { app.captures.await() }.listFiles()!!.single()
+        compose.runOnIdle {
+            state = SaveableStateRegistry(state.performSave()) { true }
+            compose.activity.setContent {}
+        }
+        compose.waitForIdle()
+        file.writeText("photo")
+        captureFolder(app.cacheDir)
+        token.value = 2
+        show()
+        result(true)
+        assertTrue(picked.isEmpty())
+        compose.runOnIdle { token.value = 1 }
+        awaitEnabled()
+        assertTrue(errors.toString(), errors.isEmpty())
+        assertEquals("photo", picked.single().open().bufferedReader().use { it.readText() })
+        picked.single().release()
     }
 
     @Test

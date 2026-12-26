@@ -1045,6 +1045,11 @@ internal fun ShellScreen(shell: Shell) {
                         }
                     val missionActions =
                         MissionActions(
+                            retain(missions.makes) {
+                                MissionDraft(
+                                    originalComputer = sources.find { it.takesMissions }?.id
+                                )
+                            },
                             refreshAll,
                             back,
                             { on, id -> machineOf(on)?.let { openMission(it, id) } },
