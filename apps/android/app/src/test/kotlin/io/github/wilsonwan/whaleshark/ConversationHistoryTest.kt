@@ -86,6 +86,11 @@ abstract class ConversationFixture {
         sessions.visualNotes = visualNotes
         sessions.selected.value = "s"
         testScheduler.runCurrent()
+        showConversation(machine)
+        return machine
+    }
+
+    internal fun showConversation(machine: FakeMachine) {
         val activity = compose.activity
         compose.runOnUiThread {
             activity.setContent {
@@ -115,7 +120,6 @@ abstract class ConversationFixture {
                 }
             }
         }
-        return machine
     }
 
     internal val timeline

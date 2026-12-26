@@ -6,12 +6,14 @@ import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
 import java.text.DateFormat
+import java.time.Duration
 import java.util.Date
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
+import org.robolectric.shadows.ShadowSystemClock
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class PlusSheetTest : ConversationFixture() {
@@ -30,8 +32,8 @@ class PlusSheetTest : ConversationFixture() {
 
     @Before
     fun asInTheApp() {
+        val keeper = PromptKeeper()
         around = { content ->
-            val keeper = remember { PromptKeeper() }
             CompositionLocalProvider(
                 LocalSharers provides Sharers(shared, false),
                 LocalPromptKeeper provides keeper,
@@ -47,7 +49,7 @@ class PlusSheetTest : ConversationFixture() {
 
     @Test
     fun keepAndSwapFromTheBoxWithAFreshUndoPeriodForEachRemoval() = runTest {
-        open(1)
+        val machine = open(1)
         settle()
         tap("attach")
         tag("keep-message").assertDoesNotExist()
@@ -67,9 +69,16 @@ class PlusSheetTest : ConversationFixture() {
         tag("kept-$at").assertTextContains("First").assertTextContains("${date.format(Date(at))}")
         tap("remove-$at")
         tag("kept-$at").assertDoesNotExist()
+        compose.activityRule.scenario.recreate()
+        showConversation(machine)
+        settle()
+        tap("attach")
+        tap("kept-messages")
+        advanceTimeBy(3500)
         compose.mainClock.advanceTimeBy(3500)
         tap("undo-$at")
         tap("remove-$at")
+        advanceTimeBy(3500)
         compose.mainClock.advanceTimeBy(3500)
         tap("undo-$at")
         tap("kept-$at")
@@ -77,6 +86,29 @@ class PlusSheetTest : ConversationFixture() {
         tap("attach")
         tap("kept-messages")
         text("Second").assertIsDisplayed()
+    }
+
+    @Test
+    fun removedKeptMessageExpiresAfterLeavingTheConversation() = runTest {
+        open(1)
+        settle()
+        tag("message").performTextReplacement("First")
+        tap("attach")
+        tap("keep-message")
+        val input = checkNotNull(sessions.composer).input
+        val row = input.kept.single()
+        tap("attach")
+        tap("kept-messages")
+        tap("remove-${row.at}")
+        tap("close-sheet")
+        visible.value = false
+        sessions.selected.value = null
+        settle()
+        assertTrue(row in input.removedKept)
+        advanceTimeBy(7000)
+        compose.mainClock.advanceTimeBy(7000)
+        settle()
+        assertTrue(input.removedKept.isEmpty())
     }
 
     @Test
@@ -108,7 +140,7 @@ class PlusSheetTest : ConversationFixture() {
 
     @Test
     fun aTextIsSavedChosenChangedAndRemoved() = runTest {
-        open(1)
+        val machine = open(1)
         settle()
         tag("message").performTextReplacement("Look for mistakes")
         tap("attach")
@@ -117,17 +149,45 @@ class PlusSheetTest : ConversationFixture() {
         tap("new-prompt")
         tag("prompt-name").assertTextContains("Look for mistakes").performTextReplacement("Review")
         tap("save-prompt")
-        val id = prompts.all.value.single().id
+        val original = prompts.all.value.single()
+        val id = original.id
         tag("prompt-$id").assertTextContains("Review")
         tap("remove-$id")
         assertTrue(prompts.all.value.isEmpty())
+        compose.activityRule.scenario.recreate()
+        showConversation(machine)
+        settle()
+        tap("attach")
+        tap("add-prompt")
         tap("undo-$id")
+        assertEquals(original, prompts.all.value.single())
         tap("change-$id")
         tag("prompt-text").performTextReplacement("Look for mistakes\nand slow parts")
         tap("save-prompt")
         tap("prompt-$id")
         assertEquals("Look for mistakes\nLook for mistakes\nand slow parts", box)
         tag("prompts").assertDoesNotExist()
+    }
+
+    @Test
+    fun rotatingDoesNotRestartTheTimeToUndoARemovedPrompt() = runTest {
+        prompts.save("Review", "Look for mistakes", "review")
+        val machine = open(1)
+        settle()
+        tap("attach")
+        tap("add-prompt")
+        tap("remove-review")
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(4))
+        compose.activityRule.scenario.recreate()
+        showConversation(machine)
+        settle()
+        tap("attach")
+        tap("add-prompt")
+        tag("undo-review").assertExists()
+        compose.mainClock.advanceTimeBy(3000)
+        settle()
+        tag("undo-review").assertDoesNotExist()
+        assertTrue(prompts.all.value.isEmpty())
     }
 
     @Test

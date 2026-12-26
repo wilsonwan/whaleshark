@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,7 +20,6 @@ import io.github.wilsonwan.whaleshark.saved.SavedPrompts
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.cardCorner
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /** What stands in the fields while a prompt is made, or changed when it has an [id]. */
 internal class EditedPrompt(val id: String?, name: String, text: String) {
@@ -69,7 +69,7 @@ internal fun PromptSheet(text: String, close: () -> Unit, pick: (String) -> Unit
         val shown = edited
         if (shown == null) {
             SheetHeader(title, LineIcons.x, "Close", "close-sheet", close)
-            PromptList(prompts, text, { edited = it }) {
+            PromptList(prompts, keeper.removed, text, { edited = it }) {
                 close()
                 pick(it.text)
             }
@@ -83,18 +83,15 @@ internal fun PromptSheet(text: String, close: () -> Unit, pick: (String) -> Unit
 @Composable
 private fun ColumnScope.PromptList(
     prompts: SavedPrompts,
+    pending: MutableMap<SavedPrompt, Long>,
     text: String,
     edit: (EditedPrompt) -> Unit,
     pick: (SavedPrompt) -> Unit,
 ) {
     val all by prompts.all.collectAsState()
-    var removed by remember { mutableStateOf(emptyList<SavedPrompt>()) }
-    val scope = rememberCoroutineScope()
+    val removed = pending.keys
     val time = undoTime()
-    val rows =
-        remember(all, removed) {
-            prompts.inOrder(all.filter { one -> removed.none { it.id == one.id } } + removed)
-        }
+    val rows = prompts.inOrder(all.filter { one -> removed.none { it.id == one.id } } + removed)
     LazyColumn(
         Modifier.weight(1f, fill = false)
             .padding(start = sheetMargin, top = 8.dp, end = sheetMargin, bottom = 16.dp)
@@ -105,17 +102,13 @@ private fun ColumnScope.PromptList(
         items(rows, { it.id }) { prompt ->
             if (prompt in removed)
                 RemovedRow(Modifier.animateItem().rowFill(), prompt.id) {
-                    removed -= prompt
+                    pending.remove(prompt)
                     prompts.restore(prompt)
                 }
             else
                 PromptRow(Modifier.animateItem(), prompt, edit, { pick(prompt) }) {
-                    removed += prompt
+                    pending[prompt] = SystemClock.elapsedRealtime() + time
                     prompts.remove(prompt.id)
-                    scope.launch {
-                        delay(time)
-                        removed -= prompt
-                    }
                 }
         }
         item("new") {
@@ -217,6 +210,8 @@ private fun ColumnScope.PromptFields(
 
 /** Makes a prompt of a message that stands in the conversation. */
 internal class PromptKeeper {
+    val removed = mutableStateMapOf<SavedPrompt, Long>()
+
     /** The form among the saved prompts. */
     var edited by mutableStateOf<EditedPrompt?>(null)
     private var offered by mutableStateOf<EditedPrompt?>(null)
@@ -227,6 +222,14 @@ internal class PromptKeeper {
 
     @Composable
     fun Show() {
+        for ((prompt, deadline) in removed) {
+            key(prompt) {
+                LaunchedEffect(deadline) {
+                    delay(deadline - SystemClock.elapsedRealtime())
+                    removed.remove(prompt)
+                }
+            }
+        }
         val shown = offered ?: return
         val close = { offered = null }
         Sheet("Save as prompt", close, heading = false, middle = true) {
