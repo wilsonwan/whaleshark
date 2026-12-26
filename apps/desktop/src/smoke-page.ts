@@ -137,17 +137,21 @@ function viewPickerText(root: ParentNode, view: View, label: string): string | n
 
 const agentPickerLabel = "Agent and model";
 
-function agentPicker(root: ParentNode, view: View): HTMLButtonElement | null {
+/** The button that opens the agents, the effort or the permissions. */
+function choicePicker(root: ParentNode, view: View, name: string): HTMLButtonElement | null {
   return root.querySelector<HTMLButtonElement>(
-    `main[aria-label="Main"] [data-view="${view}"] button[aria-label^="${agentPickerLabel}, "]:enabled`,
+    `main[aria-label="Main"] [data-view="${view}"] button[aria-label^="${name}, "]:enabled`,
   );
 }
 
-/** The chosen agent, model and level, or null while the picker is missing or disabled. */
-function agentPickerText(root: ParentNode, view: View): string | null {
-  const label = agentPicker(root, view)?.getAttribute("aria-label");
-  return label ? label.slice(agentPickerLabel.length + 2) : null;
+/** What the button says was chosen, or null while it is missing or disabled. */
+function choicePickerText(root: ParentNode, view: View, name: string): string | null {
+  const label = choicePicker(root, view, name)?.getAttribute("aria-label");
+  return label ? label.slice(name.length + 2) : null;
 }
+
+const agentPickerText = (root: ParentNode, view: View) =>
+  choicePickerText(root, view, agentPickerLabel);
 
 export function popup(root: ParentNode, label: string): HTMLElement | null {
   return root.querySelector<HTMLElement>(`[role="dialog"][aria-label="${label}"][data-open]`);
@@ -219,7 +223,7 @@ function smokeSessionTitle(root: ParentNode): string | null {
 }
 
 function smokeSessionPinned(root: ParentNode): boolean {
-  return smokeSessionRow(root)?.querySelector("[data-pinned]") != null;
+  return smokeLabelPart(root, 4) !== null;
 }
 
 function drawerButton(root: ParentNode, drawer: "Snoozed" | "Archived") {
@@ -413,7 +417,7 @@ function addProjectButton(root: ParentNode): HTMLButtonElement | null {
 }
 
 function projectRowShown(root: ParentNode, name: string): boolean {
-  const page = dialogTitled(root, "Folders");
+  const page = settingsPage(root, "Folders");
   if (!page) return false;
   for (const group of page.querySelectorAll("section[aria-labelledby]")) {
     const heading = page.ownerDocument.getElementById(group.getAttribute("aria-labelledby")!);
@@ -431,9 +435,36 @@ function settingsButton(root: ParentNode): HTMLButtonElement | null {
 
 function settingsPageButton(root: ParentNode, title: string): HTMLButtonElement | null {
   const buttons = root.querySelectorAll<HTMLButtonElement>(
-    '[role="dialog"] nav[aria-label="Settings pages"] button',
+    'nav[aria-label="Settings pages"] button',
   );
   return [...buttons].find((button) => button.textContent === title) ?? null;
+}
+
+function settingsPage(root: ParentNode, title: string): HTMLElement | null {
+  return root.querySelector<HTMLElement>(`[data-settings-page][aria-label="${title}"]`);
+}
+
+/** The colour behind an element, which may have none of its own. */
+function backgroundOf(element: HTMLElement): string {
+  for (let at: HTMLElement | null = element; at; at = at.parentElement) {
+    const { backgroundColor } = getComputedStyle(at);
+    if (backgroundColor !== "rgba(0, 0, 0, 0)") return backgroundColor;
+  }
+  return "";
+}
+
+/** Chooses a page of the open settings, whose list is behind a button in a narrow window. */
+async function openSettingsPage(title: string) {
+  if (!settingsPageButton(document, title)) {
+    const list = () =>
+      document.querySelector<HTMLButtonElement>(
+        "[data-settings-page] button[data-settings-picker]",
+      );
+    await until(() => list() !== null, "the settings to open");
+    list()!.click();
+    await until(() => settingsPageButton(document, title) !== null, `the ${title} page's button`);
+  }
+  settingsPageButton(document, title)!.click();
 }
 
 function untilStill() {
@@ -470,9 +501,9 @@ async function pictured(
 
 async function checkAgentUnderPointer(channel: SmokeChannel) {
   if (!matchMedia("(hover: hover)").matches) throw new Error("The window has no hover colours");
-  settingsPageButton(document, "Agents")!.click();
+  await openSettingsPage("Agents");
   const name = () =>
-    dialogTitled(document, "Agents")?.querySelector<HTMLElement>("[data-agent-focus]");
+    settingsPage(document, "Agents")?.querySelector<HTMLElement>("[data-agent-focus]");
   await until(() => !!name(), "the agents in Settings");
   await untilStill();
   const agent = name()!;
@@ -485,7 +516,7 @@ async function checkAgentUnderPointer(channel: SmokeChannel) {
       height: Math.floor(height) - 1,
     });
   };
-  const plain = getComputedStyle(dialogTitled(document, "Agents")!).backgroundColor;
+  const plain = backgroundOf(settingsPage(document, "Agents")!);
   await pictured(colours, ([background]) => background === plain, "a picture of an agent");
   const { x, y, width, height } = agent.getBoundingClientRect();
   await channel.hover(x + width / 2, y + height / 2);
@@ -501,9 +532,9 @@ async function checkAgentUnderPointer(channel: SmokeChannel) {
 
 async function checkNotifications(step: SmokeChannel["step"]) {
   step("Notifications");
-  settingsPageButton(document, "Notifications")!.click();
+  await openSettingsPage("Notifications");
   await until(() => {
-    const page = dialogTitled(document, "Notifications");
+    const page = settingsPage(document, "Notifications");
     if (!page) return false;
     const selects = page.querySelectorAll('[role="combobox"][aria-labelledby]');
     const names = [...selects].map(
@@ -519,7 +550,7 @@ async function checkNotifications(step: SmokeChannel["step"]) {
 }
 
 function dictationModels(root: ParentNode): string[] {
-  const page = dialogTitled(root, "Dictation");
+  const page = settingsPage(root, "Dictation");
   if (!page) return [];
   const radios = page.querySelectorAll('[role="radiogroup"][aria-label="Model"] [role="radio"]');
   return [...radios].map((radio) => {
@@ -529,16 +560,12 @@ function dictationModels(root: ParentNode): string[] {
 }
 
 function engineShown(root: ParentNode): boolean {
-  const page = dialogTitled(root, "Dictation");
+  const page = settingsPage(root, "Dictation");
   return !!page?.querySelector('[data-setting-name="Runs on"]');
 }
 
 async function checkDictation() {
-  await until(
-    () => settingsPageButton(document, "Dictation") !== null,
-    "the settings window's Dictation page button",
-  );
-  settingsPageButton(document, "Dictation")!.click();
+  await openSettingsPage("Dictation");
   await until(
     () => engineShown(document) && dictationModels(document).length > 0,
     "the Dictation page to show how the server turns speech into text, and its models",
@@ -546,8 +573,8 @@ async function checkDictation() {
 }
 
 async function checkWordList() {
-  settingsPageButton(document, "Word list")!.click();
-  const page = () => dialogTitled(document, "Word list");
+  await openSettingsPage("Word list");
+  const page = () => settingsPage(document, "Word list");
   const term = "WhalesharkSmoke";
   const remove = () =>
     page()?.querySelector<HTMLButtonElement>('[aria-label="Delete ' + term + '"]');
@@ -643,9 +670,9 @@ function fieldLabelled(root: ParentNode, label: string): HTMLInputElement | null
 const smokeHost = "127.0.0.1";
 
 async function checkCleanup() {
-  settingsPageButton(document, "Worktrees")!.click();
+  await openSettingsPage("Worktrees");
   const open = () => {
-    const page = dialogTitled(document, "Worktrees");
+    const page = settingsPage(document, "Worktrees");
     return page && buttonWithText(page, "Look at them…");
   };
   await until(() => open()?.disabled === false, "the worktree cleanup button in Worktrees");
@@ -687,9 +714,9 @@ async function checkMachines(channel: SmokeChannel, packaged: boolean) {
   const directoryShown = () =>
     connectedToMachine(document) &&
     (packaged ? sessionRowCount(document) === 0 : onlySmokeSessionShown(document));
-  settingsPageButton(document, "Connections")!.click();
+  await openSettingsPage("Connections");
   const addButton = () => {
-    const page = dialogTitled(document, "Connections");
+    const page = settingsPage(document, "Connections");
     return page && buttonWithText(page, "Add a connection…");
   };
   await until(() => addButton() !== null, "the Connections page's Add a connection button");
@@ -788,8 +815,7 @@ async function checkAddProject(channel: SmokeChannel) {
   }
   await untilStill();
   settingsButton(document)!.click();
-  await until(() => settingsPageButton(document, "Folders") !== null, "the settings to open");
-  settingsPageButton(document, "Folders")!.click();
+  await openSettingsPage("Folders");
   await until(
     () => projectRowShown(document, smokeProjectName),
     `the Folders page to show a row named ${smokeProjectName}`,
@@ -840,49 +866,35 @@ function choiceIn(popup: ParentNode, label: string): HTMLButtonElement | null {
   return [...buttons].find((button) => button.textContent?.trim().startsWith(label)) ?? null;
 }
 
-async function chooseMode(view: View, label: string) {
-  const picker = await openPopup(() => agentPicker(document, view), agentPickerLabel);
-  const choice = () =>
-    picker.querySelector<HTMLButtonElement>(
-      `[aria-label="Permission mode"] button[aria-label^="${label}:"]:not([aria-disabled])`,
-    );
-  const shown = () => picker.querySelector("[data-permission-mode]")?.textContent;
-  await until(() => choice() !== null, `the permission mode ${label}`);
-  choice()!.click();
+/** Opens the choices of a picker, takes the one that `find` gives and waits until it is shown. */
+async function chooseIn(
+  view: View,
+  name: string,
+  label: string,
+  find: (choices: ParentNode) => HTMLElement | null = (choices) => choiceIn(choices, label),
+) {
+  const choices = await openPopup(() => choicePicker(document, view, name), name);
+  await until(() => find(choices) !== null, `the choice of ${label} in ${name}`);
+  find(choices)!.click();
+  const shown = () => choicePickerText(document, view, name);
   await until(
-    () => shown() === label && agentPicker(document, view) !== null,
-    () => `the permission mode to be ${label}, not "${shown()}"`,
+    () => shown()?.includes(label) === true,
+    () => `${name} to show ${label}, not "${shown()}"`,
   );
-  await closePopup(agentPickerLabel);
+  if (popup(document, name)) await closePopup(name);
 }
 
+const chooseMode = (view: View, label: string) =>
+  chooseIn(view, "Permissions", label, (choices) =>
+    choices.querySelector<HTMLElement>(
+      `[aria-label="Permission mode"] button[aria-label^="${label}:"]:not([aria-disabled])`,
+    ),
+  );
+
 async function chooseModel(view: View, model: string, level: string) {
-  const models = await openPopup(() => agentPicker(document, view), agentPickerLabel);
-  await until(() => choiceIn(models, model) !== null, `the model ${model}`);
-  choiceIn(models, model)!.click();
-  await until(
-    () => popup(document, agentPickerLabel) === null,
-    `${agentPickerLabel} to close on the choice of ${model}`,
-  );
-  const picker = await openPopup(() => agentPicker(document, view), agentPickerLabel);
-  const effort = () => picker.querySelector<HTMLInputElement>('input[aria-label="Effort"]');
-  const chosen = () => effort()?.getAttribute("aria-valuetext") ?? "";
-  await until(() => effort()?.disabled === false, `the effort of ${model}`);
-  for (let before = ""; chosen() !== before && !chosen().startsWith(level);) {
-    before = chosen();
-    const moved = seenOnAnyChange(
-      () => chosen() !== before,
-      `the effort to rise from ${before} to ${level}`,
-      10_000,
-    );
-    pressKey(effort()!, "ArrowRight");
-    await moved;
-  }
-  await until(
-    () => `${agentPickerText(document, view)},`.includes(`${model} ${level},`),
-    () => `the picker to show ${model} ${level}, not "${agentPickerText(document, view)}"`,
-  );
-  await closePopup(agentPickerLabel);
+  await chooseIn(view, agentPickerLabel, model);
+  await until(() => popup(document, agentPickerLabel) === null, `${agentPickerLabel} to close`);
+  await chooseIn(view, "Effort", level);
 }
 
 async function choosePicker(view: View, picker: string, label: string) {
@@ -1162,9 +1174,10 @@ async function checkSteering() {
     "the first step to run",
     turnTimeoutMs,
   );
+  // A fast agent takes the message before the row is drawn.
   const steeringRow = seenOnAnyChange(
-    () => queueRow(document, "steer") !== null,
-    'a "steer" row',
+    () => queueRow(document, "steer") !== null || userMessageCount(document, "left") === 1,
+    'a "steer" row or the message in the conversation',
     turnTimeoutMs,
   );
   typeInto(messageField(document)!, "left");
@@ -1328,7 +1341,7 @@ async function checkSessionList() {
   pressEnter(titleField(document)!, false);
   await renamed;
 
-  const pinned = rowActionSeen(() => smokeSessionPinned(document), "the pin icon");
+  const pinned = rowActionSeen(() => smokeSessionPinned(document), "the row to say pinned");
   await chooseFromRowMenu(smokeSessionRow(document)!, "Pin");
   await pinned;
 
@@ -1561,17 +1574,16 @@ async function checkWindows(version: string) {
   if (sampleRowShown(document) || document.body.textContent.includes("This computer"))
     throw Error("Unexpected local or sample connection");
   settingsButton(document)!.click();
-  await until(() => settingsPageButton(document, "About") !== null, "the About page's button");
-  settingsPageButton(document, "About")!.click();
+  await openSettingsPage("About");
   await until(() => {
-    return !!dialogTitled(document, "About")?.textContent.includes(aboutVersion(version));
+    return !!settingsPage(document, "About")?.textContent.includes(aboutVersion(version));
   }, "About to show the app version");
-  settingsPageButton(document, "Connections")!.click();
+  await openSettingsPage("Connections");
   await until(() => {
-    const page = dialogTitled(document, "Connections");
+    const page = settingsPage(document, "Connections");
     return !!page && !!buttonWithText(page, "Add a connection…");
   }, "the empty Connections page");
-  const page = dialogTitled(document, "Connections")!;
+  const page = settingsPage(document, "Connections")!;
   if (page.querySelector('[role="group"]') || /Pair Android|This computer/.test(page.textContent))
     throw Error("Unexpected local connection controls");
 }
