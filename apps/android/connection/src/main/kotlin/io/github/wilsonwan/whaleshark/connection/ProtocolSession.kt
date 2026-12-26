@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.protocol.AUTOMATION_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.AppRecord
 import io.github.wilsonwan.whaleshark.protocol.BUILDS
 import io.github.wilsonwan.whaleshark.protocol.BUILD_FILES
+import io.github.wilsonwan.whaleshark.protocol.CANCEL_UPLOAD
 import io.github.wilsonwan.whaleshark.protocol.CHANGED_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.CHANGE_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.COMPUTER_USE
@@ -268,6 +269,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         DEVICE_PHONES,
         DEVICE_PAIR,
         DEVICE_TOOLS,
+        CANCEL_UPLOAD,
         MESSAGE_KEYS,
         SKILLS,
         visuals?.let { VisualChecks.FEATURE },
@@ -438,8 +440,13 @@ internal class ProtocolSession(
                             if (!lastStarted.get()) throw IOException()
                             received
                         }
-                    upload.stream(source, transfer.toInt()) { frame, last ->
-                        carrier.writeFrame(frame, if (last) ({ lastStarted.set(true) }) else null)
+                    try {
+                        upload.stream(source, transfer.toInt()) { frame, last ->
+                            val started = if (last) ({ lastStarted.set(true) }) else null
+                            carrier.writeFrame(frame, started)
+                        }
+                    } finally {
+                        if (!lastStarted.get()) client.cancelUpload(transfer.toInt())
                     }
                     result
                 }

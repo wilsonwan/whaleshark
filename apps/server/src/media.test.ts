@@ -2,6 +2,7 @@ import { closeSync, readdirSync, openSync, symlinkSync, writeFileSync, writeSync
 import { join } from "node:path";
 import { errorCode, maxDataBytes, mediaPageBytes } from "@whaleshark/protocol";
 import { beforeAll, expect, test } from "vite-plus/test";
+import { testWave } from "./read-aloud/test-cloud-voice.ts";
 import {
   connect,
   dataDir,
@@ -69,27 +70,43 @@ test("a file attachment plays before and after sending and keeps its stored kind
   ).toBe(errorCode.notFound);
 });
 
-test("unreadable slices release all four upload slots and remove the partial files", async () => {
-  const uploader = (await connect()).client;
-  for (let index = 0; index < 4; index++) {
-    await expect(
-      uploader.upload({
-        name: "lake.mp4",
-        size: maxDataBytes + 1,
-        read: async (offset, length) => {
-          if (offset) throw new Error("unavailable");
-          return new Uint8Array(length);
-        },
-      }),
-    ).rejects.toThrow("The file could not be read. Attach it again.");
-  }
-  await uploader.call("ping");
-  expect(
-    readdirSync(join(dataDir, "attachments")).filter((name) => name.endsWith(".part")),
-  ).toEqual([]);
-  const { attachment } = await uploader.upload({ name: "ok", bytes: Uint8Array.of(1) });
-  expect(attachment.size).toBe(1);
+test("recording uploads keep the duration of the sound", async () => {
+  const bytes = testWave(new Int16Array(16_000), 16_000);
+  const { attachment } = await client.upload({ name: "take.wav", bytes, audio: true });
+  expect(attachment).toMatchObject({ kind: "audio", mediaType: "audio/wav", durationMs: 1000 });
 });
+
+test.each(["unreadable", "cancelled"])(
+  "%s slices release all four upload slots and remove the partial files",
+  async (reason) => {
+    const uploader = (await connect()).client;
+    for (let index = 0; index < 4; index++) {
+      const controller = new AbortController();
+      await expect(
+        uploader.upload(
+          {
+            name: "lake.mp4",
+            size: maxDataBytes + 1,
+            read: async (offset, length) => {
+              if (offset && reason === "cancelled") controller.abort(new Error("removed"));
+              if (offset) throw new Error("unavailable");
+              return new Uint8Array(length);
+            },
+          },
+          { signal: controller.signal },
+        ),
+      ).rejects.toThrow(
+        reason === "cancelled" ? "removed" : "The file could not be read. Attach it again.",
+      );
+    }
+    await uploader.call("ping");
+    expect(
+      readdirSync(join(dataDir, "attachments")).filter((name) => name.endsWith(".part")),
+    ).toEqual([]);
+    const { attachment } = await uploader.upload({ name: "ok", bytes: Uint8Array.of(1) });
+    expect(attachment.size).toBe(1);
+  },
+);
 
 test("only the connection that started an upload can cancel it", async () => {
   const other = (await connect()).client;

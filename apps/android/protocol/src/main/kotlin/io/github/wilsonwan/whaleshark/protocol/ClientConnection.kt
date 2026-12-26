@@ -10,6 +10,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
+const val CANCEL_UPLOAD = "cancel-upload"
+
 const val MAX_WAITING_CALLS = 256
 
 const val MAX_BYE_MESSAGE_LENGTH = 500
@@ -210,6 +212,15 @@ class ClientConnection(
     fun sendData(transfer: Long, data: ByteArray) {
         synchronized(lock) {
             if (mutableState.value is ConnectionState.Open) write(encodeDataFrame(transfer, data))
+        }
+    }
+
+    fun cancelUpload(transfer: Int) {
+        synchronized(lock) {
+            val open = mutableState.value as? ConnectionState.Open ?: return
+            if (CANCEL_UPLOAD !in open.features) return
+            val params = JsonObject(mapOf("transfer" to JsonPrimitive(transfer)))
+            write(encodeMessage(Request(nextId++, "attachments.cancelUpload", params)))
         }
     }
 

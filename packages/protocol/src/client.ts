@@ -392,9 +392,10 @@ export class ClientConnection {
    */
   upload(
     file:
-      | { name: string; bytes: Uint8Array }
+      | { name: string; audio?: boolean; bytes: Uint8Array }
       | {
           name: string;
+          audio?: boolean;
           size: number;
           read: (offset: number, length: number) => Promise<Uint8Array>;
         },
@@ -410,7 +411,12 @@ export class ClientConnection {
     do transfer = 1 + Math.floor(Math.random() * maxUploadTransfer);
     while (this.#uploads.has(transfer));
     const size = "bytes" in file ? file.bytes.length : file.size;
-    const params = { name: file.name, size, transfer };
+    const params = {
+      name: file.name,
+      size,
+      transfer,
+      ...(file.audio && this.#features.includes("audio-attachments") && { audio: true }),
+    };
     if (!this.#opened || this.#end || options.signal?.aborted) {
       return this.call("attachments.upload", params, options);
     }
@@ -421,15 +427,25 @@ export class ClientConnection {
     const signal = options.signal
       ? AbortSignal.any([options.signal, failure.signal])
       : failure.signal;
+    let offset = 0;
+    const cancel = () => {
+      if (offset === size || this.#end || !this.#features.includes(cancelUploadFeature)) return;
+      void this.call("attachments.cancelUpload", { transfer }).catch((error: unknown) => {
+        if (!(error instanceof CallError)) this.#finish({ kind: "closed" }, true, error);
+      });
+    };
     const reply = this.call("attachments.upload", params, { ...options, signal });
+    if (signal.aborted) cancel();
+    else signal.addEventListener("abort", cancel, { once: true });
     const result = reply.finally(() => {
+      signal.removeEventListener("abort", cancel);
       settled = true;
       this.#uploads.delete(transfer);
       wake?.();
     });
     const write = async () => {
-      for (let offset = 0; offset < size;) {
-        if (settled || this.#end) return;
+      while (offset < size) {
+        if (settled || signal.aborted || this.#end) return;
         if (unsentBytes() >= maxUploadUnsentBytes) {
           const drained = this.#untilDrained();
           wake = drained.stop;
@@ -447,10 +463,6 @@ export class ClientConnection {
               throw new Error("The file changed while it was being read.");
           } catch (cause) {
             if (settled || signal.aborted || this.#end) return;
-            if (this.#features.includes(cancelUploadFeature))
-              void this.call("attachments.cancelUpload", { transfer }).catch((error: unknown) => {
-                if (!(error instanceof CallError)) this.#finish({ kind: "closed" }, true, error);
-              });
             const problem = new CallError({
               kind: "error",
               code: errorCode.invalidParams,
