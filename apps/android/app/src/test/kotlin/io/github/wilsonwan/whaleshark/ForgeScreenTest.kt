@@ -1,8 +1,10 @@
 package io.github.wilsonwan.whaleshark
 
+import android.graphics.Bitmap
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -15,12 +17,14 @@ import io.github.wilsonwan.whaleshark.saved.KeptFilter
 import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
+import java.io.File
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNativeHardwareRenderer
 
 class ForgeScreenTest : ShellFixture() {
     private suspend fun TestScope.browser(
@@ -53,6 +57,219 @@ class ForgeScreenTest : ShellFixture() {
         flush()
         awaitTag("forge-rows")
         return fake
+    }
+
+    @Test
+    @Config(
+        qualifiers = "w412dp-h915dp-notnight-xhdpi",
+        shadows = [ShadowNativeHardwareRenderer::class],
+    )
+    fun lightReviews() = runTest { reviewPictures("light") }
+
+    @Test
+    @Config(
+        qualifiers = "w412dp-h915dp-night-xhdpi",
+        shadows = [ShadowNativeHardwareRenderer::class],
+    )
+    fun darkReviews() = runTest { reviewPictures("dark") }
+
+    private suspend fun TestScope.reviewPictures(theme: String) {
+        val fake = browser()
+        val pull = fake.forge.example("pullRequest").getValue("pullRequest").jsonObject
+        val review = pull.getValue("reviews").jsonArray.single().jsonObject
+        fake.forge.enqueue(
+            "pullRequest",
+            fake.forge.mergeablePull {
+                put("review", JsonNull)
+                putJsonArray("reviews") {
+                    add(
+                        review.changed {
+                            put("state", "changes-requested")
+                            put("body", "Please test **expired cookies** before we merge.")
+                            put("cut", false)
+                        }
+                    )
+                }
+            },
+        )
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("status-merge")
+        fun picture(section: String) {
+            val file = File("../../../proof/after-$section-$theme.png")
+            checkNotNull(file.parentFile).mkdirs()
+            val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+            file.outputStream().use {
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        }
+        tag("write-MERGE").assertIsEnabled()
+        tag("status-merge").assertTextContains("Ready to merge")
+        picture("overview")
+        tap("pull-Activity")
+        flush()
+        compose.waitUntil(10000) {
+            compose
+                .onAllNodesWithText(
+                    "Please test expired cookies before we merge.",
+                    substring = true,
+                )
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        tag("thread-thread-2").assertTextContains("line 10–12", substring = true)
+        tag("thread-thread-2").assertTextContains("src/login.ts", substring = true)
+        tag("thread-thread-2").assertTextContains("Open")
+        compose.onNodeWithText("river asked for changes", substring = true).assertExists()
+        compose.onNodeWithText("What happens at expiry?", substring = true).assertExists()
+        picture("activity")
+        tap("pull-Overview")
+        flush()
+        op("write-MERGE")
+        tap("method-merge")
+        fake.forge.enqueue("pullRequest", fake.forge.mergeablePull { put("mergeable", "unknown") })
+        tap("write-submit")
+        flush()
+        tag("write-submit").assertIsEnabled().assertTextContains("Try again")
+        picture("checking")
+        fake.forge.enqueue(
+            "pullRequest",
+            fake.forge.mergeablePull { put("mergeable", "conflicting") },
+        )
+        tap("write-submit")
+        flush()
+        tag("write-submit").assertIsNotEnabled()
+        compose.onNodeWithText("Resolve conflicts with main", substring = true).assertExists()
+        picture("conflict")
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h1000dp")
+    fun reviewAndLineCommentsFoldIndependently() = runTest {
+        val fake = browser()
+        val page = fake.forge.example("pullRequest")
+        val pull = page.getValue("pullRequest").jsonObject
+        val review = pull.getValue("reviews").jsonArray.single().jsonObject
+        val thread = pull.getValue("threads").jsonArray.single().jsonObject
+        val comment = thread.getValue("comments").jsonArray.single().jsonObject
+        val content = pull.changed {
+            putJsonArray("reviews") {
+                add(
+                    review.changed {
+                        put("body", "A".repeat(401) + " review ending")
+                        put("cut", true)
+                    }
+                )
+                add(
+                    review.changed {
+                        put("state", "approved")
+                        put("body", "**Second opinion**")
+                    }
+                )
+                add(review)
+            }
+            putJsonArray("threads") {
+                add(
+                    thread.changed {
+                        put("resolved", true)
+                        putJsonArray("comments") {
+                            add(comment.changed { put("body", "Line\n".repeat(7) + "line ending") })
+                        }
+                    }
+                )
+            }
+        }
+        fake.forge.enqueue("pullRequest", page.changed { put("pullRequest", content) })
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("pull-Activity")
+        tap("pull-Activity")
+        flush()
+        fun show(text: String) {
+            tag("forge-detail").performScrollToNode(hasText(text, substring = true))
+        }
+        show("commented")
+        show("Review shortened on the server")
+        show("Second opinion")
+        show("Review text unavailable")
+        show("approved these changes")
+        fun unfold(tagName: String, ending: String) {
+            tag("forge-detail").performScrollToNode(hasTestTag(tagName))
+            tag(tagName).assertTextContains("Show more")
+            compose.onNodeWithText(ending, substring = true).assertDoesNotExist()
+            tag(tagName).performSemanticsAction(SemanticsActions.OnClick)
+            tag(tagName).assertTextContains("Show less")
+            compose.waitUntil(10000) {
+                compose
+                    .onAllNodesWithText(ending, substring = true)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+            show(ending)
+            tag("forge-detail").performScrollToNode(hasTestTag(tagName))
+            tag(tagName)
+                .assertTextContains("Show less")
+                .performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithText(ending, substring = true).assertDoesNotExist()
+        }
+        val at = review.getValue("submittedAt").jsonPrimitive.long
+        val login = review.getValue("author").jsonObject.getValue("login").jsonPrimitive.content
+        unfold("fold-reviewed-0-$at-$login", "review ending")
+        show("Resolved")
+        tap("thread-thread-2")
+        unfold("fold-comment/review_1/false", "line ending")
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h1000dp")
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun mergeRetriesTheReadAfterTenMinutes() = runTest {
+        val fake = browser()
+        openMergeablePull(fake)
+        testScheduler.advanceTimeBy(600_000)
+        flush()
+        tag("write-MERGE").assertIsEnabled()
+        tag("status-merge").assertTextContains("Ready to merge")
+        op("write-MERGE")
+        tap("method-merge")
+        fake.failNext("forge.pullRequest", "forge_failed", "Cannot check")
+        tap("write-submit")
+        flush()
+        tag("write-refresh").assertIsEnabled()
+        tag("confirm").assertDoesNotExist()
+        tap("write-refresh")
+        flush()
+        tag("confirm").assertExists()
+        assertTrue(fake.params("forge.merge").isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h1000dp")
+    fun unknownMergeCanBeCheckedUntilTheForgeAllowsIt() = runTest {
+        val fake = browser()
+        val unknown = fake.forge.mergeablePull { put("mergeable", "unknown") }
+        fake.forge.enqueue("pullRequest", unknown, unknown, fake.forge.mergeablePull())
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("write-MERGE")
+        tag("write-MERGE").assertIsEnabled()
+        tag("status-merge").assertTextContains("Press Merge to check whether it can merge")
+        op("write-MERGE")
+        tap("method-merge")
+        val checking = "The forge is still checking whether this can merge"
+        compose.onNodeWithText(checking).assertDoesNotExist()
+        tap("write-submit")
+        flush()
+        compose.onNodeWithText(checking).assertExists()
+        tag("confirm").assertDoesNotExist()
+        tag("write-submit").assertIsEnabled().assertTextContains("Try again")
+        tap("write-submit")
+        flush()
+        tag("confirm").assertExists()
+        assertTrue(fake.params("forge.merge").isEmpty())
+        val reads = fake.params("forge.pullRequest")
+        assertEquals(3, reads.size)
+        assertTrue(reads.drop(1).all { it["refresh"] == JsonPrimitive(true) })
     }
 
     @Test fun overlongDelayedSearch() = runTest { overlongSearch(false) }
@@ -525,6 +742,44 @@ class ForgeScreenTest : ShellFixture() {
         compose
             .onNodeWithText("There is nothing on GitHub for this folder yet.")
             .assertDoesNotExist()
+    }
+
+    @Test
+    fun listKeepsLastReadStateAfterDelayFailedRefreshAndDisconnect() = runTest {
+        val fake = browser()
+        val page = fake.forge.example("pullRequests")
+        val clean = page.changed {
+            putJsonArray("items") { add(fake.forge.mergeablePull().getValue("pullRequest")) }
+        }
+        fun ready() {
+            tag("forge-row-42").assert(hasContentDescription("Ready to merge", substring = true))
+        }
+        fake.forge.enqueue("pullRequests", clean, clean)
+        fake.forge.enqueue(
+            "requested-from-me",
+            page.changed {
+                putJsonArray("items") {}
+                put("total", 0)
+            },
+            buildJsonObject {},
+        )
+        op("forge-refresh")
+        flush()
+        ready()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMinutes(10))
+        flush()
+        ready()
+        op("forge-refresh")
+        flush()
+        ready()
+        fake.failNext("forge.pullRequests", "unknown_method", "Not available")
+        op("forge-refresh")
+        flush()
+        ready()
+        fake.drop()
+        flush()
+        ready()
     }
 
     @Test
@@ -1371,6 +1626,29 @@ class ForgeScreenTest : ShellFixture() {
         flush()
         assertEquals(1, fake.params("forge.addComment").size)
         assertEquals(before + 1, fake.params("forge.issues").size)
+    }
+
+    @Test
+    fun filteredListShowsChangesRequestedWithoutTheSeparateReviewerLookup() = runTest {
+        val fake = browser()
+        val page =
+            fake.forge.example("pullRequests").changed {
+                putJsonArray("items") {
+                    add(
+                        fake.forge
+                            .mergeablePull { put("review", "changes-requested") }
+                            .getValue("pullRequest")
+                    )
+                }
+            }
+        fake.forge.enqueue("pullRequests", page, page)
+        openForgeFilters()
+        tag("filter-Review-changes-requested").performScrollTo().performClick()
+        tap("apply-filters")
+        flush()
+        op("forge-refresh")
+        flush()
+        tag("forge-row-42").assert(hasContentDescription("Changes asked", substring = true))
     }
 
     @Test
@@ -2259,7 +2537,7 @@ class ForgeScreenTest : ShellFixture() {
         pullScreen(fake, chain = true)
         tag("forge-title").assertTextContains("Open")
         tag("chain-42").assertTextContains("#42 Layout · open · Here")
-        tag("write-MERGE").assertTextContains("Merge into main · Waits for #41")
+        tag("write-MERGE").assertIsEnabled().assertTextContains("Merge into main · Base PR #41")
         val result = fake.forge.example("pullRequest")
         val grid =
             result.getValue("pullRequest").jsonObject.changed {
@@ -2283,6 +2561,13 @@ class ForgeScreenTest : ShellFixture() {
         op("forge-refresh")
         flush()
         warning.assertExists()
+    }
+
+    private fun TestScope.openMergeablePull(fake: FakeMachine) {
+        fake.forge.enqueue("pullRequest", fake.forge.mergeablePull())
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("write-MERGE")
     }
 
     private fun TestScope.pullScreen(
@@ -2413,7 +2698,7 @@ class ForgeScreenTest : ShellFixture() {
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun pullMergeShowsExactTermsAndRefusalAndAutomaticMergingIsSeparate() = runTest {
         val fake = browser()
-        pullScreen(fake)
+        openMergeablePull(fake)
         op("write-MERGE")
         tag("write-submit").assertIsNotEnabled()
         tap("method-rebase")
@@ -2423,6 +2708,7 @@ class ForgeScreenTest : ShellFixture() {
         fill("title", "  Title  ")
         fill("body", "Details")
         tap("write-submit")
+        flush()
         val question = compose.onNodeWithText("Merge PR #42?", substring = true)
         for (text in
             listOf(
@@ -2437,6 +2723,7 @@ class ForgeScreenTest : ShellFixture() {
         assertTrue(fake.params("forge.merge").isEmpty())
         fake.failNext("forge.merge", "merge_refused", "[reason](https://example.invalid)\u202e")
         tap("write-submit")
+        flush()
         tap("confirm")
         flush()
         tag("forge-announcement")
@@ -2446,6 +2733,9 @@ class ForgeScreenTest : ShellFixture() {
             )
         assertTrue(fake.params("forge.setAutoMerge").isEmpty())
         tap("write-dismiss")
+        fake.forge.enqueue("pullRequest", fake.forge.mergeablePull { put("mergeable", "behind") })
+        op("forge-refresh")
+        flush()
         op("write-ENABLE")
         tag("write-submit").assertIsNotEnabled()
         tap("method-merge")
@@ -2604,10 +2894,11 @@ class ForgeScreenTest : ShellFixture() {
     @Config(qualifiers = "w599dp-h1000dp")
     fun heldEnterAndLockDuringMergeDoNotRepeatOrConfirm() = runTest {
         val fake = browser()
-        pullScreen(fake)
+        openMergeablePull(fake)
         op("write-MERGE")
         tap("method-merge")
         tap("write-submit")
+        flush()
         val guard =
             org.robolectric.Shadows.shadowOf(
                 compose.activity.getSystemService(android.app.KeyguardManager::class.java)
@@ -2621,6 +2912,9 @@ class ForgeScreenTest : ShellFixture() {
         guard.setIsDeviceLocked(false)
         assertTrue(fake.params("forge.merge").isEmpty())
         tap("write-dismiss")
+        fake.forge.enqueue("pullRequest", fake.forge.mergeablePull { put("mergeable", "behind") })
+        op("forge-refresh")
+        flush()
         op("write-UPDATE")
         flush()
         assertEquals(1, fake.params("forge.updateBranch").size)
@@ -2881,22 +3175,13 @@ class ForgeScreenTest : ShellFixture() {
     @Config(qualifiers = "w599dp-h1000dp")
     fun mergeQuestionOmitsUnsentFieldsAndUnrelatedHeadlines() = runTest {
         val fake = browser()
-        pullScreen(fake)
+        openMergeablePull(fake)
         op("write-MERGE")
         tap("method-merge")
         fill("title", "  Custom  ")
         fill("body", "Message")
-        val page = fake.forge.example("pullRequest")
         val next = "b".repeat(40)
-        fake.forge.enqueue(
-            "pullRequest",
-            page.changed {
-                put(
-                    "pullRequest",
-                    page.getValue("pullRequest").jsonObject.changed { put("headCommit", next) },
-                )
-            },
-        )
+        fake.forge.enqueue("pullRequest", fake.forge.mergeablePull(next))
         op("forge-refresh")
         flush()
         tag("method-squash").assertIsNotEnabled()
@@ -2905,6 +3190,7 @@ class ForgeScreenTest : ShellFixture() {
         tag("write-submit").assertIsNotEnabled()
         tap("method-rebase")
         tap("write-submit")
+        flush()
         compose
             .onNodeWithText("Merge PR #42?", substring = true)
             .assertTextEquals("Merge PR #42?\nBase · main\nMethod · rebase\nHead · $next\n")
@@ -2913,6 +3199,7 @@ class ForgeScreenTest : ShellFixture() {
         fill("title", "")
         fill("body", "")
         tap("write-submit")
+        flush()
         compose
             .onNodeWithText("Merge PR #42?", substring = true)
             .assertTextEquals("Merge PR #42?\nBase · main\nMethod · merge\nHead · $next\n")

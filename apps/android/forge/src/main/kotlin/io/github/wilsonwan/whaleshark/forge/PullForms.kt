@@ -3,6 +3,25 @@ package io.github.wilsonwan.whaleshark.forge
 import io.github.wilsonwan.whaleshark.forge.ForgeOperation.*
 import io.github.wilsonwan.whaleshark.protocol.*
 
+fun PullDetail.mergeProblem(): String? =
+    with(summary) {
+        when {
+            state != "open" -> "The pull request is no longer open for merging"
+            !viewer.canMerge || mergeMethods.isEmpty() -> "You cannot merge this pull request"
+            mergeable == "clean" || mergeable == "unstable" -> null
+            mergeable == "unknown" -> null
+            mergeable == "conflicting" -> "Resolve conflicts with $base"
+            mergeable == "behind" -> "Bring in the latest changes from $base"
+            review == "changes-requested" -> "Changes were asked for"
+            review == "required" -> "A review is needed"
+            checks.waitsForApproval -> "Checks need your approval"
+            checks.summary == "failed" -> "Checks failed"
+            checks.summary == "pending" -> "Checks are running"
+            mergeable == "blocked" -> "A repository rule blocks merging"
+            else -> "This pull request cannot be merged"
+        }
+    }
+
 data class PendingLine(val commit: String, val line: ReviewLine)
 
 fun PullDetail.offers(action: ForgeOperation, thread: String? = null): Boolean {
@@ -68,6 +87,10 @@ private fun ForgeForm.validate(view: Browser): String? {
     if (place.tab != ForgeTab.PULLS) return problem(view.detail)
     if (sent) return "This change may have happened. Check the PR before starting a new draft."
     val pull = view.selection.pull ?: return "Load the PR again."
+    if (action == MERGE)
+        pull.mergeProblem()?.let {
+            return it
+        }
     if (!pull.offers(action, key.thread)) return "This action is no longer available."
     if (action in setOf(REVIEW, LINE, MERGE, UPDATE, ENABLE) && commit != pull.summary.headCommit)
         return "The head changed. Compare your work with the new head."

@@ -288,6 +288,8 @@ class SessionExamplesTest {
                                     it.name == "summary" &&
                                         (value is PullDetail || value is RunDetail) -> fields
                                 value is PullResult && it.name == "pull" -> fields["pullRequest"]
+                                value is ForgeReview && it.name == "cut" ->
+                                    fields[it.name] ?: JsonPrimitive(false)
                                 value is PullViewer && it.name == "canRequestReviews" ->
                                     fields[it.name] ?: JsonPrimitive(false)
                                 value is QuestionAnswer && it.name == "attachments" ->

@@ -17,6 +17,28 @@ class ForgeTest {
         ExportedExamples.table("methods").obj(method.name).objects("result")[index]
 
     @Test
+    fun reviewWordsAreOptionalAndBounded() {
+        val result = sample(Forge.pullRequest)
+        val pull = result.obj("pullRequest")
+        val review = pull.objects("reviews").single()
+        fun read(value: JsonObject) =
+            Forge.pullRequest
+                .result(result.with("pullRequest", pull.with("reviews", JsonArray(listOf(value)))))
+                .pull
+                .reviews
+                .single()
+        assertNull(read(review).body)
+        assertFalse(read(review).cut)
+        val full = review.with("body", JsonPrimitive(points(65536)))
+        assertEquals(points(65536), read(full).body)
+        assertTrue(read(full.with("cut", JsonPrimitive(true))).cut)
+        assertThrows(JsonReadException::class.java) {
+            read(review.with("body", JsonPrimitive(points(65537))))
+        }
+        assertThrows(JsonReadException::class.java) { read(review.with("cut", JsonPrimitive(1))) }
+    }
+
+    @Test
     fun pullChainIsOptionalAndBounded() {
         val result = sample(Forge.pullRequest)
         val pull = result.obj("pullRequest")

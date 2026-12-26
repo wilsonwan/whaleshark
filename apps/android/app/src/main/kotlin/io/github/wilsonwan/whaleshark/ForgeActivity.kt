@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.protocol.ForgeComment
+import io.github.wilsonwan.whaleshark.protocol.ForgeReview
 import io.github.wilsonwan.whaleshark.protocol.ForgeThread
 import io.github.wilsonwan.whaleshark.protocol.PullDetail
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
@@ -49,10 +50,10 @@ internal sealed interface ActivityEntry {
             get() = "pushed-$at-$login"
     }
 
-    data class Reviewed(val login: String, val state: String, override val at: Long) :
-        ActivityEntry {
-        override val key
-            get() = "reviewed-$at-$login"
+    data class Reviewed(val index: Int, val review: ForgeReview) : ActivityEntry {
+        val login = review.author?.login ?: "ghost"
+        override val at = review.submittedAt
+        override val key = "reviewed-$index-$at-$login"
     }
 
     data class Said(val comment: ForgeComment) : ActivityEntry {
@@ -100,9 +101,7 @@ internal fun activityEntries(
     }
     val timed =
         pushed +
-            pull.reviews.map {
-                ActivityEntry.Reviewed(it.author?.login ?: "ghost", it.state, it.submittedAt)
-            } +
+            pull.reviews.mapIndexed(ActivityEntry::Reviewed) +
             comments.map(ActivityEntry::Said) +
             pull.threads.map(ActivityEntry::Discussed)
     val asked = pull.requestedReviewers.map { it.login }
@@ -115,10 +114,11 @@ internal fun activityEntries(
 }
 
 internal fun ActivityEntry.Reviewed.words() =
-    when (state) {
+    when (review.state) {
         "approved" -> "approved these changes"
         "changes-requested" -> "asked for changes"
         "dismissed" -> "had a review dismissed"
+        "commented" -> "commented"
         else -> "reviewed"
     }
 
@@ -267,8 +267,6 @@ internal fun ThreadHeading(
             },
             Modifier.weight(1f),
             inlineContent = marks,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
             fontSize = 13.sp,
         )
         Text(state.words, color = state.tint(), fontSize = 13.sp, fontWeight = FontWeight.Medium)

@@ -24,7 +24,13 @@ data class ForgeCommit(
     val committedAt: Long,
 )
 
-data class ForgeReview(val author: ForgePerson?, val state: String, val submittedAt: Long)
+data class ForgeReview(
+    val author: ForgePerson?,
+    val state: String,
+    val submittedAt: Long,
+    val body: String? = null,
+    val cut: Boolean = false,
+)
 
 data class ForgeThread(
     val id: String,
@@ -147,6 +153,8 @@ internal fun readPullRequestResult(f: Fields): PullResult {
                     it.author(),
                     it.word("state", "approved", "changes-requested", "commented", "dismissed"),
                     it.count("submittedAt"),
+                    it.optional("body") { _, _ -> it.bounded("body", 65536) },
+                    it.optional("cut", ::readBoolean) ?: false,
                 )
             },
             p.list("requestedReviewers", max = 20, read = ::readForgePerson),

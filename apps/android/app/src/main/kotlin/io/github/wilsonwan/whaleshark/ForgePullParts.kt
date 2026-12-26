@@ -53,6 +53,7 @@ import io.github.wilsonwan.whaleshark.forge.Browser
 import io.github.wilsonwan.whaleshark.forge.CheckFollow
 import io.github.wilsonwan.whaleshark.forge.ForgeStore
 import io.github.wilsonwan.whaleshark.forge.PullTab
+import io.github.wilsonwan.whaleshark.forge.mergeProblem
 import io.github.wilsonwan.whaleshark.protocol.ForgeCheck
 import io.github.wilsonwan.whaleshark.protocol.ForgePull
 import io.github.wilsonwan.whaleshark.protocol.LogEnd
@@ -97,8 +98,23 @@ internal fun checksLine(pull: PullDetail, finishedSince: Long? = null): PullStat
     val pending = checks.count { it.state == "pending" }
     val total = checks.size
     return when {
-        total == 0 ->
-            PullStatusLine(checkState("skipped"), "No checks", "Nothing runs on this branch")
+        checks.any { it.state !in setOf("passed", "failed", "pending", "skipped") } ->
+            PullStatusLine(
+                ForgeState(LineIcons.clock, "", null),
+                "Unrecognized check status",
+                "See the full list on GitHub",
+            )
+        pull.truncated -> {
+            val counts = pull.summary.checks.counts
+            PullStatusLine(
+                checkState(pull.summary.checks.summary),
+                "${counts.passed} passed, ${counts.failed} failed",
+                "${counts.pending} running, ${counts.skipped} skipped · Showing $total checks",
+            )
+        }
+        total == 0 -> PullStatusLine(checkState("skipped"), "No checks", "No checks reported")
+        checks.all { it.state == "skipped" } ->
+            PullStatusLine(checkState("skipped"), "Checks skipped", "$total skipped")
         failed.isNotEmpty() ->
             PullStatusLine(
                 checkState("failed"),
@@ -164,7 +180,14 @@ internal fun reviewLine(pull: PullDetail, login: String?): PullStatusLine {
                     .takeIf { it.isNotEmpty() }
                     ?.let { "Waiting for ${it.joinToString { p -> p.login }}" } ?: approved,
             )
-        else -> PullStatusLine(ForgeState(LineIcons.circle, "", null), "No review needed", approved)
+        pull.summary.review == null ->
+            PullStatusLine(ForgeState(LineIcons.circle, "", null), "No review required", approved)
+        else ->
+            PullStatusLine(
+                ForgeState(LineIcons.circle, "", null),
+                "Review requirements unknown",
+                approved,
+            )
     }
 }
 
@@ -181,7 +204,7 @@ internal fun mergeLine(pull: PullDetail, login: String? = null): PullStatusLine 
     val summary = pull.summary
     val caveats =
         summary.mergeCaveats(asked = pull.asks(login)) +
-            listOfNotNull(pull.waitingFor()?.let { "Merge #$it first" })
+            listOfNotNull(pull.waitingFor()?.let { "Base PR #$it is unmerged" })
     val base = summary.base
     val blocked = ForgeState(LineIcons.lockKeyhole, "", null)
     return when (summary.state) {
@@ -245,6 +268,12 @@ internal fun mergeLine(pull: PullDetail, login: String? = null): PullStatusLine 
                         else "Needs ${needs.joinToString(" and ")}",
                     )
                 }
+                "unknown" if pull.mergeProblem() == null ->
+                    PullStatusLine(
+                        ForgeState(LineIcons.clock, "", null),
+                        "Open",
+                        "Press Merge to check whether it can merge",
+                    )
                 else ->
                     PullStatusLine(
                         ForgeState(LineIcons.clock, "", null),
@@ -700,7 +729,12 @@ internal fun LazyListScope.overviewItems(
             CardLine(reviewLine(pull, view.login), "status-review", divided = true) {
                 store.section(PullTab.Activity)
             }
-            CardLine(mergeLine(pull, view.login), "status-merge", divided = true)
+            CardLine(
+                mergeLine(pull, view.login),
+                "status-merge",
+                Modifier.semantics(mergeDescendants = true) {},
+                divided = true,
+            )
         }
     }
     if (failed.isNotEmpty() && pull.summary.state in setOf("open", "draft"))
