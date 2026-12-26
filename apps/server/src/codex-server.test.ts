@@ -587,6 +587,14 @@ describe("Codex conversations", () => {
   function step(n: number) {
     writeFileSync(join(standInFolder(), "step-" + n), "");
   }
+  test("Codex exits after accepting the second message and never gets it twice", async () => {
+    const { client, session } = await ready();
+    expect(await turn(client, session, "history")).toBe("done");
+    expect(await turn(client, session, "accepted-exit")).toBe("error");
+    const starts = sentRequests(session).filter(({ method }) => method === "turn/start");
+    expect(starts).toHaveLength(2);
+  });
+
   test("turn-error: Codex answers turn/start with an error, the turn fails with its text, and the process serves the next turn", async () => {
     const { server, client, session } = await ready();
     expect(await turn(client, session, "turn-error")).toBe("error");

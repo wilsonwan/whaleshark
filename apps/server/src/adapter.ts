@@ -452,6 +452,7 @@ export type ReportedCommand = Readonly<Record<string, unknown>>;
 
 /** What an adapter reports, as one ordered stream per session. */
 export type AdapterEvent =
+  | { type: "turn-accepted" }
   | { type: "limits"; limits: ReportedLimits }
   | UsageEvent
   /** A new item, with a key of the adapter's own, unique within the session. */

@@ -3244,7 +3244,10 @@ export class Sessions implements ToolSessions {
           if (!left || !this.#goesOn(id)) return false;
           const live = this.#get(id);
           const { message, again } = left;
-          const text = again && message ? message.text : cutOffPrompt(left, message?.text);
+          const text =
+            message && (again || message.combined)
+              ? message.text
+              : cutOffPrompt(left, message?.text);
           const attachments = this.#stillStored(live, message?.attachments ?? []);
           this.#startTurn(
             live,
@@ -3276,7 +3279,10 @@ export class Sessions implements ToolSessions {
 
   #lastTurn(id: string) {
     const { bodies } = this.#store.page(id);
-    return lastTurn(bodies.map((body) => JSON.parse(body) as { kind?: string }));
+    return lastTurn(
+      bodies.map((body) => JSON.parse(body) as { kind?: string }),
+      this.#cutOff.recovery(id),
+    );
   }
 
   /** Those of `wanted` that the agent can still get in one message with `beside`. */
@@ -4360,6 +4366,10 @@ export class Sessions implements ToolSessions {
         }
         return;
       }
+      case "turn-accepted":
+        if (turn?.messageSeq !== undefined)
+          this.#cutOff.saveRecovery(live.record.id, { seq: turn.messageSeq, accepted: true });
+        return;
       case "turn-started":
         return this.#startOwnTurn(live, event.after);
       case "background-files":
@@ -5144,6 +5154,7 @@ export class Sessions implements ToolSessions {
       }
       if (state === "stopped") live.timeline.stopSubagents(now);
       ended = live.timeline.settle(now, turnEnd);
+      this.#cutOff.clearRecovery(next.id);
       if (turn.compact) this.#cutOff.endCompaction(next.id);
       this.#releaseWatch(live, turn.firstSeq);
       if (this.#keepsPoints(live)) {
@@ -5443,6 +5454,7 @@ export class Sessions implements ToolSessions {
     live.timeline.beginTurn();
     let run: Turn["run"];
     let cutOff: Turn["cutOff"];
+    let messageSeq: number | undefined;
     Timeline.commitAll(parent ? [live.timeline, parent.timeline] : [live.timeline], () => {
       if (cut) {
         Object.assign(next, this.#cut(live, cut, true), { state: next.state });
@@ -5455,6 +5467,7 @@ export class Sessions implements ToolSessions {
         run = parent.timeline.startChild(next.id, this.#childItem(live, parent, next.title), now);
       const queuedLinks =
         entry !== undefined ? this.#store.removeEntry(live.record.id, entry) : undefined;
+      let recoveryPrefix: CutMessage | undefined;
       const left = this.#leftOff(next.id);
       const goesOn = input.kind === "message" && input.automatic === "restart";
       const told = left && input.kind === "message" && (goesOn || !input.text.startsWith("/"));
@@ -5466,11 +5479,11 @@ export class Sessions implements ToolSessions {
         if (goesOn) firstSeq = seq;
         else {
           const lost = left.turn === "goes-on" ? left.message : undefined;
-          const ids = lost?.attachments ?? [];
           cutOff = {
             text: cutOffPrompt(cut, lost?.text, input.text.length),
-            attachments: this.#stillStored(live, ids, input.attachments),
+            attachments: this.#stillStored(live, lost?.attachments ?? [], input.attachments),
           };
+          if (lost) recoveryPrefix = { text: cutOff.text, attachments: ids(cutOff.attachments) };
         }
       }
       this.#cutOff.turnBegins(next.id, { goesOn, told: !!told, compact: input.kind === "compact" });
@@ -5543,6 +5556,9 @@ export class Sessions implements ToolSessions {
         }
       }
       next.seq = live.timeline.seq;
+      if (input.kind === "message") messageSeq = goesOn ? left?.message?.seq : next.seq;
+      if (recoveryPrefix)
+        this.#cutOff.saveRecovery(next.id, { seq: next.seq, prefix: recoveryPrefix });
       this.#store.updateSession(next);
       if (this.#keepsPoints(live)) this.#points.begin(next.id, firstSeq, now);
     });
@@ -5563,6 +5579,7 @@ export class Sessions implements ToolSessions {
     const turn: Turn = {
       run,
       firstSeq,
+      messageSeq,
       preparing: input.kind !== "own",
       compact: input.kind === "compact",
       own: input.kind === "own",
@@ -5826,6 +5843,7 @@ export class Sessions implements ToolSessions {
         now,
       );
       next.seq = live.timeline.seq;
+      this.#cutOff.saveRecovery(next.id, { seq: next.seq, accepted: true });
       this.#store.updateSession(next);
     });
     live.record = next;

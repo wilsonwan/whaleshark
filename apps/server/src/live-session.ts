@@ -81,6 +81,7 @@ export interface Turn {
   told: Map<string, GoBack[]>;
   run?: { id: string; seq: number; time: number };
   firstSeq: number;
+  messageSeq?: number;
   compact: boolean;
   firstChildTurn: boolean;
   firstTitle?: { title: string; message?: string };
