@@ -32,6 +32,7 @@ export const useChosenDevice = (session: Session) =>
   useSyncExternalStore(subscribe, () => chosen.get(keyOf(session)));
 
 export interface BuildChoice {
+  seq?: number | undefined;
   device?: string;
   refusal?: string;
   requested?: string | undefined;

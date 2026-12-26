@@ -140,6 +140,18 @@ async function openOn(other: Device, target: Device, returned: string, ...earlie
   return at;
 }
 
+test("a later installation from another client shows its failure", async () => {
+  const at = await openOn(phone, pixel, pixel.id);
+  const open = withBuild(pixel, "open");
+  await at.changed(listOf(open, tablet));
+  expect(card().textContent).toContain("Open on Pixel 9");
+  await at.changed(listOf(open, withBuild(tablet, "installing")));
+  expect(card().textContent).toContain("Installing on Pixel Tablet");
+  await at.changed(listOf(open, withBuild(tablet, "failed", "No space.")));
+  expect(card().textContent).toContain("No space.");
+  expect(button("Show")).toBeNull();
+});
+
 test("a failed start returns to the stopped emulator", async () => {
   const earlier = withBuild(tablet, "failed", "Earlier error.");
   const at = await openOn(phone, off, pixel.id, earlier);
@@ -150,13 +162,23 @@ test("a failed start returns to the stopped emulator", async () => {
 });
 
 test("a queued emulator keeps the build when its running id arrives", async () => {
-  const at = await openOn(phone, off, off.id);
+  const failed = withBuild(
+    { ...pixel, id: "emulator-5558", name: "Small" },
+    "failed",
+    "Earlier error.",
+  );
+  const at = await openOn(phone, off, off.id, failed);
   const open = withBuild(phone, "open");
-  await at.changed(listOf(open, tablet, withBuild({ ...off, waitsFor: tablet.id }, "starting")));
+  await at.changed(
+    listOf(failed, open, tablet, withBuild({ ...off, waitsFor: tablet.id }, "starting")),
+  );
   expect(card().textContent).toContain("Waits until Pixel Tablet stops");
-  await at.changed(listOf(open, withBuild(pixel, "installing")));
-  await at.changed(listOf(open, withBuild(pixel, "open")));
+  const running = { id: item.build, seq: 2 };
+  await at.changed(listOf(failed, open, { ...pixel, build: { ...running, state: "installing" } }));
+  expect(button("Installing")).toBeTruthy();
+  await at.changed(listOf(failed, open, { ...pixel, build: { ...running, state: "open" } }));
   expect(card().textContent).toContain("Open on Pixel 9");
+  expect(button("Show")).toBeTruthy();
 });
 
 async function leaveAndReturn(
@@ -173,6 +195,24 @@ async function leaveAndReturn(
   await screen.findByRole("region", { name: "Build of Pantry" });
   if (at.fake.waiting().includes("devices.list")) await at.list(list);
 }
+
+test("returning after a remote installation shows its result until another device is chosen", async () => {
+  const at = await openOn(phone, pixel, pixel.id);
+  const first: Device = { ...pixel, build: { id: item.build, state: "open", seq: 1 } };
+  await at.changed(listOf(first, tablet));
+  expect(card().textContent).toContain("Open on Pixel 9");
+  const failed: Device = {
+    ...tablet,
+    build: { id: item.build, state: "failed", seq: 2, problem: "No space." },
+  };
+  await leaveAndReturn(at, listOf(first, failed));
+  expect(card().textContent).toContain("No space.");
+  await at.user.click(button("Choose a device")!);
+  await at.user.click(await screen.findByRole("menuitem", { name: /Pixel 9.*Show/ }));
+  expect(card().textContent).toContain("Open on Pixel 9");
+  await at.changed(listOf(first, { ...tablet, build: { ...failed.build!, seq: 3 } }));
+  expect(card().textContent).toContain("No space.");
+});
 
 test("a queued installation can fail while the session is closed", async () => {
   const at = await openOn(phone, off, off.id);
@@ -199,9 +239,19 @@ test("returning to a session keeps a refused request until another selection", a
   expect(card().textContent).toContain("Open on Pixel 6");
 });
 
+test("Show goes away when the only phone goes offline", async () => {
+  const at = await start(listOf(withBuild(phone, "open")));
+  expect(button("Show")).toBeTruthy();
+  await at.changed(listOf(withBuild({ ...phone, state: "offline" }, "open")));
+  expect(button("Show")).toBeNull();
+  expect(card().textContent).toContain("Quick add");
+  expect(button("Open here")).toBeTruthy();
+});
+
 test("an offline installation leaves the other device available to install on", async () => {
   const at = await start(listOf(withBuild(phone, "open"), pixel));
   await at.changed(listOf(withBuild({ ...phone, state: "offline" }, "open"), pixel));
+  expect(button("Show")).toBeNull();
   expect(button("Choose a device")).toBeTruthy();
   await at.user.click(button("Choose a device")!);
   await at.user.click(await screen.findByRole("menuitem", { name: /Pixel 9/ }));
