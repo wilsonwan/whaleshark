@@ -238,7 +238,7 @@ function archiveQuestion(
     title: only
       ? "Archive this session and its subagents?"
       : "Archive these sessions and their subagents?",
-    description: `Archiving ${only ? sessionTitle(only) : countSessions(going.length)} also archives all ${only ? "its" : "their"} unarchived subagents. Known unarchived subagents: ${along.size}.${lost ? " Some parent sessions could not be found." : ""}`,
+    description: `Archiving ${only ? sessionTitle(only) : countSessions(going.length)} also archives all ${only ? "its" : "their"} unarchived subagents. Known unarchived subagents: ${along.size}.${lost ? " Some parent sessions could not be found." : ""} Archiving removes pull request watches. Undo won’t restore them.`,
   };
 }
 

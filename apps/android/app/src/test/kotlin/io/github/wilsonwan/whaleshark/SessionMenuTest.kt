@@ -5,6 +5,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
 import io.github.wilsonwan.whaleshark.protocol.archiveSession
+import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.Turn
 import kotlinx.coroutines.test.*
@@ -271,6 +272,31 @@ class SessionMenuTest : ShellFixture() {
         tap("back")
         tap("side-sheet-open")
         tag("manage-archives").assertTextEquals("Archived sessions")
+    }
+
+    @Test
+    fun archiveWaitsForConfirmationBeforeIncludingSubagents() = runTest {
+        val fake = openList()
+        fake.change(FakeMachine.session("s2").sessionData { put("parent", "s1") })
+        testScheduler.runCurrent()
+        more("s1")
+        choose("Archive")
+        assertEquals(0, fake.params("sessions.archive").size)
+        compose.onNodeWithText("1 subagent", substring = true).assertExists()
+        compose.onNodeWithText("watches", substring = true).assertExists()
+        choose("Archive")
+        assertEquals(1, fake.params("sessions.archive").size)
+    }
+
+    @Test
+    fun archiveSkipsConfirmationWhenTurnedOff() = runTest {
+        val fake = openList()
+        fake.change(FakeMachine.session("s2").sessionData { put("parent", "s1") })
+        flush()
+        compose.runOnIdle { app.shared[Settings.askArchive] = false }
+        more("s1")
+        choose("Archive")
+        assertEquals(listOf(archiveSession("s1", true).params), fake.params("sessions.archive"))
     }
 
     @Test

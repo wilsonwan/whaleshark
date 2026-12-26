@@ -101,6 +101,7 @@ private val stateNames =
         PhoneSettings::class.java to
             mapOf(
                 "theme" to setOf("theme"),
+                "askArchive" to setOf("ask.archive"),
                 "waitForEnd" to setOf("sessions.waitForEnd"),
                 "fetchBeforeWorktree" to setOf("newSession.fetchFirst"),
                 "fullScreenSessions" to emptySet(),
@@ -160,6 +161,7 @@ class SavedSettingsTest {
                     compared(Theme.entries.associateWith { it.name.lowercase() }, phone.theme),
                 "messageTextSize" to compared(textSizes, reading.messages),
                 "codeTextSize" to compared(textSizes, reading.code),
+                "ask.archive" to compared(phone.askArchive),
                 "sessions.waitForEnd" to compared(phone.waitForEnd),
                 "newSession.fetchFirst" to compared(phone.fetchBeforeWorktree),
                 "conversation.pause" to
