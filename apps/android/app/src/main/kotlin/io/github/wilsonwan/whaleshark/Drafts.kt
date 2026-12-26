@@ -259,6 +259,14 @@ internal class Drafts(
         return true
     }
 
+    private var handledAnswers by mutableStateOf(emptyList<AnswerKey>())
+
+    fun markHandled(answer: AnswerKey): Boolean {
+        if (answer in handledAnswers) return false
+        handledAnswers = (handledAnswers + answer).takeLast(MOST_REQUESTS)
+        return true
+    }
+
     private val restored = mutableSetOf<DraftKey>()
     private var written = emptyMap<DraftKey, SavedDraft>()
 
@@ -407,6 +415,8 @@ internal class Drafts(
                 asides
         origins =
             back.mapNotNull { it.origin?.let { origin -> it.key to origin } }.toMap() + origins
+        handledAnswers =
+            (kept.flatMap { it.handledAnswers } + handledAnswers).takeLast(MOST_REQUESTS)
         restored += back.map { it.key }
         for (draft in back) restoreWarning(draft.key, draft.hidden)
     }
@@ -433,12 +443,17 @@ internal class Drafts(
     }
 
     private fun toSave() =
-        (entries.keys + asides.keys + later.keys)
+        (entries.keys + asides.keys + later.keys + handledAnswers.map { it.box })
             .filter { it.request == null }
             .associateWith { key ->
                 savedDraft(key, this[key], hidden(key), kept(key))
             }
-            .filterValues { !it.empty || it.aside != null || it.kept.isNotEmpty() }
+            .filterValues {
+                !it.empty ||
+                    it.aside != null ||
+                    it.kept.isNotEmpty() ||
+                    it.handledAnswers.isNotEmpty()
+            }
 
     private fun savedDraft(
         key: DraftKey,
@@ -461,6 +476,7 @@ internal class Drafts(
             replaces = replaces(key),
             kept = kept,
             uncertainRemoval = draft.uncertainRemoval,
+            handledAnswers = handledAnswers.filter { it.box == key },
         )
     }
 
@@ -489,8 +505,10 @@ internal class Drafts(
         why: String,
         failed: Boolean = true,
         replaces: String? = null,
+        answer: AnswerKey? = null,
     ) {
         snapshotFlow { reserved(key) }.first { !it }
+        if (answer != null && !markHandled(answer)) return
         if (replaces == null || !canEdit(key) || !beginEdit(key, replaces, draft, sent = true))
             giveBack(key, draft)
         (if (failed) warnings else notes)[key] = why
@@ -599,6 +617,7 @@ internal class Drafts(
         entries = entries.filterKeys { it.machine != id }
         origins = origins.filterKeys { it.machine != id }
         edits = edits.filterKeys { it.machine != id }
+        handledAnswers = handledAnswers.filterNot { it.machine == id }
         restored.removeAll { it.machine == id }
         warnings.keys.removeAll { it.machine == id }
         notes.keys.removeAll { it.machine == id }

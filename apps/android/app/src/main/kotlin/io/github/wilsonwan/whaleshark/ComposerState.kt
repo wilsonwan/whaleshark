@@ -252,7 +252,7 @@ internal class ComposerState(
 
     /** A message that takes the place of a sent one ends the running turn, so it never waits. */
     fun nextAction(session: EntityData.Session, agent: Agent?) =
-        if (replacing != null) SendAction.SEND else session.sendAction(agent)
+        if (epoch == null || replacing != null) SendAction.SEND else session.sendAction(agent)
 
     /** Without a [connection] the message waits on this phone, and so does a change to one. */
     fun send(

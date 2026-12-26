@@ -103,6 +103,10 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     var sheet by mutableStateOf<RequestDetails.Secret?>(null)
         private set
 
+    init {
+        machine.drafts.answers.opened(saved)
+    }
+
     fun show(connection: Connected, details: RequestDetails.Secret) {
         if (!busy && current(connection) && confirmed(connection) == details) {
             failure = null
@@ -279,24 +283,14 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         endsLater = busy
         if (busy) return
         val answers = machine.drafts.answers
-        val words = (answers.written(saved) + instead.draft.text).filter { it.isNotBlank() }
+        val words = answers.written(saved) + instead.draft.text
         val chips = answers.chips(saved)
         if (taken) chips.forEach(UploadChip::discard)
         answers.forget(saved)
         instead.forget()
-        if (taken || (words.isEmpty() && chips.isEmpty()) || composer.files.answers(summary.id))
-            return
-        val asked = if (summary.kind == "question") "question" else "request"
-        val why = "The $asked no longer waits for an answer. What you wrote is in the box."
-        val box = DraftKey(machine.machineId, composer.id)
-        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            machine.drafts.giveBack(
-                box,
-                Draft(words.joinToString("\n"), chips = chips),
-                why,
-                failed = false,
-            )
-        }
+        if (taken && summary.kind == "question") machine.drafts.markHandled(saved)
+        if (!taken && !composer.files.answers(summary.id))
+            machine.returnWords(saved, summary.kind, words, chips)
     }
 
     private fun current(connection: Connected): Boolean {
@@ -433,3 +427,24 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
 }
 
 internal const val LOST_ANSWER = "The connection was lost before the answer was confirmed."
+
+internal fun MachineSessions.returnWords(
+    key: AnswerKey,
+    kind: String,
+    words: List<String>,
+    chips: List<UploadChip>,
+) {
+    val text = words.filter { it.isNotBlank() }.joinToString("\n")
+    if (text.isEmpty() && chips.isEmpty()) return
+    val asked = if (kind == "question") "question" else "request"
+    val why = "The $asked no longer waits for an answer. What you wrote is in the box."
+    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        drafts.giveBack(
+            key.box,
+            Draft(text, chips = chips),
+            why,
+            failed = false,
+            answer = key.takeIf { kind == "question" },
+        )
+    }
+}
