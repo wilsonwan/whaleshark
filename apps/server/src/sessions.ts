@@ -821,14 +821,15 @@ export class Sessions implements ToolSessions {
         if (record.wentBack)
           this.#points.setWentBack(record.id, { ...record.wentBack, sent: false });
         const canGoOn = record.reference !== undefined || !!this.#lastTurn(record.id).message;
+        const stopping = this.#cutOff.isStopping(record.id);
         const compacted = this.#cutOff.endCompaction(record.id);
         if (canGoOn && !compacted && !compactions.includes("manual"))
-          this.#cutOff.setTurn(record.id, this.#cutOff.isStopping(record.id) ? "told" : "goes-on");
+          this.#cutOff.setTurn(record.id, stopping ? "told" : "goes-on");
         if (record.parent) {
           const parent = this.#store.session(record.parent)!;
           const title = oneLine(record.title, subagentLimits.name);
           const hears = parent.state === "done" || this.#cutOff.left(parent.id)?.turn !== undefined;
-          if (hears && !parent.parent && parent.archivedAt === null)
+          if (!stopping && hears && !parent.parent && parent.archivedAt === null)
             this.#cutOff.addChild(parent.id, record.id, title);
           else {
             const text = `Subagent "${title}" (${record.id}) was interrupted. Use subagent_read to read its result.`;
@@ -2157,6 +2158,7 @@ export class Sessions implements ToolSessions {
           if (titles.length < 50) titles.push(this.#childTitle(live, root));
         }
       }
+      this.#finishStopping(tree);
       if (count) {
         const summary = () =>
           `Stopped ${count} subagent${count === 1 ? "" : "s"} with this session: ${titles.join(", ")}${count > titles.length ? ` and ${count - titles.length} more` : ""}.`;
@@ -2179,7 +2181,18 @@ export class Sessions implements ToolSessions {
     inTransaction(this.#options.db, () => {
       for (const id of ids) {
         const turn = this.#find(id)?.turn;
-        if (turn && !turn.compact) this.#cutOff.setTurn(id, "stopping");
+        if (!turn && this.#cutOff.left(id)?.turn) this.#cutOff.staysCut(id);
+        else if (!turn?.compact) this.#cutOff.setTurn(id, "stopping");
+      }
+    });
+  }
+
+  #finishStopping(ids: readonly string[]) {
+    inTransaction(this.#options.db, () => {
+      for (const id of ids) {
+        const live = this.#find(id);
+        if (live?.forgetTimer !== undefined) this.#keepBackground(live, true);
+        this.#cutOff.finishStop(id);
       }
     });
   }
@@ -2252,6 +2265,7 @@ export class Sessions implements ToolSessions {
         return worksOrRuns(live) ? [{ live, depth: this.#depth(live.record) }] : [];
       });
       for (const { live } of running.sort((a, b) => b.depth - a.depth)) await this.#stopOne(live);
+      this.#finishStopping(ids);
       for (const id of ids) {
         const live = this.#find(id);
         if (live && live.record.continueAt !== null) this.#change(live, { continueAt: null });
@@ -3162,6 +3176,7 @@ export class Sessions implements ToolSessions {
       !record.parent &&
       (!record.worktree || record.worktree.state === "ready") &&
       this.#adapters.has(record.agent) &&
+      !this.#cutOff.isStopping(id) &&
       !this.#cutOff.wentOn(id)
     );
   }

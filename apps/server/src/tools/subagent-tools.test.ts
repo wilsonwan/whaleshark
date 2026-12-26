@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { subagentWord } from "@whaleshark/protocol";
 import { expect, test, vi, onTestFinished } from "vite-plus/test";
-import { goOnAfterMs } from "../cut-off.ts";
+import { forgetAfterMs, goOnAfterMs } from "../cut-off.ts";
 import { fakeAuthor, fakeModel, questions } from "../fake-scripts.ts";
 import { MethodError } from "../method-error.ts";
 import { SessionStore } from "../session-store.ts";
@@ -606,6 +606,64 @@ test("a crash while stopping a child does not resume its parent", async () => {
   expect(after.data(h.caller).state).toBe("stopped");
   expect(after.agent.opened).toHaveLength(0);
 });
+
+test.each(["tree", "tree with background work", "child"])(
+  "a crash during Stop (%s) does not restart a finished parent",
+  async (target) => {
+    const h = scene();
+    h.sessions.send({ session: h.caller, ...input });
+    const child = await h.child();
+    if (target === "tree with background work")
+      h.opened(h.caller).options.report({
+        type: "background",
+        works: [{ key: "work", kind: "command", text: "sleep 30", since: h.clock.now() }],
+      });
+    h.finish(h.caller);
+    if (target === "child")
+      void h.sessions.stopSubagent({ session: h.caller, item: h.items()[1]!.id });
+    else void h.sessions.stop({ session: h.caller });
+    expect(h.opened(child).interrupts).toBe(1);
+    const after = scene({ db: h.db });
+    after.sessions.goOnAfterRestart();
+    after.clock.advance(goOnAfterMs);
+    await tick();
+    expect(after.agent.opened).toHaveLength(0);
+    expect(after.data(h.caller).state).toBe("done");
+    expect(after.data(child).state).toBe("stopped");
+  },
+);
+
+test.each(["none", "just ended"])(
+  "a parent resumes after a crash during new work sent to a stopped child (background command %s)",
+  async (command) => {
+    const h = scene();
+    h.sessions.send({ session: h.caller, ...input });
+    const child = await h.child();
+    h.finish(h.caller);
+    if (command === "just ended") {
+      const { report } = h.opened(h.caller).options;
+      report({
+        type: "background",
+        works: [{ key: "work", kind: "command", text: "sleep 30", since: h.clock.now() }],
+      });
+      report({ type: "background", works: [] });
+    }
+    const stopped = h.sessions.stop({ session: h.caller });
+    h.finish(child);
+    await stopped;
+    h.clock.advance(forgetAfterMs);
+    h.sessions.send({ session: child, ...input });
+    await tick();
+    expect(h.data(child).state).toBe("working");
+    const after = scene({ db: h.db });
+    after.sessions.goOnAfterRestart();
+    after.clock.advance(goOnAfterMs);
+    await tick();
+    expect(after.data(child).state).toBe("stopped");
+    expect(after.data(h.caller).state).toBe("working");
+    expect(after.opened(h.caller).turns[0]).toContain(child);
+  },
+);
 
 test("a stop cut by a crash leaves only unfinished turns for recovery", async () => {
   const h = scene();
