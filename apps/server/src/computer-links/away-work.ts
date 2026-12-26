@@ -47,6 +47,8 @@ const startMs = 180 * second;
 export const awayMs = 120 * second;
 const maxKnown = 5000;
 const maxEarly = 100;
+/** Older peers stop after this many reports and omit the final "told" when there are more. */
+const oldInventoryLimit = 200;
 const maxChildren = 20;
 
 const own = new Map([
@@ -57,6 +59,14 @@ const own = new Map([
 /** What a session tool sends on as it is, after the secrets were taken out. */
 const written = new Set(["text", "title", "written", "query"]);
 
+const finishedSession = z.object({
+  session: z.object({
+    id: z.string(),
+    state: z.enum(["done", "stopped", "error", "idle"]),
+    archivedAt: z.int().nullish(),
+    lastActivity: z.int(),
+  }),
+});
 const startedSchema = z.object({
   session: z.object({
     id: z.string().min(1).max(128),
@@ -256,7 +266,10 @@ export class AwayWork implements ToolComputers {
   said(computer: string, message: Extract<Said, { is: "news" | "told" }>): void {
     const heard = this.#heard.get(computer) ?? new Set();
     if (message.is === "news") {
+      const previous = heard.size;
       heard.add(message.news.session);
+      if (previous < oldInventoryLimit && heard.size === oldInventoryLimit)
+        queueMicrotask(() => void this.#checkMissing(computer, heard));
       this.#heard.set(computer, heard);
       return this.#hear(computer, message.news);
     }
@@ -264,6 +277,38 @@ export class AwayWork implements ToolComputers {
     for (const row of this.#options.store.working(computer))
       if (!heard.has(row.session))
         this.#end(row, "is no longer among the sessions there: it was archived or removed");
+  }
+
+  async #checkMissing(computer: string, heard: Set<string>): Promise<void> {
+    const { linked, store, conversation } = this.#options;
+    const peer = linked().find((one) => one.computer === computer);
+    if (!peer || this.#heard.get(computer) !== heard) return;
+    const signal = new AbortController().signal;
+    for (const row of store.working(computer)) {
+      if (this.#heard.get(computer) !== heard) return;
+      if (!row.isChild || heard.has(row.session) || !conversation().isHere(row.starter)) continue;
+      const answer = await this.#ask(
+        peer,
+        row.starter,
+        "session_read",
+        { session: row.session, itemChars: 200 },
+        askMs,
+        signal,
+      );
+      if (this.#heard.get(computer) !== heard || heard.has(row.session) || !("text" in answer))
+        continue;
+      const result = finishedSession.safeParse(parsed(answer.text)).data?.session;
+      if (!result || result.id !== row.session) continue;
+      if (result.archivedAt != null)
+        this.#end(row, "is no longer among the sessions there: it was archived or removed");
+      else
+        this.#hear(computer, {
+          ...row.news,
+          state: result.state,
+          at: result.lastActivity,
+          request: undefined,
+        });
+    }
   }
 
   /** The line to a computer opened or broke. `hasMoved` when this computer may be why it broke. */

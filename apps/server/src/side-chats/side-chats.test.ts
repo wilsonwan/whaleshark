@@ -317,6 +317,33 @@ test.each([true, false])(
   },
 );
 
+test.each([true, false])(
+  "the first question skips a slow copy made before the latest answer (refresh %s)",
+  async (refresh) => {
+    const { agent, ask, open, send, session } = setup();
+    const id = await session();
+    await ask("sessions.send", { session: id, text: "More" });
+    await tick();
+    const main = agent.last();
+    let release = () => {};
+    agent.failures.hold = new Promise((resolve) => (release = resolve));
+    const chat = await open(id);
+    main.options.report(says("The build passed"));
+    main.options.report({ type: "turn-ended", outcome: "done" });
+    await tick();
+    if (refresh) await open(id);
+    const held = agent.opens.held;
+    const before = agent.opened.length;
+    await send(chat.id);
+    release();
+    await tick();
+    expect(held).toBe(refresh ? 2 : 1);
+    const copies = agent.opened.slice(before);
+    expect(copies[0]).toMatchObject({ closes: 1, turns: [] });
+    expect(copies[1]?.turns).toEqual([expect.stringContaining("Why?")]);
+  },
+);
+
 test("an unused copy is made anew when the session went on", async () => {
   const { agent, ask, open, session } = setup();
   const id = await session();

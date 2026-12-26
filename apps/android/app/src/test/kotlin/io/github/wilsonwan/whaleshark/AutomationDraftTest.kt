@@ -214,7 +214,12 @@ class AutomationDraftTest {
                 true,
             )
         forms[new] = full
-        forms[edit] = AutomationDraft(target = TargetDraft(base = Base.Local("main")), typed = true)
+        forms[edit] =
+            AutomationDraft(
+                target = TargetDraft(base = Base.Local("main")),
+                typed = true,
+                targetBefore = TargetDraft(project = "p", mode = PermissionMode.ASK),
+            )
         saveUntil(forms) { file.exists() }
         val again = load()
         assertEquals(full, again[new])
@@ -222,6 +227,49 @@ class AutomationDraftTest {
         again.removeMachine("office")
         saveUntil(again) { !file.exists() }
         assertNull(load().fresh)
+    }
+
+    @Test
+    fun keepingFetchFirstUsesTheNewBranch() {
+        val main = Base.Remote("origin", "main")
+        val before = TargetDraft(project = "p", agent = "fake", worktree = true, base = main)
+        val draft =
+            AutomationDraft(
+                target = before.copy(base = main.copy(fetch = false)),
+                targetBefore = before,
+            )
+        val release = main.copy(branch = "release")
+        val latest = ScheduleTarget.New("p", "fake", worktree = ScheduleWorktree(release))
+        val kept = draft.keepChanges(saved.copy(target = latest))
+        assertEquals(release.copy(fetch = false), kept.target?.base)
+    }
+
+    @Test
+    fun anOlderPermissionsDraftKeepsTheFolderChangedElsewhere() {
+        val forms = load()
+        val mine =
+            TargetDraft(project = "p", agent = "fake", mode = PermissionMode.ASK, worktree = false)
+        forms[edit] = AutomationDraft(target = mine, base = saved.fingerprint(), typed = true)
+        saveUntil(forms) { file.exists() }
+        val latest = saved.copy(target = ScheduleTarget.New("q", "fake"))
+        val kept = checkNotNull(load()[edit]).keepChanges(latest)
+        assertEquals(mine.copy(project = "q"), kept.target)
+    }
+
+    @Test
+    fun clearingPermissionsSurvivesTwoFolderChangesAndReopeningTheDraft() {
+        val forms = load()
+        val before = TargetDraft(project = "p", agent = "fake", mode = PermissionMode.ASK)
+        forms[edit] =
+            AutomationDraft(target = before.copy(mode = null), targetBefore = before, typed = true)
+        saveUntil(forms) { file.exists() }
+        var draft = checkNotNull(load()[edit])
+        for (folder in listOf("q", "r")) {
+            val latest = ScheduleTarget.New(folder, "fake", mode = PermissionMode.ASK)
+            draft = draft.keepChanges(saved.copy(target = latest))
+            assertEquals(folder, draft.target?.project)
+            assertNull(draft.target?.mode)
+        }
     }
 
     @Test

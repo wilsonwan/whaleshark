@@ -156,8 +156,8 @@ internal class AutomationFormFile(folder: () -> File) {
             }
         }
         putJsonArray("byHand") { draft.byHand.forEach { add(it.name) } }
-        draft.target?.let { target ->
-            putJsonObject("target") {
+        fun writeTarget(name: String, target: TargetDraft) {
+            putJsonObject(name) {
                 put("continues", target.continues)
                 put("session", target.session)
                 put("project", target.project)
@@ -172,6 +172,8 @@ internal class AutomationFormFile(folder: () -> File) {
                 typed("hint", target.hint)
             }
         }
+        draft.target?.let { writeTarget("target", it) }
+        draft.targetBefore?.let { writeTarget("targetBefore", it) }
         put("hidden", hidden)
     }
 
@@ -224,8 +226,8 @@ internal class AutomationFormFile(folder: () -> File) {
                     it.words("days"),
                 )
             }
-        val target =
-            row["target"]?.jsonObject?.let {
+        fun readTarget(name: String) =
+            row[name]?.jsonObject?.let {
                 TargetDraft(
                     it.flag("continues") == true,
                     it.text("session"),
@@ -249,12 +251,13 @@ internal class AutomationFormFile(folder: () -> File) {
                 row.text("prompt"),
                 time,
                 decodeByHand(row, time),
-                target,
+                readTarget("target"),
                 row.text("script"),
                 row.flag("enabled"),
                 row.text("base"),
                 row.flag("typed") == true,
                 row.flag("hidden") == true,
+                readTarget("targetBefore"),
             )
     }
 }

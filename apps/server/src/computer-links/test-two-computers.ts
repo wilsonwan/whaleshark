@@ -157,12 +157,13 @@ export function twoComputers({
     link.isOpen = false;
     away.lineChanged(deskId, false, hasMoved);
   }
-  function comesBack() {
+  function comesBack(old = false) {
     link.isOpen = true;
     away.lineChanged(deskId, true);
-    const { news } = visitors.all(lampId);
-    for (const one of news) away.said(deskId, { is: "news", news: onWire(one) });
-    away.said(deskId, { is: "told", count: news.length });
+    const news = visitors.all(lampId);
+    for (const one of old ? news.slice(0, 200) : news)
+      away.said(deskId, { is: "news", news: onWire(one) });
+    if (!old || news.length <= 200) away.said(deskId, { is: "told", count: news.length });
   }
   return { lamp, desk, link, breaks, comesBack, away, visitors, ask };
 }

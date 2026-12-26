@@ -13,6 +13,7 @@ import io.github.wilsonwan.whaleshark.protocol.ScheduleTarget
 import io.github.wilsonwan.whaleshark.protocol.ScheduleTime
 import io.github.wilsonwan.whaleshark.protocol.json
 import io.github.wilsonwan.whaleshark.protocol.next
+import io.github.wilsonwan.whaleshark.protocol.same
 import io.github.wilsonwan.whaleshark.protocol.scheduleDays
 import io.github.wilsonwan.whaleshark.theme.AutomationTemplate
 import io.github.wilsonwan.whaleshark.theme.TemplateTime
@@ -81,6 +82,33 @@ internal data class TargetDraft(
     val hint: String = "",
 )
 
+private fun TargetDraft.merge(before: TargetDraft, latest: TargetDraft): TargetDraft {
+    fun <T> keep(mine: T, old: T, current: T) = if (mine == old) current else mine
+    return TargetDraft(
+        continues = keep(continues, before.continues, latest.continues),
+        session = keep(session, before.session, latest.session),
+        project = keep(project, before.project, latest.project),
+        agent = keep(agent, before.agent, latest.agent),
+        choice =
+            ModelChoice(
+                keep(choice.model, before.choice.model, latest.choice.model),
+                keep(choice.level, before.choice.level, latest.choice.level),
+                keep(choice.fast, before.choice.fast, latest.choice.fast),
+                keep(choice.ultracode, before.choice.ultracode, latest.choice.ultracode),
+            ),
+        mode = keep(mode, before.mode, latest.mode),
+        worktree = keep(worktree, before.worktree, latest.worktree),
+        base =
+            if (base is Base.Remote && before.base is Base.Remote && base.same(before.base)) {
+                val branch = latest.base
+                if (branch is Base.Remote)
+                    branch.copy(fetch = keep(base.fetch, before.base.fetch, branch.fetch))
+                else branch
+            } else keep(base, before.base, latest.base),
+        hint = keep(hint, before.hint, latest.hint),
+    )
+}
+
 private fun ScheduleTarget.draft() =
     when (this) {
         is ScheduleTarget.Same -> TargetDraft(continues = true, session = session)
@@ -118,7 +146,26 @@ internal data class AutomationDraft(
     val typed: Boolean = false,
     /** Whether a key in the text was not kept. */
     val hidden: Boolean = false,
-)
+    val targetBefore: TargetDraft? = null,
+) {
+    private fun beforeFolderChange(latest: Schedule): TargetDraft? {
+        val folder = target?.project ?: return null
+        val new = latest.target as? ScheduleTarget.New ?: return null
+        val previous = latest.copy(target = new.copy(project = folder))
+        return previous.target.draft().takeIf { previous.fingerprint() == base }
+    }
+
+    fun keepChanges(latest: Schedule): AutomationDraft {
+        val current = latest.target.draft()
+        val before = targetBefore ?: beforeFolderChange(latest)
+        val merged = if (target == null || before == null) target else target.merge(before, current)
+        return copy(
+            base = latest.fingerprint(),
+            target = merged,
+            targetBefore = current.takeIf { target != null },
+        )
+    }
+}
 
 /** The values the form shows: those of [draft], and under them those of [original]. */
 internal class AutomationValues(

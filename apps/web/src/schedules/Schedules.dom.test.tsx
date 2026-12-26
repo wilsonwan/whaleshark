@@ -795,6 +795,59 @@ test("an agent schedule stays in its creator's project and the server chooses pe
     target: { kind: "new", agent: "sample-ready", project: "p1" },
   });
 });
+async function editTarget(target: Schedule["target"]) {
+  const bases = sampleBases();
+  bases.remote.push({ remote: "origin", branch: "release" });
+  const source = createMockSource(
+    { projects: [project("p1"), project("p2")], sessions: [], bases: { p1: bases } },
+    { agents: [{ ...agentWith("claudecode", {}), modes: [{ mode: "ask", enforcedBy: "agent" }] }] },
+  );
+  const store = source.schedules!;
+  const { schedule } = await store.write(undefined, "schedules.create", {
+    name: sample.name,
+    prompt: sample.prompt,
+    enabled: true,
+    trigger: sample.trigger,
+    target,
+  });
+  const row = () => store.snapshot().rows.get(schedule.id)!;
+  const { user } = renderApp({ source });
+  open();
+  await user.click(await screen.findByRole("button", { name: /^Review builds, / }));
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  async function keep(next: Schedule["target"]) {
+    await act(async () => {
+      await store.write(row(), "schedules.update", { id: schedule.id, target: next });
+    });
+    await user.click(await screen.findByRole("button", { name: "Keep my changes" }));
+    await user.click(button("Save"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    return (await store.get(row(), new AbortController().signal)).target;
+  }
+  return { user, keep };
+}
+
+test("keeping permissions preserves Ultracode and the folder chosen elsewhere", async () => {
+  const target = { kind: "new", project: "p1", agent: "claudecode", ultracode: true } as const;
+  const { user, keep } = await editTarget({ ...target, mode: "ask" });
+  await user.click(await screen.findByRole("combobox", { name: "Permissions" }));
+  await user.click(await screen.findByRole("option", { name: "Default" }));
+  const latest = { ...target, project: "p2" };
+  expect(await keep({ ...latest, mode: "ask" })).toEqual(latest);
+});
+
+test("keeping Fetch first saves the branch chosen elsewhere", async () => {
+  const base = { kind: "remote", remote: "origin", branch: "main", fetch: true } as const;
+  const target = { kind: "new", project: "p1", agent: "claudecode", worktree: { base } } as const;
+  const { user, keep } = await editTarget(target);
+  await user.click(await screen.findByRole("checkbox", { name: "Fetch first" }));
+  const release = { ...base, branch: "release" };
+  expect(await keep({ ...target, worktree: { base: release } })).toEqual({
+    ...target,
+    worktree: { base: { ...release, fetch: false } },
+  });
+});
+
 test("a schedule saved with Claude Code's old default entry shows the default model, and keeps its level", async () => {
   const levels = [
     { id: "low", name: "Low" },

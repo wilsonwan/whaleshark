@@ -32,6 +32,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.RunOutcome
 import io.github.wilsonwan.whaleshark.protocol.Schedule
 import io.github.wilsonwan.whaleshark.protocol.ScheduleTarget
+import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
@@ -70,8 +71,18 @@ internal class AutomationRow(val source: HomeSource, val automation: Automation)
                 failed ||
                 !automation.enabled && automation.detail?.disabledReason != null
 
+    val lastSession =
+        if (automation.data.lastRun?.outcome == RunOutcome.STARTED)
+            automation.lastSession(source.directory)
+        else null
+
     private val failed
-        get() = automation.data.lastRun?.outcome == RunOutcome.FAILED
+        get() =
+            when (automation.data.lastRun?.outcome) {
+                RunOutcome.FAILED -> true
+                RunOutcome.STARTED -> lastSession?.state == SessionState.ERROR
+                else -> false
+            }
 
     fun shows(filter: AutomationFilter, search: String): Boolean {
         val chosen =
@@ -374,9 +385,7 @@ private fun AutomationRow.facts(words: TimeWords, now: Long): AnnotatedString {
     val data = automation.data
     val detail = automation.detail
     val last = data.lastRun
-    val directory = source.directory
-    val session = remember(directory, automation.id, last) { automation.lastSession(directory) }
-    val outcome = last?.outcome?.words(session, null)
+    val outcome = last?.outcome?.words(lastSession, null)
     val tint = outcome?.tint() ?: Color.Unspecified
     val going = run?.run
     val goingTint = going?.tint() ?: Color.Unspecified

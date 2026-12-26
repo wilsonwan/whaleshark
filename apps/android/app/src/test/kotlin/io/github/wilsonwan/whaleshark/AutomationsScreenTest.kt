@@ -54,9 +54,15 @@ class AutomationsScreenTest : ShellFixture() {
         )
     }
 
-    private suspend fun TestScope.open(prepare: FakeMachine.() -> Unit): FakeMachine {
+    private suspend fun TestScope.open(
+        extra: List<JsonObject> = emptyList(),
+        prepare: FakeMachine.() -> Unit,
+    ): FakeMachine {
         val fake =
-            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s")))
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), FakeMachine.session("s")) + extra,
+            )
         fake.prepare()
         fake.connect()
         supply(fake)
@@ -117,6 +123,18 @@ class AutomationsScreenTest : ShellFixture() {
         )
 
     @Test
+    fun reopeningFindsAnArchivedFailedRun() = runTest {
+        val at = now - hour
+        val run = ScriptedSchedules.run("r", "started", at, session = "past")
+        val past = started("past", "broken", at, "error")
+        val data = past.getValue("data").jsonObject + ("archivedAt" to JsonPrimitive(now))
+        open(listOf(JsonObject(past + ("data" to JsonObject(data))))) {
+            automations(schedules.add("broken", runs = listOf(run)))
+        }
+        tag("automation-${id("broken")}").assert(hasText("Failed 1h ago", substring = true))
+    }
+
+    @Test
     fun theListSaysHowTheSessionOfTheLastRunGoes() = runTest {
         val runs = listOf(ScriptedSchedules.run("r", "started", now - hour))
         val fake = open {
@@ -137,6 +155,15 @@ class AutomationsScreenTest : ShellFixture() {
         assertSays("busy", "Working")
         assertSays("gone", "Done 1h ago")
 
+        tap("automation-search-open")
+        tag("automations-FAILED").performScrollTo().performClick()
+        settle()
+        assertSays("broken", "Failed 1h ago")
+        tag("automation-${id("gone")}").assertDoesNotExist()
+        tap("automation-search-close")
+        settle()
+        tap("automation-filter")
+        settle()
         fake.change(started("b", "broken", now - hour + 5, "done"))
         settle()
         assertSays("broken", "Done 1h ago")
