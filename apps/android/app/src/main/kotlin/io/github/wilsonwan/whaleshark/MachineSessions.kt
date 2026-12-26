@@ -285,10 +285,13 @@ internal class MachineSessions(
                 fun waiting(row: EntityData.Session?) =
                     row?.request?.takeIf { row.state == SessionState.NEEDS_YOU }
                 val answers = drafts.answers
-                if (epoch != null)
-                    for (key in answers.restored(machineId, epoch)) {
+                if (epoch != null && state is Connected)
+                    for (key in answers.restored(machineId)) {
                         val request = waiting(session(key.session))
-                        if (request?.id == key.request && request.at == key.at) continue
+                        if (
+                            epoch == key.epoch && request?.id == key.request && request.at == key.at
+                        )
+                            continue
                         val words = answers.written(key)
                         val chips = answers.chips(key)
                         answers.forget(key)

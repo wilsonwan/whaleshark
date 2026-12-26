@@ -328,11 +328,20 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
      * attachments stay, as they were uploaded to their connection.
      */
     fun exchangeText(other: NewSessionState, name: String) {
-        if (pending != null || other.pending != null || other.dictating) return
-        val typed = other.input.draft
-        val own = input.draft.text
-        edit(typed.text)
-        other.edit(own)
+        if (pending != null || other.pending != null || dictating || other.dictating) return
+        val (from, to) = if (other.draft.text.isEmpty()) this to other else other to this
+        val source = from.machine.drafts
+        val destination = to.machine.drafts
+        if (!source.canEdit(from.key) || !destination.canEdit(to.key)) return
+        val limit = ProtocolLimits.MAX_MESSAGE_LENGTH
+        val rest = from.draft.edit(to.draft.text, limit, puttingBack = true)
+        val moved = to.draft.edit(from.draft.text, limit, puttingBack = true)
+        val freesSlot = source === destination && rest.empty
+        if (to.draft.empty && !moved.empty && !freesSlot && !destination.canReserve(to.key)) return
+        from.input.invalidatePicker()
+        to.input.invalidatePicker()
+        from.draft = rest
+        to.draft = moved
         waiting.add(other.waiting.release(), other.waiting.problems)
         other.waiting.clear()
         if (other.input.draft.chips.isNotEmpty())

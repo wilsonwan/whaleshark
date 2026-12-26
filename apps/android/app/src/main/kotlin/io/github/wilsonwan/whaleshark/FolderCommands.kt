@@ -10,6 +10,11 @@ import io.github.wilsonwan.whaleshark.protocol.FolderCommand
 import io.github.wilsonwan.whaleshark.protocol.MAX_FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
+internal class CommandEdit(val original: FolderCommand?) {
+    var name by mutableStateOf(original?.name.orEmpty())
+    var line by mutableStateOf(original?.line.orEmpty())
+}
+
 @Composable
 internal fun FolderCommands(
     one: StartPlace,
@@ -18,7 +23,11 @@ internal fun FolderCommands(
 ) {
     val commands = one.project.data.commands.orEmpty()
     val enabled = !one.projects.busy(one.project.id)
-    var editing by remember(commands) { mutableStateOf<Int?>(null) }
+    val edits = one.projects.commandEdits
+    val id = one.project.id
+    fun close() {
+        edits.remove(id)
+    }
     Column {
         Group("Commands", if (several) one.sessions.name else null)
         commands.forEachIndexed { index, command ->
@@ -28,25 +37,26 @@ internal fun FolderCommands(
                 command.line.marked(),
                 enabled = enabled,
             ) {
-                editing = index
+                edits[id] = CommandEdit(command)
             }
         }
         if (commands.size < MAX_FOLDER_COMMANDS)
             NavRow("Add command", "add-command", LineIcons.plus, enabled = enabled) {
-                editing = commands.size
+                edits[id] = CommandEdit(null)
             }
     }
-    editing?.let { index ->
+    edits[id]?.let { edit ->
+        val index = commands.indexOf(edit.original).takeIf { it >= 0 } ?: commands.size
         val old = commands.getOrNull(index)
-        var name by remember { mutableStateOf(old?.name.orEmpty()) }
-        var line by remember { mutableStateOf(old?.line.orEmpty()) }
+        val name = edit.name
+        val line = edit.line
         val others = commands.filterIndexed { i, _ -> i != index }
         val taken = others.any { it.name == name.trim() }
-        Sheet(if (old == null) "Add command" else "Edit command", { editing = null }) {
+        Sheet(if (old == null) "Add command" else "Edit command", ::close) {
             Column(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     name,
-                    { if (it.length <= 32 && it.none(Char::isISOControl)) name = it },
+                    { if (it.length <= 32 && it.none(Char::isISOControl)) edit.name = it },
                     Modifier.fillMaxWidth().testTag("command-name"),
                     label = { Text("Name") },
                     isError = taken,
@@ -55,7 +65,7 @@ internal fun FolderCommands(
                 )
                 OutlinedTextField(
                     line,
-                    { if (it.length <= 1024 && it.none(Char::isISOControl)) line = it },
+                    { if (it.length <= 1024 && it.none(Char::isISOControl)) edit.line = it },
                     Modifier.fillMaxWidth().testTag("command-line"),
                     label = { Text("Command") },
                     singleLine = true,
@@ -65,7 +75,7 @@ internal fun FolderCommands(
                         TextButton(
                             onClick = {
                                 save(others)
-                                editing = null
+                                close()
                             },
                             enabled = enabled,
                         ) {
@@ -77,10 +87,15 @@ internal fun FolderCommands(
                             val next = others.toMutableList()
                             next.add(index, FolderCommand(name.trim(), line))
                             save(next)
-                            editing = null
+                            close()
                         },
                         modifier = Modifier.testTag("save-command"),
-                        enabled = enabled && name.isNotBlank() && line.isNotBlank() && !taken,
+                        enabled =
+                            enabled &&
+                                others.size < MAX_FOLDER_COMMANDS &&
+                                name.isNotBlank() &&
+                                line.isNotBlank() &&
+                                !taken,
                     ) {
                         Text("Save")
                     }

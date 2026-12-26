@@ -135,7 +135,7 @@ internal fun Sheet(
                                         val far = with(density) { dismissDistance.toPx() }
                                         val fast = with(density) { dismissVelocity.toPx() }
                                         if (offset > far || velocity > fast) close()
-                                        else offset = 0f
+                                        offset = 0f
                                     },
                                 )
                         ) {

@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -552,6 +553,22 @@ class ForgeScreenTest : ShellFixture() {
     }
 
     @Test
+    fun invalidRunFiltersReturnToTheirPlaceAfterADismissDrag() = runTest {
+        browser()
+        tap("forge-RUNS")
+        flush()
+        openForgeFilters()
+        tag("field-Branch").performTextReplacement("release")
+        tag("field-PR number").performTextReplacement("41")
+        val apply = tag("apply-filters").assertIsNotEnabled()
+        val before = apply.getUnclippedBoundsInRoot()
+        compose.onNode(isHeading() and hasText("Filters")).performTouchInput {
+            swipe(center, center + Offset(0f, 160.dp.toPx()), 300)
+        }
+        assertEquals(before, apply.getUnclippedBoundsInRoot())
+    }
+
+    @Test
     fun runFiltersAndPaging() = runTest {
         val fake = browser()
         tap("forge-RUNS")
@@ -1049,6 +1066,51 @@ class ForgeScreenTest : ShellFixture() {
     private fun clearOfTheEdge(title: String) {
         val bounds = compose.onNode(hasText(title, substring = true)).getUnclippedBoundsInRoot()
         assertTrue("$title starts at ${bounds.left}", bounds.left >= 16.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w420dp-h1000dp")
+    fun aFileIsViewedOnlyAfterItsDiffIsShown() = runTest {
+        val fake = browser()
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        flush()
+        detailTag("pull-Files")
+        flush()
+        val held = fake.hold("forge.fileDiff")
+        detailTag("file-0")
+        flush()
+        tap("back")
+        held.complete(Unit)
+        flush()
+        tag("file-0-viewed").assertIsOff()
+        fake.failNext("forge.fileDiff", "unavailable", "Try again")
+        detailTag("file-0")
+        flush()
+        tap("back")
+        flush()
+        tag("file-0-viewed").assertIsOff()
+        val result = fake.forge.example("fileDiff")
+        val hidden = JsonObject(result.getValue("diff").jsonObject - "hunks")
+        fake.forge.enqueue(
+            "fileDiff",
+            result.changed {
+                put("shown", "unavailable")
+                put("diff", hidden.changed { put("binary", true) })
+            },
+        )
+        detailTag("file-0")
+        flush()
+        compose.onNodeWithText("GitHub does not show this file's changes.").assertExists()
+        tap("back")
+        flush()
+        tag("file-0-viewed").assertIsOff()
+        detailTag("file-0")
+        flush()
+        tag("diff-line-0").assertExists()
+        tap("back")
+        flush()
+        tag("file-0-viewed").assertIsOn()
     }
 
     @Test

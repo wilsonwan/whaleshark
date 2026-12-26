@@ -7,7 +7,7 @@ import { Input } from "../ui/Input";
 export function ProjectCommands({ project, offline }: { project: Project; offline: boolean }) {
   const source = useSource();
   const rows = project.commands ?? [];
-  const [draft, edit] = useState<(FolderCommand & { original?: string }) | null>(null);
+  const [draft, edit] = useState<(FolderCommand & { original?: FolderCommand }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, fail] = useState<string | null>(null);
   const locked = busy || offline;
@@ -32,7 +32,7 @@ export function ProjectCommands({ project, offline }: { project: Project; offlin
             size="small"
             aria-label={"Edit " + row.name}
             disabled={locked || !!draft}
-            onClick={() => edit({ ...row, original: row.name })}
+            onClick={() => edit({ ...row, original: row })}
           >
             Edit
           </Button>
@@ -53,9 +53,12 @@ export function ProjectCommands({ project, offline }: { project: Project; offlin
           onSubmit={(event) => {
             event.preventDefault();
             const command = { name: draft.name.trim(), line: draft.line };
-            const next = draft.original
-              ? rows.map((row) => (row.name === draft.original ? command : row))
-              : [...rows, command];
+            const next = [...rows];
+            const index = next.findIndex(
+              (row) => row.name === draft.original?.name && row.line === draft.original.line,
+            );
+            if (index === -1) next.push(command);
+            else next[index] = command;
             if (!folderCommandsSchema.safeParse(next).success)
               return fail("Use a different name and one command line.");
             void save(next);

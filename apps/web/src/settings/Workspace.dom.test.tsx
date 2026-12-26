@@ -154,7 +154,7 @@ describe("Projects page", () => {
       expect(within(dialog).queryByRole("group", { name: "Worktrees" })).toBeNull();
     });
 
-    test("Commands adds, edits and removes a line in this folder only", async () => {
+    async function openCommands() {
       const { user, source, dialog, open } = await openAlpha();
       const save = vi.spyOn(source, "setProjectChoices");
       await open();
@@ -162,6 +162,54 @@ describe("Projects page", () => {
       const panel = within(await within(dialog).findByRole("region", { name: "Commands" }));
       expect(save).not.toHaveBeenCalled();
       const press = async (name: string) => user.click(await panel.findByRole("button", { name }));
+      return { source, user, panel, press, save };
+    }
+
+    test("a command being added survives losing the connection", async () => {
+      const { source, user, panel, press, save } = await openCommands();
+      await press("Add command");
+      await user.type(panel.getByLabelText("Name"), "Build");
+      await user.type(panel.getByLabelText("Command"), "make");
+      const connection = vi.spyOn(source, "getConnection").mockReturnValue({
+        source: "server",
+        state: { state: "connecting", ...onLocal },
+        machine: "Computer",
+        live: false,
+        tooOld: false,
+      });
+      const refresh = () => act(() => source.put({ projects: [project("a", "Alpha")] }));
+      refresh();
+      expect(screen.queryByRole("region", { name: "Commands" })).toBeNull();
+      connection.mockRestore();
+      refresh();
+      await press("Save");
+      expect(save).toHaveBeenCalledWith("a", { commands: [{ name: "Build", line: "make" }] });
+    });
+
+    test("saving an edit keeps the command that replaced the original elsewhere", async () => {
+      const { source, user, panel, press, save } = await openCommands();
+      const change = (name: string, line: string) =>
+        act(() =>
+          source.put({ projects: [{ ...project("a", "Alpha"), commands: [{ name, line }] }] }),
+        );
+      change("Build", "make");
+      await press("Edit Build");
+      await user.type(panel.getByLabelText("Command"), " all");
+      change("Build", "other build");
+      await press("Save");
+      expect(save).not.toHaveBeenCalled();
+      change("Test", "make test");
+      await press("Save");
+      expect(save).toHaveBeenCalledWith("a", {
+        commands: [
+          { name: "Test", line: "make test" },
+          { name: "Build", line: "make all" },
+        ],
+      });
+    });
+
+    test("Commands adds, edits and removes a line in this folder only", async () => {
+      const { user, panel, press, save } = await openCommands();
       await press("Add command");
       await user.type(panel.getByLabelText("Name"), "Build");
       await user.type(panel.getByLabelText("Command"), "make");

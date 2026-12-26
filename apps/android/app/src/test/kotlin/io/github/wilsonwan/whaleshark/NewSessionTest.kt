@@ -88,13 +88,18 @@ class NewSessionTest {
         }
     }
 
-    private fun TestScope.owner(link: MachineLink) =
+    private fun TestScope.owner(
+        link: MachineLink,
+        name: String = "office",
+        drafts: Drafts = Drafts(),
+    ) =
         MachineSessions(
                 link,
-                "office",
+                name,
                 backgroundScope,
                 MutableStateFlow(null),
                 StandardTestDispatcher(testScheduler),
+                drafts = drafts,
             )
             .also {
                 it.newSession.open(null)
@@ -215,6 +220,67 @@ class NewSessionTest {
         machine.tap()
         testScheduler.runCurrent()
         assertEquals(1, fake.params("sessions.start").size)
+    }
+
+    @Test
+    fun switchingEitherWayAtCapacityKeepsEveryOtherDraft() = runTest {
+        val drafts = Drafts()
+        suspend fun form(name: String) =
+            owner(FakeMachine(backgroundScope).also { it.connect() }, name, drafts).newSession
+        val a = form("a")
+        val b = form("b")
+        a.edit("")
+        b.edit("")
+        val keys = List(MOST_DRAFTS - 1) { DraftKey("a", "session-$it") }
+        for (key in keys) drafts[key] = Draft("keep")
+        b.edit("move")
+        b.exchangeText(a, "a")
+        assertEquals("move", a.draft.text)
+        assertTrue(b.draft.empty)
+        for (key in keys) assertEquals("keep", drafts[key].text)
+        b.exchangeText(a, "a")
+        assertEquals("move", b.draft.text)
+        assertTrue(a.draft.empty)
+        for (key in keys) assertEquals("keep", drafts[key].text)
+        b.draft = Draft("move", chips = listOf(UploadChip(picked("photo"))))
+        a.exchangeText(b, "b")
+        assertEquals("move", b.draft.text)
+        assertEquals("photo", b.draft.chips.single().name)
+        assertTrue(a.draft.empty)
+        for (key in keys) assertEquals("keep", drafts[key].text)
+    }
+
+    @Test
+    fun aLargePasteComesBackAfterSwitchingComputersTwice() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        fake.capabilities("files")
+        val first = owner(fake).newSession
+        val second = owner(FakeMachine(backgroundScope).also { it.connect() }).newSession
+        first.edit("")
+        second.edit("")
+        val text = "a".repeat(ProtocolLimits.MAX_MESSAGE_LENGTH + 1)
+        first.input.type(TextFieldValue(text, TextRange(text.length)))
+        first.input.putIn(first.input.draft.chips.single())
+        assertEquals(text, first.input.draft.text)
+        second.exchangeText(first, "office")
+        assertEquals(text.length, second.input.draft.text.length)
+        assertFalse(second.input.draft.sendable)
+        first.exchangeText(second, "home")
+        assertEquals(text, first.input.draft.text)
+        assertTrue(second.input.draft.empty)
+    }
+
+    @Test
+    fun aBoxThatCannotAcceptTheTextLeavesItOnTheFirstComputer() = runTest {
+        val first = owner(FakeMachine(backgroundScope).also { it.connect() }).newSession
+        val other = owner(FakeMachine(backgroundScope).also { it.connect() })
+        other.newSession.edit("")
+        val key = DraftKey(other.machineId, null)
+        assertTrue(other.drafts.reserve(key))
+        other.newSession.exchangeText(first, "office")
+        assertEquals("first", first.input.draft.text)
+        other.drafts.release(key, null)
     }
 
     @Test

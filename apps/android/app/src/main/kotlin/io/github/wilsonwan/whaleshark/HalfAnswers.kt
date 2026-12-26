@@ -76,10 +76,8 @@ internal class HalfAnswers {
 
     fun chips(key: AnswerKey) = entries[key]?.responses.orEmpty().flatMap { it.written.chips }
 
-    fun restored(machine: String, epoch: String) =
-        entries.keys.filter {
-            it.machine == machine && it.epoch == epoch && entries.getValue(it).restored
-        }
+    fun restored(machine: String) =
+        entries.keys.filter { it.machine == machine && entries.getValue(it).restored }
 
     fun opened(key: AnswerKey) {
         entries[key]?.restored = false

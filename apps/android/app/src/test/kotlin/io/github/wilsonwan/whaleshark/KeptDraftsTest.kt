@@ -185,6 +185,28 @@ class KeptDraftsTest {
     }
 
     @Test
+    fun aServerRestartReturnsTheSavedAnswerToTheDraft() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val drafts = load()
+        val before = owner(fake, drafts)
+        before.selected.value = "s"
+        fake.play("s", Turn.QUESTION)
+        testScheduler.runCurrent()
+        checkNotNull(before.composer?.request).update(0) { Response().write("half", false) }
+        val bundle = drafts.answers.save()
+        before.cancel()
+        fake.restart()
+
+        val restored = load()
+        restored[inSession] = Draft("ordinary")
+        restored.answers.restore(bundle)
+        owner(fake, restored)
+        assertEquals("ordinary\n\nhalf", restored[inSession].text)
+        assertEquals("[]", restored.answers.save())
+    }
+
+    @Test
     fun aSavedAnswerAlreadyReturnedToTheDraftIsNotAddedAgain() = runTest {
         val fake = FakeMachine(backgroundScope)
         fake.connect()

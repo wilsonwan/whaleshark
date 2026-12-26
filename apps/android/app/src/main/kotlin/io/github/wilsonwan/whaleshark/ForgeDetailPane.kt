@@ -243,7 +243,7 @@ internal fun ForgeDetailPane(
             Column(Modifier.padding(horizontal = pageEdge)) {
                 ForgeStatus(store, view, Part.DETAIL, enabled)
             }
-            DiffPane(store, view, interactive, diffPosition) { ThreadCard(it) }
+            DiffPane(store, view, interactive, diffPosition, viewed) { ThreadCard(it) }
         }
         return
     }

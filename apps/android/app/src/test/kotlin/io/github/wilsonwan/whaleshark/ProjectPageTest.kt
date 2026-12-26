@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.protocol.LETTER_ICON
+import io.github.wilsonwan.whaleshark.protocol.MAX_FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import java.io.ByteArrayOutputStream
@@ -113,6 +114,77 @@ class ProjectPageTest : ComputersFixture() {
     private fun FakeMachine.chosen() = params("projects.setChoices")
 
     @Test
+    fun anUnfinishedCommandSurvivesRotation() = runTest {
+        shown("laptop" to listOf(atlas("a"))) { features = features + "folder-commands" }
+        open("add-command")
+        tag("command-name").performTextInput("Build")
+        tag("command-line").performTextInput("make")
+        compose.activityRule.scenario.recreate()
+        settle()
+        tag("command-name").assertTextContains("Build")
+        tag("command-line").assertTextContains("make")
+    }
+
+    private fun command(name: String, line: String) = buildJsonObject {
+        put("name", name)
+        put("line", line)
+    }
+
+    private fun folder(vararg commands: JsonObject) =
+        atlas("a") { put("commands", JsonArray(commands.toList())) }
+
+    @Test
+    fun replacingTheOriginalCommandElsewhereKeepsTheEditAsANewCommand() = runTest {
+        val laptop =
+            shown("laptop" to listOf(folder(command("Build", "make")))) {
+                    features = features + "folder-commands"
+                }
+                .getValue("laptop")
+        open("command-0")
+        tag("command-name").performTextReplacement("Compile")
+        val commands = List(MAX_FOLDER_COMMANDS) { command("Test $it", "test $it") }
+        laptop.change(folder(*commands.toTypedArray()))
+        settle()
+        tag("save-command").assertIsNotEnabled()
+        compose.onNodeWithText("Remove").assertDoesNotExist()
+        laptop.change(folder(commands.first()))
+        settle()
+        press("save-command")
+        assertEquals(
+            JsonArray(listOf(commands.first(), command("Compile", "make"))),
+            laptop.chosen().single()["commands"],
+        )
+    }
+
+    @Test
+    fun aCommandSurvivesReconnectionAndMovesWithItsOriginalRow() = runTest {
+        val build = command("Build", "make")
+        val test = command("Test", "make test")
+        val laptop =
+            shown("laptop" to listOf(folder(build))) {
+                    features = features + "folder-commands"
+                }
+                .getValue("laptop")
+        open("command-0")
+        tag("command-name").performTextReplacement("Compile")
+        tag("command-line").performTextReplacement("make all")
+        laptop.drop()
+        settle()
+        tag("command-name").assertDoesNotExist()
+        laptop.connect()
+        settle()
+        scrollTo("command-0")
+        tag("command-name").assertTextContains("Compile")
+        laptop.change(folder(test, build))
+        settle()
+        tag("command-line").assertTextContains("make all")
+        press("save-command")
+        val saved = laptop.chosen().single().getValue("commands").jsonArray
+        assertEquals(test, saved.first())
+        assertEquals(JsonPrimitive("Compile"), saved.last().jsonObject["name"])
+    }
+
+    @Test
     fun commandsStayWithTheChosenFolder() = runTest {
         val laptop =
             shown("laptop" to listOf(atlas("a"))) {
@@ -130,16 +202,9 @@ class ProjectPageTest : ComputersFixture() {
 
     @Test
     fun editingAndRemovingACommandKeepsTheOthersInOrder() = runTest {
-        fun command(name: String, line: String) = buildJsonObject {
-            put("name", name)
-            put("line", line)
-        }
         val build = command("Build", "make")
         val start = command("Start", "make start")
-        val folder =
-            atlas("a") {
-                put("commands", JsonArray(listOf(build, command("Test", "make test"), start)))
-            }
+        val folder = folder(build, command("Test", "make test"), start)
         val laptop =
             shown("laptop" to listOf(folder)) {
                     features = features + "folder-commands"
