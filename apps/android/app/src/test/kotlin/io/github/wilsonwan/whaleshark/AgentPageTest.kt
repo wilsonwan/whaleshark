@@ -262,6 +262,21 @@ class AgentPageTest : ShellFixture() {
         tag("agent-show-b").performScrollTo().performClick()
         settle()
         assertEquals(example.getValue("sent"), fake.preferences())
+        assertFalse("changed" in fake.params("settings.update").last())
+    }
+
+    @Test
+    fun hidingAModelOnlyChangesThatAgentEvenWithAnotherAgentInTheOldList() = runTest {
+        val before = Json.parseToJsonElement("""{"other":{"startWith":"c"}}""")
+        val fake =
+            connected(
+                FakeMachine.settings("agentPreferences" to before),
+                listOf(CHANGED_SETTINGS),
+            )
+        tag("agent-show-b").performScrollTo().performClick()
+        settle()
+        val update = fake.params("settings.update").single()
+        assertEquals("""{"agentPreferences":["fake/hidden"]}""", update["changed"].toString())
     }
 
     @Test

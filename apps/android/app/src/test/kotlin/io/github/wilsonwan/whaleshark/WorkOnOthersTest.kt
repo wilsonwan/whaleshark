@@ -310,6 +310,7 @@ class WorkOnOthersTest : ComputersFixture() {
     @Test
     fun moveChecksBothCodeChoicesAndStartsOnlyOnTheOldOne() = runTest {
         val (source, destination) = moveMenu()
+        assertEquals(JsonPrimitive("s"), source.params("sessions.inspectMove").single()["session"])
         tag("move-to-Attic").assertIsNotEnabled()
         tag("move-link-Attic").assertDoesNotExist()
         tag("move-to-Lamp").assertIsSelected()
@@ -602,6 +603,8 @@ class WorkOnOthersTest : ComputersFixture() {
     fun whatAnotherDeviceSwitchedOnIsAskedAndOneThatIsAwayCanOnlyBeSwitchedOff() = runTest {
         on[LAMP] = mutableSetOf("uses")
         val fakes = open(old = "Attic")
+        assertTrue(fakes.getValue("Attic").params("computerLinks.subscribe").isEmpty())
+        assertTrue(fakes.getValue("Lamp").params("computerLinks.subscribe").isNotEmpty())
         tag("links-uses-$ATTIC").assertDoesNotExist()
         row("links-$ATTIC").assert(hasAnyDescendant(hasText("Its server is too old")))
         row("links-uses-$LAMP").assertIsOn()

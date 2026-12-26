@@ -131,7 +131,7 @@ class DiagnosticsPageTest : ShellFixture() {
     @Test
     fun aComputerThatCannotAnswerGetsOneQuietLine() = runTest {
         val desk = computer(sample.report(findings = listOf(sample.failed())))
-        val old = computer().apply { features = emptyList() }
+        val old = computer().apply { features = listOf("record") }
         val away = computer()
         val failing = computer()
         failing.failNext("record.report", "internal", "The record is damaged.")
