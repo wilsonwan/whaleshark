@@ -7,7 +7,7 @@ import { installTools, lackingIn, missingTools, type SetupCall } from "./agent-s
 import { startDevice } from "./agent-starts.ts";
 import { DeviceBusy } from "./device-use.ts";
 import type { Devices, FilmSink } from "./devices.ts";
-import { encodeJpeg, shrink } from "./jpeg.ts";
+import { encodeJpeg, shrink, agentPicture } from "./jpeg.ts";
 import {
   DeviceRefused,
   type DeviceAction,
@@ -21,8 +21,7 @@ import type { ScreenSize } from "./scrcpy-stream.ts";
 const maxReadings = 32;
 /** How long after an answer that did not come an emulator may still be ending. */
 const crashMs = 2_000;
-const pictureLength = 1024;
-const pictureQuality = 70;
+
 const posterLength = 1280;
 const posterQuality = 80;
 const maxAppBytes = 4 * 1024 ** 3;
@@ -150,6 +149,10 @@ export class AgentDevices {
     return this.#options.devices.list();
   }
 
+  get desktops() {
+    return this.#options.devices.desktops;
+  }
+
   get computer(): string {
     return this.#options.computer();
   }
@@ -180,7 +183,7 @@ export class AgentDevices {
   picture(call: AgentCall): Promise<{ device: Device; size: ScreenSize; jpeg: Buffer }> {
     return this.#look(call, "look", async (device) => {
       const photo = await this.#options.devices.platform.photo(device.id);
-      const jpeg = encodeJpeg(shrink(photo, pictureLength), pictureQuality);
+      const { jpeg } = agentPicture(photo);
       return { device, size: { width: photo.width, height: photo.height }, jpeg };
     });
   }

@@ -80,7 +80,19 @@ export function problemOf(error: unknown, call: ToolCall<unknown>, name: string)
   if (error instanceof DeviceRefused) return failure(errorCode.failed, error.message);
   if (error instanceof ActionRefused)
     return failure(error.code, "This was not allowed. Do not try it in another way.");
+  if (name.startsWith("desktop_"))
+    return failure(
+      errorCode.failed,
+      `The session desktop did not answer ${name}. Look again before repeating an action.`,
+    );
   return failure(errorCode.failed, `The device did not answer ${name}. See device_list.`);
+}
+
+export function deviceScrubber({ session, conversation, scrubGrant }: ToolCall<unknown>) {
+  return (text: string) => {
+    const granted = scrubGrant?.(text) ?? text;
+    return conversation?.scrub(session, granted) ?? granted;
+  };
 }
 
 interface Entry<Input> extends Pick<ToolEntry<Input>, "name" | "title" | "description" | "input"> {
@@ -99,12 +111,9 @@ function lookingTool<Input>(entry: Entry<Input>): ToolEntry {
     askFirst: false,
     needsTurn: false,
     async run(call) {
-      const { devices, session, conversation, scrubGrant } = call;
+      const { devices } = call;
       if (!devices) return failure(errorCode.unsupported, "This server has no devices.");
-      const scrub = (text: string) => {
-        const granted = scrubGrant?.(text) ?? text;
-        return conversation?.scrub(session, granted) ?? granted;
-      };
+      const scrub = deviceScrubber(call);
       try {
         return await entry.run(devices, call, scrub);
       } catch (error) {

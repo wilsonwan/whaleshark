@@ -2808,6 +2808,12 @@ Input works in all three qualities. Finger 0 holds the left button, scroll moves
 
 The server releases held buttons and keys when the transfer ends. The same rules for handing control back to an agent apply as on an emulator.
 
+On Linux x64 and arm64, agents that receive the server’s tools can use their session’s own desktop. The first call starts it if needed. If TigerVNC, Openbox or D-Bus is missing, the tool names the missing programs and gives the installation command on Debian, Ubuntu, Fedora and Arch. Only a person can approve downloading [cua-driver 0.86.0](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.86.0), even in full access. The server checks the archive’s SHA-256 and keeps the program in its data folder. Each desktop runs a separate copy until it stops.
+
+- `desktop_look` returns a JPEG up to 1024 pixels on its longer side. With `details: true` it also lists visible windows and accessible controls for up to three windows. Looking needs no action approval and works while the person has control.
+- `desktop_press`, `desktop_scroll` and `desktop_drag` use pixel coordinates from the latest picture, measured from its top left. `desktop_type` and `desktop_key` send text and key combinations to the focused program.
+- `desktop_open` takes an executable name and optional arguments. Opening a program follows the session’s command permissions. Input follows the same rules as changing an emulator. Both wait for the person to give back control.
+
 ### Starting and stopping emulators
 
 A server that announces `device-start` also lists the emulators that are off, and starts and stops them. `emulators` is present when the computer has the program that runs them, or when `problem` says why it could not run them.

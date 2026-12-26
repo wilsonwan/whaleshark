@@ -159,6 +159,7 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
       },
       signIn: { program: options.locate, args: ["login", "--device-auth"] },
     },
+    agentDesktops: true,
     tools: "http",
     copies: true,
     copiesStartCold: true,

@@ -37,6 +37,7 @@ export function desktopSetup(
 export interface DesktopHost {
   socket: string;
   env: NodeJS.ProcessEnv;
+  enableControls?(): void;
   keepClipboard: (text: string) => void;
   close(): Promise<void>;
 }
@@ -150,10 +151,24 @@ export async function launchDesktop(dataDir: string, ended: () => void): Promise
         await delay(100);
         if (failed) break;
         ready = true;
+        let controls = false;
         return {
           socket,
           env,
           close,
+          enableControls() {
+            if (controls || closing) return;
+            controls = true;
+            // Some distributions delegate AT-SPI registry activation to a systemd user session.
+            const registry = findProgram("at-spi2-registryd", [
+              ...pathFolders(env.PATH),
+              "/usr/libexec",
+              "/usr/lib",
+              "/usr/lib/at-spi2-core",
+            ]);
+            if (registry)
+              spawn(registry, [], { env, cwd: root, stdio: "ignore" }).on("error", () => {});
+          },
           keepClipboard: (text) => {
             if (!closing) keepClipboard("/tmp/.X11-unix/X" + number, cookie, text);
           },

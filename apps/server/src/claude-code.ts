@@ -214,6 +214,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       signIn: { program: options.locate, args: ["auth", "login"] },
     },
     ownMcpServers,
+    agentDesktops: true,
     tools: "http",
     copies: true,
     onlyTools: true,

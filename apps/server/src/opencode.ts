@@ -132,6 +132,7 @@ export function openCodeAdapter({
     ],
     capabilities,
     skills: openCodeSkills,
+    agentDesktops: true,
     tools: "http",
     copies: true,
     onlyTools: true,

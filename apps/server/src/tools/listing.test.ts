@@ -29,8 +29,8 @@ async function fixture() {
     },
   ]);
   const server = endpoint.serve({ ...h.optionsForTools, catalogue });
-  const connect = async (session: string, once = true) => {
-    const grant = server.grant(session);
+  const connect = async (session: string, once = true, agentDesktops = false) => {
+    const grant = server.grant(session, undefined, false, agentDesktops);
     if (once) grant.tools.listToolsOnce!();
     const tools = new FakeTools(grant.tools);
     const client = await tools.client();
@@ -39,6 +39,32 @@ async function fixture() {
   };
   return { h, clock, server, connect };
 }
+
+test.skipIf(process.platform !== "linux" || !["arm64", "x64"].includes(process.arch))(
+  "agents with fixed and refreshable listings can both find desktop tools",
+  async () => {
+    const { connect, h } = await fixture();
+    for (const once of [true, false]) {
+      const old = await connect(h.start(), once);
+      expect(old.access.preAllowed).not.toContain("desktop_look");
+      expect(old.access.asksPerson).not.toContain("desktop_open");
+      await old.tools.call("find_tools", { query: "desktop" });
+      expect((await old.tools.names()).filter((name) => name.startsWith("desktop_"))).toEqual([]);
+      expect(await old.tools.call("desktop_look", {})).toMatchObject({
+        kind: "failed",
+        text: expect.stringContaining("Unknown tool: desktop_look"),
+      });
+      const { tools, access } = await connect(h.start(), once, true);
+      expect((await tools.names()).includes("desktop_look")).toBe(once);
+      if (!once) await tools.call("find_tools", { query: "desktop" });
+      expect(await tools.names()).toEqual(
+        expect.arrayContaining(["desktop_look", "desktop_open", "desktop_type"]),
+      );
+      expect(access.preAllowed).toContain("desktop_look");
+      expect(access.asksPerson).toContain("desktop_open");
+    }
+  },
+);
 
 test("the first connection fixes the listing choice even after it closes", async () => {
   const { connect, h } = await fixture();

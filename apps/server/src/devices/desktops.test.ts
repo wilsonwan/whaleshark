@@ -19,6 +19,9 @@ import { Directory } from "../directory.ts";
 import { setupConnection, setupHandlers } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
 import { readExactly } from "./adb.ts";
+import { DesktopDriver } from "./desktop-driver.ts";
+import { DesktopInstall } from "./desktop-install.ts";
+import { desktopPhoto } from "./rfb.ts";
 import { Devices } from "./devices.ts";
 import { createDeviceHandlers } from "./handlers.ts";
 import { FakePlatform, noBuilds, pixel, roomy } from "./test-platform.ts";
@@ -210,7 +213,7 @@ test("agent work starts its session desktop and keeps it until the last use ends
   expect(close).toHaveBeenCalledOnce();
 });
 
-async function handshake(socket: Socket) {
+async function handshake(socket: Socket, size = [0, 2, 0, 1]) {
   socket.write("RFB 003.008\n");
   expect((await readExactly(socket, 12)).toString()).toBe("RFB 003.008\n");
   socket.write(Buffer.of(1, 1));
@@ -218,10 +221,40 @@ async function handshake(socket: Socket) {
   socket.write(Buffer.alloc(4));
   expect((await readExactly(socket, 1))[0]).toBe(1);
   const header = Buffer.alloc(24);
-  header.set([0, 2, 0, 1]);
+  header.set(size);
   socket.write(header);
   expect((await readExactly(socket, 36))[20]).toBe(2);
 }
+
+test.skipIf(process.platform !== "linux")(
+  "an agent picture waits for a full frame after a resize and closes its RFB connection",
+  async () => {
+    const { socket } = setup();
+    const server = createServer();
+    onTestFinished(() => {
+      server.close();
+    });
+    server.listen(socket);
+    await once(server, "listening");
+    const connected = once(server, "connection");
+    const photo = desktopPhoto(socket, new AbortController().signal);
+    const peer = (await connected)[0] as Socket;
+    onTestFinished(() => {
+      peer.destroy();
+    });
+    await handshake(peer);
+    await readExactly(peer, 10);
+    const size = [15, 0, 8, 112];
+    peer.write(Buffer.of(0, 0, 0, 1, 0, 0, 0, 0, ...size, 255, 255, 255, 33));
+    expect(await readExactly(peer, 10)).toEqual(Buffer.of(3, 0, 0, 0, 0, 0, ...size));
+    peer.write(Buffer.of(0, 0, 0, 1, 14, 255, 8, 111, 0, 1, 0, 1, 0, 0, 0, 0, 7, 8, 9, 255));
+    const picture = await photo;
+    expect([picture.width, picture.height]).toEqual([3840, 2160]);
+    expect([...picture.pixels.subarray(-4)]).toEqual([7, 8, 9, 0]);
+    peer.resume();
+    await vi.waitFor(() => expect(peer.readableEnded).toBe(true));
+  },
+);
 
 test.skipIf(process.platform !== "linux").each(["still", "low", "high"])(
   "RFB in %s waits for confirmation, skips unchanged pixels and lets go on detach",
@@ -248,18 +281,38 @@ test.skipIf(process.platform !== "linux").each(["still", "low", "high"])(
     onTestFinished(() => {
       peer.destroy();
     });
-    await handshake(peer);
     const frame = (value: number, padding = 0) =>
       peer.write(
         Buffer.of(0, 0, 0, 1, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0, 0, value, 0, 0, padding, 0, 0, 0, 0),
       );
+    let confirmed = 0;
     const confirm = () =>
       client.send(
         encodeDeviceAnswer({
           type: "confirm",
-          received: client.data.reduce((n, b) => n + b.bytes.length, 0),
+          received: client.data.reduce((n, b) => n + b.bytes.length, confirmed),
         }),
       );
+    if (quality === "high") {
+      await handshake(peer, [15, 0, 8, 112]);
+      expect(await readExactly(peer, 10)).toEqual(Buffer.of(3, 0, 0, 0, 0, 0, 15, 0, 8, 112));
+      frame(7);
+      await vi.waitFor(() => expect(client.data.length).toBeGreaterThan(1));
+      const pictures = new DevicePictures();
+      expect(pictures.receive(client.data[0]!.bytes)).toEqual({ width: 3840, height: 2160 });
+      let read = 1;
+      await vi.waitFor(() => {
+        const batch = client.data.slice(read);
+        read += batch.length;
+        const last = batch.map((data) => pictures.receive(data.bytes)).at(-1);
+        confirm();
+        expect(last).toMatchObject({ isImage: true });
+      });
+      await readExactly(peer, 10);
+      confirmed = client.data.reduce((n, b) => n + b.bytes.length, 0);
+      client.data.length = 0;
+      peer.write(Buffer.of(0, 0, 0, 1, 0, 0, 0, 0, 0, 2, 0, 1, 255, 255, 255, 33));
+    } else await handshake(peer);
     expect((await readExactly(peer, 10))[1]).toBe(0);
     const start = performance.now();
     frame(1);
@@ -320,8 +373,17 @@ test.skipIf(process.platform !== "linux").each(["still", "low", "high"])(
         Buffer.of(4, 1, 0, 0, 0, 0, 255, 225),
       ]),
     );
+    const install = vi.spyOn(DesktopInstall.prototype, "program").mockResolvedValue("installed");
+    const ready = vi.spyOn(DesktopDriver.prototype, "ready").mockResolvedValue();
+    onTestFinished(() => {
+      install.mockRestore();
+      ready.mockRestore();
+    });
+    const signal = new AbortController().signal;
+    const ask = async () => false;
+    expect(await service.drive("one", "look", signal, ask, async () => "visible")).toBe("visible");
     const work = vi.fn(async () => true);
-    const result = service.run("one", "tap", new AbortController().signal, work);
+    const result = service.drive("one", "tap", signal, ask, work);
     await delay(0);
     clock.advance(quality === "high" ? 5000 : 31000);
     await delay(0);

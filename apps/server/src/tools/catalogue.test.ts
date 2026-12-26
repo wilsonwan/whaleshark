@@ -78,7 +78,9 @@ describe("the catalogue check", () => {
       "check_page",
       "show_proof",
     ]);
-    expect(catalogue.entries.size).toBe(87);
+    expect(catalogue.entries.size).toBe(
+      process.platform === "linux" && ["x64", "arm64"].includes(process.arch) ? 94 : 87,
+    );
   });
 
   test("a name is 1 to 40 lowercase ASCII letters, digits and underscores, starting with a letter", () => {

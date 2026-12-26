@@ -795,7 +795,7 @@ function toolContent(
   return fit(content) as ToolContent;
 }
 
-function quotedArgument(value: string) {
+export function quotedArgument(value: string) {
   return /^[a-zA-Z0-9_./:@%+=,-]+$/u.test(value)
     ? value
     : "'" + value.replaceAll("'", "'\\''") + "'";
