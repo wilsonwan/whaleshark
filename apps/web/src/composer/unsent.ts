@@ -188,10 +188,15 @@ class Unsent {
     this.#notify();
   }
 
-  #change(change: (messages: readonly UnsentMessage[]) => readonly UnsentMessage[]) {
+  #change(
+    change: (messages: readonly UnsentMessage[]) => readonly UnsentMessage[],
+    requireSave = false,
+  ) {
     this.follow();
-    this.#messages = change(this.#messages);
-    const result = writeUnsent(this.place, this.#messages);
+    const messages = change(this.#messages);
+    const result = writeUnsent(this.place, messages);
+    if (requireSave && !result.saved) return false;
+    this.#messages = messages;
     this.#raw = result.raw;
     this.#notify();
     return result.saved;
@@ -216,11 +221,14 @@ class Unsent {
   }
 
   putBack(removal: Removed) {
-    this.#change((all) => all.toSpliced(restoreIndex(all, removal), 0, removal.message));
+    return this.#change(
+      (all) => all.toSpliced(restoreIndex(all, removal), 0, removal.message),
+      true,
+    );
   }
 
-  remove(key: string) {
-    this.#change((all) => all.filter((row) => row.key !== key));
+  remove(key: string, requireSave = true) {
+    return this.#change((all) => all.filter((row) => row.key !== key), requireSave);
   }
 
   /** While a message is changed, neither it nor what was written after it goes out. */
@@ -279,14 +287,14 @@ class Unsent {
         this.#notify();
       }, arrivalMs);
     }
-    this.remove(message.key);
+    this.remove(message.key, false);
     if (settled) settled(outcome);
     else if (!outcome.ok) giveBack(this.place, message, outcome.failure);
   }
 
   #refuse(message: UnsentMessage, text: string, place = this.place) {
     this.#settled.delete(message.key);
-    this.remove(message.key);
+    this.remove(message.key, false);
     giveBack(place, message, { message: text });
   }
 

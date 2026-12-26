@@ -163,7 +163,7 @@ internal class ComposerState(
 
     private var error by mutableStateOf<String?>(null)
     override var failure: String?
-        get() = error ?: machine.drafts.warnings[key]
+        get() = error ?: held.failure ?: machine.drafts.warnings[key]
         set(value) {
             tooOldToSwitch = false
             if (value == null) machine.drafts.warnings.remove(key)

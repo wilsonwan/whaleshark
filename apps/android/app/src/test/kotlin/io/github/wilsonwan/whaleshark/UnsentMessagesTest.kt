@@ -4,6 +4,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
 import java.io.File
+import java.util.concurrent.Executor
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
@@ -43,7 +44,11 @@ class UnsentMessagesTest {
     private var app: CoroutineScope? = null
 
     /** Closes the app that was open, and opens it again. */
-    private suspend fun TestScope.follow(link: MachineLink = machine, files: DraftFiles? = null) {
+    private suspend fun TestScope.follow(
+        link: MachineLink = machine,
+        files: DraftFiles? = null,
+        loaded: Outbox? = null,
+    ) {
         app?.cancel()
         val scope = CoroutineScope(backgroundScope.coroutineContext + Job())
         app = scope
@@ -54,7 +59,8 @@ class UnsentMessagesTest {
                 scope,
                 MutableStateFlow(null),
                 StandardTestDispatcher(testScheduler),
-                drafts = Drafts(files, outbox = load()).also { if (files != null) it.load() },
+                drafts =
+                    Drafts(files, outbox = loaded ?: load()).also { if (files != null) it.load() },
             )
         owner.selected.value = "s"
         rest()
@@ -104,6 +110,158 @@ class UnsentMessagesTest {
         val folder = phone.root.resolve("outbox")
         assertTrue(folder.renameTo(phone.root.resolve("saved")))
         phone.newFile("outbox")
+    }
+
+    private fun allowWrites() {
+        val folder = phone.root.resolve("outbox")
+        assertTrue(folder.delete())
+        assertTrue(phone.root.resolve("saved").renameTo(folder))
+    }
+
+    @Test
+    fun dismissingFailedUndoReleasesLaterMessages() = runTest {
+        open()
+        away()
+        write("remove")
+        write("keep")
+        val first = held.first()
+        val list = controls.held
+        list.remove(first, 6000)
+        rest()
+        assertNull(list.dismissAction(first))
+        blockWrites()
+        list.undo(first)
+        testScheduler.advanceTimeBy(6001)
+        allowWrites()
+        back()
+        assertTrue(sends.isEmpty())
+        assertTrue(list.removed(first))
+        checkNotNull(list.dismissAction(first)).invoke()
+        rest()
+        assertFalse(list.removed(first))
+        assertNull(controls.failure)
+        assertEquals(listOf("keep"), texts())
+    }
+
+    @Test
+    fun reconnectingDuringFailedRemovalResumesDelivery() = runTest {
+        open()
+        machine.setQueue("s", emptyList())
+        rest()
+        away()
+        val gate = CompletableDeferred<Unit>()
+        var pause = false
+        val io = Executor { task ->
+            backgroundScope.launch {
+                if (pause) gate.await()
+                task.run()
+            }
+        }
+            .asCoroutineDispatcher()
+        follow(loaded = Outbox(OutboxFiles { phone.root }, io))
+        write("first")
+        write("second")
+        pause = true
+        blockWrites()
+        controls.held.remove(held.first(), 6000)
+        back()
+        assertTrue(controls.held.removing(held.first()))
+        assertTrue(sends.isEmpty())
+        gate.complete(Unit)
+        rest()
+        assertEquals(listOf("first", "second"), texts().distinct())
+        assertTrue(held.isEmpty())
+        assertNull(controls.failure)
+    }
+
+    @Test
+    fun failedUndoKeepsTheMessageAvailableForRetry() = runTest {
+        open()
+        away()
+        write("keep")
+        val message = held.single()
+        controls.held.remove(message, 6000)
+        rest()
+        assertTrue(load()[place].isEmpty())
+        blockWrites()
+        controls.held.undo(message)
+        testScheduler.advanceTimeBy(6001)
+        rest()
+        assertNotNull(controls.failure)
+        assertTrue(controls.held.removed(message))
+        assertTrue(held.isEmpty())
+        allowWrites()
+        controls.held.undo(message)
+        rest()
+        assertNull(controls.failure)
+        follow()
+        assertEquals(message, held.single())
+        back()
+        assertEquals(listOf("keep"), texts())
+    }
+
+    private suspend fun TestScope.failRemoval() {
+        open()
+        machine.setQueue("s", emptyList())
+        rest()
+        away()
+        write("first")
+        write("second")
+        blockWrites()
+        controls.held.remove(held.first(), 6000)
+        rest()
+        assertTrue(checkNotNull(controls.failure).contains("could not be removed"))
+        allowWrites()
+    }
+
+    @Test
+    fun failedRemovalWarningEndsWhenTheMessageGoesOut() = runTest {
+        failRemoval()
+        back()
+        assertEquals(listOf("first", "second"), texts().distinct())
+        assertNull(controls.failure)
+    }
+
+    @Test
+    fun failedRemovalWarningDoesNotHideARefusal() = runTest {
+        failRemoval()
+        machine.failNext("sessions.send", "internal", "disk full")
+        back()
+        assertEquals("first", controls.draft.text)
+        assertEquals("disk full", controls.failure)
+    }
+
+    @Test
+    fun failedRemovalWarningLeavesOtherWarningsAloneOnRetry() = runTest {
+        failRemoval()
+        owner.drafts.warnings[place] = "Another warning"
+        controls.held.remove(held.first(), 6000)
+        rest()
+        assertEquals("Another warning", controls.failure)
+    }
+
+    @Test
+    fun failedRemovalKeepsTheRowUntilRemovalCanBeSaved() = runTest {
+        open()
+        away()
+        write("remove")
+        write("keep")
+        val rows = held
+        blockWrites()
+        controls.held.remove(rows.first(), 6000)
+        testScheduler.advanceTimeBy(6001)
+        rest()
+        assertEquals(rows, controls.held.rows(emptyList()))
+        assertFalse(controls.held.removed(rows.first()))
+        assertNotNull(controls.failure)
+        allowWrites()
+        controls.held.remove(rows.first(), 6000)
+        testScheduler.advanceTimeBy(6001)
+        rest()
+        assertNull(controls.failure)
+        follow()
+        back()
+        assertEquals(listOf("keep"), texts())
     }
 
     @Test
@@ -251,9 +409,7 @@ class UnsentMessagesTest {
         assertEquals(UnsentState.WAITING, held.single().state)
         assertNotNull(controls.failure)
         away()
-        val folder = phone.root.resolve("outbox")
-        assertTrue(folder.delete())
-        assertTrue(phone.root.resolve("saved").renameTo(folder))
+        allowWrites()
         back()
         assertEquals(listOf("only once"), texts())
         assertNull(controls.failure)
@@ -461,6 +617,8 @@ class UnsentMessagesTest {
             val list = controls.held
             rows.reversed().forEach { list.remove(it, 6000) }
             assertEquals(rows, list.rows(emptyList()))
+            rest()
+            assertTrue(held.isEmpty())
             for (row in if (reverse) rows.reversed() else rows) {
                 list.undo(row)
                 assertEquals(rows, list.rows(emptyList()))
@@ -713,10 +871,15 @@ class UnsentMessagesTest {
         val rows = controls.held.rows(emptyList())
         assertEquals(listOf("one", "two", "three"), rows.map { it.text })
         controls.held.remove(rows[1], 6000)
+        assertFalse(controls.held.removed(rows[1]))
+        assertTrue(controls.held.blocks(rows[1]))
+        rest()
         assertEquals(listOf("one", "three"), held.map { it.text })
         assertEquals(rows, controls.held.rows(emptyList()))
         assertTrue(controls.held.removed(rows[1]))
         controls.held.undo(rows[1])
+        assertTrue(controls.held.removed(rows[1]))
+        rest()
         assertEquals(rows, held)
         controls.held.remove(rows[1], 6000)
         testScheduler.advanceTimeBy(6001)

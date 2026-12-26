@@ -65,8 +65,13 @@ export function HeldMessages({
 }) {
   const ids = useId();
   const [editing, setEditing] = useState<{ message: UnsentMessage; draft: Draft }>();
-  const [removals, setRemovals] = useState<readonly Removed[]>([]);
+  const [removals, setRemovals] = useState<readonly (Removed & { retry?: boolean })[]>([]);
+  const [failedRemoval, setFailedRemoval] = useState<string>();
   const [failure, setFailure] = useState<string | null>(null);
+  useEffect(() => {
+    if (failedRemoval && !messages.some((row) => row.key === failedRemoval && canChange(row)))
+      setFailedRemoval(undefined);
+  }, [failedRemoval, messages]);
   const edited = editing?.message.key;
   const holdBack = useEffectEvent((key: string, holds: boolean) => {
     unsent.edit(key, holds);
@@ -109,9 +114,9 @@ export function HeldMessages({
   };
   return (
     <div className="box-row flex flex-col gap-1">
-      {failure && (
+      {(failure || failedRemoval) && (
         <p role="alert" className="text-small text-error">
-          {failure}
+          {failure ?? "The message could not be removed. Free some space and try again."}
         </p>
       )}
       {waits && (
@@ -132,11 +137,22 @@ export function HeldMessages({
               <RemovedRow
                 key={`removed ${key}`}
                 onUndo={() => {
+                  if (!unsent.putBack(removal)) {
+                    setRemovals((all) =>
+                      all.map((row) => (row === removal ? { ...row, retry: true } : row)),
+                    );
+                    setFailure(
+                      "The message could not be restored. Free some space and try Undo again.",
+                    );
+                    return;
+                  }
+                  setFailure(null);
                   drop(key);
-                  unsent.putBack(removal);
                   onChange();
                 }}
-                onEnd={() => drop(key)}
+                onEnd={() => {
+                  if (!removal.retry) drop(key);
+                }}
               />
             );
           const mine = canChange(message) ? (message as UnsentMessage) : null;
@@ -211,12 +227,15 @@ export function HeldMessages({
                   label="Remove"
                   icon={<X />}
                   onClick={() => {
+                    if (!unsent.remove(key)) {
+                      setFailedRemoval(key);
+                      return;
+                    }
                     const index = order.indexOf(message);
                     const keys = order.map(placementKey);
                     const before = keys.slice(0, index);
                     const after = keys.slice(index + 1);
                     setRemovals((all) => [...all, { message: mine, before, after }]);
-                    unsent.remove(key);
                     onDone();
                   }}
                 />

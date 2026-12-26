@@ -348,7 +348,12 @@ internal fun RowText(
 }
 
 @Composable
-internal fun RemovedRow(modifier: Modifier, id: String, undo: () -> Unit) {
+internal fun RemovedRow(
+    modifier: Modifier,
+    id: String,
+    dismiss: (() -> Unit)? = null,
+    undo: () -> Unit,
+) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp),
@@ -362,5 +367,9 @@ internal fun RemovedRow(modifier: Modifier, id: String, undo: () -> Unit) {
         )
         Text(" ·", Modifier.clearAndSetSemantics {}, color = muted, style = quietText)
         TextButton(undo, Modifier.heightIn(min = touchTarget).testTag("undo-$id")) { Text("Undo") }
+        if (dismiss != null)
+            TextButton(dismiss, Modifier.heightIn(min = touchTarget).testTag("dismiss-$id")) {
+                Text("Dismiss")
+            }
     }
 }
