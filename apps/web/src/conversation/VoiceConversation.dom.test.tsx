@@ -1,7 +1,12 @@
+import type { Desktop } from "../desktop";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { createMockDictationSource, sampleDictation } from "../dictation/mock-source";
+import {
+  createMockDictationSource,
+  sampleDictation,
+  ticksPerDownload,
+} from "../dictation/mock-source";
 import type { Microphone } from "../dictation/microphone";
 import { deviceVoice, createPlayer } from "../read-aloud";
 import { currentView, getHistory, showView } from "../history/history";
@@ -79,9 +84,10 @@ const answeringAgent: MockAgent = {
 };
 
 async function setup({
+  desktop = {},
   model = "ready",
   fields = {},
-}: { model?: "ready" | "absent"; fields?: Parameters<typeof session>[1] } = {}) {
+}: { desktop?: Desktop; model?: "ready" | "absent"; fields?: Parameters<typeof session>[1] } = {}) {
   const source = createMockSource(
     { projects: [project("p1")], sessions: [session("a", fields)] },
     { agent: answeringAgent },
@@ -110,7 +116,7 @@ async function setup({
     microphone: { start, inputs: async () => [], watchInputs: () => () => {} },
   });
   const send = vi.spyOn(source, "send");
-  const { user } = renderApp({ source, dictation });
+  const { user } = renderApp({ source, dictation, desktop });
   await openSession("a");
   const tick = () =>
     act(async () => {
@@ -141,6 +147,91 @@ function scrollable(region: HTMLElement) {
     },
   });
 }
+
+async function windows(model: "ready" | "absent" = "ready") {
+  const listeners = new Set<() => void>();
+  const app = await setup({
+    model,
+    desktop: {
+      platform: "windows",
+      linux: {
+        state: async () => ({ systems: [], chosen: null }),
+        onChange: () => () => {},
+        choose() {},
+        folder: async () => undefined,
+        enableSystemd: async () => ({ ok: true }),
+        setUp() {},
+        restartWindows: async () => false,
+        background: {
+          state: async () => ({ on: true }),
+          onChange: () => () => {},
+          set: async () => ({ ok: true }),
+          onClosed(listener) {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+          },
+        },
+      },
+    },
+  });
+  const close = () =>
+    act(() => {
+      for (const listener of listeners) listener();
+    });
+  return { ...app, close };
+}
+
+test.each(["Voice conversation", "Dictate"])(
+  "closing to the Windows tray during a download keeps the microphone off for %s",
+  async (name) => {
+    const { user, start, close, tick } = await windows("absent");
+    const begin = () => user.click(screen.getByRole("button", { name }));
+    await begin();
+    await user.click(await screen.findByRole("button", { name: "Download and start" }));
+    expect(screen.getByRole("progressbar")).toBeTruthy();
+    close();
+    for (let i = 0; i < ticksPerDownload; i++) await tick();
+    expect(start).not.toHaveBeenCalled();
+    await begin();
+    await waitFor(() => expect(start).toHaveBeenCalledOnce());
+  },
+);
+
+test("closing to the Windows tray finishes dictation without starting a waiting conversation", async () => {
+  const { source, start, tick, close } = await windows();
+  act(() => source.put({ sessions: [session("b")] }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
+  });
+  await openSession("b");
+  await act(async () => {
+    fireEvent.click(talk());
+  });
+  close();
+  await tick();
+  expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
+  expect(start).toHaveBeenCalledOnce();
+  await openSession("a");
+  expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("Run the tests");
+});
+
+test.each(["listening", "writing"])(
+  "closing to the Windows tray ends a conversation while %s",
+  async (stage) => {
+    const { speak, tick, stop, send, close } = await windows();
+    fireEvent.click(talk());
+    await waitFor(() => expect(phase()).toBe("listening"));
+    const speech = joined(hush(600), voice(1200), hush(1200));
+    if (stage === "writing") await speak(speech);
+    expect(phase()).toBe(stage);
+    close();
+    await speak(speech);
+    await tick();
+    expect(send).not.toHaveBeenCalled();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
+  },
+);
 
 test("a conversation sends what is said, takes the timeline to its end, reads the answer and ends on Escape; the panel takes the focus, mute and pause work, the dictation shortcut opens no second microphone, and End returns to the message box", async () => {
   const { send, start, stop, tick, speak, user } = await setup();

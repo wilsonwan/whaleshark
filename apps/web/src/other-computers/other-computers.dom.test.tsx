@@ -45,15 +45,16 @@ async function openConnections(computers: ListedComputer[], results: JoinResult[
     async (_: ListedComputer, _way: string): Promise<JoinResult> =>
       results.shift() ?? { state: "no-access" },
   );
+  const cancelJoin = vi.fn();
   const device = async () => ({ name: "Bellows", key: accessRandom() });
   const workspace = createWorkspace({
     server: fakeServer(connectedState(1)).server,
-    machines: { ...machines.part, join, device },
+    machines: { ...machines.part, join, cancelJoin, device },
   });
   const { user } = renderApp({ workspace, desktop: { machines: machines.part } });
   await act(async () => openSettings("connections"));
   await screen.findByRole("region", { name: "Computers" });
-  return { user, machines, join, workspace, local: machines.fake("local") };
+  return { user, machines, join, cancelJoin, workspace, local: machines.fake("local") };
 }
 
 const group = () => screen.findByRole("region", { name: "Your other computers" });
@@ -96,10 +97,24 @@ test("Hide takes it away here, and Forget everywhere asks first", async () => {
   expect(ownKept.get(computerSettingName(press.id))?.value).toBeNull();
 });
 
+test("Cancel stops the pending check for the chosen computer", async () => {
+  const { user, join, cancelJoin } = await openConnections([kiln]);
+  let finish!: (result: JoinResult) => void;
+  join.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+  await user.click(within(await group()).getByRole("button", { name: "Connect" }));
+  const dialog = await screen.findByRole("dialog", { name: "Connect to Kiln" });
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await act(async () => finish({ state: "joined", id: "00000000000a" }));
+  expect(cancelJoin).toHaveBeenCalledExactlyOnceWith(kiln.id, expect.any(String));
+  expect(join).toHaveBeenCalledExactlyOnceWith(kiln, "try", cancelJoin.mock.calls[0]![1]);
+});
+
 test("Connect with access asks nothing", async () => {
   const { user, join } = await openConnections([kiln], [{ state: "joined", id: "00000000000a" }]);
   await user.click(within(await group()).getByRole("button", { name: "Connect" }));
-  await waitFor(() => expect(join).toHaveBeenCalledExactlyOnceWith(kiln, "try"));
+  await waitFor(() =>
+    expect(join).toHaveBeenCalledExactlyOnceWith(kiln, "try", expect.any(String)),
+  );
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Connect to Kiln" })).toBeNull());
 });
 
@@ -194,7 +209,7 @@ test("without access it says where to go, then shows the number, asks for it, an
   expect(join).toHaveBeenCalledTimes(1);
   await user.click(yes);
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Connect to Kiln" })).toBeNull());
-  expect(join).toHaveBeenLastCalledWith(kiln, "let-in");
+  expect(join).toHaveBeenLastCalledWith(kiln, "let-in", expect.any(String));
 });
 
 async function connect(user: ReturnType<typeof userEvent.setup>, name: string) {

@@ -503,6 +503,17 @@ describe("joining a computer of the list", () => {
     expect(machines.device).toBeUndefined();
   });
 
+  test("passes the same attempt to join and cancel", async () => {
+    const join = vi.fn(async () => ({ state: "no-access" }));
+    const cancelJoin = vi.fn();
+    const machines = readMachines({ ...rawMachines().raw, join, cancelJoin, device: vi.fn() })!;
+    const pending = machines.join!(listed, "try", "one");
+    machines.cancelJoin!(listed.id, "one");
+    await pending;
+    expect(join).toHaveBeenCalledExactlyOnceWith(listed, "try", "one");
+    expect(cancelJoin).toHaveBeenCalledExactlyOnceWith(listed.id, "one");
+  });
+
   test("passes on each answer it can read", async () => {
     const join = vi.fn(async (..._: unknown[]): Promise<unknown> => undefined);
     const machines = readMachines({ ...rawMachines().raw, join, device: vi.fn() })!;

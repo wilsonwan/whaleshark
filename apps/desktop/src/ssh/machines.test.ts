@@ -1475,6 +1475,41 @@ describe("joining a computer of the list", () => {
     return joined.id;
   }
 
+  test.each(["try", "let-in"])(
+    "cancelling while checking an address (%s) neither saves nor starts the connection",
+    async (way) => {
+      const { registry, findWay, store, attempts } = joining(access(false));
+      const before = store.read().data;
+      let finish!: (way: Way) => void;
+      findWay.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+      const pending = registry.join(kiln, way, "first");
+      await vi.waitFor(() => expect(findWay).toHaveBeenCalledOnce());
+      registry.cancelJoin(kiln.id, "first");
+      finish(access(false));
+      await pending;
+      expect(store.read().data).toEqual(before);
+      expect(attempts).toEqual([]);
+    },
+  );
+
+  test("a cancelled check cannot finish a retry or cancel another caller", async () => {
+    const { registry, findWay, attempts } = joining(access(false));
+    let finish!: (way: Way) => void;
+    findWay.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    const first = registry.join(kiln, "try", "first");
+    await vi.waitFor(() => expect(findWay).toHaveBeenCalledOnce());
+    registry.cancelJoin(kiln.id, "first");
+    const retry = registry.join(kiln, "try", "retry");
+    const other = registry.join(kiln, "try", "other");
+    registry.cancelJoin(kiln.id, "retry");
+    finish(access(false));
+    expect(await first).toEqual({ state: "unreachable" });
+    expect(await other).toMatchObject({ state: "joined" });
+    await retry;
+    expect(findWay).toHaveBeenCalledTimes(2);
+    expect(attempts).toEqual(["background"]);
+  });
+
   test("connects without a question to one it knows, with that key pinned", async () => {
     const t = joining(access(false));
     const listed = { ...kiln, hostKeys: [...kiln.hostKeys, ...falseKeys] };

@@ -1,6 +1,7 @@
 import { Mic, MicOff, Pause, Play, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useDesktop } from "../connection";
+import type { Desktop } from "../desktop";
 import { localMachine } from "../desktop/server";
 import { unavailableLines } from "../dictation/display";
 import { finishOngoing, useUnheard } from "../dictation";
@@ -166,6 +167,7 @@ export function useStartConversation(session: string): (() => void) | null {
   const voice = useVoice(machine);
   const { machines } = useMachines();
   const own = useDictation();
+  const background = useDesktop().linux?.background;
   const tooOld = own.status === "unavailable" && own.reason === "no-dictation" && !speech().ok;
   if (!tools || tooOld) return null;
   const missingVoice = () => {
@@ -195,8 +197,13 @@ export function useStartConversation(session: string): (() => void) | null {
       });
     const dictated = finishOngoing();
     if (!dictated) return setActive(session);
+    let closed = false;
+    const stop = background?.onClosed(() => {
+      closed = true;
+    });
     void dictated.then(() => {
-      if (inView(session)) setActive(session);
+      stop?.();
+      if (!closed && inView(session)) setActive(session);
     });
   };
   return () => start(speech());
@@ -268,18 +275,16 @@ export function follow(
   };
 }
 
-/** Ends the conversation when the connection goes or the screen locks. Returns a stop. */
-function guard(
-  conversation: Conversation,
-  source: SessionSource,
-  onScreenLock: ((listener: () => void) => () => void) | undefined,
-) {
+function guard(conversation: Conversation, source: SessionSource, desktop: Desktop) {
   const stops = [
     source.subscribeConnection(() => {
       const status = source.getConnection();
       if (status.source === "server" && !status.live) conversation.end("Lost the connection.");
     }),
-    onScreenLock?.(() => conversation.end("The screen locked or the computer went to sleep.")),
+    desktop.linux?.background?.onClosed(() => conversation.end()),
+    desktop.window?.onScreenLock?.(() =>
+      conversation.end("The screen locked or the computer went to sleep."),
+    ),
   ];
   return () => {
     for (const stop of stops) stop?.();
@@ -441,7 +446,7 @@ function RunningConversation({
       session,
     });
     setConversation(conversation);
-    const unguard = guard(conversation, source, desktop.window?.onScreenLock);
+    const unguard = guard(conversation, source, desktop);
     const unfollow = follow?.(conversation);
     const ended = conversation.subscribe(() => {
       if (conversation.state().ended && !conversation.state().note) setActive(null);

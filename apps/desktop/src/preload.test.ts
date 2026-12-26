@@ -58,6 +58,7 @@ test("the page reads the release notes without a say in the version", async () =
 describe("the machines part of the desktop interface", () => {
   test("invokes the main process for what returns an answer", async () => {
     const machines = exposed.machines!;
+    expect(await machines.join!({ id: "x" }, "try", "one")).toBe("answer");
     expect(await machines.list!()).toBe("answer");
     expect(await machines.save!({ name: "a" })).toBe("answer");
     expect(await machines.remove!("x")).toBe("answer");
@@ -65,6 +66,7 @@ describe("the machines part of the desktop interface", () => {
     expect(await machines.describe!("x")).toBe("answer");
     expect(await machines.storeProblem!()).toBe("answer");
     expect(ipcRenderer.invoke.mock.calls).toEqual([
+      [machinesChannels.join, { id: "x" }, "try", "one"],
       [machinesChannels.list],
       [machinesChannels.save, { name: "a" }],
       [machinesChannels.remove, "x"],
@@ -72,12 +74,14 @@ describe("the machines part of the desktop interface", () => {
       [machinesChannels.describe, "x"],
       [machinesChannels.storeProblem],
     ]);
+    machines.cancelJoin!("x", "one");
     machines.connect!("a");
     machines.disconnect!("b");
     machines.retry!("c");
     machines.choose!("d");
     machines.setHubWay!(null);
     expect(ipcRenderer.send.mock.calls).toEqual([
+      [machinesChannels.cancelJoin, "x", "one"],
       [machinesChannels.connect, "a"],
       [machinesChannels.disconnect, "b"],
       [machinesChannels.retry, "c"],
