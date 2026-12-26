@@ -28,6 +28,60 @@ import { agentItem } from "../test/timeline";
 import { restoreRealTimers } from "../test/timers";
 
 describe("browsing", () => {
+  test("a failed search checks the folder and repeats the search at its new place", async () => {
+    const { source, files } = await start({});
+    files.search.mockResolvedValueOnce(failed("Gone", "not_found"));
+    const check = vi.spyOn(source, "projectMissing").mockResolvedValue(ok(true));
+    vi.spyOn(source, "relocateProject").mockResolvedValue(
+      ok({ warning: "", confirm: "", missing: [] }),
+    );
+    type("needle");
+    await enter();
+    expect(check).toHaveBeenCalledWith("p1");
+    await click(await screen.findByRole("button", { name: "Choose another place" }));
+    await click(await screen.findByRole("button", { name: "Use this folder" }));
+    await waitFor(() => expect(files.search).toHaveBeenCalledTimes(2));
+    expect(field().value).toBe("needle");
+  });
+
+  test("a missing root offers the computer's picker and waits for confirmation", async () => {
+    const { source, files } = await start({}, { list: async () => failed("Gone", "not_found") });
+    const relocate = vi
+      .spyOn(source, "relocateProject")
+      .mockResolvedValueOnce(ok({ warning: "Different history", confirm: "checked", missing: [] }))
+      .mockResolvedValueOnce(ok({ warning: "", confirm: "", missing: [{ folder: "/lost" }] }));
+    await click(screen.getByRole("button", { name: "Choose another place" }));
+    await click(await screen.findByRole("button", { name: "Use this folder" }));
+    expect(screen.getByText("Different history")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(relocate).toHaveBeenCalledTimes(1);
+    files.list.mockResolvedValue(ok(listing([])));
+    await click(screen.getByRole("button", { name: "Use this folder anyway" }));
+    expect(relocate).toHaveBeenLastCalledWith("p1", relocate.mock.calls[0]![1], "checked");
+    expect(screen.getByText("Worktrees not found: /lost")).toBeTruthy();
+    expect(screen.queryByText("Choose another place")).toBeNull();
+  });
+
+  test("refusing an added folder and cancelling a warning both leave the original session alone", async () => {
+    const { source, files } = await start({}, { list: async () => failed("Gone", "not_found") });
+    const relocate = vi
+      .spyOn(source, "relocateProject")
+      .mockResolvedValueOnce(failed("Already added", "already_added"))
+      .mockResolvedValueOnce(ok({ warning: "Different history", confirm: "checked", missing: [] }));
+    async function choose() {
+      await click(screen.getByRole("button", { name: "Choose another place" }));
+      await click(await screen.findByRole("button", { name: "Use this folder" }));
+    }
+    await choose();
+    expect(screen.getByText("Already added")).toBeTruthy();
+    await choose();
+    expect(screen.queryByText("Already added")).toBeNull();
+    await click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText("Different history")).toBeNull();
+    expect(relocate).toHaveBeenCalledTimes(2);
+    expect(files.list).toHaveBeenCalledTimes(1);
+  });
+
   test("Files requires a session and returns from another tab to the tree", async () => {
     const { files } = setup({ a: { text: "A" } });
     act(() => showToolsTab("files"));
@@ -627,4 +681,39 @@ describe("viewing and searching", () => {
     expect(field().value).toBe("");
     expect(tree()).toBeTruthy();
   });
+});
+
+test("a nested listing checks the project and retries the expanded folder", async () => {
+  const { source, files } = await start({ "src/a.txt": { text: "a" } });
+  files.list.mockResolvedValueOnce(failed("Gone", "not_found"));
+  const check = vi.spyOn(source, "projectMissing").mockResolvedValue(ok(true));
+  vi.spyOn(source, "relocateProject").mockResolvedValue(
+    ok({ warning: "", confirm: "", missing: [] }),
+  );
+  await click(item("src, folder"));
+  expect(check).toHaveBeenCalledWith("p1");
+  await click(screen.getByRole("button", { name: "Choose another place" }));
+  await click(await screen.findByRole("button", { name: "Use this folder" }));
+  expect(item(/^a.txt/)).toBeTruthy();
+});
+
+test("Files offers recovery for a worktree already missing at startup", async () => {
+  const { source, files } = setup();
+  const check = vi.spyOn(source, "projectMissing").mockResolvedValue(ok(true));
+  const worktree = { branch: "work", state: "missing" } as const;
+  await act(async () => source.put({ sessions: [session("s1", { worktree })] }));
+  await openSession("s1");
+  await shortcut("e");
+  expect(files.list).not.toHaveBeenCalled();
+  expect(check).toHaveBeenCalledWith("p1");
+  await click(screen.getByRole("button", { name: "Choose another place" }));
+  vi.spyOn(source, "relocateProject").mockResolvedValue(
+    ok({ warning: "", confirm: "", missing: [{ folder: "/lost" }] }),
+  );
+  await click(await screen.findByRole("button", { name: "Use this folder" }));
+  await act(async () =>
+    source.put({ sessions: [session("s1", { worktree: { ...worktree, state: "ready" } })] }),
+  );
+  expect(tree()).toBeTruthy();
+  expect(screen.getByText("Worktrees not found: /lost")).toBeTruthy();
 });

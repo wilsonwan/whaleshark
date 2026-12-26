@@ -2044,6 +2044,9 @@ export function createServerSource(
     },
     requestDetails: requestDetailsOf,
     setMode: (session, mode) => call("sessions.setMode", { session, mode }, () => undefined),
+    projectMissing: (project) => call("projects.missing", { project }, (result) => result.missing),
+    relocateProject: (project, path, confirm) =>
+      call("projects.relocate", { project, path, ...(confirm && { confirm }) }, (result) => result),
     holdsSomethingToTrust: (project) => call("projects.toTrust", { project }, ({ holds }) => holds),
     setProjectChoices: (project, change) =>
       call("projects.setChoices", { project, ...change }, () => undefined),

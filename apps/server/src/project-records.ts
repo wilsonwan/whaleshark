@@ -1,5 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
 
+export const projectIdentityKey = (id: string) => "projectIdentity/" + id;
+
+export function saveProjectIdentity(db: DatabaseSync, id: string, value: string) {
+  db.prepare(
+    "INSERT INTO settings (name,value) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value WHERE value<>excluded.value",
+  ).run(projectIdentityKey(id), value);
+}
+
 /** What a removal deleted from the database, whose files go after the commit. */
 export interface DeletedProjectRecords {
   sessions: string[];
@@ -77,6 +85,7 @@ export function deleteProjectRecords(
   run("DELETE FROM sessions WHERE project_id = ?");
   run("DELETE FROM word_list_terms WHERE project_id = ?");
   run("DELETE FROM settings WHERE name = 'folder-commands:' || ?");
+  db.prepare("DELETE FROM settings WHERE name=?").run(projectIdentityKey(project));
   db.prepare("UPDATE projects SET removed_at = ?, env = '[]' WHERE id = ?").run(now, project);
   return { sessions, archived, attachments, pages };
 }

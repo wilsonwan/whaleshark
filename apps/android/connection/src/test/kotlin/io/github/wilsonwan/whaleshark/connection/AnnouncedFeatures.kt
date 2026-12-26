@@ -50,6 +50,7 @@ internal val announcedFeatures =
         "github-run-approval",
         "shared-projects",
         "project-places",
+        "project-relocation",
         "project-choices",
         "folder-commands",
         "folder-pins",

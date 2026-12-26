@@ -37,7 +37,7 @@ import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
 import { folderCommandsFeature } from "./folder-commands.ts";
 import { projectChoicesFeature } from "./project-choices.ts";
-import { projectPlacesFeature } from "./project-places.ts";
+import { projectPlacesFeature, projectRelocationFeature } from "./project-places.ts";
 import { sharedProjectsFeature, folderPinsFeature } from "./shared-projects.ts";
 import {
   keepRunsFeature,
@@ -146,6 +146,7 @@ export const supportedFeatures: readonly string[] = [
   goOnFeature,
   sessionsGoOnFeature,
   projectPlacesFeature,
+  projectRelocationFeature,
   skillsFeature,
   projectChoicesFeature,
   folderCommandsFeature,
@@ -257,6 +258,8 @@ export const androidAppName = "whaleshark-android";
  * `project-places`: it says where projects may come from with `projects.places`, looks up one
  * repository with `forge.repository`, has the setting `projectsFolder`, and asks about trust only
  * for a folder that holds something an agent reads by itself.
+ * `project-relocation`: it checks a folder with `projects.missing` and accepts a replacement
+ * with `projects.relocate`.
  * `skills`: it finds the skills of an agent before it starts with `skills.list`.
  * `folder-commands`: saves commands with `projects.setChoices` and runs one with `terminals.create`.
  * `project-choices`: a project keeps the agent, model and permission mode of its new sessions and its
@@ -351,6 +354,7 @@ export const serverFeatures: readonly string[] = [
   goOnFeature,
   sessionsGoOnFeature,
   projectPlacesFeature,
+  projectRelocationFeature,
   skillsFeature,
   projectChoicesFeature,
   folderCommandsFeature,

@@ -2092,6 +2092,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       Promise.resolve(
         folders.places(Date.now(), state.settings?.projectsFolder ?? newProjectsFolder),
       ),
+    projectMissing: async () => ok(false),
+    relocateProject: async () => failed("This folder is still here."),
     async holdsSomethingToTrust(id) {
       const project = state.projects.find((candidate) => candidate.id === id);
       return ok(project !== undefined && folders.holdsInstructions(project.path));

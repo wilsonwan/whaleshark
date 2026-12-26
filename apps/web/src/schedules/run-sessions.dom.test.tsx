@@ -1,5 +1,10 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { keepRunsFeature, type Schedule, type ScheduleRun } from "@whaleshark/protocol";
+import {
+  projectRelocationFeature,
+  keepRunsFeature,
+  type Schedule,
+  type ScheduleRun,
+} from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import { currentView, getHistory, goBack, showView } from "../history";
 import { writeSavedSetting } from "../saved-settings";
@@ -24,7 +29,11 @@ const entry = () =>
   });
 const view = () => currentView(getHistory());
 
-async function begin(sessions: Record<string, object>, features = [keepRunsFeature]) {
+async function begin(
+  sessions: Record<string, object>,
+  features: string[] = [keepRunsFeature],
+  target = automation.target,
+) {
   const fake = fakeServer(connectedState(1, "1", ["schedule-checks", ...features]));
   const source = sourceOf(fake);
   await flush();
@@ -47,7 +56,7 @@ async function begin(sessions: Record<string, object>, features = [keepRunsFeatu
     });
   const know = () =>
     act(async () => {
-      fake.replyTo("schedules.get", result({ schedule: automation }));
+      fake.replyTo("schedules.get", result({ schedule: { ...automation, target } }));
       await flush();
     });
   const showRuns = async (runs: ScheduleRun[]) => {
@@ -202,3 +211,20 @@ test("a server that cannot keep a run gets no entry for it", async () => {
   expect(await screen.findByRole("menuitem", { name: /^Rename/ })).toBeTruthy();
   expect(screen.queryByRole("menuitem", { name: "Keep in the list" })).toBeNull();
 });
+
+test.each([true, false])(
+  "a failed automation checks whether its folder is still missing (%s)",
+  async (missing) => {
+    const { fake, showRuns } = await begin(
+      { s: { project: "p2" } },
+      [projectRelocationFeature],
+      missing ? automation.target : { kind: "self", session: "s" },
+    );
+    await showRuns([{ ...run(1), outcome: "failed", reason: "its folder does not exist" }]);
+    expect(fake.requests.find(({ method }) => method === "projects.missing")?.params).toEqual({
+      project: missing ? "p1" : "p2",
+    });
+    await act(async () => fake.replyTo("projects.missing", result({ missing })));
+    expect(Boolean(screen.queryByRole("button", { name: "Choose another place" }))).toBe(missing);
+  },
+);

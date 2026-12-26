@@ -21,6 +21,8 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -34,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.GitRepository
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.flow.first
@@ -246,6 +249,16 @@ private fun ColumnScope.ChangesList(
 ) {
     val status = changes.status
     val repository = status?.repository
+    val directory by machine.link.directory.snapshot.collectAsState()
+    val row = directory.entities[EntityKey("session", changes.session)]?.let(directory::sessionRow)
+    row?.session?.let {
+        RelocateFolder(
+            machine,
+            it.project,
+            if (changes.failure == null) false else null,
+            changes::load,
+        )
+    }
     changes.failure?.let {
         Column(Modifier.padding(horizontal = reviewSide).padding(top = cornerRoom())) {
             MessageLine(it)

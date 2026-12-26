@@ -2331,6 +2331,20 @@ const forgeRepository = {
     },
   ],
 };
+const projectsMissing = {
+  params: [{ project: apiId }],
+  result: [{ missing: true }, { missing: false }],
+};
+const projectsRelocate = {
+  params: [
+    { project: apiId, path: "/home/me/api" },
+    { project: apiId, path: "/home/me/api", confirm: "yes" },
+  ],
+  result: [
+    { warning: "The repositories differ.", confirm: "yes", missing: [] },
+    { warning: "", confirm: "", missing: [{ folder: "/home/me/tree" }] },
+  ],
+};
 const projectsToTrust = {
   params: [{ project: apiId }],
   result: [{ holds: true }, { holds: false }],
@@ -6850,6 +6864,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("projects.places", 8301, projectsPlaces.params),
     ...requests("forge.repository", 8311, forgeRepository.params),
     ...requests("projects.toTrust", 8321, projectsToTrust.params),
+    ...requests("projects.missing", 98211, projectsMissing.params),
+    ...requests("projects.relocate", 98201, projectsRelocate.params),
     ...requests("projects.setChoices", 8322, projectsSetChoices.params),
     ...requests("projects.icons", 8326, projectsIcons.params),
     ...requests("clones.subscribe", 230, clonesSubscribe.params),
@@ -7064,6 +7080,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(8301, projectsPlaces.result),
     ...replies(8311, forgeRepository.result),
     ...replies(8321, projectsToTrust.result),
+    ...replies(98211, projectsMissing.result),
+    ...replies(98201, projectsRelocate.result),
     ...replies(8322, projectsSetChoices.result),
     ...replies(8326, projectsIcons.result),
     ...replies(230, clonesSubscribe.result),
@@ -8155,6 +8173,8 @@ export const methodExamples: Record<
   "projects.places": projectsPlaces,
   "forge.repository": forgeRepository,
   "projects.toTrust": projectsToTrust,
+  "projects.missing": projectsMissing,
+  "projects.relocate": projectsRelocate,
   "projects.setChoices": projectsSetChoices,
   "projects.icons": projectsIcons,
   "clones.subscribe": clonesSubscribe,

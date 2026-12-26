@@ -16,6 +16,7 @@ import {
   useComputers,
   useRenaming,
   wayToBring,
+  RelocateFolder,
 } from "../projects";
 import { RemoveJoinedDialog, RemoveProjectDialog } from "../projects/RemoveProjectDialog";
 import { Clones } from "../projects/Clones";
@@ -413,6 +414,7 @@ function ProjectRow({
           <span className="min-w-0 truncate text-small text-muted">
             <span className="font-code text-code">{project.path}</span>
           </span>
+          <RelocateFolder project={project.id} />
         </div>
         <div className="flex items-center gap-4 max-[30rem]:gap-2">
           {sessions > 0 && (

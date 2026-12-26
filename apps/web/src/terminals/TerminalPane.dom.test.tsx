@@ -1,7 +1,7 @@
 import { writeSavedSetting } from "../saved-settings/store";
 import { FitAddon } from "@xterm/addon-fit";
 import { connectedState, fakeServer, result } from "../test/server";
-import { failed, type ConnectionStatus } from "../sessions";
+import { ok, failed, type ConnectionStatus } from "../sessions";
 import { record } from "./test-data";
 import { tooMuchPaste } from "./input";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -73,7 +73,7 @@ async function start(commands?: { name: string; line: string }[]) {
   const terminals = createMockTerminalSource(source);
   const app = renderApp({ source, terminals });
   await openSession("s1");
-  return { ...app, terminals, port: terminals("local", 0, "s1") };
+  return { ...app, source, terminals, port: terminals("local", 0, "s1") };
 }
 test("the terminal menu and palette open the same command without an extra shell", async () => {
   const command = { name: "Build site", line: "make site" };
@@ -671,4 +671,21 @@ test("live output can request device status, cursor position and attributes with
   ]);
   await act(async () => f.replyTo("terminals.input", result({})));
   expect(f.params("terminals.input")).toEqual([]);
+});
+
+test("a terminal start failure checks the session folder before offering the picker", async () => {
+  const { user, terminals, source } = await start();
+  await user.click(toggle());
+  await ready();
+  const check = vi.spyOn(source, "projectMissing").mockResolvedValue(ok(true));
+  terminals.fail("create", { message: "Gone", code: "not_found" });
+  await user.click(button("New terminal"));
+  expect(check).toHaveBeenCalledWith("p1");
+  await user.click(button("Choose another place"));
+  vi.spyOn(source, "relocateProject").mockResolvedValue(
+    ok({ warning: "", confirm: "", missing: [{ folder: "/lost" }] }),
+  );
+  await user.click(await screen.findByRole("button", { name: "Use this folder" }));
+  await ready("Terminal 2");
+  expect(screen.getByText("Worktrees not found: /lost")).toBeTruthy();
 });

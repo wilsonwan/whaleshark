@@ -71,6 +71,9 @@ again and compare the fingerprint.
 
 ## Agents and sessions
 
+If you moved or renamed a folder, open **Files** in one of its sessions and press **Choose another
+place**. Pick the folder on that computer to keep its sessions, automations and settings.
+
 | You see                                                | What to do                                                                                                                                                                  |
 | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Start** cannot be pressed in **Getting started**     | You need an agent that is ready and a folder                                                                                                                                |

@@ -162,6 +162,7 @@ internal fun FailedActions(
             controls != null &&
             !controls.busy(Operation.AGAIN) &&
             !controls.busy(Operation.GO_ON)
+    if (connected && end.limit == null) RelocateFolder(machine, data.project)
     val resetsAt = end.limit?.resetsAt
     val waits = resetsAt != null && !limitEnded(resetsAt) && connection.knowsGoOn()
     val scheduled = data.limitAction == LimitAction.CONTINUE

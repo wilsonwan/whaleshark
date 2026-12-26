@@ -174,6 +174,15 @@ object SessionMethods {
     val cancelClone = SessionMethod("clones.cancel") { Unit }
     val projectRepositories = SessionMethod("projects.repositories", ::readProjectRepositories)
     val projectPlaces = SessionMethod("projects.places", ::readProjectPlaces)
+    val projectMissing = SessionMethod("projects.missing") { it.boolean("missing") }
+    val relocateProject =
+        SessionMethod("projects.relocate") {
+            Relocation(
+                it.string("warning"),
+                it.string("confirm"),
+                it.list("missing") { row -> row.string("folder") },
+            )
+        }
     val projectToTrust = SessionMethod("projects.toTrust") { it.boolean("holds") }
     val renameProject = SessionMethod("projects.rename", ::readProjectResult)
     val titleApiState =
@@ -413,6 +422,8 @@ object SessionMethods {
                 projectRepositories,
                 projectPlaces,
                 projectToTrust,
+                projectMissing,
+                relocateProject,
                 renameProject,
                 setTrust,
                 setProjectSecret,

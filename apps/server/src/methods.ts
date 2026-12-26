@@ -1,3 +1,4 @@
+import { folderMissing, relocate } from "./project-relocation.ts";
 import type { ForwardSocketFactory } from "./forward-socket.ts";
 import { skillsHandlers } from "./skills/handlers.ts";
 import { PortForwards } from "./port-forwards.ts";
@@ -433,11 +434,11 @@ function serverHandlers(
     );
     sideChats?.reopen((record) => record.agent === agent);
   }
-  function reopenProjectSessions(project: string) {
-    sessions.reopenAgents(
-      (record) => record.project === project,
-      "the environment variables of its project changed",
-    );
+  function reopenProjectSessions(
+    project: string,
+    reason = "the environment variables of its project changed",
+  ) {
+    sessions.reopenAgents((record) => record.project === project, reason);
     sideChats?.reopen((record) => record.project === project);
   }
   const projectIcons = new ProjectIcons({
@@ -1348,6 +1349,23 @@ function serverHandlers(
       if (!found) throw new MethodError(errorCode.notFound, "There is no such folder.");
       return { holds: await holdsSomethingToTrust(found.path, parts.home) };
     },
+    "projects.missing": ({ project }) => ({ missing: folderMissing(projects, project) }),
+    "projects.relocate": (params) =>
+      relocate(
+        {
+          projects,
+          folders,
+          db: parts.db,
+          runGit,
+          clock: sessionClock,
+          refresh: async (id) => {
+            reopenProjectSessions(id, "the folder of its project changed");
+            await sessions.checkWorktrees(id);
+            await shared.relocated(id);
+          },
+        },
+        params,
+      ),
     "projects.rename": async (params) => ({ project: clientProject(await shared.rename(params)) }),
     "projects.setApart": async (params) => {
       await shared.setApart(params);

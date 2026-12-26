@@ -6280,8 +6280,17 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  async checkWorktrees(): Promise<void> {
+  async checkWorktrees(project?: string): Promise<void> {
+    if (project)
+      for (const live of this.#sessions.values()) {
+        const tree = live.record.worktree;
+        if (live.record.project !== project || !tree) continue;
+        const stored = this.#store.worktree(tree.id);
+        if (stored)
+          live.record = { ...live.record, worktree: { ...tree, repository: stored.repository } };
+      }
     for (const stored of this.#store.worktreesIn(["ready", "missing"])) {
+      if (project && stored.project !== project) continue;
       if (stored.session === null || this.#closed) continue;
       const present = await this.#presence.present(stored);
       if (this.#closed || this.#removals.has(stored.session)) continue;

@@ -2,6 +2,8 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { restoreRealTimers } from "../test/timers";
+import { SourceProvider } from "../sessions";
+import { createMockSource } from "../test/sessions";
 import { FailedEnd, LimitEnd } from "./FailedEnd";
 import { SendAgainProvider, type SendAgain } from "./send-again";
 
@@ -18,10 +20,16 @@ afterEach(() => {
   restoreRealTimers();
 });
 
-function show(end: React.ReactNode, again: Partial<SendAgain> = {}) {
+function show(end: React.ReactNode, again: Partial<SendAgain> = {}, missing = false) {
   const send = vi.fn<SendAgain["send"]>(async () => null);
+  const source = createMockSource({ projects: [], sessions: [] });
+  vi.spyOn(source, "projectMissing").mockResolvedValue({ ok: true, value: missing });
   render(
-    <SendAgainProvider value={{ end: "e", project: "p", send, ...again }}>{end}</SendAgainProvider>,
+    <SourceProvider source={source}>
+      <SendAgainProvider value={{ end: "e", project: "p", send, ...again }}>
+        {end}
+      </SendAgainProvider>
+    </SourceProvider>,
   );
   return { send, user: userEvent.setup() };
 }
@@ -79,4 +87,9 @@ test.each([
   show(<LimitEnd id="e" error={raw} resetsAt={resetsAt} />, again);
   expect(screen.getByText(words)).toBeTruthy();
   expect(buttons()).toEqual(["Details", "Try again"]);
+});
+
+test("a failed session offers a new place only when its computer reports the folder gone", async () => {
+  show(<FailedEnd id="e" error={raw} />, {}, true);
+  expect(await screen.findByRole("button", { name: "Choose another place" })).toBeTruthy();
 });
