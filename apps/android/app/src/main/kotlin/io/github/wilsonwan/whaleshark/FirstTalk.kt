@@ -12,6 +12,7 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import java.util.Locale
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** What a press on the microphone or on voice still needs before it can start. */
@@ -55,6 +56,7 @@ internal fun spokenLanguages(): List<String> {
 @Stable
 internal class FirstTalk(
     val owner: Dictated,
+    private val machine: MachineSessions,
     private val connection: Connected,
     val conversation: Boolean,
     val needs: TalkNeeds,
@@ -63,10 +65,20 @@ internal class FirstTalk(
     joins: Boolean = true,
     private val ready: (FirstTalk) -> Unit,
 ) {
-    private val machine = owner.machine
     private val calls = machine.actions.dictation
     private val began = speech()?.let { it.models.find { model -> model.id == it.model } }
-    private val beganWith = machine.dictationEngine()
+    private val beganWith = owner.machine.dictationEngine()
+    private val cloud =
+        owner.machine.dictationMachine(true)?.let { selected ->
+            selected.connection
+                ?.takeIf { "dictation-engines" in it.features }
+                ?.let {
+                    SpeechOn(selected, it, owner.machine.scope)
+                }
+        }
+    private val separateCloud = cloud?.takeIf { needs.model && it.sessions !== machine }
+    private val cloudState
+        get() = if (cloud?.sessions === machine) speech() else separateCloud?.state
 
     private var settled by mutableStateOf(!needs.model || began?.download?.state == "downloading")
     private var suits by mutableStateOf(began?.id)
@@ -79,7 +91,8 @@ internal class FirstTalk(
     private var wereComing = false
 
     val name
-        get() = machine.name
+        get() =
+            if (way == DictateWith.CLOUD) cloud?.sessions?.name ?: machine.name else machine.name
 
     /** The model offered, or null until the server said which one suits. */
     val model: DictationModel?
@@ -94,9 +107,9 @@ internal class FirstTalk(
     /** The services that need no more than a key and consent. */
     val services: List<CloudProvider>
         get() =
-            if (!needs.model || "dictation-engines" !in connection.features) emptyList()
+            if (!needs.model) emptyList()
             else
-                speech()
+                cloudState
                     ?.let { state ->
                         state.cloud.filter {
                             it.id != "custom" || it.model != null && state.customAddress != null
@@ -122,7 +135,7 @@ internal class FirstTalk(
                 ?: services.firstOrNull()
 
     val address
-        get() = speech()?.customAddress.takeIf { service?.id == "custom" }
+        get() = cloudState?.customAddress.takeIf { service?.id == "custom" }
 
     private val coming
         get() = buildList {
@@ -157,6 +170,28 @@ internal class FirstTalk(
         wereComing = allComing()
         wanted = joins && settled && wereComing
         if (!settled) machine.scope.launch { recommend() }
+    }
+
+    private val cloudWatch = separateCloud?.let { server ->
+        owner.machine.scope.launch {
+            launch {
+                server.sessions.link.state.first { it !== server.connection }
+                val controller = owner.machine.dictation
+                if (controller.firstTalk === this@FirstTalk) {
+                    owner.failure =
+                        "Lost the connection to ${server.sessions.name}. Dictation stopped."
+                            .dictationMessage()
+                    controller.closeFirstTalk(owner)
+                }
+            }
+            launch { server.listen(::look) }
+            server.follow()
+            look()
+        }
+    }
+
+    fun close() {
+        cloudWatch?.cancel()
     }
 
     private fun find(id: String?) = speech()?.models?.find { it.id == id }
@@ -232,13 +267,14 @@ internal class FirstTalk(
         settings: VoiceSettings,
         key: String?,
     ): String? {
+        val server = checkNotNull(cloud)
         val address = address
         if (key != null)
-            calls.setKey(connection, service.id, key).problem()?.let {
+            server.calls.setKey(server.connection, service.id, key).problem()?.let {
                 return it
             }
         if (!service.consented)
-            calls.consent(connection, service.id, true, address).problem()?.let {
+            server.calls.consent(server.connection, service.id, true, address).problem()?.let {
                 return it
             }
         settings.chooseCloud(service.id)

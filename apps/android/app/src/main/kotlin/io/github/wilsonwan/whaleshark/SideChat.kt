@@ -447,7 +447,7 @@ private fun Question(state: SideChatState, link: MachineState?, room: Dp) {
         enabled = !state.reserved,
         attachable = false,
         open = false,
-        dictate = connection?.takeIf { "dictation" in it.features },
+        dictate = connection?.takeIf { state.machine.dictation.available(it) },
         focus = focus,
         busy = state.sending,
         textOnly = true,

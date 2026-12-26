@@ -137,7 +137,7 @@ internal fun Composer(
         )
     val talk = rememberTalk(controls)
     val speech = connection?.takeIf {
-        "dictation" in it.features && session.archivedAt == null
+        controls.machine.dictation.available(it) && session.archivedAt == null
     }
     val talking = controls.conversation != null
     val listening = controls.dictating && !talking

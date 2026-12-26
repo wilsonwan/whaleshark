@@ -54,7 +54,7 @@ internal fun rememberTalk(owner: Dictated, begin: () -> Boolean = { false }): ()
             owner,
             connection,
             owner.machine.speaker?.invoke() ?: PhoneSpeaker(context),
-            reading?.settings?.choice ?: ReadAloudChoice(),
+            reading,
             ::inSight,
         ) { speaker ->
             val conversation =

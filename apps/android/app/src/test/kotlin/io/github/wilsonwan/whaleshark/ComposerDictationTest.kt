@@ -100,7 +100,7 @@ class ComposerDictationTest {
         fun run() = scope.testScheduler.runCurrent()
 
         suspend fun open(supported: Boolean = true) {
-            if (supported) fake.features = listOf("dictation")
+            if (supported) fake.features = fake.features + "dictation"
             fake.capabilities("files", "steer")
             fake.connect()
             machine.selected.value = "s"
@@ -125,6 +125,98 @@ class ComposerDictationTest {
                 put("tentative", tentative)
             }
             run()
+        }
+    }
+
+    @Test
+    fun onlyTheSessionComputerCanDictateWithoutEngineSelection() = runTest {
+        val other = Rig(this)
+        other.open()
+        with(Rig(this)) {
+            open()
+            machine.dictationMachine = { other.machine }
+            press()
+            assertEquals(0, mic.starts)
+            assertTrue(other.fake.params("dictation.begin").isEmpty())
+            assertTrue(owner.failure.orEmpty().contains("too old"))
+        }
+    }
+
+    @Test
+    fun theChosenComputerListensAndTheSessionKeepsTheWords() = runTest {
+        val other = Rig(this)
+        val shared = sharedSettings(backgroundScope)
+        val voice = VoiceSettings(shared = shared)
+        other.fake.keepsSettings()
+        other.fake.savedSettings.keep("dictation.with", JsonPrimitive("model"), 1)
+        other.fake.savedSettings.keep("dictation.modelComputer", JsonPrimitive("kiln"), 1)
+        voice.load()
+        shared.follow("kiln", other.fake)
+        other.fake.features += "dictation-engines"
+        other.open()
+        assertEquals("kiln", voice.computer(false))
+        with(Rig(this)) {
+            open()
+            fake.answers("dictation.wordList") { params ->
+                buildJsonObject {
+                    put("project", params.getValue("project"))
+                    put("limit", 500)
+                    putJsonArray("terms") {
+                        addJsonObject {
+                            put("id", "t")
+                            put("updated", 1)
+                            put("term", "Minke")
+                            putJsonArray("heardAs") { add("Minky") }
+                        }
+                    }
+                }
+            }
+            machine.dictationMachine = { cloud ->
+                when (voice.computer(cloud)) {
+                    "kiln" -> other.machine
+                    null -> machine
+                    else -> null
+                }
+            }
+            press()
+            assertTrue(mic.samples(shortArrayOf(1)))
+            run()
+            for (method in listOf("dictation.subscribe", "dictation.begin", "dictation.audio")) {
+                assertEquals(method, 1, other.fake.params(method).size)
+                assertTrue(fake.params(method).isEmpty())
+            }
+            assertFalse("project" in other.fake.params("dictation.begin").single())
+            assertEquals(listOf(wordList("p").params), fake.params("dictation.wordList"))
+            val terms = listOf(DictationTerm("Minke", listOf("Minky")))
+            assertEquals(
+                beginDictation(null, "fake", "local", terms).params,
+                other.fake.params("dictation.begin").single(),
+            )
+            other.fake.piece("hello")
+            press()
+            other.fake.ended()
+            run()
+            assertEquals("hello", owner.draft.text)
+            assertEquals("", other.owner.draft.text)
+            assertFalse(owner.dictating)
+        }
+    }
+
+    @Test
+    fun losingTheChosenComputerStopsRecordingWithoutSwitchingToTheSession() = runTest {
+        val other = Rig(this)
+        other.fake.features += "dictation-engines"
+        other.open()
+        with(Rig(this)) {
+            open(false)
+            machine.dictationMachine = { other.machine }
+            press()
+            assertTrue(owner.dictating)
+            other.fake.drop()
+            run()
+            assertFalse(owner.dictating)
+            assertEquals(1, mic.releases)
+            assertTrue(fake.params("dictation.begin").isEmpty())
         }
     }
 

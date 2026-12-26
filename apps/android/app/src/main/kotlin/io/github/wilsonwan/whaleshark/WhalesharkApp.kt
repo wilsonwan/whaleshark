@@ -233,6 +233,11 @@ open class WhalesharkApp : Application() {
                 sessions.visualNotes = visualNotes
                 sessions.drawSvg = { svg, room -> drawing.draw(svg, room) }
                 sessions.fetchFirst = { phone.fetchBeforeWorktree }
+                sessions.dictationMachine = { cloud ->
+                    val wanted = voice.computer(cloud)
+                    if (wanted == null) sessions
+                    else shell.machines.value.orEmpty().forSpeech(wanted)?.sessions
+                }
                 sessions.dictationEngine = { voice.engine(shell.computer(connection.entry.id)) }
                 sessions.movedSpeech = { voice.movedSpeech(it, sessions.name) }
             }

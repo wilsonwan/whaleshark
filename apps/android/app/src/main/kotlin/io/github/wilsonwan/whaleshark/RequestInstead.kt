@@ -210,7 +210,7 @@ internal fun DictatedField(
                 }
                 if (recording) RecordingLevel(box)
             }
-            if (connection != null && "dictation" in connection.features)
+            if (connection != null && box.machine.dictation.available(connection))
                 Box(besideField, Alignment.Center) { Dictate(box, connection) }
         }
         val notes = listOfNotNull(problem, box.failure)
