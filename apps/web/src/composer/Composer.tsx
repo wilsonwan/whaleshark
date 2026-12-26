@@ -245,7 +245,7 @@ export function Composer({
         state: "waiting",
         project: session.project,
         ...(archived && { archived }),
-        ...(replaces && { replaces }),
+        ...(replaces && { replaces, replaceThrough: source.timelinePosition(id, "visible") ?? 0 }),
         ...(again?.length && { again }),
       },
       (outcome) => {

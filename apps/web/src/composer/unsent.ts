@@ -1,9 +1,17 @@
-import { errorCode, messageKeysFeature, quotePlacesFeature } from "@whaleshark/protocol";
+import {
+  errorCode,
+  guardedEditsFeature,
+  newerMessagesText,
+  messageKeysFeature,
+  quotePlacesFeature,
+} from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import {
   agentRunning,
   appFailures,
   hasFeature,
+  ok,
+  failed,
   mayHaveArrived,
   newKey,
   ready,
@@ -324,7 +332,13 @@ class Unsent {
     }
     const tried = { ...message, attempt };
     const late = this.#waited.has(key) || Date.now() - message.at > retryMs;
-    const { outcome, delivery } = await handOver(tried, session, source, late);
+    const result = await handOver(tried, session, source, late);
+    if (!result) {
+      this.#update(key, { state: message.state, attempt: message.attempt });
+      if (ready(source.getConnection())) await pause(retryMs);
+      return true;
+    }
+    const { outcome, delivery } = result;
     if (outcome.ok || !mayHaveArrived(outcome.failure)) {
       const away = !outcome.ok && outcome.failure.message === appFailures.not_connected;
       if (away) this.#update(key, { state: message.state, attempt: message.attempt });
@@ -381,13 +395,25 @@ async function handOver(
 ) {
   const text = fullText(message);
   const files = message.files.map(({ id }) => id);
-  const quotes = hasFeature(source.getConnection(), quotePlacesFeature)
-    ? quoteLinks(message.excerpts)
-    : [];
+  const connection = source.getConnection();
+  const guarded = connection.source === "server" && hasFeature(connection, guardedEditsFeature);
+  const quotes = hasFeature(connection, quotePlacesFeature) ? quoteLinks(message.excerpts) : [];
   const key = message.attempt === "keyed" ? message.key : undefined;
   const send = (delivery: UnsentMessage["delivery"]) => {
     const again = files.some((id) => message.again?.includes(id)) || undefined;
     const replaces = message.replaces?.item;
+    if (replaces !== undefined && guarded)
+      return source.send(
+        session.id,
+        text,
+        delivery,
+        files,
+        again,
+        key,
+        replaces,
+        quotes.length ? quotes : undefined,
+        message.replaceThrough ?? 0,
+      );
     if (quotes.length)
       return source.send(session.id, text, delivery, files, again, key, replaces, quotes);
     if (replaces !== undefined)
@@ -397,6 +423,25 @@ async function handOver(
     return source.send(session.id, text, delivery);
   };
   const chosen = message.delivery;
+  if (message.replaces && connection.source === "server" && !guarded) {
+    const through = message.replaceThrough ?? 0;
+    let before: number | undefined;
+    do {
+      const page = await source.fetchTimeline(session.id, before).catch(() => undefined);
+      if (!page) return;
+      if (page.items.some((item) => item.id === key && item.kind === "user"))
+        return { delivery: chosen, outcome: ok(undefined) };
+      if (
+        page.items.some(
+          (item) =>
+            item.seq > through &&
+            (item.kind === "user" || (item.kind === "notice" && item.startsTurn)),
+        )
+      )
+        return { delivery: chosen, outcome: failed<void>(newerMessagesText) };
+      before = page.hasOlder ? page.items[0]?.seq : undefined;
+    } while (before !== undefined && before > through);
+  }
   const adapts = late && !message.replaces;
   const others = adapts ? [deliveryNow(chosen, true), "queue" as const] : [];
   let delivery = adapts ? deliveryNow(chosen, agentRunning(session)) : chosen;

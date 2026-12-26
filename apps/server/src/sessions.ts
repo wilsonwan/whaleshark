@@ -51,6 +51,7 @@ import {
   type Schedule,
   type Session,
   maxSessionPoints,
+  newerMessagesText,
   type SessionHold,
   type SessionLine,
   type Subagent,
@@ -1509,7 +1510,7 @@ export class Sessions implements ToolSessions {
     params: ParsedParams<"sessions.send"> & {
       [jobDelivery]?: JobDelivery;
       [watchDelivery]?: WatchDelivery;
-      [cutting]?: Cut;
+      [cutting]?: () => Cut;
       [deferredDenial]?: true;
     },
   ): TurnStart {
@@ -1529,7 +1530,7 @@ export class Sessions implements ToolSessions {
     if (params.key !== undefined && this.#hasMessage(live, params.key)) return {};
     this.#refuseSource(live);
     const source = activeSender(params);
-    const cut = params[cutting];
+    const cut = params[cutting]?.();
     if (params.replaces !== undefined && !cut)
       return { pending: this.#replaceOnce(live, params.replaces, params) };
     if (cut && live.turn) throw changeInProgress();
@@ -2778,7 +2779,18 @@ export class Sessions implements ToolSessions {
     item: string,
     params: ParsedParams<"sessions.send">,
   ): Promise<Record<string, never>> {
-    this.#cutBefore(live, item);
+    const checkedCut = () => {
+      const cut = this.#cutBefore(live, item);
+      const { replaceThrough } = params;
+      if (
+        replaceThrough !== undefined &&
+        (cut.later.at(-1)!.turn > replaceThrough ||
+          this.#points.hasUserMessageAfter(params.session, replaceThrough))
+      )
+        throw new MethodError(errorCode.notAllowed, newerMessagesText);
+      return cut;
+    };
+    checkedCut();
     this.#refuseWorktree(live);
     const adapter = this.adapter(live.record.agent);
     this.#options.attachments.check(
@@ -2791,7 +2803,7 @@ export class Sessions implements ToolSessions {
     return (
       this.send({
         ...params,
-        [cutting]: this.#cutBefore(live, item),
+        [cutting]: checkedCut,
         quotes: this.#store.replacementQuotes(live.record.id, item, params.text, params.quotes),
       }).pending ?? Promise.resolve({})
     );

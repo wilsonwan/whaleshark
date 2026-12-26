@@ -717,6 +717,7 @@ fun sendMessage(
     again: Boolean = false,
     key: String? = null,
     replaces: String? = null,
+    replaceThrough: Long? = null,
     quotes: List<QuoteLink> = emptyList(),
 ) =
     SessionCall(
@@ -732,6 +733,7 @@ fun sendMessage(
             if (key != null) put("key", key)
             if (quotes.isNotEmpty()) put("quotes", quotePlaces(quotes))
             if (replaces != null) put("replaces", itemId(replaces))
+            if (replaceThrough != null) put("replaceThrough", replaceThrough)
             put("session", entityId(session))
             put("text", text)
         },

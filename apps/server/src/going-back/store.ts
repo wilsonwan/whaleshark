@@ -105,6 +105,15 @@ export class PointStore {
       .map(turnPoint);
   }
 
+  hasUserMessageAfter(session: string, seq: number): boolean {
+    return (
+      this.db
+        .prepare(`SELECT 1 FROM timeline_items WHERE session_id = ? AND seq > ?
+        AND json_extract(body, '$.kind') = 'user' LIMIT 1`)
+        .get(session, seq) !== undefined
+    );
+  }
+
   /** Whether no message and no compaction lies between a `seq` and a turn. */
   startsWith(session: string, turn: number, after: number): boolean {
     return (

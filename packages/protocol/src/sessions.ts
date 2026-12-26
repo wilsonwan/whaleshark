@@ -186,6 +186,8 @@ export const sessionsSendParamsSchema = z
      * conversation, and a running turn stops first. For servers with `going-back`.
      */
     replaces: itemIdSchema.optional(),
+    /** Refuse the replacement if a turn or user message began after this timeline sequence. */
+    replaceThrough: safeCount().optional(),
     quotes: quoteLinksSchema.optional(),
   })
   .refine(textOrAttachments, noText);

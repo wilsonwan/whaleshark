@@ -1590,6 +1590,7 @@ export function createServerSource(
     key,
     replaces,
     quotes,
+    replaceThrough,
   ) => {
     const sending = measuring.start("app_send", session);
     const reply = await ask(
@@ -1602,6 +1603,7 @@ export function createServerSource(
         ...(again && { again }),
         ...(key && { key }),
         ...(replaces !== undefined && { replaces }),
+        ...(replaceThrough !== undefined && { replaceThrough }),
         ...(quotes && hasFeature(status, quotePlacesFeature) && { quotes }),
       },
       sending && { trace: sending.trace },
@@ -2159,8 +2161,9 @@ export function createServerSource(
     listPages: (session) => call("pages.list", { session }, (result) => result.pages),
     restorePage: (session, page, version) =>
       call("pages.restore", { session, page, version }, (result) => result.page),
-    timelinePosition(session) {
+    timelinePosition(session, boundary) {
       const follow = follows.get(session);
+      if (boundary === "visible") return follow?.items.page().items.at(-1)?.seq;
       return follow?.state === "current" ? follow.cursor?.seq : undefined;
     },
     fetchTimeline: async (session, before) => {

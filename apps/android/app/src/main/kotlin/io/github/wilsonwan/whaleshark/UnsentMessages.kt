@@ -80,6 +80,16 @@ internal class UnsentMessages(private val machine: MachineSessions) {
                 row.project,
                 archived,
                 replaces = replaces,
+                replaceThrough =
+                    replaces?.let {
+                        machine.timeline.value
+                            ?.takeIf { it.session == session }
+                            ?.snapshot
+                            ?.value
+                            ?.items
+                            ?.lastOrNull()
+                            ?.seq ?: 0L
+                    },
                 sentWithKey = sentWithKey,
             )
         if (!offline || state != UnsentState.WAITING) {
@@ -253,6 +263,38 @@ internal class UnsentMessages(private val machine: MachineSessions) {
             warnings[place] = SAVE_FAILED_MESSAGE
             return false
         }
+        suspend fun retry() {
+            update(place, message)
+            outbox.save()
+            if (machine.connection === connection) delay(PAUSE)
+        }
+        val through = message.replaces?.let { message.replaceThrough ?: 0L }
+        val guarded = GUARDED_EDITS in connection.features
+        if (through != null && !guarded) {
+            var beforeSeq: Long? = null
+            while (true) {
+                val page =
+                    machine.actions.timelinePage(connection, checkNotNull(place.session), beforeSeq)
+                if (page is Failure) {
+                    retry()
+                    return true
+                }
+                val history = (page as Success).value
+                val items = history.items
+                if (keyed && items.any { it.id == message.key && it.content is ItemContent.User }) {
+                    took(place, tried)
+                    return true
+                }
+                if (items.any { it.seq > through && it.content.beginsTurn })
+                    return giveBack(
+                        place,
+                        message,
+                        "There are newer messages. Send again to remove them and replace the earlier message.",
+                    )
+                beforeSeq = items.firstOrNull()?.seq ?: break
+                if (!history.older || beforeSeq <= through) break
+            }
+        }
         var sent = tried.copy(delivery = delivery)
         suspend fun write(chosen: Delivery?): SessionResult<Unit>? {
             sent = tried.copy(delivery = chosen)
@@ -265,6 +307,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
                     again = message.content.files.any { it.again },
                     key = message.key.takeIf { MESSAGE_KEYS in connection.features },
                     replaces = message.replaces,
+                    replaceThrough = through.takeIf { guarded },
                     quotes = message.content.excerpts.quoteLinks(),
                 )
             }
@@ -282,11 +325,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
             result is Failure && result.replyLost -> if (same) delay(PAUSE)
             result is Failure && (result.code != null || same) ->
                 refused(place, sent, connection, result)
-            else -> {
-                update(place, message)
-                outbox.save()
-                if (same) delay(PAUSE)
-            }
+            else -> retry()
         }
         return true
     }

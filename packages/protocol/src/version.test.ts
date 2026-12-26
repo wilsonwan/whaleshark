@@ -97,6 +97,7 @@ describe("compatibility", () => {
       "folder-commands",
       "folder-pins",
       "going-back",
+      "guarded-edits",
       "quote-places",
       "keep-runs",
       "manual-wake",

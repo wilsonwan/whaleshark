@@ -35,6 +35,7 @@ export interface UnsentMessage {
   /** Whether a key in it was masked, so that it is no longer what the person wrote. */
   hidden?: true;
   replaces?: SavedDraft["replaces"];
+  replaceThrough?: number;
   /** The ids of those of its files that an earlier message had. */
   again?: readonly string[];
 }
@@ -100,6 +101,9 @@ function messageOf(value: unknown): UnsentMessage[] {
       ...(row.archived === true && { archived: true }),
       ...(row.hidden === true && { hidden: true }),
       ...(replaces && { replaces }),
+      ...(typeof row.replaceThrough === "number" &&
+        Number.isSafeInteger(row.replaceThrough) &&
+        row.replaceThrough >= 0 && { replaceThrough: row.replaceThrough }),
       ...(again && { again }),
     },
   ];
