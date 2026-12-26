@@ -79,6 +79,9 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
 
     val waiting = WaitingFiles(input)
     private var projectId by mutableStateOf<String?>(null)
+
+    /** No folder stands here only because there is none yet. The first one added replaces it. */
+    private var untilAFolder = false
     private var agentId by mutableStateOf<String?>(null)
     private var chosen by mutableStateOf(ModelChoice())
     private var savedModel = false
@@ -425,10 +428,11 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         if (proposal != null) return
         if (
             offersNoFolder &&
-                (projectId == NO_FOLDER ||
+                (projectId == NO_FOLDER && !(untilAFolder && machine.drafts[key].empty) ||
                     projects.none { it.id != null } ||
                     projectId?.let { directory.project(it)?.withoutFolder } == true)
         ) {
+            if (projectId != NO_FOLDER) untilAFolder = projects.none { it.id != null }
             projectId = NO_FOLDER
             return
         }
@@ -496,6 +500,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
             machine.drafts.settle(key)
             proposal = null
             projectId = id
+            untilAFolder = false
             followProject()
             noteOrigin()
         }

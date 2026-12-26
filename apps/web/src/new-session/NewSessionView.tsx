@@ -200,12 +200,16 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     source.forMachine && inputs.occupied && available !== wantedProject ? null : available;
   const withoutFolder = project === none;
   const chosenProject = projects.find((row) => row.id === project);
+  // Only the lack of a folder chose this, so the first folder added takes its place.
+  const onlyForNow =
+    withoutFolder && wantedProject === null && !rememberedDraft && !inputs.occupied;
   useLayoutEffect(() => {
-    if (target && live && project && project !== rememberedProject) remember({ project });
-  }, [target, live, project, rememberedProject]);
+    if (target && live && project && !onlyForNow && project !== rememberedProject)
+      remember({ project });
+  }, [target, live, project, onlyForNow, rememberedProject]);
   useLayoutEffect(() => {
-    if (project) inputs.belongsTo(project);
-  }, [inputs, project]);
+    if (project && !onlyForNow) inputs.belongsTo(project);
+  }, [inputs, project, onlyForNow]);
   const picked = pickedIn({ carried, kept, prepared }, chosenProject);
   const insisted = carried.model || prepared.model ? picked.model?.agent : null;
   const agents = list.status === "listed" ? pickable(list.agents, insisted) : [];

@@ -604,6 +604,28 @@ class NewSessionTest {
     }
 
     @Test
+    fun theFirstFolderAddedReplacesNoFolderUnlessItWasChosenOrAMessageWasBegun() = runTest {
+        for (text in listOf("", "first")) for (chosen in listOf(false, true)) {
+            val fake = FakeMachine(backgroundScope)
+            fake.features = listOf(NO_FOLDER)
+            fake.connect()
+            val form = owner(fake).newSession
+            form.edit("")
+            val empty = snapshot()
+            form.open(null)
+            form.updateDirectory(empty)
+            fun project(at: DirectorySnapshot) = form.choices(at, at.projectList(null)).project?.id
+            if (chosen) form.chooseProject(NO_FOLDER)
+            assertEquals(NO_FOLDER, project(empty))
+            form.edit(text)
+            val added = snapshot("a" to EntityData.Project("Same", "/test", null))
+            form.updateDirectory(added)
+            val stays = chosen || text.isNotEmpty()
+            assertEquals(if (stays) NO_FOLDER else "a", project(added))
+        }
+    }
+
+    @Test
     fun aResetFallsBackToTheFirstRemainingProjectAndKeepsTheTextWithNone() = runTest {
         val fake = FakeMachine(backgroundScope)
         fake.connect()

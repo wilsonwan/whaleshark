@@ -288,6 +288,18 @@ describe("the project picker", () => {
     expect(source.getState()?.projects[0]?.withoutFolder).toBeUndefined();
   });
 
+  test.each([false, true])(
+    "goes from no folder to the first folder added, unless a message was begun: %s",
+    async (begun) => {
+      const { user, source } = start({ projects: [] });
+      await listed();
+      expect(projectPicker().textContent).toBe("No folder");
+      if (begun) await user.type(field(), "Hello");
+      act(() => source.put({ projects: [project("p1", "alpha")] }));
+      expect(projectPicker().textContent).toBe(begun ? "No folder" : "alpha");
+    },
+  );
+
   test("with no projects, says to add one in place of the pickers, and the field stays", async () => {
     const source = createMockSource(
       { projects: [], sessions: [] },
