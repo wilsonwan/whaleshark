@@ -28,6 +28,7 @@ import {
   fileLists,
   leftOutPaths,
   nothingToCommit,
+  diffRequest,
   pathsOf,
   pullAvailability,
   pulledText,
@@ -39,7 +40,6 @@ import {
   type Moment,
 } from "./model";
 import type {
-  DiffRequest,
   BranchChoice,
   GitRepository,
   GitSource,
@@ -441,12 +441,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
   }
 
   function readDiff(row: FileRow, quiet: boolean) {
-    const staged = row.list === "staged";
-    const request: DiffRequest = {
-      path: row.path,
-      ...(staged && row.oldPath !== undefined ? { oldPath: row.oldPath } : {}),
-      side: staged ? "staged" : "unstaged",
-    };
+    const request = diffRequest(row);
     const stamp = ++diffStamps;
     if (!quiet) set({ diff: { kind: "loading" } });
     void source.diff(session, request).then((outcome) => {

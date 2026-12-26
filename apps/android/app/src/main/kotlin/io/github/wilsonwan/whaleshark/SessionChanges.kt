@@ -407,7 +407,8 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
             var failed: String? = null
             val commit = selected?.id
             for (side in if (commit == null) entry.sides else listOf(GitSide.COMMIT)) {
-                val old = entry.oldPath.takeIf { side == GitSide.STAGED }
+                val old =
+                    entry.oldPath.takeIf { side == GitSide.STAGED && entry.staged == "renamed" }
                 val result =
                     machine.actions.gitDiff(connection, session, entry.path, side, old, commit)
                 when (result) {

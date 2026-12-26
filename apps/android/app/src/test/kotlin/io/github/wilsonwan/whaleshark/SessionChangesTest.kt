@@ -75,6 +75,24 @@ class SessionChangesTest : ShellFixture() {
     }
 
     @Test
+    fun aStagedCopyRequestsOnlyItsDestination() = runTest {
+        val fake = openList()
+        val files = fake.files
+        val copy =
+            JsonObject(
+                files.changed("b", staged = "copied", unstaged = null) +
+                    ("oldPath" to JsonPrimitive("a"))
+            )
+        files.status = files.status(copy)
+        files.diffs["staged:b"] = files.diff("b", listOf("original"))
+        openFiles()
+        awaitNode(hasTestTag("change-0"))
+        val request = fake.params("git.diff").single()
+        assertEquals(JsonPrimitive("b"), request["path"])
+        assertFalse("oldPath" in request)
+    }
+
+    @Test
     fun aFinishedTurnRefreshesTheListButNotAnOpenCommit() = runTest {
         val fake = withCommits()
         suspend fun finishTurn() {

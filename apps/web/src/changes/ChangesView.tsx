@@ -27,7 +27,7 @@ import { lineCounts, type FileChange, type Hunk } from "../diff";
 import { errorCode, gitCommitsFeature, gitInitFeature } from "@whaleshark/protocol";
 import { StartGit, insideRepository } from "../git";
 import { gitStoreFor } from "../git/holder";
-import { diffContent, fileLists, hiddenDiffText, type FileRow } from "../git/model";
+import { diffContent, diffRequest, fileLists, hiddenDiffText, type FileRow } from "../git/model";
 import { PathText } from "../git/PathText";
 import { createDiffBatcher, type DiffBatcher } from "../git/diff-batch";
 import { createQueue } from "../git/queue";
@@ -615,9 +615,7 @@ function RowSection({
 }) {
   const staged = row.list === "staged";
   const request: DiffRequest = {
-    path: row.path,
-    ...(staged && row.oldPath !== undefined ? { oldPath: row.oldPath } : {}),
-    side: staged ? "staged" : "unstaged",
+    ...diffRequest(row),
     ...(look.ignoreWhitespace ? { ignoreWhitespace: true } : {}),
   };
   return (

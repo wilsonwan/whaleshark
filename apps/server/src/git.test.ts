@@ -1215,6 +1215,34 @@ describe("paths", () => {
   });
 });
 
+test.each(["edit", "type change", "directory replacement"])(
+  "shows only the staged copy (%s)",
+  async (scenario) => {
+    git(env, repo, "config", "status.renames", "copies");
+    write(repo, "a", "original\n");
+    if (scenario === "directory replacement") write(repo, "b/file", "deleted\n");
+    commitAll(env, repo);
+    if (scenario === "directory replacement") rmSync(join(repo, "b"), { recursive: true });
+    write(repo, "b", "original\n");
+    if (scenario === "type change") {
+      rmSync(join(repo, "a"));
+      symlinkSync("b", join(repo, "a"));
+    } else write(repo, "a", "original\nextra\n");
+    git(env, repo, "add", "-A");
+    const scene = open();
+    expect((await scene.repository()).entries).toContainEqual(
+      expect.objectContaining({ path: "b", oldPath: "a", staged: "copied" }),
+    );
+    const copy = await scene.diff("b", "staged");
+    expect(copy).toMatchObject({
+      added: 1,
+      removed: 0,
+      diff: { change: "added", hunks: [{ lines: [added("original")] }] },
+    });
+    expect(await scene.diff("b", "staged", "a")).toEqual(copy);
+  },
+);
+
 describe("a configuration that turns rename detection off", () => {
   test("does not change the staged diff of a rename, which asks for it", async () => {
     write(repo, "old.txt", numbered("line ", 30));
