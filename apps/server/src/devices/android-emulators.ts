@@ -92,6 +92,7 @@ export interface AndroidEmulatorsOptions {
 
 /** One that this server started. */
 interface Own {
+  id: string;
   avd: Avd;
   port: number;
   process: ChildProcess;
@@ -215,8 +216,12 @@ export class AndroidEmulators implements PlatformEmulators {
   }
 
   /** Those that this server started and that still run. */
-  get own(): { serial: string; avd: Avd }[] {
-    return [...this.#own.values()].map(({ port, avd }) => ({ serial: `emulator-${port}`, avd }));
+  get own() {
+    return [...this.#own.values()].map(({ port, avd, id }) => ({
+      serial: `emulator-${port}`,
+      avd,
+      id,
+    }));
   }
 
   isStopping(serial: string): boolean {
@@ -252,24 +257,28 @@ export class AndroidEmulators implements PlatformEmulators {
     const env = await this.#options.environment();
     const port = await this.#freePort();
     this.failures.delete(avd.name);
-    this.#spawn({ program, env, avd, port, way: this.#graphics.next() }, false);
+    const own = this.#spawn({ program, env, avd, port, way: this.#graphics.next() }, false);
     this.#changed();
-    return `emulator-${port}`;
+    return own.id;
+  }
+
+  #ownFor(device: string): Own | undefined {
+    return [...this.#own.values()].find(({ id }) => id === device);
   }
 
   async stop(device: string): Promise<void> {
-    const own = this.#own.get(portOf(device));
+    const own = this.#ownFor(device);
     if (own) return this.#stopOwn(own);
     await this.#stopOther(device);
   }
 
   offIdOf(device: string): string | undefined {
-    const own = this.#own.get(portOf(device));
+    const own = this.#ownFor(device);
     return own && offId(own.avd);
   }
 
   async hasCrashed(device: string, withinMs: number): Promise<boolean> {
-    const own = this.#own.get(portOf(device));
+    const own = this.#ownFor(device);
     if (own && !own.isStopping) await this.#within(own.ended, withinMs);
     return this.#crashed.has(device);
   }
@@ -338,7 +347,7 @@ export class AndroidEmulators implements PlatformEmulators {
   #spawn(
     start: { program: string; env: Environment; avd: Avd; port: number; way: GraphicsWay },
     hasTakenNextWay: boolean,
-  ): void {
+  ): Own {
     const { clock, log } = this.#options;
     const { program, env, avd, port, way } = start;
     const sdk = sdkOf(program);
@@ -369,6 +378,7 @@ export class AndroidEmulators implements PlatformEmulators {
     );
     let hasEnded = () => {};
     const own: Own = {
+      id: avd.settings ? `${serial}:${avd.name}` : serial,
       avd,
       port,
       process: child,
@@ -384,7 +394,7 @@ export class AndroidEmulators implements PlatformEmulators {
       ended: new Promise((resolve) => (hasEnded = resolve)),
     };
     this.#own.set(port, own);
-    this.#crashed.delete(serial);
+    this.#crashed.delete(own.id);
     const end = (code: number | null, signal: NodeJS.Signals | null) => {
       if (this.#own.get(port) !== own) return;
       this.#own.delete(port);
@@ -397,7 +407,7 @@ export class AndroidEmulators implements PlatformEmulators {
         if (next && !own.hasBooted && !hasTakenNextWay) this.#spawn({ ...start, way: next }, true);
         else if (isCrash || !own.hasBooted) {
           this.failures.set(avd.name, own.hasBooted ? "run" : "start");
-          this.#crashed.add(serial);
+          this.#crashed.add(own.id);
         }
       }
       if (this.#running.has(serial) && !this.#own.has(port)) this.#gone.add(serial);
@@ -406,6 +416,7 @@ export class AndroidEmulators implements PlatformEmulators {
     };
     child.once("error", () => end(1, null));
     child.once("exit", end);
+    return own;
   }
 
   async #stopOwn(own: Own): Promise<void> {

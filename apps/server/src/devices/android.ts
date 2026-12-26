@@ -165,7 +165,9 @@ export class Android implements DevicePlatform {
   }
 
   #serialOf(device: string): string {
-    const serial = emulator.test(device) ? device : this.#phones.get(device);
+    const serial = emulator.test(device)
+      ? device
+      : (this.#phones.get(device) ?? this.emulators.own.find(({ id }) => id === device)?.serial);
     if (serial === undefined) throw new AdbRefused("This device is not connected");
     return serial;
   }
@@ -241,7 +243,8 @@ export class Android implements DevicePlatform {
     const stop = () => socket.destroy();
     limit.addEventListener("abort", stop, { once: true });
     try {
-      await pipeline(file, socket, { end: false }).catch(() => {});
+      signal.throwIfAborted();
+      await pipeline(file, socket, { end: false, signal: limit }).catch(() => {});
       await ended;
     } finally {
       limit.removeEventListener("abort", stop);
@@ -424,10 +427,11 @@ function describeEmulators(
   const running = [
     ...listed.map(({ serial, state }) => {
       const details = known.get(serial);
-      const started = own.find((each) => each.serial === serial)?.avd;
-      const name = details?.avd || started?.name || "";
-      const avd = avds.find((each) => each.name === name) ?? started;
+      const started = own.find((each) => each.serial === serial);
+      const name = details?.avd || started?.avd.name || "";
+      const avd = avds.find((each) => each.name === name) ?? started?.avd;
       return {
+        id: started?.id ?? serial,
         serial,
         name,
         title: avd?.title ?? titleOf(name),
@@ -439,8 +443,9 @@ function describeEmulators(
     }),
     ...own
       .filter(({ serial }) => !seen.has(serial))
-      .map(({ serial, avd }) => ({
+      .map(({ serial, avd, id }) => ({
         ...avd,
+        id,
         serial,
         version: avd.version,
         settings: avd.settings,
@@ -450,10 +455,10 @@ function describeEmulators(
   ];
   const kind = { kind: "emulator", platform: "android" } as const;
   return [
-    ...running.map(({ serial, title, version, settings, mark, isReady }): Device => {
+    ...running.map(({ id, serial, title, version, settings, mark, isReady }): Device => {
       const isStopping = emulators.isStopping(serial);
       return {
-        id: serial,
+        id,
         name: title,
         ...kind,
         ...(version && { version }),
