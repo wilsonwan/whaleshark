@@ -17,7 +17,7 @@ private val WidgetSession.dot
             else -> ColorTokens.textMuted
         }
 
-private fun WidgetSession.row(context: Context) =
+internal fun WidgetSession.row(context: Context) =
     RemoteViews(context.packageName, R.layout.widget_session).apply {
         val name = noticeText(title)
         val detail = if (away) "Not up to date" else noticeText(line ?: status, MOST_DETAIL)

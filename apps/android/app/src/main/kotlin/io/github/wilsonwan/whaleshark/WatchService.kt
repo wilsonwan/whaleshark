@@ -84,8 +84,9 @@ internal class WatchOwner(
 
     val opening = MutableStateFlow<Opening?>(null)
     val explain = MutableStateFlow(false)
-    private val asks
-        get() = setup?.asks ?: true
+    @Volatile private var savedAsks = true
+    val asks
+        get() = savedAsks && setup?.asks != false
 
     private val machines = app.shell.machines
     private val lock = app.lock
@@ -127,17 +128,35 @@ internal class WatchOwner(
             return Refusal(latest.refused, latest.sequence)
         }
 
+    var previewsNotSaved by mutableStateOf(false)
+        private set
+
     fun updateSetup(change: SetupFlags.() -> SetupFlags) {
         val before = checkNotNull(setup)
         val next = before.change()
         if (next == before) return
         setup = next
-        scope.launch(io) {
-            files.await().save(next)
-            if (next.asks != before.asks) Widgets(app).render()
-        }
+        saveSetup(next, next.asks != before.asks)
         if (!next.asks) notices.hideTexts()
         refresh()
+    }
+
+    fun retryPreviews() {
+        if (previewsNotSaved) saveSetup(checkNotNull(setup), false)
+    }
+
+    private fun saveSetup(next: SetupFlags, redraw: Boolean) {
+        scope.launch {
+            val saved = withContext(io) { files.await().save(next) }
+            val wasShowing = asks
+            if (saved) savedAsks = next.asks
+            if (setup === next) {
+                previewsNotSaved = !next.asks && savedAsks
+                if (!saved && !savedAsks && next.asks) setup = next.copy(asks = false)
+            }
+            if (asks != wasShowing) refresh()
+            if (redraw || asks != wasShowing) withContext(io) { Widgets(app).render() }
+        }
     }
 
     private fun shownName(name: String) = name.takeIf {
@@ -172,6 +191,7 @@ internal class WatchOwner(
                     val files = files.await()
                     files.flags(elapsed()) to files.setup()
                 }
+            savedAsks = savedSetup.asks
             setup = savedSetup
             flags = stored
             loadedFlags.complete(Unit)

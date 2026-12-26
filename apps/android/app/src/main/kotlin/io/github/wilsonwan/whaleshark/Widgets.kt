@@ -177,7 +177,9 @@ internal class WidgetDrawing(val context: Context, val now: Long) {
 private fun hidesTitles(context: Context): Boolean {
     val app = context.applicationContext as? WhalesharkApp
     val settings = app?.lock?.settings?.value ?: storedLock(context)
-    return settings.enabled || !WatchFiles(context.noBackupFilesDir, 0).setup().asks
+    return settings.enabled ||
+        app?.watch?.asks == false ||
+        !WatchFiles(context.noBackupFilesDir, 0).setup().asks
 }
 
 /** Draws the home screen widgets from what the app last stored. */
@@ -198,7 +200,7 @@ internal class Widgets(
     val limitsShown
         get() = ids(LimitsWidget::class.java).isNotEmpty()
 
-    fun read() = store.read()
+    fun read() = synchronized(guard) { store.read() }
 
     fun write(state: WidgetState) =
         synchronized(guard) {

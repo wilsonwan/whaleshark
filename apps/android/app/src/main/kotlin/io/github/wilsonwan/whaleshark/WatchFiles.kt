@@ -34,30 +34,38 @@ internal class WatchFiles(folder: File, private val boot: Int) {
     private val setup = AtomicFile(File(folder, "notification-setup"))
 
     fun setup() =
-        read(setup, 32, SetupFlags()) {
-            val version = readUnsignedByte()
-            require(version in 1..3)
-            fun flag() = readUnsignedByte().also { require(it <= 1) } == 1
-            flag()
-            SetupFlags(
-                flag(),
-                flag(),
-                readLong().also { require(it >= 0) },
-                if (version == 1) 0 else readLong().also { require(it >= 0) },
-                version < 3 || flag(),
-            )
+        synchronized(setupGuard) {
+            read(setup, 32, SetupFlags()) {
+                val version = readUnsignedByte()
+                require(version in 1..3)
+                fun flag() = readUnsignedByte().also { require(it <= 1) } == 1
+                flag()
+                SetupFlags(
+                    flag(),
+                    flag(),
+                    readLong().also { require(it >= 0) },
+                    if (version == 1) 0 else readLong().also { require(it >= 0) },
+                    version < 3 || flag(),
+                )
+            }
         }
 
     fun save(flags: SetupFlags) =
-        write(setup, 32) {
-            writeByte(3)
-            writeBoolean(EARLIER_SETUP_SHOWN)
-            writeBoolean(flags.samsung)
-            writeBoolean(flags.hidden)
-            writeLong(flags.acknowledged)
-            writeLong(flags.acknowledgedSequence)
-            writeBoolean(flags.asks)
+        synchronized(setupGuard) {
+            write(setup, 32) {
+                writeByte(3)
+                writeBoolean(EARLIER_SETUP_SHOWN)
+                writeBoolean(flags.samsung)
+                writeBoolean(flags.hidden)
+                writeLong(flags.acknowledged)
+                writeLong(flags.acknowledgedSequence)
+                writeBoolean(flags.asks)
+            }
         }
+
+    private companion object {
+        val setupGuard = Any()
+    }
 
     private val links = AtomicFile(File(folder, "watch-links"))
     private val settings = AtomicFile(File(folder, "watch-settings"))
@@ -80,7 +88,7 @@ internal class WatchFiles(folder: File, private val boot: Int) {
             default
         }
 
-    private fun write(file: AtomicFile, limit: Int, encode: DataOutputStream.() -> Unit) {
+    private fun write(file: AtomicFile, limit: Int, encode: DataOutputStream.() -> Unit): Boolean {
         val buffer = ByteArrayOutputStream()
         DataOutputStream(buffer).use(encode)
         require(buffer.size() <= limit)
@@ -89,12 +97,14 @@ internal class WatchFiles(folder: File, private val boot: Int) {
             try {
                 buffer.writeTo(output)
                 file.finishWrite(output)
+                return true
             } catch (e: IOException) {
                 file.failWrite(output)
                 throw e
             }
         } catch (_: IOException) {
-            file.delete()
+            if (file !== setup) file.delete()
+            return false
         }
     }
 

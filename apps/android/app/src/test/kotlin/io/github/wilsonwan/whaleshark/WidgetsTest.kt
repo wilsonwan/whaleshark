@@ -188,6 +188,34 @@ class WidgetViewsTest {
     private fun text(view: View, id: Int) = view.findViewById<TextView>(id).text.toString()
 
     @Test
+    fun widgetRowsMaskKeysInStorageAndOnScreen() {
+        val key = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"
+        val directory =
+            snapshot(
+                "p" to EntityData.Project("Notes $key", "/notes", null),
+                "s" to
+                    session(SessionState.WORKING, at = 1)
+                        .copy(
+                            project = "p",
+                            title = "Use $key here",
+                            line = SessionLine(SessionLineKind.STEP, "Checking $key"),
+                        ),
+            )
+        val item = directory.widgetSessions("m", 2).single()
+        val file = File(app.noBackupFilesDir, "widgets")
+        WidgetStore(file).write(WidgetState(Known(listOf(item))))
+        assertFalse(key in file.readText())
+        val rendered = item.row(app).apply(app, null)
+        assertEquals(hideKeys("Use $key here"), text(rendered, R.id.widget_name))
+        assertEquals(hideKeys("Checking $key"), text(rendered, R.id.widget_detail))
+        assertEquals(hideKeys("Notes $key"), item.project)
+
+        file.writeText(file.readText().replace(hideKeys(key), key))
+        assertEquals(item, WidgetStore(file).read().sessions.items.single())
+        assertFalse(key in file.readText())
+    }
+
+    @Test
     fun theStoreKeepsWhatWasShownAndIgnoresADamagedFile() {
         val file = File(app.cacheDir, "widgets-store")
         val store = WidgetStore(file)
