@@ -1,5 +1,5 @@
 import { createServer, type Server, type ServerOpts, type Socket } from "node:net";
-import { entityIdSchema, maxForwardStreams } from "@whaleshark/protocol";
+import { entityIdSchema, maxForwardStreams, portForwardFamilyFeature } from "@whaleshark/protocol";
 import { address, validPort } from "./address";
 import type { Platform } from "../platform";
 import type { ServerConnection } from "../server-connection";
@@ -15,7 +15,7 @@ export interface Target {
 type Action = Target &
   (
     | { action: "list" }
-    | { action: "create"; connection: number; remote: number; ipv6?: true }
+    | { action: "create"; connection: number; remote: number; family?: 4 | 6 }
     | { action: "retry"; connection: number; id: number }
     | { action: "open"; id: number; generation: number }
     | { action: "close"; id: number }
@@ -30,7 +30,7 @@ type State =
 interface Forward extends Target {
   id: number;
   remote: number;
-  ipv6: boolean;
+  family: 4 | 6 | undefined;
   local: number | null;
   status: State;
   retire: () => void;
@@ -70,7 +70,11 @@ function valid(input: unknown): input is Action {
     case "list":
       return count === 4;
     case "create":
-      return count === (data.ipv6 === true ? 7 : 6) && positive(connection) && validPort(remote);
+      return (
+        count === (data.family === 4 || data.family === 6 ? 7 : 6) &&
+        positive(connection) &&
+        validPort(remote)
+      );
     case "retry":
       return count === 6 && positive(connection) && positive(id);
     case "open":
@@ -125,13 +129,18 @@ export class Forwards {
       return target;
   }
 
-  #reason(connection: ServerConnection, session: string) {
+  #reason(connection: ServerConnection, session: string, family?: 4 | 6) {
     if (connection.liveConnection === undefined)
       return connection.state.state === "needs-person" ? "needs-person" : "offline";
     const membership = connection.directory.session(session);
     if (membership === "missing" || membership === "archived") return membership;
     const byServer = this.#byServer(connection);
-    if (byServer && !connection.forwardClient) return "update";
+    if (
+      byServer &&
+      (!connection.forwardClient ||
+        (family && !connection.forwardClient.features.includes(portForwardFamilyFeature)))
+    )
+      return "update";
     if (membership === "unknown") return "syncing";
     if (byServer) {
       const allowed = connection.directory.allowPortForwardStreams;
@@ -159,7 +168,7 @@ export class Forwards {
       "bind" in record.status &&
       record.status.bind === bind &&
       connection?.liveConnection === bind.connection &&
-      !this.#reason(connection, record.session)
+      !this.#reason(connection, record.session, record.family)
     );
   }
 
@@ -190,7 +199,7 @@ export class Forwards {
     const record = local
       ? undefined
       : [...this.#records].find(
-          (r) => same(r, scope) && (bare ? !r.ipv6 && r.remote === port : r.local === port),
+          (r) => same(r, scope) && (bare ? !r.family && r.remote === port : r.local === port),
         );
     const bind = record?.status.state === "open" ? record.status.bind : undefined;
     const actual = local ? port : record?.local;
@@ -247,8 +256,8 @@ export class Forwards {
         reason,
         connection: connection.liveConnection ?? null,
         limit: this.#limit(scope),
-        rows: rows.map(({ id, remote, local, status, ipv6 }) => ({
-          ...(ipv6 && { ipv6: true }),
+        rows: rows.map(({ id, remote, local, status, family }) => ({
+          ...(family && { family }),
           id,
           remote,
           local,
@@ -258,14 +267,15 @@ export class Forwards {
         })),
       };
     }
-    if (action === "create" || action === "retry") {
-      if (connection.liveConnection !== input.connection || this.#reason(connection, session))
-        return;
-    }
     if (action === "create") {
+      if (
+        connection.liveConnection !== input.connection ||
+        this.#reason(connection, session, input.family)
+      )
+        return;
       if (!connection.directory.watching) connection.directory.watch();
-      const ipv6 = input.ipv6 === true && !this.#byServer(connection);
-      const existing = rows.find((r) => r.remote === input.remote && r.ipv6 === ipv6);
+      const { family } = input;
+      const existing = rows.find((r) => r.remote === input.remote && r.family === family);
       if (existing) return existing.id;
       if (this.#limit(scope)) return;
       const retire = () => this.#remove(record);
@@ -273,7 +283,7 @@ export class Forwards {
         ...scope,
         id: this.#next++,
         remote: input.remote,
-        ipv6,
+        family,
         local: null,
         status: { state: "waiting" },
         retire: () => signal.removeEventListener("abort", retire),
@@ -288,8 +298,13 @@ export class Forwards {
     if (!record) return;
     const status = record.status;
     if (action === "close") this.#remove(record);
-    else if (action === "retry" && status.state === "failed") this.#start(record, input.connection);
-    else if (
+    else if (action === "retry" && status.state === "failed") {
+      if (
+        connection.liveConnection === input.connection &&
+        !this.#reason(connection, session, record.family)
+      )
+        this.#start(record, input.connection);
+    } else if (
       action === "open" &&
       status.state === "open" &&
       status.bind.generation === input.generation &&
@@ -300,7 +315,7 @@ export class Forwards {
         this.#options.open(
           scope,
           status.bind.connection,
-          record.ipv6 ? "http://127.0.0.1:" + record.local : String(record.remote),
+          record.family ? "http://127.0.0.1:" + record.local : String(record.remote),
         );
       } catch {
         return;
@@ -336,7 +351,7 @@ export class Forwards {
     if (!this.#records.has(record)) return;
     const connection = this.#target(record)?.connection;
     if (!connection) return this.#remove(record);
-    const reason = this.#reason(connection, record.session);
+    const reason = this.#reason(connection, record.session, record.family);
     const interruption = connection.directory.interrupted(record.session);
     if (reason === "archived" || reason === "missing" || interruption === "retired")
       return this.#remove(record);
@@ -444,7 +459,7 @@ export class Forwards {
       socket,
       session: record.session,
       remote: record.remote,
-      ipv6: record.ipv6,
+      ipv6: record.family === 6,
       signal,
       current,
       report,
@@ -453,7 +468,12 @@ export class Forwards {
     const run = this.#byServer(connection)
       ? appStream(
           (endpoint) =>
-            connection.forwardClient!.openPortForward(stream.session, stream.remote, endpoint),
+            connection.forwardClient!.openPortForward(
+              stream.session,
+              stream.remote,
+              endpoint,
+              record.family,
+            ),
           stream,
         )
       : setup

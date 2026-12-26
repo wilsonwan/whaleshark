@@ -1,7 +1,8 @@
 import { maxTerminals, type Terminal, type FolderCommand } from "@whaleshark/protocol";
 import { plainText } from "../git/paths";
-import type { Failure } from "../sessions";
+import { connectionId, type SessionSource, type Failure } from "../sessions";
 import { asksFirst } from "../settings/confirmations";
+import { inputQueue } from "./input";
 import type { Change, TerminalPort } from "./source";
 
 export function exitText(t: Terminal) {
@@ -12,6 +13,9 @@ export function exitText(t: Terminal) {
 
 export interface Selection {
   id?: string;
+  inputs?: Map<Terminal, ReturnType<typeof inputQueue>>;
+  stopWatching?: () => void;
+  report?: (failure: Failure) => void;
 }
 export function sameTerminal(a: Terminal, b: Terminal) {
   return a.id === b.id && a.createdAt === b.createdAt && a.target.session === b.target.session;
@@ -44,6 +48,28 @@ export function terminalList(session: string, selection: Selection) {
   const changes = new Map<string, Terminal | null>();
   const selected = () => records.find((t) => t.id === selection.id) ?? records[0];
 
+  const inputs = (selection.inputs ??= new Map<Terminal, ReturnType<typeof inputQueue>>());
+  function drained(record: Terminal) {
+    inputs.delete(record);
+    if (!inputs.size) selection.stopWatching?.();
+  }
+  function input(record: Terminal, text: string) {
+    const active = port;
+    if (!active || !records.some((t) => sameTerminal(t, record) && t.state === "running")) return;
+    const key = [...inputs.keys()].find((t) => sameTerminal(t, record)) ?? record;
+    let queue = inputs.get(key);
+    if (!queue) {
+      queue = inputQueue(
+        (data, signal) => active.input(record.id, data, signal),
+        (failure) => selection.report?.(failure),
+        () => drained(key),
+      );
+      inputs.set(key, queue);
+    }
+    queue.push(text);
+    if (!queue.busy) inputs.delete(key);
+  }
+
   function replace(next: Terminal[]) {
     const index = records.findIndex((t) => t.id === selection.id);
     if (index >= 0 && !next.some((t) => t.id === selection.id))
@@ -60,6 +86,9 @@ export function terminalList(session: string, selection: Selection) {
       if (!old || old.state === record.state) continue;
       if (record.state === "exited") announce(plainText(record.name) + " " + exitText(record));
       if (record.state === "lost") announce(plainText(record.name) + " was lost.");
+    }
+    for (const [old, queue] of inputs) {
+      if (!next.some((t) => sameTerminal(t, old) && t.state === "running")) queue.stop();
     }
     records = next;
     if (listed) selection.id = selected()?.id;
@@ -217,7 +246,14 @@ export function terminalList(session: string, selection: Selection) {
         announcement,
       };
     },
-    connect(active: TerminalPort, request?: "empty" | "always" | FolderCommand) {
+    connect(
+      active: TerminalPort,
+      request?: "empty" | "always" | FolderCommand,
+      source?: SessionSource,
+    ) {
+      selection.stopWatching?.();
+      selection.report = report;
+      const connection = source && connectionId(source.getConnection());
       port = active;
       records = [];
       listing = listed = starting = pending = false;
@@ -227,8 +263,22 @@ export function terminalList(session: string, selection: Selection) {
       const stop = port.watch(event);
       void refresh();
       return () => {
-        stop();
+        selection.report = undefined;
         port = undefined;
+        if (inputs.size && source && connectionId(source.getConnection()) === connection) {
+          const off = source.subscribeConnection(() => {
+            if (connectionId(source.getConnection()) !== connection)
+              for (const queue of inputs.values()) queue.stop();
+          });
+          selection.stopWatching = () => {
+            stop();
+            off();
+            selection.stopWatching = undefined;
+          };
+        } else {
+          stop();
+          for (const queue of inputs.values()) queue.stop();
+        }
         confirmation = undefined;
         createAfterList = undefined;
         changed();
@@ -244,6 +294,7 @@ export function terminalList(session: string, selection: Selection) {
       confirmation = undefined;
       changed();
     },
+    input,
     create,
     close,
     refresh,

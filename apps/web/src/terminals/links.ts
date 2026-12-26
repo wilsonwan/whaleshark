@@ -18,7 +18,7 @@ function destination(text: string, actions: LinkActions) {
   if (!url || url.port === "0" || url.username || url.password) return;
   if (!["localhost", "localhost.", "0.0.0.0", "[::]", "[::1]", "127.0.0.1"].includes(url.hostname))
     return () => actions.external(url.href);
-  if (url.hostname !== "[::1]") url.hostname = "127.0.0.1";
+  if (url.hostname !== "[::1]" && url.hostname !== "127.0.0.1") url.hostname = "localhost";
   if (actions.local) return () => actions.local?.(url);
 }
 

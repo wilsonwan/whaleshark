@@ -78,7 +78,8 @@ function SessionTerminals({
   const context = useTerminals();
   const status = useConnection();
   const connection = connectionId(status);
-  const raw = useSource().forMachine ? splitId(session.id)!.id : session.id;
+  const sessions = useSource();
+  const raw = sessions.forMachine ? splitId(session.id)!.id : session.id;
   const list = useMemo(() => terminalList(raw, context.selection(id)), [context, id, raw]);
   useSyncExternalStore(list.subscribe, list.snapshot);
   const archived = session.archivedAt !== null;
@@ -94,13 +95,17 @@ function SessionTerminals({
     const stop =
       connection === null
         ? undefined
-        : list.connect(context.source(machine, connection, raw), start);
+        : list.connect(
+            context.source(machine, connection, raw),
+            start,
+            sessions.forMachine?.(machine) ?? sessions,
+          );
     return () => {
       context.shown = undefined;
       context.focus = undefined;
       stop?.();
     };
-  }, [connection, id, list, context, machine, raw, archived]);
+  }, [connection, id, list, context, machine, raw, archived, sessions]);
   const {
     records,
     selected,

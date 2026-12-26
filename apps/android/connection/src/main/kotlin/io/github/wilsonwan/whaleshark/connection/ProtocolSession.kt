@@ -68,6 +68,7 @@ import io.github.wilsonwan.whaleshark.protocol.MISSION_EDITS
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.OtherServerException
+import io.github.wilsonwan.whaleshark.protocol.PORT_FAMILY
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_PLACES
@@ -184,6 +185,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         IMAGE_READ,
         SESSION_PORTS,
         PORT_STREAMS,
+        PORT_FAMILY,
         SCHEDULES,
         AUTOMATION_NOTICES,
         MISSIONS,

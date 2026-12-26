@@ -73,6 +73,7 @@ export const forgeComparisonFeature = "forge-comparison";
 export const forgeConfirmationFeature = "forge-confirmation";
 export const forgeRevertFeature = "github-revert";
 export const keptFiltersFeature = "kept-filters";
+export const portForwardFamilyFeature = "portForwardFamily";
 export const phoneDoorFeature = "phoneDoor";
 export const noFolderFeature = "no-folder";
 export const newFolderFeature = "new-folder";
@@ -359,6 +360,7 @@ export const serverFeatures: readonly string[] = [
   agentDesktopsFeature,
   "dictation",
   "portForwardStreams",
+  portForwardFamilyFeature,
   "schedule-checks",
   "clientRequests",
   "browserActions",

@@ -14,6 +14,10 @@ function windowTerminals(source: TerminalSource) {
   const selections = new Map<string, Selection>();
   return {
     source,
+    stop() {
+      for (const selection of selections.values())
+        for (const queue of selection.inputs?.values() ?? []) queue.stop();
+    },
     selection(key: string) {
       let selected = selections.get(key);
       if (!selected) {
@@ -48,6 +52,7 @@ export function TerminalProvider({
   useLayoutEffect(() => {
     current = value;
     return () => {
+      value.stop();
       current = undefined;
     };
   }, [value]);

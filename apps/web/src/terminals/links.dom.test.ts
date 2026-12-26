@@ -103,7 +103,7 @@ test("loopback addresses stay in the session and never fall through to an outsid
     const [link] = await links(text, open);
     link!.activate(click, text);
     expect(open.local).toHaveBeenCalledWith(
-      new URL(host === "[::1]" ? text : "http://127.0.0.1:5173/cart?a=1#top"),
+      new URL(host === "0.0.0.0" ? "http://localhost:5173/cart?a=1#top" : text),
     );
     expect(await links(text, { ...open, local: undefined })).toEqual([]);
   }
@@ -128,5 +128,5 @@ test("an OSC link shows its destination and uses Command on Mac, with the same a
   handler.activate(command, url, range);
   expect(open.external).toHaveBeenCalledWith(url);
   handler.activate(command, "https://localhost/test", range);
-  expect(open.local).toHaveBeenCalledWith(new URL("https://127.0.0.1/test"));
+  expect(open.local).toHaveBeenCalledWith(new URL("https://localhost/test"));
 });

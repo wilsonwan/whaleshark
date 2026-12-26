@@ -57,6 +57,7 @@ interface MachineLink {
         connection: MachineState.Connected,
         session: String,
         port: Int,
+        family: Int?,
     ): PortStream = throw NotConnectedException()
 
     suspend fun call(method: String, params: JsonObject): JsonObject
@@ -91,7 +92,8 @@ class ConnectionLink(private val machine: MachineConnection) : MachineLink {
         connection: MachineState.Connected,
         session: String,
         port: Int,
-    ) = machine.openPort(connection, session, port)
+        family: Int?,
+    ) = machine.openPort(connection, session, port, family)
 
     override suspend fun call(method: String, params: JsonObject) = machine.call(method, params)
 

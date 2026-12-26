@@ -229,7 +229,7 @@ test("the desktop reader rejects malformed records, revisions, actions and mixed
   const both = {
     ...snapshot,
     windows: false,
-    rows: [row, { ...row, id: 2, local: 42369, ipv6: true }],
+    rows: [row, { ...row, id: 2, local: 42369, family: 6 }],
   };
   request.mockResolvedValueOnce(both);
   expect(await browser.list(target)).toEqual(both);
@@ -1036,7 +1036,12 @@ test("a terminal address waits for its session's forward and keeps the rest of t
   const controller = new AbortController();
   const loading = forwardAddress(browser, target, 1, url, controller.signal);
   await waitFor(() => expect(browser.list).toHaveBeenCalledWith(target));
-  expect(browser.act).toHaveBeenCalledWith(target, { action: "create", remote: 80, connection: 1 });
+  expect(browser.act).toHaveBeenCalledWith(target, {
+    action: "create",
+    remote: 80,
+    connection: 1,
+    family: 4,
+  });
   change();
   expect(await loading).toBe("http://127.0.0.1:42368/cart?a=1#top");
   expect(off).toHaveBeenCalledOnce();

@@ -325,6 +325,44 @@ class TerminalScreenTest : ShellFixture() {
     }
 
     @Test
+    fun anExitedTerminalStopsReceivingThePasteWhileAnotherIsShown() = runTest {
+        enter {
+            add("a", "Terminal 1")
+            add("b", "Terminal 2")
+        }
+        val hold = fake.hold("terminals.input")
+        compose.runOnIdle { drawing.type("a".repeat(100_000)) }
+        settle()
+        tap("terminal-b")
+        settle()
+        terminals.exited("a", 0)
+        settle()
+        hold.complete(Unit)
+        settle()
+        assertEquals(65_536, typed.single().length)
+    }
+
+    @Test
+    fun switchingTabsFinishesThePasteInTheFirstTerminal() = runTest {
+        enter {
+            add("a", "Terminal 1")
+            add("b", "Terminal 2")
+        }
+        val hold = fake.hold("terminals.input")
+        val text = "a".repeat(100_000)
+        copy(text)
+        choose("terminal-paste")
+        settle()
+        assertEquals(65_536, typed.single().length)
+        tap("terminal-b")
+        settle()
+        hold.complete(Unit)
+        settle()
+        assertEquals(listOf("a", "a"), fake.sent("terminals.input", "terminal"))
+        assertEquals(text, typed.joinToString(""))
+    }
+
+    @Test
     fun aPasteOfSeveralLinesAsksFirst() = runTest {
         enter()
         copy("ls -a")

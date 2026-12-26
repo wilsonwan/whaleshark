@@ -23,6 +23,7 @@ const open = z.strictObject({
   stream,
   session: entityIdSchema,
   port: z.int().min(1).max(65535),
+  family: z.literal([4, 6]).optional(),
 });
 /** Leads to the SSH server that Whaleshark set up for phones, and to no other port. */
 const openPhones = z.strictObject({ type: z.literal("open-phones"), stream });

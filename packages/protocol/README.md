@@ -2633,7 +2633,7 @@ A reading:
 
 After compatible hellos, both peers must announce `portForwardStreams` before either sends a stream frame. The server announces it even when forwarding is off. A client opts in with `ClientOptions.portForwardStreams` and `unsentBytes` before opening the connection. Call `drained()` on write progress. A client with an older peer continues to use ordinary messages and transfers.
 
-Each call to `openPortForward(session, port, endpoint)` takes the next stream number on this connection. Numbers increase from 1 through 4,294,967,295, including refused opens. They never wrap. The handle supplies a result promise and a reset function. Reset cancels a pending result.
+Each call to `openPortForward(session, port, endpoint, family?)` takes the next stream number on this connection. Numbers increase from 1 through 4,294,967,295, including refused opens. They never wrap. The handle supplies a result promise and a reset function. Reset cancels a pending result.
 
 Kind `0x03` carries one UTF-8 JSON object of at most 2,048 bytes. Every object has `type` and `stream`. Only the fields below may follow.
 
@@ -2652,7 +2652,7 @@ Each direction starts with 64 KiB of credit per stream. Of the 256 KiB connectio
 
 A stream to a computer has 256 KiB of credit of its own in each direction, and takes nothing from this budget. A session's port and a computer are never slowed by each other's reader.
 
-Only an open for an active, unarchived session on this machine can connect to `127.0.0.1`, or to `::1` where nothing listens on that. The server allows 10 seconds to connect and counts connecting and closing sockets toward the limits of 16 per session and 64 per server. Archive, disabling forwarding, or losing the connection ends the affected streams. They do not resume. Stopping a turn leaves the session and its forwards in place.
+An open requires an active, unarchived session on this machine. With `portForwardFamily` on both sides, an explicit address sends `family` in `open`. A value of 4 connects only to `127.0.0.1` and 6 only to `::1`. Clients decline these links on older servers. Without the field the server tries `127.0.0.1` and falls back to `::1`. The server allows 10 seconds to connect and counts connecting and closing sockets toward the limits of 16 per session and 64 per server. Archive, disabling forwarding, or losing the connection ends the affected streams. They do not resume. Stopping a turn leaves the session and its forwards in place.
 
 ### The ports of a session
 

@@ -46,6 +46,7 @@ import {
   cancelUploadFeature,
   compatible,
   featuresInUse,
+  portForwardFamilyFeature,
   phoneDoorFeature,
   protocolMajor,
   supportedFeatures,
@@ -240,7 +241,13 @@ export class ClientConnection {
       type: "hello",
       protocol: protocolMajor,
       features: this.#streams
-        ? [...supportedFeatures, "portForwardStreams", phoneDoorFeature, hubReachFeature]
+        ? [
+            ...supportedFeatures,
+            "portForwardStreams",
+            portForwardFamilyFeature,
+            phoneDoorFeature,
+            hubReachFeature,
+          ]
         : [...supportedFeatures],
       app: { name: options.app.name, version: options.app.version },
     };
@@ -307,10 +314,17 @@ export class ClientConnection {
     return this.#opened && !this.#end && this.#features.includes("portForwardStreams");
   }
 
-  openPortForward(session: string, port: number, endpoint: ForwardEndpoint): ForwardHandle {
+  openPortForward(
+    session: string,
+    port: number,
+    endpoint: ForwardEndpoint,
+    family?: 4 | 6,
+  ): ForwardHandle {
     if (!this.#agreed() || !this.#streams)
       throw new Error("Port forward streams were not negotiated");
-    return this.#streams.open({ type: "open", session, port }, endpoint);
+    if (family && !this.#features.includes(portForwardFamilyFeature))
+      throw new Error("Port forwarding by address family was not negotiated");
+    return this.#streams.open({ type: "open", session, port, ...(family && { family }) }, endpoint);
   }
 
   /** Calls a method and resolves with its result, or rejects with a CallError. */

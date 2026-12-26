@@ -19,7 +19,7 @@ class BrowserAddressTest {
                 "http://localhost:3000?a" to here("localhost", 3000, "/?a"),
                 "127.0.0.1:8080/x" to here("127.0.0.1", 8080, "/x"),
                 "http://0.0.0.0:8000/" to here("localhost", 8000),
-                "[::1]:4000" to here("localhost", 4000),
+                "[::1]:4000" to here("[::1]", 4000),
             )) assertEquals(text, expected, webAddress(text))
         assertEquals("localhost:5173", here("localhost", 5173).shown)
         assertEquals("http://localhost:5173/", here("localhost", 5173).url)

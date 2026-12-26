@@ -29,6 +29,7 @@ function setup(browserPreview = false) {
           throw new Error("Unexpected browser read");
         }
       : undefined,
+    portForwardStreams: browserPreview ? { schedule: queueMicrotask } : undefined,
     unsentBytes: browserPreview ? () => 0 : undefined,
     app: { name: "test-client", version: "1.2.3" },
     write(bytes) {
@@ -190,7 +191,16 @@ describe("client connection", () => {
           "agent-updates",
           "archive-after-merge",
           "reset-id",
-          ...(preview ? ["clientRequests", "browserPreview"] : []),
+          ...(preview
+            ? [
+                "portForwardStreams",
+                "portForwardFamily",
+                "phoneDoor",
+                "hub-reach",
+                "clientRequests",
+                "browserPreview",
+              ]
+            : []),
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

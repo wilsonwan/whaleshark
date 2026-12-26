@@ -437,8 +437,71 @@ async function serverPane() {
     });
   const params = (method: string) =>
     fake.requests.filter((r) => r.method === method).map((r) => r.params);
-  return { ...app, ...fake, change, attach, frame, list, replyLists, params };
+  return { ...app, ...fake, change, attach, frame, list, replyLists, params, listeners };
 }
+
+test.each([
+  "switch",
+  "hide",
+  "hide and exit",
+  "hide and disconnect",
+  "return",
+  "exit",
+  "remove",
+  "disconnect",
+])("a pending bracketed paste on %s", async (action) => {
+  const f = await serverPane();
+  await f.attach("\x1b[?2004h");
+  const second = record({ id: "t2", name: "Terminal 2" });
+  const changed = (terminal: ReturnType<typeof record>) =>
+    act(() =>
+      f.emit({
+        kind: "event",
+        name: "terminals.changed",
+        connection: 1,
+        data: { terminal },
+      }),
+    );
+  changed(second);
+  const text = "x".repeat(100000);
+  fireEvent.paste(input(), { clipboardData: { getData: () => text } });
+  const paste = "\x1b[200~" + text + "\x1b[201~";
+  expect(f.params("terminals.input")).toEqual([{ terminal: "t1", data: paste.slice(0, 65536) }]);
+  await f.user.click(tab("Terminal 2"));
+  if (action === "return") {
+    await act(async () =>
+      f.replyTo("terminals.attach", result({ terminal: second, offset: 0, snapshotBytes: 0 })),
+    );
+    await ready(second.name);
+    await f.user.click(tab("Terminal 1"));
+    await f.attach("");
+    fireEvent.input(input(), { data: "!", inputType: "insertText" });
+  }
+  if (action === "remove")
+    act(() =>
+      f.emit({
+        kind: "event",
+        name: "terminals.removed",
+        connection: 1,
+        data: { terminal: "t1" },
+      }),
+    );
+  if (action.startsWith("hide")) await f.user.click(toggle());
+  const watching = f.listeners.size;
+  if (action.endsWith("exit"))
+    changed(record({ state: "exited", exit: { code: 0, signal: null } }));
+  if (action.endsWith("disconnect")) await f.change(0);
+  await act(async () => f.replyTo("terminals.input", result({})));
+  expect(f.params("terminals.input")).toEqual(
+    action === "switch" || action === "hide" || action === "return"
+      ? [{ terminal: "t1", data: paste.slice(65536) + (action === "return" ? "!" : "") }]
+      : [],
+  );
+  if (action === "hide") {
+    await act(async () => f.replyTo("terminals.input", result({})));
+    expect(f.listeners.size).toBe(watching - 1);
+  }
+});
 
 test("xterm consumes split UTF-8 and escapes, never opens links or reads the clipboard from output, and pastes once", async () => {
   const f = await serverPane();
@@ -695,12 +758,14 @@ test("a terminal start failure checks the session folder before offering the pic
 
 test.each([
   { machine: "000000000001", session: "s01", port: 42001 },
+  { machine: "000000000001", session: "s01", port: 42001, host: "127.0.0.1" },
+  { machine: "000000000001", session: "s01", port: 42001, host: "localhost" },
   { machine: "local", session: "s07", port: 5173 },
   { machine: "000000000001", session: "s01", port: null, managed: false },
   { machine: "000000000001", session: "s01", port: null, managed: true },
 ])(
   "the terminal shows the OSC address and loads it in the session on $machine",
-  async ({ machine, session, port, managed }) => {
+  async ({ machine, session, port, managed, host = "[::1]" }) => {
     const { Terminal } = await import("@xterm/xterm");
     const opened = vi.spyOn(Terminal.prototype, "open");
     const { createWorkspace, showView } = await import("../test/app");
@@ -739,7 +804,7 @@ test.each([
     const terminal = opened.mock.contexts.at(-1) as InstanceType<typeof Terminal>;
     const handler = terminal.options.linkHandler!;
     const range = { start: { x: 1, y: 1 }, end: { x: 4, y: 1 } };
-    const url = "http://[::1]:5173/test?p=1#top";
+    const url = `http://${host}:5173/test?p=1#top`;
     const event = new MouseEvent("mouseup", { ctrlKey: true });
     act(() => handler.hover!(event, url, range));
     expect(screen.getByRole("tooltip").textContent).toContain(url);
@@ -763,7 +828,7 @@ test.each([
         connection: 1,
         action: "create",
         remote: 5173,
-        ipv6: true,
+        ...(host !== "localhost" && { family: host === "[::1]" ? 6 : 4 }),
       });
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith({

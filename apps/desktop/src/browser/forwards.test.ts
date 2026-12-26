@@ -399,6 +399,26 @@ test("idle archive, gaps, stale snapshots and withdrawal invalidate outstanding 
   expect((await f.list()).rows).toEqual([]);
 });
 
+test.each([4, 6])(
+  "a server forward keeps IPv%s separate from automatic forwarding",
+  async (family) => {
+    const f = await fixture(true, false, ["portForwardStreams", "portForwardFamily"]);
+    const id = await f.request({ ...create, family });
+    await f.client();
+    await vi.waitFor(() =>
+      expect(f.receive()).toEqual([{ type: "open", stream: 1, session: "s/1", port: 80, family }]),
+    );
+    expect(await f.request(create)).not.toBe(id);
+  },
+);
+
+test("an older server can still forward a port but cannot choose for explicit addresses", async () => {
+  const f = await fixture(true, true);
+  expect(await f.request({ ...create, family: 4 })).toBeUndefined();
+  expect(await f.request({ ...create, family: 6 })).toBeUndefined();
+  expect(await f.request(create)).toBeDefined();
+});
+
 test("on Linux the server connects to the port where the app's own key allows no forwarding", async () => {
   const f = await fixture(false, false, undefined, undefined, true);
   await f.request(create);
@@ -1363,17 +1383,17 @@ test.each([true, false])(
 test("SSH sends IPv6 loopback to the multiplex client and keeps IPv4 on a separate listener", async () => {
   const f = await fixture(false);
   writeFileSync(f.control, "");
-  const id = await f.request({ ...create, ipv6: true });
+  const id = await f.request({ ...create, family: 6 });
   expect(id).toBeDefined();
   await f.client();
   const { args } = f.spawned[1]!;
   expect(args.slice(args.indexOf("-W"), args.indexOf("-W") + 2)).toEqual(["-W", "[::1]:80"]);
   expect(await f.request(create)).not.toBe(id);
-  expect(await f.request({ ...create, ipv6: true })).toBe(id);
+  expect(await f.request({ ...create, family: 6 })).toBe(id);
   const { rows } = await f.list();
   expect(rows).toHaveLength(2);
   const first = rows[0]!;
-  expect(first.ipv6).toBe(true);
+  expect(first.family).toBe(6);
   await f.request({ ...target, action: "open", id, generation: first.generation });
   expect(f.open).toHaveBeenCalledWith(target, 1, "http://127.0.0.1:" + first.local);
 });

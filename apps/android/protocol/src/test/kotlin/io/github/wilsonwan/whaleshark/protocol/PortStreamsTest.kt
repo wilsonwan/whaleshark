@@ -65,6 +65,20 @@ class PortStreamsTest {
     }
 
     @Test
+    fun explicitLinksRequestOnlyTheirOwnFamily() = runTest {
+        for ((index, family) in listOf(4, 6).withIndex()) {
+            backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                streams.open("s", 5173, family = family)
+            }
+            val id = index + 1
+            assertEquals(
+                """{"type":"open","stream":$id,"session":"s","port":5173,"family":$family}""",
+                controls.last(),
+            )
+        }
+    }
+
+    @Test
     fun aStreamCarriesBytesBothWaysAndGivesBackWhatWasTaken() = runTest {
         val stream = opened()
         assertEquals("""{"type":"open","stream":1,"session":"s","port":5173}""", controls.single())

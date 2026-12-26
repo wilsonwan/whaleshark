@@ -105,6 +105,7 @@ describe("hello and states", () => {
       features: [
         ...supportedFeatures,
         "portForwardStreams",
+        "portForwardFamily",
         "phoneDoor",
         "hub-reach",
         "clientRequests",
