@@ -6,6 +6,7 @@ import { skillsHandlers } from "./skills/handlers.ts";
 import { PortForwards } from "./port-forwards.ts";
 import {
   errorCode,
+  runningJob,
   fileViewsFeature,
   answerAttachmentsFeature,
   grownItemsFeature,
@@ -1230,8 +1231,7 @@ function serverHandlers(
     fail: parts.fail,
   });
   if (awake) {
-    const countJobs = () =>
-      awake.setJobs(terminals.list().some(({ job, state }) => job && state === "running"));
+    const countJobs = () => awake.setJobs(terminals.list().some(runningJob));
     terminals.watch(countJobs);
     countJobs();
   }

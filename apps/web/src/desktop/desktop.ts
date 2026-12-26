@@ -360,8 +360,8 @@ export interface DesktopSetup {
   */
   update(machine: string, now?: "now"): Promise<SetupReply>;
   /** Lets a waiting update go on at once. */
-  hurryUpdate(machine: string): Promise<SetupReply>;
-  cancelUpdate(machine: string): Promise<SetupReply>;
+  hurryUpdate(machine: string, updateId?: string): Promise<SetupReply>;
+  cancelUpdate(machine: string, updateId?: string): Promise<SetupReply>;
   /** Whether an update would stop something there now. Undefined when nobody can tell. */
   updateStops(machine: string): Promise<boolean | undefined>;
   cancelInstall(machine: string): Promise<SetupReply>;

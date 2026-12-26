@@ -218,6 +218,7 @@ export async function recover(
   store: UpdateStore,
   running: string,
   loaded: () => boolean,
+  refresh: () => string | void,
 ) {
   const { attempt } = store.read();
   if (!attempt) return "normal";
@@ -226,7 +227,7 @@ export async function recover(
     recorded(store, attempt);
     if (!loaded()) throw Error();
     forgetKept(image.path, image.uid);
-    removeReplaced(image, attempt);
+    if (!refresh()) removeReplaced(image, attempt);
     store.save({ attempt: undefined, installed: running });
     return "installed";
   }

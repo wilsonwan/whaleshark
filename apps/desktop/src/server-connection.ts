@@ -17,6 +17,7 @@ import {
   phoneDoorFeature,
   readTrace,
   recordFeature,
+  runningJob,
   type AppError,
   type AppWork,
   type ListedComputer,
@@ -192,6 +193,7 @@ export interface ServerConnectionOptions {
   noHelloMessage?: () => string;
   /** Whether an attempt itself starts the server there, so one that does not run yet is starting. */
   startsServer?: () => boolean;
+  jobsChanged?: () => void;
 }
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -199,6 +201,8 @@ type Timer = ReturnType<typeof setTimeout>;
 interface Attempt {
   kind: AttemptKind;
   browser: BrowserShares;
+  jobs?: Set<string>;
+  beforeList?: Set<string>;
   connecting: AppWork;
   step: AppWork;
   client: ClientConnection;
@@ -348,6 +352,22 @@ export class ServerConnection {
     const attempt = this.#attempt;
     if (attempt?.client.end || attempt?.carrier?.live === false) return;
     return attempt?.connection;
+  }
+
+  get jobsRunning() {
+    return !!this.#attempt?.jobs?.size;
+  }
+
+  async #watchJobs(attempt: Attempt) {
+    const jobs = (attempt.jobs = new Set<string>());
+    const changed = (attempt.beforeList = new Set<string>());
+    const reply = await this.#request("terminals.list", { watch: true });
+    attempt.beforeList = undefined;
+    if (this.#attempt !== attempt || reply.outcome !== "result") return;
+    for (const terminal of (reply.result as Result<"terminals.list">).terminals) {
+      if (!changed.has(terminal.id) && runningJob(terminal)) jobs.add(terminal.id);
+    }
+    this.#options.jobsChanged?.();
   }
 
   get browserPreview() {
@@ -1012,6 +1032,7 @@ export class ServerConnection {
     this.pageReset();
     attempt.connection = connection;
     this.directory.reset(connection);
+    if (this.#options.jobsChanged) void this.#watchJobs(attempt);
     this.#connectedBefore = true;
     this.forgetStart();
     attempt.stableTimer = setTimeout(() => {
@@ -1143,6 +1164,17 @@ export class ServerConnection {
       for (const listener of this.#computerListeners) listener(event.data.computer);
     if (event.name === "phones.changed")
       for (const listener of this.#phoneListeners) listener(event.data.phones.length);
+    if (
+      attempt.jobs &&
+      (event.name === "terminals.changed" || event.name === "terminals.removed")
+    ) {
+      const terminal = event.data.terminal;
+      const id = typeof terminal === "string" ? terminal : terminal.id;
+      attempt.beforeList?.add(id);
+      if (typeof terminal !== "string" && runningJob(terminal)) attempt.jobs.add(id);
+      else attempt.jobs.delete(id);
+      this.#options.jobsChanged?.();
+    }
     if (!page) return;
     if (event.name === "devices.ended") attempt.transfers.delete(event.data.transfer);
     if (event.name === "terminals.resync" && attempt.transfers.get(event.data.transfer)?.detaching)

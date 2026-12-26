@@ -184,6 +184,7 @@ export class LinuxPhones {
   #door: Door;
   #showing = false;
   #count?: number;
+  #number?: number;
   #closed = false;
   #work: Promise<unknown> = Promise.resolve();
   #stop: (() => void)[];
@@ -204,13 +205,13 @@ export class LinuxPhones {
       log,
     });
     this.#stop = [
-      connection.onStateChange(() => void this.#connection()),
+      connection.onStateChange((state) => void this.#connection(state)),
       connection.onPhones((count) => {
         this.#count = count;
         this.#settle();
       }),
     ];
-    void this.#connection();
+    void this.#connection(connection.state);
   }
 
   onChange(listener: (state: PhonesState) => void): () => void {
@@ -239,18 +240,21 @@ export class LinuxPhones {
   }
 
   #connected(): boolean {
-    return this.#options.connection.state.state === "connected";
+    return this.#number !== undefined;
   }
 
-  async #connection(): Promise<void> {
-    if (!this.#connected()) {
-      this.#count = undefined;
+  async #connection(state: ServerConnection["state"]): Promise<void> {
+    const number = state.state === "connected" ? state.connection : undefined;
+    if (number === this.#number) return;
+    this.#number = number;
+    this.#count = undefined;
+    if (number === undefined) {
       this.#settle();
       return;
     }
-    if (this.#count !== undefined || !this.#options.connection.openPhones) return;
+    if (!this.#options.connection.openPhones) return;
     const reply = await this.#options.connection.request("phones.subscribe", {});
-    if (this.#closed || reply.outcome !== "result" || !this.#connected()) return;
+    if (this.#closed || reply.outcome !== "result" || this.#number !== number) return;
     this.#count ??= (reply.result as { phones: unknown[] }).phones.length;
     this.#settle();
   }
@@ -285,7 +289,9 @@ export class LinuxPhones {
       this.#door.close();
       this.#show({ problem: undefined, renew: undefined });
     }
-    this.#queue(() => this.#apply()).catch((error: unknown) =>
+    const number = this.#number;
+    if (number === undefined) return;
+    this.#queue(() => this.#apply(number)).catch((error: unknown) =>
       this.#options.log(`The door for phones could not be set right: ${String(error)}`),
     );
   }
@@ -298,15 +304,18 @@ export class LinuxPhones {
     this.#settle();
   }
 
-  async #apply(): Promise<void> {
+  async #apply(number = this.#number): Promise<void> {
+    if (number !== this.#number) return;
     if (!this.#wanted()) {
       if (this.#count === 0) await this.#tellDoor();
       if (this.#count === 0 && !this.#showing && this.#installed()) await this.#remove();
       return;
     }
     const facts = await this.#read();
-    if (!this.#wanted() || (!facts && this.#door.state === "open")) return;
+    if (number !== this.#number || !this.#wanted() || (!facts && this.#door.state === "open"))
+      return;
     const problem = await this.#openWith(facts);
+    if (number !== this.#number) return;
     this.#show({ problem, renew: facts && isMoved(facts) ? this.#renewal(facts) : undefined });
     await this.#tellDoor(facts);
   }

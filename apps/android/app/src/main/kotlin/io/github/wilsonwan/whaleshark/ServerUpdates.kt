@@ -33,9 +33,12 @@ internal interface ServerUpdates {
     /** The one press. With [now] it does not wait until nothing runs there. */
     fun update(now: Boolean = false)
 
-    fun updateNow(interrupt: Set<String> = emptySet())
+    fun updateNow(
+        interrupt: Set<String> = emptySet(),
+        updateId: String? = (stage.value as? UpdateStage.Waiting)?.updateId,
+    )
 
-    fun cancel()
+    fun cancel(updateId: String? = (stage.value as? UpdateStage.Waiting)?.updateId)
 
     /** Whether something runs there that an update stops, or null when nobody can tell. */
     suspend fun busy(): Boolean?
@@ -46,9 +49,9 @@ internal object NoServerUpdates : ServerUpdates {
 
     override fun update(now: Boolean) = Unit
 
-    override fun updateNow(interrupt: Set<String>) = Unit
+    override fun updateNow(interrupt: Set<String>, updateId: String?) = Unit
 
-    override fun cancel() = Unit
+    override fun cancel(updateId: String?) = Unit
 
     override suspend fun busy(): Boolean? = null
 }
@@ -63,12 +66,12 @@ internal class MachineServerUpdates(
         scope.launch { update.update(now) }
     }
 
-    override fun updateNow(interrupt: Set<String>) {
-        scope.launch { update.updateNow(interrupt) }
+    override fun updateNow(interrupt: Set<String>, updateId: String?) {
+        scope.launch { update.updateNow(interrupt, updateId) }
     }
 
-    override fun cancel() {
-        scope.launch { update.cancel() }
+    override fun cancel(updateId: String?) {
+        scope.launch { update.cancel(updateId) }
     }
 
     override suspend fun busy() = update.busy()
@@ -172,25 +175,26 @@ internal fun UpdateDetails(machine: Machine) {
         KeepAwake()
         Text("Keep the app open.", style = MaterialTheme.typography.bodyMedium)
     }
-    if (stage is UpdateStage.Waiting) WaitingUpdate(machine)
+    if (stage is UpdateStage.Waiting) key(stage.updateId) { WaitingUpdate(machine, stage.updateId) }
 }
 
 @Composable
-private fun WaitingUpdate(machine: Machine) {
+private fun WaitingUpdate(machine: Machine, updateId: String?) {
     val updates = machine.updates
     val scope = rememberCoroutineScope()
     var asking by remember(updates) { mutableStateOf<Map<String, EntityData.Session>?>(null) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Action("Update now", "server-now-${machine.entry.id}") {
             scope.launch {
-                if (updates.busy() == false) updates.updateNow() else asking = machine.working()
+                if (updates.busy() == false) updates.updateNow(updateId = updateId)
+                else asking = machine.working()
             }
         }
-        Action("Cancel", "server-cancel-${machine.entry.id}") { updates.cancel() }
+        Action("Cancel", "server-cancel-${machine.entry.id}") { updates.cancel(updateId) }
     }
     asking?.let { working ->
         AskToStop(whatStops(machine.name, working.values.toList()), { asking = null }) {
-            updates.updateNow(interrupt = working.keys)
+            updates.updateNow(working.keys, updateId)
         }
     }
 }

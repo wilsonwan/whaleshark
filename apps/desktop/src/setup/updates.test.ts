@@ -342,7 +342,12 @@ test("one press leaves the update to the computer, and the new server ends it", 
   await one.pass();
   expect((await pressed).ok).toBe(true);
   expect(computer.handed).toEqual([byPerson]);
-  expect(one.stage()).toEqual({ state: "waiting", busy: false, keepOpen: false });
+  expect(one.stage()).toEqual({
+    state: "waiting",
+    busy: false,
+    keepOpen: false,
+    updateId: "aaaaaaaaaaa1",
+  });
   computer.tell("install");
   await one.pass(3_000);
   expect(one.stage()).toEqual({ state: "updating", keepOpen: false });
@@ -437,6 +442,49 @@ test("a check that ends after Disconnect cannot reconnect the computer", async (
   expect(one.connections()).toBe(connections);
 });
 
+test.each(["hurryUpdate", "cancelUpdate"] as const)(
+  "%s leaves a replacement alone when a check finishes after the press",
+  async (action) => {
+    const computer = new Computer("1.0.0");
+    const one = await opened(computer);
+    await one.answers();
+    void one.press();
+    await one.pass();
+    expect(one.stage()?.state).toBe("waiting");
+    let release!: () => void;
+    const check = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    computer.holdProbe.mockReturnValueOnce(check);
+    await one.pass(10_000);
+    expect(computer.holdProbe).toHaveReturnedWith(check);
+    const pressed = one.updates.invoke(action, one.id);
+    computer.update = "bbbbbbbbbbbb person wait 2.0.0";
+    release();
+    await one.pass();
+    expect(computer.asked).toEqual([]);
+    expect(await pressed).toMatchObject({ ok: false });
+  },
+);
+
+test("confirmation after a completed check cannot hurry the replacement", async () => {
+  const computer = new Computer("1.0.0");
+  computer.update = "aaaaaaaaaaaa person wait 2.0.0";
+  const one = await opened(computer);
+  await one.answers({ tells: { busy: true } });
+  one.does("working");
+  const shown = one.stage();
+  if (shown?.state !== "waiting") throw Error();
+  expect(await stops(one)).toEqual({ ok: true, busy: true });
+  computer.update = "bbbbbbbbbbbb person wait 2.0.0";
+  await one.pass(65_000);
+  const pressed = one.updates.invoke("hurryUpdate", one.id, shown.updateId);
+  await one.pass();
+  expect(computer.asked).toEqual([]);
+  expect(await pressed).toMatchObject({ ok: false });
+  expect(one.stage()).toMatchObject({ updateId: "bbbbbbbbbbbb" });
+});
+
 test("while something runs there it waits, and can be hurried or cancelled", async () => {
   const computer = new Computer("1.0.0");
   const one = await opened(computer);
@@ -444,7 +492,12 @@ test("while something runs there it waits, and can be hurried or cancelled", asy
   one.does("working");
   void one.press();
   await one.pass();
-  expect(one.stage()).toEqual({ state: "waiting", busy: true, keepOpen: false });
+  expect(one.stage()).toEqual({
+    state: "waiting",
+    busy: true,
+    keepOpen: false,
+    updateId: "aaaaaaaaaaa1",
+  });
   expect(await stops(one)).toEqual({ ok: true, busy: true });
   void one.updates.invoke("cancelUpdate", one.id);
   await one.pass();
@@ -465,7 +518,12 @@ test("resumable agents and terminal work both count", async () => {
   one.does("working");
   void one.press();
   await one.pass();
-  expect(one.stage()).toEqual({ state: "waiting", busy: true, keepOpen: false });
+  expect(one.stage()).toEqual({
+    state: "waiting",
+    busy: true,
+    keepOpen: false,
+    updateId: "aaaaaaaaaaa1",
+  });
   expect(await stops(one)).toEqual({ ok: true, busy: true });
   const other = await opened(new Computer("1.0.0"));
   await other.answers({ features: [sessionsGoOnFeature], tells: { busy: true } });
@@ -486,7 +544,12 @@ test("work that begins while it waits is told on the row", async () => {
   await one.pass();
   one.does("working");
   await one.pass();
-  expect(one.stage()).toEqual({ state: "waiting", busy: true, keepOpen: false });
+  expect(one.stage()).toEqual({
+    state: "waiting",
+    busy: true,
+    keepOpen: false,
+    updateId: "aaaaaaaaaaa1",
+  });
 });
 
 test("a download stays in preparation until the wait and restart follow", async () => {
@@ -512,7 +575,12 @@ test("an update that was left there shows in an app that opens later", async () 
   computer.update = "aaaaaaaaaaaa person wait 2.0.0";
   const one = await opened(computer);
   await one.answers();
-  expect(one.stage()).toEqual({ state: "waiting", busy: false, keepOpen: false });
+  expect(one.stage()).toEqual({
+    state: "waiting",
+    busy: false,
+    keepOpen: false,
+    updateId: "aaaaaaaaaaaa",
+  });
   expect(computer.handed).toEqual([]);
 });
 
@@ -539,7 +607,13 @@ test("with the setting on, it is left there without a press, and only once", asy
   await one.answers({ byItself: true });
   await one.pass(130_000);
   expect(computer.handed).toEqual([alone]);
-  expect(one.stage()).toEqual({ state: "waiting", automatic: true, busy: false, keepOpen: false });
+  expect(one.stage()).toEqual({
+    state: "waiting",
+    automatic: true,
+    busy: false,
+    keepOpen: false,
+    updateId: "aaaaaaaaaaa1",
+  });
 });
 
 test.each([
@@ -579,6 +653,7 @@ test("an older app leaves a newer server and a newer update alone", async () => 
     automatic: true,
     busy: false,
     keepOpen: false,
+    updateId: "aaaaaaaaaaa1",
   });
 });
 

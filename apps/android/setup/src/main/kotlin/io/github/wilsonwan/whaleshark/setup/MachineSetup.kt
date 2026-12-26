@@ -242,10 +242,11 @@ internal constructor(
     internal suspend fun handOver(person: Boolean, now: Boolean): Outcome =
         submit(Action.HAND_OVER, now = now, quiet = !person)
 
-    internal suspend fun cancelHanded(): Outcome = submit(Action.CANCEL_HANDED)
+    internal suspend fun cancelHanded(id: String?): Outcome =
+        submit(Action.CANCEL_HANDED, updateId = id)
 
-    internal suspend fun hurryHanded(interrupt: Set<String>): Outcome =
-        submit(Action.HURRY_HANDED, interrupt = interrupt)
+    internal suspend fun hurryHanded(interrupt: Set<String>, id: String?): Outcome =
+        submit(Action.HURRY_HANDED, interrupt = interrupt, updateId = id)
 
     internal suspend fun look(): Outcome = submit(Action.LOOK, quiet = true)
 
@@ -260,7 +261,10 @@ internal constructor(
         shown: SetupState.Ready? = null,
         quiet: Boolean = false,
         interrupt: Set<String> = emptySet(),
+        updateId: String? = null,
     ): Outcome {
+        if ((action == Action.HURRY_HANDED || action == Action.CANCEL_HANDED) && updateId == null)
+            return Outcome.Failure(CHANGED)
         while (!quiet) {
             val before =
                 synchronized(lock) {
@@ -273,6 +277,8 @@ internal constructor(
         val result =
             synchronized(lock) {
                 if (!scope.isActive) return Outcome.Cancelled
+                if (updateId != null && updateId != reading?.facts?.update?.id)
+                    return Outcome.Failure(CHANGED)
                 if (!person) return@synchronized requestProbe()
                 val wait = active?.wait
                 if (shown != null && shown.waitingUpdate !== wait?.id)

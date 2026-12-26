@@ -153,7 +153,15 @@ export function UpdateButton({ id, variant }: { id: string; variant?: ButtonVari
   );
 }
 
-function WaitingActions({ id, hurries }: { id: string; hurries: boolean }) {
+function WaitingActions({
+  id,
+  hurries,
+  updateId,
+}: {
+  id: string;
+  hurries: boolean;
+  updateId?: string;
+}) {
   const state = useMachines().machines.find((machine) => machine.id === id)?.state;
   const resumable = state?.state === "connected" && state.features.includes(sessionsGoOnFeature);
   const { setup } = useDesktop();
@@ -164,7 +172,7 @@ function WaitingActions({ id, hurries }: { id: string; hurries: boolean }) {
   if (!setup) return null;
   const act = async (change: "hurryUpdate" | "cancelUpdate") => {
     setProblem(undefined);
-    const reply = await setup[change](id);
+    const reply = await setup[change](id, updateId);
     if (!reply.ok) setProblem(reply.message);
   };
   const hurry = async () => {
@@ -243,7 +251,12 @@ export function UpdateState({
         <p className="whitespace-pre-line text-error wrap-anywhere">{stage.problem}</p>
       ) : null}
       {stage.state === "waiting" ? (
-        <WaitingActions id={id} hurries={!(stage.keepOpen && stage.busy)} />
+        <WaitingActions
+          key={stage.updateId}
+          updateId={stage.updateId}
+          id={id}
+          hurries={!(stage.keepOpen && stage.busy)}
+        />
       ) : null}
     </>
   );

@@ -183,6 +183,7 @@ describe("the list", () => {
     const stages = [
       { state: "older", asks: true },
       { state: "waiting", busy: true, keepOpen: false },
+      { state: "waiting", busy: true, keepOpen: false, automatic: true, updateId: "aaaaaaaaaaaa" },
       { state: "updating", keepOpen: true },
       { state: "updating", keepOpen: true, phase: "preparing" },
       { state: "updating", keepOpen: false, phase: "restarting" },

@@ -10,7 +10,7 @@ export type UpdateStage =
   /** With `asks`, nobody can tell whether something runs there, so the person has to say. */
   | { state: "older"; asks: boolean }
   /** Goes on when the work there is done. With `keepOpen`, only while the app is open. */
-  | { state: "waiting"; busy: boolean; keepOpen: boolean; automatic?: boolean }
+  | { state: "waiting"; busy: boolean; keepOpen: boolean; automatic?: boolean; updateId?: string }
   | { state: "updating"; keepOpen: boolean; phase?: "preparing" | "restarting" }
   | { state: "failed"; problem: string; asks: boolean };
 
@@ -105,6 +105,7 @@ class ServerUpdate {
                 this.#quiet?.connection !== state.connection ||
                 this.#quiet.id !== update.id)),
           keepOpen: false,
+          updateId: update.id,
           ...(update.by === "itself" && { automatic: true }),
         };
       if (update.state === "download")
@@ -356,7 +357,7 @@ export class ServerUpdates {
     ...args: unknown[]
   ): Promise<Reply & { busy?: boolean }> {
     const { setup } = this.#options;
-    const [now] = args;
+    const [argument] = args;
     if (
       action !== "update" &&
       action !== "hurryUpdate" &&
@@ -366,10 +367,18 @@ export class ServerUpdates {
       return setup.invoke(action, id, ...args);
     const server = typeof id === "string" ? this.#servers.get(id) : undefined;
     if (!server) return { ok: false, message: gone };
-    if (args.length > (action === "update" ? 1 : 0) || (now !== undefined && now !== "now"))
+    if (
+      args.length > (action === "updateStops" ? 0 : 1) ||
+      (action === "update" && argument !== undefined && argument !== "now")
+    )
       return { ok: false, message: "Invalid setup request." };
+    if ((action === "hurryUpdate" || action === "cancelUpdate") && args.length) {
+      const stage = server.stage;
+      if (stage?.state !== "waiting" || stage.updateId !== argument)
+        return { ok: false, message: "The waiting update changed. Check again." };
+    }
     if (action === "update") {
-      await server.press(now === "now");
+      await server.press(argument === "now");
       return { ok: true };
     }
     if (action === "hurryUpdate") return server.hurry();
