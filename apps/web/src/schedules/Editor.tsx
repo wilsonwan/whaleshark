@@ -99,6 +99,7 @@ export function Editor({
   save,
   cancel,
   disabled,
+  saving,
 }: {
   original?: Schedule;
   draft?: Draft;
@@ -108,6 +109,7 @@ export function Editor({
   save: (value: Definition) => void;
   cancel?: () => void;
   disabled: boolean;
+  saving?: boolean;
 }) {
   const source = useSource();
   const state = useOrderedFolders();
@@ -128,6 +130,7 @@ export function Editor({
   const start = initial?.kind === "new" ? initial : undefined;
   const [own, change] = useState<Written>(before ?? {});
   function edit(values: Written) {
+    if (saving) return;
     onTouch?.(values);
     change((before) => ({ ...before, ...values }));
   }
@@ -277,7 +280,7 @@ export function Editor({
   }
   const count = Array.from(prompt).length;
   return (
-    <div className="flex flex-col gap-5">
+    <fieldset disabled={saving} className="flex min-w-0 flex-col gap-5">
       <div className="flex flex-col gap-1.5">
         <textarea
           aria-label="Prompt"
@@ -551,6 +554,6 @@ export function Editor({
           Save
         </Button>
       </div>
-    </div>
+    </fieldset>
   );
 }

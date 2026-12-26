@@ -276,6 +276,35 @@ async function edit() {
   await data.reply();
   return data;
 }
+test.each(["create", "update"] as const)(
+  "the prompt stops accepting edits until schedules.%s replies",
+  async (method) => {
+    const { user, fake, requests } = await (method === "create" ? start() : edit());
+    if (method === "create") {
+      await user.click(rowOf());
+      await more(user, "Duplicate");
+    }
+    const prompt = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Prompt" });
+    fireEvent.change(prompt, { target: { value: "Check builds." } });
+    await user.click(button("Save"));
+    expect(requests().find((r) => r.method === `schedules.${method}`)?.params).toMatchObject({
+      prompt: "Check builds.",
+    });
+    await user.type(prompt, "!");
+    const displayed = prompt.value;
+    const schedule = {
+      ...sample,
+      id: method === "create" ? "c".repeat(22) : id,
+      prompt: "Check builds.",
+    };
+    await act(async () => {
+      fake.replyTo(`schedules.${method}`, result({ schedule }));
+      await flush();
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(displayed).toBe(schedule.prompt);
+  },
+);
 test("a change made elsewhere is said, and keeping mine writes only what I touched", async () => {
   const { user, fake, reply, requests } = await edit();
   await user.type(screen.getByLabelText("Name"), "r");
@@ -932,6 +961,38 @@ test("Last run failed shows only the automations whose last run failed", async (
   expect(screen.getByText("No automations match “zzz”.")).toBeTruthy();
 });
 
+async function twoAutomations() {
+  const other = "b".repeat(22);
+  const { source, fake } = await setup([summary(), summary(1, other)]);
+  const { user } = renderApp({ source });
+  open();
+  await act(async () => {
+    fake.replyTo("schedules.get", result({ schedule: sample }));
+    fake.replyTo("schedules.get", result({ schedule: { ...sample, id: other, name: "Nightly" } }));
+    await flush();
+  });
+  return { user, fake };
+}
+test("another copy can be edited but not saved while the first copy is saving", async () => {
+  const { user, fake } = await twoAutomations();
+  await user.click(rowOf());
+  await more(user, "Duplicate");
+  await user.click(button("Save"));
+  await user.keyboard("{Escape}");
+  await user.click(rowOf("Nightly"));
+  await more(user, "Duplicate");
+  const name = screen.getByLabelText("Name");
+  expect(button("Save")).toHaveProperty("disabled", true);
+  await user.type(name, "!");
+  expect(name).toHaveProperty("value", "Nightly (copy)!");
+  const copy = { ...sample, id: "c".repeat(22), name: "Review builds (copy)" };
+  await act(async () => {
+    fake.replyTo("schedules.create", result({ schedule: copy }));
+    await flush();
+  });
+  expect(button("Save")).toHaveProperty("disabled", false);
+  expect(screen.getByLabelText("Name")).toBe(name);
+});
 test("Duplicate opens the form with a switched off copy, and only Save makes it", async () => {
   const { user, fake, reply, requests } = await start();
   await user.click(rowOf());
@@ -978,15 +1039,7 @@ test("a right click offers what the details offer under More actions", async () 
   expect(requests().some((r) => r.method === "schedules.delete")).toBe(false);
 });
 test("the arrow keys move in the list, and back and forward go through the chosen ones", async () => {
-  const other = "b".repeat(22);
-  const { source, fake } = await setup([summary(), summary(1, other)]);
-  const { user } = renderApp({ source });
-  open();
-  await act(async () => {
-    fake.replyTo("schedules.get", result({ schedule: sample }));
-    fake.replyTo("schedules.get", result({ schedule: { ...sample, id: other, name: "Nightly" } }));
-    await flush();
-  });
+  const { user } = await twoAutomations();
   rowOf().focus();
   await user.keyboard("{ArrowDown}");
   expect(document.activeElement).toBe(rowOf("Nightly"));
