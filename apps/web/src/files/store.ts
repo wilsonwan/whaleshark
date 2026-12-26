@@ -1,6 +1,6 @@
 import type { Failure, Outcome } from "../sessions";
 import { OpenFile, lineHeight } from "./document";
-import { NamedFiles } from "./named";
+import { type LocatorState, NamedFiles } from "./named";
 import {
   validFindQuery,
   validQuery,
@@ -53,7 +53,8 @@ export class FilesStore {
   readonly source: FilesSource;
   readonly session: string;
   readonly #transfers: Transfers;
-  readonly named: NamedFiles;
+  readonly #names = new WeakMap<object, NamedFiles>();
+  readonly #locator: LocatorState = { connection: null };
   readonly folders = new Map<string, Folder>();
   readonly expanded = new Set<string>();
   active = "";
@@ -81,7 +82,14 @@ export class FilesStore {
     this.source = source;
     this.session = session;
     this.#transfers = transfers;
-    this.named = new NamedFiles((names) => source.locate(session, names));
+  }
+  namedFiles(reply: object) {
+    let files = this.#names.get(reply);
+    if (!files) {
+      files = new NamedFiles((names) => this.source.locate(this.session, names), this.#locator);
+      this.#names.set(reply, files);
+    }
+    return files;
   }
   subscribe = (listener: () => void) => {
     this.#listeners.add(listener);

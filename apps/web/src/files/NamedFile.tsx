@@ -4,16 +4,20 @@ import type { FileLinkProps } from "../markdown";
 import { folderOwner, useSource } from "../sessions";
 import { openFile, useFiles } from "./context";
 
-/** Words that open the file they name in the folder of `session`, or plain words without one. */
-export function NamedFile({ session, file, children }: FileLinkProps & { session: string }) {
+/** Words that open the file they name in the reply’s session folder, or plain words without one. */
+export function NamedFile({
+  reply,
+  file,
+  children,
+}: FileLinkProps & { reply: { session: string } }) {
   const source = useSource();
   const branch = useSyncExternalStore(source.subscribe, () => {
     const sessions = source.getState()?.sessions;
-    const row = sessions?.find((candidate) => candidate.id === session);
+    const row = sessions?.find((candidate) => candidate.id === reply.session);
     return row && folderOwner(row, sessions).worktree?.branch;
   });
-  const { store, connection } = useFiles(session, branch);
-  const { named } = store;
+  const { store, connection } = useFiles(reply.session, branch);
+  const named = store.namedFiles(reply);
   const path = useSyncExternalStore(
     named.subscribe,
     useCallback(() => named.pathOf(file.name), [named, file.name]),
