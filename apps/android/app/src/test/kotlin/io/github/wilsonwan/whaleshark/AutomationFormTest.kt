@@ -264,6 +264,27 @@ class AutomationFormTest : ShellFixture() {
     }
 
     @Test
+    fun theSwitchDoesNotHideAnUnseenRename() = runTest {
+        val fake = open()
+        edit("report")
+        type("automation-name", "Mine")
+        systemBack()
+        settle()
+        fake.schedules.edit("report", mapOf("name" to JsonPrimitive("Theirs")))
+        press("automation-on")
+        settle()
+        tap("automation-unsaved")
+        settle()
+        tag("automation-changed").assertExists()
+        tag("automation-save").assertIsNotEnabled()
+        tag("automation-name").assertTextContains("Mine")
+        tag("automation-form-on").performScrollTo().assertIsOff()
+        press("automation-take")
+        settle()
+        tag("automation-name").assertTextContains("Theirs")
+    }
+
+    @Test
     fun theSwitchOnThePageIsNoChangeMadeElsewhere() = runTest {
         open()
         edit("report")
