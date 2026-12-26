@@ -682,6 +682,7 @@ internal fun ShellScreen(shell: Shell) {
                         )
                     val frame = frameAt(place)
                     val latestFrame = rememberUpdatedState(frame)
+                    val latestSources = rememberUpdatedState(sources)
                     val starter =
                         starting?.sessions?.let { own ->
                             fun open() {
@@ -1528,7 +1529,7 @@ internal fun ShellScreen(shell: Shell) {
                                                             MissionsPlace(
                                                                 routeFrame,
                                                                 missions,
-                                                                sources,
+                                                                latestSources.value,
                                                                 missionActions,
                                                                 side,
                                                             )
@@ -1537,7 +1538,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                 route,
                                                                 wide,
                                                                 missions,
-                                                                sources,
+                                                                latestSources.value,
                                                                 missionActions,
                                                             )
                                                         route == "${Place.BOTS}" ->
