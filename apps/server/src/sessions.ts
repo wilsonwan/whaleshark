@@ -2823,7 +2823,7 @@ export class Sessions implements ToolSessions {
       if (now?.lost && now.lost.token !== confirmed) return { lost: now.lost };
       if (now) await this.#changeFiles(live, now);
       live.timeline.commit(() => {
-        this.#points.comeBack(session, wentBack.at);
+        this.#points.comeBack(session, wentBack.at, this);
         live.timeline.jump();
         const { state, title, ...head } = wentBack.session;
         const next = {

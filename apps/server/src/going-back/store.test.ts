@@ -122,7 +122,10 @@ test("undo keeps the keys of discarded messages until the project is removed", (
   const store = new PointStore(db);
   store.leave(session, 996);
   db.exec("UPDATE timeline_items SET seq = seq + 10 WHERE seq > 990");
-  store.comeBack(session, 1000);
+  store.comeBack(session, 1000, {
+    builds: { keptIds: () => undefined },
+    proofs: { missing: () => false },
+  });
   expect(store.hasLeft(session, "i991")).toBe(true);
   expect(store.hasLeft(session, "i992")).toBe(false);
   expect(store.hasLeft("s2", "i991")).toBe(false);

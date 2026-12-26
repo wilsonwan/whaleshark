@@ -1076,6 +1076,33 @@ export class SessionStore {
     };
   }
 
+  buildSessions(id: string): string[] {
+    return this.db
+      .prepare(`SELECT i.session_id FROM sessions s CROSS JOIN timeline_items i
+        ON i.session_id = s.id AND i.id = ?
+        WHERE json_extract(i.body, '$.build') = ? AND json_extract(i.body, '$.state') = 'ready'`)
+      .all(id, id)
+      .map((row) => String(row.session_id));
+  }
+
+  hasLeftBuild(id: string): boolean {
+    return (
+      this.db
+        .prepare(`SELECT 1 FROM left_items WHERE id = ?
+        AND json_extract(body, '$.build') = ? AND json_extract(body, '$.state') = 'ready'`)
+        .get(id, id) !== undefined
+    );
+  }
+
+  hasLeftProof(session: string, id: string): boolean {
+    return (
+      this.db
+        .prepare(`SELECT 1 FROM left_items WHERE session_id = ? AND id = ?
+        AND json_extract(body, '$.kind') = 'proof' AND json_extract(body, '$.state') = 'ready'`)
+        .get(session, id) !== undefined
+    );
+  }
+
   switchAgent(
     session: string,
     {
