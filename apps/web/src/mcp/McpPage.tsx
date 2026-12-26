@@ -1,3 +1,5 @@
+import { HubList } from "./HubList";
+import { useHubNow } from "../hub";
 import { useOrderedFolders } from "../folder-pins";
 import { useChanges, markLost } from "./changes";
 import { Transfers } from "./Transfers";
@@ -19,7 +21,7 @@ import { credentialLabel, credentials, signInProblem } from "./Credentials";
 import { definition } from "./definition";
 import { Offers } from "./Offers";
 import { HubServers, MovedLine, RanForOthers, SharedFromHere } from "./OnHub";
-import { useHubPlace, useServersBefore, type HubAdd } from "./place";
+import { useHubPlace, useServersBefore, type HubAdd, type LocalAdd } from "./place";
 import { Review, Text } from "./Review";
 import { stale, uncertain, unsupported, type Action, type Target } from "./source";
 import { ToHub } from "./ToHub";
@@ -33,6 +35,16 @@ export function McpPage() {
   const name = useMachineName();
   const connected = connection.source === "server" ? connection.state.machine : "local";
   const id = source.machineId ?? connected;
+  const hub = useHubNow();
+  if (hub?.used)
+    return (
+      <SettingsPageBody>
+        <HubList
+          key={hub.used}
+          render={(row, local) => <Machine id={row.id} name={row.name} local={local} />}
+        />
+      </SettingsPageBody>
+    );
   const exists = !source.forMachine || state?.machines.some((machine) => machine.id === id);
   return (
     <SettingsPageBody>
@@ -53,7 +65,7 @@ function OldServer({ name, id }: { name: string; id: string }) {
   );
 }
 
-function Machine({ name, id }: { name: string; id: string }) {
+function Machine({ name, id, local = false }: { local?: boolean; name: string; id: string }) {
   const source = useSource();
   const state = useSourceState();
   const connection = useConnection();
@@ -93,6 +105,7 @@ function Machine({ name, id }: { name: string; id: string }) {
           ? connection.state.connection
           : "sample"
       }
+      local={local}
       name={name}
       id={id}
       target={{ connection, directory: state.mcp }}
@@ -153,6 +166,7 @@ function ServerRow({
       <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 px-3.5 py-1.5">
         <button
           type="button"
+          id={isShared ? `shared-mcp-${row.id}` : undefined}
           aria-expanded={expanded}
           aria-controls={details}
           className="flex min-h-9 min-w-40 flex-1 items-center gap-2 text-left"
@@ -267,7 +281,17 @@ function ServerRow({
   );
 }
 
-function Servers({ name, id, target }: { name: string; id: string; target: Target }) {
+function Servers({
+  name,
+  id,
+  target,
+  local,
+}: {
+  local: boolean;
+  name: string;
+  id: string;
+  target: Target;
+}) {
   const source = useSource();
   const state = useOrderedFolders()!;
   const store = useChanges();
@@ -299,6 +323,7 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
   const { servers, switches } = target.directory;
   const place = useHubPlace(id, name);
   const before = useServersBefore(id);
+  const [expanded, expand] = useState(false);
   const [toHub, sendToHub] = useState<McpServer>();
   const canUseHub = place !== undefined && place.problem === undefined;
   function scope(selection: Selection) {
@@ -353,7 +378,21 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
     show("Added on the hub. Agents get it the next time they start.");
     return undefined;
   }
-  async function run(action: Action | HubAdd, signal: AbortSignal) {
+  async function run(action: Action | HubAdd | LocalAdd, signal: AbortSignal) {
+    if (action.method === "local") {
+      const { computer, params } = action;
+      const to = source.forMachine?.(computer.id);
+      if (!to?.changeMcp || !computer.mcp || !state.machines.includes(computer) || !canUseHub)
+        return stale;
+      const result = await to.changeMcp(
+        { connection: computer.connection, directory: computer.mcp },
+        { method: "mcp.add", params },
+      );
+      if (!result.ok) return result.failure.message;
+      forgetUnfinishedServer(source);
+      show(`Added only on ${computer.name}.`);
+      return;
+    }
     if (action.method === "hub.mcpAdd") return addToHub(action);
     const key = current?.selection.row?.id ?? "";
     if (
@@ -408,7 +447,16 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
         isShared={!!place?.isHub && !!place.hub.shared?.some((one) => one.server === id)}
         moved={
           place && (
-            <MovedLine place={place} server={row} remove={() => open({ kind: "remove", row })} />
+            <>
+              {local && canUseHub && !place.here?.moved.some((one) => one.server === id) && (
+                <div className="pl-9.5">
+                  <Button aria-label={`Move ${row.name} to the hub`} onClick={() => sendToHub(row)}>
+                    Move to the hub
+                  </Button>
+                </div>
+              )}
+              <MovedLine place={place} server={row} remove={() => open({ kind: "remove", row })} />
+            </>
           )
         }
         offers={
@@ -424,44 +472,54 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
             {place?.isHub && (
               <SharedFromHere place={place} server={row} share={() => sendToHub(row)} />
             )}
-            {canUseHub && !place.isHub && !place.here?.moved.some((one) => one.server === id) && (
-              <div>
-                <Button aria-label={`Move ${row.name} to the hub`} onClick={() => sendToHub(row)}>
-                  Move to the hub
-                </Button>
-              </div>
-            )}
           </>
         }
       />
     );
   }
+  const visible =
+    place?.isHub && place.hub.shared
+      ? servers.filter((row) => local !== !!place.hub.shared?.some((one) => one.server === row.id))
+      : servers;
   const full = servers.length >= maxMcpServers;
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="min-w-52 flex-1 text-small text-muted">
-          Extra tools for agents. Sign in once for all of them.
-        </p>
-        <div className="ml-auto flex items-center gap-2">
-          <Transfers
-            name={name}
-            id={id}
-            target={target}
-            disabled={disabled("", "mcp.add") || full}
-          />
-          <Button
-            variant="primary"
-            icon={<Plus aria-hidden />}
-            aria-label="Add a server"
-            disabled={disabled("", "mcp.add") || full}
-            onClick={() => open({ kind: "edit" })}
-          >
-            Add
-          </Button>
-        </div>
-      </div>
-      {full && <p>The list is full with {maxMcpServers} servers. Remove one to add another.</p>}
+      {!local && (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="min-w-52 flex-1 text-small text-muted">
+              {!place &&
+                "Extra tools for agents. Sign in once for all of them. A hub can hold MCP servers for all your computers."}
+            </p>
+            <div className="ml-auto flex items-center gap-2">
+              <Transfers
+                hub={place?.isHub ? place : undefined}
+                name={name}
+                id={id}
+                target={target}
+                disabled={disabled("", "mcp.add") || full}
+              />
+              <Button
+                variant="primary"
+                icon={<Plus aria-hidden />}
+                aria-label="Add a server"
+                disabled={disabled("", "mcp.add") || (full && !canUseHub)}
+                onClick={() => open({ kind: "edit" })}
+              >
+                Add
+              </Button>
+            </div>
+          </div>
+          {full && (
+            <p>
+              The list is full with {maxMcpServers} servers.{" "}
+              {canUseHub
+                ? "Choose another computer under More when adding."
+                : "Remove one to add another."}
+            </p>
+          )}
+        </>
+      )}
       {list.status === "loading" && <p>Loading agents…</p>}
       {list.status === "failed" && (
         <p role="alert">
@@ -483,7 +541,7 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
           )}
         </p>
       )}
-      {before && (
+      {before && (!place?.isHub || local) && (
         <RanForOthers
           names={before.servers.flatMap(
             (one) => servers.find((server) => server.id === one)?.name ?? [],
@@ -493,24 +551,36 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
           dismiss={before.dismiss}
         />
       )}
-      {place && !place.isHub && (
-        <HubServers
-          place={place}
-          directory={target.directory}
-          projects={projects}
-          agents={agents}
-        />
+      {(!local || visible.length > 0) && (
+        <SettingsGroup label="Servers" {...(local && { title: inSentence(name) })}>
+          {visible.length ? (
+            visible.map(server)
+          ) : (
+            <p className="px-3.5 py-1.5 text-muted">No servers yet.</p>
+          )}
+        </SettingsGroup>
       )}
-      <SettingsGroup
-        label="Servers"
-        {...(place && !place.isHub && { title: `Only on ${inSentence(name)}` })}
-      >
-        {servers.length ? (
-          servers.map(server)
-        ) : (
-          <p className="px-3.5 py-1.5 text-muted">No servers yet.</p>
+      {place &&
+        !place.isHub &&
+        (!place.problem ||
+          !!place.here?.servers.length ||
+          place.outdated === place.computer.id) && (
+          <>
+            {!place.problem && (
+              <Button aria-expanded={expanded} onClick={() => expand(!expanded)}>
+                Use on {inSentence(name)}
+              </Button>
+            )}
+            {(expanded || place.problem) && (
+              <HubServers
+                place={place}
+                directory={target.directory}
+                projects={projects}
+                agents={agents}
+              />
+            )}
+          </>
         )}
-      </SettingsGroup>
       {current && (
         <Actions
           selection={current.selection}

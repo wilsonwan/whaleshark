@@ -109,26 +109,190 @@ private fun Sharing(book: HubMcpBook, place: McpHub, shared: SharedMcp) {
     LastUsed(place, shared)
 }
 
-/** The servers of the hub, on a computer that joined it. */
+private class Inventory(
+    val machine: Machine,
+    val place: McpHub?,
+    val servers: List<McpServer>,
+    val connected: Boolean,
+)
+
 @Composable
-internal fun OnTheHub(
-    place: McpHub,
-    own: List<McpServer>,
-    connected: Boolean,
-    open: (String) -> Unit,
+internal fun HubList(
+    owner: HubOwner,
+    used: String,
+    machines: List<Machine>,
+    back: (() -> Unit)?,
+    open: (Machine, String) -> Unit,
 ) {
-    val rows = place.rows(own)
-    Group("On the hub", "Run on ${place.hub.name}")
-    (place.problem ?: place.here?.message)?.let { Line(it, Modifier.testTag("mcp-hub-problem")) }
-    place.old?.let { old ->
-        UpdateHere({ it.serverId == old }, Modifier.padding(horizontal = 20.dp))
+    val all = machines.map { machine ->
+        key(machine.entry.id) {
+            Inventory(
+                machine,
+                machine.mcpHub(machines),
+                machine.sessions?.mcpList()?.servers.orEmpty(),
+                machine.state() is MachineState.Connected,
+            )
+        }
     }
-    if (rows.isEmpty()) Line("No servers on the hub for ${place.computer.name} yet.")
-    for (row in rows) key(row.id) {
-        HubRow(place, row, connected) { open("$MCP_HUB/${row.id}") }
+    val hub = all.find { it.machine.serverId == used }
+    val name = owner.nameOf(used) ?: "the hub"
+    val place = hub?.place
+    val shared = place?.shared?.takeIf { hub.connected && place.list != null }
+    val ready = shared != null
+    val room = ready && hub.servers.size < MAX_MCP_SERVERS
+    var last by remember(used) { mutableStateOf(emptyList<String>()) }
+    if (ready) SideEffect { last = hub.servers.map { it.name } }
+    val local =
+        all.associateWith { item ->
+                if (item != hub) item.servers
+                else
+                    item.servers.filter { server ->
+                        shared?.none { it.server == server.id } == true
+                    }
+            }
+            .filterValues { it.isNotEmpty() }
+    val moves = local.flatMap { (item, servers) ->
+        val from = item.place
+        if (!ready || !item.connected || from == null || from.problem != null) emptyList()
+        else servers.filter { from.moved(it.id) == null }.map { from to it }
     }
-    Group("Only on ${place.computer.name}")
-    if (own.isEmpty()) Line("No servers only on ${place.computer.name}.")
+    val actions =
+        if (!ready) emptyList()
+        else
+            listOf(
+                HeaderAction(LineIcons.plus, "Add a server", "mcp-add", true) {
+                    open(hub.machine, MCP_ADD)
+                }
+            )
+    Page("MCP servers", back, Modifier.testTag("mcp"), actions = actions) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+            if (ready) Line("They run on $name, for all your computers.")
+            else {
+                Line(
+                    place?.problem
+                        ?: "This phone is not connected to $name, which is the hub. Showing the last known servers."
+                )
+                place?.old?.let { old -> UpdateHere({ it.serverId == old }, side) }
+                if (hub?.servers.isNullOrEmpty()) for (server in last) Line(server)
+            }
+            if (hub != null) {
+                val visible =
+                    hub.servers.filter { server ->
+                        shared == null || shared.any { it.server == server.id }
+                    }
+                for (server in visible) key(server.id) {
+                    if (hub.connected)
+                        McpRow(hub.machine.sessions!!.mcp, server, true, place) {
+                            open(hub.machine, "$MCP_SERVER/${server.id}")
+                        }
+                    else Line(server.name)
+                }
+                if (ready && visible.isEmpty()) Line("No shared servers yet.")
+                if (room)
+                    NavRow("Import servers", "mcp-import", trailing = { RowEnd() }) {
+                        open(hub.machine, MCP_IMPORT)
+                    }
+                else if (ready)
+                    Line("The hub is full. Choose another computer under More when adding.")
+            }
+            owner.mcp.changes.problem(HubMcpBook.ALL)?.let { Line(it) }
+            if (local.isNotEmpty()) {
+                Group("Only on one computer")
+                if (moves.isNotEmpty()) MoveAll(owner.mcp, name, moves)
+                for ((item, servers) in local) key(item.machine.entry.id) {
+                    val machine = item.machine
+                    Group(if (item.connected) machine.name else "${machine.name} (offline)")
+                    RanForOthers(machine, servers, item == hub)
+                    for (server in servers) key(server.id) {
+                        McpRow(machine.sessions!!.mcp, server, item.connected, item.place) {
+                            open(machine, "$MCP_SERVER/${server.id}")
+                        }
+                        item.place?.let { from ->
+                            owner.mcp.changes.problem(from.moveKey(server.id))?.let { Line(it) }
+                        }
+                        if (moves.any { it.first === item.place && it.second == server })
+                            Box(side) {
+                                Action(
+                                    "Move to the hub",
+                                    "mcp-move-${machine.entry.id}-${server.id}",
+                                ) {
+                                    open(machine, "$MCP_TO_HUB/${server.id}")
+                                }
+                            }
+                    }
+                }
+            }
+            for (item in all) key(item.machine.entry.id) {
+                MemberServers(item, ready, open)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MemberServers(
+    item: Inventory,
+    ready: Boolean,
+    open: (Machine, String) -> Unit,
+) {
+    val member = item.place ?: return
+    if (member.isHub) return
+    val rows = member.rows(item.servers)
+    if (rows.isEmpty() && member.here?.message == null && member.old == null) return
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    if (ready)
+        Box(side) {
+            DetailsToggle(
+                "Use on ${item.machine.name}",
+                "mcp-use-${item.machine.entry.id}",
+                expanded,
+            ) {
+                expanded = !expanded
+            }
+        }
+    else Group("Last known on ${item.machine.name}")
+    if (!ready || expanded) {
+        (member.problem.takeIf { ready } ?: member.here?.message)?.let { Line(it) }
+        for (row in rows) key(row.id) {
+            HubRow(member, row, item.connected) {
+                open(item.machine, "$MCP_HUB/${row.id}")
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoveAll(book: HubMcpBook, hub: String, moves: List<Pair<McpHub, McpServer>>) {
+    val listed = moves.map { (place, server) -> server.name + " · " + place.computer.name }
+    val busy = book.changes.busy(HubMcpBook.ALL)
+    var review by
+        remember(hub, moves.map { it.first.computer.computer to it.second }) {
+            mutableStateOf(false)
+        }
+    Box(side) {
+        Action("Move all to the hub", "mcp-all", enabled = !busy) { review = true }
+    }
+    if (review)
+        AlertDialog(
+            onDismissRequest = { review = false },
+            title = { Text("Move to $hub?") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                    Text("Share these servers with every computer. Programs run as you on $hub.")
+                    Text(
+                        "Keys, sign-ins and folder or agent choices stay behind. Each original stays on until its copy works."
+                    )
+                    for (item in listed) Text(item)
+                }
+            },
+            confirmButton = {
+                Action("Move", "mcp-all-confirm", enabled = !busy) {
+                    review = false
+                    book.moveAll(moves)
+                }
+            },
+            dismissButton = { Action("Cancel", "mcp-all-cancel") { review = false } },
+        )
 }
 
 private fun McpHubRow.notes(place: McpHub) =
@@ -363,6 +527,7 @@ internal fun ToTheHub(
         else if (!moved.done)
             Action("Do not move", "mcp-stay", enabled = free) { book.stay(place, server.id) }
         book.changes.problem(server.id)?.let { MessageLine(it) }
+        book.changes.problem(place.moveKey(server.id))?.let { MessageLine(it) }
     }
 }
 

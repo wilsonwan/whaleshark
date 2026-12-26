@@ -9,7 +9,7 @@ import {
 import { useState } from "react";
 import { useHubNow, type HubComputers } from "../hub";
 import { inSentence, useMachines } from "../machines";
-import { useSourceState } from "../sessions";
+import { ready, useSourceState, type SourceMachine } from "../sessions";
 import type { Directory } from "./source";
 
 type Here = NonNullable<HubState["mcpHere"]>;
@@ -165,4 +165,14 @@ export function useHubChange({ change }: HubPlace) {
     return undefined;
   }
   return { isBusy, failure, send };
+}
+
+export interface LocalAdd {
+  method: "local";
+  computer: SourceMachine;
+  params: Params<"mcp.add">;
+}
+
+export function online(row: SourceMachine) {
+  return row.active && row.mcp && ready(row.connection);
 }

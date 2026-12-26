@@ -15,6 +15,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.protocol.MAX_MCP_SERVERS
 import io.github.wilsonwan.whaleshark.sessions.mcp.McpAccess
 import io.github.wilsonwan.whaleshark.sessions.mcp.McpDraft
 import io.github.wilsonwan.whaleshark.sessions.mcp.McpField
@@ -30,14 +31,11 @@ private val side = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
  * The text that is typed. It stays while the phone turns or folds, but it is in no saved state,
  * because a person can type a key in the wrong field.
  */
-private class McpForm(start: McpDraft) {
+private class McpForm(start: McpDraft, val expectedHub: String?) {
     var draft by mutableStateOf(start)
     var checked by mutableStateOf(false)
     var more by mutableStateOf(start.fields.isNotEmpty())
-    /**
-     * Null until the person chooses. A web address then starts on the hub and a program does not.
-     */
-    var onHub by mutableStateOf<Boolean?>(null)
+    var local by mutableStateOf<String?>(null)
     /** The computers that may use it on the hub, or null for every one. */
     var computers by mutableStateOf<List<String>?>(null)
 }
@@ -51,10 +49,14 @@ internal fun McpFormPage(
     back: (() -> Unit)?,
     leave: () -> Unit,
 ) {
-    val sessions = machine.sessions ?: return
+    val origin = machine.sessions ?: return
+    val old = origin.mcpList()?.servers?.find { it.id == id }
+    val used = LocalHub.current?.choice?.state?.collectAsState()?.value?.used
+    val form = retain { McpForm(old?.draft() ?: origin.mcp.copied ?: McpDraft(), used) }
+    val target = machines.find { it.entry.id == form.local } ?: machine
+    val sessions = target.sessions ?: origin
     val book = sessions.mcp
     val servers = sessions.mcpList()?.servers.orEmpty()
-    val old = servers.find { it.id == id }
     if (id != null && old == null) {
         Page("Edit", back) {
             Quiet(LineIcons.plug, "This server is no longer on ${sessions.name}.")
@@ -62,18 +64,25 @@ internal fun McpFormPage(
         return
     }
     val hubBook = LocalHub.current?.mcp
-    val copied = retain { book.copied != null }
-    val form = retain { McpForm(old?.draft() ?: book.copied ?: McpDraft()) }
     DisposableEffect(book) {
-        book.copied = null
+        origin.mcp.copied = null
         onDispose { book.forget(McpBook.FORM) }
     }
     DisposableEffect(hubBook) {
         onDispose { hubBook?.changes?.forget(HubMcpBook.ADD) }
     }
     val draft = form.draft
-    val place = machine.mcpHub(machines)?.takeIf { old == null && !copied && it.problem == null }
-    val hub = place?.takeIf { form.onHub ?: !draft.program }
+    val place = machine.mcpHub(machines)?.takeIf { old == null && it.isHub && it.shared != null }
+    val hub = place?.takeIf { form.local == null }
+    val full = old == null && servers.size >= MAX_MCP_SERVERS
+    val blocked =
+        old == null &&
+            (used != form.expectedHub ||
+                used != null &&
+                    (place?.hub?.computer != used ||
+                        machine.state() !is MachineState.Connected ||
+                        form.local != null &&
+                            (target.entry.id != form.local || target.sessions == null)))
     fun check(): McpProblems {
         if (hub == null)
             return draft.problems(old, servers.filter { it !== old }.map { it.name }.toSet())
@@ -82,7 +91,7 @@ internal fun McpFormPage(
         return found.copy(inputs = found.inputs + (McpInput.NAME to name))
     }
     val problems = if (form.checked) check() else McpProblems()
-    val state = machine.state()
+    val state = target.state()
     val connected = state is MachineState.Connected
     val saving = book.busy(McpBook.FORM) || hubBook?.changes?.busy(HubMcpBook.ADD) == true
     fun edit(change: McpDraft.() -> McpDraft) {
@@ -103,11 +112,14 @@ internal fun McpFormPage(
         if (old == null) "Add a server" else "Edit ${old.name}",
         back,
         Modifier.testTag("mcp-form"),
-        detail = ofComputer(machine, machines),
+        detail = ofComputer(target, machines),
         bottom = {
             Column(side.padding(vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
                 val offline = offline(sessions.name, state)
-                if (offline != null) OfflineLine(offline)
+                if (blocked) Caption("Connection changed. Open the form again.")
+                else if (offline != null) OfflineLine(offline)
+                else if (full)
+                    Caption("${target.name} is full. Choose another computer under More.")
                 else
                     (hubBook?.changes?.problem(HubMcpBook.ADD) ?: book.problem(McpBook.FORM))?.let {
                         McpProblem(it, sessions)
@@ -120,7 +132,7 @@ internal fun McpFormPage(
                     },
                     "mcp-save",
                     Modifier.fillMaxWidth(),
-                    enabled = connected && !saving,
+                    enabled = connected && !blocked && !full && !saving,
                     look = Look.FILLED,
                     onClick = ::save,
                 )
@@ -155,12 +167,20 @@ internal fun McpFormPage(
             }
             if (draft.program) Program(draft, problems, hub?.hub?.name, ::edit)
             else Web(draft, problems, ::edit)
-            if (place != null)
-                WhereItRuns(place, form, hub != null, draft.program, enabled = !saving)
+            if (hub != null) {
+                var how by remember { mutableStateOf(false) }
+                Box(side) {
+                    DetailsToggle("How this works", "mcp-how", how) { how = !how }
+                }
+                if (how) HubSees(hub.hub.name, draft.program)
+            }
             Box(side) {
                 DetailsToggle("More", "mcp-more", form.more) { form.more = !form.more }
             }
-            if (form.more) More(draft, old == null && hub == null, problems, ::edit)
+            if (form.more) {
+                if (place != null) WhereItRuns(place, form, machines, !saving)
+                More(draft, old == null && hub == null, problems, ::edit)
+            }
         }
     }
 }
@@ -250,26 +270,22 @@ private fun Program(draft: McpDraft, problems: McpProblems, hub: String?, edit: 
 private fun WhereItRuns(
     place: McpHub,
     form: McpForm,
-    onHub: Boolean,
-    program: Boolean,
+    machines: List<Machine>,
     enabled: Boolean,
 ) {
     Column(Modifier, Arrangement.spacedBy(8.dp)) {
-        Text("Where it runs", side, style = MaterialTheme.typography.titleSmall)
-        Segments(
-            listOf(
-                Segment("On the hub, for your computers", "mcp-on-hub"),
-                Segment("Only on ${place.computer.name}", "mcp-only-here"),
-            ),
-            if (onHub) 0 else 1,
-            side,
-            enabled = enabled,
-            stacks = true,
-        ) {
-            form.onHub = it == 0
+        Group("Where it runs")
+        Option("On the hub", "mcp-on-hub", form.local == null, enabled) {
+            form.local = null
         }
-        if (onHub) {
-            HubSees(place.hub.name, program)
+        for (one in machines) {
+            if (one.state() !is MachineState.Connected || one.sessions?.mcpList() == null) continue
+            val id = one.entry.id
+            Option("Only on ${one.name}", "mcp-only-$id", form.local == id, enabled) {
+                form.local = id
+            }
+        }
+        if (form.local == null) {
             Caption(HUB_NAME, side)
             WhoMayUse(place.members, form.computers, enabled) { form.computers = it }
         }
