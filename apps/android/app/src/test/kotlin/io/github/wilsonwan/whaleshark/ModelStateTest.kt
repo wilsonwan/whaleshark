@@ -511,7 +511,7 @@ class ModelStateTest {
         assertTrue(controls.busy(Operation.COMPACT))
         assertEquals(SessionState.WORKING, session.state)
         assertTrue(owner.timeline.value!!.snapshot.value.items.isEmpty())
-        controls.stop(connection, null)
+        controls.stop(connection, emptyMap())
         controls.switch(connection, PermissionMode.FULL_ACCESS)
         testScheduler.runCurrent()
         assertEquals(1, fake.params("sessions.stop").size)

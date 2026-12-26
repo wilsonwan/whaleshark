@@ -20,6 +20,16 @@ internal fun JsonObject.changed(block: JsonObjectBuilder.() -> Unit) = buildJson
     block()
 }
 
+internal fun heldChild(until: Long) =
+    FakeMachine.session("child").sessionData {
+        put("parent", "s")
+        put("state", "working")
+        putJsonObject("hold") {
+            put("reason", "build")
+            put("until", until)
+        }
+    }
+
 internal fun JsonObject.sessionData(block: JsonObjectBuilder.() -> Unit) = changed {
     put("data", getValue("data").jsonObject.changed(block))
 }
@@ -220,7 +230,7 @@ class ComposerRulesTest {
     @Test
     fun stopStaysOnItsConnection() =
         replacedBeforeDispatch(Turn.QUESTION) {
-            controls.stop(connection, null)
+            controls.stop(connection, emptyMap())
         }
 
     @Test
@@ -418,14 +428,22 @@ class ComposerRulesTest {
                 }
         }
 
-    private fun changedHoldBeforeDispatch(until: Long?) = runTest {
+    private fun changedHoldBeforeDispatch(until: Long?, child: Boolean = false) = runTest {
         open()
         machine.change(working(until))
+        if (child) machine.change(heldChild(5))
         testScheduler.runCurrent()
         worker.paused = true
-        controls.stop(connection, until?.let { SessionHold("work", it) })
+        val holds =
+            when {
+                child -> mapOf("child" to SessionHold("build", 5))
+                until != null -> mapOf("s" to SessionHold("work", until))
+                else -> emptyMap()
+            }
+        controls.stop(connection, holds)
+        assertTrue(controls.busy(Operation.STOP))
         testScheduler.runCurrent()
-        launch { machine.change(working(6)) }
+        launch { machine.change(if (child) heldChild(6) else working(6)) }
         testScheduler.runCurrent()
         worker.resume()
         testScheduler.runCurrent()
@@ -433,6 +451,8 @@ class ComposerRulesTest {
         assertFalse(controls.busy(Operation.STOP))
         assertNull(controls.failure)
     }
+
+    @Test fun changedChildHoldRequiresConfirmation() = changedHoldBeforeDispatch(null, child = true)
 
     @Test fun aNewHoldRequiresConfirmation() = changedHoldBeforeDispatch(null)
 
@@ -517,7 +537,7 @@ class ComposerRulesTest {
         testScheduler.runCurrent()
         assertEquals("private", controls.draft.text)
         controls.switch(source, PermissionMode.AUTO)
-        controls.stop(connection, null)
+        controls.stop(connection, emptyMap())
         testScheduler.runCurrent()
         assertEquals(3, machine.params("agents.list").size)
         assertTrue(machine.calls.none { it.method.startsWith("sessions.") })
@@ -533,7 +553,7 @@ class ComposerRulesTest {
             val method = "sessions.$action"
             val gate = machine.hold(method)
             repeat(2) {
-                if (action == "stop") controls.stop(connection, null)
+                if (action == "stop") controls.stop(connection, emptyMap())
                 else controls.switch(connection, PermissionMode.AUTO)
             }
             testScheduler.runCurrent()
@@ -574,7 +594,7 @@ class ComposerRulesTest {
             testScheduler.runCurrent()
             assertTrue(request.closed)
             assertEquals(count, machine.params("sessions.answer").size)
-            controls.stop(connection, null)
+            controls.stop(connection, emptyMap())
             testScheduler.runCurrent()
         }
     }
@@ -813,11 +833,11 @@ class ComposerRulesTest {
         machine.change(held)
         testScheduler.runCurrent()
         controls.send(connection, controls.draft, "fake", SendAction.SEND)
-        controls.stop(connection, null)
-        controls.stop(connection, SessionHold("work", 6))
+        controls.stop(connection, emptyMap())
+        controls.stop(connection, mapOf("s" to SessionHold("work", 6)))
         testScheduler.runCurrent()
         assertTrue(machine.calls.none { it.method.startsWith("sessions.") })
-        controls.stop(connection, SessionHold("work", 5))
+        controls.stop(connection, mapOf("s" to SessionHold("work", 5)))
         testScheduler.runCurrent()
         assertEquals(1, machine.params("sessions.stop").size)
         machine.change(FakeMachine.session("s"))
