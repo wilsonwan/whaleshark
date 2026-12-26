@@ -71,15 +71,16 @@ class WorkOnOthersTest : ComputersFixture() {
         putJsonArray("out") {}
         putJsonArray("to") {
             if (linked && id == KILN)
-                addJsonObject {
-                    put("computer", LAMP)
-                    put("name", "Lamp")
-                    put("key", KEY)
-                    put("state", LinkedTo.OPEN)
-                }
+                for ((name, computer) in ids) if ("takes" in on[computer].orEmpty())
+                    addJsonObject {
+                        put("computer", computer)
+                        put("name", name)
+                        put("key", KEY)
+                        put("state", LinkedTo.OPEN)
+                    }
         }
         putJsonArray("from") {
-            if (linked && id == LAMP)
+            if (linked && id != KILN && "takes" in on[id].orEmpty())
                 addJsonObject {
                     put("computer", KILN)
                     put("name", "Kiln")
@@ -97,6 +98,7 @@ class WorkOnOthersTest : ComputersFixture() {
         if (move != null) {
             on[KILN] = mutableSetOf("uses")
             on[LAMP] = mutableSetOf("takes")
+            if (old == null) on[ATTIC] = mutableSetOf("takes")
         }
         val fakes =
             computers(
@@ -118,7 +120,7 @@ class WorkOnOthersTest : ComputersFixture() {
                                         ),
                                         FakeMachine.session("s"),
                                     )
-                                id == LAMP -> move
+                                id == LAMP || old == null -> move
                                 else -> emptyList()
                             }
                         name to (rows + machine(name, id))
@@ -210,7 +212,7 @@ class WorkOnOthersTest : ComputersFixture() {
         tag("move-code").assertIsOn()
         val request = destination.params("sessions.expectMove").single()
         assertEquals(JsonPrimitive(true), request["code"])
-        assertEquals(JsonPrimitive(24), request["bytes"])
+        assertEquals(JsonPrimitive(9), request["bytes"])
     }
 
     @Test
@@ -285,7 +287,28 @@ class WorkOnOthersTest : ComputersFixture() {
     }
 
     @Test
-    fun moveChecksTheOtherComputerForEachSizeAndStartsOnlyOnTheOldOne() = runTest {
+    fun losingTheSelectedComputerRequiresChoosingAgain() = runTest {
+        val computers = open(move = listOf(FakeMachine.project("there")))
+        computers.getValue("Kiln").answers("sessions.inspectMove") { preview() }
+        for (name in listOf("Lamp", "Attic")) computers
+            .getValue(name)
+            .answers("sessions.expectMove", ::ticket)
+        more("s")
+        row("menu-move").performClick()
+        settle()
+        tag("confirm-move").assertExists()
+        val selected = computers.values.single { it.params("sessions.expectMove").isNotEmpty() }
+        selected.drop()
+        settle()
+        tag("confirm-move").assertDoesNotExist()
+        val other = if (selected === computers["Lamp"]) "Attic" else "Lamp"
+        row("move-to-$other").performClick()
+        settle()
+        tag("confirm-move").assertExists()
+    }
+
+    @Test
+    fun moveChecksBothCodeChoicesAndStartsOnlyOnTheOldOne() = runTest {
         val (source, destination) = moveMenu()
         tag("move-to-Attic").assertIsNotEnabled()
         tag("move-link-Attic").assertDoesNotExist()
@@ -294,7 +317,8 @@ class WorkOnOthersTest : ComputersFixture() {
         row("move-code").assertIsOn().performClick()
         settle()
         val offers = destination.params("sessions.expectMove")
-        assertEquals(listOf(24L, 9L), offers.map { it.getValue("bytes").jsonPrimitive.long })
+        assertEquals(listOf(true, false), offers.map { it.getValue("code").jsonPrimitive.boolean })
+        assertEquals(listOf(9L, 9L), offers.map { it.getValue("bytes").jsonPrimitive.long })
         assertEquals(JsonPrimitive("there"), offers.last()["project"])
         assertEquals(JsonPrimitive(KILN), offers.last()["computer"])
         row("confirm-move").performClick()
@@ -392,18 +416,54 @@ class WorkOnOthersTest : ComputersFixture() {
     }
 
     @Test
-    fun overTheLimitDoesNotAskForATicketUntilTheCodeIsLeftOut() = runTest {
+    fun aMoveCanFitEvenWhenTheEstimateExceedsFreeSpace() = runTest {
+        val (source, _) =
+            moveMenu { _, remote ->
+                remote.answers("sessions.expectMove") { request ->
+                    if (request.getValue("bytes").jsonPrimitive.long <= 15) ticket(request)
+                    else
+                        buildJsonObject {
+                            put("state", "refused")
+                            put("reason", "space")
+                            put("message", "Not enough space.")
+                        }
+                }
+            }
+        row("confirm-move").performClick()
+        settle()
+        assertEquals(JsonPrimitive(true), source.params("sessions.startMove").single()["code"])
+    }
+
+    @Test
+    fun aLargeCodeEstimateStillLetsYouMoveWithCode() = runTest {
         val (_, destination) =
             moveMenu { source, _ ->
                 source.answers("sessions.inspectMove") { preview(1_000_000_000) }
             }
-        compose.onNodeWithText("1000000009 bytes", substring = true).assertExists()
-        assertTrue(destination.params("sessions.expectMove").isEmpty())
-        row("move-code").performClick()
+        row("confirm-move").assertIsEnabled()
+        val offer = destination.params("sessions.expectMove").single()
+        assertEquals(JsonPrimitive(true), offer["code"])
+        assertEquals(JsonPrimitive(9), offer["bytes"])
+    }
+
+    @Test
+    fun removingTheChosenFolderRequiresChoosingAgain() = runTest {
+        val (_, destination) =
+            moveMenu(
+                listOf(FakeMachine.project("a"), FakeMachine.project("b", path = "/other/demo"))
+            )
+        row("move-folder-b").performClick()
         settle()
+        tag("confirm-move").assertExists()
+        destination.removeProject("b")
+        settle()
+        tag("confirm-move").assertDoesNotExist()
+        row("move-folder-a").performClick()
+        settle()
+        tag("confirm-move").assertExists()
         assertEquals(
-            JsonPrimitive(false),
-            destination.params("sessions.expectMove").single()["code"],
+            JsonPrimitive("a"),
+            destination.params("sessions.expectMove").last()["project"],
         )
     }
 

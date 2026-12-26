@@ -2,7 +2,7 @@ import { sessionMoveFeature } from "@whaleshark/protocol";
 import { IconButton } from "../ui/IconButton";
 import { MonitorUp, X } from "lucide-react";
 import { createContext, useContext, useEffect, useState, useRef, type ReactNode } from "react";
-import { draftFor, moveDraft } from "../composer";
+import { draftFor, moveDraft, newSessionKey, savedPlaces } from "../composer";
 import { currentView, getHistory } from "../history";
 import {
   useSource,
@@ -33,28 +33,64 @@ const Moves = createContext<{
 } | null>(null);
 
 function followMoves(source: SessionSource, starting: ReadonlySet<string>) {
-  const pending = new Map<string, Session>();
+  const pending = new Map<string, { row: Session; follow: boolean }>();
+  const saved = new Map(
+    savedPlaces()
+      .filter(({ session }) => session !== newSessionKey)
+      .map(({ session, machine }) => [session, machine]),
+  );
+  const references = new Map<string, () => void>();
+  function lookup(id: string) {
+    if (!references.has(id)) references.set(id, source.showReference(id));
+  }
   const watch = () => {
     const state = source.getState();
     if (!state) return;
     for (const row of state.sessions) {
-      if (moving(row) || starting.has(row.id) || (row.move?.step === "done" && pending.has(row.id)))
-        pending.set(row.id, row);
-      else pending.delete(row.id);
+      references.get(row.id)?.();
+      references.delete(row.id);
+      const restoring = saved.get(row.id) === row.machine && saved.delete(row.id);
+      const waiting = pending.get(row.id);
+      if (moving(row) || starting.has(row.id)) pending.set(row.id, { row, follow: true });
+      else if (row.move?.step !== "done") pending.delete(row.id);
+      else if (waiting) waiting.row = row;
+      else if (restoring) {
+        const { text, excerpts, chips } = draftFor(row.id, row.machine).read();
+        if (text || excerpts.length || chips.some((chip) => chip.paste))
+          pending.set(row.id, { row, follow: false });
+      }
     }
-    for (const row of pending.values()) {
+    for (const { row, follow } of pending.values()) {
       if (row.move?.step !== "done") continue;
-      const target = moveTarget(state, row.move.computer, row.move.session);
-      const next = target && state.sessions.find((s) => s.id === target.id);
-      if (!next) continue;
+      let next: Session | undefined = row;
+      const seen = new Set<string>();
+      while (next?.move?.step === "done") {
+        if (seen.has(next.id)) break;
+        seen.add(next.id);
+        const target = moveTarget(state, next.move.computer, next.move.session);
+        if (!target) break;
+        next = state.sessions.find((s) => s.id === target.id);
+        if (!next) lookup(target.id);
+      }
+      if (!next || next.move?.step === "done") continue;
       pending.delete(row.id);
       moveDraft(draftFor(row.id, row.machine), draftFor(next.id, next.machine), next.project);
+      if (!follow) continue;
       const view = currentView(getHistory());
       if (view.kind === "session" && view.id === row.id) openSession(source, next);
     }
+    for (const [id, machine] of saved) {
+      const here = state.machines.find((m) => m.id === machine);
+      if (here && ready(here.connection) && hasFeature(here.connection, sessionMoveFeature))
+        lookup(id);
+    }
   };
+  const stop = source.subscribe(watch);
   watch();
-  return source.subscribe(watch);
+  return () => {
+    stop();
+    for (const release of references.values()) release();
+  };
 }
 
 export function MoveDialogs({ children, source }: { children: ReactNode; source: SessionSource }) {
