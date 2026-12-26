@@ -89,7 +89,13 @@ internal fun checkAgain(sessions: MachineSessions, agent: Agent, connection: Con
 
 /** The one thing to do next with [agent], if there is one. */
 @Composable
-internal fun AgentAction(sessions: MachineSessions, agent: Agent, connection: Connected) {
+internal fun AgentAction(
+    sessions: MachineSessions,
+    agent: Agent,
+    connection: Connected,
+    computer: String? = null,
+) {
+    val on = computer?.let { " on $it" }.orEmpty()
     val setups = sessions.setups
     if (setups.unsupported) return
     val name = agent.displayName.marked()
@@ -99,7 +105,7 @@ internal fun AgentAction(sessions: MachineSessions, agent: Agent, connection: Co
         run != null && run.action == INSTALL && agent.unattended ->
             IconAction(
                 LineIcons.x,
-                "Cancel the install of $name",
+                "Cancel the install of $name$on",
                 "setup-cancel-${agent.id}",
                 enabled = !setups.stopping(run.id),
             ) {
@@ -108,19 +114,19 @@ internal fun AgentAction(sessions: MachineSessions, agent: Agent, connection: Co
         run != null ->
             if (run.action == INSTALL || setups.owns(run.id))
                 Action(
-                    "Show",
+                    "Show$on",
                     "setup-watch-${agent.id}",
-                    Modifier.semantics { contentDescription = "Show the setup of $name" },
+                    Modifier.semantics { contentDescription = "Show the setup of $name$on" },
                 ) {
                     setups.watch(run)
                 }
         setups.installWords(agent) != null -> Unit
-        next != null -> SetupButton(setups, agent, connection, next)
+        next != null -> SetupButton(setups, agent, connection, next, on)
         setups.offersCheck(agent) ->
             Action(
-                "Check again",
+                "Check again$on",
                 "agent-check-${agent.id}",
-                Modifier.semantics { contentDescription = "Check $name again" },
+                Modifier.semantics { contentDescription = "Check $name again$on" },
                 enabled = sessions.agents.current(connection) != null,
             ) {
                 checkAgain(sessions, agent, connection)
@@ -130,7 +136,12 @@ internal fun AgentAction(sessions: MachineSessions, agent: Agent, connection: Co
 
 /** What else [agent] offers, for the page that is all about it. */
 @Composable
-internal fun OtherAgentActions(setups: AgentSetups, agent: Agent, connection: Connected) {
+internal fun OtherAgentActions(
+    setups: AgentSetups,
+    agent: Agent,
+    connection: Connected,
+    computer: String? = null,
+) {
     if (setups.unsupported || setups.words(agent) != agent.status().words) return
     val others =
         SetupAction.entries.filter {
@@ -140,7 +151,13 @@ internal fun OtherAgentActions(setups: AgentSetups, agent: Agent, connection: Co
         }
     if (others.isEmpty()) return
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (action in others) SetupButton(setups, agent, connection, action)
+        for (action in others) SetupButton(
+            setups,
+            agent,
+            connection,
+            action,
+            computer?.let { " on $it" }.orEmpty(),
+        )
     }
 }
 
@@ -150,6 +167,7 @@ private fun SetupButton(
     agent: Agent,
     connection: Connected,
     action: SetupAction,
+    on: String,
 ) {
     val context = LocalContext.current
     val install = agent.setup?.install
@@ -164,9 +182,9 @@ private fun SetupButton(
             else -> "Install"
         }
     Action(
-        label,
+        label + on,
         "setup-${action.wire}-${agent.id}",
-        Modifier.semantics { contentDescription = "$label ${agent.displayName.marked()}" },
+        Modifier.semantics { contentDescription = "$label ${agent.displayName.marked()}$on" },
         enabled = byHand || setups.canBegin(connection, agent, action),
     ) {
         when {
@@ -179,7 +197,8 @@ private fun SetupButton(
 
 /** Under an agent: why something did not work, and the closed details of its install. */
 @Composable
-internal fun AgentNote(setups: AgentSetups, agent: Agent) {
+internal fun AgentNote(setups: AgentSetups, agent: Agent, computer: String? = null) {
+    val prefix = computer?.let { "$it · " }.orEmpty()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val failure = setups.installFailure(agent)
     val run = setups.running(agent.id)?.takeIf { it.action == INSTALL && agent.unattended }
@@ -191,17 +210,19 @@ internal fun AgentNote(setups: AgentSetups, agent: Agent) {
                 agent.state != AgentState.SIGNED_OUT
         }
     if (message != null)
-        Text(message.oneLine(), color = muted, style = MaterialTheme.typography.bodyMedium)
+        Text(prefix + message.oneLine(), color = muted, style = MaterialTheme.typography.bodyMedium)
     if (setups.ready && !setups.unsupported && setups.running(agent.id) == null)
         agent.nextAction
             ?.let { setups.blocked(agent.id, it) }
             ?.takeIf { setups.installWords(agent) == null }
-            ?.let { Text(it, color = muted, style = MaterialTheme.typography.bodyMedium) }
+            ?.let { Text(prefix + it, color = muted, style = MaterialTheme.typography.bodyMedium) }
     if (failure != null)
         MessageLine(
-            failure.reason ?: "${agent.displayName.marked()} was not installed. Details says more."
+            prefix +
+                (failure.reason
+                    ?: "${agent.displayName.marked()} was not installed. Details says more.")
         )
-    run?.let { setups.error(it.id) }?.let { MessageLine(it) }
+    run?.let { setups.error(it.id) }?.let { MessageLine(prefix + it) }
     if (failure != null || run != null)
         InstallDetails(agent, failure?.log ?: run?.let { setups.tail(it.id) }?.text.orEmpty())
 }

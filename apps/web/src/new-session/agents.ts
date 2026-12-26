@@ -78,7 +78,10 @@ function relistAgents(
   const store = storeOf(source);
   const listing = ++store.latest;
   const connection = connectionOf(source);
-  if (!keepShown || store.list.status !== "listed") publish(store, { list: { status: "loading" } });
+  if (keepShown && store.list.status === "loading" && store.known?.connection === connection)
+    publish(store, { list: { status: "listed", agents: store.known.agents } });
+  else if (!keepShown || store.list.status !== "listed")
+    publish(store, { list: { status: "loading" } });
   const answer = source.listAgents(fresh).then((outcome) => {
     if (listing !== store.latest) return store.answer;
     if (outcome.ok) {
@@ -132,7 +135,11 @@ export function useListAgentsWhenShown(source: SessionSource, shown: string) {
       : null;
   const machine = connection.source === "server" ? connection.state.machine : "";
   useEffect(() => {
-    listAgents(source, !!source.forMachine && shown === newSessionKey);
+    listAgents(
+      source,
+      !!source.forMachine && shown === newSessionKey,
+      shown === "agents" && storeOf(source).known?.connection === connectionOf(source),
+    );
   }, [source, shown, connected, machine]);
 }
 

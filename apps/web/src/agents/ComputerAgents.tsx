@@ -1,0 +1,483 @@
+import { agentUpdatesFeature } from "@whaleshark/protocol";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
+import { AgentMark } from "../agent-line";
+import { ConnectionNotice } from "../connection";
+import { listAgents, useAgentList, useListAgentsWhenShown, type AgentList } from "../new-session";
+import {
+  hasFeature,
+  ready,
+  SourceProvider,
+  useSource,
+  type Agent,
+  type SessionSource,
+} from "../sessions";
+import {
+  putSetting,
+  updateAgents,
+  useEveryTarget,
+  useSetting,
+  useTargetSetting,
+  type SettingsTarget,
+} from "../settings";
+import { Button } from "../ui/Button";
+import { Switch } from "../ui/Switch";
+import { AgentDetail } from "./AgentDetail";
+import { AgentModels } from "./AgentModels";
+import { installWords, InstallNote } from "./InstallNote";
+import { leaveAgent, openAgentSettings, useAgentsPlace, wayBack } from "./open";
+import {
+  agentChoices,
+  agentPreferences,
+  agentSetup,
+  withSetup,
+  type AgentSetup,
+} from "./preferences";
+import { offers, stateWords, unattended } from "./setup";
+import { checkAgent, SetupActions } from "./SetupActions";
+import { SetupDialog, type Selection } from "./SetupDialog";
+import { setupsOf } from "./setups";
+import { availableUpdates } from "./UpdateAll";
+
+type Listings = Map<SessionSource, AgentList>;
+type Computer = SettingsTarget & { agents: readonly Agent[]; setups: ReturnType<typeof setupsOf> };
+type Copy = Computer & { agent: Agent };
+
+function Listing({ publish }: { publish: Dispatch<SetStateAction<Listings>> }) {
+  const source = useSource();
+  useListAgentsWhenShown(source, "agents");
+  const { list } = useAgentList(source);
+  const setups = setupsOf(source, source.machineId!);
+  const revision = useSyncExternalStore(setups.subscribe, setups.snapshot);
+  useLayoutEffect(() => {
+    publish((previous) => new Map(previous).set(source, list));
+  }, [publish, source, list, revision]);
+  useLayoutEffect(
+    () => () =>
+      publish((previous) => {
+        const next = new Map(previous);
+        next.delete(source);
+        return next;
+      }),
+    [publish, source],
+  );
+  return null;
+}
+
+function summary(copies: Copy[]) {
+  const groups = new Map<string, string[]>();
+  for (const { agent, name } of copies) {
+    const state = agent.state === "outdated" ? "Update" : stateWords(agent);
+    groups.set(state, [...(groups.get(state) ?? []), name]);
+  }
+  if (groups.size === 1 && groups.has("Ready"))
+    return copies.length === 1
+      ? "Ready on " + copies[0]!.name
+      : "Ready on " + copies.length + " computers";
+  groups.delete("Ready");
+  return Array.from(
+    groups,
+    ([state, names]) => state + " on " + (names.length === 1 ? names[0] : names.length),
+  ).join(" · ");
+}
+
+const pending = new WeakMap<SessionSource, () => void>();
+
+function whenConnected(target: SettingsTarget, value: boolean) {
+  const { source, machine } = target;
+  pending.get(source)?.();
+  const stop = source.subscribe((change) => {
+    const current = source.forMachine?.(machine!) ?? source;
+    const connection = current.getConnection();
+    const retired = change.retired?.includes(machine!);
+    if (!retired && !ready(connection)) return;
+    stop();
+    pending.delete(source);
+    if (!retired && hasFeature(connection, agentUpdatesFeature))
+      void putSetting(
+        { ...target, source: current, connection, settings: current.getState()?.settings ?? null },
+        updateAgents,
+        () => current.updateSettings({ updateAgents: value }),
+      );
+  });
+  pending.set(source, stop);
+}
+
+export function Automatic({
+  computers,
+  away,
+}: {
+  computers: SettingsTarget[];
+  away: SettingsTarget[];
+}) {
+  const supported = computers.filter(
+    (c) => hasFeature(c.connection, agentUpdatesFeature) && c.settings?.updateAgents !== undefined,
+  );
+  const automatic = useTargetSetting(updateAgents, [...supported, ...away]);
+  const on = supported.filter((c) => c.settings?.updateAgents).length;
+
+  return (
+    <>
+      {!!supported.length && (
+        <label className="flex items-center justify-between gap-4">
+          <span>
+            Update agents by itself while nothing is running
+            {automatic.mixed && (
+              <span className="block text-small text-muted">
+                On for {on} of {supported.length}
+              </span>
+            )}
+          </span>
+          <Switch
+            mixed={automatic.mixed}
+            checked={on === supported.length}
+            disabled={automatic.disabled}
+            onCheckedChange={(value) => {
+              for (const c of away) whenConnected(c, value);
+
+              void automatic.write(value);
+            }}
+          />
+        </label>
+      )}
+      {automatic.failure && <p role="alert">{automatic.failure}</p>}
+      {computers
+        .filter((c) => !supported.includes(c) && (computers.length > 1 || away.length > 0))
+        .map((c) => (
+          <p key={c.machine}>{c.name} was left out of automatic updates.</p>
+        ))}
+      {away
+        .filter((c) => pending.has(c.source))
+        .map((c) => (
+          <p key={c.machine}>{c.name} will get the change when connected while the app is open.</p>
+        ))}
+    </>
+  );
+}
+
+export function OfflineComputers({ away }: { away: SettingsTarget[] }) {
+  return (
+    <>
+      {away.map((c) => (
+        <SourceProvider key={c.machine} source={c.source}>
+          <p>Connect to {c.name} to see its agents.</p>
+          <ConnectionNotice hasData={false} />
+        </SourceProvider>
+      ))}
+    </>
+  );
+}
+
+export function ComputerAgents() {
+  const targets = useEveryTarget();
+  const { agent: page, focus } = useAgentsPlace();
+  const [lists, publish] = useState<Listings>(new Map());
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (focus !== null && document.activeElement === document.body)
+      root.current
+        ?.querySelector<HTMLElement>(`[data-agent-focus="${CSS.escape(focus)}"]`)
+        ?.focus();
+  }, [focus, lists]);
+  const computers = targets
+    .filter((t) => ready(t.connection))
+    .map((t) => {
+      const list = lists.get(t.source);
+      return {
+        ...t,
+        agents: list?.status === "listed" ? list.agents : [],
+        setups: setupsOf(t.source, t.machine!),
+      };
+    });
+  const away = targets.filter((t) => !ready(t.connection));
+  const rows = new Map<string, Copy[]>();
+  const updates = computers.map((c) => ({
+    c,
+    agents: hasFeature(c.connection, agentUpdatesFeature)
+      ? availableUpdates(c.setups, c.agents)
+      : [],
+  }));
+  for (const c of computers)
+    for (const agent of c.agents) {
+      const row = rows.get(agent.id) ?? [];
+      row.push({ ...c, agent });
+      rows.set(agent.id, row);
+    }
+  const copies = page ? rows.get(page) : undefined;
+  return (
+    <div ref={root} className="flex flex-col gap-4 wrap-anywhere">
+      {computers.map((c) => (
+        <SourceProvider key={c.machine} source={c.source}>
+          <Listing publish={publish} />
+        </SourceProvider>
+      ))}
+      {page && (
+        <Button className="self-start" data-agent-focus={wayBack} onClick={leaveAgent}>
+          Back to agents
+        </Button>
+      )}
+      <OfflineComputers away={away} />
+      {computers.map((c) => {
+        const list = lists.get(c.source);
+        return (
+          <div key={c.machine} className="empty:hidden">
+            {(!list || list.status === "loading") && (
+              <p role="status">Loading agents on {c.name}…</p>
+            )}
+            {list?.status === "failed" && (
+              <p role="alert">
+                {c.name}: {list.message}{" "}
+                <Button onClick={() => listAgents(c.source)}>Try again on {c.name}</Button>
+              </p>
+            )}
+            {c.setups.error && (
+              <p role="alert">
+                {c.name}: {c.setups.error}{" "}
+                <Button onClick={c.setups.refresh}>Try again on {c.name}</Button>
+              </p>
+            )}
+            {page &&
+              list?.status === "listed" &&
+              !copies?.some((row) => row.source === c.source) && (
+                <p>{c.name} does not list this agent.</p>
+              )}
+          </div>
+        );
+      })}
+      {page ? (
+        copies && <Detail key={page} copies={copies} />
+      ) : (
+        <>
+          <Automatic computers={computers} away={away} />
+          <div className="flex gap-2">
+            {updates.some((u) => u.agents.length) && (
+              <Button
+                onClick={() => {
+                  for (const { c, agents } of updates)
+                    if (agents.length) void c.setups.updateAll(agents);
+                }}
+              >
+                Update all
+              </Button>
+            )}
+            <Button onClick={() => computers.forEach((c) => listAgents(c.source, true, true))}>
+              Check again
+            </Button>
+          </div>
+          {Array.from(rows, ([id, group]) => (
+            <div key={id}>
+              <button
+                type="button"
+                className="flex w-full items-center gap-3 rounded-row p-3 text-left hover:bg-hover"
+                data-agent-focus={id}
+                onClick={() => openAgentSettings(id, undefined)}
+              >
+                <AgentMark agent={id} />
+                <span className="min-w-0 flex-1">
+                  {group[0]!.agent.name}{" "}
+                  <span className="block truncate text-small text-muted">{summary(group)}</span>
+                </span>
+              </button>
+              {group.map((c) => {
+                const words =
+                  installWords(c.setups, c.agent, c.agents) ??
+                  (c.setups.installFailure(id)
+                    ? (c.setups.installFailure(id)?.reason ?? "Install failed")
+                    : undefined);
+                return (
+                  words && (
+                    <p role="status" key={c.machine}>
+                      {c.name} · {words}
+                    </p>
+                  )
+                );
+              })}
+            </div>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+function ownsModels(c: Computer) {
+  return c.settings?.onlyHere?.some((id) => id === "agentPreferences" || id === "onlyModels");
+}
+
+function Detail({ copies }: { copies: Copy[] }) {
+  const { machine } = useAgentsPlace();
+  const shared = copies.filter((c) => !ownsModels(c));
+  const preferences = useTargetSetting(agentPreferences, shared);
+  const host =
+    copies.find((c) => c.agent.capabilities.models && c.agent.state === "ready") ??
+    copies.find((c) => c.agent.capabilities.models) ??
+    copies[0]!;
+  const { agent } = host;
+  const value = agentChoices(preferences.targets[0]?.settings);
+  const setup = agentSetup(value, agent.id);
+  const enabled = preferences.targets.filter(
+    (t) => !agentSetup(agentChoices(t.settings), agent.id).off,
+  ).length;
+  const allOn = enabled === preferences.targets.length;
+  const [chosen, choose] = useState<SettingsTarget[] | null>(null);
+  const selected = (c: Copy) =>
+    chosen?.some((t) => t.source === c.source && t.connection === c.connection);
+  const missing = copies.filter(
+    (c) =>
+      c.agent.state === "missing" &&
+      offers(c.agent).install?.command &&
+      !c.setups.reason(agent.id, "install", unattended(c.agent)),
+  );
+  function change(edit: (setup: AgentSetup) => AgentSetup) {
+    return preferences.write(withSetup(value, agent.id, edit), (target) =>
+      withSetup(agentChoices(target.settings), agent.id, edit),
+    );
+  }
+  return (
+    <>
+      <h3 className="text-title">
+        {copies.find((c) => c.machine === machine)?.agent.name ?? agent.name}
+      </h3>
+      {value && (
+        <Switch
+          label="Turned on"
+          checked={allOn}
+          mixed={enabled > 0 && !allOn}
+          disabled={
+            preferences.disabled ||
+            (allOn && shared.some((c) => c.settings?.newSessionAgent?.agent === agent.id))
+          }
+          onCheckedChange={(on) =>
+            void change((current) => ({ ...current, off: !on || undefined }))
+          }
+        />
+      )}
+      {preferences.failure && <p role="alert">{preferences.failure}</p>}
+      {agent.capabilities.models && (
+        <SourceProvider source={host.source}>
+          <AgentModels
+            key={host.machine}
+            agent={agent}
+            setup={setup}
+            locked={preferences.disabled}
+            change={change}
+            computers={copies}
+          />
+        </SourceProvider>
+      )}
+      <details className="text-small text-muted">
+        <summary>How this works</summary>
+        Settings apply to computers that share them. Sign in separately on each computer.
+      </details>
+      {chosen ? (
+        <fieldset className="flex flex-col gap-2">
+          <legend>Install {agent.name} on</legend>
+          {missing.map((c) => (
+            <label key={c.machine}>
+              <input
+                type="checkbox"
+                checked={selected(c) ?? false}
+                onChange={(e) =>
+                  choose(
+                    e.target.checked ? [...chosen, c] : chosen.filter((s) => s.source !== c.source),
+                  )
+                }
+              />{" "}
+              {c.name}
+            </label>
+          ))}
+          <Button
+            disabled={!missing.some(selected)}
+            onClick={() => {
+              for (const c of missing)
+                if (selected(c))
+                  void c.setups.start({ agent: agent.id, action: "install" }, unattended(c.agent));
+              choose(null);
+            }}
+          >
+            Install selected
+          </Button>
+          <Button onClick={() => choose(null)}>Cancel</Button>
+        </fieldset>
+      ) : (
+        missing.length > 0 && <Button onClick={() => choose(missing)}>Install</Button>
+      )}
+      {copies.map((c) => (
+        <SourceProvider key={c.machine} source={c.source}>
+          <Computer copy={c} />
+        </SourceProvider>
+      ))}
+    </>
+  );
+}
+
+function Computer({ copy: c }: { copy: Copy }) {
+  const { agent, agents, setups, name, source } = c;
+  const preferences = useSetting(agentPreferences, true);
+  const [selection, select] = useState<Selection | null>(null);
+  const on = " on " + name;
+  const own = ownsModels(c);
+  return (
+    <section aria-label={name} className="flex flex-col gap-2 border-t border-line pt-3">
+      <h4 className="font-semibold">{name}</h4>
+      <p>{[stateWords(agent), agent.version, agent.message].filter(Boolean).join(" · ")}</p>
+      <div className="flex flex-wrap gap-2">
+        <SetupActions {...{ agent, agents, setups, select, on }} />
+        {agent.state === "ready" &&
+          !agent.signInUnknown &&
+          offers(agent).signIn &&
+          setups.status !== "unsupported" && (
+            <Button
+              disabled={!!setups.reason(agent.id, "signIn")}
+              onClick={() => select({ agent, action: "signIn" })}
+            >
+              Sign in again{on}
+            </Button>
+          )}
+        {agent.state !== "unknown" && (
+          <Button onClick={() => checkAgent(setups, agent)}>Check again{on}</Button>
+        )}
+      </div>
+      <InstallNote agent={agent} setups={setups} computer={name} />
+      {own && (
+        <Switch
+          label={"Turned on · " + name}
+          checked={!agentSetup(preferences.value, agent.id).off}
+          disabled={
+            preferences.disabled ||
+            (c.settings?.newSessionAgent?.agent === agent.id &&
+              !agentSetup(preferences.value, agent.id).off)
+          }
+          onCheckedChange={(value) =>
+            void preferences.write(
+              withSetup(preferences.value, agent.id, (current) => ({
+                ...current,
+                off: !value || undefined,
+              })),
+            )
+          }
+        />
+      )}
+      <AgentDetail agent={agent} preferences={preferences} computer={name} showModels={!!own} />
+      {selection && (
+        <SetupDialog
+          key={selection.run?.summary.id ?? selection.action}
+          setups={setups}
+          selection={selection}
+          machine={name}
+          onComputer={on}
+          select={select}
+          list={{ status: "listed", agents }}
+          reload={() => listAgents(source, true, true)}
+        />
+      )}
+    </section>
+  );
+}

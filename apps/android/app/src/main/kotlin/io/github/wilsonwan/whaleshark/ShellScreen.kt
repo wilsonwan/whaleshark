@@ -1186,16 +1186,6 @@ internal fun ShellScreen(shell: Shell) {
                         motion.start(pageKey(from), pageKey(to), forward)
                     val pageOf: @Composable (String) -> Unit = { route ->
                         val subjected = if (route in connectionPages) chosen else about
-                        val choose: @Composable () -> Unit = {
-                            if (subjected != null)
-                                ConnectionChip(
-                                    all,
-                                    subjected,
-                                    Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp),
-                                ) {
-                                    subject = it
-                                }
-                        }
                         if (route == "settings")
                             if (wide)
                                 Page(null, null) {
@@ -1216,7 +1206,6 @@ internal fun ShellScreen(shell: Shell) {
                                 dialogs,
                                 back.takeIf { !wide || !inSettings || pages.size > 2 },
                                 back,
-                                choose,
                                 { subject = it },
                                 connect,
                                 { identified = it },
@@ -1899,7 +1888,6 @@ private fun SettingsPage(
     dialogs: ServerDialogs,
     back: (() -> Unit)?,
     leave: () -> Unit,
-    choose: @Composable () -> Unit,
     pick: (String) -> Unit,
     connect: (MachineEntry) -> Unit,
     identify: (String) -> Unit,
@@ -1956,6 +1944,8 @@ private fun SettingsPage(
             else if (page.startsWith(LICENCE)) LicencePage(page.removePrefix(LICENCE), leave)
             else if (page.startsWith(ADD_LISTED))
                 ListedForm(page.removePrefix(ADD_LISTED), shell, machines, back) { show(it.id) }
+            else if (page.substringBefore('/') == "agents" && machines.isNotEmpty())
+                AgentsScreen(machines, back, page.substringAfter('/', "").ifEmpty { null })
             else if (machine != null)
                 key(machine.entry.id) {
                     when (page.substringBefore('/')) {
@@ -2003,13 +1993,6 @@ private fun SettingsPage(
                             McpToHubPage(machine, machines, page.substringAfter('/'), back, leave)
                         "help" ->
                             ConnectionHelpPage(machine, dialogs, back) { connect(machine.entry) }
-                        "agents" ->
-                            AgentsScreen(
-                                machine,
-                                back,
-                                choose,
-                                first = page.substringAfter('/', "").ifEmpty { null },
-                            )
                     }
                 }
             else if (page == "agents")

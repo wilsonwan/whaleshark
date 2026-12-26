@@ -6,7 +6,7 @@ import { canRun } from "../new-session/choose";
 import { listAgents } from "../new-session/agents";
 import { listModels, useModelList } from "../new-session/models";
 import { failed, useSource, useSourceState, type Agent } from "../sessions";
-import type { SettingState } from "../settings/setting";
+import { settingFailure, type SettingState } from "../settings/setting";
 import { AgentModels } from "./AgentModels";
 import {
   agentChoices,
@@ -53,10 +53,21 @@ export function useProviderCount(agent: Agent) {
   return new Set(list.models.flatMap((model) => model.provider ?? [])).size;
 }
 
-export function AgentDetail({ agent, preferences }: { agent: Agent; preferences: Preferences }) {
+export function AgentDetail({
+  agent,
+  preferences,
+  computer,
+  showModels = true,
+}: {
+  agent: Agent;
+  preferences: Preferences;
+  computer?: string;
+  showModels?: boolean;
+}) {
   const { value } = preferences;
   const setup = useMemo(() => agentSetup(value, agent.id), [value, agent.id]);
   const locked = preferences.disabled || preferences.value === undefined;
+  const failure = settingFailure(preferences, computer);
   const secrets = preferences.targets[0]?.source;
   const source = useSource();
   const settings = preferences.targets[0]?.settings;
@@ -76,9 +87,9 @@ export function AgentDetail({ agent, preferences }: { agent: Agent; preferences:
           {line}
         </p>
       ))}
-      {preferences.failure && (
+      {failure && (
         <p role="alert" className="text-small text-error whitespace-pre-line">
-          {preferences.failure}
+          {failure}
         </p>
       )}
       {value && (
@@ -90,14 +101,20 @@ export function AgentDetail({ agent, preferences }: { agent: Agent; preferences:
             agentPreferences: value.agentPreferences,
             ...(value.onlyModels && { onlyModels: value.onlyModels }),
           }}
-          shared="Which models agents show is the same on all your computers."
+          shared={computer ? "" : "Which models agents show is the same on all your computers."}
+          computer={computer}
           disabled={locked}
         />
       )}
       {agent.capabilities.sideChat && agent.capabilities.steer && settings?.quickReplies && (
         <SwitchSetting
           own
-          name="Quick replies while it works"
+          computer={computer}
+          name={
+            computer
+              ? "Quick replies while it works on " + computer
+              : "Quick replies while it works"
+          }
           description="Codex and Pi read the whole conversation again for each quick reply, which can cost much more."
           setting={{
             id: "quickReplies",
@@ -109,7 +126,7 @@ export function AgentDetail({ agent, preferences }: { agent: Agent; preferences:
           }}
         />
       )}
-      {agent.capabilities.models ? (
+      {!showModels ? null : agent.capabilities.models ? (
         <AgentModels agent={agent} setup={setup} locked={locked} change={change} />
       ) : (
         <p className="text-small text-muted">{agent.name} offers no choice of model.</p>
@@ -120,14 +137,14 @@ export function AgentDetail({ agent, preferences }: { agent: Agent; preferences:
             aria-hidden
             className="size-4 text-muted transition-transform group-open:rotate-90"
           />
-          Advanced
+          Advanced{computer && " on " + computer}
         </summary>
         <div className="pt-2 pl-5">
           <EnvironmentVariables
             description={`${agent.name} starts with these, over the variables it inherits.`}
             rows={setup.env ?? []}
             locked={locked || !secrets}
-            saveFailure={preferences.failure}
+            saveFailure={failure}
             save={async (rows, changed) => {
               const taken = await preferences.write({
                 ...withSetup(value, agent.id, (current) => withVariables(current, rows)),

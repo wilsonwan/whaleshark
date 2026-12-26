@@ -95,7 +95,7 @@ function saving(target: SettingsTarget, group: string, setting = ""): boolean {
 const unconfirmed = (failure: Failure) =>
   failure.code === "timeout" || failure.code === "connection_lost" || mayHaveArrived(failure);
 
-async function put(
+export async function put(
   target: SettingsTarget,
   setting: Pick<Setting<unknown>, "id" | "group" | "read">,
   change: () => Promise<Outcome<void>>,
@@ -257,8 +257,8 @@ export function useTargetSetting<Value>(
     },
     /** The targets a change goes to. */
     targets: writable.map((row) => row.target),
-    /** Resolves once every server has answered, with whether one or more took the change. */
-    async write(next: Value): Promise<boolean> {
+    /** Per-target edits succeed when all accept them. Other writes report whether any did. */
+    async write(next: Value, forTarget?: (target: SettingsTarget) => Value): Promise<boolean> {
       if (writable.length === 0 || groupSaving()) return false;
       const scope: SettingsScope =
         typeof own !== "string" && (all || !several) ? "everywhere" : "here";
@@ -266,13 +266,13 @@ export function useTargetSetting<Value>(
         writable.map(({ target }) =>
           put(target, setting, () =>
             target.source.updateSettings({
-              ...setting.change(next),
+              ...setting.change(forTarget ? forTarget(target) : next),
               ...(own !== true && isShared(target.settings, setting.id) && { scope }),
             }),
           ),
         ),
       );
-      return taken.includes(true);
+      return forTarget ? taken.every(Boolean) : taken.includes(true);
     },
     forget() {
       for (const { target, save } of rows)
@@ -283,6 +283,12 @@ export function useTargetSetting<Value>(
 }
 
 export type SettingState<Value> = ReturnType<typeof useSetting<Value>>;
+
+export function settingFailure<Value>(state: SettingState<Value>, computer?: string) {
+  return computer && state.failure && !state.awaitingConfirmation
+    ? computer + " · " + state.failure
+    : state.failure;
+}
 
 export type Parsed<Value> = { value: Value } | { error: string };
 

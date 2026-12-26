@@ -11,6 +11,7 @@ import io.github.wilsonwan.whaleshark.protocol.AgentPreferenceLimits
 import io.github.wilsonwan.whaleshark.protocol.CHANGED_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
+import io.github.wilsonwan.whaleshark.protocol.SettingsScope
 import io.github.wilsonwan.whaleshark.protocol.changedEntries
 import io.github.wilsonwan.whaleshark.protocol.checkAgentPreferences
 import io.github.wilsonwan.whaleshark.protocol.checkOnlyModels
@@ -220,11 +221,15 @@ internal class AgentPreferenceStore(private val machine: MachineSessions) {
 
     fun of(agent: String) = current?.get(agent) ?: AgentPreference()
 
+    val name
+        get() = machine.name
+
     val saving: Boolean
         get() = pending != null
 
     fun change(
         agent: String,
+        scope: SettingsScope? = null,
         onSaved: () -> Unit = {},
         onFailure: (String) -> Unit = { failure = it },
         change: (AgentPreference) -> AgentPreference?,
@@ -254,6 +259,8 @@ internal class AgentPreferenceStore(private val machine: MachineSessions) {
                 machine.actions.write(connection) {
                     changeSettings(
                         SettingsChange(
+                            scope =
+                                scope.takeIf { machine.serverSettings.current?.onlyHere != null },
                             agentPreferences = preferences,
                             onlyModels = lists,
                             changed =

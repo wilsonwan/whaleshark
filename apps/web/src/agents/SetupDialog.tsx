@@ -23,6 +23,7 @@ export interface Selection {
 }
 
 interface Props {
+  onComputer?: string;
   selection: Selection;
   setups: Setups;
   machine: string;
@@ -218,6 +219,7 @@ export function SetupDialog(props: Props) {
         <span className="flex items-center gap-2">
           <AgentMark agent={agent.id} />
           {titleFor(agent, action)}
+          {props.onComputer}
         </span>
       }
       initialFocus={cancel}
@@ -230,11 +232,13 @@ export function SetupDialog(props: Props) {
           {controls && !guided && (
             <Button disabled={run.stopping} onClick={() => void setups.control(run)}>
               {run.stopping ? "Stopping…" : "Stop"}
+              {props.onComputer}
             </Button>
           )}
           {controls && guided ? (
             <Button ref={cancel} disabled={run.stopping} onClick={() => void setups.control(run)}>
               {run.stopping ? "Stopping…" : "Cancel"}
+              {props.onComputer}
             </Button>
           ) : (
             <Button ref={cancel} disabled={starting} onClick={close}>
@@ -248,6 +252,7 @@ export function SetupDialog(props: Props) {
               onClick={() => void start()}
             >
               {!guided ? "Start" : before?.required ? "Continue" : "Try again"}
+              {props.onComputer}
             </Button>
           )}
           {(canLogin || again) && (
@@ -257,6 +262,7 @@ export function SetupDialog(props: Props) {
               onClick={() => select({ agent: current ?? agent, action: "signIn" })}
             >
               {again ? "Try again" : "Sign in"}
+              {props.onComputer}
             </Button>
           )}
         </>
@@ -342,24 +348,30 @@ export function SetupDialog(props: Props) {
       )}
       {setups.error && (
         <div role="alert">
-          {setups.error} <Button onClick={setups.refresh}>Try again</Button>
+          {props.onComputer && machine + " · "}
+          {setups.error} <Button onClick={setups.refresh}>Try again{props.onComputer}</Button>
         </div>
       )}
       {error && !run && (
         <p role="alert" className="text-error wrap-anywhere">
+          {props.onComputer && machine + " · "}
           {error}
         </p>
       )}
       {confirm && controls && (
-        <Dialog open title="Stop signing in?" onOpenChange={(open) => setConfirm(open)}>
-          <Button onClick={() => setConfirm(false)}>Keep signing in</Button>
+        <Dialog
+          open
+          title={`Stop signing in${props.onComputer ?? ""}?`}
+          onOpenChange={(open) => setConfirm(open)}
+        >
+          <Button onClick={() => setConfirm(false)}>Keep signing in{props.onComputer}</Button>
           <Button
             onClick={() => {
               setConfirm(false);
               void setups.control(run);
             }}
           >
-            Stop
+            Stop{props.onComputer}
           </Button>
         </Dialog>
       )}
