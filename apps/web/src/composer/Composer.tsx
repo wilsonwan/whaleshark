@@ -6,9 +6,10 @@ import { HeldMessages } from "./HeldMessages";
 import { tooLong } from "./length";
 import { useUnsent } from "./unsent";
 import type { UnsentMessage } from "./unsent-store";
-import { Square } from "lucide-react";
+import { Menu, MenuItem } from "../ui/Menu";
+import { ArrowRight, ArrowUp, ChevronDown, Clock, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { commandById, runCommand } from "../commands/registry";
+import { commandById, openAfterSend, registerSendNext, runCommand } from "../commands";
 import {
   registerDictation,
   toggleDictation,
@@ -230,6 +231,7 @@ export function Composer({
       again,
     }: Pick<UnsentMessage, "text" | "delivery" | "excerpts" | "files" | "replaces" | "again">,
     spans?: readonly Span[],
+    next = false,
   ) => {
     const at = Date.now();
     const saved = unsent.add(
@@ -282,6 +284,11 @@ export function Composer({
           failure: outcome.failure.message,
         });
       },
+      next && !offline
+        ? () => {
+            if (field.current) openAfterSend(session);
+          }
+        : undefined,
     );
     if (!saved) {
       draft.update({
@@ -298,7 +305,7 @@ export function Composer({
     void unsent.send(source);
   };
 
-  const send = (delivery: Delivery) => {
+  const send = (delivery: Delivery, next: boolean) => {
     const { text, chips, spans, excerpts, replaces } = draft.read();
     const current = messageText(text);
     if (!canSend() || (!current && !usableChips(chips).length) || blockedBy(chips, capabilities))
@@ -319,15 +326,16 @@ export function Composer({
           end: Math.min(current.length, span.end - trim),
         }))
         .filter((span) => span.start < span.end),
+      next,
     );
   };
 
-  const submit = (delivery: Delivery) => {
+  const submit = (delivery: Delivery, next = false) => {
     const current = draft.read();
     if (blocked || blockedBy(current.chips, capabilities)) return;
     if (current.dictation && !micBusy(current.dictation) && (current.text || current.chips.length))
       draft.update({ dictation: undefined });
-    finishBeforeSend(draft, session.agent, () => send(delivery));
+    finishBeforeSend(draft, session.agent, () => send(delivery, next));
   };
 
   const stop = () => {
@@ -407,6 +415,12 @@ export function Composer({
             ...(speaking && { hint: sendHints[active ? "words" : "recording"] }),
             ...(sending && { working: sendWaits[active ? "words" : "recording"] }),
           };
+  const sendNext = commandById("session.sendNext");
+  const showMenu = end.kind === "send" && !reason && !sending && !taking;
+  useLayoutEffect(() => {
+    if (showMenu && field.current)
+      return registerSendNext(field.current, () => submit(enterDelivery, true));
+  });
   const press = (kind: EndAction["kind"]) => {
     if (kind === "stop") return stop();
     if (kind === "send") {
@@ -509,6 +523,30 @@ export function Composer({
             />
             {stoppable && sendable && (
               <IconButton label={stopLabel} icon={<Square />} onClick={stop} />
+            )}
+            {showMenu && (
+              <Menu
+                align="end"
+                wide
+                finalFocus={() => field.current ?? false}
+                trigger={<IconButton label="Send options" icon={<ChevronDown />} />}
+              >
+                <MenuItem icon={<ArrowUp />} hint={sendKey} onClick={() => submit(enterDelivery)}>
+                  {sendLabels[enterDelivery]}
+                </MenuItem>
+                {canChoose && (
+                  <MenuItem icon={<Clock />} hint="Alt+Enter" onClick={() => submit(alternate)}>
+                    {sendLabels[alternate]}
+                  </MenuItem>
+                )}
+                <MenuItem
+                  icon={<ArrowRight />}
+                  hint={sendNext.shortcut}
+                  onClick={() => submit(enterDelivery, true)}
+                >
+                  {sendNext.title}
+                </MenuItem>
+              </Menu>
             )}
             <EndButton sendKey={sendKey} action={end} onPress={press} />
           </>

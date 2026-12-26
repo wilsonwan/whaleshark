@@ -46,6 +46,55 @@ private data class Waiting(
     }
 }
 
+internal val LocalAfterSend = compositionLocalOf<(() -> Unit)?> { null }
+
+internal fun Shell.openAfterSend(
+    current: Machine,
+    session: String,
+    open: (Machine, String) -> Unit,
+) {
+    val all = machines.value ?: return
+    val byId = all.associateBy { it.entry.id }
+    val directories = buildMap {
+        for (machine in all) {
+            val owner = machine.sessions ?: continue
+            val directory = owner.link.directory
+            if (owner.connection != null && directory.activity.value.ready)
+                put(machine.entry.id, directory.snapshot.value)
+        }
+    }
+    val computers = buildMap {
+        for (machine in all) machine.serverId?.let { put(machine.entry.id, it) }
+    }
+    val rows = directories.flatMap { (id, directory) ->
+        directory.sessions().map { HomeRow(id, it) }
+    }
+    val now = System.currentTimeMillis()
+    val list = homeList(rows, now, across = SessionsAcross(directories, computers))
+    var unread: HomeRow? = null
+    for (row in list.waiting + list.recent) {
+        if (row.connection == current.entry.id && row.row.id == session) continue
+        val data = row.row.session
+        val machine = byId.getValue(row.connection)
+        val request = data.waiting
+        if (request != null) {
+            val owner = machine.sessions ?: continue
+            val connection = owner.connection ?: continue
+            val epoch = directories.getValue(row.connection).cursor?.epoch ?: continue
+            val target = Waiting(row.connection, owner, connection, epoch, row.row.id, request)
+            if (target.available()) return open(machine, row.row.id)
+        }
+        if (
+            unread == null &&
+                data.state == SessionState.DONE &&
+                data.unread &&
+                data.section(now) == Section.SESSIONS
+        )
+            unread = row
+    }
+    unread?.let { row -> open(byId.getValue(row.connection), row.row.id) }
+}
+
 private val requestOrder = compareBy<Waiting>({ it.request.at }, { it.id }, { it.machine })
 
 @Composable

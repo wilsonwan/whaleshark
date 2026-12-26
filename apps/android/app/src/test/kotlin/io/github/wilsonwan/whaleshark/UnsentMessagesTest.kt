@@ -679,6 +679,57 @@ class UnsentMessagesTest {
         assertEquals("changed", texts().first())
     }
 
+    @Test fun sendAndGoWaitsForItsOwnReplyBehindAnotherOnlineSend() = behindAnotherSend(false)
+
+    @Test fun disconnectingWhileAnotherSendIsAheadCancelsTheJump() = behindAnotherSend(true)
+
+    private fun behindAnotherSend(disconnect: Boolean) = runTest {
+        open()
+        machine.setQueue("s", emptyList())
+        rest()
+        val first = machine.stall("sessions.send")
+        write("first")
+        var moves = 0
+        controls.draft = Draft("second")
+        assertTrue(
+            controls.send(owner.connection, controls.draft, "fake", SendAction.SEND) { moves++ }
+        )
+        rest()
+        assertEquals(0, moves)
+        if (disconnect) away()
+        first.complete(Unit)
+        if (disconnect) back()
+        rest()
+        assertEquals(listOf("first", "second"), texts().distinct())
+        assertTrue(held.isEmpty())
+        assertEquals(if (disconnect) 0 else 1, moves)
+    }
+
+    @Test
+    fun onlyTheFirstSuccessfulAttemptCanOpenAnotherSession() = runTest {
+        open()
+        var moves = 0
+        fun submit(text: String) {
+            controls.draft = Draft(text)
+            assertTrue(
+                controls.send(owner.connection, controls.draft, "fake", SendAction.SEND) { moves++ }
+            )
+            rest()
+        }
+        machine.failNext("sessions.send", "internal", "disk full")
+        submit("first")
+        assertEquals(0, moves)
+        away()
+        submit("second")
+        back()
+        assertEquals(listOf("first", "second"), texts())
+        assertEquals(0, moves)
+        machine.play("s", Turn.REPLY)
+        rest()
+        submit("third")
+        assertEquals(1, moves)
+    }
+
     @Test
     fun aRefusedMessageReturnsToTheBoxWithTheReason() = runTest {
         open()

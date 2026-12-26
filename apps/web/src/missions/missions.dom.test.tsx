@@ -213,3 +213,11 @@ test("the coordinator's own session shows as its project", async () => {
   act(() => showSession(source, "chat"));
   expect(view()).toEqual({ kind: "mission", machine: "local", id: missionId });
 });
+
+test("send and go to next opens an unread session from the coordinator chat", async () => {
+  const { user, source } = await open();
+  act(() => source.put({ sessions: [session("mine", { state: "done", unread: true })] }));
+  await user.type(await screen.findByRole("textbox", { name: "Message" }), "Continue");
+  await user.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
+  await waitFor(() => expect(view()).toEqual({ kind: "session", id: "mine" }));
+});
