@@ -43,7 +43,15 @@ export default defineConfig({
   ],
   worker: {
     format: "es",
-    rollupOptions: { output: { entryFileNames: "[name]-[hash].js" } },
+    rollupOptions: {
+      output: {
+        // A service worker reaches only pages beside or below it, so this one stands beside the page.
+        entryFileNames: ({ facadeModuleId }) =>
+          facadeModuleId?.endsWith("/src/media/worker.ts")
+            ? "media-worker-[hash].js"
+            : "assets/[name]-[hash].js",
+      },
+    },
     plugins: () => [withheldGrammars()],
   },
   server: {
