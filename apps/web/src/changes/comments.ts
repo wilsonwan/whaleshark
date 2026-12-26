@@ -173,6 +173,7 @@ export class SessionComments {
   };
 
   waiting = () => this.#waiting;
+  saved = () => this.#saved;
   removed = () => this.#removed;
 
   canReload() {
@@ -218,16 +219,17 @@ export class SessionComments {
   }
 
   remove(comment: LineComment) {
+    if (this.#open?.id === comment.id) this.#open = null;
     this.#waiting = this.#waiting.filter((other) => other.id !== comment.id);
     this.#removed = comment;
-    this.#changed();
+    this.persist();
   }
 
   undoRemove() {
     if (!this.#removed) return;
     this.#waiting = [...this.#waiting, this.#removed];
     this.#removed = null;
-    this.#changed();
+    this.persist();
   }
 
   forgetRemoved() {
@@ -239,7 +241,7 @@ export class SessionComments {
   sent(comments: readonly LineComment[]) {
     this.#waiting = this.#waiting.filter((comment) => !comments.includes(comment));
     this.#removed = null;
-    this.#changed();
+    this.persist();
   }
 
   #keepWritten() {
@@ -262,10 +264,10 @@ export class SessionComments {
       this.#waiting = [...this.#waiting, { ...place, id: last + 1, text }];
     }
     this.#removed = null;
-    this.#changed();
+    this.persist();
   }
 
-  #changed() {
+  persist() {
     this.#saved = store(this.#session, this.#waiting);
     this.#announce();
   }

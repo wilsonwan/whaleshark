@@ -30,6 +30,16 @@ internal class OrderedPreferences(
         scope?.launch(storage) { file()?.edit(action = change) }
     }
 
+    fun saveChecked(result: (Boolean) -> Unit, change: SharedPreferences.Editor.() -> Unit) {
+        val owner = scope ?: return
+        owner.launch(storage) {
+            val editor = file()?.edit() ?: return@launch
+            editor.change()
+            val saved = editor.commit()
+            owner.launch { result(saved) }
+        }
+    }
+
     /** Returns once the change is stored. */
     suspend fun write(change: SharedPreferences.Editor.() -> Unit) {
         withContext(storage) { file()?.edit(commit = true, action = change) }

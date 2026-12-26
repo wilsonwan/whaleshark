@@ -1,4 +1,4 @@
-import { deferred } from "../test/agents";
+import { createAgentSource, deferred } from "../test/agents";
 import { writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
@@ -36,12 +36,15 @@ type Report =
   | { state: "attach"; url: string }
   | { state: "height"; height: number };
 
-async function setup(items = [page()], browser = false) {
-  const source = createMockSource({
+async function setup(
+  items = [page()],
+  browser = false,
+  source = createMockSource({
     projects: [project("p1")],
     sessions: [session("s1"), session("s2")],
     timelines: { s1: items },
-  });
+  }),
+) {
   const subscriptions = vi.spyOn(source, "subscribeTimeline");
   let update: (value: PageEvent) => void = () => {};
   const desktop = {
@@ -473,6 +476,17 @@ test.each([
   await loaded(1);
   report(event);
   expect(within(visual()).getByRole("status").textContent).toMatch(text);
+});
+
+test("an interrupted visual loads when the connection resumes without a timeline reset", async () => {
+  const source = createAgentSource({ sessions: [session("s1")], timelines: { s1: [page()] } });
+  const { loaded, report, show } = await setup([page()], false, source);
+  await loaded(1);
+  act(source.disconnect);
+  report({ state: "offline" });
+  act(() => source.reconnect());
+  await loaded(2);
+  await show();
 });
 
 test("a visual that was offline loads once the conversation is back", async () => {

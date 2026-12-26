@@ -998,13 +998,18 @@ function ComparedFiles({
 
 type BranchCommit = BranchCommits["commits"][number];
 
-function updatedCommits(before: BranchCommits | undefined, next: BranchCommits, offset: number) {
-  if (!before) return next;
-  if (!offset) {
-    const overlap = next.commits.findIndex((item) => item.id === before.commits[0]?.id);
-    if (overlap < 0) return next;
-    return { ...before, commits: [...next.commits.slice(0, overlap), ...before.commits] };
-  }
+function refreshCount(before: BranchCommits | undefined, next: BranchCommits) {
+  if (!before || !next.more || next.base !== before.base) return 0;
+  const overlap = next.commits.findIndex((item) => item.id === before.commits[0]?.id);
+  if (
+    overlap < 0 ||
+    next.commits.slice(overlap).some((item, i) => item.id !== before.commits[i]?.id)
+  )
+    return 0;
+  return before.commits.length + overlap;
+}
+
+function appendCommits(before: BranchCommits, next: BranchCommits) {
   const known = new Set(before.commits.map((item) => item.id));
   return {
     ...next,
@@ -1028,9 +1033,9 @@ function Commits({
   const source = useGitSource();
   const [page, setPage] = useState<BranchCommits>();
   const [failure, setFailure] = useState<string>();
-  const [request, ask] = useState<{ offset: number }>();
+  const [request, ask] = useState<{ more: boolean; before?: BranchCommits }>();
   const refresh = useEffectEvent(() => {
-    if (!selected) ask({ offset: 0 });
+    if (!selected) ask({ more: false, before: page });
   });
   useEffect(() => {
     if (status !== undefined) refresh();
@@ -1039,15 +1044,27 @@ function Commits({
   useEffect(() => {
     let live = true;
     if (!request) return;
-    void source.commits(session.id, request.offset).then((result) => {
-      if (!live) return;
-      setLoading(false);
-      if (!result.ok) {
-        setFailure(result.failure.message);
-        return;
-      }
+    const read = async () => {
+      const { before } = request;
+      let current = request.more ? before : undefined;
+      let target = 0;
+      do {
+        const count = current?.commits.length ?? 0;
+        const result = await source.commits(session.id, count);
+        if (!live) return;
+        if (!result.ok) {
+          setFailure(result.failure.message);
+          return;
+        }
+        if (!current) target = refreshCount(before, result.value);
+        current = current ? appendCommits(current, result.value) : result.value;
+        if (current.commits.length === count) break;
+      } while (current.more && current.commits.length < target);
       setFailure(undefined);
-      setPage((before) => updatedCommits(before, result.value, request.offset));
+      setPage(current);
+    };
+    void read().then(() => {
+      if (live) setLoading(false);
     });
     return () => {
       live = false;
@@ -1056,7 +1073,7 @@ function Commits({
   const more = () => {
     setFailure(undefined);
     setLoading(true);
-    ask({ offset: (failure ? request?.offset : page?.commits.length) ?? 0 });
+    ask({ more: !failure || !!request?.more, before: page });
   };
   if (selected)
     return (

@@ -2096,6 +2096,41 @@ describe("the timeline in the app", () => {
       return { ...result, fetches };
     }
 
+    test("scrolling offline waits for the connection before fetching earlier messages", async () => {
+      const items = Array.from({ length: 51 }, (_, index) => userDraft("u" + index));
+      const source = createAgentSource({ sessions: [session("a")], timelines: { a: items } });
+      renderApp({ source });
+      const region = await open();
+      const fetches = vi.spyOn(source, "fetchTimeline");
+      act(source.disconnect);
+      fakeScroll(region, { scrollHeight: 5000, clientHeight: 500 });
+      fireEvent.wheel(region, { deltaY: -100 });
+      fireEvent.scroll(region);
+      expect(fetches).not.toHaveBeenCalled();
+      act(() => source.reconnect());
+      expect(fetches).toHaveBeenCalledExactlyOnceWith("a", 2);
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(articles(region)).toHaveLength(51);
+    });
+
+    test("a failed page waits for a new scroll attempt near the top", async () => {
+      const { fetches } = longSetUp(51);
+      const region = await open();
+      fetches.mockClear().mockRejectedValueOnce(new Error("Disconnected"));
+      fakeScroll(region, { scrollHeight: 5000, clientHeight: 500 });
+      const scroll = () => {
+        fireEvent.wheel(region, { deltaY: -100 });
+        fireEvent.scroll(region);
+      };
+      scroll();
+      await nextFrame();
+      expect(fetches).toHaveBeenCalledTimes(1);
+      fireEvent.wheel(region, { deltaY: -100 });
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(fetches).toHaveBeenCalledTimes(2);
+      expect(articles(region)).toHaveLength(51);
+    });
+
     test("near the top, fetches the page before the oldest item, one at a time, until none is older", async () => {
       const { fetches } = longSetUp(120);
       const region = await open();
