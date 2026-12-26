@@ -128,7 +128,7 @@ private fun MissionForm(
 ) {
     val directory = source.directory
     val connection = source.connected
-    val projects = directory.projectList(null).projects.filter { it.id != null }
+    val projects = directory.orderedChoices(connection).filter { it.id != null }
     val folders = draft.folders.ifEmpty { projects.singleOrNull()?.id?.let(::listOf).orEmpty() }
     val settings =
         directory.entities[EntityKey("settings", "machine")]?.data as? EntityData.Settings

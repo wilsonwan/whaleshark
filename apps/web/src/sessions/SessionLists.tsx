@@ -55,6 +55,7 @@ import { SessionCard } from "./SessionCard";
 import { useSessionFacts } from "./session-facts";
 import { ownerOf, ownSessions } from "./owner";
 import { arrange, folderOwner, sectionOf, sessionOrder, type Section, type Session } from "./model";
+import { useFolderOrder } from "../folder-pins";
 import { joinProjects } from "./joined";
 import { openSession } from "./open";
 import { RowMenuItems } from "./RowMenu";
@@ -321,6 +322,8 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const sessions = tree.directory;
   const { expanded, byPerson, expand } = useExpanded(tree, openId);
   const [grouping] = useSavedSetting("sidebar.grouping");
+  const order = useFolderOrder();
+  const draggedFolder = useRef<string[] | null>(null);
   const [sort] = useSavedSetting("sidebar.sort");
   const [foldAfter] = useSavedSetting("sidebar.foldAfter");
   const [needsYouFirst] = useSavedSetting("sidebar.needsYouFirst");
@@ -375,6 +378,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         now,
         openId,
         unfolded,
+        folderRanks: order.ranks,
         projectOf: (id) => entries.ofProject.get(id) ?? id,
       },
     );
@@ -399,6 +403,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     tree,
     expanded,
     openId,
+    order.ranks,
     entries.ofProject,
   ]);
   const noneArchived = limits && archived.loaded && !archived.more && !archivedRows.length;
@@ -806,6 +811,11 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   };
   const machineRows = new Map((state?.machines ?? []).map((machine) => [machine.id, machine]));
   const worktreeOf = (session: Session) => folderOwner(session, state?.sessions).worktree;
+  const visiblePins = lists.sessions.flatMap((entry) =>
+    entry.kind === "heading" && order.ranks.has(entry.group)
+      ? [order.keys.get(entry.group)![0]!]
+      : [],
+  );
   const heading = (group: string) => {
     if (group === needsYouGroup)
       return (
@@ -827,6 +837,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         <ProjectGroupHeading
           key={group}
           entry={entry}
+          visiblePins={visiblePins}
+          dragged={draggedFolder}
+          pinKeys={order.keys.get(group)}
           machine={
             isNameShared
               ? entry.projects.map(({ machine }) => machineRows.get(machine)?.name).join(" and ")

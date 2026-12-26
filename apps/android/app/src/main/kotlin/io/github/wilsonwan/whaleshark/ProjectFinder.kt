@@ -34,6 +34,7 @@ internal data class FoundFolder(
     /** The path with `~` for the home folder. */
     val shown: String,
     val used: Long? = null,
+    val pinRank: Int = Int.MAX_VALUE,
 )
 
 internal fun foundFolder(path: String, home: String?, used: Long? = null) =

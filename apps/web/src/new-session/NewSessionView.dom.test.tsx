@@ -1,3 +1,4 @@
+import { writeSavedSetting } from "../saved-settings";
 import { maxMessageLength, messageKeysFeature } from "@whaleshark/protocol";
 import { openSettings } from "../shell/overlays";
 import { act, renderHook, screen, waitFor, within, fireEvent } from "@testing-library/react";
@@ -198,6 +199,30 @@ describe("opening the New session view", () => {
 });
 
 describe("the project picker", () => {
+  test("pinned folders come first, missing pins are skipped and the rest stay in order", async () => {
+    writeSavedSetting("sidebar.pinnedFolders", [
+      "project:gone",
+      "shared:folder:beta",
+      "project:p3",
+    ]);
+    const { user } = start({
+      projects: [
+        project("p1", "alpha"),
+        { ...project("p2", "beta"), sharedKey: "folder:beta" },
+        project("p3", "gamma"),
+        project("p4", "delta"),
+      ],
+    });
+    await listed();
+    await user.click(projectPicker());
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+      "beta",
+      "gamma",
+      "alpha",
+      "delta",
+      "Add a folder…",
+    ]);
+  });
   test("is labelled Project, starts on the first project, lists every project by name, and then starts on the project of the last session opened", async () => {
     const { user } = start({ sessions: [session("s1", { project: "p2" })] });
     await listed();
@@ -641,6 +666,27 @@ describe("choosing the machine", () => {
     ).toBeTruthy();
     await chooseModel(user, /^Sample small/);
     expect(screen.queryByText(/is not on build-linux/)).toBeNull();
+  });
+
+  test("a shared pin leads the remote folder picker and chooses the copy on that computer", async () => {
+    writeSavedSetting("sidebar.pinnedFolders", ["shared:github.com/acme/whaleshark"]);
+    const { remote, there, user } = await sample();
+    await remote();
+    await user.click(picker("Folder"));
+    const options = await screen.findAllByRole("option");
+    expect(options[0]!.textContent).toBe("whaleshark");
+    await user.click(options[0]!);
+    const start = vi.spyOn(there, "startSession").mockResolvedValue({
+      outcome: "not-sent",
+      failure: { message: "Declined" },
+      session: build + "/s01",
+    });
+    write("remote text");
+    await waitFor(() => expect(send().disabled).toBe(false));
+    await act(async () => {
+      fireEvent.click(send());
+    });
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ project: build + "/whaleshark" }));
   });
 
   test("with several projects and none chosen, nothing loads, and choosing one offers where to work", async () => {

@@ -140,6 +140,7 @@ describe("client connection", () => {
           "skills",
           "project-choices",
           "folder-commands",
+          "folder-pins",
           "going-back",
           "keep-runs",
           "manual-wake",

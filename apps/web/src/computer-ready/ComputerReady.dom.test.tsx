@@ -1,4 +1,6 @@
+import { writeSavedSetting } from "../saved-settings";
 import {
+  folderPinsFeature,
   newFolderFeature,
   projectPlacesFeature,
   gitHubRepositoriesFeature,
@@ -29,6 +31,7 @@ import {
 beforeEach(() => localStorage.clear());
 
 const features = [
+  folderPinsFeature,
   projectPlacesFeature,
   sharedProjectsFeature,
   newFolderFeature,
@@ -142,6 +145,24 @@ test("each agent there is ready or has what gets it ready, and those that are mi
   expect(page.queryByRole("group", { name: "Third" })).toBeNull();
   await user.click(page.getByRole("button", { name: "More agents" }));
   expect(page.getByRole("group", { name: "Third" })).toBeTruthy();
+});
+
+test("folder suggestions follow a changed pin order while the page stays open", async () => {
+  const { page } = await addOffice([
+    atlas,
+    {
+      kind: "project",
+      id: "n",
+      seq: 1,
+      data: { name: "notes", path: "/work/notes", trust: "ask", sharedKey: "folder:notes" },
+    },
+  ]);
+  const atlasButton = await page.findByRole("button", { name: "Add atlas" });
+  const notes = page.getByRole("button", { name: "Add notes" });
+  const buttons = () => page.getAllByRole("button", { name: /^Add (atlas|notes)$/ });
+  expect(buttons()).toEqual([atlasButton, notes]);
+  act(() => writeSavedSetting("sidebar.pinnedFolders", ["shared:folder:notes"]));
+  expect(buttons()).toEqual([notes, atlasButton]);
 });
 
 test("a project of another computer is brought with Add", async () => {

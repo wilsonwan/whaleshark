@@ -1,4 +1,4 @@
-import { writeSavedSetting } from "../saved-settings/store";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { getLayout, layoutStorageKey } from "../layout/layout";
@@ -603,6 +603,118 @@ describe("session cards", () => {
     return { ...renderApp({ source }), source };
   }
   const card = row;
+  test("a pin stays with the original folder when another takes the same basename", async () => {
+    writeSavedSetting("sidebar.grouping", "project");
+    const original = project("a", "Original", "/work/notes");
+    const source = createMockSource({
+      projects: [{ ...original, sharedKey: "folder:notes" }],
+      sessions: [session("s", { project: "a", lastActivity: T0 - minute })],
+    });
+    const { user } = renderApp({ source });
+    await user.click(screen.getByRole("button", { name: "Actions for Original" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Pin" }));
+    act(() =>
+      source.put({
+        projects: [original, project("b", "Second", "/other/notes")],
+        sessions: [session("t", { project: "b", lastActivity: T0 })],
+      }),
+    );
+    expect(headings()).toEqual(["Original", "Second"]);
+    expect(screen.getByRole("button", { name: "Original" }).closest("li")?.draggable).toBe(true);
+    expect(screen.getByRole("button", { name: "Second" }).closest("li")?.draggable).toBe(false);
+  });
+
+  test("folder pins lead the groups, move by keyboard and drag, and unpin back to the rule", async () => {
+    writeSavedSetting("sidebar.grouping", "project");
+    const { user } = start([
+      session("a", { lastActivity: T0 }),
+      session("b", { project: "p2", lastActivity: T0 - minute }),
+    ]);
+    const action = async (folder: string, name: string) => {
+      await user.click(screen.getByRole("button", { name: "Actions for " + folder }));
+      await user.click(await screen.findByRole("menuitem", { name }));
+    };
+    const first = ["whaleshark", "api-gateway"];
+    const second = first.toReversed();
+    expect(headings()).toEqual(first);
+    await action("api-gateway", "Pin");
+    expect(headings()).toEqual(second);
+    await action("whaleshark", "Pin");
+    const button = (name: string) => within(sidebar()).getByRole("button", { name });
+    act(() =>
+      writeSavedSetting("sidebar.pinnedFolders", ["project:p2", "project:offline", "project:p1"]),
+    );
+    const folder = button("whaleshark");
+    folder.focus();
+    await user.keyboard("{Alt>}{ArrowUp}{ArrowUp}{/Alt}");
+    expect(headings()).toEqual(first);
+    expect(document.activeElement).toBe(folder);
+    expect(readSavedSetting("sidebar.pinnedFolders")).toEqual([
+      "project:p1",
+      "project:p2",
+      "project:offline",
+    ]);
+    await user.keyboard("{Alt>}{ArrowDown}{ArrowDown}{/Alt}");
+    expect(headings()).toEqual(second);
+    fireEvent.dragStart(folder);
+    fireEvent.dragOver(button("api-gateway"));
+    fireEvent.drop(button("api-gateway"));
+    expect(headings()).toEqual(first);
+    await action("whaleshark", "Unpin");
+    expect(headings()).toEqual(second);
+    await action("api-gateway", "Unpin");
+    expect(headings()).toEqual(first);
+    expect(readSavedSetting("sidebar.pinnedFolders")).toEqual(["project:offline"]);
+  });
+
+  test("a full order can still be unpinned", async () => {
+    writeSavedSetting("sidebar.grouping", "project");
+    const pins = ["project:p1", ...Array.from({ length: 1023 }, (_, i) => "project:" + i)];
+    writeSavedSetting("sidebar.pinnedFolders", pins);
+    const { user } = start([session("a"), session("b", { project: "p2" })]);
+    await user.click(screen.getByRole("button", { name: "Actions for api-gateway" }));
+    expect(
+      (await screen.findByRole("menuitem", { name: "Pin" })).getAttribute("aria-disabled"),
+    ).toBe("true");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Actions for whaleshark" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Unpin" }));
+    expect(readSavedSetting("sidebar.pinnedFolders")).toEqual(pins.slice(1));
+  });
+
+  test.each([false, true])(
+    "the folder menu and order follow server support (%s)",
+    async (supported) => {
+      writeSavedSetting("sidebar.grouping", "project");
+      writeSavedSetting("sidebar.pinnedFolders", ["project:p2"]);
+      const source = createMockSource({
+        projects,
+        sessions: [
+          session("a", { lastActivity: T0 }),
+          session("b", { project: "p2", lastActivity: T0 - minute }),
+        ],
+      });
+      vi.spyOn(source, "getConnection").mockReturnValue({
+        source: "server",
+        machine: "studio",
+        live: true,
+        tooOld: false,
+        state: connectedState(1, "1", supported ? ["folder-pins"] : []),
+      });
+      const { user } = renderApp({ source });
+      expect(headings()).toEqual(
+        supported ? ["api-gateway", "whaleshark"] : ["whaleshark", "api-gateway"],
+      );
+      expect(screen.getByRole("button", { name: "api-gateway" }).closest("li")?.draggable).toBe(
+        supported,
+      );
+      await user.click(screen.getByRole("button", { name: "Actions for api-gateway" }));
+      await screen.findByRole("menuitem", { name: "Folder settings" });
+      expect(!!screen.queryByRole("menuitem", { name: "Unpin" })).toBe(supported);
+      expect(screen.queryByRole("menuitem", { name: "Pin" })).toBeNull();
+    },
+  );
+
   test("the groups follow the setting, and a row leaves out the project its heading names", () => {
     startCards();
     expect(headings()).toEqual(["Needs you", "Recent"]);

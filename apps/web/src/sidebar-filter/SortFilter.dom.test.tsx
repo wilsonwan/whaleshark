@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
-import { readSavedSetting } from "../saved-settings";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { renderApp } from "../test/app";
 import { day, needing, project, session, sourceOf } from "../test/sessions";
 
@@ -33,6 +33,28 @@ async function openWindow() {
     user.click(within(window.getByRole("group", { name: group })).getByRole("button", { name }));
   return { user, window, press };
 }
+
+test("a shared filter name takes the earliest pin of the folders kept apart", async () => {
+  const folders = ["Zulu", "Alpha", "Zulu", "Beta"].map((name, i) => ({
+    ...project("p" + i, name),
+    sharedKey: "folder:" + name,
+    apart: true as const,
+  }));
+  writeSavedSetting("sidebar.pinnedFolders", ["project:p0", "project:p3", "project:p2"]);
+  const { user } = renderApp({
+    source: sourceOf(
+      folders,
+      folders.map(({ id }) => session(id, { project: id })),
+    ),
+  });
+  await user.click(filter());
+  const group = within(await screen.findByRole("group", { name: "Folders" }));
+  expect(group.getAllByRole("button").map((button) => button.textContent)).toEqual([
+    "Zulu",
+    "Beta",
+    "Alpha",
+  ]);
+});
 
 test("the window arranges the list, and keeps each choice as a setting", async () => {
   const { user, window, press } = await openWindow();

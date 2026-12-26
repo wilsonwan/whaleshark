@@ -37,6 +37,22 @@ describe("Projects page", () => {
     within(group).getByRole("combobox", { name: "Default folder trust" });
 
   describe("Projects page", () => {
+    test("a pin in folder settings takes precedence over the name until unpinned", async () => {
+      const source = createMockSource({
+        projects: [project("a", "Alpha"), project("z", "Zebra")],
+        sessions: [],
+      });
+      const { user } = renderApp({ source });
+      const dialog = await showProjects();
+      for (const name of ["Pin", "Unpin"]) {
+        await user.click(within(dialog).getByRole("button", { name: "Actions for Zebra" }));
+        await user.click(await screen.findByRole("menuitem", { name }));
+        expect(dialog.querySelector<HTMLElement>("[data-project-id]")?.dataset.projectId).toBe(
+          name === "Pin" ? "z" : "a",
+        );
+      }
+    });
+
     test("Open folder settings opens it first in Workspace, listing projects by name with folders, sessions and the default trust", async () => {
       const source = createMockSource({
         projects: [

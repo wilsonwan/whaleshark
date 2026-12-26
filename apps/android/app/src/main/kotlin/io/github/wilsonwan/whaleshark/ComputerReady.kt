@@ -252,6 +252,7 @@ private fun Folders(
     val offered =
         kept(joined.filter { it.on(id) == null && it.way != null }) { it.way?.key.orEmpty() }
             .filter { project -> (project.way as? BringWay.Folder)?.name !in names }
+            .pinsFirst(machines)
     var showsAll by rememberSaveable { mutableStateOf(false) }
     var failure by remember { mutableStateOf<Pair<String, String>?>(null) }
     val waiting by sessions.bringing.list.all.collectAsState()

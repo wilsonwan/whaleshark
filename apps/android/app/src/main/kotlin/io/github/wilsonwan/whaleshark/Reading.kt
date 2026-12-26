@@ -87,6 +87,13 @@ internal class ReadingSettings(
     var order by mutableStateOf(Place.entries.filter { it != Place.SESSIONS })
         private set
 
+    var pinnedFolders by mutableStateOf(shared[Settings.pinnedFolders])
+        private set
+
+    fun setPins(pins: List<String>) {
+        shared[Settings.pinnedFolders] = pins
+    }
+
     var hidden by mutableStateOf(emptySet<Place>())
         private set
 
@@ -97,6 +104,7 @@ internal class ReadingSettings(
 
     init {
         shared.onChange { name ->
+            if (name == Settings.pinnedFolders.name) pinnedFolders = shared[Settings.pinnedFolders]
             if (name == Settings.sidebarOrder.name) showOrder()
             sharedPlaces.entries
                 .find { it.value.name == name }

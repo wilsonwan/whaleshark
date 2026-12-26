@@ -110,6 +110,7 @@ private val stateNames =
                 "messages" to setOf("messageTextSize"),
                 "code" to setOf("codeTextSize"),
                 "font" to emptySet(),
+                "pinnedFolders" to setOf("sidebar.pinnedFolders"),
                 "order" to setOf("sidebar.order"),
                 "hidden" to setOf("sidebar.forge", "sidebar.bots", "sidebar.automations"),
             ),
@@ -200,7 +201,7 @@ class SavedSettingsTest {
         }
         assertEquals(
             "The settings compared one by one",
-            here - "sidebar.order" - freeOfValues,
+            here - "sidebar.order" - "sidebar.pinnedFolders" - freeOfValues,
             settings.keys,
         )
     }
@@ -228,6 +229,10 @@ class SavedSettingsTest {
 
     @Test
     fun thePlacesComeInTheSameOrder() {
+        assertEquals(
+            shared("sidebar.pinnedFolders")["names"]?.jsonArray?.toList(),
+            reading.pinnedFolders.map(::JsonPrimitive),
+        )
         val order = reading.order.mapNotNull(sharedPlaces::get).map(::JsonPrimitive)
         assertEquals(shared("sidebar.order")["names"]?.jsonArray?.toList(), order)
     }

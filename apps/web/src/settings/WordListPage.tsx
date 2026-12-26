@@ -1,10 +1,11 @@
+import { useOrderedFolders } from "../folder-pins";
 import { errorCode, wordListLimit, type WordListTerm } from "@whaleshark/protocol";
 import { Pencil, Search, Trash2 } from "lucide-react";
 import { useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { dictationMessage } from "../dictation/display";
 import { useDictation, useDictationSource } from "../dictation/source";
 import { inSentence, useMachineName } from "../machines/name";
-import { useSource, useSourceState, splitId } from "../sessions";
+import { useSource, splitId } from "../sessions";
 import { openWordList, useOverlays } from "../shell/overlays";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
@@ -20,7 +21,7 @@ export function WordListPage() {
   const status = useDictation();
   const source = useDictationSource();
   const directory = useSource();
-  const state = useSourceState();
+  const state = useOrderedFolders();
   const { wordList } = useOverlays();
   const machine = wordList?.machine ?? directory.machineId ?? "local";
   const name = inSentence(useMachineName(machine) ?? "this connection");

@@ -150,6 +150,10 @@ folder, choose from which computers. It leaves Whaleshark, and stays on the disk
 
 ## The page of a folder
 
+Choose **Pin** in a folder’s menu to put it first wherever you choose a folder, or **Unpin** to put
+it back. Drag pinned folders in the sidebar or press **Alt+Up** or **Alt+Down** on a folder’s name,
+or on your phone choose **Move up** or **Move down** in its menu.
+
 Each folder has a page with its sessions and **New session here**. To open it, press the name of the
 folder above a session, or choose **Go to folder…** in the command palette.
 

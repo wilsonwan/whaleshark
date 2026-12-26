@@ -1,5 +1,6 @@
 import type { Entity } from "@whaleshark/protocol";
 import {
+  folderPinsFeature,
   gitHubRepositoriesFeature,
   newFolderFeature,
   sharedProjectsFeature,
@@ -8,7 +9,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
 import { ready } from "../sessions";
 import { openAddProject, openSettings } from "../shell";
-import { writeSavedSetting } from "../saved-settings";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { chooseScope } from "../settings";
 import { createWorkspace, renderApp } from "../test/app";
 import { changed, refused, running } from "../test/clones";
@@ -23,7 +24,12 @@ import {
 } from "../test/server";
 import { resetAlsoOn } from "./also-on";
 
-const features = [sharedProjectsFeature, newFolderFeature, gitHubRepositoriesFeature];
+const features = [
+  folderPinsFeature,
+  sharedProjectsFeature,
+  newFolderFeature,
+  gitHubRepositoriesFeature,
+];
 const address = "https://github.com/acme/atlas.git";
 const atlas = { address, sharedKey: "github.com/acme/atlas" };
 
@@ -195,6 +201,26 @@ test("a new name goes to every connected computer that has the project", async (
   await user.type(field, "Maps{Enter}");
   expect(asked(office, "projects.rename")).toEqual([{ id: "p1", name: "Maps" }]);
   expect(asked(laptop, "projects.rename")).toEqual([{ id: "p2", name: "Maps" }]);
+});
+
+test("joining two pinned folders keeps the earlier position and Unpin clears both", async () => {
+  const notes = { sharedKey: "folder:notes" };
+  const { office, laptop, comes, menu, page } = await start({
+    office: [project("a", "notes", { ...notes, apart: true }), project("c", "atlas")],
+    laptop: [project("b", "notes", { ...notes, apart: true })],
+  });
+  act(() => writeSavedSetting("sidebar.pinnedFolders", ["project:b", "project:c", "project:a"]));
+  await comes(office, project("a", "notes", notes));
+  await comes(laptop, project("b", "notes", notes));
+  await waitFor(() =>
+    expect(
+      page
+        .getAllByRole("button", { name: /^Actions for / })
+        .map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["Actions for notes", "Actions for atlas"]),
+  );
+  await menu("notes", "Unpin");
+  expect(readSavedSetting("sidebar.pinnedFolders")).toEqual(["project:c"]);
 });
 
 test("only projects joined by name can be kept apart, and that can be taken back", async () => {

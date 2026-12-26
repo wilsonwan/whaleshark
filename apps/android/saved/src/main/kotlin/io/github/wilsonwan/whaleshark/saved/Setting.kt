@@ -72,15 +72,20 @@ private fun textOrNone(name: String) =
         { it?.let(::JsonPrimitive) ?: JsonNull },
     )
 
-private fun order(name: String, names: List<String>) =
+private fun order(
+    name: String,
+    names: List<String>,
+    count: Int = MAX_NAMES,
+    length: Int = MAX_NAME_LENGTH,
+) =
     Setting(
         name,
         names,
         { json ->
             (json as? JsonArray)
-                ?.takeIf { it.size <= MAX_NAMES }
+                ?.takeIf { it.size <= count }
                 ?.map { (it as? JsonPrimitive)?.takeIf { text -> text.isString }?.content }
-                ?.takeIf { all -> all.all { it != null && it.length <= MAX_NAME_LENGTH } }
+                ?.takeIf { all -> all.all { it != null && it.length <= length } }
                 ?.let { Known((it.filterNotNull() + names).distinct()) }
         },
         { order -> JsonArray(order.map(::JsonPrimitive)) },
@@ -102,6 +107,13 @@ object Settings {
 
     /** Reads as every name that is stored, also one unknown here, and then the names missing. */
     val sidebarOrder = order("sidebar.order", listOf("forge", "bots", "automations"))
+    val pinnedFolders = order("sidebar.pinnedFolders", emptyList(), 1024, 512)
+
+    fun canPin(pins: List<String>): Boolean {
+        val value = pinnedFolders.write(pins)
+        return pinnedFolders.read(value) != null && value.toString().toByteArray().size <= 32 * 1024
+    }
+
     val sidebarForge = yesNo("sidebar.forge", true)
     val sidebarBots = yesNo("sidebar.bots", true)
     val sidebarAutomations = yesNo("sidebar.automations", true)
@@ -203,6 +215,7 @@ object Settings {
                 waitForEnd,
                 fetchFirst,
                 sidebarOrder,
+                pinnedFolders,
                 sidebarForge,
                 sidebarBots,
                 sidebarAutomations,

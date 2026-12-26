@@ -29,6 +29,33 @@ class JoinedProjectsTest {
     }
 
     @Test
+    fun theOriginalFolderKeepsItsPinWhenTheServerWithdrawsItsKey() {
+        val before = snapshot("z" to project("Notes", "folder:notes"))
+        val pin = joinProjects(listOf("office" to before)).single().pinKey
+        val after = snapshot("a" to project("Notes"), "z" to project("Notes"))
+        val ordered =
+            joinProjects(listOf("office" to after)).pinsFirst(listOf(pin), setOf("office"))
+        assertEquals(listOf("office/z", "office/a"), ordered.map { it.id })
+    }
+
+    @Test
+    fun pinsLeadOnEitherComputerAndAnOlderServerKeepsNameOrder() {
+        val pins = listOf("shared:folder:notes", "project:z")
+        val office = snapshot("a" to project("Atlas"), "n" to project("Notes", "folder:notes"))
+        val laptop = snapshot("b" to project("Notes", "folder:notes"), "z" to project("Zebra"))
+        val both = joinProjects(listOf("office" to office, "laptop" to laptop))
+        assertEquals(
+            listOf("Notes", "Zebra", "Atlas"),
+            both.pinsFirst(pins, setOf("laptop")).map { it.name },
+        )
+        assertEquals(
+            listOf("Notes", "Atlas", "Zebra"),
+            both.pinsFirst(pins, setOf("office")).map { it.name },
+        )
+        assertEquals(both, both.pinsFirst(pins, emptySet()))
+    }
+
+    @Test
     fun theSameProjectIsOneWithItsComputersInTheirOrder() {
         val key = "github.com/acme/atlas"
         val joined =

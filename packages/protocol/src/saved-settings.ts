@@ -91,15 +91,15 @@ function textOf<const Kind extends string, const Initial extends string | null>(
 }
 
 /** Reads as every name stored, also one this version does not know, and then the names missing. */
-function orderOf(names: readonly string[]) {
+function orderOf(names: readonly string[], count = maxNames, length = maxNameLength) {
   return {
     kind: "order" as const,
     names,
     initial: names,
     read: (value: unknown): readonly string[] | undefined =>
       Array.isArray(value) &&
-      value.length <= maxNames &&
-      value.every((name) => typeof name === "string" && name.length <= maxNameLength)
+      value.length <= count &&
+      value.every((name) => typeof name === "string" && name.length <= length)
         ? [...new Set([...(value as string[]), ...names])]
         : undefined,
   };
@@ -165,6 +165,7 @@ export const savedSettings = {
     sizeFrom({ min: 10, max: 20 }, { small: 11, default: 13, large: 14, larger: 16 }, 13),
   ),
 
+  "sidebar.pinnedFolders": everywhere(orderOf([], 1024, 512)),
   "sidebar.order": everywhere(orderOf(["forge", "bots", "automations"])),
   "sidebar.forge": everywhere(yesNo(true)),
   "sidebar.bots": everywhere(yesNo(true)),

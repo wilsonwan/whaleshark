@@ -47,6 +47,7 @@ internal val announcedFeatures =
         "project-places",
         "project-choices",
         "folder-commands",
+        "folder-pins",
         "saved-settings",
         "hub",
         "hub-mcp",

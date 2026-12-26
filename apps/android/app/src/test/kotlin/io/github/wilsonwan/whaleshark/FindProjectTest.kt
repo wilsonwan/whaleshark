@@ -144,6 +144,19 @@ class FindProjectTest : ShellFixture() {
     }
 
     @Test
+    fun aPinnedPathMatchPrecedesTwentyNameMatches() = runTest {
+        val folders = (1..20).map { FakeMachine.project("w$it", "workshop$it", "/code/w$it") }
+        openAdding(
+            FakeMachine.project("atlas", "atlas", "/work/atlas"),
+            *folders.toTypedArray(),
+            features = features + FOLDER_PINS,
+        )
+        compose.runOnIdle { app.reading.setPins(listOf("project:atlas")) }
+        type("work")
+        tag("found-/work/atlas").assertExists()
+    }
+
+    @Test
     fun withoutTypingTheFoldersOfTheComputerAreOffered() = runTest {
         val now = System.currentTimeMillis()
         val fake = openAdding {

@@ -1,3 +1,4 @@
+import { FolderPin, useFolderOrder } from "../folder-pins";
 import { useRepository } from "../mcp/Repository";
 import { directorySummary, machinePlace } from "../connection";
 import { ConnectionIcon } from "../machines";
@@ -73,13 +74,19 @@ export function ProjectsPage() {
   const obsolete =
     !!revealSource?.machineId && (!added || source.forMachine?.(added.id) !== revealSource);
   const { chosen } = useScope();
+  const { compare, keys } = useFolderOrder();
   const projects = (state?.projects ?? [])
     .filter((project) => chosen === null || project.machine === chosen)
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-  const all = joinProjects(state?.projects ?? []);
+    .sort(
+      (a, b) => compare(a, b) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
+    );
+  const all = joinProjects(state?.projects ?? []).toSorted(compare);
   const entries =
     several && chosen === null
-      ? all.toSorted((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
+      ? all.toSorted(
+          (a, b) =>
+            compare(a, b) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
+        )
       : null;
   const hidden = state?.projects.find(
     (project) => project.id === reveal && !projects.includes(project),
@@ -131,6 +138,7 @@ export function ProjectsPage() {
             <JoinedRow
               key={entry.id}
               entry={entry}
+              pinKeys={keys.get(entry.id)}
               sessions={entry.projects.reduce((sum, { id }) => sum + (counts.get(id) ?? 0), 0)}
               isAlone={!all.some((other) => other !== entry && isOfOneName(entry, other))}
               isRevealed={entry.projects.some(({ id }) => id === reveal)}
@@ -143,6 +151,7 @@ export function ProjectsPage() {
             >
               <ProjectRow
                 project={project}
+                pinKeys={keys.get(project.id)}
                 sessions={counts.get(project.id) ?? 0}
                 several={several}
               />
@@ -167,12 +176,14 @@ const isOfOneName = (a: JoinedProject, b: JoinedProject) =>
 
 /** A project with the computers it is on. What belongs to one computer opens below. */
 function JoinedRow({
+  pinKeys,
   entry,
   sessions,
   isAlone,
   isRevealed,
 }: {
   entry: JoinedProject;
+  pinKeys: string[] | undefined;
   sessions: number;
   isAlone: boolean;
   isRevealed: boolean;
@@ -247,6 +258,7 @@ function JoinedRow({
           }
         >
           <MenuItem onClick={() => showProject(entry.id)}>Open folder</MenuItem>
+          <FolderPin pinKeys={pinKeys} />
           <MenuItem disabled={renaming} onClick={startRename}>
             Rename
           </MenuItem>
@@ -341,11 +353,13 @@ function FromOtherComputers({
 
 function ProjectRow({
   project,
+  pinKeys,
   sessions = 0,
   several = false,
   ofEntry = false,
 }: {
   project: Project;
+  pinKeys?: string[] | undefined;
   sessions?: number;
   several?: boolean;
   /** Whether it stands below its project, for one computer. */
@@ -432,6 +446,7 @@ function ProjectRow({
             {!ofEntry && (
               <>
                 <MenuItem onClick={() => showProject(project.id)}>Open folder</MenuItem>
+                <FolderPin pinKeys={pinKeys} />
                 <MenuItem disabled={renaming} onClick={startRename}>
                   Rename
                 </MenuItem>

@@ -199,7 +199,8 @@ private fun FromProject(
     copy: (io.github.wilsonwan.whaleshark.sessions.mcp.McpDraft) -> Unit,
 ) {
     val directory by sessions.link.directory.snapshot.collectAsState()
-    val projects = directory.projects()
+    val state by sessions.link.state.collectAsState()
+    val projects = directory.orderedFolders(state as? MachineState.Connected)
     val files = search.files
     Caption(
         "Whaleshark never starts servers from the files in a folder. Adding one makes a copy of your own.",
