@@ -216,8 +216,8 @@ export function Composer({
     element.setSelectionRange(element.value.length, element.value.length);
   }, [text]);
 
-  const type = (next: string) => {
-    draft.update({ text: next, failure: null });
+  const type = (next: string, files = draft.read().chips) => {
+    draft.update({ text: next, chips: files, failure: null });
   };
 
   const deliver = (

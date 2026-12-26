@@ -225,16 +225,18 @@ function pasteFiles(draft: Omit<SavedDraft, "at">) {
 function dropPasteCopy(kept: string) {
   for (const key of drafts.keys()) {
     if (key === kept) continue;
-    const saved = parse(localStorage.getItem(key) ?? "");
+    const raw = localStorage.getItem(key);
+    if (raw === null) continue;
+    const saved = parse(raw);
     if (!saved) continue;
     const file = pasteFiles(saved)[0];
     if (file) delete file.pasted;
     else if (!saved.pending?.pop()) continue;
-    localStorage.setItem(key, JSON.stringify(saved));
+    const after = JSON.stringify(saved);
+    localStorage.setItem(key, after);
     checkedLengths.delete(key);
-    return true;
+    return { key, raw, after };
   }
-  return false;
 }
 
 function dropOldest(kept: string) {
@@ -242,15 +244,44 @@ function dropOldest(kept: string) {
     .keys()
     .filter((key) => key !== kept)
     .flatMap((key) => {
-      const draft = parse(localStorage.getItem(key) ?? "");
-      return draft?.kept?.length ? [] : [{ key, at: draft?.at ?? 0 }];
+      const raw = localStorage.getItem(key);
+      if (raw === null) return [];
+      const draft = parse(raw);
+      return draft?.kept?.length ? [] : [{ key, raw, after: null, at: draft?.at ?? 0 }];
     });
   const oldest = others.reduce<(typeof others)[number] | undefined>(
     (first, row) => (!first || row.at < first.at ? row : first),
     undefined,
   );
   if (oldest) localStorage.removeItem(oldest.key);
-  return !!oldest;
+  return oldest;
+}
+
+function storeWithRoom(key: string, raw: string) {
+  const removed: { key: string; raw: string; after: string | null }[] = [];
+  try {
+    for (;;) {
+      try {
+        localStorage.setItem(key, raw);
+        return;
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === "QuotaExceededError")) throw error;
+        const change = dropPasteCopy(key) ?? dropOldest(key);
+        if (!change) throw error;
+        removed.push(change);
+      }
+    }
+  } catch (error) {
+    for (const draft of removed.reverse()) {
+      try {
+        if (localStorage.getItem(draft.key) === draft.after)
+          localStorage.setItem(draft.key, draft.raw);
+      } catch {
+        continue;
+      }
+    }
+    throw error;
+  }
 }
 
 function masked(message: SavedMessage): SavedMessage {
@@ -269,7 +300,15 @@ function masked(message: SavedMessage): SavedMessage {
     ...message.replaces,
     text: hideKeys(message.replaces.text),
   };
-  return { ...message, files, pending, replaces, text, excerpts, ...(hidden && { hidden: true }) };
+  return {
+    ...message,
+    files: files?.length ? files : undefined,
+    pending: pending?.length ? pending : undefined,
+    replaces,
+    text,
+    excerpts,
+    ...(hidden && { hidden: true }),
+  };
 }
 
 const checkedLengths = new Map<string, number>();
@@ -297,7 +336,11 @@ function savedSize(keys: string[], replaced?: string) {
  * Saves a draft with every key in it masked, or removes it for `null`, and gives what is now
  * stored in `raw` (undefined on failure). Only ordinary drafts are evicted.
  */
-export function writeDraft(place: Place, draft: Omit<SavedDraft, "at"> | null) {
+export function writeDraft(
+  place: Place,
+  draft: Omit<SavedDraft, "at"> | null,
+  undo?: { before: string; after: string | null },
+) {
   const key = drafts.keyOf(place);
   try {
     if (!draft) {
@@ -305,15 +348,27 @@ export function writeDraft(place: Place, draft: Omit<SavedDraft, "at"> | null) {
       checkedLengths.delete(key);
       return { raw: null, omitted: false };
     }
+    const previous = localStorage.getItem(key);
+    if (undo && previous === undo.after) {
+      localStorage.setItem(key, undo.before);
+      return { raw: undo.before, omitted: false };
+    }
     const saved = {
       ...masked({ ...draft, at: Date.now() }),
       kept: draft.kept?.map(masked),
     };
     let raw = JSON.stringify(saved);
-    const isNew = localStorage.getItem(key) === null;
+    if (previous && previous.length > mostSavedCharacters && raw.length <= previous.length) {
+      localStorage.setItem(key, raw);
+      return { raw, omitted: false };
+    }
+    const isNew = previous === null;
     const pastes = pasteFiles(saved);
     let omitted = false;
-    if ((pastes.length || saved.pending?.length) && needsCheck(key, raw.length, isNew)) {
+    if (
+      (pastes.length || saved.pending?.length) &&
+      (raw.length > mostSavedCharacters || needsCheck(key, raw.length, isNew))
+    ) {
       const available = mostSavedCharacters - savedSize(drafts.keys(), key);
       for (const row of pastes.sort((a, b) => b.pasted!.length - a.pasted!.length)) {
         if (raw.length <= available) break;
@@ -327,23 +382,18 @@ export function writeDraft(place: Place, draft: Omit<SavedDraft, "at"> | null) {
         raw = JSON.stringify(saved);
       }
     }
-    for (;;) {
+    if (raw.length > mostSavedCharacters) return { raw: undefined, omitted };
+    if (pastes.length || saved.pending?.length) {
       try {
         localStorage.setItem(key, raw);
-        break;
-      } catch (error) {
-        if (pastes.length || saved.pending?.length) {
-          saved.pending = undefined;
-          omitted = true;
-          for (const row of pastes) row.pasted = undefined;
-          raw = JSON.stringify(saved);
-          localStorage.setItem(key, raw);
-          break;
-        }
-        if (dropPasteCopy(key)) continue;
-        if (!dropOldest(key)) throw error;
+      } catch {
+        saved.pending = undefined;
+        omitted = true;
+        for (const row of pastes) row.pasted = undefined;
+        raw = JSON.stringify(saved);
+        localStorage.setItem(key, raw);
       }
-    }
+    } else storeWithRoom(key, raw);
     keepWithinLimits(key, raw.length, isNew);
     return { raw, omitted };
   } catch {

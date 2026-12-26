@@ -29,7 +29,7 @@ import { retryRecording } from "./recording";
 import { addFiles } from "./attachments";
 import { ongoingSound, useUnheard } from "../dictation";
 import { activeRecording, hearsMicrophone, micBusy } from "./dictate";
-import type { Draft } from "./drafts";
+import type { Chip, Draft } from "./drafts";
 import { ExcerptChips } from "./ExcerptChips";
 import { LiveWords, useLiveWords } from "./LiveWords";
 import { useSuggestions } from "./Suggestions";
@@ -71,7 +71,7 @@ export function MessageField({
   capabilities: AgentCapabilities;
   target: GitTarget | null;
   value: string;
-  onChange: (next: string) => void;
+  onChange: (next: string, chips?: readonly Chip[]) => void;
   /** Called for the send shortcut, or for Alt+Enter with `alt`. Not called for a key held down. */
   onSend: (alt: boolean) => void;
   /** Called for Alt+Up. Returns whether it used the key. */
