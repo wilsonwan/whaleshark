@@ -828,6 +828,21 @@ async function drive(wc: Electron.WebContents) {
     });
     assert.equal(await wc.executeJavaScript("document.body.firstElementChild.selectedIndex"), 1);
   });
+  await check("direct selection preserves multiple selections", async () => {
+    await wc.executeJavaScript(
+      'document.body.innerHTML="<select multiple><option selected>A</option><option selected>B</option><option>C</option></select>";true',
+    );
+    const ref = (await outline()).items[0]!.ref;
+    await assert.rejects(perform(wc, { document, action: "select", ref, text: "C" }), {
+      code: "not_allowed",
+    });
+    assert.deepEqual(
+      await wc.executeJavaScript(
+        "Array.from(document.body.firstElementChild.selectedOptions, option => option.text)",
+      ),
+      ["A", "B"],
+    );
+  });
   await check("nested interactive target", async () => {
     await wc.executeJavaScript(
       `document.body.innerHTML='<button><span role="button">Child</span></button>';window.activated=false;document.body.firstElementChild.onclick=()=>window.activated=true;true`,

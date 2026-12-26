@@ -178,7 +178,7 @@ export function controls(handle: string, create: boolean) {
     return true;
   }
   function choose(node: HTMLSelectElement, text: string) {
-    if (node.options.length > 2499) return false;
+    if (node.multiple || node.options.length > 2499) return false;
     let remaining = 1048576;
     let match = -1;
     for (let i = 0; i < node.options.length; i++) {
