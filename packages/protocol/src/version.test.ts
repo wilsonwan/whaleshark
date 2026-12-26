@@ -114,6 +114,7 @@ describe("compatibility", () => {
       "session-move",
       "delete-session",
       "missions",
+      "mission-edits",
       "start-anew",
       "computer-use",
       "agent-updates",

@@ -306,3 +306,59 @@ test.each(["Ask about this", "Ask in side chat"])(
     );
   },
 );
+
+test("renaming a project keeps the goal saved on another device", async () => {
+  const { user, source } = await open();
+  await user.click(await screen.findByRole("button", { name: "Project menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
+  const field = await screen.findByRole("textbox", { name: "Title" });
+  await act(async () => {
+    await source.missions!.call("missions.update", { id: missionId, goal: "New goal" });
+  });
+  await user.clear(field);
+  await user.type(field, "New title");
+  const call = vi.spyOn(source.missions!, "call");
+  await user.click(button("Save"));
+  expect(call).toHaveBeenCalledWith("missions.update", {
+    id: missionId,
+    title: "New title",
+    ifUnchanged: { title },
+  });
+  const { mission } = await source.missions!.call("missions.get", { id: missionId });
+  expect(mission).toMatchObject({ title: "New title", goal: "New goal" });
+});
+
+test("saving an unchanged project closes without writing it", async () => {
+  const { user, source } = await open();
+  await user.click(await screen.findByRole("button", { name: "Project menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
+  const call = vi.spyOn(source.missions!, "call");
+  await user.click(button("Save"));
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull());
+  expect(call).not.toHaveBeenCalledWith("missions.update", expect.anything());
+});
+
+test.each(["Goal", "Rules"])("a stale %s edit stays open and shows a conflict", async (name) => {
+  const app = await open();
+  const { user, source } = app;
+  if (name === "Goal") {
+    await user.click(await screen.findByRole("button", { name: "Project menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
+  } else {
+    await tab(app, /^Rules/);
+    await user.click(await screen.findByRole("button", { name: "Change Rules" }));
+  }
+  const field = await screen.findByRole("textbox", { name });
+  const key = name === "Goal" ? "goal" : "rules";
+  await act(async () => {
+    await source.missions!.call("missions.update", { id: missionId, [key]: "Phone" });
+  });
+  await user.clear(field);
+  await user.type(field, "Desktop");
+  await user.click(button("Save"));
+  expect((await source.missions!.call("missions.get", { id: missionId })).mission[key]).toBe(
+    "Phone",
+  );
+  expect(await screen.findByText(/changed elsewhere/)).toBeTruthy();
+  expect(screen.getByDisplayValue("Desktop")).toBeTruthy();
+});

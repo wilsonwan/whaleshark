@@ -177,6 +177,7 @@ describe("client connection", () => {
           "delete-session",
           "session-move",
           "missions",
+          "mission-edits",
           "start-anew",
           "computer-use",
           "agent-updates",

@@ -106,3 +106,17 @@ test("an older row changes nothing, and a removed project goes", () => {
   store.apply([row(6, 60, true)]);
   expect(store.snapshot().rows.size).toBe(0);
 });
+
+test.each([true, false])(
+  "only sends original values with mission-edits support (%s)",
+  async (checked) => {
+    const { store, request, reply } = setup();
+    store.sync(live(1, checked ? [missionsFeature, "mission-edits"] : [missionsFeature]));
+    const edit = { id: missionId, goal: "New" };
+    const params = { ...edit, ifUnchanged: { goal: "Old" } };
+    const saving = store.call("missions.update", params);
+    expect(request).toHaveBeenCalledWith("missions.update", checked ? params : edit);
+    await reply(10);
+    await saving;
+  },
+);

@@ -719,7 +719,7 @@ test("lowering a restored worker never raises its child’s refused mode", async
   );
 });
 
-test("a written answer cannot reopen an archived project", async () => {
+test("a written answer cannot reopen an archived project and only one retry reaches it", async () => {
   const h = setup();
   const { id, chief } = await begin(h);
   const { ask } = await h.result<{ ask: string }>("mission_ask", { text: "Release now?" }, chief);
@@ -730,6 +730,18 @@ test("a written answer cannot reopen an archived project", async () => {
   );
   expect(h.data(chief).archivedAt).not.toBeNull();
   expect((await h.ask("missions.get", { id })).asks).toMatchObject([{ id: ask }]);
+  await h.ask("missions.archive", { id, archived: false });
+  await h.ask("sessions.send", { session: chief, text: "Continue" });
+  const [first, second] = await Promise.all([
+    h.request("missions.answer", { id, ask, text: "Yes" }),
+    h.request("missions.answer", { id, ask, text: "No" }),
+  ]);
+  expect(first.result).toBeDefined();
+  expect(h.sessions.queue({ session: chief }).entries).toMatchObject([
+    { text: "“Release now?”\n\nYes" },
+  ]);
+  expect(second.error?.code).toBe("conflict");
+  expect((await h.ask("missions.get", { id })).asks).toEqual([]);
 });
 
 for (const mode of ["ask", "full-access"] as const) {
@@ -1210,4 +1222,91 @@ test("the tables of projects come with their migration and leave the sessions as
   expect(migrations.find(({ name }) => name === "store missions")?.number).toBe(57);
   for (const table of ["missions", "mission_parts", "mission_news"])
     expect(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
+});
+
+test("a busy coordinator receives every worker report once across turns", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  const [part] = await addParts(h, chief, "One");
+  const session = await launchPart(h, chief, part!);
+  const reports = Array.from({ length: 14 }, (_, i) => `Report ${i}: ${"x".repeat(1950)}`);
+  for (const text of reports) await h.result("mission_tell", { text }, session);
+  await h.end(chief);
+  await h.wake();
+  await h.end(chief);
+  await h.wake();
+  const messages = h.chat(chief).slice(1);
+  expect(
+    messages
+      .map(({ text }) => text)
+      .join("\n")
+      .match(/Report \d+: x+/gu),
+  ).toEqual(reports);
+  expect(messages).toHaveLength(2);
+  for (const message of messages) expect(message.text.length).toBeLessThanOrEqual(24000);
+});
+
+test("a worker knows when a forwarded message is too long", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  const [part] = await addParts(h, chief, "One");
+  const session = await launchPart(h, chief, part!);
+  expect(
+    await h.call("session_send", { session: chief, text: "x".repeat(2500) }, session),
+  ).toMatchObject({ error: expect.stringContaining("2000") });
+});
+
+test.each(["No", undefined])(
+  "only the accepted answer reaches the busy coordinator when racing %s",
+  async (other) => {
+    const h = setup();
+    const { id, chief } = await begin(h);
+    const { ask } = await h.result<{ ask: string }>("mission_ask", { text: "Release now?" }, chief);
+    const replies = await Promise.all(
+      ["Yes", other].map((text) => h.request("missions.answer", { id, ask, text })),
+    );
+    expect(replies[0]?.result).toBeDefined();
+    expect(replies.filter((reply) => reply.result)).toHaveLength(1);
+    expect(h.sessions.queue({ session: chief }).entries).toMatchObject([
+      { text: `“Release now?”\n\nYes` },
+    ]);
+  },
+);
+
+test("removing the last queued message lets a failed coordinator retry", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  const [part] = await addParts(h, chief, "One");
+  const session = await launchPart(h, chief, part!);
+  await h.ask("sessions.send", { session: chief, text: "Wait", delivery: "queue" });
+  h.report(chief, { type: "turn-ended", outcome: "failed", error: "No connection" });
+  await settle();
+  await h.end(session, "Finished the work");
+  const [entry] = h.sessions.queue({ session: chief }).entries;
+  h.sessions.unqueue({ session: chief, entry: entry!.id });
+  await h.wake(5 * 60_000);
+  expect(h.chat(chief).at(-1)!.text).toContain("Finished the work");
+});
+
+test("a stale goal stops the whole edit but a change to another field does not", async () => {
+  const h = setup();
+  const { id } = await begin(h);
+  await h.ask("missions.update", { id, goal: "Phone" });
+  const reply = await h.request("missions.update", {
+    id,
+    title: "Desktop",
+    goal: "Desktop",
+    ifUnchanged: { title: definition.title, goal: definition.goal },
+  });
+  expect(reply.error?.code).toBe("conflict");
+  expect((await h.ask("missions.get", { id })).mission).toMatchObject({
+    title: definition.title,
+    goal: "Phone",
+  });
+  const { mission } = await h.ask("missions.update", {
+    id,
+    title: "Desktop",
+    ifUnchanged: { title: definition.title },
+  });
+  expect(mission).toMatchObject({ title: "Desktop", goal: "Phone" });
 });

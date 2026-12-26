@@ -26,6 +26,7 @@ internal val announcedFeatures =
         "schedule-checks",
         "automation-notifications",
         "missions",
+        "mission-edits",
         "start-anew",
         "computer-use",
         "agent-updates",

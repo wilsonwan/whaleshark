@@ -1,5 +1,6 @@
 import {
   missionIdSchema,
+  missionEditsFeature,
   missionsFeature,
   type Entity,
   type missionMethods,
@@ -40,6 +41,7 @@ export function createMissions(request: Request) {
   let rows: ReadonlyMap<string, MissionRow> = new Map();
   let connection: number | undefined;
   let supported = false;
+  let checksEdits = false;
   let generation = 0;
   const details = new Map<string, MissionDetail>();
   const failures = new Map<string, string>();
@@ -55,6 +57,7 @@ export function createMissions(request: Request) {
   }
 
   function sync(status: ConnectionStatus) {
+    checksEdits = hasFeature(status, missionEditsFeature);
     const next =
       status.source === "sample"
         ? 0
@@ -98,6 +101,20 @@ export function createMissions(request: Request) {
   async function call<M extends MissionMethod>(method: M, params: Params<M>): Promise<Result<M>> {
     if (connection === undefined) throw new MissionError("Disconnected.", "lost");
     if (!supported) throw new MissionError(tooOld, "unknown_method");
+    if (method === "missions.update") {
+      const { id, ifUnchanged, ...changes } = params as Params<"missions.update">;
+      const current = details.get(id)?.mission;
+      if (current && ifUnchanged) {
+        for (const key of Object.keys(ifUnchanged) as (keyof typeof ifUnchanged)[]) {
+          if (JSON.stringify(current[key]) !== JSON.stringify(ifUnchanged[key]))
+            throw new MissionError(
+              "This project changed elsewhere. Reopen it to see the latest values.",
+              "conflict",
+            );
+        }
+      }
+      if (!checksEdits) params = { id, ...changes } as Params<M>;
+    }
     const on = connection;
     const reply = await request(method, params);
     if (reply.outcome === "error") {

@@ -243,6 +243,49 @@ class MissionsTest : ShellFixture() {
     }
 
     @Test
+    fun aMemoryRefreshKeepsTheDraftAndItsOriginalTime() = runTest {
+        val fake = open()
+        overview()
+        go("overview-RULES")
+        scrollTo("change-index.md").performClick()
+        settle()
+        scrollTo("edit-index.md").performTextReplacement("My draft")
+        val original =
+            fake.missions.detail("shop")!!["files"]!!.jsonArray.single().jsonObject["updatedAt"]
+        fake.change(
+            fake.missions.add(
+                "shop",
+                "New shop",
+                "🌱",
+                session = "chat",
+                files = mapOf("index.md" to "New memory"),
+            )
+        )
+        settle()
+        assertEquals(2, fake.params("missions.readFile").size)
+        tag("edit-index.md").assertTextContains("My draft")
+        scrollTo("save-index.md").performClick()
+        settle()
+        assertEquals(original, fake.params("missions.writeFile").single()["ifUpdatedAt"])
+    }
+
+    @Test
+    fun editingRulesKeepsTheDraftWhenAnotherDeviceChangesThem() = runTest {
+        val fake = open()
+        overview()
+        go("overview-RULES")
+        scrollTo("change-rules").performClick()
+        settle()
+        tag("edit-rules").performTextReplacement("My draft")
+        fake.change(fake.missions.add("shop", session = "chat", rules = "New rules"))
+        settle()
+        go("save-rules")
+        assertTrue(fake.params("missions.update").isEmpty())
+        tag("edit-rules").assertTextContains("My draft")
+        scrollTo("project-problem").assertExists()
+    }
+
+    @Test
     fun rulesAndMemoryAreReadAndChanged() = runTest {
         val fake = open()
         overview()

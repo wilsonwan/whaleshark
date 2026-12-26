@@ -15,7 +15,7 @@ import { browserPreviewFeature } from "./browser-preview.ts";
 import { browserFilmFeature } from "./browser-film.ts";
 import { computerLinksFeature } from "./computer-links.ts";
 import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
-import { missionsFeature } from "./missions.ts";
+import { missionEditsFeature, missionsFeature } from "./missions.ts";
 import { faviconFeature, imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
@@ -195,6 +195,7 @@ export const supportedFeatures: readonly string[] = [
   deleteSessionFeature,
   sessionMoveFeature,
   missionsFeature,
+  missionEditsFeature,
   startAnewFeature,
   computerUseFeature,
   agentUpdatesFeature,
@@ -326,6 +327,7 @@ export const androidAppName = "whaleshark-android";
  * `keep-runs`: `sessions.keep` puts a session that a run started among the sessions of the person.
  * `missions`: it keeps streams of work with a coordinator, with the `missions.*` methods and the
  * directory entity `mission`. A client that announces it shows their sessions inside them.
+ * `mission-edits`: `missions.update` checks the original values in `ifUnchanged` before saving.
  * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
  * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
  * shared for use, with the client method `browser.film`.
@@ -441,6 +443,7 @@ export const serverFeatures: readonly string[] = [
   sessionMoveFeature,
   deleteSessionFeature,
   missionsFeature,
+  missionEditsFeature,
   startAnewFeature,
   computerUseFeature,
   agentUpdatesFeature,
