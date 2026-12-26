@@ -11,6 +11,8 @@ import { closeStart, currentView, showView, useHistory } from "../history";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
 import { useMachines } from "../machines/context";
 import { chooseTarget, memoryFor } from "../new-session";
+import { modeName } from "../permissions";
+import { defaultPermissionMode } from "../settings";
 import { useSavedSetting } from "../saved-settings";
 import { SourceProvider, useConnection, useSource } from "../sessions";
 import { AgentCards } from "../agents";
@@ -20,6 +22,7 @@ import { useOverlays } from "../shell";
 import { Button } from "../ui/Button";
 import { DialogFrame } from "../ui/Dialog";
 import { useStartAgent } from "./agent";
+import { useChoice } from "./choice";
 import { ComputerStep, type ServerStanding } from "./ComputerStep";
 import { useGitFolders } from "./git-folders";
 import { useGitHubAccount } from "./github";
@@ -164,6 +167,7 @@ function Sheet({
     : stepIds.filter((step) => withComputer || step !== "computer");
   const [position, setPosition] = useSavedSetting("gettingStarted.step");
   const agents = useStartAgent(machine ?? localMachine);
+  const permission = useChoice(defaultPermissionMode);
   const projects = (state?.projects ?? []).filter(
     (project) => !source.forMachine || project.machine === machine,
   );
@@ -181,10 +185,12 @@ function Sheet({
   const at = steps.indexOf(step);
   if (at > furthest) setFurthest(at);
 
+  const waitingForPermission = step === "permissions" && (permission.saving || permission.failed);
   const behind = countBehind(steps, position);
   const isDone = (each: StepId) => steps.indexOf(each) < behind && met(each);
   const canOpen = (each: StepId) =>
-    all || steps.indexOf(each) <= Math.max(furthest, behind) || isDone(each);
+    !waitingForPermission &&
+    (all || steps.indexOf(each) <= Math.max(furthest, behind) || isDone(each));
 
   const shown = useRef(step);
   useEffect(() => {
@@ -226,7 +232,7 @@ function Sheet({
     (!running || !(github.reading.state === "checking" || github.reading.state === "signed-in"));
 
   function forward() {
-    if (blocked || addingFolders) return;
+    if (blocked || addingFolders || waitingForPermission) return;
     if (last && ticked.length > 0) return void addTicked();
     if (step === "agents" || last) agents.keep();
     setPosition(positionAfter(step, position));
@@ -294,7 +300,7 @@ function Sheet({
           title: "How much may agents do without asking?",
           sentence: "For new sessions. You can change it later in Settings, under Sessions.",
           content: agents.chosen ? (
-            <PermissionStep agent={agents.chosen} titleId={titleId} />
+            <PermissionStep choice={permission} agent={agents.chosen} titleId={titleId} />
           ) : agents.known ? (
             <p className="text-muted">Get an agent ready first.</p>
           ) : (
@@ -409,6 +415,7 @@ function Sheet({
           <div className="mr-auto flex items-center gap-3">
             <Button
               variant="quiet"
+              disabled={waitingForPermission}
               className="-ml-4"
               onClick={() => {
                 finishGettingStarted();
@@ -421,11 +428,22 @@ function Sheet({
               <GuideLink page="docs/get-started.md">Read the guide</GuideLink>
             </span>
           </div>
-          {at > 0 && <Button onClick={() => open(steps[at - 1]!)}>Back</Button>}
+          {step === "permissions" && permission.keep && !permission.saving && (
+            <Button onClick={permission.keep}>
+              {permission.value === undefined
+                ? "Keep current permissions"
+                : `Keep ${modeName(permission.value)}`}
+            </Button>
+          )}
+          {at > 0 && (
+            <Button disabled={waitingForPermission} onClick={() => open(steps[at - 1]!)}>
+              Back
+            </Button>
+          )}
           {!isOnlyComputer && (
             <Button
               variant="primary"
-              disabled={blocked !== null || addingFolders}
+              disabled={blocked !== null || addingFolders || waitingForPermission}
               focusableWhenDisabled
               aria-describedby={blocked ? `${titleId}-hint` : undefined}
               onClick={forward}
