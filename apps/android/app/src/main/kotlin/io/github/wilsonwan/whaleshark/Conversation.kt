@@ -454,7 +454,7 @@ internal fun Conversation(
                     },
                 ) { row ->
                     Box(
-                        if (row.key != arriving) row.answerMark(marked)
+                        if (row.key != arriving) Modifier.answerMark(row, marked)
                         else Modifier.arrives(list, row.key) { controls?.sent = null }
                     ) {
                         val pictures =

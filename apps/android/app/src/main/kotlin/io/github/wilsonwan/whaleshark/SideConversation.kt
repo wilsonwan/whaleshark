@@ -141,7 +141,7 @@ internal fun SideConversation(
                     },
                 ) { row ->
                     QuoteActions(row, agent, state, source, ask, { wanted = it }) {
-                        Box(row.answerMark(marked)) {
+                        Box(Modifier.answerMark(row, marked)) {
                             ConversationItem(
                                 row,
                                 agent,
