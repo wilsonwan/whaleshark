@@ -5,6 +5,7 @@ import androidx.compose.ui.text.TextRange
 import io.github.wilsonwan.whaleshark.protocol.*
 import java.io.IOException
 import java.util.Locale
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -152,6 +153,7 @@ internal class Drafts(
     private val files: DraftFiles? = null,
     val automations: AutomationForms = AutomationForms(),
     val outbox: Outbox = Outbox(),
+    private val storage: CoroutineDispatcher = Dispatchers.IO,
 ) {
     val answers = HalfAnswers()
     val work = HalfWork()
@@ -239,13 +241,14 @@ internal class Drafts(
         replacement: Draft,
         hidden: Boolean,
         next: List<KeptMessage>,
+        source: String? = movedFrom[key],
     ): Boolean {
         if (files != null) {
             reserved += key
             try {
                 saving.withLock {
-                    val saved = savedDraft(key, replacement, hidden, next)
-                    withContext(Dispatchers.IO) { files.write(saved) }
+                    val saved = savedDraft(key, replacement, hidden, next).copy(movedFrom = source)
+                    withContext(storage) { files.write(saved) }
                     written += key to saved
                 }
             } catch (_: IOException) {
@@ -272,7 +275,18 @@ internal class Drafts(
     val writesNew
         get() = entries.any { (key, draft) -> key.session == null && !draft.empty }
 
-    fun moveText(from: DraftKey, to: DraftKey) {
+    private val movedFrom = mutableMapOf<DraftKey, String>()
+    private val returnedMessages = mutableMapOf<DraftKey, String>()
+
+    fun returned(key: DraftKey, message: String) = returnedMessages[key] == message
+
+    suspend fun saveCurrent(key: DraftKey, returned: String? = null): Boolean {
+        snapshotFlow { reserved(key) }.first { !it }
+        if (returned != null) returnedMessages[key] = returned
+        return writeNow(key, this[key], hidden(key), kept(key))
+    }
+
+    suspend fun moveText(from: DraftKey, to: DraftKey) {
         if (from == to || !canEdit(from) || !canEdit(to)) return
         val before = this[from]
         val files = before.chips.isNotEmpty()
@@ -284,8 +298,26 @@ internal class Drafts(
         val rest = Draft(chips = before.chips)
         if (!rest.empty && to !in entries && !canReserve(to)) return
         val warning = warnings[from]
+        val source = draftFileName(from)
+        val copied =
+            movedFrom[to] == source &&
+                (before.text.isEmpty() || this[to].text.endsWith(before.text)) &&
+                this[to].excerpts.containsAll(before.excerpts)
+        val destination =
+            if (copied) this[to]
+            else this[to].append(Draft(before.text, excerpts = before.excerpts))
+        reserved += from
+        try {
+            if (!writeNow(to, destination, hidden(to), kept(to), source)) {
+                notes[from] = "Could not save the moved draft. Free up space and try again."
+                return
+            }
+        } finally {
+            reserved -= from
+        }
+        movedFrom[to] = source
         this[from] = rest
-        giveBack(to, Draft(before.text, excerpts = before.excerpts))
+        this[to] = destination
         if (files) notes[to] = note
         if (warning != null) warnings[to] = warning
     }
@@ -419,7 +451,7 @@ internal class Drafts(
     }
 
     suspend fun load() {
-        val kept = withContext(Dispatchers.IO) { files?.read() }.orEmpty()
+        val kept = withContext(storage) { files?.read() }.orEmpty()
         for (saved in kept) if (saved.kept.isNotEmpty()) later[saved.key] = saved.kept
         written = kept.associateBy { it.key }
         val back = kept.filter { it.key !in entries }
@@ -453,6 +485,10 @@ internal class Drafts(
             back.mapNotNull { it.origin?.let { origin -> it.key to origin } }.toMap() + origins
         handledAnswers =
             (kept.flatMap { it.handledAnswers } + handledAnswers).takeLast(MOST_REQUESTS)
+        for (draft in back) {
+            draft.movedFrom?.let { movedFrom[draft.key] = it }
+            draft.returnedMessage?.let { returnedMessages[draft.key] = it }
+        }
         restored += back.map { it.key }
         for (draft in back) restoreWarning(draft.key, draft.hidden)
     }
@@ -474,7 +510,7 @@ internal class Drafts(
         background.keep(snapshotFlow(::toSave)) {
             saving.withLock {
                 val next = toSave()
-                withContext(Dispatchers.IO) { save(files, next) }
+                withContext(storage) { save(files, next) }
             }
         }
     }
@@ -514,6 +550,8 @@ internal class Drafts(
             kept = kept,
             uncertainRemoval = draft.uncertainRemoval,
             handledAnswers = handledAnswers.filter { it.box == key },
+            movedFrom = movedFrom[key],
+            returnedMessage = returnedMessages[key],
         )
     }
 
@@ -664,6 +702,8 @@ internal class Drafts(
         entries = entries.filterKeys { it.machine != id }
         origins = origins.filterKeys { it.machine != id }
         edits = edits.filterKeys { it.machine != id }
+        movedFrom.keys.removeAll { it.machine == id }
+        returnedMessages.keys.removeAll { it.machine == id }
         handledAnswers = handledAnswers.filterNot { it.machine == id }
         restored.removeAll { it.machine == id }
         warnings.keys.removeAll { it.machine == id }
@@ -688,7 +728,11 @@ internal class Drafts(
                 }
                 else -> next + (key to draft)
             }
-        if (draft.empty && hidden(key)) warnings.remove(key)
+        if (draft.empty) {
+            movedFrom.remove(key)
+            returnedMessages.remove(key)
+            if (hidden(key)) warnings.remove(key)
+        }
         if (draft.uncertainRemoval && key !in warnings) warnings[key] = UNCERTAIN_REMOVAL
         val previous = this[key]
         if (draft.text != previous.text) notes.remove(key)

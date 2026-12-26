@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import kotlinx.coroutines.flow.first
 
 @Composable
 internal fun MoveStatus(
@@ -157,7 +158,9 @@ private fun MoveDraftsFrom(source: HomeSource, sources: List<HomeSource>) {
         val other = sources.find { it.computer == done.computer.computer } ?: continue
         val from = DraftKey(source.id, id)
         val to = DraftKey(other.id, done.session)
-        if (drafts.canEdit(from) && drafts.canEdit(to))
-            LaunchedEffect(from, to, drafts[from]) { drafts.moveText(from, to) }
+        LaunchedEffect(from, to, drafts[from]) {
+            snapshotFlow { drafts.canEdit(from) && drafts.canEdit(to) }.first { it }
+            drafts.moveText(from, to)
+        }
     }
 }

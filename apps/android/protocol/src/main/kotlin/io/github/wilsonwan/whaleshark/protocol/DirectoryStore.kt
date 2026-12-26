@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.protocol
 
 import java.util.Collections
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -195,7 +196,22 @@ class DirectoryStore(private val scope: CoroutineScope) {
                     if (connection !== source) return null
                     if (inFlight == 0) start() else null
                 } ?: continue
-            val reset = run(started, null)
+            val reset =
+                try {
+                    run(started, null)
+                } catch (cancelled: CancellationException) {
+                    synchronized(lock) {
+                            if (
+                                connection === source &&
+                                    source.state.value is ConnectionState.Open &&
+                                    issued == started.generation
+                            )
+                                resubscribe(null)
+                            else null
+                        }
+                        ?.invoke()
+                    throw cancelled
+                }
             val reading = activity.value
             return started.generation.takeIf {
                 reset && reading.current && !reading.pending && it == reading.subscription
@@ -209,19 +225,68 @@ class DirectoryStore(private val scope: CoroutineScope) {
         return Started(++issued, connection).also { publish() }
     }
 
+    private suspend fun resolveWork(
+        started: Started,
+        reset: DirectorySubscribeResult,
+        deleted: MutableSet<EntityKey>,
+    ): DirectorySubscribeResult {
+        if (!reset.reset) return reset
+        val absent =
+            synchronized(lock) {
+                val old = snapshot.value
+                if (started.generation <= staleUpTo || old.cursor?.epoch != reset.epoch)
+                    return reset
+                val keys = mutableSetOf<EntityKey>()
+                for (row in old.entities.values) if (row.seq < reset.seq && row.busy())
+                    keys.add(row.key)
+                if (observed?.epoch == reset.epoch)
+                    for ((key, seq) in work) if (seq < reset.seq) keys.add(key)
+                keys
+            }
+        if (absent.isEmpty()) return reset
+        for (row in reset.entities) absent.remove(row.key)
+        val archived = mutableListOf<Entity>()
+        for (batch in absent.chunked(ProtocolLimits.MAX_GET_SESSIONS)) {
+            val request = getSessions(batch.map { it.id })
+            val reply =
+                try {
+                    val result = started.connection.call(request.method.name, request.params)
+                    request.method.result(result)
+                } catch (_: CallException) {
+                    break
+                } catch (_: JsonReadException) {
+                    break
+                }
+            if (reply.epoch != reset.epoch) break
+            for (key in batch) {
+                val rows = reply.sessions.filter { it.key == key }
+                if (rows.isEmpty() && key.id in reply.missing) deleted.add(key)
+                val row = rows.singleOrNull() ?: continue
+                if (
+                    key.id !in reply.missing &&
+                        row.seq <= reset.seq &&
+                        (row.data as? EntityData.Session)?.archivedAt != null
+                )
+                    archived.add(row)
+            }
+        }
+        return if (archived.isEmpty()) reset else reset.copy(entities = reset.entities + archived)
+    }
+
     private suspend fun run(
         started: Started,
         cursor: Cursor?,
         expected: String? = null,
     ): Boolean {
+        val deleted = mutableSetOf<EntityKey>()
         var result: DirectorySubscribeResult? = null
         try {
             val told = started.connection.subscribeDirectory(cursor)
             if (expected != null && !isFrom(expected, told, cursor)) throw OtherServerException()
-            result = told
+            result = resolveWork(started, told, deleted)
         } finally {
             synchronized(lock) {
-                    complete(started.generation, result, cursor).also { publish() }
+                    complete(started.generation, result, cursor, deleted).also { publish() }
                 }
                 ?.invoke()
         }
@@ -232,6 +297,7 @@ class DirectoryStore(private val scope: CoroutineScope) {
         generation: Long,
         result: DirectorySubscribeResult?,
         requested: Cursor?,
+        deleted: Set<EntityKey>,
     ): OutsideLock? {
         if (generation <= staleUpTo) return null
         inFlight--
@@ -261,7 +327,7 @@ class DirectoryStore(private val scope: CoroutineScope) {
                 if (!heldOverflowed) missing = null
                 if (result.reset) hasBaseline = true
                 current = hasBaseline
-                apply(next, result.entities, result.reset)?.let {
+                apply(next, result.entities, result.reset, deleted = deleted)?.let {
                     return it
                 }
             }
@@ -410,6 +476,7 @@ class DirectoryStore(private val scope: CoroutineScope) {
         entities: List<Entity>,
         reset: Boolean,
         read: Boolean = false,
+        deleted: Set<EntityKey> = emptySet(),
     ): OutsideLock? {
         val old = snapshot.value
         val next = if (reset) HashMap() else HashMap(old.entities)
@@ -503,7 +570,8 @@ class DirectoryStore(private val scope: CoroutineScope) {
         }
         fun lostWork(entity: Entity): Boolean {
             if (!entity.busy() || entity.inRemoved(removedProjects)) return false
-            val replacement = next[entity.key] ?: return true
+            val replacement =
+                next[entity.key] ?: return entity.key !in deleted || entity.seq >= cursor.seq
             return !replacement.coversWork(entity.seq)
         }
         if (
@@ -515,6 +583,7 @@ class DirectoryStore(private val scope: CoroutineScope) {
             invalidate()
             return null
         }
+        for (key in deleted) if ((work[key] ?: cursor.seq) < cursor.seq) work.remove(key)
         releasedThrough = released
         busy = next.values.any { it.busy() }
         mutableSnapshot.value =

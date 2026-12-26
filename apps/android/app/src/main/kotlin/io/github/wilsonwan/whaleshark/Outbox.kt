@@ -41,6 +41,7 @@ internal data class UnsentMessage(
     val before: Set<String>? = null,
     val sentWithKey: Boolean = false,
     val replaceThrough: Long? = null,
+    val returnToNew: Boolean? = null,
 ) {
     val text
         get() = content.excerpts.with(content.text)
@@ -203,6 +204,7 @@ internal class OutboxFiles(folder: () -> File) {
                 put("archived", message.archived)
                 put("hidden", message.hidden || masked != message.content)
                 put("replaces", message.replaces)
+                message.returnToNew?.let { put("returnToNew", it) }
                 message.replaceThrough?.let { put("replaceThrough", it) }
                 if (message.sentWithKey) put("sentWithKey", true)
                 message.before?.let { ids -> putJsonArray("before") { ids.forEach { add(it) } } }
@@ -227,6 +229,7 @@ internal class OutboxFiles(folder: () -> File) {
                     message["before"]?.jsonArray?.map { id -> id.jsonPrimitive.content }?.toSet(),
                     message.text("sentWithKey") == "true",
                     message.text("replaceThrough")?.toLongOrNull(),
+                    message.text("returnToNew")?.toBooleanStrictOrNull(),
                 )
             }
 }

@@ -77,6 +77,8 @@ internal data class SavedDraft(
     val revision: Long? = null,
     val uncertainRemoval: Boolean = false,
     val handledAnswers: List<AnswerKey> = emptyList(),
+    val movedFrom: String? = null,
+    val returnedMessage: String? = null,
 ) {
     /** Whether the box has nothing. */
     val empty
@@ -150,6 +152,8 @@ internal class DraftFiles(folder: () -> File) {
         put("machine", draft.key.machine)
         put("session", draft.key.session)
         put("text", draft.text)
+        draft.movedFrom?.let { put("movedFrom", it) }
+        draft.returnedMessage?.let { put("returnedMessage", it) }
         put("hidden", draft.hidden)
         if (draft.uncertainRemoval) put("uncertainRemoval", true)
         put("edits", draft.edits)
@@ -207,6 +211,8 @@ internal class DraftFiles(folder: () -> File) {
                 },
                 row["revision"]?.jsonPrimitive?.content?.toLong(),
                 uncertainRemoval = row["uncertainRemoval"]?.jsonPrimitive?.booleanOrNull == true,
+                movedFrom = row.text("movedFrom"),
+                returnedMessage = row.text("returnedMessage"),
                 handledAnswers =
                     row["recovered"]?.jsonArray.orEmpty().map { AnswerKey(it.jsonObject) },
             )
