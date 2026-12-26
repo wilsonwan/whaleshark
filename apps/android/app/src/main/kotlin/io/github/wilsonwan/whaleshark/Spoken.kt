@@ -23,15 +23,15 @@ private fun sentence(text: String): String {
 
 private class Change(val start: Int, val end: Int, val text: String)
 
-private fun AnnotatedString.words(): String {
+private fun AnnotatedString.words(conversation: Boolean = false): String {
     val targets = getStringAnnotations(TARGET, 0, length).map { Change(it.start, it.end, "") }
     val links =
         getStringAnnotations("address", 0, length)
             .filter { webAddress.containsMatchIn(text.substring(it.start, it.end)) }
-            .map { Change(it.start, it.end, LINK) }
+            .map { Change(it.start, it.end, if (conversation) "" else LINK) }
     val code =
         spanStyles
-            .filter { it.item.fontFamily == FontFamily.Monospace }
+            .filter { !conversation && it.item.fontFamily == FontFamily.Monospace }
             .map {
                 Change(it.start, it.end, text.substring(it.start, it.end).replace(codeMarks, " "))
             }
@@ -47,20 +47,29 @@ private fun AnnotatedString.words(): String {
 
 /**
  * What a reply says as plain sentences, a part for each paragraph, heading, table row and, unless
- * [skipCode], code block, in the order the conversation shows them.
+ * [skipCode], code block. A conversation skips tables and keeps the original sentence endings.
  */
-internal fun spokenParts(blocks: List<MarkdownBlock>, skipCode: Boolean): List<String> = buildList {
+internal fun spokenParts(
+    blocks: List<MarkdownBlock>,
+    skipCode: Boolean,
+    conversation: Boolean = false,
+): List<String> = buildList {
+    fun part(text: String) =
+        if (conversation) text.replace(webAddress, "").replace(spaces, " ").trim()
+        else sentence(text)
+
     for (block in blocks) when (block) {
-        is MarkdownBlock.Prose -> add(sentence(block.text.words()))
-        is MarkdownBlock.Indented -> addAll(spokenParts(block.body, skipCode))
+        is MarkdownBlock.Prose -> add(part(block.text.words(conversation)))
+        is MarkdownBlock.Indented -> addAll(spokenParts(block.body, skipCode, conversation))
         is MarkdownBlock.Table ->
-            for (row in block.rows) add(
-                sentence(
-                    row.map { plainWords(it.words()) }.filter { it.isNotEmpty() }.joinToString()
+            if (!conversation)
+                for (row in block.rows) add(
+                    sentence(
+                        row.map { plainWords(it.words()) }.filter { it.isNotEmpty() }.joinToString()
+                    )
                 )
-            )
         is MarkdownBlock.Code -> if (!skipCode) add(sentence(block.text.replace(blockMarks, " ")))
-        is MarkdownBlock.Picture -> if (block.alt != block.address) add(sentence(block.alt))
+        is MarkdownBlock.Picture -> if (block.alt != block.address) add(part(block.alt))
         MarkdownBlock.Rule -> Unit
     }
 }

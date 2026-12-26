@@ -122,14 +122,6 @@ private const val TIMELINE_MS = 2_000L
 /** How long a sent message may take to start a turn. */
 private const val TURN_START_MS = 20_000L
 
-private val fence = Regex("(?m)^ {0,3}(```|~~~)[\\s\\S]*?(^ {0,3}\\1[^\\n]*$|\\z)")
-private val tableRow = Regex("(?m)^[ \t]*\\|.*$\\n?")
-private val image = Regex("!\\[([^\\]]*)]\\([^)]*\\)")
-private val link = Regex("\\[([^\\]]+)]\\([^)]*\\)")
-private val address = Regex("https?://\\S+")
-private val marker = Regex("(?m)^[ \t]{0,3}(?:#{1,6}\\s+|>\\s?|([-*+]|\\d+[.)])\\s+)")
-private val emphasis = Regex("[*_~`]+")
-private val lineBreaks = Regex("\n+")
 private val speechBoundary = Regex("(?<=[.!?])\\s|\n")
 
 private fun firstPartEnd(text: String): Int {
@@ -147,20 +139,11 @@ private fun firstPartEnd(text: String): Int {
 }
 
 /** The words of an answer to read aloud: no code blocks, tables, links or Markdown marks. */
-internal fun spokenAnswer(markdown: String, firstPart: Boolean): String {
+internal suspend fun spokenAnswer(markdown: String, firstPart: Boolean): String {
     val words =
-        markdown
-            .replace(fence, "")
-            .replace(tableRow, "")
-            .replace(image, "$1")
-            .replace(link, "$1")
-            .replace(address, "")
-            .replace(marker) { if (it.groups[1] == null) "" else "\n" }
-            .replace(emphasis, "")
-            .lines()
-            .joinToString("\n") { it.trim() }
-            .trim()
-            .replace(lineBreaks) { if (it.value.length > 1) "\n" else " " }
+        spokenParts(parseMarkdown(markdown, pictures = true), skipCode = true, conversation = true)
+            .filter { it.isNotEmpty() }
+            .joinToString("\n")
     val end = if (firstPart) firstPartEnd(words) else words.length
     val spoken = words.take(end).replace('\n', ' ')
     return if (end < words.length) "$spoken $REST_ON_SCREEN" else spoken
@@ -451,8 +434,10 @@ internal class VoiceConversation(
                 SessionState.ERROR -> FAILED_LINE
                 SessionState.STOPPED -> STOPPED_LINE
                 else ->
-                    agentText(composer, before)?.let {
-                        spokenAnswer(it, firstPart()).ifBlank { NOTHING_TO_READ_LINE }
+                    agentText(composer, before)?.let { answer ->
+                        val shorten = firstPart()
+                        withContext(machine.worker) { spokenAnswer(answer, shorten) }
+                            .ifBlank { NOTHING_TO_READ_LINE }
                     }
             }
         if (!text.isNullOrBlank() && !speaker.say(text)) {

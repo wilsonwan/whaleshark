@@ -13,7 +13,7 @@ export interface SpokenUnit {
 const address = /\b(?:https?:\/\/|www\.)\S+/gi;
 const isAddress = /\b(?:https?:\/\/|www\.)\S+/i;
 
-function inlineText(nodes: readonly Inline[]): string {
+function inlineText(nodes: readonly Inline[], conversation = false): string {
   return nodes
     .map((node) => {
       switch (node.type) {
@@ -24,9 +24,10 @@ function inlineText(nodes: readonly Inline[]): string {
         case "softbreak":
           return " ";
         case "code":
+          if (conversation) return node.value.replace(address, "");
           return node.value.replace(/[^\p{L}\p{N}'\s]+/gu, " ");
         case "link": {
-          const words = inlineText(node.children);
+          const words = inlineText(node.children, conversation);
           return words.trim() === node.href || isAddress.test(words) ? "a link" : words;
         }
         case "image":
@@ -34,7 +35,7 @@ function inlineText(nodes: readonly Inline[]): string {
         case "picture":
           return node.text;
         default:
-          return inlineText(node.children);
+          return inlineText(node.children, conversation);
       }
     })
     .join("");
@@ -49,8 +50,10 @@ export function plainWords(text: string): string {
     .trim();
 }
 
-function sentence(text: string): string {
-  const words = plainWords(text);
+function sentence(text: string, conversation = false): string {
+  const words = conversation
+    ? text.replace(address, "a link").replace(/\s+/g, " ").trim()
+    : plainWords(text);
   return words && !/[.!?…:;]["')\]]*$/.test(words) ? `${words}.` : words;
 }
 
@@ -58,7 +61,11 @@ function sentence(text: string): string {
  * What a reply says, a stretch for each paragraph, heading and, unless skipped, table row and code
  * block, in the order the message shows them.
  */
-export function spokenUnits(markdown: string, skipCode: boolean, skipTables = false): SpokenUnit[] {
+export function spokenUnits(
+  markdown: string,
+  skipCode: boolean,
+  conversation = false,
+): SpokenUnit[] {
   const units: SpokenUnit[] = [];
   let leaf = 0;
   const say = (text: string) => {
@@ -69,10 +76,8 @@ export function spokenUnits(markdown: string, skipCode: boolean, skipTables = fa
     for (const block of blocks) {
       switch (block.type) {
         case "paragraph":
-          say(sentence(inlineText(block.children)));
-          break;
         case "heading":
-          say(sentence(inlineText(block.children)));
+          say(sentence(inlineText(block.children, conversation), conversation));
           break;
         case "list":
           for (const item of block.items) walk(item.children);
@@ -82,7 +87,7 @@ export function spokenUnits(markdown: string, skipCode: boolean, skipTables = fa
           break;
         case "table":
           for (const row of [block.head, ...block.rows])
-            if (skipTables) say("");
+            if (conversation) say("");
             else
               say(
                 sentence(

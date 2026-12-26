@@ -557,6 +557,42 @@ test("creating a new session uses the offered agent, remote fetch default, hint 
     },
   });
 });
+test.each(["offered", "chosen"])("the %s remote respects Fetch first being off", async (choice) => {
+  writeSavedSetting("newSession.fetchFirst", false);
+  const bases = sampleBases();
+  bases.defaults.worktreeByDefault = true;
+  bases.default =
+    choice === "offered"
+      ? { kind: "remote", remote: "origin", branch: "main", fetch: true }
+      : { kind: "current" };
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [],
+    bases: { p1: bases },
+  });
+  const write = vi.spyOn(source.schedules!, "write");
+  const { user } = renderApp({ source });
+  open();
+  await blank(user);
+  await user.type(screen.getByLabelText("Name"), "Start work");
+  await user.type(screen.getByLabelText(/Prompt/), "Report");
+  if (choice === "chosen") {
+    await user.click(screen.getByLabelText("Base"));
+    await user.click(await screen.findByRole("option", { name: "origin/main" }));
+  }
+  const fetch = screen.getByRole("checkbox", { name: "Fetch first" });
+  expect(fetch.getAttribute("aria-checked")).toBe("false");
+  await user.click(button("Save"));
+  expect(write).toHaveBeenCalledWith(
+    undefined,
+    "schedules.create",
+    expect.objectContaining({
+      target: expect.objectContaining({
+        worktree: { base: { kind: "remote", remote: "origin", branch: "main", fetch: false } },
+      }),
+    }),
+  );
+});
 test("a sentence sets the days, the time and the name, and what is set by hand stays", async () => {
   const source = createMockSource({ projects: [project("p1")], sessions: [] });
   const write = vi.spyOn(source.schedules!, "write");
