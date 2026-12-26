@@ -132,6 +132,7 @@ function open(folder = repo, options: SceneOptions = {}) {
     },
   });
   const writer = new GitWriter({
+    dataDir: root,
     runGit,
     clock,
     targets,

@@ -699,7 +699,12 @@ function serverHandlers(
     socket: options.forwardSocket,
     fail: parts.fail,
   });
-  const runGit = gitRunner({ environment: () => environments.get(), clock: sessionClock });
+  const gitOptions = {
+    environment: () => environments.get(),
+    clock: sessionClock,
+    processes: parts.processes,
+  };
+  const runGit = gitRunner(gitOptions);
   const gitHub = new GitHub({
     tool: gitHubTool,
     environment: () => environments.get(),
@@ -743,7 +748,7 @@ function serverHandlers(
     projects,
     removal: (session) => sessions.whenRemoved(session),
   });
-  const pointsGit = gitRunner({ environment: () => environments.get(), clock: sessionClock });
+  const pointsGit = gitRunner(gitOptions);
   folderFiles = new FolderFiles({
     points: new FilePoints({ git: pointsGit, clock: sessionClock, dataDir: parts.dataDir }),
     store: new PointStore(parts.db),
@@ -776,6 +781,7 @@ function serverHandlers(
   });
   const publication = { github: gitHub, dataDir: parts.dataDir, request: () => forges.request() };
   const gitWriter = new GitWriter({
+    dataDir: parts.dataDir,
     runGit,
     clock: sessionClock,
     targets: gitTargets,

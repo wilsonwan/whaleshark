@@ -1,9 +1,9 @@
 import { StringDecoder } from "node:string_decoder";
 import { existsSync } from "node:fs";
-import { access, constants, realpath, copyFile, open, rename, rm, unlink } from "node:fs/promises";
+import { access, constants, realpath, copyFile, rename } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { isSystemError } from "./exit.ts";
-import { randomUUID } from "node:crypto";
+import { lockCommitIndex } from "./git-commit-index.ts";
 import {
   errorCode,
   gitCommitIdSchema,
@@ -137,6 +137,7 @@ export class GitWriteSlots {
 }
 
 export interface GitWriterOptions {
+  dataDir: string;
   runGit: RunGit;
   clock: SessionClock;
   targets: GitTargets;
@@ -247,7 +248,7 @@ export class GitWriter {
 
   commit(params: ParsedParams<"git.commit">): Promise<Result<"git.commit">> {
     return this.#write("git.commit", params.target, async (scene) => {
-      await prepareCommit(scene, !!params.all);
+      await prepareCommit(scene, !!params.all, this.#options.dataDir);
       const commit = await commitStaged(scene, params.message);
       return { commit, status: await statusAfter(scene) };
     });
@@ -461,7 +462,7 @@ export class GitWriter {
     if (commit) {
       if (commit.all) {
         await verify();
-        await prepareCommit(step("git.stage"), true);
+        await prepareCommit(step("git.stage"), true, this.#options.dataDir);
       }
       await verify();
       committed(await commitStaged(step("git.commit"), commit.message, `refs/heads/${branch}`));
@@ -804,23 +805,16 @@ async function branchExists(scene: Scene, branch: string) {
   return heads.stdout.length > 0;
 }
 
-async function prepareCommit(scene: Scene, all: boolean) {
-  const index = join(scene.repository.gitDir, "index");
-  const lock = index + ".lock";
-  const temporary = index + "-" + randomUUID();
-  if (all) {
-    const handle = await open(lock, "wx").catch((error: unknown) => {
-      if (isSystemError(error) && error.code === "EEXIST")
-        throw new MethodError(errorCode.gitBusy, writeBusyMessage);
-      throw error;
-    });
-    await handle.close();
-  }
+async function prepareCommit(scene: Scene, all: boolean, dataDir: string) {
+  const lock = all ? await lockCommitIndex(dataDir, scene.repository.gitDir) : undefined;
+  if (all && !lock) throw new MethodError(errorCode.gitBusy, writeBusyMessage);
   try {
     const before = await statusBefore(scene);
     checkNoOperation(before);
     checkCommit(before, all);
-    if (!all || before.counts.staged > 0) return;
+    if (!lock || before.counts.staged > 0) return;
+    const index = join(scene.repository.gitDir, "index");
+    const { temporary } = lock;
     try {
       await copyFile(index, temporary, constants.COPYFILE_EXCL);
     } catch (error) {
@@ -829,11 +823,7 @@ async function prepareCommit(scene: Scene, all: boolean) {
     await stageAll({ ...scene, run: (command) => scene.run({ ...command, indexFile: temporary }) });
     await rename(temporary, index);
   } finally {
-    if (all) {
-      await unlink(lock);
-      await rm(temporary, { force: true });
-      await rm(temporary + ".lock", { force: true });
-    }
+    await lock?.release();
   }
 }
 

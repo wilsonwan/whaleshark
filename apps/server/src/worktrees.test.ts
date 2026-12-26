@@ -123,6 +123,7 @@ function open(options: SceneOptions = {}) {
     log: (line) => logs.push(line),
   });
   const writer = new GitWriter({
+    dataDir,
     runGit,
     clock,
     targets,

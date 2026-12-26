@@ -5,6 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { serverApp } from "./app.ts";
 import { ToolsEndpoint } from "./tools/endpoint.ts";
 import { ConnectionPool, type PoolOptions } from "./connections.ts";
+import { recoverCommitIndexes } from "./git-commit-index.ts";
 import { recoverClones } from "./clone.ts";
 import { AgentRecords, endLeftoverAgents, prepareRecordsFolder } from "./agent-records.ts";
 import { removeEmptyTitleFolders } from "./title-queue.ts";
@@ -169,6 +170,7 @@ async function start(
   db.watchDisk({ free: () => freeSpace(realDataDir), log, fail });
   const recordsFolder = prepareRecordsFolder(realDataDir);
   await step("leftover_agents", () => endLeftoverAgents({ folder: recordsFolder, log, clock }));
+  await recoverCommitIndexes(realDataDir, log);
   await step("clones", () =>
     recoverClones(realDataDir).catch((error: unknown) =>
       log(`Could not clean up after unfinished clones: ${String(error)}`),

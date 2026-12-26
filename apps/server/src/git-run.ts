@@ -181,6 +181,7 @@ export interface GitOutput {
 export type RunGit = (command: GitCommand) => Promise<GitOutput>;
 
 export interface GitRunnerOptions {
+  processes?: AgentProcessRecorder;
   environment: () => Promise<AgentEnvironment>;
   clock: SessionClock;
 }
@@ -260,6 +261,7 @@ class GitRunner {
           command.indexFile ? { ...env, GIT_INDEX_FILE: command.indexFile } : env,
           signal,
           ended,
+          writesRepository(command.args) ? this.#options.processes : undefined,
         );
         span.set({ "process.exit.code": output.code ?? undefined });
         return output;
@@ -347,6 +349,35 @@ function gitCommandOf(args: readonly string[]): string | undefined {
   return args.find((arg, index) => !arg.startsWith("-") && args[index - 1] !== "-c");
 }
 
+const gitWrites = new Set([
+  "add",
+  "branch",
+  "checkout-index",
+  "commit",
+  "fetch",
+  "init",
+  "mktree",
+  "pull",
+  "push",
+  "read-tree",
+  "reset",
+  "switch",
+  "update-index",
+  "update-ref",
+  "write-tree",
+]);
+
+function writesRepository(args: readonly string[]): boolean {
+  const command = gitCommandOf(args);
+  if (!command) return false;
+  const next = args[args.indexOf(command) + 1];
+  if (command === "remote") return next === "add";
+  if (command === "worktree") return next !== "list";
+  if (command === "config") return next === "--remove-section";
+  if (command === "hash-object") return args.includes("-w");
+  return gitWrites.has(command);
+}
+
 function unavailable(message: string): MethodError {
   return new MethodError(errorCode.gitUnavailable, message);
 }
@@ -410,6 +441,7 @@ function runGit(
   env: AgentEnvironment,
   signal: AbortSignal,
   ended: () => unknown,
+  processes = command.clone?.processes,
 ): Promise<GitOutput> {
   return new Promise<GitOutput>((resolve, reject) => {
     const child = spawn("git", [...gitOptions, ...command.args], {
@@ -499,16 +531,16 @@ function runGit(
     });
     child.stdout?.on("error", () => {});
     child.stderr?.on("error", () => {});
-    if (clone) {
+    if (processes) {
       try {
-        clone.processes.add(pid);
+        processes.add(pid);
       } catch {
         end("unrecorded");
       }
     }
     child.once("exit", () => {
       killProcessGroup(pid);
-      clone?.processes.remove(pid);
+      processes?.remove(pid);
     });
     child.once("close", (code) => {
       void output.then(() =>
@@ -516,7 +548,12 @@ function runGit(
           const last = decoder?.end();
           if (last) clone?.onStderr(last);
           if (ending === "unrecorded")
-            reject(new MethodError(errorCode.failed, "Could not record the clone process."));
+            reject(
+              new MethodError(
+                errorCode.failed,
+                clone ? "Could not record the clone process." : "Could not record the Git process.",
+              ),
+            );
           else if (ending === "timeout") reject(ended());
           else if (ending === "overflow")
             reject(new MethodError(errorCode.tooLarge, tooLargeMessage));
