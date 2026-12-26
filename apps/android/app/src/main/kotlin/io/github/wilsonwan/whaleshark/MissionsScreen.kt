@@ -75,7 +75,7 @@ internal fun MissionsScreen(
     val able = sources.any { it.takesMissions }
     TabPage(
         frame,
-        if (rows.isEmpty()) emptyList()
+        if (current.isEmpty()) emptyList()
         else
             listOf(
                 HeaderAction(LineIcons.plus, "New project", "project-new", able, onClick = create)
@@ -86,7 +86,7 @@ internal fun MissionsScreen(
             Modifier.fillMaxSize().testTag("projects").refreshes(refresh),
             contentPadding = PaddingValues(top = 8.dp, bottom = 12.dp),
         ) {
-            if (rows.isEmpty()) item("about") { NoMissions(able, create) }
+            if (current.isEmpty()) item("about") { NoMissions(able, create) }
             fun list(rows: List<MissionRow>) =
                 items(rows, { it.key }, { "project" }) { row ->
                     MissionItem(row, sources.size > 1, selected == row.key) { open(row) }

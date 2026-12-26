@@ -93,6 +93,25 @@ class SideChatTest : ConversationFixture() {
     private fun FakeMachine.count(method: String) = calls.count { it.method == method }
 
     @Test
+    fun sideChatStaysInOneRowAsTheKeyboardOpens() = runTest {
+        show()
+        openFromMenu()
+        box().performClick().assertIsFocused()
+        val ime = TestKeyboard(box())
+        fun gap() = tag("send-side-chat").getBoundsInRoot().top - box().getBoundsInRoot().top
+        val before = gap()
+        compose.runOnIdle { ime.start(show = true) }
+        for (height in listOf(60, 180, 240)) {
+            compose.runOnIdle { ime.move(height) }
+            settle()
+            assertEquals(before, gap())
+        }
+        compose.runOnIdle { ime.end() }
+        settle()
+        assertEquals(before, gap())
+    }
+
+    @Test
     fun aLargePasteStaysInTheSideChat() = runTest {
         val fake = show { capabilities("files", "sideChat") }
         val long = "a".repeat(5001)

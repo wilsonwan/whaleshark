@@ -333,6 +333,8 @@ class MissionsTest : ShellFixture() {
         tag("place-MISSIONS").assertContentDescriptionEquals("Projects")
         go("place-MISSIONS")
         tag("project-${id("shop")}").assertDoesNotExist()
+        compose.onNodeWithText("Give away a stream of work").assertIsDisplayed()
+        tag("project-new").assertIsDisplayed().assertIsEnabled()
         go("projects-archived")
         tag("project-${id("shop")}").assert(hasText("Archived"))
     }

@@ -1,6 +1,5 @@
 package io.github.wilsonwan.whaleshark
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -93,6 +92,7 @@ internal class HomeActions(
 internal class Starter(
     val opened: Boolean,
     val toggle: (Boolean) -> Unit,
+    val share: Float = if (opened) 1f else 0f,
     val open: @Composable (room: Dp) -> Unit,
 )
 
@@ -355,7 +355,7 @@ internal fun HomePane(
                 NotUpToDate(shown)
             }
             if (start != null)
-                Shade(composing) {
+                Shade(composing, start.share) {
                     focus.clearFocus()
                     start.toggle(false)
                 }
@@ -398,8 +398,7 @@ private fun SlimText(text: String) {
  * there.
  */
 @Composable
-private fun Shade(shown: Boolean, close: () -> Unit) {
-    val alpha by animateFloatAsState(if (shown) 1f else 0f)
+private fun Shade(shown: Boolean, alpha: Float, close: () -> Unit) {
     val color = MaterialTheme.colorScheme.surfaceBright
     Box(
         Modifier.fillMaxSize()

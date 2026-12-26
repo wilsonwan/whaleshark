@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.runtime.*
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.IntSize
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.connection.cutMessage
 import io.github.wilsonwan.whaleshark.protocol.*
@@ -202,6 +203,17 @@ internal class MessageInput(
         if (focused) writeBegun()
     }
 
+    /** Android can hide the keyboard before resizing and recreating the activity. */
+    var hiddenAtSize: IntSize? = null
+
+    private var browsing = false
+
+    fun browseFiles() {
+        browsing = true
+        begun = '@'
+        writeBegun()
+    }
+
     private fun writeBegun() {
         val sign = begun ?: return
         begun = null
@@ -243,7 +255,10 @@ internal class MessageInput(
 
     fun focus(active: Boolean) {
         focused = active
-        if (active) writeBegun()
+        if (active) {
+            hiddenAtSize = null
+            writeBegun()
+        }
         if (!active) {
             composition = null
             fileJob?.cancel()
@@ -252,14 +267,15 @@ internal class MessageInput(
     }
 
     fun dismiss() {
+        browsing = false
         open = null
         suggestions = null
         commandJob?.cancel()
     }
 
     private fun live(connection: Connected, word: Word): SuggestionTarget? {
-        if (!focused || !editable() || !machine.scope.isActive || machine.connection !== connection)
-            return null
+        if (!focused && (!browsing || word.slash)) return null
+        if (!editable() || !machine.scope.isActive || machine.connection !== connection) return null
         val current = target(connection) ?: return null
         return current.takeIf { !word.slash || prompts.isNotEmpty() || hasSkills(connection, it) }
     }
@@ -420,7 +436,11 @@ internal class MessageInput(
                 if (!sameQuery) showCommands(old)
                 return
             }
-        } else dismiss()
+        } else {
+            val files = browsing && !word.slash
+            dismiss()
+            browsing = files
+        }
         val before = suggestions
         val read = Opening(connection, target, word, draft)
         open = read
