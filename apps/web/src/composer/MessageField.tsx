@@ -272,7 +272,7 @@ export function MessageField({
         }}
         onDrop={(event) => {
           setDragging(false);
-          if (!event.dataTransfer.files.length) return;
+          if (event.defaultPrevented || !event.dataTransfer.files.length) return;
           event.preventDefault();
           add(event.dataTransfer.files);
         }}

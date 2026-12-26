@@ -25,3 +25,5 @@ export { askForAutomation, automationRequest, chooseTarget } from "./start";
 export { proposalBlocked, proposeMessage, replacesMessage } from "./propose";
 export { ReplaceMessageDialog } from "./ReplaceMessageDialog";
 export { listModels, useModelList } from "./models";
+export { capabilitiesOf } from "./agents";
+export { ensureAgents } from "./agents";

@@ -77,7 +77,7 @@ export const linuxChannels = {
   state: "linux:state",
   changed: "linux:changed",
   choose: "linux:choose",
-  /** Invoke: the person picks a Windows folder, and the page gets the path Linux has for it. */
+  /** Invoke: the person picks or drops a Windows folder, and the page gets the path Linux has for it. */
   folder: "linux:folder",
   /** The person agreed to put Linux on this computer. */
   setUp: "linux:set-up",

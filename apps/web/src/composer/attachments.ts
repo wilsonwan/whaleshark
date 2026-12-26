@@ -37,6 +37,10 @@ export function blockedBy(all: readonly Chip[], chosen?: AgentCapabilities) {
   return undefined;
 }
 
+export function fileKind(type: string) {
+  return type.startsWith("image/") ? "image" : "file";
+}
+
 function refusal(all: readonly Chip[], file: FileInfo, capabilities: AgentCapabilities) {
   const chips = usableChips(all);
   if (chips.length >= maxMessageAttachments)
@@ -94,7 +98,7 @@ export function addFiles(
     const info: FileInfo = {
       name: file.name,
       size: file.size,
-      kind: file.type.startsWith("image/") ? "image" : "file",
+      kind: fileKind(file.type),
     };
     const others = draft.read().chips.filter((chip) => !paste || chip.paste !== paste);
     const reason = refusal(others, info, capabilities);

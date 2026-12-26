@@ -29,6 +29,8 @@ should be and what must stay as it is.
   agent, and gets shorter with each letter. Both are also in the menu of **+** there. Skills are
   listed before the agent has started, and the commands of some agents only after its first answer.
 - Press **+**, then **Attach files or images** to add a picture or a file.
+  On the desktop, drop files on a session in the sidebar to open it with the files in the message box.
+  Drop a folder on the app to open **Add folder** with its path filled in, only on this computer.
 - A paste of more than 5,000 characters or more than 80 lines becomes a file called **Pasted text**
   if the agent takes files and there is room. Open it to read it or choose **Put in the message**,
   or paste straight into the box with Ctrl+Shift+V (Cmd+Shift+V on Mac).

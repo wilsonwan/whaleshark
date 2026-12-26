@@ -186,9 +186,10 @@ export function installLinuxBridge(
     own(event) && !args.length ? linux.setup?.restartWindows() : undefined,
   );
   ipc.handle(linuxChannels.folder, async (event, ...args) => {
-    if (!own(event) || args.length) return;
-    const path = await pick();
-    return path === undefined ? undefined : linux.folder(path);
+    if (!own(event) || args.length > 1) return;
+    const path = args.length ? args[0] : await pick();
+    if (typeof path !== "string" || !path) return;
+    return linux.folder(path);
   });
   linux.onChange((state) => {
     if (!window.isDestroyed() && !window.webContents.isDestroyed())

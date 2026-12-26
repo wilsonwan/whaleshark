@@ -1,0 +1,61 @@
+import { useEffect } from "react";
+import type { Desktop } from "../desktop";
+import { ready, type SessionSource } from "../sessions";
+import { openAddProject } from "../shell";
+
+export function useFolderDrop(
+  desktop: Desktop,
+  source: SessionSource,
+  open: string,
+  notice: (message?: string) => void,
+) {
+  useEffect(() => {
+    function preventNavigation(event: DragEvent) {
+      if (event.dataTransfer?.types?.includes("Files")) event.preventDefault();
+    }
+    function drop(event: DragEvent) {
+      const transfer = event.dataTransfer;
+      if (
+        !transfer?.items ||
+        !Array.from(transfer.items).some((item) => item.webkitGetAsEntry?.()?.isDirectory)
+      )
+        return;
+      event.preventDefault();
+      const state = source.getState();
+      const row =
+        event.target instanceof Element
+          ? event.target.closest<HTMLElement>("[data-row-item]")
+          : null;
+      const machine = row
+        ? state?.sessions.find((session) => session.id === row.dataset.session)?.machine
+        : open;
+      if (
+        !desktop.droppedPath ||
+        desktop.localServer === false ||
+        machine !== "local" ||
+        (state?.filter && state.filter !== "local") ||
+        !ready((source.forMachine?.("local") ?? source).getConnection())
+      )
+        return notice("Drop a folder on this computer in the desktop app.");
+      const file = transfer.files[0];
+      if (!file || transfer.files.length !== 1)
+        return notice("Drop one folder at a time, without files.");
+      void desktop
+        .droppedPath(file)
+        .catch(() => "")
+        .then((path) => {
+          if (!path) return notice("The folder path could not be read.");
+          notice();
+          openAddProject("elsewhere", "local", { path });
+        });
+    }
+    window.addEventListener("dragover", preventNavigation, true);
+    window.addEventListener("drop", preventNavigation);
+    window.addEventListener("drop", drop, true);
+    return () => {
+      window.removeEventListener("dragover", preventNavigation, true);
+      window.removeEventListener("drop", preventNavigation);
+      window.removeEventListener("drop", drop, true);
+    };
+  }, [desktop, source, open, notice]);
+}

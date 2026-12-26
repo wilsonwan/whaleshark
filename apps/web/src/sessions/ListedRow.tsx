@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import { memo } from "react";
+import { memo, useRef, useState } from "react";
 import type { SourceMachine } from "./data";
 import { cx } from "../ui/classes";
 import type { Section, Session, SummaryKind } from "./model";
@@ -26,6 +26,8 @@ export interface RowHandlers {
   snooze: (session: Session, section: Section, until: number) => void;
   archive: (session: Session, section: Section) => void;
   open: (session: Session) => void;
+  canDrop: (session: Session, items: DataTransferItemList) => boolean | Promise<boolean>;
+  drop: (session: Session, files: File[]) => void;
   select: (session: Session, how: SelectKey) => void;
   contextMenu: (session: Session, section: Section, point: { x: number; y: number }) => void;
   navigate: (session: Session, key: string) => void;
@@ -104,6 +106,8 @@ export const ListedRow = memo(function ListedRow({
   canArchive,
   handlers,
 }: ListedRowProps) {
+  const [dragging, setDragging] = useState(false);
+  const checking = useRef<Promise<boolean> | null>(null);
   const toggle = (next: boolean) => handlers.toggle(session, open, next);
   const common = {
     machine,
@@ -123,6 +127,34 @@ export const ListedRow = memo(function ListedRow({
       data-card={session.id}
       className="session-item relative flex min-w-0 items-center"
       data-row-item=""
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types?.includes("Files")) return;
+        if (checking.current) return;
+        const allowed = handlers.canDrop(session, event.dataTransfer.items);
+        if (typeof allowed === "boolean") return setDragging(allowed);
+        checking.current = allowed;
+        void allowed.then((accepts) => {
+          if (checking.current !== allowed) return;
+          checking.current = null;
+          setDragging(accepts);
+        });
+      }}
+      onDragLeave={(event) => {
+        if (
+          event.relatedTarget instanceof Node &&
+          event.currentTarget.contains(event.relatedTarget)
+        )
+          return;
+        checking.current = null;
+        setDragging(false);
+      }}
+      onDrop={(event) => {
+        checking.current = null;
+        setDragging(false);
+        if (event.defaultPrevented || !event.dataTransfer.files?.length) return;
+        event.preventDefault();
+        handlers.drop(session, Array.from(event.dataTransfer.files));
+      }}
       onFocus={(event) => handlers.focus(session, event.target)}
       onBlur={(event) => handlers.blur(event.target, event.relatedTarget)}
     >
@@ -170,6 +202,7 @@ export const ListedRow = memo(function ListedRow({
             facts={facts}
             worktree={worktree}
             selected={selected}
+            dragging={dragging}
             tabbable={tabbable}
             onOpen={() => handlers.open(session)}
             onSelect={(how) => handlers.select(session, how)}

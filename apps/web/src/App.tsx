@@ -51,7 +51,7 @@ import { CommandPalette } from "./palette/CommandPalette";
 import { useNewMachine } from "./new-session/memory";
 import { abandonStart } from "./new-session/start";
 import { ComputerReady } from "./computer-ready";
-import { BringingFollower, CloneFollower, UnusedProjectSettings } from "./projects";
+import { BringingFollower, CloneFollower, UnusedProjectSettings, useFolderDrop } from "./projects";
 import { AddProjectDialog } from "./projects/AddProjectDialog";
 import { setCommandSource } from "./sessions/current";
 import { ownScope, useScopeChoice } from "./settings/scope";
@@ -75,8 +75,14 @@ function removedProjectOf(
   return before?.projects.find((row) => row.id === project)?.name;
 }
 
-function useDropMissing(source: SessionSource, forge: ForgeNavigation) {
+function useAppNotice(
+  source: SessionSource,
+  forge: ForgeNavigation,
+  desktop: Desktop,
+  open: string,
+) {
   const [notice, setNotice] = useState<string>();
+  useFolderDrop(desktop, source, open, setNotice);
   useEffect(() => {
     let before = source.getState();
     const sessionsOf = new Map<string, ReadonlySet<string>>();
@@ -182,7 +188,6 @@ function AppContent({
   useGlobalShortcuts();
   useMouseHistoryButtons();
   const forge = useMemo(() => provided ?? createForgeNavigation(source), [provided, source]);
-  const notice = useDropMissing(source, forge);
   const state = useSyncExternalStore(source.subscribe, source.getState, source.getState);
   const view = seenView(useHistory());
   const target = defaultMachine(state?.filter, state?.machines);
@@ -191,6 +196,7 @@ function AppContent({
     view.kind === "schedules" || view.kind === "mission" || (view.kind === "forge" && view.machine)
       ? view.machine
       : (view.kind === "session" && splitId(view.id)?.machine) || newTarget;
+  const notice = useAppNotice(source, forge, desktop, open);
   const sessionSource = source.forMachine?.(open) ?? source;
   const { wordList } = useOverlays();
   const settingsScope = ownScope(useScopeChoice(), state?.machines ?? []);

@@ -34,6 +34,7 @@ export interface Desktop {
   /** The system the app runs on. Missing in a browser. */
   platform?: DesktopPlatform;
   localServer?: boolean;
+  droppedPath?: (file: File) => Promise<string>;
   /** Present on Windows, where the server of this computer runs in Linux. */
   linux?: DesktopLinux;
   sandboxOff?: boolean;
@@ -145,6 +146,7 @@ export function readDesktop(source: unknown): Desktop {
     "localServer",
   );
   const linux = part(readLinux, "linux");
+  const path = part((value) => (callable(value) ? value : undefined), "droppedPath");
   const denied = part((value) => (callable(value) ? value : undefined), "microphoneDenied");
   const carriedServer =
     localServer !== false && instance?.kind === "default"
@@ -180,6 +182,12 @@ export function readDesktop(source: unknown): Desktop {
   return {
     ...(mcpSignIn && { mcpSignIn }),
     ...(platform && { platform }),
+    ...(path && {
+      droppedPath: async (file: File) => {
+        const result = await path(file);
+        return typeof result === "string" && result.startsWith("/") ? result : "";
+      },
+    }),
     ...(part((value) => value === true, "sandboxOff") && { sandboxOff: true }),
     ...(localServer === undefined ? {} : { localServer }),
     ...(linux && { linux }),
