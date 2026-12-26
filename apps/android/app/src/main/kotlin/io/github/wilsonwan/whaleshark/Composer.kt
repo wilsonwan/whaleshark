@@ -1,8 +1,10 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -80,6 +82,20 @@ internal fun Composer(
             draft.excerpts.isNotEmpty() ||
             draft.attempted != null
     val choosing = controls.modelSheet
+    var expanded by
+        rememberSaveable(controls) {
+            mutableStateOf(false)
+        }
+    LaunchedEffect(controls.input.focused) {
+        if (controls.input.focused) expanded = false
+    }
+    BackHandler(expanded) { expanded = false }
+    val open = controls.input.focused || expanded
+    val expansion = messageMotion(open || controls.dictating, controls.input.focused)
+    DisposableEffect(controls, expansion) {
+        controls.expansion = expansion
+        onDispose { if (controls.expansion === expansion) controls.expansion = null }
+    }
     val prediction =
         controls
             .prediction(session)
@@ -295,7 +311,9 @@ internal fun Composer(
                             .takeIf {
                                 connection == null
                             },
-                    open = controls.input.focused || choosing.open,
+                    open = open,
+                    share = expansion.value,
+                    expand = { if (!controls.input.focused) expanded = true },
                     focus = focus,
                     waiting = ask?.let { { RequestLine(it) { collapse(false) } } },
                     above =
@@ -313,11 +331,7 @@ internal fun Composer(
                             }
                             ?.act,
                     middle = {
-                        ModelButton(
-                            choices,
-                            choosing,
-                            Modifier.weight(1f, fill = false),
-                        )
+                        ModelButton(choices, choosing, share = it)
                     },
                 ) {
                     end?.let { EndButton(it) }

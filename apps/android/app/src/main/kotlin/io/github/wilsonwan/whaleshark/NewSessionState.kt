@@ -218,7 +218,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         return snapshot.cursor?.epoch == epoch && snapshot.entities[entity.key] == entity
     }
 
-    fun open(filter: String?) {
+    fun open(filter: String?, compact: Boolean = false) {
         if (machine.drafts[key].empty) {
             proposal = null
             proposedFrom = null
@@ -247,7 +247,14 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         takeMadeProject()
         followProject()
         noteOrigin()
-        machine.connection?.let(agents::refresh)
+        if (compact) {
+            if (agents.cached.isNotEmpty()) updateAgents(agents.cached)
+            machine.models.observe()
+        } else expand(refresh = true)
+    }
+
+    fun expand(refresh: Boolean = false) {
+        if (refresh) machine.connection?.let(agents::refresh)
         observePlaces(fresh = true)
     }
 
