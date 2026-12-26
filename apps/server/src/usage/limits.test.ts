@@ -289,6 +289,7 @@ test("spend checks support and availability, and a second spend cannot race or c
   const first = cache.spend("fake");
   await expect(cache.spend("fake")).rejects.toMatchObject({ code: "session_busy" });
   clock.advance(29999);
+  cache.forget("fake");
   expect(signal?.aborted).toBe(false);
   await expect(cache.spend("fake")).rejects.toMatchObject({ code: "session_busy" });
   clock.advance(1);
@@ -589,4 +590,55 @@ test("an agent reads its limits with its variables over the inherited ones, and 
   const [read, failed] = (await cache.list()).agents;
   expect(read?.limits?.plan).toBe("/empty [secret]");
   expect(failed).toMatchObject({ state: "failed", message: "The token [secret] has no plan" });
+});
+
+test("an allowed Claude turn after a reset needs a new percentage immediately", async () => {
+  let reads = 0;
+  const { cache, clock } = setup({
+    ...fakeAdapterWith({}),
+    readLimits: async () => ({
+      ...limits,
+      windows: [
+        { ...window, resetsAt: clock.now() + minute, percentUsed: ++reads === 1 ? 100 : 2 },
+      ],
+    }),
+  });
+  await cache.list();
+  clock.advance(minute);
+  const claude = new ClaudeLimits(
+    clock,
+    (event) => cache.merge("fake", event),
+    () => cache.latest("fake"),
+  );
+  claude.message({
+    type: "rate_limit_event",
+    rate_limit_info: {
+      rateLimitType: "five_hour",
+      status: "allowed",
+      resetsAt: (clock.now() + minute) / 1000,
+    },
+  });
+  expect(cache.latest("fake")?.windows[0]?.percentUsed).toBeNull();
+  expect((await cache.list(true)).agents[0]?.limits?.windows[0]?.percentUsed).toBe(2);
+  claude.close();
+});
+
+test("a Claude turn after sign-in still lets Usage read the new account", async () => {
+  const { cache, clock } = setup({ ...fakeAdapterWith({}), readLimits: async () => limits });
+  cache.forget("fake");
+  const claude = new ClaudeLimits(
+    clock,
+    (event) => cache.merge("fake", event),
+    () => cache.latest("fake"),
+  );
+  claude.message({
+    type: "rate_limit_event",
+    rate_limit_info: {
+      rateLimitType: "five_hour",
+      status: "allowed",
+      resetsAt: (clock.now() + minute) / 1000,
+    },
+  });
+  expect((await cache.list(true)).agents[0]?.limits).toEqual(limits);
+  claude.close();
 });

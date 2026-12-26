@@ -1,34 +1,23 @@
+import { createQueue, type Queue } from "../git";
 import type { SessionSource, Outcome } from "../sessions";
 import { readable, type Query, type Report } from "./report";
 
-interface Scan {
-  query: Query;
-  receive?: (result: Outcome<Report>) => void;
-  next?: Scan;
-}
-
-const running = new WeakMap<SessionSource, Scan>();
-
-async function run(source: SessionSource, scan: Scan) {
-  running.set(source, scan);
-  const result = await source.usageReport(scan.query);
-  scan.receive?.(result);
-  running.delete(source);
-  if (scan.next?.receive) void run(source, scan.next);
-}
+const queues = new WeakMap<SessionSource, Queue>();
 
 export function request(
   source: SessionSource,
   query: Query,
-  receive: NonNullable<Scan["receive"]>,
+  receive: (result: Outcome<Report>) => void,
 ) {
-  const scan: Scan = { query, receive };
-  const previous = running.get(source);
-  if (previous) previous.next = scan;
-  else void run(source, scan);
-  return () => {
-    delete scan.receive;
-  };
+  const queue = queues.get(source) ?? createQueue(1);
+  queues.set(source, queue);
+  const controller = new AbortController();
+  const { signal } = controller;
+  void queue.run(async () => {
+    const result = await source.usageReport(query);
+    if (!signal.aborted) receive(result);
+  }, signal);
+  return () => controller.abort();
 }
 
 export interface Page {

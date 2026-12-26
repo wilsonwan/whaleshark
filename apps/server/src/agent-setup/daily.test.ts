@@ -50,3 +50,55 @@ test("a restart keeps the daily limit and the failed version on that computer al
   expect(attempt).toHaveBeenCalledTimes(2);
   next.close();
 });
+
+test("a restart between updates resumes with the next agent", async () => {
+  const clock = new TestClock();
+  const attempt = vi.fn(async (_agent: string) => true);
+  const options = {
+    db: memoryDatabase(),
+    clock,
+    attempt,
+    home: "/nonexistent/home",
+    adapters: [setupAdapter, { ...setupAdapter, id: "other" }],
+    enabled: () => true,
+    busy: () => false,
+  };
+  for (let i = 0; i < 3; i++) {
+    const updates = new DailyUpdates(options);
+    updates.schedule();
+    clock.advance(60_000);
+    await Promise.resolve();
+    updates.close();
+  }
+  expect(attempt.mock.calls).toEqual([[setupAdapter.id], ["other"]]);
+});
+
+test.each([
+  { name: "older history keeps the daily pause", remaining: undefined, calls: [] },
+  {
+    name: "a saved queue skips agents the server no longer offers",
+    remaining: ["removed", setupAdapter.id],
+    calls: [[setupAdapter.id]],
+  },
+])("$name", async ({ remaining, calls }) => {
+  const db = memoryDatabase();
+  const clock = new TestClock();
+  db.prepare("INSERT INTO settings(name,value) VALUES ('agentUpdateHistory',?)").run(
+    JSON.stringify({ last: clock.now(), failures: [], remaining }),
+  );
+  const attempt = vi.fn(async (_agent: string) => true);
+  const updates = new DailyUpdates({
+    db,
+    clock,
+    attempt,
+    home: "/nonexistent/home",
+    adapters: [setupAdapter],
+    enabled: () => true,
+    busy: () => false,
+  });
+  updates.schedule();
+  clock.advance(60_000);
+  await Promise.resolve();
+  expect(attempt.mock.calls).toEqual(calls);
+  updates.close();
+});

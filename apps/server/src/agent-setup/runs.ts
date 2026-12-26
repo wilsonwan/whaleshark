@@ -41,6 +41,7 @@ interface Options {
   log: (line: string) => void;
   home: string;
   dataDir: string;
+  limits: { forget(id: string): void };
   models: { forget(id: string): void };
   clock: SessionClock;
 }
@@ -163,6 +164,7 @@ export class AgentSetups {
       if (action !== "list") {
         checks.forget(agent);
         models.forget(agent);
+        this.#options.limits.forget(agent);
         this.#reopen(agent, "the providers of its agent changed");
         this.modelsChanged(agent);
       }
@@ -388,6 +390,7 @@ export class AgentSetups {
     const signedIn = !install && exitCode === 0 && !outcome;
     const check = await this.#checkAgain(adapter, install && !outcome && !refusal, signedIn);
     this.#options.models.forget(adapter.id);
+    if (signedIn) this.#options.limits.forget(adapter.id);
     if (this.#closed) return;
     const stopped = install && (outcome === "stopped" || !output);
     const changedVersion =

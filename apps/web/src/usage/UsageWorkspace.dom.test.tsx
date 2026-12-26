@@ -4,7 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { showView } from "../history/history";
 import { listAgents } from "../new-session/agents";
-import { agentWith } from "../test/agents";
+import { agentWith, deferred } from "../test/agents";
 import { duration, resetTime } from "./LimitStop";
 import { createMockSource, sampleAgents } from "../sessions/mock";
 import { renderApp } from "../test/app";
@@ -509,4 +509,101 @@ test("the composer follows server actions and a cleared wait without sending or 
   expect(screen.queryByText(/Snoozed until the limit/)).toBeNull();
   expect(send).not.toHaveBeenCalled();
   expect(snooze).not.toHaveBeenCalled();
+});
+
+test("a price saved elsewhere survives alongside an unfinished new override", async () => {
+  const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
+  const { user } = renderApp({ source });
+  const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+  await click("Usage");
+  await click("Price overrides");
+  await click("Add override");
+  fireEvent.change(screen.getByLabelText("Row 1 Model"), { target: { value: "Reef" } });
+  const remote = { agent: null, model: "Kelp", input: 4, output: 3, cacheRead: 2, cacheWrite: 1 };
+  await act(async () => {
+    await source.updateSettings({ priceOverrides: [remote] });
+  });
+  expect(screen.queryByDisplayValue("Reef")).toBeTruthy();
+  expect(screen.getByDisplayValue("Kelp")).toBeTruthy();
+  for (const input of screen.getAllByRole<HTMLInputElement>("textbox", { name: /^Row 1 / }))
+    if (!input.value) fireEvent.change(input, { target: { value: "1.0" } });
+  const save = vi.spyOn(source, "updateSettings");
+  await click("Save");
+  expect(save).toHaveBeenCalledWith({
+    priceOverrides: expect.arrayContaining([
+      remote,
+      { ...remote, model: "Reef", input: 1, output: 1, cacheRead: 1 },
+    ]),
+    changed: { priceOverrides: ["/reef"] },
+  });
+  expect(screen.queryByRole("button", { name: "Discard draft" })).toBeNull();
+});
+
+test("opening prices during a session report loads both prices and the next page", async () => {
+  const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
+  const report = source.usageReport;
+  const page = deferred<void>();
+  const calls = vi.spyOn(source, "usageReport").mockImplementation(async (query) => {
+    const result = await report(query);
+    if (result.ok && query.by === "session" && !query.offset) {
+      await page.promise;
+      result.value.next = 200;
+    }
+    return result;
+  });
+  const { user } = renderApp({ source });
+  await user.click(await screen.findByRole("button", { name: "Usage" }));
+  await user.click(await screen.findByRole("button", { name: "Cost" }));
+  await user.click(await screen.findByRole("combobox", { name: "Breakdown" }));
+  await user.click(await screen.findByRole("option", { name: "Session" }));
+  await user.click(await screen.findByRole("button", { name: "Price overrides" }));
+  await screen.findByText("Reading the price table…");
+  page.resolve();
+  await waitFor(() => expect(calls).toHaveBeenCalledWith(expect.objectContaining({ offset: 200 })));
+  expect(await screen.findByRole("button", { name: "Add override" })).toBeTruthy();
+});
+
+async function editPrices() {
+  const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
+  const reef = { agent: null, model: "Reef", input: 4, output: 3, cacheRead: 2, cacheWrite: 1 };
+  const kelp = { ...reef, model: "Kelp", input: 8 };
+  await source.updateSettings({ priceOverrides: [reef, kelp] });
+  const { user } = renderApp({ source });
+  const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+  await click("Usage");
+  await click("Price overrides");
+  await screen.findByDisplayValue("Reef");
+  return { source, user, click, reef, kelp };
+}
+
+test("reopening halfway through a rename keeps the existing price with the same name", async () => {
+  const { source, user, click, reef, kelp } = await editPrices();
+  fireEvent.change(screen.getByDisplayValue("Reef"), { target: { value: "Kelp" } });
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await click("Price overrides");
+  expect(await screen.findAllByDisplayValue("Kelp")).toHaveLength(2);
+  fireEvent.change(screen.getByLabelText("Row 1 Model"), { target: { value: "Kelp2" } });
+  await click("Save");
+  expect(source.getState()?.settings?.priceOverrides).toEqual([{ ...reef, model: "Kelp2" }, kelp]);
+});
+
+test("a matching remote removal ends the draft before the price is recreated", async () => {
+  const { source, click, reef, kelp } = await editPrices();
+  await click("Remove row 1");
+  await act(async () => {
+    await source.updateSettings({ priceOverrides: [kelp] });
+  });
+  expect(screen.queryByRole("button", { name: "Discard draft" })).toBeNull();
+  const recreated = { ...reef, input: 9 };
+  await act(async () => {
+    await source.updateSettings({ priceOverrides: [kelp, recreated] });
+  });
+  expect(screen.queryByDisplayValue("Reef")).toBeTruthy();
+  fireEvent.change(screen.getByDisplayValue("Kelp"), { target: { value: "Kelp2" } });
+  await click("Save");
+  expect(source.getState()?.settings?.priceOverrides).toEqual([
+    { ...kelp, model: "Kelp2" },
+    recreated,
+  ]);
 });

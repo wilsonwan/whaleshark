@@ -98,6 +98,18 @@ async function type(peer: Peer, input: Record<string, unknown>) {
   await waitFor(async () => expect((await call(peer, "Input", input)).error).toBeUndefined());
 }
 
+async function request(peer: Peer, method: string, params: Record<string, unknown>) {
+  const number = ++id;
+  peer.request(number, method, params);
+  const response = await waitFor(() => {
+    const reply = peer.sent.find((m): m is Reply => m.type === "reply" && m.id === number);
+    if (!reply) throw new Error("Waiting for " + method);
+    return reply;
+  }, 5000);
+  expect(response.error).toBeUndefined();
+  return response.result!;
+}
+
 async function runs(peer: Peer) {
   return (await call(peer, "Runs")).result?.runs as (SetupRun & { text?: string })[];
 }
@@ -594,23 +606,12 @@ esac`);
       }),
     }),
   );
-  async function request(method: string, params: Record<string, unknown>) {
-    const number = ++id;
-    peer.request(number, method, params);
-    const response = await waitFor(() => {
-      const reply = peer.sent.find((m): m is Reply => m.type === "reply" && m.id === number);
-      if (!reply) throw new Error("Waiting for " + method);
-      return reply;
-    }, 5000);
-    expect(response.error).toBeUndefined();
-    return response.result!;
-  }
   const agent = adapter.id;
-  await request("settings.update", {
+  await request(peer, "settings.update", {
     agentPreferences: { [agent]: { env: nothing ? [] : [{ name, value: saved }] } },
   });
   expect(
-    await request("agents.setupProviders", {
+    await request(peer, "agents.setupProviders", {
       agent,
       action: "add",
       provider: {
@@ -623,10 +624,10 @@ esac`);
   ).toMatchObject({ providers: [{ id: "studio", removable: true }] });
   expect(existsSync(inherited)).toBe(false);
   expect(readFileSync(join(folder, "models.json"), "utf8")).toContain("studio");
-  expect(await request("agents.list", {})).toMatchObject({
+  expect(await request(peer, "agents.list", {})).toMatchObject({
     agents: [{ state: "signed-out", setup: { signIn: { providerMethods: { canAdd: true } } } }],
   });
-  const start = await request("agents.setupStart", {
+  const start = await request(peer, "agents.setupStart", {
     agent,
     action: "signIn",
     provider: "studio",
@@ -635,10 +636,10 @@ esac`);
   const run = (start.run as SetupRun).id;
   await waitFor(() => expect(output(peer)).toContain("Enter key"));
   const key = crypto.randomUUID();
-  await request("agents.setupInput", { run, text: key });
+  await request(peer, "agents.setupInput", { run, text: key });
   expect(await done(peer, run)).toMatchObject({ state: "succeeded", check: "ready" });
   expect(existsSync(join(folder, "signed-in"))).toBe(true);
-  expect(await request("agents.models", { agent })).toMatchObject({
+  expect(await request(peer, "agents.models", { agent })).toMatchObject({
     models: [{ id: "studio/one" }, { id: "studio/two" }],
   });
   expect(JSON.stringify(peer.sent).includes(key)).toBe(false);
@@ -914,12 +915,59 @@ test("a changed provider reaches every connection and the open sessions, and a l
   const other = connect(handlers);
   const told = () =>
     other.sent.filter((m) => m.type === "event" && m.name === "agents.modelsChanged");
+  state = "signed-out";
+  const usage = () => request(other, "usage.limits", { refresh: true });
+  expect((await usage()).agents).toContainEqual(
+    expect.objectContaining({ agent: "a", state: "failed" }),
+  );
+  state = "ready";
   await call(one, "Providers", { agent: "a", action: "list" });
   await waitFor(() => expect(manage).toHaveBeenCalledTimes(1));
   expect(told()).toEqual([]);
   expect(reopened).not.toHaveBeenCalled();
+  expect((await usage()).agents).toContainEqual(
+    expect.objectContaining({ agent: "a", state: "failed" }),
+  );
   one.request(++id, "agents.setupProviders", { agent: "a", action: "remove", id: "one" });
   await waitFor(() => expect(told()).toMatchObject([{ data: { agent: "a" } }]));
   expect(reopened).toHaveBeenCalledTimes(1);
   reopened.mockRestore();
+  expect((await usage()).agents).toContainEqual(
+    expect.objectContaining({ agent: "a", state: "ok" }),
+  );
 });
+
+test.each(["sign-in", "variables", "secret"])(
+  "Usage retries a signed-out agent immediately after changing %s",
+  async (change) => {
+    state = "signed-out";
+    const peer = connect();
+    const read = () => request(peer, "usage.limits", { refresh: true });
+    expect(await read()).toMatchObject({
+      agents: expect.arrayContaining([expect.objectContaining({ agent: "a", state: "failed" })]),
+    });
+    if (change === "sign-in") {
+      const run = await begin(peer);
+      await waitFor(() => expect(output(peer)).toContain("ready"));
+      state = "ready";
+      await type(peer, { run, text: "done" });
+      expect(await done(peer, run)).toMatchObject({ state: "succeeded" });
+    } else {
+      state = "ready";
+      if (change === "secret")
+        await request(peer, "agents.setSecret", {
+          agent: "a",
+          name: "TOKEN",
+          value: "new-test-value",
+        });
+      else
+        await request(peer, "settings.update", {
+          agentPreferences: { a: { env: [{ name: "ACCOUNT", value: "new" }] } },
+        });
+    }
+    expect((await read()).agents).toMatchObject([
+      { agent: "a", state: "ok" },
+      ...adapters.slice(1).map(({ id }) => ({ agent: id, state: "failed" })),
+    ]);
+  },
+);

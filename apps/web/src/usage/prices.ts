@@ -28,6 +28,24 @@ export function draft(price: PriceRow): Draft {
   };
 }
 
+function keyOf({ agent, model }: Draft) {
+  return JSON.stringify([agent || null, model.toLowerCase()]);
+}
+
+export function mergeDraft(original: Draft[], rows: Draft[], saved: Draft[]) {
+  const before = new Map(original.map((row) => [keyOf(row), row]));
+  const incoming = new Map(saved.map((row) => [keyOf(row), row]));
+  const local = new Set(rows.map(keyOf));
+  const merged = rows.flatMap((row) => {
+    const key = keyOf(row);
+    const latest = incoming.get(key);
+    if (JSON.stringify(before.get(key)) !== JSON.stringify(row)) return [row];
+    return latest ? [latest] : [];
+  });
+  for (const [key, row] of incoming) if (!before.has(key) && !local.has(key)) merged.push(row);
+  return merged;
+}
+
 export function validate(drafts: Draft[]) {
   const errors: Partial<Draft>[] = drafts.map(() => ({}));
   const seen = new Map<string, number>();
@@ -38,7 +56,7 @@ export function validate(drafts: Draft[]) {
     if (!modelIdSchema.safeParse(item.model).success)
       error.model =
         "Use 1 to 100 printable ASCII characters without spaces, double quotes or backslashes.";
-    const key = JSON.stringify([agent, item.model.toLowerCase()]);
+    const key = keyOf(item);
     const previous = seen.get(key);
     if (previous !== undefined)
       error.model = errors[previous]!.model = "This model already has a price for this agent.";

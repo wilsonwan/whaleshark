@@ -485,3 +485,39 @@ test("a pending full window schedules snooze and continuation at settlement with
     db.close();
   }
 });
+
+test.each(["immediate", "queued"])(
+  "a sparse Codex reset after a full window requests the new percentage (%s)",
+  async (delivery) => {
+    const { clock, cache, adapter } = setup();
+    const reset = clock.now() / 1000 + 60;
+    const reading = (usedPercent: number, resetsAt: number) =>
+      codexLimits({ rateLimits: { primary: { usedPercent, resetsAt } } }, plainText);
+    const read = vi
+      .spyOn(adapter, "readLimits")
+      .mockResolvedValueOnce(reading(100, reset))
+      .mockResolvedValue(reading(2, reset + 300));
+    await cache.list();
+    const live = new CodexLimits(clock, {
+      clean: plainText,
+      latestLimits: () => cache.latest("codex"),
+      report(event) {
+        if (event.type === "limits") cache.merge("codex", event.limits);
+      },
+    });
+    clock.advance(55_000);
+    if (delivery === "queued") {
+      live.update({ rateLimits: { primary: { usedPercent: 100 } } });
+      live.update({ rateLimits: { primary: { usedPercent: 100 } } });
+    }
+    clock.advance(5000);
+    live.update({ rateLimits: { primary: { resetsAt: reset + 300 } } });
+    expect(live.pendingReset()).toBeNull();
+    clock.advance(5000);
+    expect(cache.latest("codex")?.windows[0]?.percentUsed).toBeNull();
+    expect((await cache.list(true)).agents[0]?.limits?.windows[0]?.percentUsed).toBe(2);
+    expect(read).toHaveBeenCalledTimes(2);
+    live.close();
+    await cache.close();
+  },
+);

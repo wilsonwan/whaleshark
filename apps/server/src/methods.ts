@@ -561,6 +561,7 @@ function serverHandlers(
   function recheck(agent: string) {
     checks.forget(agent);
     models.forget(agent);
+    limits.forget(agent);
     setups.modelsChanged(agent);
   }
   function refuseTurnedOff(agent: string) {
@@ -1287,6 +1288,7 @@ function serverHandlers(
     adapters: options.adapters,
     enabled: () => settings.values.updateAgents === true,
     signInEnvironment,
+    limits,
     models,
     dataDir: parts.dataDir,
     checks,
