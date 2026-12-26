@@ -2252,7 +2252,7 @@ const projectsRemoval = {
 };
 
 const projectsRemove = {
-  params: [{ id: apiId }],
+  params: [{ id: apiId }, { id: apiId, sessions: 0 }],
   result: [{ kept: { count: 1, listed: [keptWorktree] } }, { kept: { count: 0, listed: [] } }],
 };
 
@@ -6899,7 +6899,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("projects.rename", 240, projectsRename.params),
     ...requests("projects.icon", 245, projectsIcon.params),
     ...requests("projects.removal", 246, projectsRemoval.params),
-    ...requests("projects.remove", 247, projectsRemove.params),
+    ...requests("projects.remove", 98231, projectsRemove.params),
     ...requests("agents.setupProviders", 6950, setupProviders.params),
     ...requests("agents.setupStart", 6900, setupStart.params),
     ...requests("agents.setupInput", 6910, setupInput.params),

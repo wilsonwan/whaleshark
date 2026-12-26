@@ -11,6 +11,8 @@ import { projectTrustSchema } from "./permissions.ts";
 import { agentVariablesSchema, maxAgentVariables } from "./agent-variables.ts";
 import { envNameSchema, mcpSecretSchema } from "./mcp.ts";
 
+export const projectRemovalCountFeature = "project-removal-count";
+
 export const controlCharacter = /\p{Cc}/u;
 
 const encoder = new TextEncoder();
@@ -219,10 +221,11 @@ export const projectRemovalMethods = {
   /**
     Removes a project: stops its sessions, removes its automations and its worktrees that lose
     nothing, and deletes its sessions and variables. Its usage stays. Its folder is not changed.
+    With `project-removal-count`, a different session count fails with `changed` before stopping anything.
     Removing a project that was already removed succeeds and changes nothing.
   */
   "projects.remove": {
-    params: z.object({ id: entityIdSchema }),
+    params: z.object({ id: entityIdSchema, sessions: safeCount().optional() }),
     result: z.object({ kept: keptWorktreesSchema }),
   },
 };

@@ -99,9 +99,9 @@ export class ProjectRemovals {
   async preview(id: string): Promise<ProjectRemoval> {
     const project = this.#project(id);
     const { db, sessions, schedules, terminals } = this.#options;
-    const ids = projectSessionIds(db, id);
     const candidates = this.#worktrees(id);
     const verdicts = await Promise.all(candidates.map((candidate) => this.#check(id, candidate)));
+    const ids = projectSessionIds(db, id);
     const kept = candidates.filter((_, index) => {
       const verdict = verdicts[index]!;
       return !verdict.removable && verdict.present;
@@ -121,19 +121,24 @@ export class ProjectRemovals {
     };
   }
 
-  remove(id: string): Promise<{ kept: KeptWorktrees }> {
+  remove(id: string, confirmedSessions?: number): Promise<{ kept: KeptWorktrees }> {
     const running = this.#running.get(id);
     if (running) return running;
     if (isRemovedProject(this.#options.db, id)) return Promise.resolve({ kept: keptList([]) });
     this.#project(id);
-    const removal = this.#remove(id).finally(() => this.#running.delete(id));
+    const removal = this.#remove(id, confirmedSessions).finally(() => this.#running.delete(id));
     this.#running.set(id, removal);
     return removal;
   }
 
-  async #remove(id: string): Promise<{ kept: KeptWorktrees }> {
+  async #remove(id: string, confirmedSessions?: number): Promise<{ kept: KeptWorktrees }> {
     const { db, sessions, closeTerminals, log } = this.#options;
     const ids = projectSessionIds(db, id);
+    if (confirmedSessions !== undefined && confirmedSessions !== ids.length)
+      throw new MethodError(
+        errorCode.changed,
+        "The counts changed. Review them before you remove the folder.",
+      );
     log(`Removing the project ${id} with ${ids.length} sessions`);
     await sessions.stopProject(id, ids);
     try {

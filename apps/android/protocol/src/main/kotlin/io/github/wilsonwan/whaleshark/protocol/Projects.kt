@@ -8,6 +8,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
+const val PROJECT_REMOVAL_COUNT = "project-removal-count"
+
 data class Project(val id: String, val data: EntityData.Project)
 
 data class FolderEntry(
@@ -298,5 +300,11 @@ fun projectRemoval(project: String) =
     SessionCall(SessionMethods.projectRemoval, buildJsonObject { put("id", entityId(project)) })
 
 /** Removes [project]. Removing one that is already gone succeeds and changes nothing. */
-fun removeProject(project: String) =
-    SessionCall(SessionMethods.removeProject, buildJsonObject { put("id", entityId(project)) })
+fun removeProject(project: String, sessions: Long? = null) =
+    SessionCall(
+        SessionMethods.removeProject,
+        buildJsonObject {
+            put("id", entityId(project))
+            if (sessions != null) put("sessions", sessions)
+        },
+    )

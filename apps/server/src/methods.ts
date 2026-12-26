@@ -1626,7 +1626,8 @@ function serverHandlers(
       return {};
     },
     "projects.removal": ({ id }) => removals.preview(id),
-    "projects.remove": ({ id }) => removals.remove(id).finally(() => search.refresh()),
+    "projects.remove": ({ id, sessions }) =>
+      removals.remove(id, sessions).finally(() => search.refresh()),
     ...saved.handlers,
     "favorites.add": (params) => {
       favorites.add(params);

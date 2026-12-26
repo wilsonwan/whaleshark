@@ -355,7 +355,13 @@ internal class Drafts(
 
     private fun setOrdinary(key: DraftKey, draft: Draft) {
         if (key !in edits) this[key] = draft
-        else if (draft.empty) asides -= key else asides += key to draft
+        else {
+            val previous = ordinary(key)
+            if (draft.text != previous.text)
+                for (chip in previous.chips) if (chip in draft.chips)
+                    chip.followEdit(previous.text, draft.text, null)
+            if (draft.empty) asides -= key else asides += key to draft
+        }
     }
 
     /** Adds [draft] to what the person writes, and not to an earlier message they change. */

@@ -19,6 +19,7 @@ import io.github.wilsonwan.whaleshark.protocol.ImageSource
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.McpMethods
 import io.github.wilsonwan.whaleshark.protocol.ModelsRefresh
+import io.github.wilsonwan.whaleshark.protocol.PROJECT_REMOVAL_COUNT
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.Project
@@ -832,8 +833,14 @@ class SessionActions(
         suspend fun setTrust(id: String, trust: ProjectTrust) =
             client.call(setProjectTrust(id, trust), writeOn = connection)
 
-        suspend fun removeProject(project: String) =
-            client.call(projectRemove(project), writeOn = connection)
+        suspend fun removeProject(project: String, sessions: Long) =
+            client.call(
+                projectRemove(
+                    project,
+                    sessions.takeIf { PROJECT_REMOVAL_COUNT in connection.features },
+                ),
+                writeOn = connection,
+            )
 
         suspend fun saveSecret(project: String, name: String, value: String) =
             client.call(setProjectSecret(project, name, value), writeOn = connection)

@@ -62,8 +62,8 @@ async function listAgentsOnConnect(fake: FakeServer, connection = 1) {
   await flush();
 }
 
-async function connected() {
-  const fake = fakeServer(connectedState(1));
+async function connected(features: string[] = []) {
+  const fake = fakeServer(connectedState(1, "0.0.0", features));
   const source = createServerSource(fake.server);
   await flush();
   await listAgentsOnConnect(fake);
@@ -450,28 +450,34 @@ describe("a removed project", () => {
     );
   });
 
-  test("removal sends projects.removal and projects.remove, and gives the kept worktrees", async () => {
-    const { fake, source } = await connected();
-    fake.requests.length = 0;
-    const counted = source.projectRemoval("p1");
-    expect(fake.requests[0]).toMatchObject({ method: "projects.removal", params: { id: "p1" } });
-    const removal = {
-      sessions: 2,
-      running: 0,
-      terminals: 0,
-      automations: 0,
-      variables: 0,
-      worktrees: 0,
-      kept: { count: 0, listed: [] },
-    };
-    fake.reply({ outcome: "result", connection: 1, result: removal });
-    expect(await counted).toEqual({ ok: true, value: removal });
-    const removed = source.removeProject("p1");
-    expect(fake.requests[0]).toMatchObject({ method: "projects.remove", params: { id: "p1" } });
-    const kept = { count: 1, listed: [{ folder: "/w/a", branch: "a" }] };
-    fake.reply({ outcome: "result", connection: 1, result: { kept } });
-    expect(await removed).toEqual({ ok: true, value: kept });
-  });
+  test.each([false, true])(
+    "removal sends the count only when supported (%s) and gives the kept worktrees",
+    async (supported) => {
+      const { fake, source } = await connected(supported ? ["project-removal-count"] : []);
+      fake.requests.length = 0;
+      const counted = source.projectRemoval("p1");
+      expect(fake.requests[0]).toMatchObject({ method: "projects.removal", params: { id: "p1" } });
+      const removal = {
+        sessions: 2,
+        running: 0,
+        terminals: 0,
+        automations: 0,
+        variables: 0,
+        worktrees: 0,
+        kept: { count: 0, listed: [] },
+      };
+      fake.reply({ outcome: "result", connection: 1, result: removal });
+      expect(await counted).toEqual({ ok: true, value: removal });
+      const removed = source.removeProject("p1", removal.sessions);
+      expect(fake.requests[0]).toMatchObject({ method: "projects.remove", params: { id: "p1" } });
+      expect(fake.requests[0]?.params).toEqual(
+        supported ? { id: "p1", sessions: 2 } : { id: "p1" },
+      );
+      const kept = { count: 1, listed: [{ folder: "/w/a", branch: "a" }] };
+      fake.reply({ outcome: "result", connection: 1, result: { kept } });
+      expect(await removed).toEqual({ ok: true, value: kept });
+    },
+  );
 });
 
 describe("project actions", () => {

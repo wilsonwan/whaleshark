@@ -67,6 +67,7 @@ internal val announcedFeatures =
         "project-places",
         "project-relocation",
         "project-choices",
+        "project-removal-count",
         "folder-commands",
         "folder-pins",
         "saved-settings",
