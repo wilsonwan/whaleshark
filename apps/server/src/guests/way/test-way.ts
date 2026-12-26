@@ -231,3 +231,37 @@ export const noWay: { launcher: WayLauncher; source: WaySource } = {
   },
   source: playedSource(),
 };
+
+export function playHooks(tailscale: PlayedWayLauncher) {
+  let visit = 0;
+  let to = "";
+  tailscale.network.play = (order, program) => {
+    if (order.kind === "close" && order.connection === 1) {
+      program.say({
+        kind: "visited",
+        hooks: true,
+        n: visit,
+        got: Buffer.from(program.textOf(1)).toString("base64"),
+      });
+      return true;
+    }
+    if (!order.hooks) return false;
+    if (order.kind === "open") {
+      to = order.to;
+      program.say({ kind: "opened", hooks: true, n: order.n, to, name: wayName, port: 8443 });
+    } else if (order.kind === "look")
+      program.say({ kind: "serves", hooks: true, n: order.n, to, port: 8443, exact: true });
+    else if (order.kind === "visit") {
+      visit = order.n;
+      program.say({
+        kind: "connection",
+        hooks: true,
+        connection: 1,
+        address: "100.64.0.2",
+        own: true,
+      });
+      program.bytes(1, Buffer.from(order.ask, "base64"));
+    }
+    return true;
+  };
+}

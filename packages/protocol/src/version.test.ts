@@ -78,6 +78,7 @@ describe("compatibility", () => {
       "guests",
       "guest-notices",
       "guest-loans",
+      "webhooks",
       "guests-outside",
       "change-notices",
       "conversation-search",

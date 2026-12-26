@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   errorCode,
@@ -23,7 +23,23 @@ import { sender } from "../sessions.ts";
 import { setupHandlers } from "../test-connection.ts";
 import { dataDir, home, root, folder, useSessionServers } from "../test-session-server.ts";
 import { testAdapter } from "../test-sessions.ts";
-import { Webhooks, type Way } from "./index.ts";
+import { systemSessionClock } from "../timeline.ts";
+import { wayPlaces } from "../guests/way/places.ts";
+import { Device } from "../guests/way/device.ts";
+import { unitLauncher } from "../guests/launch.ts";
+import { maxHookUploadBytes } from "../guests/program/wire.ts";
+import { rawGuest, closed } from "../guests/test-guest.ts";
+import { plainLauncher } from "../guests/test-launcher.ts";
+import {
+  noWay,
+  playedSource,
+  playedWay,
+  playHooks,
+  wayAt,
+  wayName,
+} from "../guests/way/test-way.ts";
+import { WebhookWay } from "./way/index.ts";
+import { Webhooks, type ReceiverOptions } from "./index.ts";
 
 useSessionServers();
 const call = {} as Call;
@@ -37,7 +53,7 @@ const plan = webhookMethods["webhooks.create"].params.parse({
   sender: "github",
   enabled: true,
 });
-function setup(way?: Way) {
+function setup(launcher = unitLauncher({ serviceManager: false, env: {} }), outside = noWay) {
   const db = new PatientDatabase(":memory:");
   for (const migration of migrations) migration.run(db);
   db.exec(`PRAGMA user_version = ${migrations.length}`);
@@ -71,7 +87,18 @@ function setup(way?: Way) {
       return {};
     },
     openChanged: (open: boolean) => changes.push(open),
-    ...(way && { way }),
+    connect: (hooks: ReceiverOptions) =>
+      new WebhookWay({
+        ...hooks,
+        launcher,
+        outside,
+        home,
+        dataDir,
+        device: new Device(),
+        localPort: 0,
+        clock: systemSessionClock,
+        log: (line) => logs.push(line),
+      }),
   };
   db.watchDisk({
     free: () => (state.full ? 0 : Infinity),
@@ -138,7 +165,7 @@ test("only an app on the hub can enable delivery, and a removed folder loses its
   const h = s.server.handlers;
   expect(await h["webhooks.status"]({}, call)).toMatchObject({
     on: false,
-    closed: expect.stringContaining("not built yet"),
+    closed: expect.stringContaining("Webhooks need systemd"),
   });
   await s.enable();
   const { webhook } = await s.create({ enabled: false });
@@ -147,6 +174,12 @@ test("only an app on the hub can enable delivery, and a removed folder loses its
   await h["webhooks.update"](params, call);
   await expect(h["webhooks.update"](params, call)).rejects.toMatchObject({ code: "conflict" });
   expect(s.changes).toEqual([true]);
+  expect(await h["webhooks.status"]({}, call)).toMatchObject({
+    on: false,
+    closed: expect.stringContaining("systemd"),
+    outside: { is: "stopped" },
+  });
+  expect((await h["webhooks.list"]({}, call)).webhooks[0]?.address).toBeNull();
   expect(() =>
     h["webhooks.delete"](
       {
@@ -175,34 +208,151 @@ test("only an app on the hub can enable delivery, and a removed folder loses its
   expect(existsSync(join(dataDir, "webhooks", "secrets", webhook.id))).toBe(false);
 });
 
-test("the way starts only after agreement to the current name and an enabled hook", async () => {
-  const start = vi.fn();
-  const stop = vi.fn();
-  const s = setup({
-    start,
-    stop,
-    state: ({ to }) => ({
-      outside: { to, is: "step", confirm: "hooks.example.com", signedIn: true, notes: [] },
-      origin: "https://hooks.example.com:8443",
-    }),
-  });
-  const set = s.server.handlers["webhooks.set"];
-  const outside = { on: true, to: "anyone" } as const;
-  expect(await set(outside, call)).toMatchObject({
+test("a full disk withdraws working addresses and a new revision restores them", async () => {
+  const s = setup(plainLauncher());
+  const key = await s.create();
+  await s.enable();
+  const h = s.server.handlers;
+  const address = await addressOf(h, key.webhook.id);
+  const revision = () => s.directory.get("webhooks", "machine")!.data.revision;
+  const before = revision();
+  s.state.full = true;
+  expect(await post(address, s.github(key))).toBe(503);
+  expect(revision()).toBeGreaterThan(before);
+  expect(await h["webhooks.status"]({}, call)).toMatchObject({
     on: false,
-    outside: { confirm: "hooks.example.com" },
+    closed: expect.stringContaining("disk is full"),
   });
-  expect(() => set({ ...outside, name: "old.example.com" }, call)).toThrow();
-  await set({ ...outside, name: "hooks.example.com" }, call);
-  expect(start).not.toHaveBeenCalled();
+  expect((await h["webhooks.list"]({}, call)).webhooks[0]?.address).toBeNull();
+  const full = revision();
+  s.state.full = false;
+  await vi.waitFor(() => expect(revision()).toBeGreaterThan(full), { timeout: 3000 });
+  expect((await h["webhooks.status"]({}, call)).on).toBe(true);
+  expect(await addressOf(h, key.webhook.id)).toBe(address);
+  expect(await post(address, s.github(key))).toBe(202);
+});
+
+test("only an outside choice reports the missing outside launcher", async () => {
+  const s = setup(plainLauncher());
   const { webhook } = await s.create();
-  expect(start).toHaveBeenCalledOnce();
-  expect(webhook.address).toBe("https://hooks.example.com:8443/hook/" + webhook.id);
-  for (let i = 1; i < 20; i++) await s.create({ enabled: false });
-  await expect(s.create()).rejects.toMatchObject({ code: "limit_reached" });
+  await s.enable();
+  await addressOf(s.server.handlers, webhook.id);
+  expect(await s.server.handlers["webhooks.set"]({ on: true, to: "network" }, call)).toMatchObject({
+    on: false,
+    closed: noWay.launcher.problem(),
+    outside: { is: "stopped" },
+  });
+  expect(await s.enable()).toMatchObject({ on: true });
+});
+
+test("a requested sign-in survives restart with an agreed name and is used once", async () => {
+  const tailscale = playedWay(() => undefined, Date.now);
+  playHooks(tailscale);
+  const s = setup(plainLauncher(), { launcher: tailscale, source: playedSource() });
+  const set = (name?: string) =>
+    s.server.handlers["webhooks.set"]({ on: true, to: "network", name }, call);
+  const status = async () => (await s.server.handlers["webhooks.status"]({}, call)).outside;
+  const { webhook } = await s.create();
+  await set();
+  await vi.waitFor(async () => expect((await status())?.confirm).toBe(wayName));
+  await set(wayName);
+  await addressOf(s.server.handlers, webhook.id);
+  await s.server.handlers["webhooks.delete"]({ id: webhook.id }, call);
+  tailscale.network.isSignedIn = false;
+  await set();
+  await s.restart();
+  await s.create();
+  await vi.waitFor(
+    async () =>
+      expect(await status()).toMatchObject({ is: "step", name: wayName, link: expect.any(String) }),
+    { timeout: 5000 },
+  );
+  await s.restart();
+  await vi.waitFor(async () => expect((await status())?.is).toBe("stopped"), { timeout: 5000 });
+  expect(tailscale.ways.at(-1)?.orderOf("sign-in")).toEqual([]);
+}, 15000);
+
+test("the first enabled hook signs in and the saved audience needs agreement again after a rename", async () => {
+  const launcher = plainLauncher();
+  const tailscale = playedWay(() => undefined, Date.now);
+  playHooks(tailscale);
+  tailscale.network.isSignedIn = false;
+  const s = setup(launcher, { launcher: tailscale, source: playedSource() });
+  const set = (name?: string) =>
+    s.server.handlers["webhooks.set"]({ on: true, to: "anyone", name }, call);
+  const status = () => s.server.handlers["webhooks.status"]({}, call);
+  const address = async () =>
+    (await s.server.handlers["webhooks.list"]({}, call)).webhooks[0]?.address;
+  expect(await set()).toMatchObject({ on: false, outside: { to: "anyone", is: "ready" } });
+  expect(launcher.pids).toEqual([]);
+  expect(tailscale.ways).toEqual([]);
+  await s.restart();
+  expect(await status()).toMatchObject({ on: false, outside: { to: "anyone", is: "ready" } });
+  const { webhook } = await s.create();
+  expect(webhook.address).toBeNull();
+  const revision = () => s.directory.get("webhooks", "machine")!.data.revision;
+  const initial = revision();
+  await vi.waitFor(async () =>
+    expect(await status()).toMatchObject({
+      on: false,
+      outside: { is: "step", link: expect.any(String) },
+    }),
+  );
+  expect(revision()).toBeGreaterThan(initial);
+  tailscale.network.isSignedIn = true;
+  tailscale.ways[0]!.runs();
+  await vi.waitFor(
+    async () => expect(await status()).toMatchObject({ outside: { confirm: wayName } }),
+    { timeout: 5000 },
+  );
+  expect(() => set("old.kite.ts.net")).toThrow();
+  expect(await address()).toBeNull();
+  expect(tailscale.ways[0]!.orderOf("open")).toEqual([]);
+  await set(wayName);
+  const opening = revision();
+  const url = wayAt(8443) + "/hook/" + webhook.id;
+  await vi.waitFor(async () => expect(await address()).toBe(url), { timeout: 5000 });
+  expect((await status()).on).toBe(true);
+  expect(revision()).toBeGreaterThan(opening);
+  await s.restart();
+  await vi.waitFor(async () => expect(await address()).toBe(url), { timeout: 5000 });
+  const before = revision();
+  tailscale.ways.at(-1)!.state("signed-out");
+  await vi.waitFor(async () =>
+    expect(await status()).toMatchObject({ on: false, outside: { is: "stopped" } }),
+  );
+  expect(revision()).toBeGreaterThan(before);
+  expect(await address()).toBeNull();
+  const play = tailscale.network.play;
+  tailscale.network.play = (order, program) => {
+    if (order.kind !== "resume") return play(order, program);
+    program.runs({ name: "new.kite.ts.net" });
+    return true;
+  };
+  await s.restart();
+  await vi.waitFor(
+    async () =>
+      expect(await status()).toMatchObject({ on: false, outside: { confirm: "new.kite.ts.net" } }),
+    { timeout: 5000 },
+  );
+  expect(tailscale.ways.at(-1)!.orderOf("open")).toEqual([]);
+  expect(await address()).toBeNull();
+  tailscale.network.play = play;
+  await s.restart();
+  await vi.waitFor(
+    async () => expect(await status()).toMatchObject({ outside: { confirm: wayName } }),
+    { timeout: 5000 },
+  );
+  expect(tailscale.ways.at(-1)!.orderOf("open")).toEqual([]);
   await s.server.handlers["webhooks.delete"]({ id: webhook.id }, call);
   expect(s.server.open()).toBe(false);
-  expect(stop).toHaveBeenCalled();
+  expect(tailscale.ways.at(-1)!.killed).toBe(true);
+}, 15000);
+
+test("the hub holds up to twenty webhooks, including disabled ones", async () => {
+  const s = setup();
+  for (let i = 0; i < 20; i++) await s.create({ enabled: false });
+  await expect(s.create()).rejects.toMatchObject({ code: "limit_reached" });
 });
 
 test("raw bytes, rotation, private storage, wrong signatures and unknown names", async () => {
@@ -241,28 +391,30 @@ test("raw bytes, rotation, private storage, wrong signatures and unknown names",
     ).not.toContain(secret);
 });
 
+function other({ webhook, secret }: Result<"webhooks.create">, at: number, offset = 0) {
+  const body = Buffer.from("{}");
+  const timestamp = String(Math.floor(at / 1000) + offset);
+  return {
+    hook: webhook.id,
+    body,
+    at,
+    headers: {
+      "x-webhook-timestamp": timestamp,
+      "x-webhook-signature":
+        "sha256=" +
+        createHmac("sha256", secret)
+          .update(timestamp + ".")
+          .update(body)
+          .digest("hex"),
+    },
+  };
+}
+
 test("other senders sign the seconds and body and may omit id and event", async () => {
   const s = setup();
   const { webhook, secret } = await s.create({ sender: "other" });
   await s.enable();
-  const body = Buffer.from("{}");
-  const input = (offset: number) => {
-    const timestamp = String(s.state.now / 1000 + offset);
-    return {
-      hook: webhook.id,
-      body,
-      at: s.state.now,
-      headers: {
-        "x-webhook-timestamp": timestamp,
-        "x-webhook-signature":
-          "sha256=" +
-          createHmac("sha256", secret)
-            .update(timestamp + ".")
-            .update(body)
-            .digest("hex"),
-      },
-    };
-  };
+  const input = (offset: number) => other({ webhook, secret }, s.state.now, offset);
   const changed = input(0);
   changed.headers["x-webhook-timestamp"] += "1";
   expect(await s.server.receive(changed)).toEqual({ status: 401 });
@@ -484,12 +636,40 @@ test("only signed small bodies are kept, and a large prompt is cut at a characte
   expect(Buffer.byteLength(s.messages[1]!.split("\n")[4]!)).toBeLessThanOrEqual(32768);
 });
 
+async function post(
+  address: string,
+  { headers, body }: { headers: Record<string, string>; body: Buffer<ArrayBuffer> },
+) {
+  const response = await fetch(address, { method: "POST", headers, body });
+  await response.arrayBuffer();
+  return response.status;
+}
+
+async function addressOf(handlers: Pick<Webhooks["handlers"], "webhooks.list">, id: string) {
+  return vi.waitFor(
+    async () => {
+      const { webhooks } = await handlers["webhooks.list"]({}, call);
+      const address = webhooks.find((h) => h.id === id)?.address;
+      if (!address) throw new Error("Waiting for the webhook address");
+      return address;
+    },
+    { timeout: 5000 },
+  );
+}
+
 async function recoverOnHub(signedIn: boolean) {
-  const s = setup();
+  const s = setup(plainLauncher());
   const key = await s.create();
-  await s.enable();
-  await s.server.receive(s.github(key));
+  expect(await s.enable()).toMatchObject({ on: false, outside: { is: "busy" } });
+  s.options.start = (params) =>
+    new Promise((_, reject) => {
+      scheduled(params)!.signal.addEventListener("abort", () => reject(new Error("Stopped")));
+    });
+  const address = await addressOf(s.server.handlers, key.webhook.id);
+  expect(await post(address, s.github(key))).toBe(202);
   await s.server.stop();
+  await expect(fetch(address)).rejects.toThrow();
+  expect(s.starts).toEqual([]);
   const env = testGitEnvironment(root);
   if (signedIn) {
     initRepository(env, folder);
@@ -507,7 +687,11 @@ async function recoverOnHub(signedIn: boolean) {
   if (!signedIn)
     agent.adapter.check = async () => ({ state: "signed-out", message: "Sign in.", version: null });
   const stops: (() => Promise<void>)[] = [];
+  const tailscale = playedWay(() => undefined, Date.now);
+  playHooks(tailscale);
   const handlers = setupHandlers({
+    guestLauncher: plainLauncher(),
+    guestsOutside: { launcher: tailscale, source: playedSource() },
     db,
     dataDir,
     home,
@@ -518,7 +702,7 @@ async function recoverOnHub(signedIn: boolean) {
   onTestFinished(async () => {
     await Promise.all(stops.map((f) => f()));
   });
-  return { handlers, agent, db, key, stamp };
+  return { handlers, agent, db, key, stamp, github: s.github, tailscale };
 }
 
 test("the ordinary handlers recover a signed delivery into a real Git worktree on the chosen hub", async () => {
@@ -534,15 +718,177 @@ test("the ordinary handlers recover a signed delivery into a real Git worktree o
   expect(db.prepare("SELECT mode,worktree_id,schedule_id FROM sessions").all()).toEqual([
     { mode: "ask", worktree_id: expect.any(String), schedule_id: null },
   ]);
+  const address = await addressOf(handlers, key.webhook.id);
   await handlers["savedSettings.put"](
     { settings: [{ name: "hub.computer", value: null, stamp: { ...stamp, count: 2 } }] },
     call,
   );
+  await expect(fetch(address)).rejects.toThrow();
   expect(await handlers["webhooks.status"]({}, call)).toMatchObject({
     on: false,
     closed: "Only the hub receives webhooks.",
   });
 }, 30000);
+
+test.each([0, 1])(
+  "a signed chunked body of 25 MiB plus %i bytes gets 413",
+  async (extra) => {
+    const s = setup(plainLauncher());
+    const key = await s.create();
+    await s.enable();
+    const url = new URL(await addressOf(s.server.handlers, key.webhook.id));
+    const peer = await rawGuest(Number(url.port));
+    const { headers, body } = s.github(
+      key,
+      "large",
+      JSON.stringify("x".repeat(maxHookUploadBytes - 2 + extra)),
+    );
+    peer.socket.write(
+      [
+        `POST ${url.pathname} HTTP/1.1`,
+        "Host: localhost",
+        "Transfer-Encoding: chunked",
+        ...Object.entries(headers).map(([name, value]) => name + ": " + value),
+        "",
+        body.length.toString(16),
+        "",
+      ].join("\r\n"),
+    );
+    peer.socket.write(body);
+    if (!extra) peer.socket.write("\r\n0\r\n\r\n");
+    await closed(peer.socket);
+    expect(peer.heard()).toContain("413");
+    expect(await s.history(key.webhook.id)).toMatchObject(
+      extra ? [] : [{ outcome: "too-large", bytes: maxHookUploadBytes, kept: false }],
+    );
+    expect(s.starts).toEqual([]);
+  },
+  36000,
+);
+
+test("HTTP deliveries from both senders start once each and disabled hooks keep no address", async () => {
+  const { handlers, agent, key, github } = await recoverOnHub(true);
+  const id = key.webhook.id;
+  const address = await addressOf(handlers, id);
+  const signed = github(key, "pair", ' { "number": 123 } ');
+  expect(await post(address, { ...signed, body: Buffer.from("{}") })).toBe(401);
+  const large = github(key, "large", JSON.stringify("x".repeat(maxWebhookBodyBytes)));
+  expect(await post(address, large)).toBe(413);
+  expect((await handlers["webhooks.deliveries"]({ id }, call)).deliveries[0]).toMatchObject({
+    outcome: "too-large",
+    bytes: large.body.length,
+    deliveryId: "large",
+    event: "issues",
+    kept: false,
+  });
+  large.body[large.body.length - 2] = 121;
+  expect(await post(address, large)).toBe(413);
+  expect(await Promise.all([post(address, signed), post(address, signed)])).toEqual([202, 202]);
+  const second = await handlers["webhooks.create"](
+    { ...plan, sender: "other", prompt: "Second sender" },
+    call,
+  );
+  const secondAddress = await addressOf(handlers, second.webhook.id);
+  expect(await post(secondAddress, other(second, Date.now()))).toBe(202);
+  await vi.waitFor(
+    async () => {
+      const { deliveries } = await handlers["webhooks.deliveries"]({ id }, call);
+      expect(deliveries.map((d) => d.outcome).sort()).toEqual([
+        "seen",
+        "started",
+        "started",
+        "too-large",
+      ]);
+      expect(agent.opened).toHaveLength(3);
+      expect(agent.opened[1]?.turns[0]).toContain(' { "number": 123 } ');
+      expect(agent.opened[2]?.turns[0]).toContain("Second sender");
+    },
+    { timeout: 20000 },
+  );
+  const disable = ({ id, updatedAt }: typeof key.webhook) =>
+    handlers["webhooks.update"]({ id, ifUpdatedAt: updatedAt, enabled: false }, call);
+  expect((await disable(key.webhook)).webhook).toMatchObject({ address: null, wrongSignatures: 2 });
+  expect(await post(address, github(key, "disabled"))).toBe(202);
+  expect((await handlers["webhooks.deliveries"]({ id }, call)).deliveries[0]?.outcome).toBe("off");
+  await disable(second.webhook);
+  expect(await handlers["webhooks.status"]({}, call)).toMatchObject({
+    on: false,
+    outside: { is: "ready" },
+  });
+  await expect(fetch(address)).rejects.toThrow();
+}, 30000);
+
+test("guest settings hear when webhooks sign the shared device in", async () => {
+  const { handlers, tailscale } = await recoverOnHub(true);
+  tailscale.network.isSignedIn = false;
+  await handlers["guests.switch"]({ on: true }, call);
+  const sendEvent = vi.fn();
+  const state = await handlers["guests.subscribe"]({}, {
+    subscribe: () => {},
+    sendEvent,
+  } as unknown as Call);
+  expect(state.outside?.signedIn).toBe(false);
+  await handlers["webhooks.set"]({ on: true, to: "network" }, call);
+  await vi.waitFor(() => expect(tailscale.ways[0]?.orderOf("sign-in")).toHaveLength(1));
+  expect(sendEvent).not.toHaveBeenCalled();
+  mkdirSync(join(wayPlaces(dataDir).own, "device"), { recursive: true });
+  tailscale.ways[0]!.runs();
+  await vi.waitFor(() =>
+    expect(sendEvent).toHaveBeenCalledWith(
+      "guests.changed",
+      expect.objectContaining({
+        on: true,
+        outside: expect.objectContaining({ to: "here", signedIn: true }),
+      }),
+    ),
+  );
+}, 15000);
+
+test("guest links and webhooks share the device until the person forgets it", async () => {
+  const { handlers, key, tailscale, github, agent } = await recoverOnHub(true);
+  const address = await addressOf(handlers, key.webhook.id);
+  await handlers["guests.switch"]({ on: true }, call);
+  await handlers["guests.outside"]({ to: "network", forget: false }, call);
+  const set = (name?: string) => handlers["webhooks.set"]({ on: true, to: "network", name }, call);
+  expect(await set()).toMatchObject({ on: false, outside: { is: "busy" } });
+  const status = () => handlers["webhooks.status"]({}, call);
+  await vi.waitFor(async () => expect((await status()).outside?.confirm).toBe(wayName));
+  await set(wayName);
+  await vi.waitFor(async () => expect((await status()).on).toBe(true));
+  expect(tailscale.ways).toHaveLength(1);
+  const device = tailscale.ways[0]!;
+  const { headers, body } = github(key, "network", '{"from":"Tailscale"}');
+  const lines = Object.entries(headers).map(([name, value]) => name + ": " + value);
+  device.say({ kind: "connection", connection: 2, hooks: true, address: "100.64.0.3", own: false });
+  device.bytes(
+    2,
+    Buffer.from(
+      [
+        `POST /hook/${key.webhook.id} HTTP/1.1`,
+        `Host: ${wayName}:8443`,
+        ...lines,
+        `Content-Length: ${body.length}`,
+        "",
+        body.toString(),
+      ].join("\r\n"),
+    ),
+  );
+  await vi.waitFor(() => expect(device.textOf(2)).toContain("202 Accepted"));
+  await vi.waitFor(() => expect(agent.opened[1]?.turns[0]).toContain('{"from":"Tailscale"}'), {
+    timeout: 10000,
+  });
+  await handlers["webhooks.set"]({ ...here, on: false }, call);
+  await expect(fetch(address)).rejects.toThrow();
+  expect(device.killed).toBe(false);
+  expect(device.orderOf("shut")).toContainEqual({ kind: "shut", hooks: true });
+  await set();
+  await vi.waitFor(async () => expect((await status()).outside?.confirm).toBe(wayName));
+  await handlers["guests.outside"]({ to: "here", forget: true }, call);
+  expect(await status()).toMatchObject({ on: false, closed: expect.stringContaining("Tailscale") });
+  expect((await handlers["webhooks.list"]({}, call)).webhooks[0]?.address).toBeNull();
+  await vi.waitFor(() => expect(device.killed).toBe(true));
+  expect(device.orderOf("sign-out")).toHaveLength(1);
+}, 15000);
 
 test("losing the hub cancels pending deliveries and leaves the switch off when it returns", async () => {
   const { handlers, db, key, stamp } = await recoverOnHub(true);

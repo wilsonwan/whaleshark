@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { WrongTries } from "./links.ts";
 import type { GuestSocket } from "./socket.ts";
 import { refusalMs } from "./web.ts";
-import type { Answer, HookLimits } from "./wire.ts";
+import { maxHookUploadBytes, hookBodyTimeoutMs, type Answer, type HookLimits } from "./wire.ts";
 
 const fields = [
   "x-hub-signature-256",
@@ -26,8 +26,10 @@ export class Hooks {
   readonly #wrong = new WrongTries();
   readonly #pending = new Map<
     number,
-    { socket: GuestSocket; response: ServerResponse; at: number }
+    { socket: GuestSocket; response: ServerResponse; at: number; oversized: boolean }
   >();
+  #large: number | undefined;
+  #resume: (() => void) | undefined;
   #proof: { ask: string; word: string } | undefined;
 
   constructor(limits: HookLimits, tell: (answer: Answer) => void) {
@@ -51,8 +53,14 @@ export class Hooks {
   }
   connect(socket: GuestSocket) {
     socket.on("error", () => socket.destroy());
-    socket.once("close", () => this.#pending.delete(socket.connection));
-    socket.endFor(this.#limits.timeout);
+    socket.once("close", () => {
+      this.#pending.delete(socket.connection);
+      if (this.#large === socket.connection) {
+        this.#large = undefined;
+        this.#resume = undefined;
+      }
+    });
+    socket.endIn(this.#limits.timeout);
     this.#server.emit("connection", socket);
   }
   #read(request: IncomingMessage, response: ServerResponse) {
@@ -69,40 +77,87 @@ export class Hooks {
       return reply(response, 200, word);
     }
     if (this.#wrong.blocked(socket, performance.now())) return reply(response, 429);
-    if (Number(request.headers["content-length"]) > this.#limits.body) return reply(response, 413);
-    const body = Buffer.allocUnsafe(Number(request.headers["content-length"] ?? this.#limits.body));
+    const headers: Record<string, string> = {};
+    for (const field of fields) {
+      const value = request.headers[field];
+      if (typeof value === "string") headers[field] = value;
+    }
+    const { connection } = socket;
+    const limit = this.#limits.body;
+    const length = Number(request.headers["content-length"] ?? limit);
+    if (length > maxHookUploadBytes || (length > limit && this.#large !== undefined))
+      return reply(response, 413);
+    socket.endFor(hookBodyTimeoutMs);
+    if (length > limit) this.#large = connection;
+    const body = Buffer.allocUnsafe(Math.min(limit, length));
     let size = 0;
-    request.on("data", (bytes: Buffer) => {
-      if (size > this.#limits.body) return;
-      size += bytes.length;
-      if (size > this.#limits.body) return reply(response, 413);
-      bytes.copy(body, size - bytes.length);
-    });
-    request.on("end", () => {
-      if (size > this.#limits.body || socket.destroyed) return;
-      const headers: Record<string, string> = {};
-      for (const field of fields) {
-        const value = request.headers[field];
-        if (typeof value === "string") headers[field] = value;
-      }
-      const { connection } = socket;
-      this.#pending.set(connection, { socket, response, at: performance.now() });
+    let total = 0;
+    let ended = false;
+    let rejected = false;
+    let oversized = false;
+    const send = (more: boolean) => {
       this.#tell({
         kind: "delivery",
         connection,
         hook,
         headers,
         body: body.toString("base64", 0, size),
+        ...(oversized && { more }),
       });
+    };
+    const finish = () => {
+      if (socket.destroyed || rejected) return;
+      this.#pending.set(connection, { socket, response, at: performance.now(), oversized });
+      send(false);
+    };
+    const read = (bytes: Buffer) => {
+      if (rejected || socket.destroyed) return;
+      const copied = bytes.copy(body, size);
+      size += copied;
+      if (copied === bytes.length) return;
+      this.#large = connection;
+      oversized = true;
+      request.pause();
+      this.#resume = () => {
+        size = 0;
+        read(bytes.subarray(copied));
+        if (this.#resume) return;
+        if (ended) finish();
+        else request.resume();
+      };
+      send(true);
+    };
+    request.on("data", (bytes: Buffer) => {
+      total += bytes.length;
+      if (
+        total > maxHookUploadBytes ||
+        (total > limit && this.#large !== undefined && this.#large !== connection)
+      ) {
+        rejected = true;
+        request.pause();
+        return reply(response, 413);
+      }
+      read(bytes);
+    });
+    request.on("end", () => {
+      ended = true;
+      if (connection !== this.#large || !this.#resume) finish();
     });
   }
   result(connection: number, status: number) {
+    if (connection === this.#large && this.#resume) {
+      const resume = this.#resume;
+      this.#resume = undefined;
+      resume();
+      return;
+    }
     const pending = this.#pending.get(connection);
     if (!pending) return;
     this.#pending.delete(connection);
-    const { socket, response, at } = pending;
+    const { socket, response, at, oversized } = pending;
+    if (status === 401) this.#wrong.add(socket.address, performance.now());
+    if (oversized) return reply(response, 413);
     if (status !== 401) return reply(response, status);
-    this.#wrong.add(socket.address, performance.now());
     setTimeout(() => reply(response, status), Math.max(0, at + refusalMs - performance.now()));
   }
 }

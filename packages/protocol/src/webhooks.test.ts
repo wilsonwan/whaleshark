@@ -1,6 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import {
   entityListSchema,
+  featuresInUse,
   isMethodName,
   methodExamples,
   serverFeatures,
@@ -29,10 +30,10 @@ const key = { id: hook.id, ifUpdatedAt: hook.updatedAt };
 const history = webhookMethods["webhooks.deliveries"].result;
 const started = history.parse(methodExamples["webhooks.deliveries"].result[0]).deliveries[0]!;
 
-test("the nine calls have examples and dispatch but remain absent from both hellos", () => {
+test("the nine calls have examples and dispatch and are announced in both hellos", () => {
   expect(webhooksFeature).toBe("webhooks");
-  expect(serverFeatures).not.toContain(webhooksFeature);
-  expect(supportedFeatures).not.toContain(webhooksFeature);
+  expect(serverFeatures).toContain(webhooksFeature);
+  expect(supportedFeatures).toContain(webhooksFeature);
   expect(Object.keys(webhookMethods)).toHaveLength(9);
   for (const name of Object.keys(webhookMethods) as (keyof typeof webhookMethods)[]) {
     expect(isMethodName(name)).toBe(true);
@@ -43,6 +44,15 @@ test("the nine calls have examples and dispatch but remain absent from both hell
         expect(webhookMethods[name][kind].parse(value)).toEqual(value);
     }
   }
+});
+
+test("a connection uses webhooks only when both ends know them", () => {
+  const app = { features: [...supportedFeatures] };
+  const hub = { features: [...serverFeatures] };
+  const older = { features: ["guests"] };
+  expect(featuresInUse(app, hub)).toContain(webhooksFeature);
+  expect(featuresInUse(older, hub)).not.toContain(webhooksFeature);
+  expect(featuresInUse(app, older)).not.toContain(webhooksFeature);
 });
 
 test("the directory tells apps to refresh without carrying the webhook", () => {

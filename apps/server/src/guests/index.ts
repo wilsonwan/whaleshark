@@ -98,6 +98,7 @@ export interface GuestsOptions {
   around: (session: string) => Surroundings;
   hider: Hider;
   launcher: Launcher;
+  forgetDevice?: () => void;
   outside: { launcher: WayLauncher; source?: WaySource; ask?: AskOutside };
   clock: SessionClock;
   home: string;
@@ -159,6 +160,7 @@ export class Guests {
   #making = 0;
   /** How many wrong keys and secrets came since this was asked the last time. */
   #refused = 0;
+  #signedIn = false;
   #expiry: unknown;
   #farewell: unknown;
 
@@ -377,9 +379,14 @@ export class Guests {
     };
   }
 
+  deviceChanged() {
+    if (this.#followers.size && this.#outside.state.signedIn !== this.#signedIn) this.#changed();
+  }
+
   #changed(): void {
     if (!this.#followers.size) return;
     const state = this.#state;
+    this.#signedIn = !!state.outside?.signedIn;
     for (const follower of this.#followers) follower(state);
   }
 
@@ -732,7 +739,9 @@ export class Guests {
       const follower = (state: GuestsState) => call.sendEvent("guests.changed", state);
       call.subscribe("guests", () => this.#followers.delete(follower));
       this.#followers.add(follower);
-      return this.#state;
+      const state = this.#state;
+      this.#signedIn = !!state.outside?.signedIn;
+      return state;
     },
     "guests.switch": ({ on, by }) => {
       if (on) {
@@ -759,8 +768,10 @@ export class Guests {
       if (to !== "here") this.#checkOn();
       else if (!this.#options.hub.isHub) throw new MethodError(errorCode.notAllowed, notHubText);
       const before = this.#outside.to;
-      if (forget) this.#outside.leave();
-      else this.#outside.choose(to, name);
+      if (forget) {
+        this.#outside.leave();
+        this.#options.forgetDevice?.();
+      } else this.#outside.choose(to, name);
       this.#rest();
       if (to !== "here") this.#serveOut();
       if (to !== before) {

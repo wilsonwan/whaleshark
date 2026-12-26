@@ -134,6 +134,7 @@ import { MergeArchive } from "./merge-archive.ts";
 import { WorktreeCleanup } from "./worktree-cleanup.ts";
 import { CleanupChecks } from "./cleanup-check.ts";
 import { scheduled } from "./schedules/delivery.ts";
+import { WebhookWay } from "./webhooks/way/index.ts";
 import { Webhooks } from "./webhooks/index.ts";
 import { Schedules } from "./schedules/schedules.ts";
 import { SavedSettings } from "./saved-settings/index.ts";
@@ -292,6 +293,7 @@ export interface HandlerOptions {
   phones?: Pick<PhonesOptions, "home" | "program" | "ssh" | "user">;
   /** How the program that serves guests is started. Under the service manager when absent. */
   guestLauncher?: Launcher;
+  webhookLocalPort?: number;
   /** The devices that the server shows. The Android ones of this computer unless a test gives a fake. */
   devices?: DevicePlatform;
   /** The memory for emulators. That of this computer unless a test gives its own. */
@@ -1249,26 +1251,6 @@ function serverHandlers(
   sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
   sessions.goOnAfterRestart();
-  const webhooks = new Webhooks({
-    ...parts,
-    start,
-    send,
-    now: () => sessionClock.now(),
-    isHub: () => hub.isHub,
-    checkFolder: (project) => worktrees.bases({ project }),
-    checkSession: (id, hook) => {
-      const record = sessions.scheduleTarget(id);
-      return (
-        record.project === hook.project &&
-        record.agent === hook.agent &&
-        record.worktree?.state === "ready" &&
-        record.mode === hook.mode &&
-        record.model === hook.model &&
-        record.thinkingLevel === hook.thinkingLevel
-      );
-    },
-  });
-  parts.onStop(() => webhooks.stop());
   missions.start();
   parts.onStop(async () => {
     if (transfers) await transfers.close();
@@ -1428,6 +1410,18 @@ function serverHandlers(
     { ...parts, keys: keys.readAloud },
     { clock: sessionClock, ...options.readAloud },
   );
+  const wayOptions = {
+    launcher:
+      options.guestLauncher ??
+      unitLauncher({ serviceManager: options.serviceManager ?? false, env: process.env }),
+    outside: options.guestsOutside ?? {
+      launcher: wayLauncher({ serviceManager: options.serviceManager ?? false, env: process.env }),
+    },
+    clock: sessionClock,
+    home: parts.home,
+    dataDir: parts.dataDir,
+    log: parts.log,
+  };
   const guestLinks = new Guests({
     checkComputerMove: (id) => sessions.checkComputerMove(id),
     db: parts.db,
@@ -1449,19 +1443,42 @@ function serverHandlers(
       given: (text, options) => sessions.hideGiven(text, options),
       isToken: (text) => parts.tools.containsToken(text),
     }),
-    launcher:
-      options.guestLauncher ??
-      unitLauncher({ serviceManager: options.serviceManager ?? false, env: process.env }),
-    outside: options.guestsOutside ?? {
-      launcher: wayLauncher({ serviceManager: options.serviceManager ?? false, env: process.env }),
-    },
-    clock: sessionClock,
-    home: parts.home,
-    dataDir: parts.dataDir,
-    log: parts.log,
+    ...wayOptions,
+    forgetDevice: () => webhooks.forgetDevice(),
     hub: hub.forGuests,
     notify: (notice) => notifications.say(notice),
   });
+  const webhooks = new Webhooks({
+    ...parts,
+    connect: (hooks) =>
+      new WebhookWay({
+        ...wayOptions,
+        ...hooks,
+        device: guestLinks.device,
+        changed: () => {
+          hooks.changed();
+          guestLinks.deviceChanged();
+        },
+        ...(options.webhookLocalPort !== undefined && { localPort: options.webhookLocalPort }),
+      }),
+    start,
+    send,
+    now: () => sessionClock.now(),
+    isHub: () => hub.isHub,
+    checkFolder: (project) => worktrees.bases({ project }),
+    checkSession: (id, hook) => {
+      const record = sessions.scheduleTarget(id);
+      return (
+        record.project === hook.project &&
+        record.agent === hook.agent &&
+        record.worktree?.state === "ready" &&
+        record.mode === hook.mode &&
+        record.model === hook.model &&
+        record.thinkingLevel === hook.thinkingLevel
+      );
+    },
+  });
+  parts.onStop(() => webhooks.stop());
   guests = guestLinks;
   hub.useGuests(guestLinks);
   parts.onStop(() => guestLinks.stop());

@@ -57,6 +57,9 @@ export interface LinkOrder {
 
 export type SuggestionAnswer = "taken" | "waiting" | "limit";
 
+export const maxHookUploadBytes = 25 * 1024 * 1024;
+export const hookBodyTimeoutMs = 30_000;
+
 export interface HookLimits {
   body: number;
   headers: number;
@@ -121,6 +124,8 @@ export type Answer =
       kind: "delivery";
       connection: number;
       hook: string;
+      /** Only for an oversized body. All but the last piece fill the body limit. */
+      more?: boolean | undefined;
       headers: Record<string, string>;
       body: string;
     }
