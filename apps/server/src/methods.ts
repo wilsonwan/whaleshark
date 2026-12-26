@@ -129,6 +129,7 @@ import { MergeArchive } from "./merge-archive.ts";
 import { WorktreeCleanup } from "./worktree-cleanup.ts";
 import { CleanupChecks } from "./cleanup-check.ts";
 import { scheduled } from "./schedules/delivery.ts";
+import { Webhooks } from "./webhooks/index.ts";
 import { Schedules } from "./schedules/schedules.ts";
 import { SavedSettings } from "./saved-settings/index.ts";
 import { Settings } from "./settings.ts";
@@ -480,6 +481,7 @@ function serverHandlers(
     shown: () => parts.machine.shown,
     displayName: () => settings.values.displayName,
     automationName: (id) => schedules.name(id),
+    hubChanged: () => webhooks.hubChanged(),
     account: options.phones,
     notify: (notice) => notifications.say(notice),
   });
@@ -1082,6 +1084,7 @@ function serverHandlers(
     fail: parts.fail,
   });
   const removals = new ProjectRemovals({
+    removed: (project) => webhooks.removed(project),
     db: parts.db,
     projects,
     sessions,
@@ -1218,6 +1221,26 @@ function serverHandlers(
   sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
   sessions.goOnAfterRestart();
+  const webhooks = new Webhooks({
+    ...parts,
+    start,
+    send,
+    now: () => sessionClock.now(),
+    isHub: () => hub.isHub,
+    checkFolder: (project) => worktrees.bases({ project }),
+    checkSession: (id, hook) => {
+      const record = sessions.scheduleTarget(id);
+      return (
+        record.project === hook.project &&
+        record.agent === hook.agent &&
+        record.worktree?.state === "ready" &&
+        record.mode === hook.mode &&
+        record.model === hook.model &&
+        record.thinkingLevel === hook.thinkingLevel
+      );
+    },
+  });
+  parts.onStop(() => webhooks.stop());
   missions.start();
   parts.onStop(async () => {
     if (transfers) await transfers.close();
@@ -1500,6 +1523,7 @@ function serverHandlers(
     ...(transfers?.handlers ?? noMoves),
     offersSessionMoves: () => transfers !== undefined,
     ...guestLinks.handlers,
+    ...webhooks.handlers,
     ...(phones.connected ? { phoneConnected: phones.connected } : {}),
     ...dictation.handlers,
     "titleApi.state": () => titleApi.state(),
