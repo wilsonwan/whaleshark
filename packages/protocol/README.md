@@ -1915,9 +1915,11 @@ An entry:
 
 ### `git.commits`
 
-With `git-commits`, `git.commits` takes `target` and a zero-based `offset`. It returns the default branch
+With `git-commits`, `git.commits` takes `target` and a zero-based `offset`. It returns the comparison branch
 `base` (null if unknown), up to 50 `commits` reachable from HEAD but absent from that branch, newest
 first, and `more`. Each has a full `id`, first line `subject` and commit time `at` in milliseconds.
+For work started on a linked pull request the comparison uses its base branch on a matching fetch remote.
+Otherwise it uses the worktree's remote or the current branch's fetch remote, trying its HEAD, main and master in order.
 Pass the id as `commit` to `git.baseFiles` for the paths (`base` then names this commit), and with
 `side: "commit"` to `git.diff` or a change in `images.read`. They compare with the first parent.
 
@@ -2098,7 +2100,7 @@ One sign-in runs at a time on a machine, and another fails with `setup_busy`. It
 
 With `kept-filters`, the apps share `forge.issueFilters` and `forge.pullRequestFilters` as personal settings. Each holds up to 20 entries in menu order, each with a distinct `name` and the `filter` of the corresponding list, including `sort`.
 
-Every read takes a Git `target` with either `project` or `session`. It uses the push remote of that folder on the machine that owns it. The lists and individual issues and pull requests include the `repository` as `{ forge, owner, name }`. Item numbers range from 1 to 2,147,483,647. No text parameter accepts NUL.
+Every read takes a Git `target` with either `project` or `session`. Pull request browsing uses the current branch's tracked remote when several remotes exist and one is configured. Other reads use the push remote of that folder on the machine that owns it. The lists and individual issues and pull requests include the `repository` as `{ forge, owner, name }`. Item numbers range from 1 to 2,147,483,647. No text parameter accepts NUL.
 
 - `forge.issues` and `forge.pullRequests` take optional `filter`, `cursor`, `limit` and `refresh`. They return summaries in `items`, the forge's `total`, the count of skipped `unreadable` items, `next` and `capped`. The default limit is 30, with a range of 1 to 50. Only the first 1,000 search results are reachable. When the cap cuts the list short, `capped` is true and `next` is null.
 - `forge.issue` takes `number` and optional `refresh`. The `issue` includes its body, parent, sub-issue counts, up to 50 sub-issues, the first `commentPage`, `locked` and the viewer's permissions. It also gives `closedBy`: up to 10 pull requests of the same repository that close it, each with `number`, `title` and `state` (`open`, `draft`, `merged` or `closed`), and `closedByMore` when the forge holds more than it read. A pull request's details give `closesIssues` (`number`, `title`, `state`) and `closesIssuesMore` the same way. They come in the same forge read as the rest of the details, never in lists, and an older server leaves them out.
@@ -2106,7 +2108,8 @@ Every read takes a Git `target` with either `project` or `session`. It uses the 
 - `forge.markSeen` takes a pull request `number` and the `updatedAt` it was shown with, and replies with an empty object. The server keeps the latest such time per pull request, for every client, and calls no forge. Pull request summaries and details then give `unread`: true when the pull request's `updatedAt` is later than the time it was last seen, false when it was never marked or has not changed since. A client marks a pull request seen when a person opens it, and again after its own change to it. An older server gives no `unread` and answers `forge.markSeen` as an unknown method.
 - `forge.changedFiles` takes a pull request `number` and optional `cursor` and `refresh`. Pages cover up to 100 source files, including skipped records counted in `unreadable`. Each entry in `items` has a `path`, `change`, `additions`, `deletions`, `binary` (true only when known) and, on a rename, `oldPath`. Use `next` with the same number. It is null at the end or at 3,000 files. Every page has `filesCapped` true if there are more than 3,000 files.
 - `forge.fileDiff` takes a pull request `number`, the exact current `path` (a Git path of at most 4,096 UTF-8 bytes) and optional `refresh`. It searches the first 3,000 files. The result follows `git.diff` with one extra reason for hiding lines, `shown: "unavailable"`, for a missing or incomplete patch. Hidden diffs retain `added` and `removed` unless known to be binary.
-- `forge.startText` takes `number` and `kind` (`issue` or `pullRequest`). It gives editable `text` of at most 16,384 code points, with GitHub content in a `forge-quote` fence. It starts no session and sends no message. File pages, diffs and start text are cached for 15 seconds.
+- `forge.startText` takes `number` and `kind` (`issue` or `pullRequest`). It gives editable `text` of at most 16,384 code points, with GitHub content in a `forge-quote` fence. With `forge-start-remote`, a pull request can include its `repository` to get the matching fetch `remote` or a `no_remote` error. The server checks the remote on every request. The app passes the original owner, name, remote, proposed branch and comparison base in `sessions.start` as `from.source`. Choosing another worktree base keeps the original repository. When fetching is enabled, Git also fetches the comparison base. It starts no session and sends no message. File pages, diffs and start text are cached for 15 seconds.
+  With this feature, `sessions.start` accepts `from.source` for a pull request. It holds `owner`, `name`, the matched `remote`, the proposed starting `branch` and the comparison branch `base`. Changing the worktree choice leaves this source intact.
 - `forge.comments` takes `number` and optional `cursor`. Each page gives `items` and `next`, with up to 50 conversation comments in oldest-first order. Comments have no search cap.
 - `forge.comment` takes a comment `id` of 1 to 200 ASCII letters, digits, underscores, hyphens or equals signs. It returns one `comment`, including for a review thread.
 - `forge.choices` takes optional `refresh`. It returns `labels` and `assignable` people, up to 500 each, and `milestones`, up to 100 open and 100 closed. Each has `items` and a `more` flag.
@@ -2280,7 +2283,7 @@ The result reads only what the repository has. It never fetches.
 - `current`: `branch`, the branch checked out in the project's folder or `null` when the HEAD is detached, and `commit`, its short id or `null` with no commit yet.
 - `local`: up to 200 local branches, each as `branch`, newest commit first.
 - `remote`: up to 500 remote-tracking branches, each as `remote` and `branch`, newest commit first, without the remotes' `HEAD` entries.
-- `default`: the base used when the user picks none: the project's `defaultBase` when it is set and still exists; else the branch `refs/remotes/<remote>/HEAD` names for `origin`, or for the only remote, as a `remote` base with `fetch` `true`; else `current`.
+- `default`: the base used when the user picks none: the project's `defaultBase` when it is set and still exists; else the branch `refs/remotes/<remote>/HEAD` names for the current branch’s fetch remote, as a `remote` base with `fetch` `true`; else `current`.
 - `truncated`: whether either list was cut or left a name out. `omitted`: how many names were left out because they are longer than 255 bytes, hold a control character, are not UTF-8 or start with `-`.
 - `defaults`: the project's `copyIgnored`, `worktreeByDefault` and `defaultBase`.
 

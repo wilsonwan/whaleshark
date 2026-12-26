@@ -1385,12 +1385,32 @@ class ForgeStore(
                 selected.runId != null
         )
             return
+        val pull = selected.pull?.summary
+        val repo =
+            view.repository?.takeIf {
+                pull != null && "forge-start-remote" in connection?.features.orEmpty()
+            }
         read(
             Part.START,
-            forgeStartText(target, number, if (selected.pull != null) "pullRequest" else "issue"),
+            forgeStartText(target, number, if (pull != null) "pullRequest" else "issue", repo),
             { prepare(ready) },
         ) {
-            ready(it.text, StartedFrom(selected.pull != null, number))
+            if (repo == null || pull == null) {
+                ready(it.text, StartedFrom(pull != null, number))
+                return@read
+            }
+            val remote = it.remote
+            if (remote.isNullOrBlank()) {
+                problem(Part.START, "No remote for ${repo.owner}/${repo.name}.") { prepare(ready) }
+                return@read
+            }
+            val branch = if (pull.fromFork) pull.base else pull.head
+            val source = PullSource(repo.owner, repo.name, remote, branch, pull.base)
+            val lead =
+                if (pull.fromFork)
+                    "Fetch refs/pull/$number/head from remote $remote and check commit ${pull.headCommit} before changing anything.\n\n"
+                else ""
+            ready(lead + it.text, StartedFrom(true, number, source))
         }
     }
 

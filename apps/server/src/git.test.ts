@@ -1609,6 +1609,25 @@ test("a mode change survives without line edits", async () => {
 });
 
 describe("changes against the base branch", () => {
+  test("the comparison follows the fetch remote, even with a fork called origin", async () => {
+    const { work } = remoteWithClone();
+    const { reader, project } = open(work);
+    const target = { project };
+    const base = async () => (await reader.baseFiles({ target })).base;
+    git(env, work, "remote", "rename", "origin", "team");
+    expect(await base()).toBe("team/main");
+    git(env, work, "update-ref", "refs/remotes/team/trunk", "HEAD");
+    git(env, work, "remote", "set-head", "team", "trunk");
+    git(env, work, "remote", "add", "origin", "fork");
+    git(env, work, "update-ref", "refs/remotes/origin/main", "HEAD");
+    git(env, work, "config", "branch.main.pushRemote", "origin");
+    expect(await base()).toBe("team/trunk");
+    expect((await reader.commits({ target, offset: 0 })).base).toBe("team/trunk");
+    git(env, work, "remote", "rename", "origin", "fork");
+    git(env, work, "switch", "--detach");
+    expect(await base()).toBeNull();
+  });
+
   test("a large message body leaves the first line and neighbouring commits readable", async () => {
     const { work } = remoteWithClone();
     const { reader, project } = open(work);

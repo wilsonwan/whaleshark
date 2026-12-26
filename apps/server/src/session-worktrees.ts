@@ -215,6 +215,7 @@ export class SessionWorktrees {
       check: () => activeSender(params),
       project: params.project,
       base: wanted.base,
+      comparison: params.from?.source,
       ...(wanted.branch === undefined ? {} : { branch: wanted.branch }),
       ...(wanted.hint === undefined ? {} : { hint: wanted.hint }),
       planned: (plan) => {

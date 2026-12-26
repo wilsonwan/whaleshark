@@ -228,7 +228,11 @@ export class Visitors {
         error:
           "not_found: The project is not on that computer. Ask the user to add it there. It is not cloned by itself.",
       };
-    const remote = (await this.#options.remote(project)) ?? "origin";
+    const remote = base === undefined ? undefined : await this.#options.remote(project);
+    if (base !== undefined && !remote)
+      return {
+        error: `no_remote: Cannot tell which remote to fetch ${key} from on that computer.`,
+      };
     const own = this.#conversation(visitor, project, rest.agent);
     const conversation: Conversation = {
       ...own,
@@ -236,6 +240,7 @@ export class Visitors {
         own.start({
           ...params,
           ...(params.worktree &&
+            remote &&
             base !== undefined && {
               worktree: {
                 ...params.worktree,

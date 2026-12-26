@@ -187,9 +187,10 @@ data class ForgeCommentResult(val comment: ForgeComment)
 internal fun readForgeCommentResult(f: Fields) =
     ForgeCommentResult(comment = readForgeComment(f.fields("comment")))
 
-data class ForgeStartText(val text: String)
+data class ForgeStartText(val text: String, val remote: String? = null)
 
-internal fun readForgeStartText(f: Fields) = ForgeStartText(text = f.text("text", 16384))
+internal fun readForgeStartText(f: Fields) =
+    ForgeStartText(f.text("text", 16384), f.optional("remote") { _, _ -> f.ref("remote") })
 
 data class ForgeRelated(
     val number: Int,

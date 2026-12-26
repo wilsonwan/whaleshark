@@ -693,17 +693,26 @@ class KeptDraftsTest {
 
     @Test
     fun aNewSessionGoesOnWithItsProjectAndIssueAfterARestart() = runTest {
+        restart(StartedFrom(false, 12))
+    }
+
+    @Test
+    fun aRestoredPullRequestKeepsItsRemoteWhenThePhoneConnects() = runTest {
+        restart(StartedFrom(true, 12, PullSource("acme", "widget", "team", "topic", "release")))
+    }
+
+    private suspend fun TestScope.restart(from: StartedFrom) {
         val rows = listOf(projectEntry("p", "First"), projectEntry("q", "Second"))
         val fake = FakeMachine(backgroundScope, rows)
         fake.connect()
         val drafts = load()
-        val from = StartedFrom(false, 12)
         val before = owner(fake, drafts)
         assertTrue(before.newSession.propose("q", "Fix #12", from))
         testScheduler.runCurrent()
         saveUntil(drafts) { kept().singleOrNull()?.contains("12") == true }
 
         val later = FakeMachine(backgroundScope, rows)
+        if (from.pull) later.bases["q"] = PlaceSheetTest.bases(byDefault = false)
         val after = owner(later, load())
         after.newSession.open(null)
         testScheduler.runCurrent()
@@ -714,6 +723,7 @@ class KeptDraftsTest {
         val choices = after.newSession.choices(snapshot, snapshot.projectList(null))
         assertEquals("q", choices.project?.id)
         assertEquals("Fix #12", choices.draft.text)
+        if (from.pull) assertEquals(Base.Remote("team", "topic"), choices.base)
         assertTrue(after.newSession.start(checkNotNull(after.connection), choices))
         testScheduler.runCurrent()
         val sent = later.params("sessions.start").single().toString()

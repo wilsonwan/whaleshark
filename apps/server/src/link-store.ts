@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import {
   errorCode,
+  pullSourceSchema,
   linkWordSchema,
   maxSessionLinks,
   pullRequestSchema,
@@ -185,6 +186,17 @@ export class LinkStore {
 
   constructor(db: DatabaseSync) {
     this.#db = db;
+    db.exec(`CREATE TABLE IF NOT EXISTS session_pull_sources (
+      session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+      source TEXT NOT NULL
+    ) STRICT`);
+  }
+
+  pullSource(session: string) {
+    const row = this.#db
+      .prepare("SELECT source FROM session_pull_sources WHERE session_id=?")
+      .get(session);
+    return row && pullSourceSchema.parse(JSON.parse(String(row.source)));
   }
 
   pulls(session: string): StoredPullRequest[] {

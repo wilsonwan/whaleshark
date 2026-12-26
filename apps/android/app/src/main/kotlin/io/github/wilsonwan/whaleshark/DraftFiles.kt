@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.AttachmentKind
+import io.github.wilsonwan.whaleshark.protocol.PullSource
 import io.github.wilsonwan.whaleshark.protocol.StartedFrom
 import io.github.wilsonwan.whaleshark.protocol.hideKeys
 import java.io.File
@@ -164,6 +165,7 @@ internal class DraftFiles(folder: () -> File) {
             origin.from?.let {
                 put("pull", it.pull)
                 put("number", it.number)
+                it.source?.let { source -> put("source", source.json()) }
             }
         }
         put("excerpts", encodeExcerpts(draft.excerpts))
@@ -187,7 +189,17 @@ internal class DraftFiles(folder: () -> File) {
     private fun decode(row: JsonObject): Pair<Long, SavedDraft> {
         val from =
             row["number"]?.let { number ->
-                StartedFrom(row.needed("pull").toBooleanStrict(), number.jsonPrimitive.int)
+                val source =
+                    row["source"]?.jsonObject?.let {
+                        PullSource(
+                            it.needed("owner"),
+                            it.needed("name"),
+                            it.needed("remote"),
+                            it.needed("branch"),
+                            it.needed("base"),
+                        )
+                    }
+                StartedFrom(row.needed("pull").toBooleanStrict(), number.jsonPrimitive.int, source)
             }
         val draft =
             SavedDraft(

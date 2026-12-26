@@ -41,6 +41,17 @@ internal class WorktreeChoice(override val machine: MachineSessions) : PlaceChoi
     private var source: Source? = null
     private var read by mutableStateOf<SessionResult<Bases>?>(null)
     private var chosen by mutableStateOf<Boolean?>(null)
+    private var proposal: Base.Remote? = null
+
+    fun propose(base: Base.Remote?) {
+        if (proposal == base) return
+        if (picked == proposal) picked = null
+        proposal = base
+        if (base == null) return
+        choose(true)
+        choose(base)
+    }
+
     private var picked by mutableStateOf<Base?>(null)
     private var fetch by mutableStateOf(machine.fetchFirst())
 
@@ -59,12 +70,17 @@ internal class WorktreeChoice(override val machine: MachineSessions) : PlaceChoi
     override val base: Base?
         get() {
             val bases = bases?.takeIf { worktree } ?: return null
-            val base = picked?.takeIf(bases::offers) ?: bases.default
+            val base = picked?.takeIf { it == proposal || bases.offers(it) } ?: bases.default
             return if (base is Base.Remote) base.copy(fetch = fetch) else base
         }
 
-    val ready
-        get() = if (worktree) base?.let { bases?.offers(it) } == true else known
+    val ready: Boolean
+        get() {
+            if (!worktree) return known
+            val selected = base ?: return false
+            return (selected is Base.Remote && proposal?.same(selected) == true) ||
+                bases?.offers(selected) == true
+        }
 
     /** Reads what the project offers when the connection or the project changed. */
     fun observe(connection: Connected?, project: String?) {
@@ -83,6 +99,7 @@ internal class WorktreeChoice(override val machine: MachineSessions) : PlaceChoi
             read = null
             chosen = null
             picked = null
+            proposal = null
         }
         fetch = machine.fetchFirst()
         val asked = Source(connection, project)

@@ -2963,6 +2963,30 @@ class ForgeStoreTest {
         }
     }
 
+    @Test
+    fun pullStartUsesTheMatchingRemoteOrKeepsTheDraft() = runTest {
+        with(Fixture(this)) {
+            fake.features += "forge-start-remote"
+            pull { put("fromFork", true) }
+            open(ForgeTab.PULLS, "42")
+            fake.failNext("forge.startText", "no_remote", "No remote for acme/widget")
+            store.prepare { _, _ -> fail() }
+            flush()
+            assertNotNull(view.errors[Part.START])
+            assertNotNull(calls("startText").single()["repository"])
+            script.enqueue("startText", script.example("startText").patch { put("remote", "team") })
+            var proposed = false
+            store.prepare { text, from ->
+                assertEquals("team", from.source?.remote)
+                assertEquals(view.selection.pull?.summary?.base, from.source?.branch)
+                assertTrue(text.contains("refs/pull/42/head"))
+                proposed = true
+            }
+            flush()
+            assertTrue(proposed)
+        }
+    }
+
     private fun Fixture.pull(block: JsonObjectBuilder.() -> Unit) {
         val example = script.example("pullRequest")
         script.enqueue(
