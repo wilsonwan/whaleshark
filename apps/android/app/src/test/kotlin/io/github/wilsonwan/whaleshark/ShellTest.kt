@@ -479,11 +479,11 @@ abstract class ShellFixture(
         return fake
     }
 
-    internal suspend fun TestScope.openList(fake: FakeMachine) {
+    internal suspend fun TestScope.openList(fake: FakeMachine, empty: Boolean = false) {
         fake.connect()
         supply(fake)
         openSavedMachine()
-        awaitTag("sessions")
+        awaitTag(if (empty) "home" else "sessions")
     }
 
     internal fun FakeMachine.timelineCalls() =

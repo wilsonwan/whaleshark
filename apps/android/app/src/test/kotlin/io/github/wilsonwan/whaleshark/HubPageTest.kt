@@ -85,18 +85,23 @@ class HubPageTest : ComputersFixture() {
     }
 
     private suspend fun TestScope.open(
-        vararg features: String = arrayOf(Hub.FEATURE)
+        vararg features: String = arrayOf(Hub.FEATURE),
+        empty: Boolean = false,
     ): FakeMachine {
         val machine = machine("office", OFFICE)
         val fake =
             FakeMachine(
                 backgroundScope,
-                listOf(FakeMachine.project(), FakeMachine.session("s1"), machine),
+                listOfNotNull(
+                    FakeMachine.project(),
+                    FakeMachine.session("s1").takeUnless { empty },
+                    machine,
+                ),
             )
         fake.features += features
         fake.answers("hub.subscribe") { state() }
         fake.answers("hub.remove") { JsonObject(emptyMap()) }
-        openList(fake)
+        openList(fake, empty)
         compose.waitUntil(10000) {
             testScheduler.runCurrent()
             shell.machines.value?.single()?.serverId == OFFICE
@@ -543,8 +548,19 @@ class HubPageTest : ComputersFixture() {
 
     @Test
     fun aChoiceMadeElsewhereIsAQuestionWithTheNameOfTheComputer() = runTest {
-        open()
+        open(empty = true)
         tag("hub-question").assertDoesNotExist()
+        compose.runOnIdle { app.shared[Settings.hub] = OFFICE }
+        flush()
+        tag("hub-question").assertDoesNotExist()
+        assertNull(app.hub.choice.state.value.used)
+        openSettings("hub")
+        tag("hub-confirm").assertExists()
+        tap("back")
+        tap("back")
+        compose.runOnIdle { app.shared[Settings.hub] = KILN }
+        flush()
+        tag("hub-question").assertExists()
         compose.runOnIdle { app.shared[Settings.hub] = OFFICE }
         flush()
         text("office is chosen as the hub").assertExists()

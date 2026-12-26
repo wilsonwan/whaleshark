@@ -369,7 +369,8 @@ private fun ForgeRows(
     search: String,
 ) {
     val tab = overview.tab
-    val all = overview.entries(shown)
+    val runs = remember(overview, tab, overview.filter(), overview.chosen) { RunPress() }
+    val all = runs.held ?: overview.entries(shown)
     val entries =
         if (search.isEmpty()) all
         else
@@ -393,7 +394,10 @@ private fun ForgeRows(
     val nothingOnGitHub = !single && offline.isEmpty() && elsewhere.size == shown.size
     val now = remember(entries) { System.currentTimeMillis() }
     LazyColumn(
-        Modifier.fillMaxSize().testTag("forge-rows").refreshes(refresh),
+        Modifier.fillMaxSize()
+            .testTag("forge-rows")
+            .refreshes(refresh)
+            .then(if (tab == ForgeTab.RUNS) runs.watch(all) else Modifier),
         state = rememberLazyListState(),
     ) {
         var group: String? = null
@@ -431,13 +435,13 @@ private fun ForgeRows(
                 val time = rememberTimeWords()
                 val asked = entry.group == ForgeOverview.ASKED
                 val description =
-                    remember(row, source, time, asked) {
+                    remember(row, entry.project, time, asked) {
                         val status = if (row is ForgePull) row.forgeState(asked).words else ""
-                        "${source.projectName}\n$status ${row.description(time)}".forgePlain()
+                        "${entry.project}\n$status ${row.description(time)}".forgePlain()
                     }
                 ForgeItem(
                     row,
-                    source.projectName,
+                    entry.project,
                     now,
                     asked,
                     Modifier.fillMaxWidth()

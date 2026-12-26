@@ -991,6 +991,100 @@ describe("All folders", () => {
     return { source, forge: (id: string) => source.forge(id) };
   }
 
+  function twoComputers() {
+    const source = createMockSource({
+      projects: ["alpha", "beta"].map((id) => ({ ...project(id), machine: id })),
+      sessions: [],
+    });
+    const alpha = createMockForgeSource("alpha");
+    const beta = createMockForgeSource("beta");
+    source.forge = (id) => (id === "alpha" ? alpha : beta);
+    renderApp({ source });
+    return { alpha, beta };
+  }
+
+  test("Runs reopens both cached pages while the accounts are checked", async () => {
+    const { alpha, beta } = twoComputers();
+    const runs = { ...allView, tab: "runs" } as const;
+    await act(async () => showView(runs));
+    await settle();
+    const rows = () => region().querySelectorAll("[data-row]");
+    expect(rows()).toHaveLength(60);
+    await act(async () => showView({ kind: "usage" }));
+    await settle();
+    const account = deferred<Outcome<Reply<"account">>>();
+    for (const forge of [alpha, beta]) vi.spyOn(forge, "account").mockReturnValue(account.promise);
+    const read = vi
+      .spyOn(alpha, "runs")
+      .mockResolvedValue(failed("Signed out", "forge_signed_out"));
+    await act(async () => showView(runs));
+    await settle();
+    expect(rows()).toHaveLength(60);
+    expect(region().textContent).toContain("Showing previous data");
+    await act(async () => account.resolve(ok({ state: "signed-in", login: "changed" })));
+    expect(read).toHaveBeenCalledOnce();
+    expect(rows()).toHaveLength(30);
+    expect(region().textContent).not.toContain("Showing previous data");
+  });
+
+  test("Runs pages the fast computer and still accepts the late first page", async () => {
+    const { alpha } = twoComputers();
+    const slow = deferred<Outcome<Reply<"runs">>>();
+    vi.spyOn(alpha, "runs").mockReturnValueOnce(slow.promise);
+    await act(async () => showView({ ...allView, tab: "runs" }));
+    await settle();
+    const rows = () => region().querySelectorAll("[data-row]");
+    expect(rows()).toHaveLength(30);
+    await act(async () =>
+      fireEvent.click(within(region()).getByRole("button", { name: "Load more" })),
+    );
+    expect(rows()).toHaveLength(60);
+    const page = await createMockForgeSource("alpha").runs({});
+    await act(async () => slow.resolve(page));
+    expect(rows()).toHaveLength(90);
+  });
+
+  test("Runs shows the first page before the account and holds it through a press", async () => {
+    const account = deferred<Outcome<Reply<"account">>>();
+    const slow = deferred<Outcome<Reply<"runs">>>();
+    setup(["alpha", "beta"], {
+      alpha: { account: () => account.promise, runs: () => slow.promise },
+      beta: { account: () => account.promise },
+    });
+    await act(async () => showView({ ...allView, tab: "runs" }));
+    await settle();
+    const rows = () => region().querySelectorAll("[data-row]");
+    const first = rows().length;
+    expect(first).toBeGreaterThan(0);
+    fireEvent.pointerDown(rows()[0]!);
+    const page = await createMockForgeSource("alpha").runs({});
+    await act(async () => slow.resolve(page));
+    expect(rows()).toHaveLength(first);
+    fireEvent.pointerUp(window);
+    expect(rows()).toHaveLength(first * 2);
+    await act(async () => account.resolve(ok({ state: "signed-in", login: "ada" })));
+  });
+
+  test("four slow reads leave room for runs on another computer", async () => {
+    const slow = deferred<Outcome<Reply<"runs">>>();
+    const runs = vi.fn(() => slow.promise);
+    const ids = ["one", "two", "three", "four", "five"];
+    const source = createMockSource({ projects: [], sessions: [] });
+    const quick = createMockForgeSource("fast");
+    const delayed = { ...createMockForgeSource("slow"), runs };
+    source.forge = (id) => (id === "fast" ? quick : delayed);
+    const filter = filterFor("runs", {})!;
+    const pending = ids.map((id) => readProjectPage(source, project(id), filter));
+    const fast = vi.spyOn(source.forge("fast"), "runs");
+    const other = readProjectPage(source, { ...project("fast"), machine: "remote" }, filter);
+    expect(runs).toHaveBeenCalledTimes(4);
+    expect(fast).toHaveBeenCalledOnce();
+    expect((await other).ok).toBe(true);
+    slow.resolve(failed("Offline"));
+    await Promise.all(pending);
+    expect(runs).toHaveBeenCalledTimes(5);
+  });
+
   test("All folders applies the kept label and order to both repositories", async () => {
     const filter = { sort: "created", state: "open", labels: ["missing"] } as const;
     writeSavedSetting("forge.pullRequestFilters", [
