@@ -268,6 +268,12 @@ export class CutOffStore {
     return true;
   }
 
+  recoverStop(session: string): void {
+    const hadWork = this.#left.delete(session);
+    if (this.#turns.get(session) === "goes-on") this.setTurn(session, "told");
+    else if (hadWork) this.#write(session);
+  }
+
   /** The agent is not to go on by itself any more, only to be told. */
   staysCut(session: string): void {
     if (this.#turns.get(session) === "goes-on") this.setTurn(session, "told");

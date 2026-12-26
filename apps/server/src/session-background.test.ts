@@ -1,19 +1,28 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { KnownItem, SessionEntity } from "@whaleshark/protocol";
-import { afterAll, afterEach, expect, test } from "vite-plus/test";
+import { afterAll, afterEach, expect, onTestFinished, test } from "vite-plus/test";
 import type { AdapterEvent, BackgroundWork } from "./adapter.ts";
 import { AgentModels } from "./agent-models.ts";
 import { AgentModes } from "./agent-modes.ts";
+import { PatientDatabase, roomFrom } from "./full-disk.ts";
+import { migrations } from "./migrations.ts";
 import { batchMs } from "./timeline.ts";
 import { Directory } from "./directory.ts";
 import { maxProjects, Projects } from "./projects.ts";
 import { backgroundLimitMs } from "./session-background.ts";
 import { forgetAfterMs, goOnAfterMs } from "./cut-off.ts";
-import { idleCloseMs, maxQueued, maxSessions, Sessions, stopTimeoutMs } from "./sessions.ts";
+import {
+  idleCloseMs,
+  maxQueued,
+  maxSessions,
+  sender,
+  Sessions,
+  stopTimeoutMs,
+} from "./sessions.ts";
 import { memoryDatabase } from "./test-connection.ts";
 import {
   MemoryProcesses,
@@ -778,6 +787,57 @@ test("a turn stopped before the crash is not told of", async () => {
   await h.send(id, "Go on");
   expect(h.agent.last().turns).toEqual(["Go on"]);
 });
+
+test.each(["a hold", "background work", "a running child"])(
+  "a full-disk stop of %s survives a crash after the turn ends",
+  async (kind) => {
+    const folder = mkdtempSync(join(dataDir, "stop-"));
+    const file = join(folder, "server.db");
+    let free = roomFrom;
+    const watch = { free: () => free, log: () => {}, fail: (error: unknown) => failed.push(error) };
+    const db = new PatientDatabase(file);
+    onTestFinished(() => db.close());
+    for (const migration of migrations) migration.run(db);
+    db.watchDisk(watch);
+    const h = setup(db);
+    const id = await h.running();
+    h.report({ type: "reference", reference: "conversation" });
+    const parent = h.agent.last();
+    if (kind === "a running child") {
+      const signal = new AbortController().signal;
+      const start = {
+        project: projectId,
+        agent: "test",
+        [sender]: { session: id, signal, childStart: { parent: id } },
+      };
+      await h.send(h.sessions.start(start).session.id);
+    } else if (kind === "a hold") {
+      h.sessions.setHold(id, { reason: "Waiting", until: h.clock.now() + 60_000 });
+      free = 0;
+    } else h.runs({});
+    parent.options.report({ type: "turn-ended", outcome: "done" });
+    expect(h.data(id).state).toBe(kind === "a hold" ? "working" : "done");
+    free = 0;
+    const stopped = h.sessions.stop({ session: id });
+    if (kind === "a running child") {
+      expect(h.agent.last().interrupts).toBe(1);
+      h.report({ type: "turn-ended", outcome: "interrupted" });
+    }
+    await stopped;
+    if (kind !== "a running child") expect(parent.closes).toBe(1);
+
+    const recovered = join(folder, "recovered.db");
+    copyFileSync(file, recovered);
+    free = roomFrom;
+    const next = new PatientDatabase(recovered);
+    onTestFinished(() => next.close());
+    next.watchDisk(watch);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const after = await restart(next);
+      expect(after.agent.opened).toHaveLength(0);
+    }
+  },
+);
 
 test("a stop before it goes on holds, also over another restart", async () => {
   const { db, id } = await inTurn();

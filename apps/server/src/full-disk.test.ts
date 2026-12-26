@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync, statfsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, statfsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -121,4 +122,21 @@ test("closing writes what waited", () => {
   add("cod");
   db.close();
   expect(names(written)).toEqual(["cod"]);
+});
+
+test("the space reserved for stops is reused only after the waiting writes commit", () => {
+  db.recoverStops(2, (ids) => expect(ids.size).toBe(0));
+  const file = join(folder, "pending-stops");
+  const reserved = readFileSync(file);
+  const first = randomUUID();
+  const second = randomUUID();
+  free = 0;
+  add("cod");
+  expect(db.saveStops([first])).toBe(true);
+  expect(db.saveStops([second])).toBe(true);
+  expect(readFileSync(file, "utf8")).toBe(`${first}\n${second}\n`);
+  free = roomFrom;
+  expect(db.isFull()).toBe(false);
+  expect(names(written)).toEqual(["cod"]);
+  expect(readFileSync(file)).toEqual(reserved);
 });
