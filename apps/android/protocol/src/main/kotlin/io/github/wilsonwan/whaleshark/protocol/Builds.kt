@@ -33,8 +33,16 @@ enum class BuildOpening {
     FAILED,
 }
 
-/** The [build] that a person opened on a device last. A failed one has a [problem] for people. */
-data class OpenedBuild(val build: String, val state: BuildOpening, val problem: String?)
+/**
+ * The [build] that a person opened on a device last. A failed one has a [problem] for people. Each
+ * new opening on a server has a higher [seq], which older servers do not send.
+ */
+data class OpenedBuild(
+    val build: String,
+    val state: BuildOpening,
+    val problem: String?,
+    val seq: Long?,
+)
 
 internal fun readBuildItem(f: Fields): ItemContent.Build {
     val state = f.string("state")
@@ -54,6 +62,7 @@ internal fun readOpenedBuild(f: Fields) =
         f.text("id", MAX_BUILD_ID_LENGTH),
         f.enum("state"),
         f.optional("problem", ::readString),
+        f.optional("seq", ::readCount),
     )
 
 object BuildMethods {
