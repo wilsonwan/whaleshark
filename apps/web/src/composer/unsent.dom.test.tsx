@@ -508,6 +508,67 @@ test("a held message pastes inline offline and can take a pasted file after reco
   expect(source.send.mock.calls[0]![3]).toHaveLength(1);
 });
 
+test("a failed undo can be retried after the usual undo time", async () => {
+  const { user, source } = start();
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "One");
+  await user.click(screen.getByRole("button", { name: "Remove" }));
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  expect(screen.queryByText(/could not be restored/)).toBeTruthy();
+  await user.click(field());
+  await act(() => vi.advanceTimersByTimeAsync(10000));
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  expect(screen.queryByText(/could not be restored/)).toBeNull();
+  expect(readUnsent({ machine: "local", session: "a" }).messages.map((row) => row.text)).toEqual([
+    "One",
+  ]);
+});
+
+test("a failed removal warning does not return with a new waiting message", async () => {
+  const { user, source } = start();
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "One");
+  await write(user, "Two");
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Remove" }));
+  expect(screen.queryByText(/could not be removed/)).toBeTruthy();
+  await act(async () => source.reconnect());
+  await waitFor(() => expect(rows()).toHaveLength(0));
+  act(() => source.disconnect());
+  await write(user, "Three");
+  expect(rows().map((row) => row.textContent)).toEqual(["Three"]);
+  expect(screen.queryByText(/could not be removed/)).toBeNull();
+});
+
+test("a failed removal leaves the message available to remove again", async () => {
+  const { user, source } = start();
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "One");
+  await write(user, "Two");
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Remove" }));
+  expect(rows().map((row) => row.textContent)).toEqual(["One", "Two"]);
+  expect(screen.queryByText(/could not be removed/)).toBeTruthy();
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Remove" }));
+  expect(screen.queryByText(/could not be removed/)).toBeNull();
+  cleanup();
+  resetDrafts();
+  resetUnsent();
+  const next = start();
+  await openSession();
+  await waitFor(() => expect(next.source.send.mock.calls.map((call) => call[1])).toEqual(["Two"]));
+});
+
 test("a waiting message is changed in its row, and a removed one comes back to its place", async () => {
   const { user, source } = start();
   await openSession();

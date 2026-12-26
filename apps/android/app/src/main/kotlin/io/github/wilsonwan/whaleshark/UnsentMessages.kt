@@ -171,13 +171,14 @@ internal class UnsentMessages(private val machine: MachineSessions) {
             }
         }
 
-    fun remove(session: String, message: String) {
-        afterSend.remove(message)
-        change(place(session)) { all -> all.filter { it.key != message } }
+    suspend fun remove(session: String, message: String): Boolean {
+        val saved = outbox.store(place(session)) { all -> all.filter { it.key != message } }
+        if (saved) afterSend.remove(message)
+        return saved
     }
 
-    fun putBack(session: String, message: UnsentMessage) =
-        change(place(session)) { all -> (all + message).sortedBy { it.at } }
+    suspend fun putBack(session: String, message: UnsentMessage) =
+        outbox.store(place(session)) { all -> (all + message).sortedBy { it.at } }
 
     private fun change(place: DraftKey, change: (List<UnsentMessage>) -> List<UnsentMessage>) {
         outbox.change(place, change)
@@ -206,7 +207,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         val connection = reachable() ?: return false
         val message = outbox[place].find { it.state != UnsentState.UNSURE } ?: return false
         val session = checkNotNull(place.session)
-        if (machine.heldFor(session)?.removedBefore(message) == true) return false
+        if (machine.heldFor(session)?.blocks(message) == true) return false
         if (machine.drafts.edits(place) == message.key) {
             if (machine.drafts.sending(place) || machine.selected.value == place.session)
                 return false
