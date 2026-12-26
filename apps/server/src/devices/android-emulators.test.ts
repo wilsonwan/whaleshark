@@ -224,8 +224,9 @@ describe("an emulator of the server's own", () => {
     const running = await emulators.start(id);
     expect(emulators.offIdOf(running)).toBe(id);
     expect(own()).toEqual({ ...off, id: running, name: "Phone", state: "starting", settings });
-    await until(() => existsSync(join(home, "calls-home")), "the program");
-    expect(readFileSync(join(home, "calls-home"), "utf8")).toBe(`${join(home, "own")}\n`);
+    const calls = join(home, "calls-home");
+    await until(() => existsSync(calls) && !!readFileSync(calls, "utf8"), "the program");
+    expect(readFileSync(calls, "utf8")).toBe(`${join(home, "own")}\n`);
     await expect(emulators.change(id, settings)).rejects.toThrow("runs");
     await expect(emulators.delete(id)).rejects.toThrow("runs");
   });

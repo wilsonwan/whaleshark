@@ -113,17 +113,22 @@ test("Claude Code resumes after a restart from the last accepted totals, even wi
   const client = await connect();
   const project = await addProject(client);
   const resumed = await startSession(client, "claudecode", project);
-  expect(await turn(client, resumed, "usage-10")).toBe("done");
-  expect(await turn(client, resumed, "usage-12")).toBe("done");
   const first = await startSession(client, "claudecode", project);
   const second = await startSession(client, "claudecode", project);
+  // An answer first: without one there is no conversation to resume.
+  for (const session of [resumed, first, second])
+    expect(await turn(client, session, "mode")).toBe("done");
+  expect(await turn(client, resumed, "usage-10")).toBe("done");
+  expect(await turn(client, resumed, "usage-12")).toBe("done");
   for (const session of [first, second])
     expect(await turn(client, session, "usage-fractions")).toBe("done");
   expect(await turn(client, first, "usage-fractions-next")).toBe("done");
   await stop(server);
   const db = new DatabaseSync(join(dataDir, "server.db"));
   try {
-    db.prepare("UPDATE usage SET at=1 WHERE turn_seq=1 AND session_id=?").run(resumed);
+    db.prepare("UPDATE usage SET at=1 WHERE id=(SELECT min(id) FROM usage WHERE session_id=?)").run(
+      resumed,
+    );
     await start();
     const count = db.prepare("SELECT count(*) AS n FROM usage WHERE session_id=?");
     expect(count.get(resumed)).toEqual({ n: 1 });
@@ -136,7 +141,8 @@ test("Claude Code resumes after a restart from the last accepted totals, even wi
     ).toEqual({ input: 1, cost_micros: 1 });
     expect(await turn(back, second, "usage-fractions-next")).toBe("done");
     const rows = db.prepare(
-      "SELECT model,output,cost_micros FROM usage WHERE session_id=? AND turn_seq>1 ORDER BY id",
+      `SELECT model,output,cost_micros FROM usage u WHERE session_id=?
+        AND turn_seq=(SELECT max(turn_seq) FROM usage WHERE session_id=u.session_id) ORDER BY id`,
     );
     expect(rows.all(first)).toEqual([{ model: "first", output: 1, cost_micros: 3 }]);
     expect(rows.all(second)).toEqual(rows.all(first));
