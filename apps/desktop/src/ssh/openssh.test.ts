@@ -1,6 +1,10 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import * as check from "./check";
+import { MachineRegistry } from "./machines";
+import { MachineStore } from "./store";
+import { OwnSshFiles } from "./own-files";
 import { sshLinks } from "./link";
 import { OpenSshGate, checkOpenSsh, opensshMissingMessage } from "./openssh";
 import { setStandIn, standInCalls, writeStandInSsh } from "./stand-in";
@@ -67,6 +71,36 @@ describe("the OpenSSH check", () => {
     });
     versionIs("OpenSSH_9.5");
     expect(await links.check!(entry, "ssh")).toMatchObject({ outcome: "passed" });
+  });
+
+  test("trying to join again recognises an OpenSSH upgrade with saved host keys", async () => {
+    const listed = {
+      id: "1f0e8c52-7a3b-4d69-9c1e-0b2a4d6f8e10",
+      name: "Kiln",
+      user: "ada",
+      addresses: [{ address: "192.0.2.7", port: 22 }],
+      hostKeys: [{ type: "ssh-ed25519", encoded: "AAAA" }],
+    };
+    const store = new MachineStore(root);
+    store.write({ machines: [], known: [{ id: listed.id, hostKeys: listed.hostKeys }] });
+    versionIs("OpenSSH_8.3");
+    const files = new OwnSshFiles(root);
+    const links = sshLinks({ app: { name: "t", version: "0" }, env, files, log: () => {} });
+    const registry = new MachineRegistry({ store, ...links, files });
+    const connect = vi.spyOn(check, "tcpConnect").mockResolvedValue("open");
+    try {
+      expect(await registry.join(listed, "try")).toMatchObject({
+        state: "unreachable",
+        message: expect.stringContaining("OpenSSH_8.3"),
+      });
+      setStandIn(bin, { version: "OpenSSH_9.5", exit: 77 });
+      expect(await registry.join(listed, "try")).toEqual({ state: "no-access" });
+      expect(standInCalls(bin).some(({ args }) => args.at(-1) === "true")).toBe(true);
+    } finally {
+      connect.mockRestore();
+      registry.close();
+      links.close();
+    }
   });
 
   test("ends an ssh -V that never answers after 5 seconds, and retries from scratch", async () => {

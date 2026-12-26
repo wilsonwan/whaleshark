@@ -666,6 +666,7 @@ class Run implements AttemptRun {
     if (code === usageExit) {
       this.#endSignIn();
       this.hasAnswered = true;
+      transport.answered?.(this.#way);
       return this.#fail("old-server", { state: "not-installed", reason: "old" }, exit);
     }
     if (this.#way) {
