@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import androidx.core.view.isEmpty
 import io.github.wilsonwan.whaleshark.forge.rows
+import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -47,6 +48,7 @@ internal fun AutomationPlace(
     byAgent: Boolean,
     enabled: Boolean,
     move: (String) -> Unit,
+    webhook: Boolean = false,
     change: (TargetDraft) -> Unit,
 ) {
     var open by rememberSaveable { mutableStateOf<String?>(null) }
@@ -73,7 +75,7 @@ internal fun AutomationPlace(
         NavRow(
             project?.name?.oneLine() ?: "Choose a folder",
             "automation-where",
-            value = "New session each time",
+            value = if (webhook) "New worktree each time" else "New session each time",
             enabled = enabled,
             leading = {
                 if (project?.id == null)
@@ -95,7 +97,7 @@ internal fun AutomationPlace(
                 "Permissions",
                 "automation-permissions",
                 LineIcons.shield,
-                draft.mode?.wire?.modeName() ?: DEFAULT_MODE,
+                draft.mode?.wire?.modeName() ?: if (webhook) "Choose" else DEFAULT_MODE,
                 enabled && target.choices.offers.isNotEmpty(),
             ) {
                 open = PERMISSIONS
@@ -121,26 +123,30 @@ internal fun AutomationPlace(
                     if (other.id != source.id) move(other.id)
                 }
             }
-        WHERE -> WhereSheet(sessions, target, close, change)
+        WHERE -> WhereSheet(sessions, target, webhook, close, change)
         PERMISSIONS ->
             Choices("Permissions", close) {
-                Option(
-                    DEFAULT_MODE,
-                    "automation-mode-default",
-                    selected = draft.mode == null,
-                    detail = "What the computer uses for new sessions",
-                ) {
-                    close()
-                    change(draft.copy(mode = null))
-                }
-                for (offer in target.choices.offers) Option(
-                    offer.mode.wire.modeName(),
-                    "automation-mode-${offer.mode.wire}",
-                    selected = draft.mode == offer.mode,
-                    icon = { ModeIcon(offer.mode.wire) },
-                ) {
-                    close()
-                    change(draft.copy(mode = offer.mode))
+                if (!webhook)
+                    Option(
+                        DEFAULT_MODE,
+                        "automation-mode-default",
+                        selected = draft.mode == null,
+                        detail = "What the computer uses for new sessions",
+                    ) {
+                        close()
+                        change(draft.copy(mode = null))
+                    }
+                for (offer in target.choices.offers) {
+                    if (webhook && offer.mode == PermissionMode.FULL_ACCESS) continue
+                    Option(
+                        offer.mode.wire.modeName(),
+                        "automation-mode-${offer.mode.wire}",
+                        selected = draft.mode == offer.mode,
+                        icon = { ModeIcon(offer.mode.wire) },
+                    ) {
+                        close()
+                        change(draft.copy(mode = offer.mode))
+                    }
                 }
             }
         else -> Unit
@@ -185,22 +191,24 @@ private fun ModelRow(choices: AgentChoices, sheet: AgentSheetState) {
 private fun WhereSheet(
     sessions: MachineSessions,
     target: AutomationTarget,
+    webhook: Boolean,
     close: () -> Unit,
     change: (TargetDraft) -> Unit,
 ) {
     val draft = target.draft
     Sheet("Where", close, tall = true) {
-        Segments(
-            listOf(
-                Segment("New session", "automation-new-session"),
-                Segment("Continue a session", "automation-continue"),
-            ),
-            if (draft.continues) 1 else 0,
-            Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-            fit = true,
-        ) {
-            change(draft.copy(continues = it == 1))
-        }
+        if (!webhook)
+            Segments(
+                listOf(
+                    Segment("New session", "automation-new-session"),
+                    Segment("Continue a session", "automation-continue"),
+                ),
+                if (draft.continues) 1 else 0,
+                Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                fit = true,
+            ) {
+                change(draft.copy(continues = it == 1))
+            }
         if (draft.continues)
             Sessions(target.sessions, target.session?.id) {
                 change(draft.copy(session = it))
