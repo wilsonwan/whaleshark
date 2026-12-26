@@ -67,6 +67,11 @@ export function useRemoval(project: Pick<Project, "id">, onGone?: () => void) {
     removing.current = true;
     setReview({ kind: "ready", removal: shown, pending: true });
     const fresh = await source.projectRemoval(project.id);
+    if (key !== sessionsKey(project.id, source.getState()?.sessions)) {
+      removing.current = false;
+      retry((n) => n + 1);
+      return false;
+    }
     if (!fresh.ok || !sameRemoval(fresh.value, shown)) {
       removing.current = false;
       setReview(
@@ -76,7 +81,7 @@ export function useRemoval(project: Pick<Project, "id">, onGone?: () => void) {
       );
       return false;
     }
-    const outcome = await source.removeProject(project.id);
+    const outcome = await source.removeProject(project.id, shown.sessions);
     removing.current = false;
     if (outcome.ok) return true;
     setReview({ kind: "ready", removal: shown, message: outcome.failure.message });

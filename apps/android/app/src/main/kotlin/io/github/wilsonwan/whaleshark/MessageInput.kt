@@ -323,8 +323,12 @@ internal class MessageInput(
         val text = chip.pasted ?: return
         if (!editable() || machine.drafts.sending(key) || chip !in draft.chips) return
         val current = value
-        val at = range ?: current.selection
-        if (at.max > current.text.length) return
+        val at =
+            when {
+                range == null -> current.selection
+                range.max <= current.text.length -> range
+                else -> TextRange(current.selection.end)
+            }
         val next = current.text.replaceRange(at.min, at.max, text)
         change(TextFieldValue(next, TextRange(at.min + text.length)), puttingBack = true)
         if (draft.text == next) remove(draft, chip)

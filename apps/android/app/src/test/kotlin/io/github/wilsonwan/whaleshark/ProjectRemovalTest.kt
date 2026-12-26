@@ -4,6 +4,7 @@ import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -75,6 +76,7 @@ class ProjectRemovalTest {
     @Test
     fun countsThatChangeNeedAnotherClickAndAnOpenSessionLeavesWithItsProject() = runTest {
         val fake = FakeMachine(backgroundScope)
+        fake.features += PROJECT_REMOVAL_COUNT
         fake.connect()
         val machine =
             MachineSessions(
@@ -106,10 +108,26 @@ class ProjectRemovalTest {
         assertEquals(1L, dialog.shown?.terminals)
         assertTrue(fake.params("projects.remove").isEmpty())
 
-        val gate = fake.hold("projects.remove")
-        fake.holdDirectory = true
+        val preview = fake.hold("projects.removal")
         projects.count(dialog, connection, remove = true)
         testScheduler.runCurrent()
+        fake.change(FakeMachine.session("u"))
+        testScheduler.runCurrent()
+        preview.complete(Unit)
+        testScheduler.runCurrent()
+        assertTrue(fake.params("projects.remove").isEmpty())
+        assertEquals(3L, dialog.shown?.sessions)
+
+        val finalCount = fake.hold("projects.removal")
+        val gate = fake.hold("projects.remove")
+        projects.count(dialog, connection, remove = true)
+        testScheduler.runCurrent()
+        fake.change(FakeMachine.session("u"))
+        testScheduler.runCurrent()
+        fake.holdDirectory = true
+        finalCount.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive(3), fake.params("projects.remove").single()["sessions"])
         assertTrue(dialog.removing)
         projects.closeRemoval()
         assertEquals(dialog, projects.removal)

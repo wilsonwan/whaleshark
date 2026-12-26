@@ -963,13 +963,17 @@ export class Sessions implements ToolSessions {
     this.#continues.schedule();
   }
 
+  #refuseProjectRemoval(project: string): void {
+    if (this.#removing.has(project))
+      throw new MethodError(errorCode.sessionBusy, "The folder is being removed");
+  }
+
   checkProject(id: string) {
     const project = this.#options.projects.get(id);
     if (!project) {
       throw new MethodError(errorCode.notFound, `No folder has the id ${quote(id, 200)}`);
     }
-    if (this.#removing.has(id))
-      throw new MethodError(errorCode.sessionBusy, "The folder is being removed");
+    this.#refuseProjectRemoval(id);
     return project;
   }
 
@@ -3248,6 +3252,7 @@ export class Sessions implements ToolSessions {
   /** Makes a session that goes on from the answer to a message, in the same folder. */
   copySession({ session, item }: ParsedParams<"sessions.copy">): Result<"sessions.copy"> {
     const live = this.#get(session);
+    this.#refuseProjectRemoval(live.record.project);
     this.#refuseClaim(session);
     this.#refuseWorktree(live);
     this.#checkCap();

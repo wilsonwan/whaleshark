@@ -797,7 +797,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     Removes the project. It and its sessions leave the UI through a change. The value lists the
     worktrees kept on disk because they hold unsaved work.
   */
-  removeProject: (id: string) => Promise<Outcome<KeptWorktrees>>;
+  removeProject: (id: string, sessions?: number) => Promise<Outcome<KeptWorktrees>>;
 
   /** The new values reach the UI through a change. */
   updateSettings: (...args: [...T, change: SettingsChange]) => Promise<Outcome<void>>;

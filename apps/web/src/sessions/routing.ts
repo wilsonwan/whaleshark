@@ -221,7 +221,7 @@ export function routed(
       entity(id, (s, key) => s.setProjectVariables(key, env, changed)),
     setProjectSecret: (id, ...args) => entity(id, (s, key) => s.setProjectSecret(key, ...args)),
     projectRemoval: (id) => entity(id, (s, key) => s.projectRemoval(key)),
-    removeProject: (id) => entity(id, (s, key) => s.removeProject(key)),
+    removeProject: (id, sessions) => entity(id, (s, key) => s.removeProject(key, sessions)),
     timelinePosition(whole, boundary) {
       const parsed = splitId(whole);
       return parsed

@@ -45,6 +45,7 @@ import {
   head,
   heldPresence,
   hook,
+  inProject,
   makeCreating,
   open,
   remoteWithClone,
@@ -63,6 +64,26 @@ import {
 vi.setConfig({ testTimeout: 120_000 });
 
 useWorktreeScene();
+
+test("project removal refuses a session added after confirmation", async () => {
+  const scene = await open();
+  const id = scene.project;
+  const { sessions } = await scene.call("projects.removal", { id });
+  const added = await inProject(scene);
+  const confirmed = { id, sessions };
+  expect(await failure(scene.call("projects.remove", confirmed))).toMatchObject({
+    code: errorCode.changed,
+  });
+  expect(await scene.data(added)).toBeDefined();
+});
+
+test("project removal counts sessions started while checking worktrees", async () => {
+  const scene = await open();
+  await scene.start({ branch: "first" });
+  const preview = scene.call("projects.removal", { id: scene.project });
+  await inProject(scene);
+  expect((await preview).sessions).toBe(2);
+});
 
 function missingError(folder: string) {
   return {

@@ -633,7 +633,7 @@ class SessionExamplesTest {
                     p.str("name"),
                     p["key"]?.jsonPrimitive?.content?.let(Base64.getDecoder()::decode),
                 )
-            "projects.remove" -> removeProject(p.str("id"))
+            "projects.remove" -> removeProject(p.str("id"), p["sessions"]?.jsonPrimitive?.long)
             "projects.icon" ->
                 if (p["types"] != JsonArray(projectIconTypes.map(::JsonPrimitive))) null
                 else projectIcon(p.str("project"), p["version"]?.jsonPrimitive?.content)

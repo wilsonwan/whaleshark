@@ -64,13 +64,31 @@ internal class RemovalDialog(val id: String, val epoch: String) {
         get() = removing || inBatch
 
     var error by mutableStateOf<String?>(null)
-    var counted: Map<String, Long>? = null
+    var counted: Map<String, RemovalSession>? = null
 }
 
-private fun DirectorySnapshot.sessionsOf(project: String) =
-    entities.values
-        .filter { (it.data as? EntityData.Session)?.project == project }
-        .associate { it.id to it.seq }
+internal data class RemovalSession(
+    val state: SessionState,
+    val held: Boolean,
+    val archivedAt: Long?,
+    val worktree: WorktreeState?,
+)
+
+private fun DirectorySnapshot.sessionsOf(project: String) = buildMap {
+    for (entity in entities.values) {
+        val session = entity.data as? EntityData.Session ?: continue
+        if (session.project == project)
+            put(
+                entity.id,
+                RemovalSession(
+                    session.state,
+                    session.hold != null,
+                    session.archivedAt,
+                    session.worktree,
+                ),
+            )
+    }
+}
 
 internal fun SessionResult.Failure.projectMessage() = if (replyLost) displayMessage() else message
 
@@ -335,7 +353,9 @@ internal class MachineProjects(private val machine: MachineSessions) {
         if (previous != null && previous != fresh) dialog.changed = true
         if (!remove || previous != fresh) return null
         return machine.actions.write(connection) {
-            if (current(dialog)) removeProject(dialog.id) else null
+            if (current(dialog) && dialog.counted == directory.sessionsOf(dialog.id))
+                removeProject(dialog.id, fresh.sessions)
+            else null
         }
     }
 

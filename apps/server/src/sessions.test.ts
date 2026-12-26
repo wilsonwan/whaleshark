@@ -116,6 +116,26 @@ describe("starting and sending", () => {
     });
   });
 
+  test("a completed message cannot be copied while its folder is being removed", async () => {
+    const { sessions, running, report } = setup({ copies: true });
+    const session = await running();
+    report({ type: "reference", reference: "conversation" });
+    report({ type: "turn-ended", outcome: "done" });
+    const { points } = await sessions.sessionPoints({ session });
+    expect(points[0]?.copy).toBe(true);
+    const active = await running();
+    const stopping = sessions.stopProject(projectId, [session, active]);
+    try {
+      expect(refusalOf(() => sessions.copySession({ session, item: points[0]!.item }))).toEqual({
+        code: "session_busy",
+        message: "The folder is being removed",
+      });
+    } finally {
+      report({ type: "turn-ended", outcome: "done" });
+      await stopping;
+    }
+  });
+
   test.each(["start", "queue", "steer"] as const)(
     "a quote keeps the answer with the sent message, outside the agent input (%s)",
     async (delivery) => {

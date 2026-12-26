@@ -86,6 +86,37 @@ class UploadDraftTest {
     }
 
     @Test
+    fun aRefusedPasteSurvivesUndoingGoBack() = runTest {
+        open()
+        val key = DraftKey("test", "s")
+        val returned = "message 3"
+        machine.drafts.giveBack(key, Draft(returned), undoable = true)
+        val long = "x".repeat(5001)
+        val gate = fake.hold("attachments.upload")
+        fake.failNext("attachments.upload", "internal", "full")
+        input.type(TextFieldValue(returned + long, TextRange(returned.length + long.length)))
+        testScheduler.runCurrent()
+        assertEquals(long, input.draft.chips.single().pasted)
+        machine.drafts.takeBack(key)
+        assertEquals("", input.draft.text)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(long, input.draft.text)
+        assertTrue(input.draft.chips.isEmpty())
+    }
+
+    @Test
+    fun aPasteOutsideTheDraftReturnsAtTheCurrentCaret() = runTest {
+        open()
+        val long = "x".repeat(5001)
+        input.change(TextFieldValue("ab", TextRange(1)))
+        input.type(TextFieldValue("a${long}b", TextRange(1 + long.length)))
+        input.putIn(input.draft.chips.single(), TextRange(3))
+        assertEquals("a${long}b", input.draft.text)
+        assertTrue(input.draft.chips.isEmpty())
+    }
+
+    @Test
     fun aRefusedPasteFollowsEditsWithoutReplacingNewWords() = runTest {
         open()
         val long = "x".repeat(5001)
@@ -103,7 +134,7 @@ class UploadDraftTest {
     }
 
     @Test
-    fun aRefusedPasteWithAnInvalidRangeStaysAvailable() = runTest {
+    fun aRefusedPasteWithAnInvalidRangeReturnsAtTheCaret() = runTest {
         open()
         val paste = "x".repeat(5001)
         val gate = fake.hold("attachments.upload")
@@ -115,10 +146,8 @@ class UploadDraftTest {
         chip.pasteRange = TextRange(1, 3)
         gate.complete(Unit)
         testScheduler.runCurrent()
-        assertEquals("ab", input.draft.text)
-        assertEquals(paste, input.draft.chips.single().pasted)
-        input.putIn(chip)
         assertEquals("ab$paste", input.draft.text)
+        assertTrue(input.draft.chips.isEmpty())
     }
 
     @Test

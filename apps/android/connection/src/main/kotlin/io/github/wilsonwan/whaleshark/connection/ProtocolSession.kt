@@ -64,6 +64,7 @@ import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_PLACES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_RELOCATION
+import io.github.wilsonwan.whaleshark.protocol.PROJECT_REMOVAL_COUNT
 import io.github.wilsonwan.whaleshark.protocol.PROOFS
 import io.github.wilsonwan.whaleshark.protocol.PUT_ON_GITHUB
 import io.github.wilsonwan.whaleshark.protocol.PageRead
@@ -218,6 +219,7 @@ internal class ProtocolSession(
             PROJECT_PLACES,
             PROJECT_RELOCATION,
             PROJECT_CHOICES,
+            PROJECT_REMOVAL_COUNT,
             FOLDER_COMMANDS,
             FOLDER_PINS,
             SavedSettings.FEATURE,
