@@ -130,6 +130,11 @@ const refusal = (reason: Refusal["reason"], bytes?: number): Refusal => ({
   reason,
   message: problems[reason] + (bytes === undefined ? "" : ` The move needs ${bytes} bytes.`),
 });
+const recovering = {
+  state: "refused",
+  reason: "busy",
+  message: "This computer is recovering session moves. Try again shortly.",
+} as const;
 const unavailable = () =>
   new MethodError(
     errorCode.unsupported,
@@ -257,7 +262,7 @@ export class ComputerMoves {
   #refusal(
     session: string,
   ): Extract<Result<"sessions.inspectMove">, { state: "refused" }> | undefined {
-    if (!this.ready()) throw unavailable();
+    if (!this.ready()) return recovering;
     if (this.#atLimit()) return { state: "refused", reason: "busy", message: problems.busy };
     if (this.#options.guest(session))
       return {
@@ -269,7 +274,7 @@ export class ComputerMoves {
   }
 
   async #expect(offer: MoveOffer): Promise<Result<"sessions.expectMove">> {
-    if (!this.ready()) throw unavailable();
+    if (!this.ready()) return recovering;
     const { links, project, packing, clock, choose } = this.#options;
     const { computer, bytes, code, wanted } = offer;
     const source = links.source(computer);

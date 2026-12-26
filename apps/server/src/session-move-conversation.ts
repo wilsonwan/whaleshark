@@ -165,7 +165,13 @@ export const member = z.object({
   pages: safeCount().max(maxPagesPerSession),
 });
 export const roster = z.array(member).min(1).max(maxSessions);
-export const queued = z.object({ entry: queueEntrySchema, links: quoteLinksSchema.optional() });
+export const queued = z.object({
+  entry: queueEntrySchema,
+  origin: z
+    .object({ session: entityIdSchema, ceiling: permissionModeSchema, hops: safeCount() })
+    .optional(),
+  links: quoteLinksSchema.optional(),
+});
 export const event = z.object({
   item: z.looseObject({ kind: z.string() }).transform((raw, ctx) => {
     const item = timelineItemSchema.parse(raw);
@@ -246,7 +252,7 @@ export async function conversation(
     contents.issues += member.issues;
   }
   check(contents.items <= 100_000);
-  writer.record({ version: 1, members });
+  writer.record({ version: contents.queued ? 2 : 1, members });
   async function send(attachment: Attachment) {
     if (seen.has(attachment.id)) return;
     seen.add(attachment.id);
@@ -277,6 +283,7 @@ export async function conversation(
       const files = attachments.ofEntry(id, entry.id).map(publicAttachment);
       writer.record({
         entry: queueEntrySchema.parse({ ...entry, attachments: files }),
+        origin: entry.origin,
         links: store.queueLinks(id, entry.id),
       });
       for (const file of files) await send(file);

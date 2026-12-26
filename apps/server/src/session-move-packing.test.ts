@@ -19,7 +19,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { AttachmentStore } from "./attachments/store.ts";
 import { addMoveFamily, seedMoveSession, checkMoveFamily } from "./test-move-family.ts";
 import { LinkStore } from "./link-store.ts";
-import { timelineItemSchema } from "@whaleshark/protocol";
+import { subagentWord, awaySessionId, timelineItemSchema } from "@whaleshark/protocol";
 import * as disk from "./full-disk.ts";
 import { gitRunner } from "./git-run.ts";
 import {
@@ -33,6 +33,7 @@ import {
 import type { IncomingMove, MovePackingOptions } from "./session-move-pack.ts";
 import { SessionMovePacking } from "./session-move-packing.ts";
 import { SessionStore } from "./session-store.ts";
+import { setup } from "./sessions-test-support.ts";
 import { memoryDatabase } from "./test-connection.ts";
 import { systemSessionClock } from "./timeline.ts";
 
@@ -174,9 +175,9 @@ test("without code uses the remote default and keeps no reference, usage or earl
   a.db.exec(
     "INSERT INTO usage (session_id,project_id,agent,turn_seq,at,input,output,cache_read,cache_write) VALUES ('first','p','fake',1,1,10,20,0,0)",
   );
-  git(env, source, "switch", "-c", "new");
-  write(source, "file", "later");
-  commitAll(env, source);
+  git(env, target, "switch", "-c", "new");
+  write(target, "file", "later");
+  commitAll(env, target);
   const packed = await sender.pack(session, false, []);
   const move = offer(packed.bytes, false);
   move.ceiling = "ask";
@@ -709,9 +710,162 @@ test("checkout permissions respect the umask", async () => {
     expect(statSync(join(folder, path)).mode & 0o777).toBe(mode & ~process.umask());
 });
 
-test.each(["missing", "unknown"])("uses local HEAD when the remote default is %s", async (kind) => {
-  if (kind === "missing") git(env, target, "remote", "remove", "origin");
-  else git(env, target, "remote", "set-head", "origin", "-d");
+test.each(["main", "-d"])(
+  "without code follows a changed default with cached remote HEAD %s",
+  async (cached) => {
+    git(env, source, "switch", "-c", "trunk");
+    write(source, "file", "on trunk");
+    commitAll(env, source);
+    git(env, target, "fetch", "origin");
+    git(env, target, "remote", "set-head", "origin", cached);
+    const tree = (await roundTrip(false)).worktree!;
+    expect(readFileSync(join(tree.folder, "file"), "utf8")).toBe("on trunk");
+    expect(new SessionStore(b.db).worktree(tree.id)?.base).toMatchObject({ branch: "trunk" });
+  },
+);
+
+test("without code refuses an unknown remote default instead of using a feature branch", async () => {
+  git(env, target, "remote", "set-url", "origin", join(root, "missing"));
+  git(env, target, "switch", "-c", "feature");
+  write(target, "file", "unrelated");
+  commitAll(env, target);
+  await expect(roundTrip(false)).rejects.toThrow("default branch");
+  expect(git(env, target, "branch", "--list", "session")).toBe("");
+});
+
+test("without code checks out the destination's submodules uninitialized", async () => {
+  write(source, ".gitmodules", '[submodule "lib"]\n path = lib\n url = ./lib\n');
+  git(env, source, "add", ".gitmodules");
+  git(
+    env,
+    source,
+    "update-index",
+    "--add",
+    "--cacheinfo",
+    "160000",
+    git(env, source, "rev-parse", "HEAD").trim(),
+    "lib",
+  );
+  git(env, source, "commit", "-qm", "submodule");
+  git(env, target, "fetch", "origin");
+  await expect(sender.look(session)).resolves.toMatchObject({
+    repository: { problem: expect.stringContaining("submodules") },
+  });
+  const folder = (await roundTrip(false)).worktree!.folder;
+  expect(readFileSync(join(folder, ".gitmodules"), "utf8")).toContain("lib");
+  expect(git(env, folder, "ls-files", "-s", "lib")).toContain("160000");
+  expect(git(env, folder, "status", "--porcelain")).toBe("");
+});
+
+test("without code isolates an empty destination from uncommitted files", async () => {
+  const empty = join(root, "empty");
+  const original = join(root, "original");
+  initRepository(env, original);
+  a.projectFolder = () => original;
+  initRepository(env, empty);
+  b.projectFolder = () => empty;
+  b.db.prepare("UPDATE projects SET path=?").run(empty);
+  write(empty, "private", "leave alone");
+  const tree = (await roundTrip(false)).worktree!;
+  expect(tree.folder).not.toBe(empty);
+  expect(existsSync(join(tree.folder, "private"))).toBe(false);
+  expect(git(env, tree.folder, "branch", "--show-current").trim()).toBe(tree.branch);
+  expect(readFileSync(join(empty, "private"), "utf8")).toBe("leave alone");
+  expect(git(env, empty, "rev-list", "--all", "--count")).toBe("0\n");
+});
+
+test("a conversation without queued messages still uses the original format", async () => {
+  const data = await buffer((await sender.pack(session, false, [])).stream);
+  expect(JSON.parse(data.toString("utf8", 4, 4 + data.readUInt32BE()))).toMatchObject({
+    version: 1,
+  });
+  await receiver.receive(offer(data.length, false), pieces(data));
+  expect(await receiver.finish("ticket-id")).toBeTruthy();
+});
+
+test("an older receiver cannot accept a queue and discard the sender", async () => {
+  addMoveFamily(a, "p");
+  a.db.exec("UPDATE queue_entries SET sender='child',ceiling='ask',hops=1");
+  const data = await buffer((await sender.pack(session, false, [])).stream);
+  expect(JSON.parse(data.toString("utf8", 4, 4 + data.readUInt32BE()))).toMatchObject({
+    version: 2,
+  });
+});
+
+test("an older sender's queue cannot silently arrive as personal messages", async () => {
+  new SessionStore(a.db).appendEntry(session, {
+    id: "next",
+    text: "check this",
+    kind: "follow-up",
+    at: 1,
+  });
+  const data = await buffer((await sender.pack(session, false, [])).stream);
+  const end = 4 + data.readUInt32BE();
+  const header = data.toString("utf8", 4, end).replace('"version":2', '"version":1');
+  const old = seal(Buffer.concat([frame(JSON.parse(header)), data.subarray(end, -32)]));
+  await expect(receiver.receive(offer(old.length, false), pieces(old))).rejects.toThrow("queue");
+  expect(new SessionStore(b.db).sessions()).toEqual([]);
+});
+
+test.each(["ended its turn: done.", "is waiting for an answer to question q1."])(
+  "a moved subagent message stays recognizable: %s",
+  async (rest) => {
+    addMoveFamily(a, "p");
+    const text = 'Subagent "Helper" (child) ' + rest + " See (child) for details.";
+    const from = { session: "child" };
+    new SessionStore(a.db).appendEntry(session, {
+      id: "report",
+      kind: "follow-up",
+      text,
+      at: 2,
+      origin: { ...from, ceiling: "ask", hops: 1 },
+    });
+    const record = await roundTrip(false);
+    const entry = setup({ db: b.db }).sessions.queue({ session: record.id }).entries[1]!;
+    expect(subagentWord(entry)).toEqual(subagentWord({ text, from }));
+    expect(entry.text).toContain("See (child) for details.");
+  },
+);
+
+test("held messages still show the moved child and the sender left behind", async () => {
+  addMoveFamily(a, "p");
+  for (const db of [a.db, b.db])
+    db.exec(
+      "INSERT INTO sessions(id,project_id,agent,title,state,created,last_activity,seq) VALUES('other','p','fake','Other','idle',1,2,0)",
+    );
+  const distant = awaySessionId({ role: "from", computer: randomUUID(), session: "third" });
+  a.db.exec(
+    "UPDATE timeline_items SET body=json_set(body,'$.from',json_object('session','other')) WHERE id='msg'",
+  );
+  for (const id of ["child", "other", distant])
+    new SessionStore(a.db).appendEntry(session, {
+      id: randomUUID(),
+      kind: "follow-up",
+      text: "check " + id,
+      at: 2,
+      origin: { session: id, ceiling: "ask", hops: 2 },
+    });
+  const record = await roundTrip(false);
+  const store = new SessionStore(b.db);
+  const child = store.runChild(record.id, "run");
+  const away = awaySessionId({ role: "from", computer, session: "other" });
+  expect(JSON.parse(store.item(record.id, "msg")!.body)).toMatchObject({ from: { session: away } });
+  const entries = setup({ db: b.db }).sessions.queue({ session: record.id }).entries;
+  expect(entries.slice(1)).toMatchObject([
+    { from: { session: child } },
+    { from: { session: away } },
+    { from: { session: distant } },
+  ]);
+  expect(store.queue(record.id).slice(1)).toMatchObject(
+    [child, away, distant].map((session) => ({
+      kind: "held",
+      origin: { session, ceiling: "ask", hops: 2 },
+    })),
+  );
+});
+
+test("uses local HEAD when there is no remote", async () => {
+  git(env, target, "remote", "remove", "origin");
   write(target, "file", "local");
   commitAll(env, target);
   expect(readFileSync(join((await roundTrip(false)).worktree!.folder, "file"), "utf8")).toBe(
