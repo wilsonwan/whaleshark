@@ -2,7 +2,7 @@ import { markWords } from "../test/selection";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { commandById } from "../commands";
-import { agentWith, allCapabilities } from "../test/agents";
+import { agentWith, allCapabilities, createAgentSource, deferred } from "../test/agents";
 import {
   createMockGitSource,
   createMockSource,
@@ -12,10 +12,10 @@ import {
   renderApp,
 } from "../test/app";
 import { openSession } from "../test/git";
-import { hour, project, session, T0 } from "../test/sessions";
+import { hour, project, session, T0, useFakeClock } from "../test/sessions";
 import { toolItem, userItem } from "../test/timeline";
-import type { TimelineItem } from "../timeline";
-import { ok } from "../sessions";
+import { messageTime, type TimelineItem } from "../timeline";
+import { failed, ok } from "../sessions";
 import { placeFor } from "./SummaryPage";
 
 const todoTool = (todos: { content: string; status: string }[]) =>
@@ -178,7 +178,8 @@ test("Details in the menu of the session brings the card back", async () => {
 test("the button hides the card for every session, warns while the context is nearly full, and the choice is kept", async () => {
   const { user } = start({ context: { used: 80, limit: 100 } }, undefined, [session("s2")]);
   await openSession("s1");
-  await within(card()!).findByRole("button", { name: "Context: 80% used" });
+  const context = await within(card()!).findByRole("button", { name: "Context: 80% used" });
+  expect(context.textContent).toContain("80% used");
   expect(toggle().getAttribute("aria-pressed")).toBe("true");
   expect(toggle().getAttribute("aria-description")).toBeNull();
   await user.click(toggle());
@@ -192,7 +193,7 @@ test("the button hides the card for every session, warns while the context is ne
   expect(newSessionView()).toBeNull();
 });
 
-test("the tightest limit of the agent shows what is left, and opens Usage", async () => {
+function showLimits(percentUsed: number | null, resetsAt: number | null, delay?: Promise<void>) {
   const source = createMockSource({
     projects: [project("p1")],
     sessions: [session("s1", { agent: "claudecode" })],
@@ -200,8 +201,9 @@ test("the tightest limit of the agent shows what is left, and opens Usage", asyn
   vi.spyOn(source, "listAgents").mockResolvedValue(
     ok([agentWith("claudecode", { ...allCapabilities, limits: true })]),
   );
-  vi.spyOn(source, "usageLimits").mockResolvedValue(
-    ok({
+  vi.spyOn(source, "usageLimits").mockImplementation(async () => {
+    await delay;
+    return ok({
       agents: [
         {
           agent: "claudecode",
@@ -217,23 +219,166 @@ test("the tightest limit of the agent shows what is left, and opens Usage", asyn
                 id: "week",
                 label: "Week",
                 scope: null,
-                percentUsed: 90.5,
-                resetsAt: Date.now() + hour,
+                percentUsed,
+                resetsAt,
                 lengthMs: 604_800_000,
+              },
+              {
+                id: "session",
+                label: "Session",
+                scope: null,
+                percentUsed: percentUsed === null ? null : 40,
+                resetsAt: T0 + 2 * hour,
+                lengthMs: 18_000_000,
+              },
+              {
+                id: "other",
+                label: "Other",
+                scope: "Fable",
+                percentUsed: 100,
+                resetsAt: null,
+                lengthMs: null,
+              },
+              {
+                id: "old",
+                label: "Old",
+                scope: null,
+                percentUsed: 99,
+                resetsAt: T0,
+                lengthMs: null,
+              },
+              {
+                id: "extra",
+                label: "Extra",
+                scope: null,
+                percentUsed: null,
+                resetsAt: null,
+                lengthMs: null,
               },
             ],
           },
         },
       ],
-    }),
-  );
-  const { user } = renderApp({ source });
+    });
+  });
+  return { ...renderApp({ source }), source };
+}
+
+test("the low meter gives the reset beside the figure and opens all the windows and the way to Usage", async () => {
+  useFakeClock();
+  const { user } = showLimits(90.5, T0 + hour);
   await openSession("s1");
-  const limit = await within(card()!).findByRole("button", { name: /^Week/ });
-  expect(limit.textContent).toBe("Week 9.5% left");
+  const limit = await within(card()!).findByRole("button", { name: "Week 9.5% left" });
+  const reset = `Resets at ${messageTime(T0 + hour, T0)} (in 1h)`;
+  expect(limit.textContent).toContain(reset);
+  expect(limit.getAttribute("title")).toBe(reset);
   expect(limit.querySelector('[data-tone="warning"]')).toBeTruthy();
+  limit.focus();
+  await user.keyboard("{Enter}");
+  const popup = () => screen.getByRole("dialog", { name: "Limits" });
+  const rows = within(popup()).getAllByRole("listitem");
+  const row = (name: string) => within(rows.find((item) => within(item).queryByText(name))!);
+  expect(row("Weekly · All models").getByText("9.5% left")).toBeTruthy();
+  expect(row("Weekly · All models").getByText(reset)).toBeTruthy();
+  expect(row("5h").getByText("60% left")).toBeTruthy();
+  expect(row("5h").getByText(`Resets at ${messageTime(T0 + 2 * hour, T0)} (in 2h)`)).toBeTruthy();
+  expect(row("Fable · Other").getByText("0% left")).toBeTruthy();
+  expect(row("Fable · Other").getByText("Reset time not known")).toBeTruthy();
+  expect(row("Old").getByText("Reset time passed")).toBeTruthy();
+  expect(row("Old").queryByText(/% left/)).toBeNull();
+  expect(row("Extra").getByText("Reset time not known")).toBeTruthy();
+  expect(row("Extra").queryByText(/% left/)).toBeNull();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(limit));
   await user.click(limit);
+  await user.click(within(popup()).getByRole("button", { name: "Usage" }));
   expect(currentView(getHistory())).toEqual({ kind: "usage" });
+  const figures = await screen.findByRole("group", { name: "Usage figures" });
+  expect(within(figures).getByRole("button", { pressed: true }).textContent).toBe("Limits");
+});
+
+test("limits with only reset times can still be opened without a warning", async () => {
+  useFakeClock();
+  const { user } = showLimits(null, T0 + hour);
+  await openSession("s1");
+  const button = await within(card()!).findByRole("button", { name: "Limits" });
+  expect(button.querySelector("[data-share]")).toBeNull();
+  await user.click(button);
+  const popup = within(screen.getByRole("dialog", { name: "Limits" }));
+  expect(popup.getByText(`Resets at ${messageTime(T0 + hour, T0)} (in 1h)`)).toBeTruthy();
+  expect(popup.getByText(`Resets at ${messageTime(T0 + 2 * hour, T0)} (in 2h)`)).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await user.click(toggle());
+  expect(toggle().getAttribute("aria-description")).toBeNull();
+});
+
+test.each([14.9, 15])(
+  "with %s percent left the missing time is visible only below the warning boundary",
+  async (left) => {
+    useFakeClock();
+    showLimits(100 - left, null);
+    await openSession("s1");
+    const limit = await within(card()!).findByRole("button", { name: `Week ${left}% left` });
+    expect(limit.textContent?.includes("Reset time not known")).toBe(left < 15);
+  },
+);
+
+test("Undo uses the session wait even when the tightest account limit resets sooner", async () => {
+  useFakeClock();
+  const reading = deferred<void>();
+  const { user, source } = showLimits(100, T0 + hour, reading.promise);
+  const waiting = session("s1", {
+    agent: "claudecode",
+    limitWait: { action: "continue", resetsAt: T0 + 2 * hour },
+  });
+  act(() => source.put({ sessions: [waiting] }));
+  await openSession("s1");
+  const summary = within(card()!);
+  const undo = summary.getByRole("button", { name: "Undo" });
+  await user.hover(undo);
+  const position = summary.getAllByRole("button").indexOf(undo);
+  await act(async () => reading.resolve());
+  const meter = await summary.findByRole("button", { name: "Week 0% left" });
+  expect(summary.getAllByRole("button")[position]).toBe(undo);
+  expect(meter.textContent).toContain(messageTime(T0 + hour, T0));
+  expect(summary.getByText(/goes on by itself/).textContent).toContain(
+    messageTime(T0 + 2 * hour, T0),
+  );
+  await user.click(summary.getByRole("button", { name: "Undo" }));
+  expect(summary.queryByText(/goes on by itself/)).toBeNull();
+  expect(summary.getByRole("button", { name: "Week 0% left" })).toBe(meter);
+});
+
+test("a scheduled session has its own time and Undo even without account readings", async () => {
+  useFakeClock();
+  const { user, source } = start({ limitWait: { action: "continue", resetsAt: T0 + hour } });
+  const undo = vi.spyOn(source, "goOn").mockResolvedValueOnce(failed("Try later"));
+  await openSession("s1");
+  const summary = within(card()!);
+  const words = `This session goes on by itself after the reset at ${messageTime(T0 + hour, T0)}.`;
+  expect(summary.getByText(words)).toBeTruthy();
+  const button = summary.getByRole("button", { name: "Undo" });
+  await user.click(button);
+  expect(undo).toHaveBeenCalledWith("s1", false);
+  expect(summary.getByRole("alert").textContent).toBe("Try later");
+  await user.click(button);
+  await waitFor(() => expect(summary.queryByText(words)).toBeNull());
+  expect(summary.queryByRole("button", { name: "Undo" })).toBeNull();
+});
+
+test("without go-on support a reported continuation is read-only and snooze makes no promise", async () => {
+  const source = createAgentSource({
+    features: [],
+    sessions: [session("s1", { limitWait: { action: "continue", resetsAt: null } })],
+  });
+  renderApp({ source });
+  await openSession("s1");
+  expect(card()!.textContent).toContain("This session goes on by itself after the reset.");
+  expect(within(card()!).queryByRole("button", { name: "Undo" })).toBeNull();
+  act(() =>
+    source.put({ sessions: [session("s1", { limitWait: { action: "snooze", resetsAt: T0 } })] }),
+  );
+  expect(card()!.textContent).not.toContain("goes on");
 });
 
 test("in a page with no room the button opens the same over the page, the menu holds the messages, and the card goes beside the text where it fits", async () => {

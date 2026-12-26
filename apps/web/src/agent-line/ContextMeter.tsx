@@ -51,7 +51,7 @@ export function ContextMeter({ session }: { session: Session }) {
           name="Context"
           share={ringShare(context)}
           tone={contextLevel(context)}
-          figure={`${percent}%`}
+          figure={`${percent}% used`}
         />
       }
     >
