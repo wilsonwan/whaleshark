@@ -151,6 +151,33 @@ test("leaving the header title alone preserves a rename from another device", as
   expect(await main().findByText("New")).toBeTruthy();
 });
 
+test("a conflicting rename survives leaving the header", async () => {
+  const { user, source } = await start();
+  act(() => source.put({ sessions: [session("b")] }));
+  await choose(user, "Rename");
+  await main().findByRole("textbox", { name: "Session title" });
+  await user.keyboard("Mine");
+  act(() => source.put({ sessions: [session("a", { title: "Theirs" })] }));
+  await user.click(screen.getByRole("button", { name: /^Session b,/ }));
+  await user.click(screen.getByRole("button", { name: /^Theirs,/ }));
+  await choose(user, "Rename");
+  expect(
+    ((await main().findByRole("textbox", { name: "Session title" })) as HTMLInputElement).value,
+  ).toBe("Mine");
+});
+
+test("a conflicting rename keeps the typed title in the header", async () => {
+  const { user, source } = await start();
+  await choose(user, "Rename");
+  await main().findByRole("textbox", { name: "Session title" });
+  await user.keyboard("Mine");
+  act(() => source.put({ sessions: [session("a", { title: "Theirs" })] }));
+  await user.keyboard("{Enter}");
+  expect(main().getByDisplayValue("Mine")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(main().getByText("Theirs")).toBeTruthy();
+});
+
 test("Rename turns the title in the header into a field, and focus returns to the menu", async () => {
   const { user, source } = await start();
   const rename = vi.spyOn(source, "rename");

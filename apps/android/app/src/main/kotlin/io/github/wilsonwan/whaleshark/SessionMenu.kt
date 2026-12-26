@@ -228,8 +228,24 @@ internal fun SessionMenu(
                         }
                     }
                 }
-            MenuStep.RENAME ->
-                Rename(original.session.title, enabled) { submit(RowAction.RENAME, it) }
+            MenuStep.RENAME -> {
+                val before = rememberSaveable { original.session.title }
+                var conflict by rememberSaveable { mutableStateOf(false) }
+                val changed = conflict || before != row.session.title
+                if (changed) Text("The session name has changed.")
+                Rename(before, enabled && !changed) { title ->
+                    if (target != null)
+                        actions?.choose(
+                            target,
+                            RowAction.RENAME,
+                            title,
+                            inside = inside != null,
+                            expected = before,
+                        ) {
+                            if (target.renameConflict) conflict = true else dismiss()
+                        }
+                }
+            }
             MenuStep.SNOOZE ->
                 Rows {
                     val time = rememberTimeWords()

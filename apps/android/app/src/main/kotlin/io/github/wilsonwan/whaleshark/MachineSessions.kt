@@ -321,6 +321,7 @@ internal class MachineSessions(
                     newSession.lastProject = row.project
                     drafts.belongsTo(DraftKey(machineId, id), Origin(row.project))
                 }
+                rowActions.dismissReplacedSnooze(snapshot)
                 drafts.dropDeleted(machineId, snapshot)
                 if (id != null && row != null) selectedProject = id to row.project
                 else if (id != null && selectedProject?.first == id)

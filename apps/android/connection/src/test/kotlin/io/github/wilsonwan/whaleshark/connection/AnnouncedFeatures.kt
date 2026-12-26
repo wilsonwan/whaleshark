@@ -56,6 +56,7 @@ internal val announcedFeatures =
         "guarded-edits",
         "quote-places",
         "keep-runs",
+        "checked-session-actions",
         "manual-wake",
         "suggest-name",
         "delete-session",

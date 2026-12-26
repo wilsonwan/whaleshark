@@ -11,6 +11,7 @@ import io.github.wilsonwan.whaleshark.protocol.BUILD_FILES
 import io.github.wilsonwan.whaleshark.protocol.CANCEL_UPLOAD
 import io.github.wilsonwan.whaleshark.protocol.CHANGED_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.CHANGE_NOTICES
+import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.COMPUTER_USE
 import io.github.wilsonwan.whaleshark.protocol.CONVERSATION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.CallException
@@ -219,6 +220,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         GUARDED_EDITS,
         QUOTE_PLACES,
         KEEP_RUNS,
+        CHECKED_SESSION_ACTIONS,
         MANUAL_WAKE,
         SUGGEST_NAME,
         DELETE_SESSION,

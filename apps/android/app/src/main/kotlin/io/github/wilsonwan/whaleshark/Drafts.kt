@@ -599,18 +599,21 @@ internal class Drafts(
         (if (failed) warnings else notes)[key] = why
     }
 
-    /**
-     * Drops the drafts of deleted sessions. A session goes only with its project, so one that is
-     * unlisted while its project is listed is an archived one.
-     */
     fun dropDeleted(machine: String, directory: DirectorySnapshot) {
         if (directory.cursor == null) return
+        val deleted =
+            directory.entities.values.firstNotNullOfOrNull {
+                (it.data as? EntityData.Machine)?.deletedSession
+            }
         for (key in entries.keys + asides.keys + later.keys) {
-            val session = key.session ?: continue
-            val project = origins[key]?.project ?: continue
+            val session = key.session?.removePrefix(SIDE_CHAT_PREFIX) ?: continue
+            val project = origins[key]?.project
             if (key.machine != machine || protected(key) || directory.session(session) != null)
                 continue
-            if (EntityKey("project", project) !in directory.entities) {
+            if (
+                session == deleted ||
+                    project != null && EntityKey("project", project) !in directory.entities
+            ) {
                 later.remove(key)
                 dropAside(key)
                 this[key] = Draft()

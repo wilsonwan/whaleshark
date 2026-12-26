@@ -18,7 +18,7 @@ import { CSPProvider } from "@base-ui/react/csp-provider";
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore, useState } from "react";
 import { useGlobalShortcuts } from "./commands/keyboard";
 import { forgetBoxes, OfferedPrompt, sendUnsent, useFinishBeforeClosing } from "./composer";
-import { dropMissingDrafts, followDrafts, machineOf } from "./composer/drafts";
+import { dropSessionDrafts, dropMissingDrafts, followDrafts, machineOf } from "./composer/drafts";
 import { SetupProvider } from "./connection";
 import { startupDesktop, type Desktop } from "./desktop/desktop";
 import { dropMissingCommitDrafts } from "./git/drafts";
@@ -88,6 +88,12 @@ function useAppNotice(
     const sessionsOf = new Map<string, ReadonlySet<string>>();
     const drop = (change?: SourceChange) => {
       const state = source.getState();
+      for (const session of change?.deletedSessions ?? []) {
+        const machine = source.forMachine
+          ? splitId(session)?.machine
+          : machineOf(source.getConnection());
+        if (machine) dropSessionDrafts(machine, session);
+      }
       const ids = new Set(state?.sessions.map((session) => session.id));
       const view = currentView(getHistory());
       const shown = view.kind === "session" ? view.id : undefined;

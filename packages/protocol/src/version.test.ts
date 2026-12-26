@@ -118,6 +118,7 @@ describe("compatibility", () => {
       "guarded-edits",
       "quote-places",
       "keep-runs",
+      "checked-session-actions",
       "manual-wake",
       "suggest-name",
       "session-move",

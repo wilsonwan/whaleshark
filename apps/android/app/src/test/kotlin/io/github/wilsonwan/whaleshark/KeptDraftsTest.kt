@@ -679,6 +679,16 @@ class KeptDraftsTest {
             "keep",
             drafts[key].text,
         )
+        val snapshot = fake.directory.snapshot.value
+        val machine =
+            Entity("machine", 1, EntityData.Machine("office", deletedSession = archived.session))
+        drafts.dropDeleted(
+            "office",
+            snapshot.copy(entities = snapshot.entities + (machine.key to machine)),
+        )
+        assertTrue(drafts[archived].empty)
+        assertTrue(drafts.kept(archived).isEmpty())
+        assertEquals("keep", drafts[inSession].text)
     }
 
     @Test

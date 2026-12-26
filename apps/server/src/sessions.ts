@@ -2086,6 +2086,8 @@ export class Sessions implements ToolSessions {
     this.checkComputerMove(params.session);
     const live = this.#get(params.session);
     const { until } = params;
+    if (params.expected !== undefined && params.expected !== live.record.snoozedUntil)
+      throw new MethodError(errorCode.sessionBusy, "The snooze has changed.");
     if (until === null) {
       if (live.record.snoozedUntil !== null) this.#change(live, { snoozedUntil: null });
       return {};

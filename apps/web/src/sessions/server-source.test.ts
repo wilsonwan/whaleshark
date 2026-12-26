@@ -418,7 +418,7 @@ test("a deletion on another client drops just that session and its archive count
   ]);
   expect(source.getState()?.sessions.map((row) => row.id)).toEqual(["s2"]);
   expect(listener).toHaveBeenCalledWith(
-    expect.objectContaining({ removedSessions: ["s1"], archivedCount: 0 }),
+    expect.objectContaining({ removedSessions: ["s1"], deletedSessions: ["s1"], archivedCount: 0 }),
   );
 });
 

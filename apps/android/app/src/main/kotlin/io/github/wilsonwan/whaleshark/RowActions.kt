@@ -131,6 +131,7 @@ internal class RowTarget(
         }
 
     var used = false
+    var renameConflict = false
 }
 
 /** What was just done to a session. [inside] says that it was done from the open session. */
@@ -141,6 +142,7 @@ internal class JustDone(
     val inside: Boolean,
     val suggested: String?,
     val snoozed: List<SessionRow>,
+    val until: Long?,
 )
 
 /** What takes this action back, for the actions that offer it. */
@@ -187,6 +189,13 @@ internal class RowActions(
     var done by mutableStateOf<JustDone?>(null)
         private set
 
+    fun dismissReplacedSnooze(directory: DirectorySnapshot) {
+        val last = done ?: return
+        if (last.action != RowAction.SNOOZE) return
+        val session = directory.session(last.row.id)?.data as? EntityData.Session
+        if (session?.snoozedUntil != last.until) dismissDone()
+    }
+
     fun dismissDone() {
         done = null
     }
@@ -203,6 +212,7 @@ internal class RowActions(
             back,
             title = last.row.session.title,
             expected = last.suggested,
+            until = last.until,
             undoing = last,
         )
     }
@@ -228,10 +238,15 @@ internal class RowActions(
             if (session.section(time) != target.section) return false
             if (action !in row.choices(target.section, target)) return false
             return when (action) {
+                RowAction.DELETE ->
+                    session.archivedAt == target.row.session.archivedAt &&
+                        session.title == target.row.session.title
+                RowAction.WAKE -> undoing == null || session.snoozedUntil == until
                 RowAction.ARCHIVE -> !session.running
-                RowAction.RENAME ->
-                    session.title == (expected ?: target.row.session.title) &&
-                        sessionTitle(title) != null
+                RowAction.RENAME -> {
+                    target.renameConflict = session.title != (expected ?: target.row.session.title)
+                    !target.renameConflict && sessionTitle(title) != null
+                }
                 RowAction.SUGGEST -> session.title == target.row.session.title
                 RowAction.SNOOZE ->
                     if (until == UNTIL_WOKEN) target.manualWake
@@ -246,6 +261,7 @@ internal class RowActions(
             finished(false)
             return
         }
+        val checked = CHECKED_SESSION_ACTIONS in target.connection.features
         target.used = true
         pending[id] = Unit
         if (action == RowAction.UNREAD) machine.reads.cancelOpening(id)
@@ -267,7 +283,9 @@ internal class RowActions(
                                 rename(
                                     id,
                                     title,
-                                    expected ?: sessionTitle(target.row.session.title),
+                                    (expected ?: target.row.session.title).takeIf {
+                                        sessionTitle(it) == it || checked && it.isEmpty()
+                                    },
                                 )
                             RowAction.SUGGEST -> suggest(id, target.row.session.title)
                             RowAction.READ -> markRead(id)
@@ -290,7 +308,12 @@ internal class RowActions(
                                 for (row in undoing?.snoozed.orEmpty()) {
                                     val wake = row.session.snoozedUntil ?: continue
                                     if (wake <= now()) continue
-                                    val reply = snooze(row.id, wake)
+                                    val current =
+                                        machine.link.directory.snapshot.value.session(row.id)?.data
+                                            as? EntityData.Session ?: continue
+                                    if (current.snoozedUntil != null) continue
+                                    val reply =
+                                        send(snoozeSession(row.id, wake, checking = checked))
                                     if (reply is SessionResult.Failure) {
                                         attempted = RowAction.SNOOZE
                                         affected = row
@@ -300,10 +323,13 @@ internal class RowActions(
                                 failure ?: restored
                             }
                             RowAction.DELETE -> send(deleteSession(id))
-                            RowAction.WAKE -> snooze(id, null)
+                            RowAction.WAKE ->
+                                send(snoozeSession(id, null, undoing?.until?.takeIf { checked }))
                         }
                     }
                 if (result is SessionResult.Failure) {
+                    if (action == RowAction.RENAME && result.code == "session_busy")
+                        target.renameConflict = true
                     failedAction = attempted
                     val verb =
                         if (attempted == RowAction.WAKE) "wake" else attempted.label.lowercase()
@@ -321,7 +347,15 @@ internal class RowActions(
                             suggested != target.row.session.title
                     )
                         done =
-                            JustDone(target.row, target.epoch, action, inside, suggested, snoozed)
+                            JustDone(
+                                target.row,
+                                target.epoch,
+                                action,
+                                inside,
+                                suggested,
+                                snoozed,
+                                until,
+                            )
                     else if (done?.row?.id == id) done = null
                 }
             } finally {
