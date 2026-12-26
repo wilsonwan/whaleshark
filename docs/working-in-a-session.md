@@ -199,6 +199,10 @@ Choose **Commits** to see the commits since the base branch, 50 at a time, with 
 appearing at the top as the agent works. Pick one to see what it changed, compared with its first
 parent for a merge.
 
+On the desktop, press **Ctrl+F** (**Cmd+F** on Mac) in **Changes** to find words in all the listed
+diffs, even in folded files. Choose **Match case** to use capitals as typed, press **Return** or
+**Shift+Return** to go forwards or back, and **Escape** to close.
+
 In a changed line, the words that changed stand out. When you have read a file, mark it as **Seen**: it
 folds, and it opens again by itself when it changes. These marks stay on the device you set them on.
 

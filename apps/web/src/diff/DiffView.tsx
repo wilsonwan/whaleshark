@@ -109,10 +109,10 @@ interface Block {
   rows: Row[];
 }
 
-/** The rows of the first `limit` lines, in blocks, and the widest line number among them. */
-export function diffBlocks(hunks: readonly Hunk[], limit: number) {
+/** The rows of up to `limit` lines after `skip`, in blocks, and the widest line number among them. */
+export function diffBlocks(hunks: readonly Hunk[], limit: number, skip = 0) {
   const blocks: Block[] = [];
-  let shown = 0;
+  let shown = -skip;
   let widest = 0;
   for (const [hunkIndex, hunk] of hunks.entries()) {
     if (shown >= limit) break;
@@ -123,16 +123,15 @@ export function diffBlocks(hunks: readonly Hunk[], limit: number) {
     for (const [at, line] of hunk.lines.entries()) {
       if (shown >= limit) break;
       if (!known) {
-        rows.push({ ...line, at });
-        shown++;
+        if (shown++ >= 0) rows.push({ ...line, at });
         continue;
       }
       const oldLine = line.kind === "added" ? undefined : old++;
       const newLine = line.kind === "removed" ? undefined : next++;
+      if (shown++ < 0) continue;
       const number = newLine ?? oldLine!;
       widest = Math.max(widest, number);
       rows.push({ ...line, at, number, oldLine, newLine });
-      shown++;
     }
     for (let start = 0; start < rows.length; start += blockSize) {
       blocks.push({
@@ -314,38 +313,64 @@ const wordFill: Record<DiffLineKind, string> = {
 };
 
 /** The parts of a line in order. A changed one is plain, as its fill is too strong for the colours of code. */
-function partsOf(text: string, tokens: readonly CodeToken[], words: readonly Range[]) {
-  const parts: { text: string; className?: string; isChanged?: true }[] = [];
+function partsOf(tokens: readonly CodeToken[], words: readonly Range[]) {
+  const parts: { from: number; to: number; className?: string; isChanged?: true }[] = [];
   let start = 0;
   for (const { content, className } of tokens) {
     const end = start + content.length;
     let at = start;
     for (const [from, to] of words) {
       if (to <= at || from >= end) continue;
-      if (from > at) parts.push({ text: text.slice(at, from), className });
-      if (from >= start) parts.push({ text: text.slice(from, to), isChanged: true });
+      if (from > at) parts.push({ from: at, to: from, className });
+      if (from >= start) parts.push({ from, to, isChanged: true });
       at = Math.min(end, to);
     }
-    if (at < end) parts.push({ text: text.slice(at, end), className });
+    if (at < end) parts.push({ from: at, to: end, className });
     start = end;
   }
   return parts;
 }
 
+export interface DiffMatch {
+  /** The row across all hunks, from zero. */
+  offset: number;
+  hunk: number;
+  row: number;
+  start: number;
+  end: number;
+}
+
+function MatchedCode({ text, match }: { text: string; match: DiffMatch }) {
+  const mark = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    mark.current?.scrollIntoView?.({ block: "center", inline: "center" });
+  }, [match]);
+  return (
+    <mark ref={mark} className="rounded-sm bg-accent text-accent-fg">
+      <Revealed text={text.slice(match.start, match.end)} />
+    </mark>
+  );
+}
+
 function Code({
+  match,
   row,
   tokens,
   words,
 }: {
+  match?: DiffMatch;
   row: Row;
   tokens: CodeToken[] | undefined;
   words: readonly Range[] | undefined;
 }) {
   const drawn = drawnTokens(tokens, row.text);
-  if (!drawn && !words?.length) return <Revealed text={row.text} />;
-  return partsOf(row.text, drawn ?? [{ content: row.text, className: "" }], words ?? []).map(
-    ({ text, className, isChanged }, index) =>
-      isChanged ? (
+  if (!match && !drawn && !words?.length) return <Revealed text={row.text} />;
+  const parts = partsOf(drawn ?? [{ content: row.text, className: "" }], words ?? []);
+  const render = (start: number, end: number) =>
+    parts.map(({ from, to, className, isChanged }, index) => {
+      if (to <= start || from >= end) return null;
+      const text = row.text.slice(Math.max(start, from), Math.min(end, to));
+      return isChanged ? (
         <span key={index} data-changed="" className={cx("rounded-sm", wordFill[row.kind])}>
           <Revealed text={text} />
         </span>
@@ -355,7 +380,15 @@ function Code({
         </span>
       ) : (
         <Revealed key={index} text={text} />
-      ),
+      );
+    });
+  if (!match) return render(0, row.text.length);
+  return (
+    <>
+      {render(0, match.start)}
+      <MatchedCode text={row.text} match={match} />
+      {render(match.end, row.text.length)}
+    </>
   );
 }
 
@@ -368,6 +401,7 @@ const useWords = (block: Block, seen: boolean) =>
   }, [block, seen]);
 
 const DiffBlock = memo(function DiffBlock({
+  match,
   block,
   lang,
   gutter,
@@ -377,6 +411,7 @@ const DiffBlock = memo(function DiffBlock({
   wrap,
 }: {
   annotations?: Annotations;
+  match?: DiffMatch;
   comments?: LineComments;
   select?: SelectLine;
   wrap: boolean;
@@ -434,7 +469,12 @@ const DiffBlock = memo(function DiffBlock({
                   wrap ? "min-w-0 wrap-break-word whitespace-pre-wrap" : "whitespace-pre",
                 )}
               >
-                <Code row={row} tokens={tokens?.[index]} words={words?.[index]} />
+                <Code
+                  match={match?.row === row.at ? match : undefined}
+                  row={row}
+                  tokens={tokens?.[index]}
+                  words={words?.[index]}
+                />
               </span>
             </div>
             {annotations?.(row.oldLine, row.newLine)}
@@ -447,6 +487,7 @@ const DiffBlock = memo(function DiffBlock({
 });
 
 function SplitSide({
+  match,
   row,
   line,
   tokens,
@@ -458,6 +499,7 @@ function SplitSide({
   comments,
 }: {
   hunk: number;
+  match?: DiffMatch;
   comments?: LineComments;
   row: Row | undefined;
   line: number | undefined;
@@ -493,19 +535,21 @@ function SplitSide({
           wrap ? "min-w-0 wrap-break-word whitespace-pre-wrap" : "overflow-hidden whitespace-pre",
         )}
       >
-        <Code row={row} tokens={tokens} words={words} />
+        <Code match={match} row={row} tokens={tokens} words={words} />
       </span>
     </div>
   );
 }
 
 const SplitBlock = memo(function SplitBlock({
+  match,
   block,
   lang,
   gutter,
   wrap,
   comments,
 }: {
+  match?: DiffMatch;
   comments?: LineComments;
   block: Block;
   lang: string | null;
@@ -532,6 +576,13 @@ const SplitBlock = memo(function SplitBlock({
                   key={side}
                   hunk={block.hunkIndex}
                   comments={comments}
+                  match={
+                    side === "old" && row?.kind === "context"
+                      ? undefined
+                      : match?.row === row?.at
+                        ? match
+                        : undefined
+                  }
                   row={row}
                   line={side === "old" ? row?.oldLine : row?.newLine}
                   tokens={at === undefined ? undefined : tokens?.[at]}
@@ -558,6 +609,7 @@ const SplitBlock = memo(function SplitBlock({
 const lines = (value: number) => (value === 1 ? "line" : "lines");
 
 export const DiffView = memo(function DiffView({
+  match,
   path,
   hunks,
   linesOmitted = 0,
@@ -569,6 +621,7 @@ export const DiffView = memo(function DiffView({
   split = false,
 }: {
   annotations?: Annotations;
+  match?: DiffMatch;
   comments?: LineComments;
   /** Shows the old and new lines in two columns. Line selection and annotations are left out. */
   split?: boolean;
@@ -603,7 +656,8 @@ export const DiffView = memo(function DiffView({
     });
   };
   const keepInPlace = useKeepInPlace();
-  const [expanded, setExpanded] = useState(full);
+  const [moreShown, setExpanded] = useState(full);
+  const expanded = moreShown || (match !== undefined && match.offset >= initialLines);
   const scroller = useRef<HTMLDivElement>(null);
   const showMore = () => {
     keepInPlace(() => setExpanded(true));
@@ -611,14 +665,18 @@ export const DiffView = memo(function DiffView({
   };
   const total = useMemo(() => diffLength(hunks), [hunks]);
   const limit = expanded ? diffLineLimit : initialLines;
-  const { blocks, widest } = useMemo(() => diffBlocks(hunks, limit), [hunks, limit]);
+  const skip = match ? Math.floor(match.offset / diffLineLimit) * diffLineLimit : 0;
+  const { blocks, widest } = useMemo(() => diffBlocks(hunks, limit, skip), [hunks, limit, skip]);
   const lang = useMemo(() => languageForPath(path), [path]);
   const gutter = gutterWidth(widest);
   const more = Math.min(total, diffLineLimit) - initialLines;
-  const hidden = Math.max(0, total - diffLineLimit) + linesOmitted;
+  const hidden = Math.max(0, total - skip - diffLineLimit) + linesOmitted;
 
   return (
     <div className="min-w-0">
+      {skip > 0 ? (
+        <p className="px-3 py-1 text-small text-muted">{count(skip)} lines not shown</p>
+      ) : null}
       <div
         ref={scroller}
         role="region"
@@ -631,6 +689,7 @@ export const DiffView = memo(function DiffView({
             split ? (
               <SplitBlock
                 key={block.key}
+                match={match?.hunk === block.hunkIndex ? match : undefined}
                 block={block}
                 lang={lang}
                 gutter={gutter}
@@ -640,6 +699,7 @@ export const DiffView = memo(function DiffView({
             ) : (
               <DiffBlock
                 key={block.key}
+                match={match?.hunk === block.hunkIndex ? match : undefined}
                 block={block}
                 lang={lang}
                 gutter={gutter}

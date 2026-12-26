@@ -90,3 +90,19 @@ test("long lines wrap at first, and turning that off is remembered", async () =>
   await leave();
   expect(wrap((await show()).panel).getAttribute("aria-pressed")).toBe("false");
 });
+
+test("Find keeps focus when it opens a file with an unfinished comment", async () => {
+  const { user, show } = await startWithEdits();
+  const { panel, file } = await show();
+  await user.click(within(file).getByRole("button", { name: "Comment on line 1" }));
+  await user.keyboard("Draft");
+  await user.click(within(file).getByRole("button", { expanded: true }));
+  await user.keyboard("{Control>}f{/Control}new{Enter}");
+  const input = within(panel).getByRole<HTMLInputElement>("textbox", { name: "Find in changes" });
+  expect(document.activeElement).toBe(input);
+  expect(input.value).toBe("new");
+  expect(within(file).getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).value).toBe(
+    "Draft",
+  );
+  expect(within(panel).queryByRole("button", { name: "Send 1 comment" })).toBeNull();
+});

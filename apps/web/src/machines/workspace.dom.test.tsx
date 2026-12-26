@@ -1,6 +1,8 @@
 import { writeSavedSetting } from "../saved-settings";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi, beforeEach, describe } from "vite-plus/test";
+import { showToolsTab } from "../shell";
+import { toolItem } from "../test/timeline";
 import { resetOverlays } from "../shell/overlays";
 import { toggleBottom } from "../layout/layout";
 import { draftFor, getDraft, resetDrafts, setDraft } from "../composer/drafts";
@@ -283,6 +285,47 @@ test("an offline message lost before the timeline catches up stays uncertain", a
   await act(async () => b.subscribed(1, { epoch: "e", seq: 1, reset: false, entities: [] }));
   expect(send).toHaveBeenCalledOnce();
   expect(screen.queryByText("May not have arrived")).toBeTruthy();
+});
+
+test("Find in Changes is available in the sample workspace", async () => {
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  await machinesConnected(workspace.source, 2);
+  await user.click(row("local/s07")!);
+  act(() => showToolsTab("changes"));
+  await user.click(await screen.findByRole("button", { name: "Collapse all" }));
+  await user.keyboard("{Control>}f{/Control}");
+  expect(document.activeElement).toBe(screen.getByLabelText("Find in changes"));
+});
+
+test("Find in Changes uses the other computer's edits", async () => {
+  const { user, a, b } = await desktopApp();
+  await user.click(row(key)!);
+  act(() => showToolsTab("changes"));
+  await waitFor(() => expect(b.waiting()).toContain("timeline.subscribe"));
+  expect(a.waiting()).not.toContain("timeline.subscribe");
+  const item = toolItem(1, {
+    kind: "edit",
+    changes: [
+      {
+        path: "remote.txt",
+        change: "added",
+        binary: false,
+        hunks: [{ oldStart: 0, newStart: 1, lines: [{ kind: "added", text: "from there" }] }],
+      },
+    ],
+  });
+  await act(async () =>
+    b.replyTo(
+      "timeline.subscribe",
+      result({ epoch: "e", seq: 1, reset: true, items: [item], older: false }),
+    ),
+  );
+  const panel = within(await screen.findByRole("tabpanel"));
+  await user.click(panel.getByRole("button", { name: "Collapse all" }));
+  await user.keyboard("{Control>}f{/Control}there");
+  await panel.findByText("1 of 1");
+  expect(panel.getByText("there", { selector: "mark" })).toBeTruthy();
 });
 
 test("what is sent while a link is lost waits on the device and goes out once it is back, and retirement prunes its history and draft", async () => {

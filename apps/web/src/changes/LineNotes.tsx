@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { DiffView, type Hunk, type LineComments } from "../diff";
+import { CurrentMatch } from "./Find";
 import { Button } from "../ui/Button";
 import { cx, fieldLook } from "../ui/classes";
 import {
@@ -37,6 +38,7 @@ function Waiting({ comment, comments }: { comment: LineComment; comments: Sessio
 function Editor({ open, comments }: { open: OpenComment; comments: SessionComments }) {
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
+    if (document.activeElement?.hasAttribute("data-changes-find")) return;
     const element = field.current;
     element?.focus();
     element?.setSelectionRange(element.value.length, element.value.length);
@@ -100,6 +102,7 @@ export function CommentedDiffs({
   wrap: boolean;
   split: boolean;
 }) {
+  const match = useContext(CurrentMatch);
   const { waiting, open } = useFileComments(comments, path);
   const lines = useMemo(() => {
     const all = changes.map((change) => change.hunks ?? []);
@@ -132,6 +135,7 @@ export function CommentedDiffs({
         change.hunks ? (
           <DiffView
             key={index}
+            match={match?.change === index ? match : undefined}
             path={file}
             hunks={change.hunks}
             linesOmitted={change.linesOmitted}
