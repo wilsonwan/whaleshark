@@ -23,6 +23,7 @@ data class Probe(
     /** The update that the computer has taken over and not finished. */
     val update: RunningUpdate?,
     val result: UpdateResult?,
+    val incomplete: Boolean = false,
 ) {
     /**
      * False for a version that failed here, that a person went back from, or that was cancelled.
@@ -109,7 +110,7 @@ internal fun parseProbe(text: String, name: String, release: ServerRelease?): Pr
             versions.add(ServerVersion.parse(value) ?: return null)
         } else {
             if (
-                key !in required ||
+                (key !in required && key != "incomplete") ||
                     key in fields ||
                     (key !in ofUpdates &&
                         (value.encodeToByteArray().size > 256 ||
@@ -120,7 +121,8 @@ internal fun parseProbe(text: String, name: String, release: ServerRelease?): Pr
             fields[key] = value
         }
     }
-    if (fields.keys != required) return null
+    val incomplete = fields.remove("incomplete")
+    if (fields.keys != required || incomplete != null && incomplete != "yes") return null
     val os = fields.getValue("os")
     val arch = fields.getValue("arch")
     val libc = fields.getValue("libc")
@@ -136,7 +138,8 @@ internal fun parseProbe(text: String, name: String, release: ServerRelease?): Pr
     val link = fields.getValue("current")
     val current = if (link == "none") null else ServerVersion.parse(link) ?: return null
     if (
-        manager !in listOf("yes", "no") ||
+        incomplete != null && current == null ||
+            manager !in listOf("yes", "no") ||
             service !in listOf("yes", "no") ||
             linger !in listOf("yes", "no", "unknown") ||
             fetch !in listOf("curl", "wget", "none") ||
@@ -181,5 +184,6 @@ internal fun parseProbe(text: String, name: String, release: ServerRelease?): Pr
         service == "yes",
         RunningUpdate.parse(fields.getValue("update")),
         UpdateResult.parse(fields.getValue("result")),
+        incomplete != null,
     )
 }

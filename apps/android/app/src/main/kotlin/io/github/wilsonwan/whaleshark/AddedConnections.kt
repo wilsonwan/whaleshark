@@ -75,7 +75,13 @@ private fun next(attach: VerifiedAttach?, setup: SetupState, progress: Progress)
     val state = attach?.state
     if (state is MachineState.Connected) return Next.Connected
     if ((state as? MachineState.NotInstalled)?.reason != NotInstalledReason.Missing) return null
-    if (setup !is SetupState.Ready || !setup.canInstall || setup.replaces) return null
+    if (
+        setup !is SetupState.Ready ||
+            !setup.canInstall ||
+            setup.replaces ||
+            setup.facts.current != null
+    )
+        return null
     if (progress.action != null && progress.result == null) return null
     return Next.Install(setup, attach)
 }

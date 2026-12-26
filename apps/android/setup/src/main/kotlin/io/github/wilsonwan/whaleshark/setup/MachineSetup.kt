@@ -97,6 +97,7 @@ internal constructor(
                             attempt === machine.currentAttach &&
                             (attempt.state is MachineState.NotInstalled ||
                                 attempt.state is MachineState.Incompatible ||
+                                attempt.state.failedStart() && active == null ||
                                 attempt.state is MachineState.Connected &&
                                     reading?.facts?.let { it.current == null } == true)
                     )
@@ -290,6 +291,8 @@ internal constructor(
                 val offer = state.value as? SetupState.Ready
                 if (action == Action.ROLLBACK && (plan == null || shown?.reviewed !== plan))
                     return Outcome.Failure(REVIEW)
+                if (shown?.status == Status.REPAIR && shown.attempt !== offer?.attempt)
+                    return Outcome.Failure(CHANGED)
                 if (shown != null && shown.reading !== offer?.reading)
                     return Outcome.Failure(CHANGED)
                 if (
@@ -431,6 +434,8 @@ internal constructor(
             val attempt = machine.currentAttach
             if (attempt != null && !target.sameTarget(attempt.target)) refuse(LOST)
             if (attempt == null && machine.isUnverified) refuse(LOST)
+            if (offer?.status == Status.REPAIR && machine.state.value is MachineState.NeedsPerson)
+                refuse(LOST)
         }
 
         private suspend fun <T> open(
@@ -627,12 +632,17 @@ internal constructor(
         private fun validate(shown: SetupState.Ready, facts: Probe, waking: Boolean = false) {
             checkTarget(shown.target)
             val attempt = machine.currentAttach
-            val link = attempt?.state
+            val link =
+                if (shown.status == Status.REPAIR && machine.state.value is MachineState.Connecting)
+                    shown.attempt?.state
+                else attempt?.state
             val status = facts.status(link, carried)
             if (confirmed && attempt !== shown.attempt) refuse(CHANGED)
             if (
                 status != shown.status ||
                     facts.cpu != shown.facts.cpu ||
+                    facts.incomplete != shown.facts.incomplete ||
+                    action == Action.INSTALL && facts.update != null ||
                     facts.current?.text != shown.facts.current?.text ||
                     action == Action.INSTALL && facts.service != shown.facts.service ||
                     link.tooOld() != confirmed
@@ -685,7 +695,8 @@ internal constructor(
                             .value()
                 if (!now || (!installing && !confirmed && idle.status(target) == Idle.BUSY))
                     return@open stage
-                validate(shown, facts, saved != null)
+                val latest = if (shown.status == Status.REPAIR) inspect() else facts
+                validate(shown, latest, saved != null)
                 val needsIdle =
                     !confirmed &&
                         (!installing ||
@@ -702,7 +713,7 @@ internal constructor(
                     }
                 val installed =
                     installChecked(stage, stamp, ifStopped = installing && !needsIdle) {
-                        validate(shown, facts, saved != null)
+                        validate(shown, latest, saved != null)
                     }
                 if (installed) null else stage
             }

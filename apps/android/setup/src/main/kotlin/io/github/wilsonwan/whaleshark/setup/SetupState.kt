@@ -32,6 +32,7 @@ enum class Status {
     NEWER,
     MISSING_TOOLS,
     NOT_INSTALLED,
+    REPAIR,
     OLDER,
     CURRENT,
 }
@@ -68,7 +69,7 @@ sealed interface SetupState {
             get() = confirmation != null
 
         val canInstall
-            get() = status == Status.NOT_INSTALLED && carried != null
+            get() = carried != null && (status == Status.NOT_INSTALLED || status == Status.REPAIR)
 
         val canUpdate
             get() = status == Status.OLDER && carried != null
@@ -151,6 +152,9 @@ internal fun MachineState?.updatesTo(carried: ServerVersion, there: Probe?) =
     there?.isNewerThan(carried, this) != true &&
         (running()?.let { it < carried } == true || tooOld())
 
+internal fun MachineState?.failedStart() =
+    this is MachineState.NotRunning || this is MachineState.Failed
+
 internal fun Probe.status(state: MachineState?, carried: ServerVersion?): Status? =
     when {
         unsupported != null -> Status.UNSUPPORTED
@@ -158,6 +162,15 @@ internal fun Probe.status(state: MachineState?, carried: ServerVersion?): Status
         carried != null && isNewerThan(carried, state) -> Status.NEWER
         missing != null -> Status.MISSING_TOOLS
         state.tooOld() -> Status.OLDER
+        carried != null &&
+            update == null &&
+            (state is MachineState.NotRunning ||
+                state is MachineState.NotInstalled ||
+                state is MachineState.Failed &&
+                    (state.programExited ||
+                        incomplete ||
+                        result?.outcome == UpdateResult.Outcome.FAILED)) &&
+            current != null -> Status.REPAIR
         current == null -> Status.NOT_INSTALLED
         carried == null -> null
         current < carried -> Status.OLDER
@@ -184,6 +197,16 @@ internal fun Probe.message(
             }
         }
         Status.MISSING_TOOLS -> "Missing tools. $missing"
+        Status.REPAIR -> {
+            val problem =
+                when {
+                    result?.outcome == UpdateResult.Outcome.FAILED ->
+                        "The last server update on $name failed."
+                    incomplete -> "Some server files on $name are missing or damaged."
+                    else -> "The server on $name could not start."
+                }
+            "$problem Repair installs server ${carried?.text} and keeps your folders and sessions."
+        }
         Status.NOT_INSTALLED -> "Not installed"
         Status.OLDER -> "Older"
         Status.CURRENT -> "Current"

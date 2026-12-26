@@ -79,7 +79,21 @@ const publication = `claimPublication() {
 
 const recoverPublication =
   publication +
-  `needsRecovery() {
+  `abandonedInstall() {
+  running && [ "$target" = ".update-$id" ] && [ "\${#id}" = 12 ] &&
+    [ "$(cat "$job/state" 2>/dev/null)" = install ] || return 1
+  status=$(systemctl --user show --property=ActiveState,Job "$unit" 2>/dev/null) || return 1
+  [ "$status" = ActiveState=inactive ] || [ "$status" = ActiveState=failed ]
+}
+if abandonedInstall; then (
+  changed() { exit 0; }
+  claimPublication "probe-$$"
+  before=$id
+  abandonedInstall && [ "$id" = "$before" ] || exit 0
+  echo "failed $version The update stopped during installation." > "$claim.result" &&
+    mv -fT "$claim.result" "$program/.update-result" && rm -f -- "$link"
+); fi
+needsRecovery() {
   enabled=
   running && [ "$target" = ".update-$id" ] && [ "\${#id}" = 12 ] &&
     [ "$(cat "$job/state" 2>/dev/null)" = download ] || return 1
@@ -166,8 +180,7 @@ for dir in "$program"/[0-9]*; do
 done
 `;
 
-export const probeScript = probe + "exit 0";
-export const desktopProbeScript =
+export const probeScript =
   probe +
   `d=$program/current
 if [ -L "$d" ] && { [ ! -f "$d/node" ] || [ ! -x "$d/node" ] || [ ! -f "$d/lib/main.js" ] || [ ! -r "$d/lib/main.js" ]; }; then echo incomplete=yes; fi

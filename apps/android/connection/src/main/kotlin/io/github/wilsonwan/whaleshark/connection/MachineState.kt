@@ -47,7 +47,11 @@ sealed interface MachineState {
     data class Incompatible(val server: AppInfo, val protocol: Long) : MachineState
 
     /** [message] is at most [MAX_MESSAGE_LENGTH] characters. */
-    data class Failed(val message: String, val nextAttemptAt: Long) : MachineState
+    data class Failed(
+        val message: String,
+        val nextAttemptAt: Long,
+        val programExited: Boolean = false,
+    ) : MachineState
 }
 
 /** Whether every session there goes on by itself after an update of the server. */

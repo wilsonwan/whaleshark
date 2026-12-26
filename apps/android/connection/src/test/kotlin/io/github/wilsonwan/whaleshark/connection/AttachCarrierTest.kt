@@ -149,12 +149,15 @@ class AttachCarrierTest {
             )
             val errors = "first-error-5\nno such \u001bfile-77\r\n \n".toByteArray()
             assertEquals(
-                AttachResult.Failed("no such ?file-77"),
+                AttachResult.Failed("no such ?file-77", programExited = true),
                 failure(behaviour = scripted(line = null, stderr = errors, exit = 1)),
             )
             assertFalse(phone.log.text().contains("file-77"))
             assertEquals(
-                AttachResult.Failed("Workbench ended the command without answering."),
+                AttachResult.Failed(
+                    "Workbench ended the command without answering.",
+                    programExited = true,
+                ),
                 failure(behaviour = scripted(line = null, exit = 1)),
             )
         }
@@ -163,7 +166,7 @@ class AttachCarrierTest {
     fun aFailureMessageIsAtMost300Characters() =
         runBlocking<Unit> {
             assertEquals(
-                AttachResult.Failed("e".repeat(300)),
+                AttachResult.Failed("e".repeat(300), programExited = true),
                 failure(
                     behaviour =
                         scripted(

@@ -185,7 +185,7 @@ internal fun stepAdvice(result: HelpResult, entry: MachineEntry): String {
             when (failure) {
                 AttachResult.NotRunning ->
                     said(ConnectionRefusal.STOPPED) +
-                        " Start it from the connection page, or run the desktop app on the computer."
+                        " Open the connection page and choose Repair server."
                 is AttachResult.Failed -> failure.message
                 else -> "The server did not answer."
             }

@@ -333,16 +333,17 @@ internal fun ConnectionPage(
     val panel = machine.server
     val connected = state is MachineState.Connected
     val installs = machine.installs()
+    val repair = panel?.view()?.repair == true && state !is MachineState.NeedsPerson
     val showsServer =
         panel != null &&
-            (installs || state.needsServerCard() || !connected && machine.installFailed())
+            (installs || repair || state.needsServerCard() || !connected && machine.installFailed())
     Page(machine.name, back, Modifier.testTag("connection"), icon = machine.icon) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                 Arrangement.spacedBy(6.dp),
             ) {
-                if (!installs) {
+                if (!installs && !repair) {
                     if (refusal == null) ConnectionStatus(state)
                     else RefusalText(machine.name, machine.entry.user, refusal, state, keys)
                 }
@@ -352,7 +353,7 @@ internal fun ConnectionPage(
                     machine.updateStage().let {
                         it is UpdateStage.Waiting || it is UpdateStage.Updating
                     }
-                if (refusal != null && !installs && !goesOn)
+                if (refusal != null && !installs && !repair && !goesOn)
                     when (refusal) {
                         ConnectionRefusal.HOST_KEY_CHANGED ->
                             Action(refusal.button, "review-key", look = Look.FILLED) {

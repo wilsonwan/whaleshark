@@ -61,7 +61,7 @@ sealed interface AttachResult {
             )
     }
 
-    data class Failed(val message: String) : Failure {
+    data class Failed(val message: String, val programExited: Boolean = false) : Failure {
         init {
             require(message.length <= MAX_MESSAGE_LENGTH) { "A message is too long" }
         }

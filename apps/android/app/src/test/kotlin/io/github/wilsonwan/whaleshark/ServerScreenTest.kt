@@ -1,9 +1,11 @@
 package io.github.wilsonwan.whaleshark
 
 import android.content.ClipboardManager
+import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -15,6 +17,7 @@ import io.github.wilsonwan.whaleshark.sessions.MachineLink
 import io.github.wilsonwan.whaleshark.setup.*
 import io.github.wilsonwan.whaleshark.setup.Action as Operation
 import io.github.wilsonwan.whaleshark.setup.Status as ServerStatus
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +27,8 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNativeHardwareRenderer
 import org.robolectric.shadows.ShadowNetworkCapabilities
 
 private val connectedServer =
@@ -180,6 +185,49 @@ class ServerScreenTest : ShellFixture() {
         openSavedMachine()
         if (rows) openSettings("connections")
         return panel
+    }
+
+    @Test
+    @Config(qualifiers = "+notnight", shadows = [ShadowNativeHardwareRenderer::class])
+    fun lightRepair() = repair("light")
+
+    @Test
+    @Config(qualifiers = "+night", shadows = [ShadowNativeHardwareRenderer::class])
+    fun darkRepair() = repair("dark")
+
+    private fun repair(theme: String) = runTest {
+        val current = offer(ServerStatus.CURRENT, replaces = true)
+        val panel = machine(missing, current)
+        card()
+        tag("server-offer").assertDoesNotExist()
+        picture("before-$theme")
+        val problem =
+            "The server on office could not start. " +
+                "Repair installs server 2.0.0 and keeps your folders and sessions."
+        panel.show(current.copy(status = ServerStatus.REPAIR, message = problem, install = true))
+        text(problem)
+        tag("server-offer").assertIsDisplayed().assertTextEquals("Repair server")
+        picture("repair-$theme")
+        tap("server-offer")
+        assertEquals(ServerCommand.INSTALL, panel.calls.last())
+        panel.report(Progress(Operation.INSTALL, Step.DOWNLOAD, canCancel = true))
+        text("Downloading")
+        picture("progress-$theme")
+        panel.report(
+            Progress(Operation.INSTALL),
+            ServerFailure("Cannot replace the service on office.", step = Step.INSTALL, exit = 5),
+        )
+        text("The service may still be running")
+        tag("server-offer").assertTextEquals("Try again")
+        picture("failed-$theme")
+    }
+
+    private fun picture(name: String) {
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        val folder = File("../../../proof")
+        folder.mkdirs()
+        val file = folder.resolve("$name.png")
+        file.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
     }
 
     private fun card() {
@@ -500,6 +548,19 @@ class ServerScreenTest : ShellFixture() {
             view(ServerFailure("lost", step = Step.INSTALL, unknown = true), none)
                 .whyNotInstalled("office"),
         )
+        val repair = offer(ServerStatus.REPAIR).copy(install = true)
+        for ((step, exit, hint) in
+            listOf(
+                Triple(Step.VERIFY, 1, "damaged"),
+                Triple(Step.UNPACK, 4, "free space"),
+                Triple(Step.INSTALL, 4, "Update Whaleshark"),
+                Triple(Step.INSTALL, 8, "Update this app"),
+                Triple(Step.INSTALL, 1, "permissions"),
+                Triple(Step.INSTALL, 255, "Reconnect"),
+            )) {
+            val failed = ServerFailure("failed", step = step, exit = exit, unknown = exit == 255)
+            assertTrue(view(failed, repair).whyNotInstalled("office").orEmpty().contains(hint))
+        }
         val full = "office needs 700 MiB free in /srv; it has 12 KiB."
         assertEquals(
             full,
@@ -513,9 +574,7 @@ class ServerScreenTest : ShellFixture() {
         for (status in listOf(ServerStatus.CURRENT, ServerStatus.OLDER)) {
             val broken = view(offer = offer(status)).copy(progress = Progress())
             assertEquals(
-                "The server’s files on office are not complete. " +
-                    "Remove the folder whaleshark/server in your data folder there, then check again. " +
-                    "The data folder is ~/.local/share, or the one that XDG_DATA_HOME names.",
+                "The server on office did not answer. Check again before installing.",
                 broken.whyNotInstalled("office"),
             )
             assertEquals(InstallNext.CHECK, broken.installNext())

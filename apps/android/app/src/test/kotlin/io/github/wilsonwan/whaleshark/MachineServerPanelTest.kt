@@ -74,6 +74,7 @@ internal class PanelPeer(
     var installed = "1.0.0"
     var installs = false
     var missing = false
+    var damaged = false
     var service = "no"
     var update = "none"
     var installExit = 255
@@ -90,7 +91,7 @@ internal class PanelPeer(
         PanelChannel(requests, answer).apply {
             if (command == ATTACH_COMMAND) {
                 if (old) finish(2)
-                else if (missing && installed == "none") {
+                else if (damaged || missing && installed == "none") {
                     stdout.send("WHALESHARK-ATTACH 1 not-installed\n".encodeToByteArray())
                     finish(0)
                 } else {
@@ -362,6 +363,20 @@ class MachineServerPanelTest : ShellFixture() {
         awaitState { panel.current().offer?.install == true && !panel.current().busy }
         compose.runOnUiThread { panel.want() }
         awaitState { machine.state.value is MachineState.Connected && !added.holds("m") }
+    }
+
+    @Test
+    fun anAddedConnectionOffersRepairWithoutAutomaticallyReplacingFiles() {
+        peer.installed = "2.0.0"
+        peer.damaged = true
+        added.add("m")
+        start(attach = true)
+        awaitState { panel.current().repair && !panel.current().busy }
+        assertEquals(InstallNext.REPAIR, panel.current().installNext())
+        assertTrue(peer.changes.isEmpty())
+        send(ServerCommand.INSTALL)
+        finished(Operation.INSTALL)
+        assertEquals(listOf("stage", "install"), peer.changes.toList())
     }
 
     @Test

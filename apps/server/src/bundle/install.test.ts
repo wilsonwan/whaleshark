@@ -292,6 +292,21 @@ describe("a bundle or a copy that fails its check", () => {
     expect(readdirSync(program()).sort()).toEqual(["0.0.1", "current"]);
   });
 
+  test("repairing a stopped server keeps the database, settings and project files", () => {
+    const source = bundle();
+    mustInstall(source);
+    const data = join(fake.context.home, ".whaleshark");
+    const project = join(fake.context.home, "work");
+    mkdirSync(data, { recursive: true });
+    mkdirSync(project);
+    const files = [join(data, "server.db"), join(data, "settings.json"), join(project, "draft")];
+    for (const file of files) writeFileSync(file, file);
+    rmSync(join(installed("0.0.1"), "lib", "main.js"));
+    mustInstall(source);
+    expect(existsSync(join(installed("0.0.1"), "lib", "main.js"))).toBe(true);
+    for (const file of files) expect(readFileSync(file, "utf8")).toBe(file);
+  });
+
   test("replacing a damaged version does not follow a link planted inside it", () => {
     const source = bundle();
     mustInstall(source);
@@ -330,10 +345,18 @@ describe("a current whose folder is missing", () => {
     expect(restarted()).toBe(true);
   });
 
-  test("another bundle is refused with code 4", () => {
-    mustInstall(bundle("0.0.1"));
-    rmSync(installed("0.0.1"), { recursive: true });
-    expect(installBundle(fake.context, bundle("0.0.2"))).toBe(exitCode.unusable);
+  test("a newer bundle repairs a missing older folder", () => {
+    mustInstall(bundle("1.2.3"));
+    rmSync(installed("1.2.3"), { recursive: true });
+    mustInstall(bundle("1.2.4"));
+    expect(target()).toBe("1.2.4");
+    expect(existsSync(join(installed("1.2.4"), "lib", "main.js"))).toBe(true);
+  });
+
+  test("a missing newer folder cannot be downgraded", () => {
+    mustInstall(bundle("0.0.2"));
+    rmSync(installed("0.0.2"), { recursive: true });
+    expect(installBundle(fake.context, bundle("0.0.1"))).toBe(exitCode.unusable);
     expect(fake.err.join("\n")).toContain("which is not a folder");
   });
 });
