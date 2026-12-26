@@ -278,8 +278,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     from && from.project === project ? (proposedBase ?? null) : undefined,
   );
   const fast = !!(choice?.fast && modelEntry?.fast);
-  const [ultraMachine, setUltraMachine] = useState<string | null>(null);
-  const ultracode = agent === "claudecode" && machine === ultraMachine;
+  const ultracode = agent === "claudecode" && !!prepared.ultracode;
   const retryInputs = useRetryInputs(
     withExcerpts(excerpts, draft),
     project,
@@ -503,7 +502,9 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                     }}
                     onPickMode={(mode) => pickMode(mode, state?.settings, chosenProject)}
                     ultracode={ultracode}
-                    toggleUltracode={() => setUltraMachine(ultracode ? null : machine)}
+                    toggleUltracode={() =>
+                      remember({ prepared: { ...prepared, ultracode: !ultracode } })
+                    }
                     disabled={starting}
                     retryAgents={reload}
                     retryModels={reloadModels}

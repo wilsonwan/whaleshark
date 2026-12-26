@@ -31,6 +31,7 @@ import io.github.wilsonwan.whaleshark.protocol.AgentPreference
 import io.github.wilsonwan.whaleshark.protocol.FavoriteModel
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import kotlinx.coroutines.launch
 
 private const val HIDDEN_ALPHA = 0.6f
 
@@ -154,14 +155,16 @@ internal fun AgentPage(
                 StartWithSheet(models, preference, { sheet = null }) { id ->
                     store.change(agent.id) { it.copy(startWith = id) }
                 }
-            ADD_SHEET ->
-                AddModelSheet(models, preference, null, { sheet = null }) { next ->
-                    store.change(agent.id) { next }
-                }
             null -> Unit
             else ->
-                AddModelSheet(models, preference, sheet, { sheet = null }) { next ->
-                    store.change(agent.id) { next }
+                AddModelSheet(
+                    models,
+                    preference,
+                    sheet?.takeUnless { it == ADD_SHEET },
+                    store,
+                    agent.id,
+                ) {
+                    sheet = null
                 }
         }
 }
@@ -425,13 +428,25 @@ private fun AddModelSheet(
     models: List<AgentModel>,
     preference: AgentPreference,
     editing: String?,
+    store: AgentPreferenceStore,
+    agent: String,
     close: () -> Unit,
-    save: (AgentPreference) -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     val existing = preference.added.find { it.id == editing }
     var id by rememberSaveable { mutableStateOf(editing.orEmpty()) }
     var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
     var refusal by remember { mutableStateOf<String?>(null) }
+    fun save(next: AgentPreference) {
+        refusal = null
+        store.change(
+            agent,
+            onSaved = { scope.launch { close() } },
+            onFailure = { refusal = it },
+        ) {
+            next
+        }
+    }
     Sheet(if (existing == null) "Add a model" else "Added model", close) {
         Column(
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -447,6 +462,7 @@ private fun AddModelSheet(
                     },
                     Modifier.fillMaxWidth().testTag("add-model-id"),
                     label = { Text("Model id") },
+                    enabled = !store.saving,
                     singleLine = true,
                 )
             } else Text(existing.id, style = MaterialTheme.typography.bodyMedium)
@@ -458,29 +474,27 @@ private fun AddModelSheet(
                 },
                 Modifier.fillMaxWidth().testTag("add-model-name"),
                 label = { Text("Name (optional)") },
+                enabled = !store.saving,
                 singleLine = true,
             )
             refusal?.let { MessageLine(it) }
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End)) {
                 if (existing != null)
-                    Action("Remove", "added-remove", look = Look.DANGER) {
-                        save(preference.removed(existing.id))
+                    Action("Remove", "added-remove", enabled = !store.saving, look = Look.DANGER) {
+                        store.change(agent) { it.removed(existing.id) }
                         close()
                     }
                 Action(
                     if (existing == null) "Add" else "Save",
                     "added-save",
+                    enabled = !store.saving,
                     look = Look.FILLED,
                 ) {
                     if (existing != null) {
                         save(preference.renamed(existing.id, name))
-                        close()
                     } else
                         when (val result = preference.adding(models, id, name)) {
-                            is Adding.Added -> {
-                                save(result.preference)
-                                close()
-                            }
+                            is Adding.Added -> save(result.preference)
                             is Adding.Refused -> refusal = result.reason
                         }
                 }

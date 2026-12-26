@@ -18,6 +18,7 @@ import {
   type SettingsPage,
 } from "../shell/overlays";
 import { leaveAgent, useAgentsPlace } from "../agents";
+import { layerVisible } from "../ui/dialog-open";
 import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { Mark, Marked } from "../ui/Mark";
@@ -92,10 +93,7 @@ function SettingsPageView({ shown, inUse }: { shown: SettingsPage; inUse: string
           ...document.querySelectorAll<HTMLElement>(
             '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-request-card]',
           ),
-        ].some(
-          (layer) =>
-            layer.style.display !== "none" && !layer.closest("[data-closed],[hidden],[inert]"),
-        )
+        ].some(layerVisible)
       )
         return;
       event.preventDefault();

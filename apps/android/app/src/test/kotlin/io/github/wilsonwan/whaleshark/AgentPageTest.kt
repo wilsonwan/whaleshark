@@ -139,6 +139,40 @@ class ModelPreferencesTest {
 
 class AgentPageTest : ShellFixture() {
     @Test
+    fun aFreshModelSheetLeavesThePreviousFailureBehind() = runTest {
+        val fake = connected(FakeMachine.settings("agentPreferences" to buildJsonObject {}))
+        tag("agent-add").performScrollTo().performClick()
+        tag("add-model-id").performTextInput("mine/two")
+        fake.failNext("settings.update", "timed_out", "Model refused.")
+        tag("added-save").performClick()
+        settle()
+        val error = hasText("Model refused.") and hasAnyAncestor(isDialog())
+        compose.onNode(error).assertExists()
+        dismissSheet("Add a model")
+        settle()
+        tag("agent-add").performScrollTo().performClick()
+        settle()
+        tag("add-model-id").assertExists()
+        compose.onNode(error).assertDoesNotExist()
+    }
+
+    @Test
+    fun aRefusedModelKeepsBothFieldsForRetry() = runTest {
+        val fake = connected(FakeMachine.settings("agentPreferences" to buildJsonObject {}))
+        tag("agent-add").performScrollTo().performClick()
+        tag("add-model-id").performTextInput("mine/two")
+        tag("add-model-name").performTextInput("Mine")
+        fake.failNext("settings.update", "timed_out", "no")
+        tag("added-save").performClick()
+        settle()
+        tag("add-model-id").assertTextContains("mine/two")
+        tag("add-model-name").assertTextContains("Mine")
+        tag("added-save").performClick()
+        settle()
+        tag("add-model-id").assertDoesNotExist()
+    }
+
+    @Test
     fun theAgentPageAndItsTypedModelStayWhileTheAgentsAreReadAgain() = runTest {
         val fake = connected(FakeMachine.settings("agentPreferences" to buildJsonObject {}))
         tag("agent-add").performScrollTo().performClick()

@@ -140,6 +140,9 @@ test("Ultracode is a Claude Code session choice", async () => {
   expect(toggle.getAttribute("aria-pressed")).toBe("true");
   await user.keyboard("{Escape}");
   await user.type(screen.getByRole("textbox", { name: "Message" }), "Hello");
+  await user.keyboard("{Control>},{/Control}");
+  await screen.findByRole("group", { name: "General" });
+  await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "Send" }));
   expect(start).toHaveBeenCalledWith(
     expect.objectContaining({ agent: "claudecode", ultracode: true, fast: true }),

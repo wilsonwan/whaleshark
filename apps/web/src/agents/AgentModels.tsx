@@ -44,6 +44,10 @@ import { StartWith } from "./StartWith";
 type Edit = (setup: AgentSetup) => AgentSetup;
 type Tab = "all" | "shown" | "starred";
 
+function visibilityKey({ hidden, only }: AgentSetup) {
+  return JSON.stringify([hidden ?? [], only]);
+}
+
 const everyProvider = "";
 const noModels: readonly Model[] = [];
 
@@ -109,7 +113,9 @@ export function AgentModels({
   const [dragged, setDragged] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ model: Model; button: HTMLElement } | null>(null);
-  const [notice, setNotice] = useState<{ text: string; undo?: Edit } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; undo?: Edit; expected?: string } | null>(
+    null,
+  );
   const [focus, setFocus] = useState<string | null>(null);
   const groupsRef = useRef<HTMLDivElement>(null);
   const headingId = useId();
@@ -157,7 +163,13 @@ export function AgentModels({
     return change(next);
   }
   async function editThenList(next: Edit) {
-    if (await edit(next)) reload();
+    const saved = await edit(next);
+    if (saved) reload();
+    return saved;
+  }
+  async function rename(id: string, name: string) {
+    if (await editThenList((current) => renamed(current, id, name)))
+      setRenaming((editing) => (editing === id ? null : editing));
   }
   function place(id: string, to: number) {
     const next = placed(setup, models, id, to);
@@ -181,8 +193,7 @@ export function AgentModels({
       case "menu":
         return setMenu({ model, button: action.button });
       case "rename":
-        setRenaming(null);
-        return void editThenList((current) => renamed(current, model.id, action.name));
+        return void rename(model.id, action.name);
       case "stop-renaming":
         return setRenaming(null);
     }
@@ -201,6 +212,9 @@ export function AgentModels({
     hidden: setup.hidden,
     ...(setup.only !== undefined && { only: setup.only }),
   });
+  async function bulk(change: Edit, text: string) {
+    if (await edit(change)) setNotice({ text, undo, expected: visibilityKey(change(setup)) });
+  }
   async function turn(model: Model, on: boolean) {
     const change: Edit = (current) => (on ? show : hide)(current, all, [model.id]);
     if (visibility(change(setup))(model.id) === on) {
@@ -221,14 +235,13 @@ export function AgentModels({
       over === 0
         ? `${ids.length} shown.`
         : `${ids.length - over} shown. ${over} more stay hidden, because an agent can have a list of ${maxOnlyModels} models.`;
-    if (await edit(change)) setNotice({ text, undo });
+    await bulk(change, text);
   }
   async function hideAll(group: ModelGroup) {
     const result = hiding(setup, all, group.models, inUse);
     const text = hidingText(result, inUse);
     if (result.hidden.length === 0) return setNotice({ text });
-    if (await edit((current) => hide(current, all, result.hidden, inUse)))
-      setNotice({ text, undo });
+    await bulk((current) => hide(current, all, result.hidden, inUse), text);
   }
 
   const modelAt = (event: DragEvent) => {
@@ -296,6 +309,17 @@ export function AgentModels({
               aria-label={`Search the models of ${agent.name}`}
               placeholder="Search models"
               value={query}
+              onKeyDown={(event) => {
+                if (
+                  event.key === "Escape" &&
+                  query &&
+                  !event.nativeEvent.isComposing &&
+                  event.keyCode !== 229
+                ) {
+                  event.preventDefault();
+                  setQuery("");
+                }
+              }}
               onChange={(event) => setQuery(event.target.value)}
             />
           </div>
@@ -337,7 +361,7 @@ export function AgentModels({
         </p>
       )}
       <div role="status" className="sticky -top-2 z-10 -mt-2 bg-sheet pt-2 empty:pt-0">
-        {notice && (
+        {notice && (!notice.undo || notice.expected === visibilityKey(setup)) && (
           <div className="flex items-center gap-3 rounded-card bg-fill px-3.5 py-1.5 text-small">
             <p className="min-w-0 flex-1 wrap-anywhere">{notice.text}</p>
             {notice.undo && (
@@ -478,8 +502,7 @@ export function AgentModels({
         add={(id, name) => {
           const result = added(setup, answered, id, name);
           if ("error" in result) return result.error;
-          void editThenList(() => result.preference);
-          return null;
+          return editThenList(() => result.preference);
         }}
       />
       <div className="-mx-3.5">
