@@ -128,6 +128,10 @@ object Settings {
     val sidebarAutomations = yesNo("sidebar.automations", true)
     val dictationWith = wordOrNone("dictation.with", listOf("model", "cloud"))
 
+    val dictationModelComputer = textOrNone("dictation.modelComputer")
+    val dictationCloudComputer = textOrNone("dictation.cloudComputer")
+    val dictationComputer = textOrNone("dictation.computer")
+
     /** The cloud service, or null for the first one with a key. */
     val dictationService = wordOrNone("dictation.service", dictationServices)
     val conversationPause =
@@ -232,6 +236,9 @@ object Settings {
                 sidebarBots,
                 sidebarAutomations,
                 dictationWith,
+                dictationModelComputer,
+                dictationCloudComputer,
+                dictationComputer,
                 dictationService,
                 conversationPause,
                 conversationRead,
@@ -295,9 +302,9 @@ object SettingNames {
     /** Their value is a computer. */
     val computer =
         setOf(
-            "dictation.modelComputer",
-            "dictation.cloudComputer",
-            "dictation.computer",
+            Settings.dictationModelComputer.name,
+            Settings.dictationCloudComputer.name,
+            Settings.dictationComputer.name,
             Settings.readAloudModelComputer.name,
             Settings.readAloudCloudComputer.name,
             Settings.readAloudFrom.name,

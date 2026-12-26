@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.CloudProvider
 import io.github.wilsonwan.whaleshark.protocol.DictationState
 import io.github.wilsonwan.whaleshark.protocol.cloudProviders
+import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -123,6 +124,12 @@ class VoiceSettingsTest {
             "Speech now goes to Kiln, as chosen on another device.",
             voice.movedSpeech(LOCAL_ENGINE, "Kiln"),
         )
+        choose("dictation.modelComputer", "forge", System.currentTimeMillis() + 70_000)
+        assertEquals(
+            "Speech now goes to Forge, as chosen on another device.",
+            voice.movedSpeech(LOCAL_ENGINE, "Forge"),
+        )
+        assertNull(voice.movedSpeech(LOCAL_ENGINE, "Forge"))
     }
 
     @Test
@@ -143,7 +150,7 @@ class VoiceSettingsTest {
     }
 }
 
-class DictationPageTest : ShellFixture() {
+class DictationPageTest : ComputersFixture() {
     private fun cloud(vararg ready: String) = buildJsonObject {
         put("provider", "local")
         put("cloudFallback", false)
@@ -159,14 +166,14 @@ class DictationPageTest : ShellFixture() {
         }
     }
 
-    private fun TestScope.press(tag: String) {
+    private fun TestScope.pressRow(tag: String) {
         tag(tag).performScrollTo().performClick()
         flush()
     }
 
     private fun TestScope.choose(row: String, pick: String) {
-        press(row)
-        press("$row-$pick")
+        pressRow(row)
+        pressRow("$row-$pick")
     }
 
     @Test
@@ -182,6 +189,64 @@ class DictationPageTest : ShellFixture() {
         compose
             .onNodeWithText("Connect to a server that dictates to choose how it does.")
             .assertExists()
+    }
+
+    private suspend fun TestScope.pair() =
+        computers("desk" to listOf(FakeMachine.project()), "kiln" to emptyList()) {
+            features += listOf("dictation", "dictation-engines")
+            dictation.state = dictation.state.changed { put("cloud", cloud()) }
+        }
+
+    @Test
+    fun theTrialStopsBeingOfferedWhenTheSessionComputerDisconnects() = runTest {
+        val machines = pair()
+        app.voice.chooseModel()
+        openSettings("dictation")
+        settle()
+        tag("trial-words").assertTextContains("on desk", substring = true)
+        machines.getValue("desk").drop()
+        settle()
+        tag("try-dictation").assertDoesNotExist()
+    }
+
+    @Test
+    fun theFallbackModelCanBeChangedEvenWhenItsComputerHasCloudAccess() = runTest {
+        val kiln = pair().getValue("kiln")
+        val model = kiln.dictation.state.getValue("models").jsonArray.first().jsonObject
+        kiln.dictation.state =
+            kiln.dictation.state.changed {
+                put("cloud", cloud("groq"))
+                putJsonArray("models") { add(model.changed { put("name", "Kiln model") }) }
+            }
+        app.voice.chooseCloud("groq")
+        app.shared[Settings.dictationModelComputer] = "kiln"
+        openSettings("dictation")
+        settle()
+        tag("dictates-desk").assertTextContains("the model on kiln is used.", substring = true)
+        tag("speech-model").assertTextContains("Kiln model")
+    }
+
+    @Test
+    fun theSettingsNameTheChosenComputer() = runTest {
+        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
+        fake.features = listOf("dictation", "dictation-engines")
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        app.voice.chooseModel()
+        app.shared[Settings.dictationModelComputer] = "m"
+        openSettings("dictation")
+        flush()
+        val name = shell.machines.value!!.single().name
+        tag("dictate-with").assertTextContains("Sound goes to $name and no further.")
+        app.shared[Settings.dictationCloudComputer] = "m"
+        app.voice.chooseCloud("groq")
+        flush()
+        tag("dictate-with")
+            .assertTextContains("Sound goes to $name, and from there to the service.")
+        app.shared[Settings.dictationModelComputer] = "away"
+        flush()
+        tag("dictates-m").assertTextEquals(NOT_HERE)
     }
 
     @Test

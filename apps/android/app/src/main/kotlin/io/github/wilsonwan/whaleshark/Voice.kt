@@ -59,6 +59,9 @@ private val speechPlace =
         Settings.dictationService,
         Settings.dictationCloud,
         Settings.dictationProvider,
+        Settings.dictationComputer,
+        Settings.dictationModelComputer,
+        Settings.dictationCloudComputer,
     )
 
 /** How dictation and voice conversations work, which the person's other devices share. */
@@ -83,6 +86,10 @@ internal class VoiceSettings(
     var engines by mutableStateOf(emptyMap<String, String>())
         private set
 
+    private var modelComputer by mutableStateOf(shared[Settings.dictationModelComputer])
+    private var cloudComputer by mutableStateOf(shared[Settings.dictationCloudComputer])
+    private var earlierComputer by mutableStateOf(shared[Settings.dictationComputer])
+
     private val renamed = mutableMapOf<String, String>()
 
     /** How long a pause ends what is said in a voice conversation, in milliseconds. */
@@ -99,6 +106,12 @@ internal class VoiceSettings(
                 Settings.dictationWith.name ->
                     kind = DictateWith.entries.find { it.word == shared[Settings.dictationWith] }
                 Settings.dictationService.name -> service = shared[Settings.dictationService]
+                Settings.dictationModelComputer.name ->
+                    modelComputer = shared[Settings.dictationModelComputer]
+                Settings.dictationCloudComputer.name ->
+                    cloudComputer = shared[Settings.dictationCloudComputer]
+                Settings.dictationComputer.name ->
+                    earlierComputer = shared[Settings.dictationComputer]
                 Settings.conversationPause.name -> pauseMs = shared[Settings.conversationPause]
                 Settings.conversationRead.name ->
                     firstPart = shared[Settings.conversationRead] == FIRST
@@ -144,6 +157,13 @@ internal class VoiceSettings(
             DictateWith.CLOUD -> service ?: FIRST_PROVIDER
         }
 
+    fun computer(cloud: Boolean): String? =
+        when {
+            kind == null -> earlierComputer
+            cloud -> cloudComputer
+            else -> modelComputer
+        }?.takeUnless { it in noComputer }
+
     private fun earlierOnDesktop(computer: String) =
         if (shared.of(Settings.dictationCloud, computer) != true) LOCAL_ENGINE
         else shared.of(Settings.dictationProvider, computer) ?: FIRST_PROVIDER
@@ -168,11 +188,13 @@ internal class VoiceSettings(
      * another device moved it since the last one here. Null otherwise.
      */
     fun movedSpeech(engine: String, name: String): String? {
+        val chosen = computer(engine != LOCAL_ENGINE)
+        val destination = if (chosen == null) engine else "$engine/$chosen"
         val moved =
             shared.seenBeside.let { last ->
-                if (last == null) engine != LOCAL_ENGINE else last != engine
+                if (last == null) destination != LOCAL_ENGINE else last != destination
             } && shared.changedElsewhere(speechPlace)
-        shared.markSeen(speechPlace, engine)
+        shared.markSeen(speechPlace, destination)
         if (!moved) return null
         val to =
             if (engine == LOCAL_ENGINE) name else "${providerNames[engine] ?: engine} through $name"

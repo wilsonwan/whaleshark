@@ -137,7 +137,7 @@ internal fun StartComposer(
         val now = sessions.link.directory.snapshot.value
         return begin(form.choices(now, now.projectList(null)))
     }
-    val dictation = connection?.takeIf { "dictation" in it.features }
+    val dictation = connection?.takeIf { form.machine.dictation.available(it) }
     val talk = rememberTalk(form) { beginWritten() }
     val talking = form.conversation != null
     val listening = form.dictating && !talking

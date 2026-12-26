@@ -37,8 +37,6 @@ import java.io.File
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 
-private const val NO_VOICE = "No voice is ready to read aloud. Choose one in the settings."
-
 /** How far from its moment the pin of a note still shows, in milliseconds. */
 private const val AROUND_MOMENT = 300L
 

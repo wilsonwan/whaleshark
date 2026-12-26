@@ -239,8 +239,7 @@ internal class VoiceActivity(private val pauseMs: Int) {
 
 /**
  * A voice conversation in one session: it listens, has what is said written down when the person
- * pauses, sends it, reads the answer and listens again. Sound goes only to the connection's
- * dictation, and answers are read with this phone's own voice.
+ * pauses, sends it, reads the answer and listens again.
  *
  * One that begins in the form for a new session calls [begin] with the first message in the draft,
  * and goes on in the session that it starts. [begin] returns false when nothing was started.

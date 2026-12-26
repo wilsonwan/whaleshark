@@ -28,9 +28,17 @@ internal constructor(private val client: SessionClient, private val worker: Coro
 
     suspend fun subscribe(source: Connected) = on(source) { subscribeDictation() }
 
-    suspend fun begin(source: Connected, project: String?, agent: String?, engine: String? = null) =
+    suspend fun begin(
+        source: Connected,
+        project: String?,
+        agent: String?,
+        engine: String? = null,
+        terms: List<DictationTerm>? = null,
+    ) =
         on(source) {
-            beginDictation(project, agent, engine.takeIf { "dictation-engines" in source.features })
+            if ("dictation-engines" in source.features)
+                beginDictation(project, agent, engine, terms)
+            else beginDictation(project, agent)
         }
 
     /** The model to offer a person who speaks [languages], the most used first. */
