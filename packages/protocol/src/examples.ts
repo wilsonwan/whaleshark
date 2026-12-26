@@ -5775,7 +5775,11 @@ const terminalRefusals = [
 ];
 
 const attachmentRefusals = [
-  refusal(850, "too_many_uploads", "This connection already has 4 uploads open, its most"),
+  refusal(
+    850,
+    "too_many_uploads",
+    "This connection is at its limit of 4 uploads. Wait for one to finish, then try again.",
+  ),
   refusal(851, "too_many_uploads", "The server already has 16 uploads open, its most"),
   refusal(
     852,

@@ -573,7 +573,10 @@ describe("switching agent", () => {
         row({ state: "working", hold, queue }),
         "An agent holds this session working. Stop it before switching",
       ],
-      [row({ worktree: { state: "missing", branch: "main" } }), "The worktree is missing."],
+      [
+        row({ worktree: { state: "missing", branch: "main" } }),
+        "Whaleshark can’t find this session’s worktree. Check its folder or start a new session.",
+      ],
     ] as const) {
       await act(async () => source.put({ sessions: [entry] }));
       expect(await blockedReason(user)).toBe(message);

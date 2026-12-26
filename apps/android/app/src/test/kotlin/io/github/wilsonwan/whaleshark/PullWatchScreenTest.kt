@@ -137,7 +137,7 @@ class PullWatchScreenTest : ShellFixture() {
         fake.failNext(watch, "forge_conflict", "Changed.")
         tag("watch-s").performClick()
         settle()
-        compose.onNodeWithText("Could not change watching for #42. Changed.").assertExists()
+        compose.onNodeWithText("Could not change whether you watch #42. Changed.").assertExists()
         tag("watch-s").assertIsOn()
     }
 
@@ -193,7 +193,7 @@ class PullWatchScreenTest : ShellFixture() {
         settle()
         settle()
         assertEquals(2, fake.params("forge.pullRequest").size)
-        compose.onNodeWithText("Could not change watching for #42. Closed.").assertExists()
+        compose.onNodeWithText("Could not change whether you watch #42. Closed.").assertExists()
     }
 
     @Test

@@ -685,7 +685,8 @@ internal fun EntityData.Session.switchBlock(startAnew: Boolean = false) =
             "Wait for the agent to finish, or stop it, before switching."
         !startAnew && (queue?.count ?: 0) > 0 ->
             "Send or remove the queued messages before switching."
-        worktree == WorktreeState.MISSING -> "The worktree is missing."
+        worktree == WorktreeState.MISSING ->
+            "Whaleshark can’t find this session’s worktree. Check its folder or start a new session."
         worktree == WorktreeState.REMOVED -> "The worktree was removed."
         else -> null
     }

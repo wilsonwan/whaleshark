@@ -465,7 +465,10 @@ private fun AutomationItem(
                 CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant) {
                     ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
                         if (automation.failure != null && automation.detail == null)
-                            Revealed("Could not be read. ${automation.failure}", 2)
+                            Revealed(
+                                "Could not load the details of this automation. ${automation.failure}",
+                                2,
+                            )
                         else if (place.isNotEmpty()) Revealed(place.joinToString(" · "), rowLines())
                         Text(
                             row.facts(words, now),

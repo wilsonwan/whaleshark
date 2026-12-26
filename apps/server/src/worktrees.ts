@@ -573,7 +573,7 @@ export class Worktrees {
       if (located.common !== plan.repository) {
         throw new MethodError(
           errorCode.notFound,
-          "This worktree is not of this folder's repository.",
+          "This worktree belongs to a different Git repository. Check that you chose the right folder.",
         );
       }
       const budget = this.#cleanUpBudget();
@@ -661,7 +661,10 @@ export class Worktrees {
     const folder = await targets.folder({ project });
     const repository = await targets.discover(budget.run, folder);
     if (repository === "git-directory" && forMethod === "bases")
-      throw new MethodError(errorCode.gitFailed, "This folder holds Git data.");
+      throw new MethodError(
+        errorCode.gitFailed,
+        "This is Git’s own folder. Choose the folder that contains your project files.",
+      );
     if (repository === null || repository === "git-directory")
       throw new MethodError(errorCode.notARepository, notARepositoryMessage);
     const folders = hiddenFolders(folder, repository.root);
@@ -1359,7 +1362,7 @@ export class Worktrees {
     if (located.common !== worktree.repository) {
       throw new MethodError(
         errorCode.notFound,
-        "This worktree is not of this folder's repository.",
+        "This worktree belongs to a different Git repository. Check that you chose the right folder.",
       );
     }
     const budget = outer.within(

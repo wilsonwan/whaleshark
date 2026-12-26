@@ -441,7 +441,10 @@ export class GitWriter {
           if (!choice)
             throw new MethodError(errorCode.invalidBranch, "This branch is no longer available.");
           if (choice.inUse)
-            throw new MethodError(errorCode.gitBusy, "This branch is in another worktree.");
+            throw new MethodError(
+              errorCode.gitBusy,
+              "Another worktree is using this branch. Open that worktree or choose a different branch.",
+            );
           const ref = remote === null ? `refs/heads/${name}` : `refs/remotes/${remote}/${name}`;
           const folder = relative(root, await realpath(scene.folder));
           if (folder) {

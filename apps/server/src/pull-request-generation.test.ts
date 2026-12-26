@@ -300,7 +300,11 @@ test("unknown and title-only agents are refused before gathering", async () => {
 test("the repository, branch, push remote and Git version are required", async () => {
   const { generate, run, gh, env } = await setup();
   run("switch", "--detach");
-  await expect(generate()).rejects.toMatchObject({ code: "no_branch" });
+  await expect(generate()).rejects.toMatchObject({
+    code: "no_branch",
+    message:
+      "This session is on a commit without a branch. Create a branch here or switch to an existing branch, then try again.",
+  });
   run("switch", "topic");
   run("remote", "remove", "origin");
   await expect(generate()).rejects.toMatchObject({ code: "no_remote" });

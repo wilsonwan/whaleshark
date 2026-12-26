@@ -281,7 +281,10 @@ private fun ColumnScope.ChangesList(
     when {
         status == null -> if (changes.loading) Quiet(LineIcons.clock, "Loading changes…")
         status.gitDirectory == true -> {
-            Quiet(LineIcons.gitBranch, "This folder holds Git data.")
+            Quiet(
+                LineIcons.gitBranch,
+                "This is Git’s own folder. Choose the folder that contains your project files.",
+            )
             Refresh(changes)
         }
         repository == null -> {

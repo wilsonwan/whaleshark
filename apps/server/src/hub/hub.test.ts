@@ -854,6 +854,20 @@ test("a hub that cannot ask its SSH server for a moment says when to ask again",
   }
 });
 
+test("removal tells the owner which key to remove when the file cannot be changed", async () => {
+  const { kiln, lines } = await hubWith(lampId);
+  const phone = client(kiln.hub);
+  writeFileSync(join(root, "elsewhere"), kiln.keys());
+  rmSync(kiln.keysPath);
+  symlinkSync(join(root, "elsewhere"), kiln.keysPath);
+  expect(() => phone.call("hub.remove", { computer: lampId, name: "Lamp" })).toThrow(
+    `On the hub, open ~/.ssh/authorized_keys and remove only the line that ends in ${lines[0]}.`,
+  );
+  expect(await phone.call("hub.take", { member: lines[0], notices: [] })).toEqual({
+    state: "gone",
+  });
+});
+
 test("a hub whose keys file cannot be changed says that the keys are still there", async () => {
   const { kiln } = await hubWith(lampId);
   const lines = kiln.keys();

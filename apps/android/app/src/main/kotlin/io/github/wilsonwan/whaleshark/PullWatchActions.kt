@@ -159,7 +159,8 @@ internal class PullWatchActions(val machine: MachineSessions) {
                             answers[id] = Answer(target, repository, reply.value.watch?.summary)
                     is SessionResult.Failure -> {
                         old = reply.code == "unknown_method"
-                        failure = "Could not change watching for #$number. ${reply.watchMessage()}"
+                        failure =
+                            "Could not change whether you watch #$number. ${reply.watchMessage()}"
                         if (
                             reply.code in setOf("pull_request_closed", "forge_conflict") &&
                                 target.connected() &&

@@ -190,6 +190,25 @@ class ComposerRulesTest {
         testScheduler.runCurrent()
     }
 
+    @Test
+    fun missingWorktreeBlocksCommentsAndExplainsHowToContinue() = runTest {
+        open()
+        machine.change(
+            FakeMachine.session("s").sessionData {
+                putJsonObject("worktree") {
+                    put("branch", "ws/lamp")
+                    put("state", "missing")
+                }
+            }
+        )
+        testScheduler.runCurrent()
+        val way = owner.messageWay("s", "comments") as MessageWay.Closed
+        assertEquals(
+            "Whaleshark can’t find this session’s worktree. Check its folder or start a new session.",
+            way.why,
+        )
+    }
+
     private fun replacedBeforeDispatch(
         turn: Turn? = null,
         restart: Boolean = false,

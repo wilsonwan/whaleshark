@@ -157,7 +157,8 @@ describe("on one server", () => {
       ),
     ).toEqual({
       code: "too_many_uploads",
-      message: "This connection already has 4 uploads open, its most",
+      message:
+        "This connection is at its limit of 4 uploads. Wait for one to finish, then try again.",
     });
     uploader.socket.write(encodeDataFrame(5, text(10)));
     for (const transfer of [1, 2, 3, 4]) uploader.socket.write(encodeDataFrame(transfer, text(10)));

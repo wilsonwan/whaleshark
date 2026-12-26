@@ -722,7 +722,11 @@ class SessionChangesTest : ShellFixture() {
         }
         openList(fake)
         openFiles()
-        compose.onNodeWithText("This folder holds Git data.").assertExists()
+        compose
+            .onNodeWithText(
+                "This is Git’s own folder. Choose the folder that contains your project files."
+            )
+            .assertExists()
         tag("start-git").assertDoesNotExist()
     }
 

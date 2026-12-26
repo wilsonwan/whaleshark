@@ -523,7 +523,11 @@ export class PullRequests {
       branch: head,
       request,
     } = await writeResolver(this.#options.forges)(params);
-    if (!head) throw new MethodError(errorCode.noBranch, "HEAD is not on a branch.");
+    if (!head)
+      throw new MethodError(
+        errorCode.noBranch,
+        "This session is on a commit without a branch. Create a branch here or switch to an existing branch, then try again.",
+      );
     const base =
       input.base ??
       (await this.#suggest(
@@ -770,7 +774,11 @@ export class PullRequests {
     const { forges } = this.#options;
     const location = await forges.locate({ session }, request);
     const branch = await forges.branch(location);
-    if (!branch) throw new MethodError(errorCode.noBranch, "HEAD is not on a branch.");
+    if (!branch)
+      throw new MethodError(
+        errorCode.noBranch,
+        "This session is on a commit without a branch. Create a branch here or switch to an existing branch, then try again.",
+      );
     return { location, branch, head: await refCommit(location, "HEAD") };
   }
 

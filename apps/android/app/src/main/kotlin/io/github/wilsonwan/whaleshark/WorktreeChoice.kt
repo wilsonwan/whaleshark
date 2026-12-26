@@ -139,7 +139,7 @@ internal fun Base.label(current: Checkout) =
     when (this) {
         is Base.Local -> branch
         is Base.Remote -> "$remote/$branch"
-        Base.Current -> current.branch ?: current.commit?.let { "Detached at $it" } ?: "Current"
+        Base.Current -> current.branch ?: current.commit?.let { "No branch · $it" } ?: "Current"
     }
 
 internal fun Base.sameAs(other: Base, current: Checkout) =

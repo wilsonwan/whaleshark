@@ -147,7 +147,7 @@ export function BasePicker({
       const label = current.branch
         ? "Current · " + current.branch
         : current.commit
-          ? "Detached at " + current.commit
+          ? `No branch · ${current.commit}`
           : "Current";
       item = { value: key, label, group: "Current", disabled: current.commit === null };
     } else if (base) {

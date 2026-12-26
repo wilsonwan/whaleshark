@@ -46,8 +46,8 @@ export function HubPage({ guests }: { guests?: ReactNode }) {
           your other computers or answer for you.
         </Words>
         <Words>
-          When MCP servers run on it: also what the agents on your computers send to these servers,
-          and what the servers return.
+          If you run MCP servers on the hub, the hub can see what your agents send to those servers
+          and what the servers send back.
         </Words>
         <Words>
           When it leads to your computers: which device reaches which computer, when, and how much

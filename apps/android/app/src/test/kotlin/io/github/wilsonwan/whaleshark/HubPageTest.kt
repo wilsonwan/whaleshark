@@ -530,7 +530,7 @@ class HubPageTest : ComputersFixture() {
     fun anEarlierHubNamesTheServersThatOnlyItHasNow() = runTest {
         val fake = open(Hub.FEATURE, HubMcp.FEATURE)
         openSettings("hub")
-        text("what the agents on your computers send to these servers").assertExists()
+        text("what your agents send to those servers").assertExists()
         tag("hub-mcp-$OFFICE").assertDoesNotExist()
         before = listOf("a")
         hears(fake, null)

@@ -199,7 +199,7 @@ function toolMessage(name: string, error: MethodError): string {
     case errorCode.gitFailed:
       return "Git could not prepare the worktree";
     case errorCode.worktreeMissing:
-      return "The worktree is missing";
+      return "Whaleshark can’t find this session’s worktree. Check its folder or start a new session.";
     default:
       return "The action could not be completed";
   }

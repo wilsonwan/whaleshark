@@ -275,8 +275,8 @@ class ServerScreenTest : ShellFixture() {
                 "SHA256:new",
             )
         panel.report(Progress(Operation.PROBE), ServerFailure("Changed", change))
-        text("Stored: SHA256:old")
-        text("Offered: SHA256:new")
+        text("Previous fingerprint: SHA256:old")
+        text("Fingerprint from the computer answering now: SHA256:new")
         tag("trust").assertDoesNotExist()
         tap("back")
         tap("server")

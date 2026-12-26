@@ -563,6 +563,16 @@ describe("a secret", () => {
     expect(input.type).toBe("password");
   };
 
+  test("a hidden null character makes the secret invalid and explains how to retry", async () => {
+    start([asking(secretRequest())]);
+    await open();
+    editValue("sample\0value");
+    expect(disabled()).toBe(true);
+    expect(feedback().textContent).toBe(
+      "The secret contains a hidden null character. Clear the field and type the secret again.",
+    );
+  });
+
   test("paste checks internal and trailing line breaks before insertion", async () => {
     start([asking(secretRequest())]);
     await open();

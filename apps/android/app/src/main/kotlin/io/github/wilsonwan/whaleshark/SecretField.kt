@@ -87,7 +87,8 @@ internal class SecretField(context: Context) : EditText(context, null, 0, R.styl
                     feedback =
                         when {
                             bytes > MAX_SECRET_BYTES -> TOO_LONG
-                            '\u0000' in candidate -> "The secret cannot hold a NUL character"
+                            '\u0000' in candidate ->
+                                "The secret contains a hidden null character. Clear the field and type the secret again."
                             limit < end -> OMITTED
                             else -> null
                         }

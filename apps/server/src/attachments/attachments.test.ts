@@ -439,7 +439,8 @@ describe("the limits on open uploads", () => {
     const error = refusedAtOnce(() => upload({ name: "x", size: 1, transfer: 5 }));
     expect(error).toMatchObject({
       code: "too_many_uploads",
-      message: "This connection already has 4 uploads open, its most",
+      message:
+        "This connection is at its limit of 4 uploads. Wait for one to finish, then try again.",
     });
     expect(client.open.has(5)).toBe(false);
     upload({ name: "x", size: 1, transfer: 1 }, connection().transfers);
