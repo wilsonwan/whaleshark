@@ -3,7 +3,7 @@ import { describe, expect, test } from "vite-plus/test";
 import { SessionStore } from "./session-store.ts";
 import { memoryDatabase } from "./test-connection.ts";
 import { TestClock } from "./test-sessions.ts";
-import { Timeline, type CommittedBatch } from "./timeline.ts";
+import { largeItemBytes, largeItemIntervalMs, Timeline, type CommittedBatch } from "./timeline.ts";
 
 function setup() {
   const db = memoryDatabase();
@@ -219,4 +219,21 @@ test("only the server adds move lines and every field survives storage", () => {
     const stored = store.item("a", raw.id)!;
     expect(timelineItemSchema.parse(JSON.parse(stored.body))).toMatchObject(content);
   }
+});
+
+test("a clock change between receiving text and setting its timer delays it by at most one interval", () => {
+  const { timeline, clock, published } = setup();
+  const history = timeline("a");
+  const text = "a".repeat(largeItemBytes);
+  history.add(
+    "message",
+    { kind: "agent", author: "Test", model: null, text, streaming: true },
+    clock.now(),
+  );
+  history.flushAll();
+  const received = clock.now();
+  clock.jump(-3_600_000);
+  history.append("message", "tail", received);
+  clock.advance(largeItemIntervalMs);
+  expect(published.at(-1)!.batch.versions[0]!.body).toContain("tail");
 });

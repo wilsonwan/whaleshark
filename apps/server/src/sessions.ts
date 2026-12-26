@@ -3329,6 +3329,7 @@ export class Sessions implements ToolSessions {
       };
       this.#store.insertSession(next);
       this.#points.copy(session, id, all.turns[index + 1]?.turn ?? record.seq + 1);
+      this.proofs.copy(session, id);
       this.#store.updateSession({ ...next, state: this.#points.restingState(id) });
       this.#points.setHead(next, false);
       this.#store.endWorktreeTurn(this.#store.session(id)!, now);
@@ -6394,7 +6395,16 @@ export class Sessions implements ToolSessions {
     if (entry === undefined) return;
     const text = this.#text(live, entry);
     const attachments = this.#entryAttachments(live, entry);
-    this.#options.attachments.requireFiles(attachments);
+    try {
+      this.#options.attachments.requireFiles(attachments);
+    } catch (error) {
+      if (!(error instanceof MethodError)) throw error;
+      this.#notice(
+        live,
+        "A queued message could not be sent because an attachment is missing or unreadable. Edit the message to remove or replace the file.",
+      );
+      return;
+    }
     this.#startTurn(
       live,
       this.adapter(live.record.agent),

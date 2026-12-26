@@ -43,7 +43,7 @@ export interface SavedMessage {
    * `since` is when the server had the file, in milliseconds since the epoch. A file of a message
    * that was sent, which `again` tells, does not go away.
    */
-  files?: { file: DraftFile; since: number; again?: true; pasted?: string }[];
+  files?: { file: DraftFile; since: number; again?: true; pasted?: string; pasteId?: string }[];
 }
 
 export const mostSavedDrafts = 100;
@@ -195,8 +195,9 @@ function messageOf(value: Record<string, unknown> | undefined): SavedMessage | n
     const file = draftFileOf(record(row)?.file);
     const since = record(row)?.since;
     const pasted = string(record(row)?.pasted);
+    const pasteId = string(record(row)?.pasteId);
     const again = record(row)?.again === true && { again: true as const };
-    return file && typeof since === "number" ? [{ file, since, ...again, pasted }] : [];
+    return file && typeof since === "number" ? [{ file, since, ...again, pasted, pasteId }] : [];
   });
   const pending = (Array.isArray(value.pending) ? (value.pending as unknown[]) : []).flatMap(
     (row) => {

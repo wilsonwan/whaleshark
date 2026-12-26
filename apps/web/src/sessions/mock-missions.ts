@@ -98,7 +98,7 @@ export function mockMissions(given: readonly MockMission[] = []) {
         return { mission, parts, decisions, asks, files: names } satisfies MissionDetail;
       }
       case "missions.update": {
-        const { id: _, ...fields } = params as Params<"missions.update">;
+        const { id: _, ifUnchanged: _before, ...fields } = params as Params<"missions.update">;
         return change(one, fields);
       }
       case "missions.archive": {

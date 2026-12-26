@@ -20,6 +20,7 @@ import org.junit.Test
 class ExamplesTest {
     private val knownKinds =
         setOf(
+            "webhooks",
             "machine",
             "project",
             "session",

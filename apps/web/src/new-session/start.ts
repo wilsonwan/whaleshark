@@ -73,7 +73,7 @@ type KeepTried = (
     attempt: "keyed" | { seq: number; queue: string[] };
   },
   source: SessionSource,
-) => void;
+) => boolean;
 
 /**
   Starts a session from the New session view. Null when a start is already on its way. The view
@@ -132,9 +132,10 @@ export async function startNewSession(
   const refused = outcome.outcome === "not-sent" ? outcome.failure : null;
   const lost = refused !== null && mayHaveArrived(refused);
   const failure = lost ? null : refused;
+  let saved = true;
   if (lost && outcome.outcome === "not-sent") {
     const place = { machine, session: outcome.session };
-    keepTried(
+    saved = keepTried(
       place,
       {
         key,
@@ -148,6 +149,11 @@ export async function startNewSession(
     );
   }
   const id = outcome.session;
+  if (!saved)
+    draftFor(id, machine).update({
+      failure:
+        "Could not save the retry. Your first message is still in New session. Check the conversation before sending again.",
+    });
   if (issue?.project === request.project) linkIssue(request.project, id, issue.number);
   if (outcome.copied && (outcome.copied.skippedCount > 0 || outcome.copied.limit !== null))
     draftFor(id, machine).update({ copied: outcome.copied });
@@ -156,7 +162,9 @@ export async function startNewSession(
   const unchanged = () =>
     isCurrentDraft(origin, newSessionKey, draft) && draft.revision === revision;
   const clearOriginal = () => {
-    if (source.forMachine && unchanged()) draft.update({ chips: [], text: "", failure: null });
+    if (!saved || !unchanged()) return;
+    if (source.forMachine) draft.update({ chips: [], excerpts: [], text: "", failure: null });
+    else if (draft.read().excerpts.length) draft.update({ excerpts: [] });
   };
   if (failure && unchanged()) {
     draft.update({ failure: failure.message, chips: uploaded(files, failure) });
@@ -187,11 +195,11 @@ export async function startNewSession(
         });
       }
       clearOriginal();
-      if (!source.forMachine) clearNewSessionAttachments();
+      if (saved && !source.forMachine) clearNewSessionAttachments();
       remember({
         starting: false,
         named: false,
-        draft: "",
+        ...(saved && { draft: "" }),
         choice: undefined,
         carried: {},
         prepared: {},

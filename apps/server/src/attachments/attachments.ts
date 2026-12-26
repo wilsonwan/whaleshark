@@ -460,6 +460,7 @@ export class Attachments implements SessionAttachments {
     });
     try {
       const { size } = await file.stat();
+      if (size !== attachment.size) throw missing();
       const { buffer, bytesRead } = await file.read(Buffer.alloc(maxBytes), 0, maxBytes, offset);
       return { size, bytes: buffer.subarray(0, bytesRead) };
     } finally {
@@ -473,6 +474,7 @@ export class Attachments implements SessionAttachments {
     if (attachment?.kind !== "audio" || attachment.mediaType !== "audio/wav") throw missing;
     try {
       const bytes = readFileSync(join(this.#folder, attachment.id, attachment.file));
+      if (bytes.length !== attachment.size) throw missing;
       return { mediaType: attachment.mediaType, data: bytes.toString("base64") };
     } catch {
       throw missing;
@@ -679,7 +681,8 @@ export class Attachments implements SessionAttachments {
   #isStoredFile(attachment: StoredAttachment, requireRead = false): boolean | undefined {
     const path = join(this.#folder, attachment.id, attachment.file);
     try {
-      if (!lstatSync(path).isFile()) return false;
+      const stat = lstatSync(path);
+      if (!stat.isFile() || stat.size !== attachment.size) return false;
       if (requireRead) accessSync(path, constants.R_OK);
       return true;
     } catch (error) {

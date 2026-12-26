@@ -108,7 +108,142 @@ test.each(["before", "after"])(
   },
 );
 
+function seedPrivateIndex(suffix: string) {
+  const name = createHash("sha256").update(folder().gitDir).digest("hex").slice(0, 32);
+  const indexes = join(root, "data", "file-points");
+  mkdirSync(indexes, { recursive: true });
+  copyFileSync(at(".git/index"), join(indexes, name + suffix));
+}
+
 describe("bringing files back", () => {
+  test.skipIf(process.getuid?.() === 0)(
+    "keeps both edits when Git cannot replace the second file",
+    async () => {
+      write(work, "a", "old");
+      write(work, "sub/file", "old");
+      const tree = await points.take(folder());
+      write(work, "a", "newer");
+      write(work, "sub/file", "newer");
+      chmodSync(at("sub"), 0o555);
+      try {
+        await expect(back(tree)).rejects.toThrow("read-tree");
+        expect(text("a")).toBe("newer");
+        expect(text("sub/file")).toBe("newer");
+      } finally {
+        chmodSync(at("sub"), 0o755);
+      }
+      await back(tree);
+      expect(text("a")).toBe("old");
+      expect(text("sub/file")).toBe("old");
+    },
+  );
+
+  test.skipIf(process.getuid?.() === 0)(
+    "recovers a file hidden by the restored ignore rules",
+    async () => {
+      write(work, ".gitignore", "a\n");
+      write(work, "sub/file", "old");
+      const tree = await points.take(folder());
+      write(work, ".gitignore", "");
+      write(work, "a", "mine");
+      write(work, "sub/file", "edited");
+      chmodSync(at("sub"), 0o555);
+      try {
+        await expect(back(tree)).rejects.toThrow();
+        expect(text(".gitignore")).toBe("");
+        expect(text("a")).toBe("mine");
+        expect(text("sub/file")).toBe("edited");
+      } finally {
+        chmodSync(at("sub"), 0o755);
+      }
+    },
+  );
+
+  test("keeps the edit when a required smudge filter fails", async () => {
+    write(work, ".gitattributes", "sub/file filter=broken\n");
+    git(env, work, "config", "filter.broken.clean", "cat");
+    git(env, work, "config", "filter.broken.smudge", "false");
+    git(env, work, "config", "filter.broken.required", "true");
+    write(work, "sub/file", "old");
+    const tree = await points.take(folder());
+    write(work, "sub/file", "edited");
+    await expect(back(tree)).rejects.toThrow();
+    expect(text("sub/file")).toBe("edited");
+  });
+
+  test.skipIf(process.getuid?.() === 0)(
+    "rejects a failed deletion even when Git exits successfully",
+    async () => {
+      write(work, "a", "old");
+      const tree = await points.take(folder());
+      write(work, "a", "edited");
+      write(work, "sub/file", "mine");
+      chmodSync(at("sub"), 0o555);
+      try {
+        await expect(back(tree)).rejects.toThrow();
+        expect(text("a")).toBe("edited");
+        expect(text("sub/file")).toBe("mine");
+      } finally {
+        chmodSync(at("sub"), 0o755);
+      }
+    },
+  );
+
+  test("protects an oversized file after it is unstaged", async () => {
+    const tree = await points.take(folder());
+    write(work, "video", "small");
+    await points.take(folder());
+    const size = 50 * 1024 * 1024 + 1;
+    truncateSync(at("video"), size);
+    git(env, work, "add", "video");
+    expect(files(await points.take(folder()))).toContain("video");
+    git(env, work, "rm", "--cached", "video");
+    expect(await back(tree)).toEqual([]);
+    expect(lstatSync(at("video")).size).toBe(size);
+  });
+
+  test("leaves a new file alone when it grows past 50 MiB between points", async () => {
+    const tree = await points.take(folder());
+    write(work, "video", "small");
+    const small = await points.take(folder());
+    expect(files(small)).toContain("video");
+    const size = 50 * 1024 * 1024 + 1;
+    truncateSync(at("video"), size);
+    expect(await back(tree)).toEqual([]);
+    expect(await back(small)).toEqual([]);
+    expect(lstatSync(at("video")).size).toBe(size);
+  });
+
+  test("can go back after an interrupted restore left its target index locked", async () => {
+    write(work, "a", "old");
+    const tree = await points.take(folder());
+    const indexes = join(root, "data", "file-points");
+    const [index] = readdirSync(indexes);
+    write(indexes, `${index}.target.lock`);
+    const before = readdirSync(indexes);
+    write(work, "a", "newer");
+    await back(tree);
+    expect(text("a")).toBe("old");
+    expect(readdirSync(indexes)).toEqual(before);
+  });
+
+  test.each(["fresh", "upgraded"])(
+    "restores edits to an assume-unchanged file with a %s index",
+    async (state) => {
+      write(work, "config", "default");
+      commitAll(env, work);
+      git(env, work, "update-index", "--assume-unchanged", "config");
+      const index = readFileSync(at(".git/index"));
+      if (state === "upgraded") seedPrivateIndex(".v2");
+      write(work, "config", "mine");
+      const tree = await points.take(folder());
+      write(work, "config", "agent");
+      await back(tree);
+      expect(text("config")).toBe("mine");
+      expect(readFileSync(at(".git/index"))).toEqual(index);
+    },
+  );
+
   test("restores what changed, went away and is new, and leaves the index and branch alone", async () => {
     write(work, "a.txt", "a\n");
     write(work, "deep/b.txt", "b\n");
@@ -174,10 +309,7 @@ describe("files that are never kept, changed or removed", () => {
   test("an unchanged key in the old snapshot index is excluded after upgrade", async () => {
     write(work, "deploy", key);
     commitAll(env, work);
-    const old = createHash("sha256").update(folder().gitDir).digest("hex").slice(0, 32);
-    const indexes = join(root, "data", "file-points");
-    mkdirSync(indexes, { recursive: true });
-    copyFileSync(at(".git/index"), join(indexes, old));
+    seedPrivateIndex("");
     expect(files(await points.take(folder()))).not.toContain("deploy");
   });
 

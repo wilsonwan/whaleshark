@@ -1330,3 +1330,15 @@ test("a setup update is blocked only by a running turn of the same agent", async
   report({ type: "turn-ended", outcome: "done" });
   expect(sessions.hasRunningTurn("test")).toBe(false);
 });
+
+test("a large answer keeps growing when the clock goes back", async () => {
+  const { running, report, clock, items } = setup();
+  const id = await running();
+  const text = "x".repeat(300 * 1024);
+  report({ type: "item-added", key: "m", content: message(text) });
+  clock.advance(batchMs);
+  clock.jump(-3_600_000);
+  report({ type: "text-appended", key: "m", text: "tail" });
+  clock.advance(largeItemIntervalMs);
+  expect(items(id)[1]).toMatchObject({ text: expect.stringMatching(/tail$/), streaming: true });
+});

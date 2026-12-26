@@ -92,7 +92,7 @@ const stepLink = z
   .max(300)
   .regex(/^https:\/\/(?:login\.)?tailscale\.com\/[\x21-\x7e]*$/);
 
-const outsideSchema = z.object({
+export const outsideSchema = z.object({
   to: audience,
   /**
    * `off`: nobody outside is let in. `ready`: it opens with the next link. `busy`: it goes on by

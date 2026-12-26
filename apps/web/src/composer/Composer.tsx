@@ -251,7 +251,6 @@ export function Composer({
       },
       (outcome) => {
         const draft = draftFor(id, machine);
-        if (!spans) draft.update({ taking: null });
         if (outcome.ok) {
           if (!spans?.length) return;
           const project = source.forMachine ? splitId(session.project)!.id : session.project;
@@ -290,6 +289,7 @@ export function Composer({
             if (field.current) openAfterSend(session);
           }
         : undefined,
+      !spans,
     );
     if (!saved) {
       draft.update({

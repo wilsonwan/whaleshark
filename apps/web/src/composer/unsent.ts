@@ -128,6 +128,7 @@ class Unsent {
   #raw: string | null;
   #listeners = new Set<() => void>();
   #settled = new Map<string, { settled: Settled; accepted?: () => void }>();
+  #taking?: string;
   #reported = false;
   #sending = false;
   #beforeSend?: (session: Session) => UnsentMessage["attempt"];
@@ -166,6 +167,8 @@ class Unsent {
   };
 
   #notify() {
+    if (this.#taking && !this.#messages.some(({ key }) => key === this.#taking))
+      this.#release(this.#taking);
     const waiting = this.waiting;
     this.#shown = [...this.#sent, ...this.#messages];
     if (waiting !== this.#reported) {
@@ -207,17 +210,18 @@ class Unsent {
   }
 
   /** `settled` hears the final outcome. Only a successful first attempt calls `accepted`. */
-  add(message: UnsentMessage, settled?: Settled, accepted?: () => void) {
+  add(message: UnsentMessage, settled?: Settled, accepted?: () => void, taking = false) {
     this.follow();
     const messages = [...this.#messages, message];
     const result = writeUnsent(this.place, messages);
     if (!result.saved && message.state === "waiting") return false;
+    if (taking) this.#taking = message.key;
     if (settled) this.#settled.set(message.key, { settled, accepted });
     if (this.#messages.length) this.#waited.add(message.key);
     this.#messages = messages;
     this.#raw = result.raw;
     this.#notify();
-    return true;
+    return result.saved;
   }
 
   putBack(removal: Removed) {
@@ -400,10 +404,11 @@ class Unsent {
 
   /** Gives the box back that waits for a message to be taken, once a person has to decide. */
   #release(key: string) {
-    const draft = draftFor(this.place.session, this.place.machine);
-    if (!this.#settled.has(key) || draft.read().taking !== "send") return;
+    if (this.#taking !== key) return;
+    this.#taking = undefined;
     this.#settled.delete(key);
-    draft.update({ taking: null });
+    const draft = draftFor(this.place.session, this.place.machine);
+    if (draft.read().taking === "send") draft.update({ taking: null });
   }
 }
 
@@ -538,8 +543,9 @@ export function keepTried(
   source: SessionSource,
 ) {
   const unsent = unsentFor(session, machine);
-  unsent.add({ ...message, excerpts: [], delivery: "start", state: "tried" });
+  const saved = unsent.add({ ...message, excerpts: [], delivery: "start", state: "tried" });
   void unsent.send(source.forMachine?.(machine) ?? source);
+  return saved;
 }
 
 /** Sends what waits for each computer as soon as it can be reached. */

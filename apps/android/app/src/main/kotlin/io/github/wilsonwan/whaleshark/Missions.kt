@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_EDITS
 import io.github.wilsonwan.whaleshark.protocol.Mission
 import io.github.wilsonwan.whaleshark.protocol.MissionDetail
 import io.github.wilsonwan.whaleshark.protocol.MissionPlan
@@ -73,6 +74,19 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
             reading = false
             machine.missions.observe()
         }
+    }
+
+    fun change(before: MissionPlan, next: MissionPlan, saved: () -> Unit) {
+        val connection = machine.connection ?: return
+        val checked = MISSION_EDITS in connection.features
+        val edit = Missions.change(id, before, next, checked) ?: return saved()
+        val current = detail?.mission?.plan ?: return
+        val other = Missions.change(id, before, current)
+        if (other != null && other.params.keys.any { it != "id" && it in edit.params }) {
+            problem = TEXT_CONFLICT
+            return
+        }
+        act(edit) { saved() }
     }
 
     fun <T> act(call: SessionCall<T>, done: (T) -> Unit = {}) {

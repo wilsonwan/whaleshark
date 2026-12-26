@@ -1,8 +1,4 @@
-import {
-  maxAudioBytes,
-  maxMessageAttachmentBytes,
-  maxMessageAttachments,
-} from "@whaleshark/protocol";
+import { maxAudioBytes } from "@whaleshark/protocol";
 import { useEffect } from "react";
 import { begin } from "../update/current";
 import type { Microphone } from "../dictation/microphone";
@@ -12,11 +8,11 @@ import type { DictationSource } from "../dictation/source";
 import { sampleRateHz } from "../dictation/pcm";
 import { decodeWav, durationOf, encodeWav, levelsOf } from "../dictation/wav";
 import { type SessionSource, appFailures } from "../sessions";
-import { sizeText } from "./attachments";
+import { attachmentLimit } from "./attachments";
 import type { SpeechTarget } from "../dictation/place";
 import { activeRecording, dictate, micBusy } from "./dictate";
 import { boxInFront, startInBox } from "./ongoing";
-import { machineOf, usableChips, type Chip, type Clip, type Draft } from "./drafts";
+import { machineOf, type Chip, type Clip, type Draft } from "./drafts";
 import { readSavedSetting } from "../saved-settings/store";
 
 export const recordingName = "Recording.wav";
@@ -24,15 +20,6 @@ const nothingRecorded = "Nothing was recorded, so nothing was sent.";
 const wavHeaderBytes = 44;
 const maxSamples = Math.floor((maxAudioBytes - wavHeaderBytes) / 2);
 const levelBars = 24;
-
-function refusal(all: readonly Chip[], size: number) {
-  const chips = usableChips(all);
-  if (chips.length >= maxMessageAttachments)
-    return `A message takes at most ${maxMessageAttachments} attachments.`;
-  if (size + chips.reduce((sum, chip) => sum + chip.file.size, 0) > maxMessageAttachmentBytes)
-    return `The limit for a message is ${sizeText(maxMessageAttachmentBytes)}.`;
-  return null;
-}
 
 async function upload(
   source: SessionSource,
@@ -75,7 +62,7 @@ async function uploadClip(
   const file = { name: recordingName, size: clip.wav.length, kind: "audio" } as const;
   const place = (chip: Chip) =>
     previous ? chips.map((item) => (item === previous ? chip : item)) : [...chips, chip];
-  const reason = refusal(
+  const reason = attachmentLimit(
     chips.filter((item) => item !== previous),
     file.size,
   );
@@ -112,7 +99,7 @@ export function recordClip(
 ) {
   const { taking, dictation, chips } = draft.read();
   if (taking || micBusy(dictation)) return;
-  const reason = refusal(chips, wavHeaderBytes + Int16Array.BYTES_PER_ELEMENT);
+  const reason = attachmentLimit(chips, wavHeaderBytes + Int16Array.BYTES_PER_ELEMENT);
   if (reason) {
     draft.update({ dictation: { kind: "error", message: reason } });
     return;

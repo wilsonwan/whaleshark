@@ -40,7 +40,6 @@ import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.MissionAgent
 import io.github.wilsonwan.whaleshark.protocol.MissionLimits
 import io.github.wilsonwan.whaleshark.protocol.MissionPlan
-import io.github.wilsonwan.whaleshark.protocol.Missions
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 /** Makes a project on one of the [sources], and begins it at once. */
@@ -110,8 +109,7 @@ internal fun ChangeMission(source: HomeSource, id: String, close: () -> Unit) {
         desk.busy,
         desk.problem,
     ) { next ->
-        val call = Missions.change(id, checkNotNull(draft.before), next)
-        if (call == null) close() else desk.act(call) { close() }
+        desk.change(checkNotNull(draft.before), next, close)
     }
 }
 

@@ -1,7 +1,8 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { access, copyFile, lstat, mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { isSystemError } from "../exit.ts";
 import { keyPrefixBytes, likelySecrets } from "../likely-secrets.ts";
 import { hasSecretName, isPrivateKey } from "../secret-files.ts";
 import type { GitOutput, RunGit } from "../git-run.ts";
@@ -102,10 +103,16 @@ export class FilePoints {
     const ignored = new Set(
       (await this.#ignored(folder, target)).ignored.map((path) => path.toString()),
     );
-    const filtered = folder.trusted ? new Set<string>() : await this.#filtered(folder, changes);
-    const candidates = changes.filter(
-      ({ path }) => !hasSecretName(path) && !filtered.has(path) && !ignored.has(path),
+    return this.#safeChanges(
+      folder,
+      now,
+      changes.filter(({ path }) => !ignored.has(path)),
     );
+  }
+
+  async #safeChanges(folder: Folder, now: string, changes: FileChange[]) {
+    const filtered = folder.trusted ? new Set<string>() : await this.#filtered(folder, changes);
+    const candidates = changes.filter(({ path }) => !hasSecretName(path) && !filtered.has(path));
     const known = await this.#pathsOf(folder, now, candidates);
     const allowed: FileChange[] = [];
     for (let from = 0; from < candidates.length; from += readsAtOnce) {
@@ -136,10 +143,7 @@ export class FilePoints {
     return new Set(oids.filter((_, i) => stdout[i] === 1));
   }
 
-  /**
-   * Makes the changes in the folder, all or none: it fails before the first one when a file is no
-   * longer as in `now`, or when Git has cleaned what a file held.
-   */
+  /** Reverts files already written by Git if the checkout fails partway through. */
   restore(folder: Folder, now: string, changes: readonly FileChange[]): Promise<void> {
     return this.#inLine(folder, async () => {
       if (changes.length === 0) return;
@@ -147,26 +151,66 @@ export class FilePoints {
       if ((await this.#take(folder)) !== now)
         throw new PointsError("The files changed in the meantime. Try again.");
       const index = await this.#index(folder);
-      const scratch = { ...index, file: `${index.file}.target` };
+      if (folder.trusted) {
+        const filtered = await this.#filtered(folder, changes);
+        for (const { path, to } of changes) {
+          if (to && filtered.has(path))
+            await this.#run(folder, ["cat-file", "--filters", `--path=${path}`, to.oid], {
+              index,
+              filterStdout: () => Buffer.alloc(0),
+            });
+        }
+      }
+      const target = await this.#target(folder, index, now, changes);
       try {
-        await copyFile(index.file, scratch.file);
-        const none = "0".repeat(now.length);
-        const removals = changes.map(({ path }) => `0 ${none}\t${path}\0`);
-        const additions = changes.map(({ path, to }) =>
-          to ? `${to.mode} ${to.oid}\t${path}\0` : "",
+        await this.#run(folder, ["read-tree", "-m", "-u", now, target], { index });
+        const deleted = changes.filter(({ to }) => !to).map(({ path }) => Buffer.from(path));
+        const behind = new Set(await behindLinks(folder.root, deleted));
+        for (const path of deleted) {
+          if (behind.has(path)) continue;
+          const file = await lstat(join(folder.root, path.toString())).catch((error: unknown) => {
+            if (!isSystemError(error) || (error.code !== "ENOENT" && error.code !== "ENOTDIR"))
+              throw error;
+          });
+          if (file && !file.isDirectory()) throw new PointsError("Git could not remove a file.");
+        }
+      } catch (error) {
+        const partial = await this.#take(folder);
+        const different = new Set(
+          (await this.changes(folder, partial, target)).map(({ path }) => path),
         );
-        await this.#run(folder, ["update-index", "-z", "--index-info"], {
-          index: scratch,
-          input: Buffer.from([...removals, ...additions].join("")),
-        });
-        const target = await this.#oid(folder, ["write-tree"], { index: scratch });
-        await this.#run(folder, ["read-tree", "-m", "-u", now, target], {
-          index,
-        });
-      } finally {
-        await rm(scratch.file, { force: true });
+        const reverse = await this.changes(folder, target, now);
+        const undo = await this.#safeChanges(
+          folder,
+          partial,
+          reverse.filter(({ path }) => !different.has(path)),
+        );
+        if (undo.length > 0) {
+          const recovered = await this.#target(folder, index, partial, undo);
+          await this.#run(folder, ["read-tree", "-m", "-u", partial, recovered], { index });
+        }
+        throw error;
       }
     });
+  }
+
+  async #target(folder: Folder, index: Index, now: string, changes: readonly FileChange[]) {
+    const scratch = { ...index, file: `${index.file}.target-${randomUUID()}` };
+    try {
+      await copyFile(index.file, scratch.file);
+      const none = "0".repeat(now.length);
+      const removals = changes.map(({ path }) => `0 ${none}\t${path}\0`);
+      const additions = changes.map(({ path, to }) =>
+        to ? `${to.mode} ${to.oid}\t${path}\0` : "",
+      );
+      await this.#run(folder, ["update-index", "-z", "--index-info"], {
+        index: scratch,
+        input: Buffer.from([...removals, ...additions].join("")),
+      });
+      return await this.#oid(folder, ["write-tree"], { index: scratch });
+    } finally {
+      await removeIndex(scratch);
+    }
   }
 
   /** Makes these the trees that a session holds, by any names. None lets go of all of them. */
@@ -190,7 +234,7 @@ export class FilePoints {
 
   async #index(folder: Folder): Promise<Index> {
     const name = createHash("sha256").update(folder.gitDir).digest("hex").slice(0, 32);
-    return { file: join(this.#indexes, `${name}.v2`), filtersOff: await this.#filtersOff(folder) };
+    return { file: join(this.#indexes, `${name}.v3`), filtersOff: await this.#filtersOff(folder) };
   }
 
   #inLine<T>({ gitDir }: Folder, work: () => Promise<T>): Promise<T> {
@@ -235,9 +279,12 @@ export class FilePoints {
       const { ignored, added } = await this.#ignored(folder, index);
       const behind = new Set(await behindLinks(folder.root, added));
       for (const path of added) if (!behind.has(path)) news.push(path);
-      if (ignored.length > 0) await this.#forgetPaths(folder, index, ignored);
+      if (ignored.length > 0) await this.#updatePaths(folder, index, "--force-remove", ignored);
       for (const path of ignored) known.delete(path.toString("latin1"));
-      const paths = [...known.values(), ...(await this.#kept(folder, news))];
+      const { kept, oversized } = await this.#kept(folder, news);
+      if (oversized.length > 0) await this.#updatePaths(folder, index, "--force-remove", oversized);
+      for (const path of oversized) known.delete(path.toString("latin1"));
+      const paths = [...known.values(), ...kept];
       if (paths.length > 0)
         await this.#run(
           folder,
@@ -249,7 +296,7 @@ export class FilePoints {
         );
       return await this.#oid(folder, ["write-tree"], { index });
     } catch (error) {
-      for (const file of [index.file, `${index.file}.lock`]) await rm(file, { force: true });
+      await removeIndex(index);
       throw error;
     }
   }
@@ -260,17 +307,22 @@ export class FilePoints {
     await copyFile(join(folder.gitDir, "index"), index.file).catch(() =>
       this.#run(folder, ["read-tree", "--empty"], { index }),
     );
-    const listed = await this.#run(folder, ["ls-files", "-t", "--stage", "-z"], { index });
+    const listed = await this.#run(folder, ["ls-files", "-v", "--stage", "-z"], { index });
     const paths: Buffer[] = [];
+    const assumed: Buffer[] = [];
     const sparse = new Map<Buffer, string>();
     for (const record of records(listed.stdout)) {
       const tab = record.indexOf(9);
       const path = record.subarray(tab + 1);
       paths.push(path);
-      if (record[0] !== 0x53) continue;
+      const tag = record.toString("ascii", 0, 1);
+      if (tag !== tag.toUpperCase()) assumed.push(path);
+      if (tag.toUpperCase() !== "S") continue;
       const [mode, oid] = record.toString("ascii", 2, tab).split(" ");
       if (mode !== gitlink && oid) sparse.set(path, oid);
     }
+    if (assumed.length > 0)
+      await this.#updatePaths(folder, index, "--no-assume-unchanged", assumed);
     const keys = await this.#privateKeys(folder, [...new Set(sparse.values())]);
     const excluded = new Set<Buffer>();
     for (const [path, oid] of sparse) if (keys.has(oid)) excluded.add(path);
@@ -284,7 +336,7 @@ export class FilePoints {
       paths.filter((path) => !excluded.has(path)),
     );
     for (const path of secrets) excluded.add(path);
-    if (excluded.size > 0) await this.#forgetPaths(folder, index, [...excluded]);
+    if (excluded.size > 0) await this.#updatePaths(folder, index, "--force-remove", [...excluded]);
     return excluded;
   }
 
@@ -303,25 +355,35 @@ export class FilePoints {
     return { ignored: difference(paths, tracked), added: difference(tracked, paths) };
   }
 
-  async #forgetPaths(folder: Folder, index: Index, paths: readonly Buffer[]) {
-    await this.#run(folder, ["update-index", "--force-remove", "-z", "--stdin"], {
+  async #updatePaths(folder: Folder, index: Index, flag: string, paths: readonly Buffer[]) {
+    await this.#run(folder, ["update-index", flag, "-z", "--stdin"], {
       index,
       input: Buffer.concat(paths.flatMap((path) => [path, Buffer.alloc(1)])),
     });
   }
 
-  async #kept({ root }: Folder, paths: readonly Buffer[]): Promise<Buffer[]> {
-    if (paths.length > maxNewFiles) throw new PointsError("There are too many new files to keep.");
+  async #kept(folder: Folder, news: readonly Buffer[]) {
+    if (news.length > maxNewFiles) throw new PointsError("There are too many new files to keep.");
+    const others = await this.#run(folder, ["ls-files", "-z", "--others", "--exclude-standard"]);
+    const fresh = new Set(news.map((path) => path.toString("latin1")));
+    const existing = records(others.stdout).filter((path) => !fresh.has(path.toString("latin1")));
+    const paths = [...news, ...existing];
+    const oversized: Buffer[] = [];
     const kept: Buffer[] = [];
     for (let from = 0; from < paths.length; from += readsAtOnce) {
       const part = paths.slice(from, from + readsAtOnce);
       const fits = await Promise.all(
         part.map(async (path) => {
-          const file = Buffer.concat([Buffer.from(`${root}/`), path]);
+          const file = Buffer.concat([Buffer.from(`${folder.root}/`), path]);
           try {
             const found = await lstat(file);
+            const large = found.isFile() && found.size > maxNewFileBytes;
+            if (!fresh.has(path.toString("latin1"))) {
+              if (large) oversized.push(path);
+              return false;
+            }
             if (found.isSymbolicLink()) return true;
-            if (!found.isFile() || found.size > maxNewFileBytes) return false;
+            if (!found.isFile() || large) return false;
             await access(file, constants.R_OK);
             return true;
           } catch {
@@ -331,8 +393,8 @@ export class FilePoints {
       );
       kept.push(...part.filter((_, index) => fits[index]));
     }
-    const secrets = new Set(await likelySecrets(root, kept));
-    return kept.filter((path) => !secrets.has(path));
+    const secrets = new Set(await likelySecrets(folder.root, kept));
+    return { kept: kept.filter((path) => !secrets.has(path)), oversized };
   }
 
   /** What makes Git run none of the filters that the configuration of an untrusted folder names. */
@@ -411,6 +473,8 @@ export class FilePoints {
         "-c",
         "core.splitIndex=false",
         "-c",
+        "core.ignoreStat=false",
+        "-c",
         "core.quotePath=false",
         ...(options.index?.filtersOff ?? []),
         ...args,
@@ -478,6 +542,10 @@ function privateKeyFlags() {
     }
     return Buffer.from(chunk.subarray(0, flags));
   };
+}
+
+async function removeIndex(index: Index) {
+  for (const file of [index.file, `${index.file}.lock`]) await rm(file, { force: true });
 }
 
 const isFile = (path: string) =>

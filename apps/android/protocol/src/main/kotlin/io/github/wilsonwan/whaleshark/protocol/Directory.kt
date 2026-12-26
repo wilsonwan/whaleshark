@@ -143,6 +143,10 @@ sealed interface EntityData {
                     runningBackground.isNotEmpty()
     }
 
+    data class Webhooks(val revision: Long) : EntityData {
+        override val kind = "webhooks"
+    }
+
     /** The starred models, in the order they were starred. */
     data class Favorites(val models: List<FavoriteModel>) : EntityData {
         override val kind: String
@@ -309,6 +313,7 @@ private const val MAX_PROMPT_SUGGESTION_LENGTH = 2000
 internal const val MAX_SESSION_LINE_LENGTH = 160
 
 internal val serverId = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+internal val randomId = Regex("[A-Za-z0-9_-]{22}")
 internal val agentId = Regex("[a-z][a-z0-9]*")
 internal val requestId = Regex("[A-Za-z0-9-]{1,${ProtocolLimits.MAX_REQUEST_ID_LENGTH}}")
 
@@ -353,6 +358,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
         "favorites" to { data -> EntityData.Favorites(data.list("models", read = ::readFavorite)) },
         "session" to ::readSession,
         "schedule" to ::readScheduleData,
+        "webhooks" to { EntityData.Webhooks(it.count("revision")) },
         "mission" to ::readMissionData,
         "settings" to
             { data ->

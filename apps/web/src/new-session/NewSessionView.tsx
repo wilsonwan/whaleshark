@@ -54,6 +54,7 @@ import {
   useBox,
   WaitingForConnection,
   useSendKey,
+  withExcerpts,
 } from "../composer";
 import {
   beforeSession,
@@ -181,6 +182,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     draft: inputs,
     machine,
     chips,
+    excerpts,
     text,
     dictation,
     from,
@@ -278,7 +280,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const [ultraMachine, setUltraMachine] = useState<string | null>(null);
   const ultracode = agent === "claudecode" && machine === ultraMachine;
   const retryInputs = useRetryInputs(
-    draft,
+    withExcerpts(excerpts, draft),
     project,
     agent,
     mode,
@@ -336,7 +338,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     if (!startable || isSeeking || (source.forMachine && !ready(source.getConnection())))
       return reason ?? notReadyText;
     const sentText = automation ? automationRequest(text) : text;
-    const problem = tooLong(sentText);
+    const problem = tooLong(sentText, excerpts);
     if (problem) {
       inputs.update({ failure: problem });
       return problem;
@@ -348,7 +350,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
       ...(!withoutFolder && tree.worktree && { worktree: tree.worktree }),
       project,
       agent,
-      text: sentText,
+      text: withExcerpts(excerpts, sentText),
       ...(usableChips(chips).length && { attachments: readyFiles(chips).map((file) => file.id) }),
       mode,
       model,

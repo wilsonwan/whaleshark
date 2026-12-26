@@ -356,10 +356,19 @@ internal class ComposerState(
             sent = Sent(draft.message, after)
     }
 
+    private suspend fun SessionActions.Writes.resend(message: ItemContent.User) =
+        send(
+            id,
+            message.text,
+            attachments = message.attachments,
+            again = true,
+            quotes = message.quotes,
+        )
+
     /** Sends an earlier [message] again as it was, and leaves the draft alone. */
     fun sendAgain(connection: Connected, message: ItemContent.User) {
         write(connection, Operation.AGAIN, { !it.running && it.archivedAt == null }) {
-            send(id, message.text, attachments = message.attachments, again = true)
+            resend(message)
         }
     }
 
@@ -384,8 +393,7 @@ internal class ComposerState(
         write(connection, Operation.AGAIN, ::allowed) {
             when (val trusted = setTrust(project, ProjectTrust.TRUSTED)) {
                 is SessionResult.Failure -> trusted
-                is SessionResult.Success ->
-                    send(id, message.text, attachments = message.attachments, again = true)
+                is SessionResult.Success -> resend(message)
             }
         }
     }

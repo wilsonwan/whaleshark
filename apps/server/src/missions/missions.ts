@@ -38,7 +38,7 @@ import {
   beginText,
   coordinatorBrief,
   maxReportLength,
-  newsText,
+  newsBatch,
   partBrief,
   projectUpdate,
 } from "./words.ts";
@@ -105,6 +105,7 @@ export class Missions {
   #archiving = new Set<string>();
   #busy = new Set<string>();
   #starting = new Map<string, Map<string, string | undefined>>();
+  #answering = new Set<string>();
   #failures = new Map<string, number>();
   /** Not before then is a coordinator woken that could not be woken. */
   #retryAt = new Map<string, number>();
@@ -224,6 +225,7 @@ export class Missions {
     if (data.archivedAt != null) return;
     if (owner.part === null) {
       if (previous && runs(previous.data.state) && !runs(data.state)) this.#rested(owner, data);
+      else if (previous?.data.queue?.count && !data.queue?.count) this.#arm(mission);
       return;
     }
     if (previous) this.#partChanged(owner, previous.data, data);
@@ -288,7 +290,13 @@ export class Missions {
   }
 
   #tell({ session, mission }: Member, kind: NewsKind, text: string): void {
-    const clean = cutString(this.#options.sessions.hideGiven(text), maxReportLength);
+    const hidden = this.#options.sessions.hideGiven(text);
+    const clean = cutString(hidden, maxReportLength);
+    if (kind === "told" && clean !== hidden)
+      throw new ActionError(
+        "invalid_input",
+        `Send at most ${maxReportLength} characters to the coordinator.`,
+      );
     this.#store.addNews(mission, { kind, session, text: clean, at: this.#options.clock.now() });
     this.#arm(mission);
   }
@@ -604,7 +612,13 @@ export class Missions {
     return made.id;
   }
 
+  #checkAnswer(ask: string) {
+    if (this.#answering.has(ask))
+      throw new ActionError(errorCode.conflict, "This question is being answered.");
+  }
+
   closeAsk(id: string, ask: string): MissionAsk {
+    this.#checkAnswer(ask);
     const closed = this.#store.removeAsk(id, ask);
     const coordinator = this.#coordinator(id);
     if (coordinator) this.#options.answered(coordinator.session, ask);
@@ -854,16 +868,15 @@ export class Missions {
         ? `The session ${about}`
         : `The session ${about} of the part “${title}”`;
     };
-    const last = news.at(-1)!.id;
+    const { text, entries } = newsBatch(news, about);
+    const last = entries.at(-1)!.id;
     const counts: MissionNews = {
-      reported: new Set(news.map((entry) => entry.session)).size,
-      merged: news.filter(({ kind }) => kind === "merged").length,
+      reported: new Set(entries.map((entry) => entry.session)).size,
+      merged: entries.filter(({ kind }) => kind === "merged").length,
       decided: this.#store.decisions(id).filter(({ at }) => at > this.#store.get(id).toldAt).length,
     };
-    await this.#send(session, newsText(news, about), counts, () =>
-      this.#store.toldNews(id, last, clock.now()),
-    );
-    log(`Told the coordinator ${session} ${news.length} news`);
+    await this.#send(session, text, counts, () => this.#store.toldNews(id, last, clock.now()));
+    log(`Told the coordinator ${session} ${entries.length} news`);
   }
 
   async #send(session: string, text: string, news: MissionNews, accepted = () => {}) {
@@ -976,7 +989,7 @@ export class Missions {
     };
   }
 
-  async update({ id, ...changes }: ParsedParams<"missions.update">) {
+  async update({ id, ifUnchanged, ...changes }: ParsedParams<"missions.update">) {
     const mission = this.#store.get(id);
     if (changes.folders) changes.folders = this.#checkFolders(changes.folders);
     const worker = changes.worker;
@@ -993,6 +1006,16 @@ export class Missions {
     )
       throw new MethodError(errorCode.notAllowed, "Keep the coordinator’s folder first.");
     const current = this.#store.get(id);
+    if (ifUnchanged) {
+      const visible = { ...current, folders: this.#folders(current).map((folder) => folder.id) };
+      for (const key of Object.keys(ifUnchanged) as (keyof typeof ifUnchanged)[]) {
+        if (!isDeepStrictEqual(visible[key], ifUnchanged[key]))
+          throw new MethodError(
+            errorCode.conflict,
+            "This project changed elsewhere. Reopen it to see the latest values.",
+          );
+      }
+    }
     if (
       changes.folders?.length === missionLimits.folders &&
       isDeepStrictEqual(
@@ -1080,11 +1103,17 @@ export class Missions {
           errorCode.notFound,
           "The project has no coordinator. Make sure it has a folder and try again when the coordinator starts.",
         );
-      await this.#options.send({
-        session: coordinator.session,
-        text: `“${open.text}”\n\n${text}`,
-        delivery: "queue",
-      });
+      this.#checkAnswer(ask);
+      this.#answering.add(ask);
+      try {
+        await this.#options.send({
+          session: coordinator.session,
+          text: `“${open.text}”\n\n${text}`,
+          delivery: "queue",
+        });
+      } finally {
+        this.#answering.delete(ask);
+      }
     }
     this.closeAsk(id, ask);
     return {};

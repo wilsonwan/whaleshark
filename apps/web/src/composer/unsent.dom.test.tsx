@@ -1145,3 +1145,31 @@ test("keeping a message protects the session until the last kept message is remo
   });
   expect(report).toHaveBeenLastCalledWith(expect.any(String), []);
 });
+
+test.each(["remove", "archive"])(
+  "an interrupted Send now releases the field after %s",
+  async (action) => {
+    const { user, source } = start(undefined, []);
+    source.setQueue("a", [queueEntry("first", "follow-up", "Once")]);
+    await openSession();
+    const queue = await screen.findByRole("list", { name: "Queued messages" });
+    source.send.mockImplementationOnce(async () => {
+      source.disconnect();
+      return failed(appFailures.not_connected);
+    });
+    await user.click(within(queue).getByRole("button", { name: "Send now" }));
+    act(() => source.setQueue("a", []));
+    expect(rows()[0]?.textContent).toContain("Once");
+    if (action === "remove")
+      await user.click(within(rows()[0]!).getByRole("button", { name: "Remove" }));
+    else {
+      act(() => {
+        source.put({ sessions: [session("a", { archivedAt: 1 })] });
+        source.reconnect();
+      });
+      await waitFor(() => expect(field().value).toBe("Once"));
+    }
+    expect(waiting()?.textContent ?? "").not.toContain("Once");
+    expect(field().readOnly).toBe(false);
+  },
+);
