@@ -4362,6 +4362,9 @@ export class Sessions implements ToolSessions {
       }
       case "turn-started":
         return this.#startOwnTurn(live, event.after);
+      case "background-files":
+        live.unconfirmedCommands = event.running;
+        return this.#trackBackground(live);
       case "background":
         return this.#reportBackground(live, event.works);
       case "turn-ended": {
@@ -4979,12 +4982,21 @@ export class Sessions implements ToolSessions {
     this.#put(live);
   }
 
+  #trackBackground(live: Live): void {
+    const running = live.unconfirmedCommands || live.background.running.length;
+    this.#files?.backgroundChanged(
+      live.record.id,
+      running ? this.#rootOf(live).record.id : undefined,
+    );
+  }
+
   /** Writes down what runs, at once when there is more of it, and after a while when it ended. */
   #keepBackground(live: Live, atOnce = false): void {
     if (this.#closed) return;
     this.#clock.clearTimeout(live.forgetTimer);
     live.forgetTimer = undefined;
     const running = live.background.running.length;
+    this.#trackBackground(live);
     const save = () => {
       live.forgetTimer = undefined;
       live.keptBackground = live.background.running.length;
@@ -5064,6 +5076,7 @@ export class Sessions implements ToolSessions {
     this.#endScope(live, "replacement");
     this.#endScope(live, "beside");
     live.background.clear();
+    live.unconfirmedCommands = false;
     this.#keepBackground(live);
     live.adapter = undefined;
     live.generation++;

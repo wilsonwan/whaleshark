@@ -4,6 +4,7 @@ import { isFields, type Fields } from "./codex-rpc.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
 export interface CodexBackgroundSink {
+  protectFiles(running: boolean): void;
   report(list: readonly BackgroundWork[]): void;
   request(method: string, params: Fields): Promise<unknown>;
   clean: TextCleaner;
@@ -15,6 +16,7 @@ interface Command {
   /** What Codex calls the running process. */
   process: string;
   since: number;
+  unconfirmed?: boolean;
 }
 
 interface Work extends BackgroundWork, Command {
@@ -41,7 +43,7 @@ const idOf = (value: unknown) =>
 /**
  * The commands of Codex that outlive their turn. Codex reports the end of each as it reports that
  * of any command, with the turn that began it. The list of its background terminals is
- * experimental: without it, nothing is known to run in the background.
+ * experimental. Unconfirmed commands protect files without appearing in the list.
  */
 export class CodexBackground {
   readonly #sink: CodexBackgroundSink;
@@ -50,13 +52,16 @@ export class CodexBackground {
   #works: Work[] = [];
   #recentEnds: Work[] = [];
   #serial = 0;
+  #protecting = false;
+  /** Called when the last command ends, while `stopAll` waits for that. */
+  #noneRuns: (() => void) | undefined;
 
   constructor(sink: CodexBackgroundSink) {
     this.#sink = sink;
     this.#clock = sink.clock ?? systemSessionClock;
   }
 
-  notification(method: string, params: unknown): void {
+  notification(method: string, params: unknown, betweenTurns = false): void {
     if (method === "thread/closed" && isFields(params)) return this.#closed(params.threadId);
     if (method !== "item/started" && method !== "item/completed") return;
     if (!isFields(params) || !isFields(params.item)) return;
@@ -67,11 +72,18 @@ export class CodexBackground {
     const name = nameOf(thread, process);
     if (method === "item/completed") return this.#completed(name, params.item.status);
     if (this.#commands.size >= maxCommands) return;
-    this.#commands.set(name, { thread, process, since: this.#clock.now() });
+    this.#commands.set(name, {
+      thread,
+      process,
+      since: this.#clock.now(),
+      unconfirmed: betweenTurns,
+    });
+    if (betweenTurns) this.#protectFiles();
   }
 
   #completed(name: string, status: unknown): void {
     this.#commands.delete(name);
+    this.#protectFiles();
     const work = this.#running.find((one) => nameOf(one.thread, one.process) === name);
     if (!work) return;
     this.#end(work, status === "completed" ? "done" : work.stopping ? "stopped" : "failed");
@@ -81,6 +93,7 @@ export class CodexBackground {
   #closed(thread: unknown): void {
     for (const [name, command] of this.#commands)
       if (command.thread === thread) this.#commands.delete(name);
+    this.#protectFiles();
     for (const work of this.#running) if (work.thread === thread) this.#end(work, "stopped");
   }
 
@@ -93,9 +106,18 @@ export class CodexBackground {
     this.#report();
   }
 
+  #protectPending(): Command[] {
+    const pending = [...this.#commands.values()].filter((one) => !this.#lists(one));
+    for (const command of pending) command.unconfirmed = true;
+    this.#protectFiles();
+    return pending;
+  }
+
   /** Lists what still runs after a turn. */
   async turnEnded(): Promise<void> {
-    const threads = this.#threads([...this.#commands.values()].filter((one) => !this.#lists(one)));
+    const pending = this.#protectPending();
+    const threads = this.#threads(pending);
+    const listed = new Set<string>();
     const found = new Map<string, string>();
     await Promise.all(
       threads.map(async (threadId) => {
@@ -103,6 +125,7 @@ export class CodexBackground {
           .request("thread/backgroundTerminals/list", { threadId })
           .catch(() => undefined);
         if (!isFields(answer) || !Array.isArray(answer.data)) return;
+        listed.add(threadId);
         for (const entry of answer.data as unknown[])
           if (isFields(entry) && typeof entry.processId === "string")
             found.set(
@@ -111,6 +134,7 @@ export class CodexBackground {
             );
       }),
     );
+    for (const command of pending) if (listed.has(command.thread)) command.unconfirmed = false;
     let changed = false;
     for (const [name, command] of this.#commands) {
       const text = found.get(name);
@@ -125,6 +149,15 @@ export class CodexBackground {
       changed = true;
     }
     if (changed) this.#report();
+    this.#protectFiles();
+  }
+
+  #protectFiles(): void {
+    if (this.#commands.size === 0) this.#noneRuns?.();
+    const running = [...this.#commands.values()].some((command) => command.unconfirmed);
+    if (running === this.#protecting) return;
+    this.#protecting = running;
+    this.#sink.protectFiles(running);
   }
 
   get #running(): Work[] {
@@ -155,21 +188,29 @@ export class CodexBackground {
   }
 
   /**
-   * Ends every command that runs, listed or not. Resolves to whether nothing that was listed is
-   * left after `ms`.
+   * Ends every command that runs, listed or not. Resolves to whether none is left after `ms`.
+   * Codex answers the request first and reports the end of each command a moment later.
    */
   async stopAll(ms: number): Promise<boolean> {
-    const works = this.#running;
-    for (const work of works) work.stopping = true;
+    this.#protectPending();
+    for (const work of this.#running) work.stopping = true;
     const threads = this.#threads([...this.#commands.values()]);
-    await this.#ended(works, ms, () =>
+    if (threads.length === 0) return true;
+    await new Promise<void>((resolve) => {
+      const finish = () => {
+        this.#clock.clearTimeout(timer);
+        this.#noneRuns = undefined;
+        resolve();
+      };
+      const timer = this.#clock.setTimeout(finish, ms);
+      this.#noneRuns = finish;
       Promise.all(
         threads.map((threadId) =>
           this.#sink.request("thread/backgroundTerminals/clean", { threadId }),
         ),
-      ),
-    );
-    return works.every((work) => work.end);
+      ).catch(finish);
+    });
+    return this.#commands.size === 0;
   }
 
   /** Waits for the ends of `works` after the request, for `ms` at most. */
@@ -196,6 +237,7 @@ export class CodexBackground {
   /** Lets go of everyone who waits for an end, when no message can come any more. */
   close(): void {
     this.#commands.clear();
+    this.#protectFiles();
     for (const work of this.#works) work.ended?.();
   }
 

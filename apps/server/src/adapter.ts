@@ -493,6 +493,7 @@ export type AdapterEvent =
    * report replaces the one before. It comes in a turn or between turns.
    */
   | { type: "background"; works: readonly BackgroundWork[] }
+  | { type: "background-files"; running: boolean }
   /**
    * The reference by which the agent can find its conversation again: an opaque string of 1 to
    * 1,024 characters, reported at most once per adapter session, and only once the agent has

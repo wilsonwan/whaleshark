@@ -28,8 +28,11 @@ import {
   write,
   type GitEnvironment,
 } from "../git-test-support.ts";
+import { memoryDatabase } from "../test-connection.ts";
 import { systemSessionClock } from "../timeline.ts";
 import { FilePoints, type Folder } from "./file-points.ts";
+import { FolderFiles } from "./folder-files.ts";
+import { PointStore } from "./store.ts";
 
 let root: string;
 let work: string;
@@ -79,6 +82,31 @@ function marker(name: string) {
   chmodSync(program, 0o755);
   return { program, ran: () => existsSync(mark), forget: () => rmSync(mark, { force: true }) };
 }
+
+test.each(["before", "after"])(
+  "background work protects a repository created %s the command starts",
+  async (when) => {
+    let current: Folder | undefined;
+    const files = new FolderFiles({
+      points,
+      store: new PointStore(memoryDatabase()),
+      clock: systemSessionClock,
+      folder: async () => current,
+      log: () => {},
+    });
+    files.turnStarted("a", 1, "a", when === "after");
+    await files.settled("a");
+    if (when === "before") current = folder();
+    files.backgroundChanged("a", "a");
+    await files.settled("a");
+    if (when === "after") current = folder();
+    files.turnEnded("a");
+    await files.settled("a");
+    expect(files.othersWork("b", "b", work)).toBe(true);
+    files.backgroundChanged("a", undefined);
+    expect(files.othersWork("b", "b", work)).toBe(false);
+  },
+);
 
 describe("bringing files back", () => {
   test("restores what changed, went away and is new, and leaves the index and branch alone", async () => {

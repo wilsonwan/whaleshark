@@ -421,6 +421,31 @@ describe("going back to a message", () => {
     expect(entries.map(({ text }) => text)).toEqual(["later"]);
   });
 
+  test("warns before losing another session's background write to a file both edited", async () => {
+    const { client, session } = await begin();
+    const { project } = await entityData(client, "session", session);
+    const other = await startSession(client, claudeCodeId, project);
+    write(".git/background", "");
+    await turnWithFiles(client, other, "write-background");
+    expect((await entityData(client, "session", other)).background).toHaveLength(1);
+
+    write(".git/hold", "");
+    write(".git/finish", "");
+    const text = "write app.ts two";
+    const ended = turn(client, session, text);
+    await vi.waitFor(() => expect(kept()).toHaveLength(3), 20_000);
+    rmSync(file(".git/hold"));
+    await vi.waitFor(() => expect(read("app.ts")).toBe("two\n"), 10_000);
+    rmSync(file(".git/background"));
+    await vi.waitFor(() => expect(read("app.ts")).toBe("background\n"), 10_000);
+    rmSync(file(".git/finish"));
+    expect(await ended).toBe("done");
+    await client.client.call("sessions.stop", { session: other });
+
+    expect(await goBack(client, session, text)).toMatchObject({ paths: ["app.ts"], more: 0 });
+    expect(read("app.ts")).toBe("background\n");
+  });
+
   test("waits for another session that works in the folder", async () => {
     const { client, session } = await begin("write app.ts two");
     await pointOf(client, session, "write app.ts two");

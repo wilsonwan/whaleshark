@@ -11,10 +11,15 @@ const restMs = 60 * 60_000;
 const pruneMs = 24 * 60 * 60_000;
 
 interface Running {
-  turn: number;
+  turn?: RunningTurn;
+  background: boolean;
   /** Sessions of one group are one agent and its subagents. */
   group: string;
   root?: string;
+}
+
+interface RunningTurn {
+  number: number;
   /** Whether the agent used a tool before the files were kept. */
   late: boolean;
   /** Whether the session can go back at all. */
@@ -66,30 +71,64 @@ export class FolderFiles {
   }
 
   turnStarted(session: string, turn: number, group: string, kept: boolean): void {
-    const running: Running = { turn, group, late: false, kept };
+    const previous = this.#running.get(session);
+    this.#track(
+      session,
+      {
+        group,
+        background: previous?.background ?? false,
+        root: previous?.root,
+      },
+      { number: turn, late: false, kept },
+    );
+  }
+
+  backgroundChanged(session: string, group: string | undefined): void {
+    const running = this.#running.get(session);
+    if (running) {
+      if (group !== undefined && !running.background && running.root === undefined)
+        this.#track(session, running);
+      running.background = group !== undefined;
+      if (!running.background && running.turn === undefined) this.#running.delete(session);
+    } else if (group !== undefined) {
+      this.#track(session, { group, background: true });
+    }
+  }
+
+  #track(session: string, running: Running, turn?: RunningTurn): void {
+    if (turn) running.turn = turn;
     this.#running.set(session, running);
     this.#queue(session, async () => {
-      const folder = await this.#options.folder(session);
-      if (!folder) return;
-      running.root = folder.root;
-      if (this.#running.get(session) === running) this.#shareWith(session, running);
-      if (kept) await this.#keep(session, turn, "before", folder, () => !running.late);
+      const folder = await this.#folder(session, running);
+      if (folder && turn?.kept)
+        await this.#keep(session, turn.number, "before", folder, () => !turn.late);
     });
+  }
+
+  async #folder(session: string, running: Running) {
+    const folder = await this.#options.folder(session);
+    if (folder && this.#running.get(session) === running) {
+      running.root = folder.root;
+      this.#shareWith(session, running);
+    }
+    return folder;
   }
 
   toolStarted(session: string): void {
     const running = this.#running.get(session);
-    if (running) running.late = true;
+    if (running?.turn) running.turn.late = true;
   }
 
   turnEnded(session: string): void {
     const running = this.#running.get(session);
-    if (!running) return;
-    this.#running.delete(session);
-    if (!running.kept) return;
+    if (running?.turn === undefined) return;
+    const { turn } = running;
+    running.turn = undefined;
+    if (!running.background) this.#running.delete(session);
+    if (!turn.kept && (!running.background || running.root !== undefined)) return;
     this.#queue(session, async () => {
-      const folder = await this.#options.folder(session);
-      if (folder) await this.#keep(session, running.turn, "after", folder, () => true);
+      const folder = await this.#folder(session, running);
+      if (folder && turn.kept) await this.#keep(session, turn.number, "after", folder, () => true);
     });
   }
 
@@ -149,7 +188,7 @@ export class FolderFiles {
         await step(turn.before);
         last = { tree: turn.before, turn };
       }
-      const running = this.#running.get(session)?.turn === turn.turn;
+      const running = this.#running.get(session)?.turn?.number === turn.turn;
       const after = turn.after ?? (running ? now : undefined);
       if (after) {
         await step(after, turn);
@@ -266,8 +305,8 @@ export class FolderFiles {
   #shareWith(session: string, running: Running) {
     for (const [id, other] of this.#running) {
       if (id === session || other.group === running.group || other.root !== running.root) continue;
-      if (other.kept) this.#options.store.share(id, other.turn);
-      if (running.kept) this.#options.store.share(session, running.turn);
+      if (other.turn?.kept) this.#options.store.share(id, other.turn.number);
+      if (running.turn?.kept) this.#options.store.share(session, running.turn.number);
     }
   }
 
