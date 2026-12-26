@@ -41,7 +41,7 @@ export function SidebarNavigation({ view }: { view: View }) {
   );
   if (!entries.length) return null;
   return (
-    <nav aria-label="Pages" className="mx-(--sidebar-inset) mb-2 flex shrink-0 flex-col gap-0.5">
+    <nav aria-label="Pages" className="mx-(--sidebar-inset) mb-0.5 flex shrink-0 flex-col">
       {entries.map(({ id }) =>
         id === "forge" ? (
           <ForgeEntry key={id} view={view} />

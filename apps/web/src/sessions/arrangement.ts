@@ -167,5 +167,9 @@ export function arrangeList(
 
 /** The request a session's running subagents wait with, the oldest first. */
 export function waitingBelow(running: readonly Session[]) {
-  return running.filter(asks).sort(orders["needs-you"])[0]?.request?.kind;
+  const requests = running.filter(asks).sort(orders["needs-you"]);
+  const first = requests[0];
+  return first?.request
+    ? { first, kind: first.request.kind, more: requests.length - 1 }
+    : undefined;
 }

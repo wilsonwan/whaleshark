@@ -1,19 +1,18 @@
 import { untilWoken } from "@whaleshark/protocol";
-import { CloudOff } from "lucide-react";
+import { Bot, CloudOff } from "lucide-react";
 import { useId, type KeyboardEvent, type ReactNode } from "react";
 import { AgentMark } from "../agent-line";
 import { directorySummary, machineDescription } from "../connection";
 import { plainText } from "../git/paths";
-import { WatchedMark } from "../guests";
-import { ProjectIcon } from "../projects";
-import { Badge } from "../ui/Badge";
+import { useWatched, WatchedMark } from "../guests";
+import type { waitingBelow } from "./arrangement";
 import { cx, openInSidebar } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import type { SourceMachine } from "./data";
 import { useIssueLink } from "./issue-link";
-import { Dot, sentenceOf, stateText, TitleText, type Sentence } from "./look";
+import { Dot, rowSentence, stateText, TitleText, type Sentence } from "./look";
 import { TitleField } from "./TitleField";
-import { requestLabels, type Section, type Session, type SummaryKind } from "./model";
+import { requestLabels, type Section, type Session } from "./model";
 import { useOrigin } from "./Origin";
 import { pullRequestLook, pullRequestMark } from "./pull-request-look";
 import type { SelectKey } from "./selection";
@@ -46,26 +45,40 @@ export function rowTime(session: Session, section: Section, now: number): string
   return sinceText(session.lastActivity, now);
 }
 
-function waitingText(session: Session, kind: SummaryKind) {
-  return `A subagent needs you: ${requestLabels[kind]}. This session: ${stateText(session)}`;
+type Waiting = NonNullable<ReturnType<typeof waitingBelow>>;
+
+function requestText({ first, kind }: Waiting) {
+  return kind === "secret" || first.line?.kind !== "request"
+    ? requestLabels[kind]
+    : rowSentence(first).text;
 }
 
-function StateMark({ session, waiting, section, now }: RowLookProps) {
+export function waitingText(waiting: Waiting) {
+  return `A subagent needs you: ${requestText(waiting)}${waiting.more ? ` · ${waiting.more} more` : ""}`;
+}
+
+function StateMark({ session, waiting, section, now, sidebar }: RowLookProps) {
   if (section === "needs-you" || section === "sessions") {
-    if (waiting && !session.request)
-      return <Dot look="asks" title={waitingText(session, waiting)} />;
-    if (session.request)
+    if (waiting || session.request)
       return (
-        <Dot look="asks" title={waiting ? waitingText(session, waiting) : stateText(session)} />
+        <Dot
+          look="asks"
+          title={
+            waiting
+              ? `${waitingText(waiting)}. This session: ${stateText(session)}`
+              : stateText(session)
+          }
+        />
       );
     if (session.state === "working" || session.hold)
       return <Dot look="working" title={stateText(session)} />;
     if (session.unread) return <Dot look="unread" title="New" />;
+    if (sidebar) return null;
   }
   return <span className="text-meta text-muted">{rowTime(session, section, now)}</span>;
 }
 
-function PullRequests({ session }: { session: Session }) {
+function PullRequests({ session, sidebar }: { session: Session; sidebar: boolean }) {
   const mark = pullRequestMark(session);
   if (!mark) return null;
   return (
@@ -74,7 +87,7 @@ function PullRequests({ session }: { session: Session }) {
       className={cx("inline-flex shrink-0 items-center gap-0.5 text-meta", mark.color)}
     >
       <mark.Icon aria-hidden data-icon={mark.icon} className="size-3.5" />
-      {mark.count}
+      {!sidebar && mark.count}
     </span>
   );
 }
@@ -115,7 +128,7 @@ export interface RowKeys {
 }
 
 const rowBase =
-  "flex w-full min-w-0 flex-col gap-0.5 rounded-(--sidebar-radius) px-(--sidebar-pad) py-1.75 text-left transition-colors outline-offset-[-2px]";
+  "flex w-full min-w-0 flex-col rounded-(--sidebar-radius) px-(--sidebar-pad) py-1 text-left transition-colors outline-offset-[-2px]";
 function rowLook(current: boolean, selected = false) {
   if (selected) return "bg-accent-soft shadow-[inset_0_0_0_1px_var(--accent-border)]";
   return current ? openInSidebar : "group-hover/card:bg-hover";
@@ -123,23 +136,21 @@ function rowLook(current: boolean, selected = false) {
 
 interface RowLookProps {
   session: Session;
-  project: string;
+  sidebar?: boolean;
   section: Section;
   now: number;
-  current: boolean;
   /** The name of its computer while that is not connected, so what it shows is the last known. */
   away: string | null;
-  /** The name of its computer, for a row below a session of another one. */
   on?: string | undefined;
-  waiting?: SummaryKind | undefined;
+  waiting?: Waiting | undefined;
 }
 
 function Computer({ name, away }: { name: string; away: boolean }) {
   return (
     <span
       title={away ? `${name} is not connected` : `Works on ${name}`}
-      data-mark={away ? "away" : "computer"}
-      className="flex max-w-2/5 shrink-0 items-center gap-1 text-meta text-muted"
+      data-computer={away ? "away" : "connected"}
+      className="flex min-w-0 max-w-1/3 shrink items-center gap-1 text-meta text-muted"
     >
       {away && <CloudOff aria-hidden className="size-3.5 shrink-0" />}
       <span className="truncate">
@@ -164,14 +175,17 @@ export function PinMark() {
 
 function TitleLine(props: RowLookProps & { children: ReactNode }) {
   const { session, away, on, children } = props;
+  const computer = away ?? on;
   return (
     <span className="flex h-5 w-full items-center gap-1.5">
       {children}
-      {session.pinnedAt !== null && <PinMark />}
-      {on !== undefined && <Computer name={on} away={away !== null} />}
-      <span className="row-marks flex shrink-0 items-center gap-1.5">
-        <WatchedMark session={session.id} />
-        <PullRequests session={session} />
+      {!props.sidebar && session.pinnedAt !== null && <PinMark />}
+      {computer !== undefined && <Computer name={computer} away={away !== null} />}
+      <span className="row-marks flex shrink-0 items-center gap-1.5 empty:hidden">
+        {!props.sidebar && <WatchedMark session={session.id} />}
+        <PullRequests session={session} sidebar={!!props.sidebar} />
+      </span>
+      <span className="flex min-w-3.5 shrink-0 justify-end">
         <StateMark {...props} />
       </span>
     </span>
@@ -184,28 +198,29 @@ const sentenceTones: Record<Sentence["tone"], string> = {
   quiet: "text-muted",
 };
 
-function SentenceLine({
-  session,
-  project,
-  waiting,
-  current,
-  away,
-  grouped,
-}: RowLookProps & { grouped: boolean }) {
-  const { text, tone } = sentenceOf(session, waiting);
+function SentenceLine({ session, sidebar }: RowLookProps) {
+  const { text, tone } = rowSentence(session);
   return (
     <span className="flex h-4.5 w-full items-center gap-1.75 text-small">
-      {!grouped && (
-        <ProjectIcon project={session.project} name={project} quiet={!current && tone !== "asks"} />
-      )}
       <span data-sentence className={cx("min-w-0 flex-1 truncate", sentenceTones[tone])}>
         <bdi>
           <Revealed text={text} />
         </bdi>
       </span>
-      {away !== null && <Computer name={away} away />}
-      <Agents session={session} />
+      {!sidebar && <Agents session={session} />}
     </span>
+  );
+}
+
+function SubagentRequest({ waiting }: { waiting: Waiting }) {
+  return (
+    <>
+      <Bot aria-hidden className="size-3.5 shrink-0" />
+      <bdi className="truncate">
+        <Revealed text={requestText(waiting)} />
+      </bdi>
+      {waiting.more > 0 && <span className="shrink-0 text-meta">+{waiting.more}</span>}
+    </>
   );
 }
 
@@ -218,7 +233,7 @@ export interface SessionRowProps {
         count: number;
         /** How many there are, whatever they do. */
         total: number;
-        waiting: SummaryKind | undefined;
+        waiting: Waiting | undefined;
       }
     | undefined;
   machine?: SourceMachine;
@@ -228,9 +243,10 @@ export interface SessionRowProps {
   worktree: Session["worktree"];
   session: Session;
   project: string;
-  /** The rows around it are of the same project, which their heading names. */
-  grouped?: boolean;
-  /** One line, as for a session below another one. */
+  sidebar?: boolean;
+  showComputer?: boolean;
+  onRequest?: (session: Session) => void;
+  /** One line unless the session or a subagent has a request. */
   compact?: boolean;
   section: Section;
   now: number;
@@ -270,14 +286,16 @@ function useDescription({
   SessionRowProps,
   "session" | "section" | "now" | "machine" | "facts" | "worktree" | "subagents"
 >) {
+  const watched = useWatched(session.id);
   const launcher = useOrigin(session.parent ? null : session.startedBy, session.project);
   const started = useIssueLink(session);
   const issues = session.links?.issues ?? 0;
   const branch = worktree?.branch ?? facts?.branch;
   const model = facts?.model ?? session.model;
   return [
+    watched && "A guest watches now",
     section === "snoozed" && rowTime(session, section, now),
-    session.line && plainText(session.line.text),
+    session.line && plainText(rowSentence(session).text),
     pullRequestLook(session)?.description,
     issues > 0 && `${issues} ${issues === 1 ? "issue" : "issues"}`,
     !session.links && started && `issue ${started.number}, ${started.state}`,
@@ -287,8 +305,9 @@ function useDescription({
       `Before: ${session.earlierAgents.map(({ name }) => plainText(name)).join(", ")}`,
     launcher && `Started by ${launcher.name}`,
     subagents && `${subagents.total} ${subagents.total === 1 ? "subagent" : "subagents"}`,
-    subagents && !subagents.open && subagents.count > 0 && `${subagents.count} subagents running`,
-    subagents?.waiting && waitingText(session, subagents.waiting),
+    subagents && subagents.count > 0 && `${subagents.count} subagents running`,
+    subagents?.open && subagents.elsewhere && "In other lists",
+    subagents?.waiting && `${waitingText(subagents.waiting)}. This session: ${stateText(session)}`,
     machine && machineDescription(machine),
     ...(facts?.links ?? []).map(({ number, title }) => `#${number} ${plainText(title)}`),
   ]
@@ -303,7 +322,8 @@ export function SessionRow({
   worktree,
   session,
   project,
-  grouped = false,
+  sidebar = false,
+  showComputer = false,
   compact = false,
   section,
   now,
@@ -312,11 +332,14 @@ export function SessionRow({
   dragging = false,
   tabbable,
   onOpen,
+  onRequest,
   onSelect,
   onContextMenu,
   keys,
 }: SessionRowProps) {
   const descriptionId = useId();
+  const timeId = useId();
+  const showTimeInCard = sidebar && (section === "sessions" || section === "needs-you");
   const description = useDescription({
     session,
     section,
@@ -328,8 +351,8 @@ export function SessionRow({
   });
   const away = awayFrom(machine);
   const waiting = subagents?.waiting;
-  const on = compact && session.startedOn ? machine?.name : undefined;
-  const look = { session, project, section, now, current, away, on, waiting };
+  const on = showComputer ? machine?.name : undefined;
+  const look = { session, sidebar, section, now, away, on, waiting };
   const stands = session.unread || !!session.request || !!waiting;
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     const command = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
@@ -372,70 +395,90 @@ export function SessionRow({
       keys.onMenuKey(event.currentTarget);
     }
   };
+  const onKeyUp = (event: KeyboardEvent<HTMLButtonElement>) => {
+    // Space presses a button when it is released.
+    if (event.key === " " && (event.ctrlKey || event.metaKey)) event.preventDefault();
+  };
+  const activate = (event: React.MouseEvent<HTMLButtonElement>, request?: Waiting) => {
+    if (event.shiftKey) onSelect("range");
+    else if (event.ctrlKey || event.metaKey) onSelect("toggle");
+    else if (request) onRequest?.(request.first);
+    else onOpen();
+  };
+  const contextMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    onContextMenu({ x: event.clientX, y: event.clientY });
+  };
   return (
-    <button
-      type="button"
-      data-row-id={session.id}
-      aria-label={rowName(session, project) + (selected ? ", selected" : "")}
-      aria-describedby={description ? descriptionId : undefined}
-      aria-current={current ? "page" : undefined}
-      tabIndex={tabbable ? 0 : -1}
-      onClick={(event) => {
-        if (event.shiftKey) onSelect("range");
-        else if (event.ctrlKey || event.metaKey) onSelect("toggle");
-        else onOpen();
-      }}
-      onKeyDown={onKeyDown}
-      onKeyUp={(event) => {
-        // Space presses a button when it is released.
-        if (event.key === " " && (event.ctrlKey || event.metaKey)) event.preventDefault();
-      }}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        onContextMenu({ x: event.clientX, y: event.clientY });
-      }}
-      className={cx(
-        rowBase,
-        dragging ? "bg-accent-soft" : rowLook(current, selected),
-        "cursor-default select-none",
-      )}
-    >
-      <TitleLine {...look}>
-        <span className="flex min-w-0 flex-1">
-          <span
-            className={cx(
-              "session-title min-w-0 truncate text-ui",
-              subagents && "me-5",
-              stands && "font-semibold",
-              session.title ? "text-primary" : "text-muted",
-            )}
-          >
-            <TitleText title={session.title} />
+    <>
+      <button
+        type="button"
+        data-row-id={session.id}
+        aria-label={rowName(session, project) + (selected ? ", selected" : "")}
+        aria-details={showTimeInCard ? timeId : undefined}
+        aria-describedby={description ? descriptionId : undefined}
+        aria-current={current ? "page" : undefined}
+        tabIndex={tabbable ? 0 : -1}
+        onClick={(event) => activate(event)}
+        onKeyDown={onKeyDown}
+        onKeyUp={onKeyUp}
+        onContextMenu={contextMenu}
+        className={cx(
+          rowBase,
+          !sidebar && "gap-0.5 py-1.75",
+          waiting && "min-h-12",
+          waiting && session.request && "pb-6",
+          dragging ? "bg-accent-soft" : rowLook(current, selected),
+          "cursor-default select-none",
+        )}
+      >
+        <TitleLine {...look}>
+          <span className="flex min-w-0 flex-1">
+            <span
+              className={cx(
+                "session-title min-w-0 truncate text-ui",
+                subagents && "ms-5",
+                stands && "font-semibold",
+                session.title ? "text-primary" : "text-muted",
+              )}
+            >
+              <TitleText title={session.title} />
+            </span>
           </span>
-        </span>
+        </TitleLine>
+        {dragging && (!compact || waiting || session.request) ? (
+          <span className="flex h-4.5 items-center text-small text-accent">Drop to attach</span>
+        ) : (
+          ((!compact && !waiting) || session.request) && <SentenceLine {...look} />
+        )}
         {subagents?.open && subagents.elsewhere && (
           <span className="text-meta text-muted">In other lists</span>
         )}
-        {subagents && !subagents.open && subagents.count > 0 && (
-          <Badge className="shrink-0">
-            <span role="img" aria-label={`${subagents.count} subagents running`}>
-              {subagents.count}
-            </span>
-          </Badge>
+        {showTimeInCard && (
+          <span className="sr-only" id={timeId}>
+            {rowTime(session, section, now)}
+          </span>
         )}
-      </TitleLine>
-      {!compact &&
-        (dragging ? (
-          <span className="flex h-4.5 items-center text-small text-accent">Drop to attach</span>
-        ) : (
-          <SentenceLine {...look} grouped={grouped} />
-        ))}
-      {description && (
-        <span id={descriptionId} className="sr-only">
-          {description}
-        </span>
+        {description && (
+          <span id={descriptionId} className="sr-only">
+            {description}
+          </span>
+        )}
+      </button>
+      {waiting && !dragging && (
+        <button
+          type="button"
+          aria-label={waitingText(waiting)}
+          onKeyDown={onKeyDown}
+          onContextMenu={contextMenu}
+          className="absolute inset-x-(--sidebar-pad) bottom-0 flex h-6 items-center gap-1 rounded-row text-small text-appr-badge-fg hover:underline"
+          onKeyUp={onKeyUp}
+          onClick={(event) => activate(event, waiting)}
+        >
+          <SubagentRequest waiting={waiting} />
+        </button>
       )}
-    </button>
+    </>
   );
 }
 
@@ -443,8 +486,8 @@ export function RenamingRow({
   subagents,
   machine,
   session,
-  project,
-  grouped = false,
+  sidebar = false,
+  showComputer = false,
   compact = false,
   section,
   now,
@@ -458,22 +501,27 @@ export function RenamingRow({
   onSave: (text: string) => void;
   onCancel: () => void;
 }) {
+  const waiting = subagents?.waiting;
   const look = {
     session,
-    project,
+    sidebar,
     section,
     now,
-    current,
     away: awayFrom(machine),
-    on: compact && session.startedOn ? machine?.name : undefined,
-    waiting: subagents?.waiting,
+    on: showComputer ? machine?.name : undefined,
+    waiting,
   };
   return (
-    <div data-row-id={session.id} className={cx(rowBase, rowLook(current))}>
+    <div data-row-id={session.id} className={cx(rowBase, waiting && "min-h-12", rowLook(current))}>
       <TitleLine {...look}>
         <TitleField title={session.title} onSave={onSave} onCancel={onCancel} />
       </TitleLine>
-      {!compact && <SentenceLine {...look} grouped={grouped} />}
+      {((!compact && !waiting) || session.request) && <SentenceLine {...look} />}
+      {waiting && (
+        <span className="flex h-5 w-full items-center gap-1 text-small text-appr-badge-fg">
+          <SubagentRequest waiting={waiting} />
+        </span>
+      )}
     </div>
   );
 }

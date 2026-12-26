@@ -31,7 +31,7 @@ export function SidebarMissions({ view }: { view: View }) {
   return (
     <nav
       aria-label="Projects"
-      className="mx-(--sidebar-inset) mb-2 flex max-h-[40%] shrink-0 flex-col gap-0.5 overflow-y-auto"
+      className="mx-(--sidebar-inset) mb-0.5 flex max-h-[40%] shrink-0 flex-col overflow-y-auto"
     >
       <Entry open={view.kind === "missions"} onOpen={() => showView({ kind: "missions" })}>
         <Waypoints aria-hidden className="size-(--sidebar-icon) shrink-0" />

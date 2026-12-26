@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Sidebar layout test</title>
+  </head>
+  <body>
+    <output>Running</output>
+    <iframe title="Sample sessions" width="1280" height="720"></iframe>
+    <script type="module">
+      const frame = document.querySelector("iframe");
+      const result = document.querySelector("output");
+      function check(condition, message) {
+        if (!condition) {
+          result.value = message;
+          throw new Error(message);
+        }
+      }
+      frame.src = "./index.html";
+      await new Promise((resolve) => (frame.onload = resolve));
+      const page = frame.contentDocument;
+      for (let i = 0; i < 100 && !page.querySelector("[data-drawers]"); i++)
+        await new Promise(requestAnimationFrame);
+      const sidebar = page.querySelector(".sidebar-metrics");
+      check(
+        sidebar?.querySelector("[data-drawers]"),
+        "Expected the sample sidebar in a fresh browser",
+      );
+      await page.fonts.ready;
+      const viewport = sidebar
+        .querySelector(".session-lists [data-viewport]")
+        .getBoundingClientRect();
+      const rows = [...sidebar.querySelectorAll('[aria-label="Sessions"] [data-row-id]')];
+      const whole = rows.filter((row) => {
+        const box = row.getBoundingClientRect();
+        return box.height > 0 && box.top >= viewport.top && box.bottom <= viewport.bottom;
+      });
+      check(whole.length >= 7, `Only ${whole.length} whole sessions at 1280×720`);
+      const button = sidebar.querySelector('button[aria-label="New session"]');
+      const range = page.createRange();
+      const label = button.querySelector("span span");
+      range.selectNodeContents(label);
+      for (const scale of [0.8, 0.9, 1, 1.1, 1.25]) {
+        page.documentElement.style.setProperty("--ui-scale", scale);
+        for (const width of [296, 220]) {
+          sidebar.style.width = width + "px";
+          const words = range.getBoundingClientRect();
+          const box = label.parentElement.getBoundingClientRect();
+          check(
+            button.getBoundingClientRect().right <= sidebar.getBoundingClientRect().right &&
+              words.width > 0 &&
+              words.left >= box.left &&
+              words.right <= box.right &&
+              words.top >= box.top &&
+              words.bottom <= box.bottom,
+            `New session clipped at ${width}px and ${Math.round(scale * 100)}%`,
+          );
+        }
+      }
+      result.value = "Passed";
+    </script>
+  </body>
+</html>

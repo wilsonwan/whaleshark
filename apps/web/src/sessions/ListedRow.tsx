@@ -2,7 +2,8 @@ import { ChevronRight } from "lucide-react";
 import { memo, useRef, useState } from "react";
 import type { SourceMachine } from "./data";
 import { cx } from "../ui/classes";
-import type { Section, Session, SummaryKind } from "./model";
+import type { waitingBelow } from "./arrangement";
+import type { Section, Session } from "./model";
 import type { SessionFacts } from "./session-facts";
 import type { SelectKey } from "./selection";
 import { SessionActions } from "./SessionActions";
@@ -61,13 +62,13 @@ export interface ListedRowProps {
   elsewhere: boolean;
   running: number;
   below: number;
-  waiting: SummaryKind | undefined;
+  waiting: ReturnType<typeof waitingBelow>;
   section: Section;
   project: string;
   machine: SourceMachine | undefined;
   facts: SessionFacts | undefined;
   worktree: Session["worktree"];
-  grouped: boolean;
+  showComputer: boolean;
   now: number;
   current: boolean;
   selected: boolean;
@@ -95,7 +96,7 @@ export const ListedRow = memo(function ListedRow({
   machine,
   facts,
   worktree,
-  grouped,
+  showComputer,
   now,
   current,
   selected,
@@ -111,7 +112,8 @@ export const ListedRow = memo(function ListedRow({
   const toggle = (next: boolean) => handlers.toggle(session, open, next);
   const common = {
     machine,
-    grouped,
+    sidebar: true,
+    showComputer,
     compact: depth > 0,
     session,
     project,
@@ -173,7 +175,8 @@ export const ListedRow = memo(function ListedRow({
           aria-label={`${open ? "Hide" : "Show"} subagents of ${label}`}
           aria-expanded={open}
           onClick={() => toggle(!open)}
-          className="after-session-title absolute top-1.75 z-1 grid size-5 place-items-center rounded-mark text-muted transition-colors outline-offset-[-2px] hover:bg-fill-strong hover:text-primary"
+          style={{ insetInlineStart: `calc(var(--sidebar-pad) + ${indentOf(depth)}px - 4px)` }}
+          className="absolute top-0 z-1 grid size-6 place-items-center rounded-mark text-muted transition-colors outline-offset-[-2px] hover:bg-fill-strong hover:text-primary"
         >
           <ChevronRight aria-hidden className={cx("size-3.5", open && "rotate-90")} />
         </button>
@@ -205,6 +208,7 @@ export const ListedRow = memo(function ListedRow({
             dragging={dragging}
             tabbable={tabbable}
             onOpen={() => handlers.open(session)}
+            onRequest={handlers.open}
             onSelect={(how) => handlers.select(session, how)}
             onContextMenu={(point) => handlers.contextMenu(session, section, point)}
             keys={{

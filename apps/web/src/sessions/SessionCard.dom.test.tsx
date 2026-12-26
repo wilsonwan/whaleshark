@@ -138,11 +138,18 @@ test("it moves at once to the next row, and closes on leaving, a key, a press an
 });
 
 test("the keyboard opens it after the same rest, and it stays away while a menu is open or a button is held", async () => {
-  const { user } = start([session("a", { title: "One" }), session("b")]);
+  const { user } = start([
+    session("a", { title: "One", pinnedAt: 1, earlierAgents: [{ id: "codex", name: "Codex" }] }),
+    session("b"),
+  ]);
   await user.tab();
   act(() => row("One").focus());
   await opened();
   expect(document.activeElement).toBe(row("One"));
+  expect(card()!.textContent).toContain("Pinned");
+  expect(card()!.textContent).toContain("Before: Codex");
+  expect(card()!.textContent).toContain("1m");
+  expect(card()!.querySelector("[data-project-icon]")).toBeTruthy();
   await user.keyboard("{Shift>}{F10}{/Shift}");
   expect(await screen.findByRole("menu")).toBeTruthy();
   expect(card()).toBeNull();
