@@ -7455,6 +7455,7 @@ export interface SentBy {
 }
 
 function scheduledInput(schedule?: Scheduled) {
+  if (schedule && !schedule.id) return { accepted: schedule.accepted };
   return (
     schedule && {
       automatic: "schedule" as const,

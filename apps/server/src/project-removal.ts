@@ -26,6 +26,7 @@ import type { Variables } from "./variables.ts";
 import type { WorktreeCheck, Worktrees } from "./worktrees.ts";
 
 export interface ProjectRemovalsOptions {
+  removed?: (project: string) => void;
   db: DatabaseSync;
   projects: Pick<Projects, "get" | "forget">;
   sessions: Pick<
@@ -149,6 +150,7 @@ export class ProjectRemovals {
       const deleted = inTransaction(db, () => deleteProjectRecords(db, id, this.#options.now()));
       sessions.forgetProject(id, deleted);
       this.#options.projects.forget(id);
+      this.#options.removed?.(id);
       this.removeFiles(deleted);
       try {
         this.#options.variables.remove(id);

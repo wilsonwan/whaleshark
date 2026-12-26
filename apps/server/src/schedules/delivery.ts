@@ -1,4 +1,4 @@
-import type { PermissionMode, Schedule } from "@whaleshark/protocol";
+import type { ParsedParams, Result, PermissionMode, Schedule } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
 
 export class DeliveryBlockedByMove extends MethodError {
@@ -10,7 +10,7 @@ export class DeliveryBlockedByMove extends MethodError {
 export const scheduleDelivery = Symbol("schedule");
 
 export interface Scheduled {
-  id: string;
+  id?: string;
   signal: AbortSignal;
   mode?: () => PermissionMode;
   guard?: () => void;
@@ -40,4 +40,25 @@ export function scheduleChoices(target: Schedule["target"]) {
     base && base.kind !== "current" ? base.branch : undefined,
     base?.kind === "remote" ? base.remote : undefined,
   ];
+}
+
+export interface DeliverySessions {
+  start: (params: ParsedParams<"sessions.start">) => Promise<Result<"sessions.start">>;
+  send: (
+    params: ParsedParams<"sessions.send">,
+  ) => Result<"sessions.send"> | Promise<Result<"sessions.send">>;
+}
+
+export async function deliverPrompt(
+  sessions: DeliverySessions,
+  source: { [scheduleDelivery]: Scheduled },
+  target: ParsedParams<"sessions.start"> | string,
+  text: string,
+) {
+  const session =
+    typeof target === "string"
+      ? target
+      : (await sessions.start({ ...target, ...source })).session.id;
+  source[scheduleDelivery].signal.throwIfAborted();
+  await sessions.send({ session, text, delivery: "queue", ...source });
 }

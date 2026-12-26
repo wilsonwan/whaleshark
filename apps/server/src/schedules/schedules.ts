@@ -5,7 +5,6 @@ import {
   permissionModes,
   type ParsedParams,
   type PermissionMode,
-  type Result,
   type Schedule,
   type ScheduleRun,
 } from "@whaleshark/protocol";
@@ -35,6 +34,8 @@ import {
 import { prefix, report, runCheck, stdoutLimit } from "./check.ts";
 import {
   DeliveryBlockedByMove,
+  deliverPrompt,
+  type DeliverySessions,
   scheduleChoices,
   scheduleDelivery,
   type Scheduled,
@@ -44,7 +45,7 @@ import { newId, ScheduleStore, scriptCheck, type HeldReport } from "./store.ts";
 import { latestStart, runPlaces, ScheduleLimitError, onceRange } from "./limits.ts";
 import { checkTime, nextTime } from "./time.ts";
 
-interface Options {
+interface Options extends DeliverySessions {
   processes: AgentProcessRecorder;
   shell: () => string;
   environment: EnvironmentReader;
@@ -58,10 +59,6 @@ interface Options {
   log: (line: string) => void;
   fail: (error: unknown) => void;
   check: (params: ParsedParams<"sessions.start">) => Promise<void>;
-  start: (params: ParsedParams<"sessions.start">) => Promise<Result<"sessions.start">>;
-  send: (
-    params: ParsedParams<"sessions.send">,
-  ) => Result<"sessions.send"> | Promise<Result<"sessions.send">>;
 }
 
 function failureReason(error: MethodError) {
@@ -658,25 +655,22 @@ export class Schedules {
           };
         }
         const { worktree } = target;
-        const result = await this.#options.start({
-          ...target,
-          ...source,
-          ...(worktree && { worktree: { ...worktree, hint: worktree.hint ?? schedule.name } }),
-        });
-        run.session = result.session.id;
+        await deliverPrompt(
+          this.#options,
+          source,
+          {
+            ...target,
+            ...(worktree && { worktree: { ...worktree, hint: worktree.hint ?? schedule.name } }),
+          },
+          schedule.prompt,
+        );
       } else {
         const record = this.#options.sessions.scheduleTarget(target.session);
         run.session = target.session;
         if (record.archivedAt !== null)
           throw new MethodError(errorCode.sessionArchived, "the session is archived");
+        await deliverPrompt(this.#options, source, run.session, schedule.prompt);
       }
-      if (signal.aborted) return;
-      await this.#options.send({
-        session: run.session,
-        text: schedule.prompt,
-        delivery: "queue",
-        ...source,
-      });
     } catch (error) {
       if (signal.aborted) return;
       if (!(error instanceof MethodError)) throw error;

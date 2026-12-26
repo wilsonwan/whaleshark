@@ -29,13 +29,13 @@ const key = { id: hook.id, ifUpdatedAt: hook.updatedAt };
 const history = webhookMethods["webhooks.deliveries"].result;
 const started = history.parse(methodExamples["webhooks.deliveries"].result[0]).deliveries[0]!;
 
-test("the nine calls have examples but remain unknown to server dispatch and absent from both hellos", () => {
+test("the nine calls have examples and dispatch but remain absent from both hellos", () => {
   expect(webhooksFeature).toBe("webhooks");
   expect(serverFeatures).not.toContain(webhooksFeature);
   expect(supportedFeatures).not.toContain(webhooksFeature);
   expect(Object.keys(webhookMethods)).toHaveLength(9);
   for (const name of Object.keys(webhookMethods) as (keyof typeof webhookMethods)[]) {
-    expect(isMethodName(name)).toBe(false);
+    expect(isMethodName(name)).toBe(true);
     const examples = methodExamples[name];
     for (const kind of ["params", "result"] as const) {
       expect(examples[kind].length).toBeGreaterThan(0);
