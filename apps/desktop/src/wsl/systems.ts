@@ -78,8 +78,9 @@ export async function readSystems(options: {
 }): Promise<LinuxSystem[] | undefined> {
   const program = windowsProgram(options.env, "reg.exe");
   if (!program) return;
-  const folder = await mkdtemp(join(tmpdir(), "whaleshark-"));
+  let folder: string | undefined;
   try {
+    folder = await mkdtemp(join(tmpdir(), "whaleshark-"));
     const file = join(folder, "systems.reg");
     const run = await runLimited(program, ["export", wslKey, file, "/y"], {
       ...options,
@@ -92,6 +93,6 @@ export async function readSystems(options: {
   } catch {
     return;
   } finally {
-    await rm(folder, { recursive: true, force: true }).catch(() => {});
+    if (folder) await rm(folder, { recursive: true, force: true }).catch(() => {});
   }
 }

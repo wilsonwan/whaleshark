@@ -309,6 +309,29 @@ class MachineConnectionsTest {
     }
 
     @Test
+    fun aClosedSignInIgnoresNetworkChangesUntilVisible() = phoneTest { phone, connections ->
+        val entry = bench.copy(addresses = listOf(HOME, TAILNET))
+        connections.update(listOf(entry))
+        connections.appVisible()
+        val machine = connections.connection(entry)
+        repeat(2) {
+            phone.attempts.receive().end(AttachResult.NeedsPerson(NeedsPersonReason.SignInNeeded))
+        }
+        phone.settle()
+        val stopped = MachineState.NeedsPerson(NeedsPersonReason.SignInNeeded)
+        assertEquals(stopped, machine.state.value)
+        connections.appHidden()
+        delay(31.seconds)
+        connections.networkChanged()
+        phone.settle()
+        phone.noAttempt()
+        assertEquals(stopped, machine.state.value)
+        connections.appVisible()
+        connections.networkChanged()
+        assertEquals(false, phone.attemptNow().person)
+    }
+
+    @Test
     fun onlyThePersonStartsAConnectionThatStoppedForThem() = phoneTest { phone, connections ->
         val changed = NeedsPersonReason.HostKeyChanged(HOME, "SHA256:a", "SHA256:b")
         val reasons =

@@ -58,7 +58,14 @@ internal class HubDevices(
     var own by mutableStateOf<String?>(null)
         private set
 
-    var problem by mutableStateOf<String?>(null)
+    private var actionProblem by mutableStateOf<String?>(null)
+    private var saveProblem by mutableStateOf<String?>(null)
+    var problem: String?
+        get() = actionProblem ?: saveProblem
+        set(value) {
+            actionProblem = value
+        }
+
     var readingProblem by mutableStateOf<String?>(null)
         private set
 
@@ -94,7 +101,11 @@ internal class HubDevices(
             val list = next?.list
             if (list != null && list.hub == hub && list.seq >= (status?.list?.seq ?: 0)) {
                 status = next
-                if (list.devices.any { it.key == own }) discover(next, seen) else seen.clear()
+                if (list.devices.any { it.key == own }) discover(next, seen)
+                else {
+                    seen.clear()
+                    saveProblem = null
+                }
             }
             withTimeoutOrNull(3.seconds) { refresh.receive() }
         }
@@ -110,6 +121,7 @@ internal class HubDevices(
         }
         val descriptions = (result as SessionResult.Success).value
         seen.keys.retainAll(descriptions.map { it.id }.toSet())
+        var failure: String? = null
         for (computer in descriptions.distinctBy { it.id }) {
             currentCoroutineContext().ensureActive()
             if (computer.id == hub || !computer.canConnect) continue
@@ -120,9 +132,13 @@ internal class HubDevices(
             when (val joined = shell.fromHub(computer)) {
                 JoinResult.OtherKey ->
                     if (previous?.computer != computer) shell.prompts.changed(computer)
-                is JoinResult.NotSaved -> problem = joined.message
+                is JoinResult.NotSaved -> {
+                    seen.remove(computer.id)
+                    failure = joined.message
+                }
                 else -> Unit
             }
         }
+        saveProblem = failure
     }
 }

@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { HostKey, ListedComputer } from "@whaleshark/protocol";
@@ -665,6 +665,22 @@ describe("adding", () => {
 });
 
 describe("removing", () => {
+  test("finishes removal even when an SSH file cannot be deleted", async () => {
+    const files = new OwnSshFiles(folder);
+    const entry = machine(1);
+    const t = setup({ entries: [entry], chosen: entry.id, files });
+    await connected(t, entry.id);
+    const target = t.registry.target(entry.id)!;
+    const ways = files.trustWays(entry);
+    mkdirSync(join(folder, "ssh", `known-${entry.id}`));
+    expect(t.machines.remove(entry.id)).toEqual({ ok: true, id: entry.id });
+    expect(t.machines.chosen()).toBeNull();
+    expect(target.signal.aborted).toBe(true);
+    expect(t.last(entry.id).closed).toBe(true);
+    expect(existsSync(ways.knownHosts)).toBe(false);
+    expect(t.store.read().data.machines).toEqual([]);
+  });
+
   test("ends the link, deletes the entry and changes nothing else", async () => {
     const t = setup({ entries: [machine(1), machine(2)] });
     await connected(t, id(1));

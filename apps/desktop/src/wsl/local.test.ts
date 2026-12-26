@@ -205,6 +205,19 @@ test("a job removed during the first listing does not keep Windows awake", async
   expect(sleep).toHaveBeenCalledOnce();
 });
 
+test("can retry when the temporary folder becomes available", async () => {
+  const { machines, state } = fixture();
+  for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, join(root, "missing"));
+  try {
+    machines.start();
+    await state({ state: "unavailable" });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  await machines.retry("local");
+  await state({ state: "not-installed", reason: "no-linux" });
+});
+
 test("says when Windows has no Linux system", async () => {
   const { machines, state, linux } = fixture();
   machines.start();
