@@ -244,6 +244,7 @@ private fun Plus(
 ) {
     var requested by remember(input) { mutableStateOf(false) }
     var open by remember(input) { mutableStateOf(false) }
+    var kept by remember(input) { mutableStateOf(false) }
     var prompts by remember(input) { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
     fun write(act: MessageInput.() -> Unit) {
@@ -262,6 +263,19 @@ private fun Plus(
                 open = false
                 write { begin('/') }
             }
+        if (input.offersLater) {
+            val draft = input.draft
+            if (draft.text.isNotEmpty() || draft.chips.isNotEmpty() || draft.excerpts.isNotEmpty())
+                PlusRow("Keep for later", "keep-message", LineIcons.clock) {
+                    open = false
+                    write { exchange() }
+                }
+            if (input.kept.isNotEmpty())
+                PlusRow("Kept messages (${input.kept.size})", "kept-messages", LineIcons.archive) {
+                    open = false
+                    kept = true
+                }
+        }
         PlusRow("Saved prompts", "add-prompt", LineIcons.bookBookmark) {
             open = false
             prompts = true
@@ -302,6 +316,7 @@ private fun Plus(
             else fileSources(true, refuse, refuse, refuse)
         PlusMenu(open, { open = it }, sources = sources, rows = rows)
     }
+    if (kept) KeptSheet(input, { kept = false }) { write { exchange(it) } }
     if (prompts)
         PromptSheet(input.draft.text, { prompts = false }) { text -> write { putIn(text) } }
 }

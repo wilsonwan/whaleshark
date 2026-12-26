@@ -790,3 +790,26 @@ describe("leaving a machine", () => {
     expect(getDraft("a")).toBe("local");
   });
 });
+
+test("a kept message goes only to its own computer when sent", async () => {
+  const { user, a, b } = await desktopApp();
+  await user.click(row(key)!);
+  const field = screen.getByPlaceholderText<HTMLTextAreaElement>(/^Message /u);
+  fireEvent.change(field, { target: { value: "Check the branch" } });
+  await user.click(button("Add to the message"));
+  await user.click(await screen.findByRole("menuitem", { name: "Keep for later" }));
+  expect(field.value).toBe("");
+  expect(b.waiting()).not.toContain("sessions.send");
+  await user.click(button("Add to the message"));
+  await user.click(await screen.findByRole("menuitem", { name: "Kept messages (1)" }));
+  await user.click(await screen.findByRole("button", { name: /^Check the branch/u }));
+  fireEvent.keyDown(field, { key: "Enter" });
+  await waitFor(() =>
+    expect(b.requests.find((r) => r.method === "sessions.send")?.params).toMatchObject({
+      session: raw,
+      text: "Check the branch",
+    }),
+  );
+  expect(a.waiting()).not.toContain("sessions.send");
+  await act(async () => b.replyTo("sessions.send", result({})));
+});

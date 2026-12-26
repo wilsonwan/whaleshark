@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { pendingAttachmentKeepMs, type Attachment } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { ok, type Outcome } from "../sessions";
@@ -318,3 +318,206 @@ describe("in the conversation", () => {
     expect(source.send).not.toHaveBeenCalled();
   });
 });
+
+test("the plus menu keeps, swaps, removes and brings back a message without sending", async () => {
+  const { user, source } = startApp({
+    sessions: [session("a")],
+    agents: [agentWith("sample-ready", allCapabilities)],
+  });
+  await openSession();
+  const field = screen.getByLabelText<HTMLTextAreaElement>("Message");
+  const plus = () => user.click(screen.getByRole("button", { name: "Add to the message" }));
+  const pick = async (name: string) => {
+    await plus();
+    await user.click(await screen.findByRole("menuitem", { name }));
+  };
+  await plus();
+  await screen.findByRole("menuitem", { name: "Saved prompts" });
+  expect(screen.queryByText(/Keep for later|Kept messages/u)).toBeNull();
+  await user.keyboard("{Escape}");
+  fireEvent.change(field, { target: { value: "First\nline two" } });
+  await pick("Keep for later");
+  expect(field.value).toBe("");
+  fireEvent.change(field, { target: { value: "Second" } });
+  await pick("Kept messages (1)");
+  const list = within(await screen.findByRole("list", { name: "Kept messages" }));
+  expect(list.queryByText(/line two/u)).toBeNull();
+  await user.click(list.getByRole("button", { name: "Remove First" }));
+  await user.click(list.getByRole("button", { name: "Undo" }));
+  await user.click(list.getByRole("button", { name: /^First/u }));
+  expect(field.value).toBe("First\nline two");
+  expect(a().read().kept).toMatchObject([{ text: "Second" }]);
+  expect(source.send).not.toHaveBeenCalled();
+});
+
+test("kept files and excerpts stay on their computer, survive restart and go with their project", () => {
+  const remote = () => draftFor("a", "office");
+  remote().belongsTo("p1");
+  remote().update({ chips: [{ state: "ready", file, since: Date.now() }] });
+  remote().exchange();
+  expect(remote().occupied).toBe(false);
+  const key = "ghp_" + "a1B2".repeat(9);
+  remote().update({ text: key, excerpts: [{ kind: "quote", source: "You", text: key }] });
+  remote().exchange();
+  reload();
+  expect(a().read().kept).toEqual([]);
+  const rows = remote().read().kept;
+  expect(rows).toHaveLength(2);
+  expect(JSON.stringify(rows)).not.toContain(key);
+  remote().exchange(rows[0]);
+  expect(remote().read().failure).toBe(hiddenKeyText);
+  expect(remote().read().excerpts).toHaveLength(1);
+  remote().exchange(rows[1]);
+  expect(remote().read().chips).toMatchObject([{ state: "ready", file }]);
+  remote().exchange();
+  reload();
+  dropMissingDrafts("office", new Set(), new Set(["p1"]));
+  expect(remote().read().kept).toHaveLength(2);
+  dropMissingDrafts("office", new Set(), new Set());
+  reload();
+  expect(remote().read().kept).toEqual([]);
+});
+
+test("a full list refuses an extra message and can still exchange the oldest", () => {
+  for (let i = 0; i < 20; i++) {
+    a().update({ text: String(i) });
+    a().exchange();
+  }
+  a().update({ text: "extra" });
+  a().exchange();
+  expect(a().read()).toMatchObject({ text: "extra", failure: expect.stringContaining("20") });
+  expect(
+    a()
+      .read()
+      .kept.map((row) => row.text),
+  ).toEqual(Array.from({ length: 20 }, (_, i) => String(19 - i)));
+  a().exchange(a().read().kept.at(-1));
+  expect(a().read().text).toBe("0");
+  expect(a().read().kept[0]?.text).toBe("extra");
+  expect(a().read().kept).toHaveLength(20);
+});
+
+test("unfinished uploads and storage failures leave the box intact", () => {
+  a().update({
+    text: "draft",
+    chips: [{ state: "uploading", file, controller: new AbortController() }],
+  });
+  a().exchange();
+  expect(a().read()).toMatchObject({
+    text: "draft",
+    kept: [],
+    failure: expect.stringContaining("uploads"),
+  });
+  a().update({ chips: [] });
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("full");
+  });
+  a().exchange();
+  write.mockRestore();
+  expect(a().read()).toMatchObject({
+    text: "draft",
+    kept: [],
+    failure: expect.stringContaining("save"),
+  });
+});
+
+test("on a server with no announced features a kept file returns to the ordinary send path", async () => {
+  a().update({ chips: [{ state: "ready", file, since: Date.now() }] });
+  const { user, source } = startApp({ sessions: [session("a")], features: [] });
+  await openSession();
+  const plus = () => user.click(screen.getByRole("button", { name: "Add to the message" }));
+  await plus();
+  await user.click(await screen.findByRole("menuitem", { name: "Keep for later" }));
+  await plus();
+  expect(screen.queryByText("Keep for later")).toBeNull();
+  await user.click(await screen.findByRole("menuitem", { name: "Kept messages (1)" }));
+  const row = await screen.findByRole("button", { name: /^a.txt.*1 file/u });
+  expect(row.textContent).toContain(
+    new Date(a().read().kept[0]!.at).toLocaleString(undefined, {
+      dateStyle: "short",
+      timeStyle: "short",
+    }),
+  );
+  await user.click(row);
+  expect(a().read().kept).toEqual([]);
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "", "start", ["one"]);
+});
+
+test("kept messages follow changes in another window and removal survives restart", () => {
+  const stop = followDrafts();
+  onTestFinished(stop);
+  a().update({ text: "First" });
+  fromAnotherWindow("a", (draft) => draft.exchange())();
+  expect(a().read().text).toBe("");
+  const row = a().read().kept[0]!;
+  expect(row.text).toBe("First");
+  a().removeKept(row);
+  reload();
+  expect(a().read().kept).toEqual([]);
+});
+
+test("a file that expired while kept comes back with the same warning as a draft", () => {
+  a().update({ chips: [{ state: "ready", file, since: Date.now() - pendingAttachmentKeepMs }] });
+  a().exchange();
+  a().exchange(a().read().kept[0]);
+  expect(a().read().chips).toMatchObject([{ state: "gone", message: goneAttachmentText }]);
+});
+
+test("a failed upload leaves both messages in place when picking a kept message", () => {
+  a().update({ text: "first" });
+  a().exchange();
+  const kept = a().read().kept;
+  const chip = { state: "failed", file, message: "Upload failed" } as const;
+  a().update({ text: "second", chips: [chip] });
+  a().exchange(kept[0]);
+  expect(a().read()).toMatchObject({
+    text: "second",
+    chips: [chip],
+    failure: expect.stringContaining("failed files"),
+  });
+  expect(a().read().kept).toEqual(kept);
+});
+
+test("retrying Keep after another window wrote preserves the local key and the other message", () => {
+  const key = "ghp_" + "a1B2".repeat(9);
+  a().update({ text: key });
+  fromAnotherWindow("a", (other) => {
+    other.update({ text: "aside" });
+    other.exchange();
+    other.update({ text: "elsewhere" });
+  });
+  a().exchange();
+  expect(a().read().failure).toContain("another window");
+  a().exchange();
+  expect(a().read().text).toBe("");
+  expect(
+    a()
+      .read()
+      .kept.map((row) => row.text),
+  ).toEqual([key + "\nelsewhere", "aside"]);
+  expect(localStorage.getItem(storageKey())).not.toContain(key);
+});
+
+test.each(["edit", "recording"] as const)(
+  "neither kept action is offered during %s",
+  async (mode) => {
+    const { user } = startApp({ sessions: [session("a")] });
+    await openSession();
+    act(() => {
+      a().update({ text: "aside" });
+      a().exchange();
+      if (mode === "edit") editSent(a(), "m", { text: "editing" });
+      else
+        a().update({
+          text: "speaking",
+          dictation: { kind: "recording", since: Date.now(), stop: vi.fn(), cancel: vi.fn() },
+        });
+    });
+    expect(a().read().kept).toHaveLength(1);
+    expect(a().read().text).not.toBe("");
+    await user.click(screen.getByRole("button", { name: "Add to the message" }));
+    await screen.findByRole("menuitem", { name: "Saved prompts" });
+    expect(screen.queryByText(/Keep for later|Kept messages/u)).toBeNull();
+  },
+);

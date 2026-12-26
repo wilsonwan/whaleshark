@@ -1,7 +1,7 @@
 import { usePaste } from "./paste";
 import { Button as BaseButton } from "@base-ui/react/button";
 import { matchKey, maxMessageLength, skillsFeature, type GitTarget } from "@whaleshark/protocol";
-import { AtSign, BookBookmark, Paperclip, Plus, WandSparkles } from "lucide-react";
+import { Archive, Clock, AtSign, BookBookmark, Paperclip, Plus, WandSparkles } from "lucide-react";
 import {
   useCallback,
   useLayoutEffect,
@@ -27,12 +27,13 @@ import { KeyDialog, type PastedKey } from "./KeyDialog";
 import { retryRecording } from "./recording";
 import { addFiles } from "./attachments";
 import { ongoingSound, useUnheard } from "../dictation";
-import { activeRecording, hearsMicrophone } from "./dictate";
+import { activeRecording, hearsMicrophone, micBusy } from "./dictate";
 import type { Draft } from "./drafts";
 import { ExcerptChips } from "./ExcerptChips";
 import { LiveWords, useLiveWords } from "./LiveWords";
 import { useSuggestions } from "./Suggestions";
 import { registerComposer } from "./focus";
+import { KeptMessages } from "./KeptMessages";
 import { SavedPrompts } from "./SavedPrompts";
 import { Menu, MenuItem } from "../ui/Menu";
 import { useAppearance } from "../theme";
@@ -87,7 +88,8 @@ export function MessageField({
   const own = useRef<HTMLTextAreaElement | null>(null);
   const field = fieldRef ?? own;
   const source = useSource();
-  const { chips, taking, failure, note, insertion, excerpts, dictation } = draft.read();
+  const { chips, taking, failure, note, insertion, excerpts, dictation, kept, replaces } =
+    draft.read();
   const paste = usePaste(
     field,
     draft,
@@ -116,6 +118,8 @@ export function MessageField({
   );
   const predicted = prediction && value === "" && !readOnly ? prediction : undefined;
   const canAttach = capabilities.images || capabilities.files;
+  const [keptOpen, setKeptOpen] = useState(false);
+  const offersLater = target?.session && !taking && !replaces && !micBusy(dictation);
   const [prompts, setPrompts] = useState(false);
   /** Whether the menu closes to go on writing in the box. */
   const writes = useRef(false);
@@ -410,10 +414,33 @@ export function MessageField({
                 Skills
               </MenuItem>
             )}
+            {offersLater && !!(value || chips.length || excerpts.length) && (
+              <MenuItem
+                icon={<Clock />}
+                onClick={() => {
+                  writes.current = true;
+                  draft.exchange();
+                }}
+              >
+                Keep for later
+              </MenuItem>
+            )}
+            {offersLater && kept.length > 0 && (
+              <MenuItem icon={<Archive />} onClick={() => setKeptOpen(true)}>
+                Kept messages ({kept.length})
+              </MenuItem>
+            )}
             <MenuItem icon={<BookBookmark />} onClick={() => setPrompts(true)}>
               Saved prompts
             </MenuItem>
           </Menu>
+          <KeptMessages
+            key={target?.session}
+            draft={draft}
+            open={keptOpen}
+            onOpenChange={setKeptOpen}
+            box={field}
+          />
           <SavedPrompts
             open={prompts}
             onOpenChange={setPrompts}

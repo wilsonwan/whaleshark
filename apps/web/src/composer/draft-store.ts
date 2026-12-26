@@ -20,7 +20,11 @@ export interface StartedFrom {
 
 export type DraftFile = Attachment & { restoredBy?: string };
 
-export interface SavedDraft {
+export interface SavedDraft extends SavedMessage {
+  kept?: readonly SavedMessage[];
+}
+
+export interface SavedMessage {
   /** When it was saved, in milliseconds since the epoch. */
   at: number;
   text: string;
@@ -138,6 +142,15 @@ function parse(raw: string): SavedDraft | null {
   } catch {
     return null;
   }
+  const draft = messageOf(value);
+  if (!draft) return null;
+  const kept = Array.isArray(value?.kept)
+    ? (value.kept as unknown[]).flatMap((row) => messageOf(record(row)) ?? [])
+    : [];
+  return { ...draft, kept };
+}
+
+function messageOf(value: Record<string, unknown> | undefined): SavedMessage | null {
   if (typeof value?.text !== "string" || typeof value.at !== "number") return null;
   const from = itemOf(value.from);
   const kind = record(value.from)?.kind;
@@ -179,13 +192,28 @@ function dropOldest(kept: string) {
   const others = drafts
     .keys()
     .filter((key) => key !== kept)
-    .map((key) => ({ key, at: parse(localStorage.getItem(key) ?? "")?.at ?? 0 }));
+    .flatMap((key) => {
+      const draft = parse(localStorage.getItem(key) ?? "");
+      return draft?.kept?.length ? [] : [{ key, at: draft?.at ?? 0 }];
+    });
   const oldest = others.reduce<(typeof others)[number] | undefined>(
     (first, row) => (!first || row.at < first.at ? row : first),
     undefined,
   );
   if (oldest) localStorage.removeItem(oldest.key);
   return !!oldest;
+}
+
+function masked(message: SavedMessage): SavedMessage {
+  const text = hideKeys(message.text);
+  const excerpts = message.excerpts?.map((row) => ({ ...row, text: hideKeys(row.text) }));
+  const hidden =
+    text !== message.text || excerpts?.some((row, i) => row.text !== message.excerpts?.[i]?.text);
+  const replaces = message.replaces && {
+    ...message.replaces,
+    text: hideKeys(message.replaces.text),
+  };
+  return { ...message, replaces, text, excerpts, ...(hidden && { hidden: true }) };
 }
 
 const checkedLengths = new Map<string, number>();
@@ -205,10 +233,9 @@ function overLimit() {
 
 /**
  * Saves a draft with every key in it masked, or removes it for `null`, and gives what is now
- * stored. The oldest drafts make room when there is too much. When the browser stores nothing,
- * the draft stays in memory only.
+ * stored, or undefined on failure. Only ordinary drafts make room when there is too much.
  */
-export function writeDraft(place: Place, draft: Omit<SavedDraft, "at" | "hidden"> | null) {
+export function writeDraft(place: Place, draft: Omit<SavedDraft, "at"> | null) {
   const key = drafts.keyOf(place);
   try {
     if (!draft) {
@@ -216,22 +243,10 @@ export function writeDraft(place: Place, draft: Omit<SavedDraft, "at" | "hidden"
       checkedLengths.delete(key);
       return null;
     }
-    const text = hideKeys(draft.text);
-    const excerpts = draft.excerpts?.map((row) => ({ ...row, text: hideKeys(row.text) }));
-    const hidden =
-      text !== draft.text || excerpts?.some((row, i) => row.text !== draft.excerpts?.[i]?.text);
-    const replaces = draft.replaces && {
-      ...draft.replaces,
-      text: hideKeys(draft.replaces.text),
-    };
     const raw = JSON.stringify({
-      ...draft,
-      replaces,
-      text,
-      excerpts,
-      ...(hidden && { hidden: true }),
-      at: Date.now(),
-    } satisfies SavedDraft);
+      ...masked({ ...draft, at: Date.now() }),
+      kept: draft.kept?.map(masked),
+    });
     const isNew = localStorage.getItem(key) === null;
     for (;;) {
       try {
@@ -244,7 +259,7 @@ export function writeDraft(place: Place, draft: Omit<SavedDraft, "at" | "hidden"
     keepWithinLimits(key, raw.length, isNew);
     return raw;
   } catch {
-    return readDraft(place).raw;
+    return undefined;
   }
 }
 

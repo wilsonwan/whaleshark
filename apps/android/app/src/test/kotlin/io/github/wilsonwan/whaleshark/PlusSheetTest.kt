@@ -5,6 +5,8 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
+import java.text.DateFormat
+import java.util.Date
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -42,6 +44,40 @@ class PlusSheetTest : ConversationFixture() {
 
     private val box
         get() = tag("message").fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+
+    @Test
+    fun keepAndSwapFromTheBoxWithAFreshUndoPeriodForEachRemoval() = runTest {
+        open(1)
+        settle()
+        tap("attach")
+        tag("keep-message").assertDoesNotExist()
+        tag("kept-messages").assertDoesNotExist()
+        tap("close-sheet")
+        tag("message").performTextReplacement("First\nMore")
+        tap("attach")
+        tag("keep-message").assertTextContains("Keep for later")
+        tap("keep-message")
+        assertEquals("", box)
+        val at = checkNotNull(sessions.composer).input.kept.single().at
+        val date = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+        tag("message").performTextReplacement("Second")
+        tap("attach")
+        tag("kept-messages").assertTextContains("Kept messages (1)")
+        tap("kept-messages")
+        tag("kept-$at").assertTextContains("First").assertTextContains("${date.format(Date(at))}")
+        tap("remove-$at")
+        tag("kept-$at").assertDoesNotExist()
+        compose.mainClock.advanceTimeBy(3500)
+        tap("undo-$at")
+        tap("remove-$at")
+        compose.mainClock.advanceTimeBy(3500)
+        tap("undo-$at")
+        tap("kept-$at")
+        assertEquals("First\nMore", box)
+        tap("attach")
+        tap("kept-messages")
+        text("Second").assertIsDisplayed()
+    }
 
     @Test
     fun theSheetHasLargeButtonsForFilesAndRowsForTheRest() = runTest {
