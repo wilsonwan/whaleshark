@@ -1274,3 +1274,14 @@ test("move tool schemas bound bytes and code points and never take a session", (
   ])
     expect(catalogue.entries.get("worktree_list")!.input.safeParse(input).success).toBe(false);
 });
+
+test("a start explains a missing agent and points unknown projects to project_list", async () => {
+  const { call } = setup();
+  expect(await call("session_start", { text: "go", agent: "missing" })).toEqual({
+    error: expect.stringContaining("Install it"),
+  });
+  for (const tool of ["session_start", "session_list", "worktree_list"])
+    expect(
+      await call(tool, { project: "API", ...(tool === "session_start" && { text: "go" }) }),
+    ).toEqual({ error: expect.stringMatching(/^not_found: .*project_list/) });
+});

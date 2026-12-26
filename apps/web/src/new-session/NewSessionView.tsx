@@ -488,6 +488,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                     level={level}
                     mode={mode}
                     fast={fast}
+                    draftModels={prepared.models}
                     onPick={({ agent: id, ...next }) => {
                       const name =
                         (id === agent ? findModel(models, next.model)?.name : undefined) ??

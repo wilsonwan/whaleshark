@@ -48,6 +48,7 @@ test("the receiving computer invites the original session and the draft follows 
   act(() => from.update({ text: "Follow up tomorrow" }));
   const panel = await dialog();
   expect(panel.getByText(/3 commits not pushed, 5 changed files/)).toBeTruthy();
+  expect(panel.getByText(/Draft text follows on this device. Attachments stay here/)).toBeTruthy();
   expect(panel.getByText("34 MB")).toBeTruthy();
   expect(panel.getByText("Not connected")).toBeTruthy();
   expect(panel.queryByRole("combobox")).toBeNull();
@@ -506,4 +507,65 @@ test("reconnecting never follows an old upload away from the archived original",
   expect(currentView(getHistory())).toMatchObject({ id: archived });
   expect(last.read().note).toBeFalsy();
   expect(middle.read().chips).toMatchObject([{ file }]);
+});
+
+test.each([false, true])(
+  "Move explains a signed-out destination and opens its agent settings (another agent switched off: %s)",
+  async (off) => {
+    const { remote, dialog, user } = await setup();
+    const list = vi.spyOn(remote, "listAgents");
+    if (!off) {
+      list.mockResolvedValue(ok([]));
+      const empty = await dialog();
+      expect(empty.getByText("No agent ready")).toBeTruthy();
+      expect(empty.queryByRole("button", { name: /Open Agents/ })).toBeNull();
+      expect(empty.queryByText(/Draft text|Waiting messages/)).toBeNull();
+      await user.click(empty.getByRole("button", { name: "Cancel" }));
+    }
+    list.mockResolvedValue(
+      ok([
+        { ...sampleAgents[0]!, name: "Codex", state: "signed-out", message: null },
+        ...(off ? [{ ...sampleAgents[0]!, id: "other", name: "Other" }] : []),
+      ]),
+    );
+    if (off) {
+      const state = remote.getState()!;
+      vi.spyOn(remote, "getState").mockReturnValue({
+        ...state,
+        settings: { ...state.settings!, agentPreferences: { other: { off: true } } },
+      });
+    }
+    const panel = await dialog();
+    expect(panel.getByText("Codex is signed out")).toBeTruthy();
+    expect(button("Move").hasAttribute("disabled")).toBe(true);
+    await user.click(panel.getByRole("button", { name: /Open Agents · build-linux/ }));
+    expect(getOverlays().settings).toBe("agents");
+    expect(await screen.findByRole("heading", { name: "Codex" })).toBeTruthy();
+  },
+);
+test("Move explains that waiting messages arrive on hold", async () => {
+  const { source, dialog } = await setup();
+  const local = source.forMachine!("local");
+  const state = local.getState()!;
+  vi.spyOn(local, "getState").mockReturnValue({
+    ...state,
+    sessions: state.sessions.map((s) =>
+      s.id === id ? { ...s, queue: { count: 1, version: 1 } } : s,
+    ),
+  });
+  expect((await dialog()).getByText(/Waiting messages move on hold/)).toBeTruthy();
+});
+
+test.each([
+  ["missing", "Codex is not installed"],
+  ["outdated", "Codex needs an update"],
+  ["unknown", "Check Codex again"],
+] as const)("Move explains a %s agent", async (state, words) => {
+  const { remote, dialog } = await setup();
+  vi.spyOn(remote, "listAgents").mockResolvedValue(
+    ok([{ ...sampleAgents[0]!, name: "Codex", state, message: "Check Codex again" }]),
+  );
+  const panel = await dialog();
+  expect(panel.getByText(words)).toBeTruthy();
+  expect(button("Move").hasAttribute("disabled")).toBe(true);
 });

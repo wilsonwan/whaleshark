@@ -8,7 +8,7 @@ type Approval = Extract<RequestDetails, { kind: "approval" }>;
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-function parsed(input: string | null): Record<string, unknown> {
+export function toolFields(input: string | null): Record<string, unknown> {
   try {
     const value: unknown = JSON.parse(input ?? "");
     return isObject(value) ? value : {};
@@ -22,7 +22,7 @@ const claudeCodeFields = new Set(["file_path", "offset", "limit", "pages"]);
 
 /** The one file a tool of Claude Code or OpenCode reads. Undefined on any doubt. */
 function fileRead(name: string, input: string | null): string | undefined {
-  const fields = parsed(input);
+  const fields = toolFields(input);
   let path: unknown;
   if (name === "Read" && Object.keys(fields).every((key) => claudeCodeFields.has(key)))
     path = fields.file_path;

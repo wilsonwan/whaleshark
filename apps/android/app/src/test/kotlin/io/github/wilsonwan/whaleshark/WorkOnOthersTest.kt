@@ -94,6 +94,7 @@ class WorkOnOthersTest : ComputersFixture() {
     private suspend fun TestScope.open(
         old: String? = null,
         move: List<JsonObject>? = null,
+        lampAgents: JsonObject? = null,
     ): Map<String, FakeMachine> {
         if (move != null) {
             on[KILN] = mutableSetOf("uses")
@@ -130,6 +131,7 @@ class WorkOnOthersTest : ComputersFixture() {
             )
         for ((name, fake) in fakes) {
             val id = ids.getValue(name)
+            if (id == LAMP && lampAgents != null) fake.agents = lampAgents
             fake.features += Hub.FEATURE
             if (name != old) fake.features += ComputerLinks.FEATURE
             if (move != null && name != old) fake.features += SESSION_MOVE
@@ -187,9 +189,10 @@ class WorkOnOthersTest : ComputersFixture() {
     private suspend fun TestScope.moveMenu(
         folders: List<JsonObject> =
             listOf(FakeMachine.project("there", address = "https://github.com/example/demo.git")),
-        prepare: (FakeMachine, FakeMachine) -> Unit = { _, _ -> },
+        lampAgents: JsonObject? = null,
+        prepare: suspend (FakeMachine, FakeMachine) -> Unit = { _, _ -> },
     ): Pair<FakeMachine, FakeMachine> {
-        val computers = open(old = "Attic", move = folders)
+        val computers = open(old = "Attic", move = folders, lampAgents = lampAgents)
         val source = computers.getValue("Kiln")
         val destination = computers.getValue("Lamp")
         source.answers("sessions.inspectMove") { preview() }
@@ -204,6 +207,40 @@ class WorkOnOthersTest : ComputersFixture() {
         row("menu-move").performClick()
         settle()
         return source to destination
+    }
+
+    @Test
+    fun moveShowsTheReasonAndOpensTheAgentOnTheDestination() = runTest {
+        val (_, destination) =
+            moveMenu(
+                lampAgents =
+                    catalogue(agentEntry("codex", "signed-out", name = "Codex"), capable())
+            ) { _, remote ->
+                val off = buildJsonObject { putJsonObject("fake") { put("off", true) } }
+                remote.change(FakeMachine.settings("agentPreferences" to off))
+            }
+        compose.onNodeWithText("Codex is signed out").assertExists()
+        tag("confirm-move").assertDoesNotExist()
+        assertTrue(destination.params("sessions.expectMove").isEmpty())
+        row("move-open-agent").performClick()
+        settle()
+        tag("agent-page").assertExists()
+        compose.onNodeWithText("Codex").assertExists()
+    }
+
+    @Test
+    fun moveSaysThatWaitingMessagesArriveOnHold() = runTest {
+        moveMenu { source, _ ->
+            source.change(
+                FakeMachine.session("s").sessionData {
+                    putJsonObject("queue") {
+                        put("version", 1)
+                        put("count", 1)
+                    }
+                }
+            )
+        }
+        compose.onNodeWithText("Waiting messages move on hold.").assertExists()
     }
 
     @Test
@@ -556,6 +593,9 @@ class WorkOnOthersTest : ComputersFixture() {
         compose.onNodeWithContentDescription("Menu").performClick()
         row("menu-move").performClick()
         settle()
+        compose
+            .onNodeWithText("Draft text follows on this phone. Attachments stay here.")
+            .assertExists()
         row("confirm-move").performClick()
         settle()
         destination.change(FakeMachine.session("new", "there"))

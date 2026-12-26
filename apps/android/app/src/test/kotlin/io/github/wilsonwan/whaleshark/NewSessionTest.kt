@@ -67,6 +67,31 @@ private class AgentReplies(private val fake: FakeMachine, var list: JsonObject) 
 
 class NewSessionTest {
     @Test
+    fun returningToTheSameModelRestoresEffortButAnotherModelStartsFresh() = runTest {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                agents = catalogue(capable("one", "models"), capable("two", "models")),
+            )
+        fake.models["one"] = fullList
+        fake.models["two"] = fullList
+        fake.connect()
+        val machine = owner(fake)
+        val form = machine.newSession
+        form.chooseModelOf("one", "b")
+        testScheduler.runCurrent()
+        val choice = ModelChoice("b", "high")
+        form.chooseModel(machine.connection!!, "one", machine.choices().choice, choice)
+        assertEquals(choice, machine.choices().choice)
+        form.chooseModelOf("two", "a")
+        form.chooseModelOf("one", "b")
+        assertEquals(choice, machine.choices().choice)
+        form.chooseModelOf("two", "a")
+        form.chooseModelOf("one", "c")
+        assertEquals(ModelChoice("c"), machine.choices().choice)
+    }
+
+    @Test
     fun noFolderNeedsTheFeatureAndHasNoBranch() = runTest {
         for (offered in listOf(false, true)) {
             val fake = FakeMachine(backgroundScope)

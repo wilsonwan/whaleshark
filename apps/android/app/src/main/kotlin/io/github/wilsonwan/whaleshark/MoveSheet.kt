@@ -219,6 +219,14 @@ private fun MoveOptions(
             )
         }
     if (repo != null && !code) Text("Code stays here.")
+    val draft = target.machine.drafts[DraftKey(target.machine.machineId, row.id)]
+    val unsent =
+        listOfNotNull(
+                "Waiting messages move on hold.".takeIf { (row.session.queue?.count ?: 0) > 0 },
+                "Draft text follows on this phone. Attachments stay here.".takeUnless { draft.empty },
+            )
+            .joinToString(" ")
+    if (unsent.isNotEmpty()) Text(unsent)
     MoveDetails("Staying here", preview.leftBehind())
     if (preview.bytes > MAX_SESSION_MOVE_BYTES) {
         Text("The conversation is too large to move. The limit is 1 GB.")
@@ -227,7 +235,10 @@ private fun MoveOptions(
     if (estimate > MAX_SESSION_MOVE_BYTES)
         Text("The estimate is over 1 GB. The computers will check the actual size before sending.")
     val bytes = preview.bytes
-    val agents = remote.agents.listed(connection)
+    val agents =
+        remote.agents.listed(connection)?.let {
+            offeredAgents(it, remote.agentPreferences.current, null)
+        }
     val ready = agents.orEmpty().filter { it.state == AgentState.READY }
     var chosen by rememberSaveable { mutableStateOf(previous?.agent) }
     var refused by remember { mutableStateOf<String?>(null) }
@@ -237,7 +248,31 @@ private fun MoveOptions(
     val agent = current ?: ready.find { it.id == chosen && it.id != refused }
     if (current == null) {
         if (ready.isEmpty()) {
-            Text(if (agents == null) "Checking agents…" else "Set up an agent on ${machine.name}.")
+            val blocked =
+                agents?.find { it.state == AgentState.SIGNED_OUT }
+                    ?: agents?.find { it.id == row.session.agent }
+                    ?: agents?.firstOrNull()
+            val open = LocalOpenAgent.current
+            when {
+                agents == null -> Text("Checking agents…")
+                blocked == null -> Text("Set up an agent on ${machine.name}.")
+                else -> {
+                    val name = blocked.displayName.marked()
+                    val status = blocked.state.status().words.lowercase()
+                    Text(
+                        when (blocked.state) {
+                            AgentState.OUTDATED -> "$name $status"
+                            AgentState.UNKNOWN -> blocked.message?.oneLine() ?: "$name · Unknown"
+                            else -> "$name is $status"
+                        }
+                    )
+                    if (open != null)
+                        Action("Open Agents", "move-open-agent") {
+                            dismiss()
+                            open(machine.entry.id, blocked.id)
+                        }
+                }
+            }
             Action("Try again", "move-agents") { remote.agents.refresh(connection) }
             return
         }

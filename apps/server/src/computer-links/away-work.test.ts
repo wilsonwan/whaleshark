@@ -663,3 +663,79 @@ test("a remote child prevents automatic archiving of its parent", async () => {
   await h.start();
   expect(eligible()).toBe(false);
 });
+
+test.each(["session_start", "subagent_start"])(
+  "%s returns the remote readiness reason",
+  async (tool) => {
+    const { lamp, desk } = world();
+    desk.limited.adapter.check = async () => ({
+      state: "signed-out",
+      version: "1",
+      message: "The agent is signed out.",
+    });
+    expect(await lamp.call(tool, { ...there, agent: "limited" })).toEqual(refusal("signed out"));
+    expect(await lamp.call(tool, { ...there, agent: "missing" })).toEqual(refusal("Install it"));
+    desk.peer.request(5, "settings.update", { agentPreferences: { test: { off: true } } });
+    await tick();
+    expect(await lamp.call(tool, there)).toEqual(refusal("turned off"));
+  },
+);
+
+test("a remote start with a project name points to project_list", async () => {
+  const { lamp } = world();
+  expect(await lamp.call("session_start", { ...there, project: "API" })).toEqual(
+    refusal("project_list"),
+  );
+});
+
+test.each([
+  ["whaleshark.session_start", "dESk", "p", "Start a session in API on Desk?"],
+  ["whaleshark.session_start", deskId, "p", "Start a session in API on Desk?"],
+  ["mcp__whaleshark__session_start", atticId, "p", "Start a session in API on " + atticId + "?"],
+  ["whaleshark.session_start", deskId, "missing", "Start a session in missing on Desk?"],
+  ["whaleshark_session_start", deskId, "p", "Start a session in API on Desk?"],
+  ["whaleshark.subagent_start", deskId, undefined, "Start a subagent in API on Desk?"],
+])(
+  "approval for %s shows server names or the original ids (%s, %s)",
+  async (name, computer, project, asks) => {
+    const { lamp } = world();
+    const session = await lamp.running();
+    const input = JSON.stringify({
+      computer,
+      project,
+      text: "Build",
+      computerName: "Fake",
+      projectName: "Fake",
+    });
+    lamp.agent.report({
+      type: "request",
+      key: "a",
+      details: {
+        kind: "approval",
+        title: "Use this tool?",
+        reason: null,
+        subject: { kind: "tool", name, input },
+        choices: [
+          { id: "yes", label: "Yes", allows: true },
+          { id: "no", label: "No", allows: false },
+        ],
+      },
+    });
+    await tick();
+    expect(lamp.sessions.fetch({ session }).items.at(-1)).toMatchObject({
+      kind: "request",
+      details: {
+        asks,
+        subject: {
+          input: JSON.stringify({
+            computer: computer === atticId ? atticId : "Desk",
+            project: project === "p" ? "API" : project,
+            text: "Build",
+            computerName: "Fake",
+            projectName: "Fake",
+          }),
+        },
+      },
+    });
+  },
+);

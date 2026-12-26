@@ -568,3 +568,24 @@ test("a new session carries supported effort and speed across models and drops u
   expect(screen.queryByRole("button", { name: "High" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Fast mode" })).toBeNull();
 });
+
+test.each(["tab", "Favorites"])(
+  "switching agents through %s remembers model and effort",
+  async (via) => {
+    const { user, button } = await openAgents();
+    if (via === "Favorites") await user.click(button("Favorite Small"));
+    await chooseModel(user, "Small");
+    await user.click(await screen.findByRole("button", { name: "Effort, Not set" }));
+    await user.click(screen.getByRole("button", { name: "High" }));
+    await openPicker(user);
+    await user.click(button("pi"));
+    if (via === "Favorites") {
+      await user.click(button("Favorite models"));
+      await chooseModel(user, "Small");
+    } else await user.click(button("codex"));
+    expect(
+      await screen.findByRole("button", { name: /Agent and model, codex Small/ }),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Effort, High" })).toBeTruthy();
+  },
+);

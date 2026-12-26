@@ -4,6 +4,7 @@ import {
   folderNameSchema,
   gitHubRepositoriesFeature,
   maxRunningClones,
+  missingProjectFolderText,
   readAddress,
   repositoryAddress,
   sameRepository,
@@ -244,7 +245,11 @@ async function ask(source: SessionSource, entry: Bringing) {
     return;
   }
   asked.delete(id);
-  change(entry, (now) => ({ ...now, failure }));
+  const missing = entry.what.folder !== undefined && failure.code === errorCode.notFound;
+  change(entry, (now) => ({
+    ...now,
+    failure: missing ? { ...failure, message: missingProjectFolderText(entry.name) } : failure,
+  }));
 }
 
 /**

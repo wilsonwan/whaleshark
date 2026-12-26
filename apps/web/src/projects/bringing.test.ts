@@ -155,3 +155,30 @@ test("what storage holds is read with care, and a project nothing can bring is n
   bringTo(["laptop"], { name: "Alone" });
   expect(stored()).toHaveLength(1);
 });
+
+test("only a missing folder without an address gets instructions to bring it over", async () => {
+  const laptop = computer();
+  laptop.bringProject.mockResolvedValueOnce(
+    failed("There is no folder notes in the usual places on this computer.", "not_found"),
+  );
+  bringTo(["laptop"], { name: "Notes", sharedKey: "folder:notes" });
+  await laptop.goOn();
+  expect(stored()).toMatchObject([
+    {
+      failure: {
+        message: expect.stringMatching(
+          /no address to copy it from.*push.*Git host.*bring.*folder/i,
+        ),
+      },
+    },
+  ]);
+  laptop.bringProject.mockResolvedValueOnce(failed("The repository is private.", "not_found"));
+  bringTo(["laptop"], atlas);
+  await laptop.goOn();
+  expect(stored()).toContainEqual(
+    expect.objectContaining({
+      key,
+      failure: expect.objectContaining({ message: "The repository is private." }),
+    }),
+  );
+});

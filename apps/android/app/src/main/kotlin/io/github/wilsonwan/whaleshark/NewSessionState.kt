@@ -85,6 +85,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     private var agentId by mutableStateOf<String?>(null)
     private var chosen by mutableStateOf(ModelChoice())
     private var savedModel = false
+    private val draftModels = mutableMapOf<String, ModelChoice>()
 
     /** Whether the person chose it for the message that is being written, for any project. */
     private var pickedModel = false
@@ -235,6 +236,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         if (pending == null && !kept) {
             val list = directory.projectList(filter)
             if (made?.under != filter) made = null
+            draftModels.clear()
             pickedModel = false
             pickedMode = false
             projectId = proposal?.second?.id ?: list.chosen.id ?: lastProject ?: newestProject()
@@ -300,6 +302,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         val over = settings()?.agentDefault(agent).orEmpty()
         val own = chosenProject()?.ownAgent()
         val kept = KeptModel(agent, choice.copy(ultracode = false), over, own)
+        draftModels[agent] = kept.choice
         pickedModel = true
         followed = kept
         machine.keep(machine.kept.copy(model = kept))
@@ -527,7 +530,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         )
             return
         agentId = agent
-        chosen = ModelChoice(model)
+        chosen = draftModels[agent]?.takeIf { it.model == model } ?: ModelChoice(model)
         savedModel = false
         unavailable = false
         keepModel(agent, chosen)
@@ -668,6 +671,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                             "The session may have been created. Check the session list before starting again."
                     is StartResult.Started -> {
                         made = null
+                        draftModels.clear()
                         pickedModel = false
                         pickedMode = false
                         machine.used(connection, agent.id, sent.choice)
