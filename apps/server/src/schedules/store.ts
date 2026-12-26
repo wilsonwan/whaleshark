@@ -142,7 +142,7 @@ export class ScheduleStore {
 
   archive(session: string, now: number) {
     return this.#db
-      .prepare(`UPDATE schedules SET enabled=0,next_due_at=NULL,updated_at=?,
+      .prepare(`UPDATE schedules SET enabled=0,next_due_at=NULL,updated_at=max(?,updated_at+1),
       disabled_reason='the session that made it was archived' WHERE creator=? RETURNING id`)
       .all(now, session)
       .map((row) => String(row.id));
