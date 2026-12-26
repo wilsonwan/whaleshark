@@ -124,7 +124,7 @@ test("Claude Code resumes after a restart from the last accepted totals, even wi
     expect(await turn(client, session, "usage-fractions")).toBe("done");
   expect(await turn(client, first, "usage-fractions-next")).toBe("done");
   await stop(server);
-  const db = new DatabaseSync(join(dataDir, "server.db"));
+  const db = new DatabaseSync(join(dataDir, "server.db"), { timeout: 5000 });
   try {
     db.prepare("UPDATE usage SET at=1 WHERE id=(SELECT min(id) FROM usage WHERE session_id=?)").run(
       resumed,
