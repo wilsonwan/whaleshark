@@ -185,6 +185,7 @@ export type UsageEvent = Usage<number> & {
 };
 
 export interface AdapterOpenOptions {
+  readForWrite?: (path: string) => Promise<string | undefined>;
   fast?: boolean;
   /** Whether to ask the agent for the prompt it predicts the user sends next, if it can predict one. */
   promptSuggestions?: boolean;
@@ -300,6 +301,8 @@ export function letsThrough(mode: PermissionMode): boolean {
 export interface AdapterSession {
   /** A session shutting down that must be replaced before another turn. */
   readonly closing?: boolean;
+  /** Resolves when a previous Stop has ended background work or shut down the process. */
+  readonly stoppingBackground?: Promise<void> | undefined;
   /** A mode change waits for the turn and uses the replacement process's own opening deadline. */
   readonly replacesProcessOnModeChange?: true;
   /**

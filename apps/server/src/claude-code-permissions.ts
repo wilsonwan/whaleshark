@@ -23,7 +23,8 @@ import {
   type RequestDetails,
 } from "@whaleshark/protocol";
 import type { ModeSwitch } from "./adapter.ts";
-import type { TextCleaner } from "./clean-text.ts";
+import { maxContentBytes } from "./item-size.ts";
+import { fitsText, type TextCleaner } from "./clean-text.ts";
 
 export type Approval = Extract<RequestDetails, { kind: "approval" }>;
 export type Questions = Extract<RequestDetails, { kind: "question" }>;
@@ -119,6 +120,7 @@ export interface CallOptions {
 
 export interface CallFiles {
   folder: string;
+  oldText?: string | undefined;
   exists(path: string): boolean;
 }
 
@@ -139,6 +141,7 @@ export interface Described {
   call: PendingCall;
   /** What the call does beyond its details. */
   more?: string;
+  replacesFile?: true;
 }
 
 function isObject(value: unknown): value is Fields {
@@ -195,8 +198,22 @@ export function describeCall(
     subject: subjectOf(name, fields, files, clean),
     choices,
   };
+  const replacesFile =
+    name === "Write" &&
+    details.subject.kind === "edit" &&
+    details.subject.changes[0]?.change === "modified";
+  const fitted = fit(
+    details,
+    clean,
+    replacesFile ? maxContentBytes - requestFieldsBytes : undefined,
+  );
+  if (replacesFile && fitted.subject.kind === "edit") {
+    const change = fitted.subject.changes[0];
+    if (change?.linesOmitted) fitted.subject = editSubject(change.path, "modified", []);
+  }
   return {
-    details: fit(details, clean),
+    ...(replacesFile && { replacesFile: true as const }),
+    details: fitted,
     call: { kind: "approval", input: fields, suggestions },
     ...(fields.dangerouslyDisableSandbox === true && { more: "Runs outside the sandbox" }),
   };
@@ -257,9 +274,11 @@ function subjectOf(
     case "Write": {
       const path = text(input.file_path);
       const created = path === "" || !files.exists(resolvePath(files.folder, path));
-      return editSubject(path, created ? "added" : "modified", [
-        { oldStart: 0, newStart: 0, lines: diffLines("added", text(input.content)) },
-      ]);
+      if (created) return editSubject(path, "added", [replacement("", input.content)]);
+      if (files.oldText === undefined) return editSubject(path, "modified", []);
+      const hunk = replacement(files.oldText, input.content);
+      const complete = hunk.lines.every((line) => fitsText(clean.whole(line.text)));
+      return editSubject(path, "modified", complete ? [hunk] : []);
     }
     default:
       return { kind: "tool", name: clean.cut(name, maxToolNameLength), input: jsonOf(input) };
@@ -370,8 +389,14 @@ function describeQuestions(input: Fields, read: ReadQuestion[], clean: TextClean
   };
 }
 
-function fit<D extends Approval | Questions>(details: D, clean: TextCleaner): D {
-  const content = clean.fit({ kind: "request", request: "request", details, outcome: "open" });
+/** Room for the request id and question the server adds before storing a replacement. */
+const requestFieldsBytes = 1024;
+
+function fit<D extends Approval | Questions>(details: D, clean: TextCleaner, budget?: number): D {
+  const content = clean.fit(
+    { kind: "request", request: "request", details, outcome: "open" },
+    budget,
+  );
   return content.kind === "request" && content.details.kind === details.kind
     ? (content.details as D)
     : details;

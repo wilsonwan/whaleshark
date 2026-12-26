@@ -13,6 +13,7 @@ type Approval = Extract<RequestDetails, { kind: "approval" }>;
 export interface RequestContext {
   /** The folder a command runs in, when the agent names it. */
   folder?: string;
+  replacesFile?: true;
   /** What a yes allows beyond the subject, such as the network. The question then claims nothing. */
   more?: string;
   /** A no also ends the turn, as the agent offers no other. */
@@ -105,8 +106,10 @@ function subjectWords(subject: ApprovalSubject, title: string, folder?: string):
 /** What an approval asks, as one question that never says less than what a yes allows. */
 export function askWords(
   { subject, title }: Pick<Approval, "subject" | "title">,
-  { folder, more }: RequestContext = {},
+  { folder, more, replacesFile }: RequestContext = {},
 ): string {
   if (more) return subject.kind === "command" ? plainCommandWords : "Allow this?";
+  if (replacesFile && subject.kind === "edit")
+    return `Replace all of ${fileName(subject.changes[0]?.path ?? "") ?? "this file"}?`;
   return subjectWords(subject, title, folder);
 }

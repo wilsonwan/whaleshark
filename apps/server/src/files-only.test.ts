@@ -79,3 +79,7 @@ test("an edit is marked only when it shows every change and allows nothing more"
     {},
   );
 });
+
+test("a whole-file replacement keeps its own question instead of joining ordinary edits", () => {
+  expect(filesOnly(edit([change("a.ts")]), folder, { replacesFile: true })).toEqual({});
+});

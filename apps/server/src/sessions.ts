@@ -324,6 +324,7 @@ export interface SessionsOptions {
   /** The most sessions this server holds. */
   limit: number;
   projects: SessionsProjects;
+  readForWrite?: (session: string, path: string) => Promise<string | undefined>;
   /** Whether an agent that starts in the folder reads something there by itself. True when absent. */
   holdsSomethingToTrust?: (folder: string) => Promise<boolean>;
   modes: AgentModes;
@@ -4021,6 +4022,11 @@ export class Sessions implements ToolSessions {
       if (this.#closed || live.turn !== turn) return;
       if (mustAsk) void this.#closeAgent(live, "its folder now holds something to trust");
     }
+    const stopping = live.adapter?.stoppingBackground;
+    if (stopping) {
+      await turn.record.step("earlier_agent", () => stopping);
+      if (this.#closed || live.turn !== turn) return;
+    }
     if (live.adapter?.closing) void this.#closeWithLastItems(live);
     const closing = this.#closing.get(live.record.id);
     if (closing) {
@@ -4092,6 +4098,7 @@ export class Sessions implements ToolSessions {
           .step("open_agent", () =>
             adapter.open({
               sessionId: id,
+              readForWrite: async (path) => this.#options.readForWrite?.(id, path),
               usageSoFar: this.usage.soFar(id),
               latestLimits: () => this.#options.limits?.latest(adapter.id),
               folder: worktree?.sessionFolder ?? project.path,
@@ -4450,6 +4457,7 @@ export class Sessions implements ToolSessions {
       background,
       folder,
       more,
+      replacesFile,
       denyStops,
     }: Extract<AdapterEvent, { type: "request" }>,
   ): void {
@@ -4487,7 +4495,7 @@ export class Sessions implements ToolSessions {
     }
     let written: WrittenRequest;
     try {
-      written = this.#writeRequest(live, details, { folder, more });
+      written = this.#writeRequest(live, details, { folder, more, replacesFile });
     } catch {
       return this.#failTurn(live, turn, unshownRequestText);
     }
