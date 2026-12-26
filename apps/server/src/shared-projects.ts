@@ -233,7 +233,7 @@ export class SharedProjects {
     this.#reading = this.#reading
       .then(async () => {
         this.#readAt = clock.now();
-        const selected = which();
+        const selected = which().filter((project) => !project.withoutFolder);
         const origins = await readOrigins(selected, { runGit, clock });
         await rememberFolders(this.#options, origins.keys());
         for (const [{ id }, origin] of origins)
@@ -252,7 +252,7 @@ export class SharedProjects {
    */
   #join(relocated?: string): void {
     const { projects } = this.#options;
-    const all = projects.inOrder();
+    const all = projects.inOrder().filter((project) => !project.withoutFolder);
     const known = new Set(all.map(({ id }) => id));
     for (const id of this.#addresses.keys()) if (!known.has(id)) this.#addresses.delete(id);
     const folders = new Map<string, number>();

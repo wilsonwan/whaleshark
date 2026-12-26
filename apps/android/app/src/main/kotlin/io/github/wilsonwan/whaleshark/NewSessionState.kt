@@ -153,7 +153,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
 
     private fun observePlaces(fresh: Boolean = false) {
         val connection = machine.connection
-        val project = projectId
+        val project = projectId?.takeUnless { it == NO_FOLDER }
         if (!opened && pending == null) return
         if (fresh && connection != null && project != null) worktree.load(connection, project)
         else worktree.observe(connection, project)
@@ -194,6 +194,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         val origin = machine.drafts.origin(key).takeIf { !machine.drafts[key].empty }
         val entity = origin?.let { snapshot.entities[EntityKey("project", it.project)] }
         machine.drafts.settle(key)
+        if (origin?.project == NO_FOLDER && offersNoFolder) projectId = NO_FOLDER
         if (entity == null) return
         projectId = entity.id
         if (origin.from != null) {
@@ -223,7 +224,11 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         visit++
         opened = true
         destination = null
-        val kept = proposal == null && !machine.drafts[key].empty && project(projectId) && visit > 1
+        val kept =
+            proposal == null &&
+                !machine.drafts[key].empty &&
+                availableProject(projectId) &&
+                visit > 1
         if (pending == null && !kept) {
             val list = directory.projectList(filter)
             if (made?.under != filter) made = null
@@ -306,7 +311,12 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         }
     }
 
-    private fun project(id: String?) = id != null && EntityKey("project", id) in directory.entities
+    private val offersNoFolder
+        get() = machine.connection?.features?.contains(NO_FOLDER) == true
+
+    private fun availableProject(id: String?) =
+        if (id == NO_FOLDER) offersNoFolder
+        else id != null && directory.project(id)?.withoutFolder == false
 
     private fun newestProject() = directory.sessions().firstOrNull()?.session?.project
 
@@ -413,6 +423,15 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
 
     private fun updateProjects(projects: List<ProjectChoice>) {
         if (proposal != null) return
+        if (
+            offersNoFolder &&
+                (projectId == NO_FOLDER ||
+                    projects.none { it.id != null } ||
+                    projectId?.let { directory.project(it)?.withoutFolder } == true)
+        ) {
+            projectId = NO_FOLDER
+            return
+        }
         if (projectId == null || projects.none { it.id == projectId })
             projectId = projects.firstOrNull { it.id != null }?.id
     }
@@ -467,13 +486,13 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
 
     private fun takeMadeProject() {
         val project = made?.id ?: return
-        if (visit == 0 || pending != null || proposal != null || !project(project)) return
+        if (visit == 0 || pending != null || proposal != null || !availableProject(project)) return
         projectId = project
     }
 
     fun chooseProject(id: String) {
         made = null
-        if (pending == null && EntityKey("project", id) in directory.entities) {
+        if (pending == null && availableProject(id)) {
             machine.drafts.settle(key)
             proposal = null
             projectId = id
@@ -545,7 +564,8 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         }
         val agent = readyAgent(agents.cached)
         val project =
-            list.projects.find { it.id != null && it.id == projectId && matches(snapshot) }
+            if (projectId == NO_FOLDER && offersNoFolder) ProjectChoice(NO_FOLDER, "No folder", 0)
+            else list.projects.find { it.id != null && it.id == projectId && matches(snapshot) }
         return StartChoices(
             project,
             agent,
@@ -553,7 +573,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
             machine.drafts[key],
             chosen,
             snapshot.cursor?.epoch,
-            worktree.base,
+            worktree.base.takeUnless { projectId == NO_FOLDER },
             wantedMode(snapshot),
         )
     }
@@ -570,15 +590,15 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                 sent.draft.attachmentProblem(agents.agent(connection, agent.id)) == null &&
                 projectId == project &&
                 matches(snapshot) &&
-                EntityKey("project", project) in snapshot.entities &&
+                availableProject(project) &&
                 agentId == agent.id &&
                 agent.state == AgentState.READY &&
                 agent in read.value &&
                 sent.modeProblem == null &&
                 sent.mode == mode(agent, snapshot) &&
                 sent.epoch == snapshot.cursor?.epoch &&
-                sent.base == worktree.base &&
-                worktree.ready &&
+                (if (project == NO_FOLDER) sent.base == null
+                else sent.base == worktree.base && worktree.ready) &&
                 sent.choice == chosen &&
                 !unavailable &&
                 sent.choice.offeredBy(machine.models.offered(connection, agent.id))

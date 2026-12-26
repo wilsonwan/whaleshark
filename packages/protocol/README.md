@@ -558,6 +558,8 @@ A server that has this announces `project-choices`. With an older server, a clie
 
 ### Making a new folder
 
+With `no-folder`, `sessions.start` takes `"no-folder"` as the project for a fresh empty folder under the server's data folder. Its project has `withoutFolder: true` and the name "Without a folder". Give `projects.create` its `session` as well as the name and optional parent to move it there, keeping the project id. The destination must be absent or empty.
+
 `projects.create` takes `{ name, parent? }`, makes the folder and adds it as a project. It returns `{ project }`. A server that has it announces `new-folder`. With an older server, a client does not offer it.
 
 - Without `parent`, the folder goes into the [folder for new projects](#where-projects-come-from), which the server makes when it is missing. A `parent` must exist and be writable.

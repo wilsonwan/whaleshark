@@ -17,6 +17,7 @@ import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
+import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.PREAMBLE
 import io.github.wilsonwan.whaleshark.protocol.ParsedMessage
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
@@ -1189,7 +1190,12 @@ class FakeMachine(
             "projects.setApart",
             "projects.setTrust" -> {
                 val entity =
-                    if (call.method == "projects.add" || call.method == "projects.create") {
+                    if (call.method == "projects.create" && "session" in params) {
+                        val id = data(params.string("session")).string("project")
+                        val name = params.string("name")
+                        val parent = params["parent"]?.jsonPrimitive?.content ?: "/home/projects"
+                        project(id, name, "${parent.trimEnd('/')}/$name")
+                    } else if (call.method == "projects.add" || call.method == "projects.create") {
                         val path =
                             params["path"]?.jsonPrimitive?.content
                                 ?: "/home/projects/${params.string("name")}"
@@ -1460,7 +1466,23 @@ class FakeMachine(
             "agents.models" ->
                 return models[params.string("agent")]?.let { ok(it) } ?: refused("unsupported")
             "sessions.start" -> {
-                val project = params.string("project")
+                val wanted = params.string("project")
+                val project =
+                    if (wanted == NO_FOLDER && NO_FOLDER in features) {
+                        val key = "private-${directorySeq + 1}"
+                        val folder = project(key, "Without a folder", "/data/$key")
+                        change(
+                            folder.updated {
+                                put(
+                                    "data",
+                                    folder.getValue("data").jsonObject.updated {
+                                        put("withoutFolder", true)
+                                    },
+                                )
+                            }
+                        )
+                        key
+                    } else wanted
                 if (EntityKey("project", project) !in entries) return refused("not_found")
                 val agent = params.string("agent")
                 if (

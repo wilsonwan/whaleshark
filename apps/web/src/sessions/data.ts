@@ -931,6 +931,10 @@ export function projectName(state: SourceState | undefined, id: string): string 
   return state?.projects.find((project) => project.id === id)?.name ?? "Unknown folder";
 }
 
+export function isWithoutFolder(state: SourceState | undefined, project: string | undefined) {
+  return state?.projects.some((row) => row.id === project && row.withoutFolder) ?? false;
+}
+
 export function useClones() {
   const source = useSource();
   return useSyncExternalStore(source.subscribeClones, source.getClones, source.getClones);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { openedSession } from "../sessions/current";
-import { folderOwner, type Session } from "../sessions";
+import { isWithoutFolder, folderOwner, type Session } from "../sessions";
 import { createGitStore, type GitStore } from "./store";
 import type { GitSource } from "./source";
 
@@ -41,7 +41,12 @@ export function setGitCommandSource(next: GitSource | null) {
 
 export function openedGit(): { store: GitStore; session: Session } | null {
   const opened = openedSession();
-  if (!opened || !commandSource) return null;
+  if (
+    !opened ||
+    !commandSource ||
+    isWithoutFolder(opened.source.getState(), opened.session.project)
+  )
+    return null;
   return {
     store: gitStoreFor(
       commandSource,

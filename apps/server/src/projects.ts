@@ -60,6 +60,7 @@ export interface ProjectsOptions {
   log: (line: string) => void;
   /** The most projects this server holds. */
   limit: number;
+  privateRoot?: string;
   defaultTrust: () => ProjectTrust;
 }
 
@@ -82,6 +83,7 @@ export interface ProjectChoices {
 export type StoredProject = Pick<Project, "id" | "name" | "path"> & {
   trust: ProjectTrust;
   env: AgentVariable[];
+  withoutFolder?: true;
   choices?: ProjectChoices;
   shared?: SharedAs | undefined;
 };
@@ -118,6 +120,8 @@ export class Projects {
       const env = agentVariablesSchema.safeParse(parseJson(row.env));
       const project: StoredProject = {
         id: String(row.id),
+        ...(this.#options.privateRoot &&
+          row.path === this.#options.privateRoot + "/" + String(row.id) && { withoutFolder: true }),
         name: String(row.name),
         path: String(row.path),
         trust: trust.success ? trust.data : "ask",
@@ -218,7 +222,7 @@ export class Projects {
     this.#options.log(`Changed the worktree settings of the project ${id}`);
   }
 
-  checkAdd(realPath: string): void {
+  checkAdd(realPath: string, withoutFolder = false): void {
     const existing = this.#byPath.get(realPath);
     if (existing) {
       throw new MethodError(
@@ -227,7 +231,10 @@ export class Projects {
       );
     }
     const { limit } = this.#options;
-    if (this.#byId.size >= limit) {
+    if (
+      !withoutFolder &&
+      this.inOrder().filter((project) => !project.withoutFolder).length >= limit
+    ) {
       throw new MethodError(
         errorCode.tooManyProjects,
         `The server already holds ${limit} folders, its most, so ${realPath} cannot be added`,
@@ -246,11 +253,16 @@ export class Projects {
    * Adds a folder, by its real path, as a project. It is refused when a project has the same path
    * or the server holds its most projects. Its trust is the default one when none is given.
    */
-  add(realPath: string, trust: ProjectTrust = this.#options.defaultTrust()): StoredProject {
-    this.checkAdd(realPath);
+  add(
+    realPath: string,
+    trust: ProjectTrust = this.#options.defaultTrust(),
+    privateId?: string,
+  ): StoredProject {
+    this.checkAdd(realPath, privateId !== undefined);
     const project = {
-      id: randomUUID(),
-      name: projectName(realPath),
+      id: privateId ?? randomUUID(),
+      ...(privateId && { withoutFolder: true as const }),
+      name: privateId ? "Without a folder" : projectName(realPath),
       path: realPath,
       trust,
       env: [],
@@ -287,6 +299,26 @@ export class Projects {
     this.#remember(project);
     this.#put(project);
     this.#options.log(`Renamed the project ${id}`);
+    return project;
+  }
+
+  promote(current: StoredProject, path: string) {
+    const { withoutFolder, ...rest } = current;
+    if (!withoutFolder || this.get(current.id) !== current)
+      throw new MethodError(errorCode.invalidParams, "The folder changed");
+    this.checkAdd(path);
+    const project = { ...rest, path, name: projectName(path) };
+    this.#transaction((db) => {
+      db.prepare("UPDATE projects SET name = ?, path = ? WHERE id = ?").run(
+        project.name,
+        path,
+        project.id,
+      );
+    });
+    this.#byPath.delete(current.path);
+    this.#remember(project);
+    this.#put(project);
+    this.#listChanged?.();
     return project;
   }
 
@@ -424,8 +456,9 @@ export class Projects {
   }
 }
 
-function projectData({ name, path, trust, env, shared, choices }: StoredProject) {
+function projectData({ name, path, trust, env, shared, choices, withoutFolder }: StoredProject) {
   return {
+    ...(withoutFolder && { withoutFolder }),
     name,
     path,
     trust,

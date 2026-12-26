@@ -24,6 +24,7 @@ export interface Project {
   id: string;
   name: string;
   path: string;
+  withoutFolder?: true;
   /** Null when the source does not say, as from an older server. */
   trust: ProjectTrust | null;
   /** The environment variables its sessions start with. Absent when there are none. */

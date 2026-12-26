@@ -44,6 +44,7 @@ import {
 } from "./data";
 import {
   arrangeList,
+  withoutFolderGroup,
   foldTime,
   needsYouGroup,
   newGroup,
@@ -60,6 +61,7 @@ import { arrange, folderOwner, sectionOf, sessionOrder, type Section, type Sessi
 import { useFolderOrder } from "../folder-pins";
 import { joinProjects } from "./joined";
 import { openSession } from "./open";
+import { useMakeFolder } from "./MakeFolder";
 import { RowMenuItems } from "./RowMenu";
 import { GroupHeading, ProjectGroupHeading } from "./ProjectGroupHeading";
 import { applicable, countSessions, rowsBetween, type SelectionAction } from "./selection";
@@ -305,6 +307,7 @@ function useArchivedPages(
 export { ProjectSessions } from "./ProjectSessions";
 
 export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLElement | null }) {
+  const makeFolder = useMakeFolder();
   const source = useSource();
   const desktop = useDesktop();
   const state = useSourceState();
@@ -362,10 +365,15 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const entries = useMemo(() => {
     const all = joinProjects(state?.projects ?? []);
+    const ofProject = new Map(
+      all.flatMap((entry) => entry.projects.map(({ id }) => [id, entry.id] as const)),
+    );
+    for (const row of state?.projects ?? [])
+      if (row.withoutFolder) ofProject.set(row.id, withoutFolderGroup);
     return {
       all,
       byId: new Map(all.map((entry) => [entry.id, entry])),
-      ofProject: new Map(all.flatMap((entry) => entry.projects.map(({ id }) => [id, entry.id]))),
+      ofProject,
     };
   }, [state?.projects]);
   const { lists, earlier } = useMemo(() => {
@@ -851,6 +859,8 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           Needs you
         </GroupHeading>
       );
+    if (grouping === "project" && group === withoutFolderGroup)
+      return <GroupHeading key={group}>Without a folder</GroupHeading>;
     const named = groupNames.get(group);
     if (named) return <GroupHeading key={group}>{named}</GroupHeading>;
     const entry = grouping === "project" ? entries.byId.get(group) : undefined;
@@ -1079,6 +1089,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           <Button onClick={() => void undoLast(undo)}>Undo</Button>
         </div>
       )}
+      {makeFolder.dialog}
       <ActionNotice notice={notice} onTimeout={dismiss} onDismiss={dismissNotice} />
       {archive && confirming && confirming.length > 0 && (
         <Dialog
@@ -1131,6 +1142,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
             <SelectionMenuItems applicable={offered} busy={acting} act={actOnSelection} />
           ) : (
             <RowMenuItems
+              onMakeFolder={makeFolder.show}
               session={menuSession}
               section={menu.section}
               renameKey="F2"

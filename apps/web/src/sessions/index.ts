@@ -21,6 +21,7 @@ export {
   type Model,
   type MoveResult,
   noCapabilities,
+  isWithoutFolder,
   projectName,
   type ProjectChoices,
   type QueueEntry,

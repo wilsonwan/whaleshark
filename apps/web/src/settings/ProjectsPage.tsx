@@ -77,7 +77,7 @@ export function ProjectsPage() {
   const { chosen } = useScope();
   const { compare, keys } = useFolderOrder();
   const projects = (state?.projects ?? [])
-    .filter((project) => chosen === null || project.machine === chosen)
+    .filter((project) => !project.withoutFolder && (chosen === null || project.machine === chosen))
     .sort(
       (a, b) => compare(a, b) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
     );

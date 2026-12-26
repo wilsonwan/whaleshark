@@ -738,6 +738,28 @@ describe("session cards", () => {
     expect(icon("Pinned work")).toBeTruthy();
   });
 
+  test("private projects share the last heading after ordinary folders", () => {
+    const source = createMockSource({
+      projects: [
+        project("p1", "Home"),
+        ...["p2", "p3"].map((id) => ({
+          ...project(id, "Without a folder"),
+          withoutFolder: true as const,
+        })),
+      ],
+      sessions: [
+        session("a", { title: "One", project: "p2", lastActivity: Date.now() }),
+        session("b", { title: "Two", project: "p3", lastActivity: Date.now() - minute }),
+        session("c", { title: "Three", lastActivity: Date.now() - hour }),
+      ],
+    });
+    renderApp({ source });
+    act(() => writeSavedSetting("sidebar.grouping", "project"));
+    expect(headings()).toEqual(["Home", "Without a folder"]);
+    expect(titles("Sessions")).toEqual(["Three", "One", "Two"]);
+    expect(card("One").querySelector("[data-project-icon]")).toBeNull();
+  });
+
   test("the heading of a project names its computer when another project has the same name", () => {
     startCards(studio, ["whaleshark", "whaleshark"]);
     act(() => writeSavedSetting("sidebar.grouping", "project"));

@@ -225,6 +225,7 @@ describe("the project picker", () => {
       "alpha",
       "delta",
       "Add a folder…",
+      "No folder",
     ]);
   });
   test("is labelled Project, starts on the first project, lists every project by name, and then starts on the project of the last session opened", async () => {
@@ -233,7 +234,12 @@ describe("the project picker", () => {
     expect(projectPicker().textContent).toContain("alpha");
     await user.click(projectPicker());
     const options = await screen.findAllByRole("option");
-    expect(options.map((option) => option.textContent)).toEqual(["alpha", "beta", "Add a folder…"]);
+    expect(options.map((option) => option.textContent)).toEqual([
+      "alpha",
+      "beta",
+      "Add a folder…",
+      "No folder",
+    ]);
     await user.keyboard("{Escape}");
     await show({ kind: "session", id: "s1" });
     await show({ kind: "new" });
@@ -241,8 +247,37 @@ describe("the project picker", () => {
     expect(projectPicker().textContent).toContain("beta");
   });
 
-  test("with no projects, says to add one in place of the pickers, and the field stays", async () => {
+  test("starts with no folder and moves the session from its menu", async () => {
     const { user, source } = start({ projects: [] });
+    await listed();
+    expect(projectPicker().textContent).toBe("No folder");
+    expect(screen.queryByRole("combobox", { name: "Folder or worktree" })).toBeNull();
+    await user.type(field(), "Hello{Enter}");
+    await waitFor(() => expect(sessionView()).toBeTruthy());
+    expect(source.getState()?.projects[0]?.withoutFolder).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Session menu" }));
+    expect(screen.queryByText("Linked PRs and issues")).toBeNull();
+    await user.click(await screen.findByText("Make it a folder"));
+    const dialog = within(await screen.findByRole("dialog", { name: "Make it a folder" }));
+    await user.type(dialog.getByLabelText("Name"), "Notes");
+    await user.click(dialog.getByRole("button", { name: "Make it a folder" }));
+    await waitFor(() => expect(source.getState()?.projects[0]?.name).toBe("Notes"));
+    expect(source.getState()?.projects[0]?.withoutFolder).toBeUndefined();
+  });
+
+  test("with no projects, says to add one in place of the pickers, and the field stays", async () => {
+    const source = createMockSource(
+      { projects: [], sessions: [] },
+      { ...quiet, agents: [agent("a")] },
+    );
+    vi.spyOn(source, "getConnection").mockReturnValue({
+      source: "server",
+      live: true,
+      machine: "test machine",
+      tooOld: false,
+      state: connectedState(1, undefined, []),
+    });
+    const { user } = renderApp({ source });
     const main = screen.getByRole("main");
     expect(await within(main).findByText("Add a folder to start a session")).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Folder" })).toBeNull();

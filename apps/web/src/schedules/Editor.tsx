@@ -120,7 +120,9 @@ export function Editor({
   const owner = state?.sessions.find((s) => s.id === creator);
   const here = (row: { machine: string }) => !source.forMachine || row.machine === source.machineId;
   const projects =
-    state?.projects.filter((p) => here(p) && (!creator || p.id === owner?.project)) ?? [];
+    state?.projects.filter(
+      (p) => !p.withoutFolder && here(p) && (!creator || p.id === owner?.project),
+    ) ?? [];
   function raw(key: string) {
     if (!source.forMachine) return key;
     const target = splitId(key);

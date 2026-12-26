@@ -361,6 +361,7 @@ export interface SessionsOptions {
    * start. Title runs do not get them.
    */
   projectVariables?: (project: string) => AgentVariableValues;
+  restoreFolder?: (id: string) => void;
   /**
    * Escalates an error that the server cannot go on from, such as a database that cannot be
    * written. The server's escalation logs it and exits with the code it calls for.
@@ -951,12 +952,15 @@ export class Sessions implements ToolSessions {
     this.#continues.schedule();
   }
 
-  checkStart(params: ParsedParams<"sessions.start">): {
+  checkStart(
+    params: ParsedParams<"sessions.start">,
+    withoutFolder = false,
+  ): {
     adapter: AgentAdapter;
     mode: PermissionMode;
   } {
     const project = this.#options.projects.get(params.project);
-    if (!project) {
+    if (!project && !withoutFolder) {
       throw new MethodError(
         errorCode.notFound,
         `No folder has the id ${quote(params.project, 200)}`,
@@ -977,10 +981,10 @@ export class Sessions implements ToolSessions {
     }
     if (params.model !== undefined) this.#checkModels(adapter);
     const schedule = scheduled(params);
-    if (schedule && !params.worktree && this.#movingSource(project.path))
+    if (schedule && project && !params.worktree && this.#movingSource(project.path))
       throw new DeliveryBlockedByMove();
     const mode =
-      schedule?.mode?.() ?? this.#startMode(params.agent, params.mode, project.choices?.startMode);
+      schedule?.mode?.() ?? this.#startMode(params.agent, params.mode, project?.choices?.startMode);
     this.#checkCap();
     return { adapter, mode };
   }
@@ -1614,7 +1618,10 @@ export class Sessions implements ToolSessions {
     );
     const now = this.#clock.now();
     const archived = live.record.archivedAt !== null;
-    if (archived) this.#checkCap();
+    if (archived) {
+      this.#checkCap();
+      this.#options.restoreFolder?.(live.record.project);
+    }
     const written = {
       lastActivity: now,
       continueAt: null,
@@ -2066,6 +2073,7 @@ export class Sessions implements ToolSessions {
     const source = activeSender(params);
     const { archived } = params;
     if (!archived && root.record.archivedAt === null) return {};
+    if (!archived) this.#options.restoreFolder?.(root.record.project);
     const group = archived ? randomUUID() : root.record.archiveGroup;
     const affected: Live[] = [];
     for (const id of this.#tree(params.session)) {

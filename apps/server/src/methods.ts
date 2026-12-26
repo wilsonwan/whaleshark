@@ -11,6 +11,7 @@ import {
   sessionSearchFeature,
   maxTimelineSubscriptions,
   newProjectsFolder,
+  noFolderFeature,
   type DirectoryChanged,
   type TimelineChanged,
   type Entity,
@@ -52,6 +53,13 @@ import { Files } from "./files-methods.ts";
 import { allKeys, openCloudKeys } from "./cloud-keys.ts";
 import { Clones } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
+import {
+  cleanPrivateFolders,
+  movePrivateFolder,
+  startWithoutFolder,
+  restorePrivateFolder,
+  privateRoot,
+} from "./private-folders.ts";
 import { createProject } from "./new-folder.ts";
 import { PullRequests } from "./pull-requests.ts";
 import { Forges } from "./forge.ts";
@@ -297,6 +305,7 @@ export function createProjectHandlers(
     directory: parts.directory,
     log: parts.log,
     limit: options.maxProjects,
+    privateRoot: privateRoot(parts.dataDir),
     defaultTrust: options.defaultTrust,
   });
   const folders = new Folders({
@@ -594,6 +603,7 @@ function serverHandlers(
   let sideChats: SideChats | undefined;
   let folderFiles: FolderFiles | undefined;
   const sessions: Sessions = new Sessions({
+    restoreFolder: (id) => restorePrivateFolder(projects.get(id)),
     moves: {
       preflight: (project, signal, started) => moves.preflight(project, signal, started),
       run: (params) => sessionWorktrees.move(params),
@@ -952,6 +962,13 @@ function serverHandlers(
     fail: parts.fail,
   });
   const cleanup = new WorktreeCleanup({
+    cleanPrivateFolders: () =>
+      cleanPrivateFolders(
+        parts.db,
+        projects,
+        sessionClock.now(),
+        settings.values.worktreeIdleDays ?? 14,
+      ),
     clock: sessionClock,
     store: new SessionStore(parts.db),
     sessions,
@@ -966,7 +983,7 @@ function serverHandlers(
   });
   parts.onStop(() => cleanup.close());
   async function checkStart(params: ParsedParams<"sessions.start">) {
-    const { adapter } = sessions.checkStart(params);
+    const { adapter } = sessions.checkStart(params, params.project === noFolderFeature);
     refuseTurnedOff(adapter.id);
     const check = await checks.get(adapter);
     activeSender(params);
@@ -996,6 +1013,11 @@ function serverHandlers(
     if (delivery?.validateFolder) await delivery.validateFolder();
     activeSender(params);
     const { worktree } = params;
+    if (params.project === noFolderFeature) {
+      if (worktree || params.from || delivery || activeSender(params))
+        throw new MethodError(errorCode.invalidParams, "Choose a folder for this session.");
+      return startWithoutFolder(parts.dataDir, projects, sessions, params);
+    }
     if (worktree !== undefined)
       return record.time("step", { "whaleshark.step": "worktree" }, () =>
         sessionWorktrees.start({ ...params, worktree }),
@@ -1331,15 +1353,19 @@ function serverHandlers(
     ...handlers,
     "projects.create": async (params) => ({
       project: clientProject(
-        await createProject(params, {
-          home: parts.home,
-          folders,
-          projectsFolder,
-          projects,
-          runGit,
-          clock: sessionClock,
-          log: parts.log,
-        }).then((project) => shared.joined(project)),
+        await (
+          params.session
+            ? movePrivateFolder(params.session, params, projects, sessions, folders)
+            : createProject(params, {
+                home: parts.home,
+                folders,
+                projectsFolder,
+                projects,
+                runGit,
+                clock: sessionClock,
+                log: parts.log,
+              })
+        ).then((project) => shared.joined(project)),
       ),
     }),
     "projects.add": async (params) => {

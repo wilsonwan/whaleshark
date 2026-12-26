@@ -23,8 +23,9 @@ export function EditMission({
   const source = useSource();
   const machine = source.machineId;
   const projects =
-    useOrderedFolders()?.projects.filter((row) => !source.forMachine || row.machine === machine) ??
-    [];
+    useOrderedFolders()?.projects.filter(
+      (row) => !row.withoutFolder && (!source.forMachine || row.machine === machine),
+    ) ?? [];
   const from = useStartingAgent();
   const [basics, setBasics] = useState<Basics>({
     title: mission.title,

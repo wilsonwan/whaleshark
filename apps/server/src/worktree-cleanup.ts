@@ -50,6 +50,7 @@ interface Options {
   worktrees: Pick<Worktrees, "check">;
   checks: Pick<CleanupChecks, "merged" | "inspect">;
   pullRequests: Pick<PullRequests, "refresh">;
+  cleanPrivateFolders?: () => void;
   settings: () => Pick<SettingsValues, "worktreeIdleDays" | "worktreeSweep">;
   log: (line: string) => void;
   fail: (error: unknown) => void;
@@ -163,6 +164,7 @@ export class WorktreeCleanup {
           if (!this.#active(generation)) return;
           const window = new CleanupWindow(clock, 30 * minute, this.#stop.signal);
           try {
+            this.#options.cleanPrivateFolders?.();
             await this.#sweep(window, generation);
           } finally {
             window.close();

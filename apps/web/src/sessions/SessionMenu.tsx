@@ -20,6 +20,7 @@ import { headerRename, renameInHeader } from "./header-rename";
 import { useMinuteClock } from "./minute-clock";
 import { sectionOf } from "./model";
 import { actAsRow, showingFailure } from "./open-actions";
+import { useMakeFolder } from "./MakeFolder";
 import { RowMenuItems } from "./RowMenu";
 
 /**
@@ -28,6 +29,7 @@ import { RowMenuItems } from "./RowMenu";
 */
 export function SessionMenu({ children }: { children?: ReactNode }) {
   useSavedSetting("keyboard.shortcuts");
+  const makeFolder = useMakeFolder();
   const root = useSource();
   const [anew, setAnew] = useState<{ id: string; agent: string }>();
   const state = useSourceState();
@@ -50,6 +52,7 @@ export function SessionMenu({ children }: { children?: ReactNode }) {
   const toolsPane = commandById("layout.tools");
   return (
     <>
+      {makeFolder.dialog}
       <Menu
         finalFocus={() => {
           const field = toSideChat.current ? sideChatField() : null;
@@ -70,6 +73,7 @@ export function SessionMenu({ children }: { children?: ReactNode }) {
         }
       >
         <RowMenuItems
+          onMakeFolder={makeFolder.show}
           session={session}
           section={sectionOf(session, now)}
           source={source}

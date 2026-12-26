@@ -105,6 +105,7 @@ describe("client connection", () => {
           "saved-settings",
           "kept-filters",
           "new-folder",
+          "no-folder",
           "other-computers",
           "git-switch",
           "git-folders",

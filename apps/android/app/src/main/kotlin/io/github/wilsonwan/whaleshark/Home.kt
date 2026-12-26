@@ -176,7 +176,14 @@ internal fun HomePane(
                         filter.project == null ||
                             it.session.project == filter.project.places[source.id]
                     }
-                    .map { HomeRow(source.id, it) }
+                    .map {
+                        HomeRow(
+                            source.id,
+                            it,
+                            withoutFolder =
+                                source.directory.project(it.session.project)?.withoutFolder == true,
+                        )
+                    }
             }
         }
     }
@@ -198,7 +205,11 @@ internal fun HomePane(
             }
     val inside = if (words.isEmpty()) emptyList() else further.inside(shown, filter)
     val byId = sources.associateBy { it.id }
-    val onlyEarlier = list.waiting.isEmpty() && list.recent.isEmpty() && list.earlier.isNotEmpty()
+    val onlyEarlier =
+        list.waiting.isEmpty() &&
+            list.recent.isEmpty() &&
+            list.withoutFolder.isEmpty() &&
+            list.earlier.isNotEmpty()
     val whole = search == null && !filter.active && sources.all { it.directory.cursor != null }
     SideEffect(onlyEarlier, whole) {
         if (onlyEarlier && whole && view.earlier == null) view.earlier = true
@@ -328,6 +339,7 @@ internal fun HomePane(
                                     group("Snoozed", list.snoozed)
                                 } else {
                                     group("Recent", list.recent)
+                                    group("Without a folder", list.withoutFolder)
                                     val open = view.earlier ?: onlyEarlier
                                     folded("Earlier", "earlier", list.earlier, open) {
                                         view.earlier = !open

@@ -1,6 +1,7 @@
 import {
   keepRunsFeature,
   manualWakeFeature,
+  noFolderFeature,
   untilWoken,
   suggestNameFeature,
 } from "@whaleshark/protocol";
@@ -8,6 +9,7 @@ import {
   Archive,
   ArchiveRestore,
   Clock,
+  FolderPlus,
   Info,
   Link,
   ListMinus,
@@ -29,7 +31,7 @@ import { openTerminals } from "../terminals";
 import { cx } from "../ui/classes";
 import { WorktreeItems } from "../worktrees/SessionWorktree";
 import { MenuItem, MenuSeparator, MenuSubmenu } from "../ui/Menu";
-import { useSourceState, type RowAction, type SessionSource } from "./data";
+import { isWithoutFolder, useSourceState, type RowAction, type SessionSource } from "./data";
 import { showDetails } from "./details";
 import type { Section, Session } from "./model";
 import type { Outcome } from "./project-actions";
@@ -88,6 +90,7 @@ export function RowMenuItems({
   run,
   snooze,
   onRename,
+  onMakeFolder,
   enter,
   places,
   invoker,
@@ -101,6 +104,7 @@ export function RowMenuItems({
   run: RunAction;
   snooze: (until: number) => void;
   onRename: () => void;
+  onMakeFolder: (target: { source: SessionSource; session: string }) => void;
   /** Opens the session, unless the menu belongs to its page. */
   enter: () => void;
   /** More places, after those of every session. */
@@ -113,6 +117,7 @@ export function RowMenuItems({
   const { id } = session;
   const suggest = useNameWriter(source, session);
   const listed = section === "needs-you" || section === "sessions";
+  const withoutFolder = isWithoutFolder(useSourceState(), session.project);
   const own = !ownerOf(session, families(useSourceState()?.sessions));
   const item = (action: RowAction, call: () => Promise<Outcome<void>>) => ({
     disabled: busy,
@@ -134,7 +139,7 @@ export function RowMenuItems({
   const context = contextPercent(session.context);
   return (
     <>
-      <MenuItem {...place("changes")}>Changes</MenuItem>
+      {!withoutFolder && <MenuItem {...place("changes")}>Changes</MenuItem>}
       <MenuItem {...place("files")}>Files</MenuItem>
       <MenuItem
         icon={<SquareTerminal />}
@@ -148,9 +153,11 @@ export function RowMenuItems({
       <MenuItem {...place("browser")}>Browser</MenuItem>
       {places}
       <MenuSeparator />
-      <MenuItem {...place("pull-request")} icon={<Link />} end={linked || undefined}>
-        Linked PRs and issues
-      </MenuItem>
+      {!withoutFolder && (
+        <MenuItem {...place("pull-request")} icon={<Link />} end={linked || undefined}>
+          Linked PRs and issues
+        </MenuItem>
+      )}
       <MenuItem {...place("subagents")}>Subagents</MenuItem>
       {session.automation !== undefined &&
         hasFeature(source.getConnection(), keepRunsFeature) &&
@@ -225,7 +232,21 @@ export function RowMenuItems({
       <MenuSeparator />
       {children}
       <ShareItem session={session} invoker={invoker} />
-      <WorktreeItems session={session} invoker={invoker} />
+      {withoutFolder ? (
+        own &&
+        section !== "archived" &&
+        hasFeature(source.getConnection(), noFolderFeature) && (
+          <MenuItem
+            icon={<FolderPlus />}
+            disabled={busy}
+            onClick={() => onMakeFolder({ source, session: id })}
+          >
+            Make it a folder
+          </MenuItem>
+        )
+      ) : (
+        <WorktreeItems session={session} invoker={invoker} />
+      )}
       <MenuItem
         icon={<Info />}
         end={

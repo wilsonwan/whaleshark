@@ -14,6 +14,8 @@ import { testGitEnvironment, writeGitWrapper } from "./git-test-support.ts";
 import {
   connect,
   dataDir,
+  entityData,
+  stop,
   folder,
   home,
   refusal,
@@ -147,4 +149,73 @@ test("two requests for one name make one project, and a full server makes no fol
   await create(client, { name: "third" });
   expect((await refused(client, { name: "fourth" })).code).toBe("too_many_projects");
   expect(readdirSync(join(home, "projects")).sort()).toEqual(["same", "second", "third"]);
+});
+
+test("each session without a folder has its own empty place and can move into an empty folder", async () => {
+  const client = await connected();
+  const begin = async () =>
+    (await client.client.call("sessions.start", { project: "no-folder", agent: "fake" })).session;
+  const first = await begin();
+  const second = await begin();
+  const path = join(dataDir, "without-folder", first.data.project);
+  const other = join(dataDir, "without-folder", second.data.project);
+  expect(other).not.toBe(path);
+  expect(readdirSync(path)).toEqual([]);
+  expect(readdirSync(other)).toEqual([]);
+  writeFileSync(join(path, ".notes"), "keep");
+  const params = { session: first.id, name: "Ideas", parent: folder };
+  const destination = join(folder, "Ideas");
+  mkdirSync(destination);
+  writeFileSync(join(destination, "taken"), "here");
+  expect((await refused(client, params)).code).toBe("already_exists");
+  expect(readdirSync(destination)).toEqual(["taken"]);
+  expect(readdirSync(path)).toEqual([".notes"]);
+  rmSync(join(destination, "taken"));
+  const moved = await create(client, params);
+  expect(moved).toMatchObject({ id: first.data.project, name: "Ideas", path: destination });
+  expect(moved.withoutFolder).toBeUndefined();
+  expect(existsSync(path)).toBe(false);
+  expect(readdirSync(destination)).toEqual([".notes"]);
+  expect((await refused(client, params)).code).toBe("invalid_params");
+  expect((await create(client, { session: second.id, name: "New" })).path).toBe(
+    join(home, "projects", "New"),
+  );
+});
+
+test("after a restart the private folder still belongs to its session and can be made permanent", async () => {
+  const server = await start();
+  const before = await connect();
+  const create = { project: "no-folder", agent: "fake" };
+  for (const extra of [
+    { worktree: { base: { kind: "current" as const } } },
+    { from: { kind: "issue" as const, number: 1 } },
+  ]) {
+    expect(
+      (await refusal(before.client.call("sessions.start", { ...create, ...extra }))).code,
+    ).toBe("invalid_params");
+  }
+  expect(existsSync(join(dataDir, "without-folder"))).toBe(false);
+  const { session } = await before.client.call("sessions.start", create);
+  const id = session.data.project;
+  const path = join(dataDir, "without-folder", id);
+  expect(await entityData(before, "project", id)).toMatchObject({
+    withoutFolder: true,
+    name: "Without a folder",
+    path,
+  });
+  await before.client.call("sessions.archive", { session: session.id, archived: true });
+  before.close();
+  await stop(server);
+  rmSync(path, { recursive: true });
+  await start();
+  const after = await connect();
+  expect((await entityData(after, "project", id)).withoutFolder).toBe(true);
+  await after.client.call("sessions.archive", { session: session.id, archived: false });
+  expect(readdirSync(path)).toEqual([]);
+  await after.client.call("projects.create", { session: session.id, name: "Saved" });
+  expect(await entityData(after, "project", id)).toMatchObject({
+    name: "Saved",
+    path: join(home, "projects", "Saved"),
+  });
+  expect((await entityData(after, "session", session.id)).project).toBe(id);
 });

@@ -26,13 +26,16 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.hub.SessionAt
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.START_ANEW
 import io.github.wilsonwan.whaleshark.protocol.SUGGEST_NAME
 import io.github.wilsonwan.whaleshark.protocol.TitleWriter
 import io.github.wilsonwan.whaleshark.protocol.fitsTitleInput
+import io.github.wilsonwan.whaleshark.protocol.folderName
 import io.github.wilsonwan.whaleshark.protocol.hideKeys
 import io.github.wilsonwan.whaleshark.protocol.sessionTitle
+import io.github.wilsonwan.whaleshark.protocol.validClientPath
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -56,6 +59,7 @@ internal enum class MenuStep(val title: String?) {
     ARCHIVE("Archive this session and its subagents?"),
     ANEW("Start the agent anew"),
     RENAME("Rename"),
+    FOLDER("Make it a folder"),
     SNOOZE("Snooze"),
     DETAILS("Details"),
 }
@@ -148,6 +152,7 @@ internal fun SessionMenu(
                     inside,
                     dismiss,
                     if (canStart) ({ go(MenuStep.ANEW) }) else null,
+                    { go(MenuStep.FOLDER) },
                 ) {
                     when (it) {
                         RowAction.ARCHIVE ->
@@ -202,6 +207,7 @@ internal fun SessionMenu(
                         dismiss()
                     }
                 }
+            MenuStep.FOLDER -> if (sessions != null) MakeFolder(sessions, row.id, dismiss)
             MenuStep.RENAME ->
                 Rename(original.session.title, enabled) { submit(RowAction.RENAME, it) }
             MenuStep.SNOOZE ->
@@ -238,6 +244,7 @@ private fun ColumnScope.Main(
     inside: OpenSessionMenu?,
     dismiss: () -> Unit,
     anew: (() -> Unit)?,
+    promote: () -> Unit,
     choose: (RowAction?) -> Unit,
 ) {
     val original = target?.row ?: row
@@ -271,7 +278,9 @@ private fun ColumnScope.Main(
                 Column(Modifier.padding(horizontal = 10.dp)) { OfflineLine(it) }
             }
         }
-        if (sessions != null) Tiles { visit(it) }
+        val privateFolder =
+            sessions?.shownDirectory()?.project(row.session.project)?.withoutFolder == true
+        if (sessions != null) Tiles(privateFolder) { visit(it) }
         SheetGroup {
             inside?.nextRequest?.let { next ->
                 MenuRow(
@@ -287,7 +296,17 @@ private fun ColumnScope.Main(
             }
             val linked = row.linked
             val signIn = sessions?.waitsForSignIn(row) == true
-            if (sessions?.links?.supported == true || sessions != null && linked != null)
+            if (
+                privateFolder &&
+                    sessions.connection?.features?.contains(NO_FOLDER) == true &&
+                    section != Section.ARCHIVED &&
+                    row.session.parent == null
+            )
+                MenuRow("Make it a folder", LineIcons.folder, "make-folder", enabled) { promote() }
+            if (
+                !privateFolder &&
+                    (sessions?.links?.supported == true || sessions != null && linked != null)
+            )
                 MenuRow(
                     SessionView.LINKED.label,
                     SessionView.LINKED.icon,
@@ -378,10 +397,11 @@ private fun ColumnScope.Rows(content: @Composable ColumnScope.() -> Unit) =
     )
 
 @Composable
-private fun Tiles(open: (SessionView) -> Unit) {
-    val inOneLine = if (LocalDensity.current.fontScale > LARGE_TEXT) 2 else tiles.size
+private fun Tiles(privateFolder: Boolean, open: (SessionView) -> Unit) {
+    val shown = if (privateFolder) tiles - SessionView.CHANGES else tiles
+    val inOneLine = if (LocalDensity.current.fontScale > LARGE_TEXT) 2 else shown.size
     Column(verticalArrangement = Arrangement.spacedBy(tileGap)) {
-        for (line in tiles.chunked(inOneLine)) Row(
+        for (line in shown.chunked(inOneLine)) Row(
             horizontalArrangement = Arrangement.spacedBy(tileGap)
         ) {
             for (place in line) Tile(place, Modifier.weight(1f)) { open(place) }
@@ -447,6 +467,51 @@ private fun Aside(text: String, tag: String = "aside", warns: Boolean = false) =
             else MaterialTheme.colorScheme.onSurfaceVariant,
         style = MaterialTheme.typography.bodyMedium,
     )
+
+@Composable
+private fun ColumnScope.MakeFolder(sessions: MachineSessions, id: String, dismiss: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var parent by remember { mutableStateOf("") }
+    var failure by remember { mutableStateOf<String?>(null) }
+    val busy = sessions.projects.busy(id)
+    Column(
+        Modifier.weight(1f, fill = false)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+        Arrangement.spacedBy(12.dp),
+    ) {
+        OutlinedTextField(
+            name,
+            { name = it },
+            label = { Text("Name") },
+            singleLine = true,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().testTag("folder-name"),
+        )
+        OutlinedTextField(
+            parent,
+            { parent = it },
+            label = { Text("Parent folder") },
+            placeholder = { Text("Default folder") },
+            singleLine = true,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().testTag("folder-parent"),
+        )
+        failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Action(
+            "Make it a folder",
+            "save-folder",
+            enabled =
+                !busy &&
+                    folderName(name.trim()) != null &&
+                    (parent.isBlank() || validClientPath(parent.trim())),
+            look = Look.FILLED,
+            modifier = Modifier.align(Alignment.End),
+        ) {
+            sessions.projects.promote(id, name.trim(), parent.trim(), { failure = it }, dismiss)
+        }
+    }
+}
 
 @Composable
 private fun ColumnScope.Rename(before: String, enabled: Boolean, save: (String) -> Unit) {

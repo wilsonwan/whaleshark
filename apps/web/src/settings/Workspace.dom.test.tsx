@@ -57,6 +57,7 @@ describe("Projects page", () => {
       const source = createMockSource({
         projects: [
           project("z", "zebra", "/code/zebra"),
+          { ...project("private", "Without a folder"), withoutFolder: true },
           project("a", "Alpha", "/code/alpha"),
           project("b", "beta", "/code/beta"),
         ],
@@ -72,6 +73,7 @@ describe("Projects page", () => {
       const update = vi.spyOn(source, "updateSettings");
       const { user } = renderApp({ source });
       const dialog = await openProjects(user);
+      expect(within(dialog).queryByText("Without a folder")).toBeNull();
       const pages = screen.getByRole("navigation", { name: "Settings pages" });
       const projects = within(pages).getByRole("button", { name: "Folders" });
       expect(projects.getAttribute("aria-current")).toBe("page");

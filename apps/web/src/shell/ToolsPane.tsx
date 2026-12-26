@@ -27,7 +27,7 @@ import { PullRequestView } from "../git/PullRequestView";
 import { gitStoreFor, retireGitStore, setGitCommandSource, useGitDirectory } from "../git/holder";
 import { useGitSource } from "../git/source";
 import { useCapabilities } from "../new-session";
-import { useSource, useSourceState, folderOwner, type Session } from "../sessions";
+import { useSource, useSourceState, isWithoutFolder, folderOwner, type Session } from "../sessions";
 import { canHaveSideChat, openSideChat } from "../side-chat";
 import { SideChatView } from "../side-chat-panel";
 import { SubagentsView } from "../subagents";
@@ -301,8 +301,9 @@ export function ToolsPane({
         )}
       </div>
     ) : null;
-  useGitDirectory(source, session, branch);
-  const store = session ? gitStoreFor(source, session.id, branch) : null;
+  const withoutFolder = isWithoutFolder(directory, session?.project);
+  useGitDirectory(source, withoutFolder ? null : session, branch);
+  const store = session && !withoutFolder ? gitStoreFor(source, session.id, branch) : null;
   const snapshot = useSyncExternalStore(
     store?.subscribe ?? skip,
     store?.getSnapshot ?? noSnapshot,
@@ -315,6 +316,8 @@ export function ToolsPane({
   const sideChats = session !== null && canHaveSideChat(session, capabilities);
   const devices = useShowsDevices();
   const offered = (entry: ToolTab, isOpen: boolean) => {
+    if (withoutFolder && (entry === "git" || entry === "pull-request" || entry === "changes"))
+      return false;
     if (entry === "device") return devices ?? isOpen;
     return entry !== "side-chat" || sideChats;
   };

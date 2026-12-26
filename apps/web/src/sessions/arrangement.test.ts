@@ -204,3 +204,17 @@ test("the list sorts by activity, age or name, with pinned sessions first", () =
   expect(sorted("newest")).toEqual(["pinned", "b", "c", "a"]);
   expect(sorted("name")).toEqual(["pinned", "c", "b", "a"]);
 });
+
+test("sessions without a folder come after folders and fold like them", () => {
+  const project = "without-folder";
+  expect(
+    arranged(
+      [
+        session("new", { project, lastActivity: T0 }),
+        session("other", { lastActivity: T0 - minute }),
+        session("old", { project, ...old }),
+      ],
+      { grouping: "project" },
+    ),
+  ).toEqual(["[p1]", "other", "[without-folder]", "new", "without-folder +1"]);
+});

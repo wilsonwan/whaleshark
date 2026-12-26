@@ -21,13 +21,22 @@ import { draftFor, newSessionKey } from "../composer/drafts";
 import { createMachinesStore } from "../machines/store";
 import { mergedSource } from "../sessions/merged-source";
 import { connectedState, fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
-import { openForge } from "./navigation";
+import { eligible, openForge } from "./navigation";
 import { folder } from "../sessions/mock-folders";
 import { forgetAllProjectsAnswers } from "./AllList";
 import { reviewCountEveryMs } from "./review-count";
 import { defaultFields, rememberShow, showOf, showsFor, withShow } from "./show";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { restoreRealTimers } from "../test/timers";
+
+test("Forge leaves out sessions without a folder, even alongside a folder of that name", () => {
+  const real = project("p", "Without a folder");
+  const source = createMockSource({
+    projects: [real, { ...project("q", "Without a folder"), withoutFolder: true }],
+    sessions: [],
+  });
+  expect(eligible(source.getState())).toEqual([real]);
+});
 
 describe("lists, search and items", () => {
   beforeEach(showEverythingInForge);

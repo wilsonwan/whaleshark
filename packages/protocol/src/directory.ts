@@ -521,6 +521,7 @@ export const entityKinds = {
       z.object({
         /** The project's name, for people. Two projects may have the same name. */
         name: boundedText(maxProjectNameLength),
+        withoutFolder: z.literal(true).optional(),
         /** The folder's real path. No two projects have the same path. */
         path: boundedText(maxPathLength),
         /** Absent from older servers. */

@@ -334,12 +334,21 @@ const pageOf = ({ items, older }: Result<"timeline.fetch">): TimelinePage => ({
 const sameCursor = (a: Cursor, b: Cursor | undefined) => a.epoch === b?.epoch && a.seq === b.seq;
 
 type SharedFields = {
-  [Name in "sharedKey" | "address" | "apart" | "startAgent" | "startMode" | "icon" | "commands"]?:
-    | Project[Name]
-    | undefined;
+  [
+    Name in
+      | "withoutFolder"
+      | "sharedKey"
+      | "address"
+      | "apart"
+      | "startAgent"
+      | "startMode"
+      | "icon"
+      | "commands"
+  ]?: Project[Name] | undefined;
 };
 
 const sharing = ({
+  withoutFolder,
   sharedKey,
   address,
   apart,
@@ -348,6 +357,7 @@ const sharing = ({
   commands,
   icon,
 }: SharedFields): Partial<Project> => ({
+  ...(withoutFolder && { withoutFolder }),
   ...(sharedKey !== undefined && { sharedKey }),
   ...(address !== undefined && { address }),
   ...(apart && { apart }),

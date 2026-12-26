@@ -308,8 +308,9 @@ class SessionExamplesTest {
                                     fields["kept"] ?: JsonPrimitive(false)
                                 value is AgentCommand && it.name == "skill" ->
                                     fields["skill"] ?: JsonPrimitive(false)
-                                value is EntityData.Project && it.name == "apart" ->
-                                    fields["apart"] ?: JsonPrimitive(false)
+                                value is EntityData.Project &&
+                                    (it.name == "apart" || it.name == "withoutFolder") ->
+                                    fields[it.name] ?: JsonPrimitive(false)
                                 value is GitEntry && it.name == "leftOut" ->
                                     fields["leftOut"] ?: JsonPrimitive(false)
                                 value is ForgePull && it.name == "fromFork" ->
@@ -564,7 +565,12 @@ class SessionExamplesTest {
             "folders.list" ->
                 listFolders(p["path"]?.jsonPrimitive?.content, p["hidden"]?.jsonPrimitive?.boolean)
             "projects.add" -> addProject(p.str("path"))
-            "projects.create" -> createProject(p.str("name"), p["parent"]?.jsonPrimitive?.content)
+            "projects.create" ->
+                createProject(
+                    p.str("name"),
+                    p["parent"]?.jsonPrimitive?.content,
+                    p["session"]?.jsonPrimitive?.content,
+                )
             "projects.clone" ->
                 cloneRepository(
                     CloneRequest(

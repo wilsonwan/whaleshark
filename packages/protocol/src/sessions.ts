@@ -72,6 +72,7 @@ export const sessionSchema = z.object({
 export type Session = z.output<typeof sessionSchema>;
 
 export const sessionsStartParamsSchema = z.object({
+  /** With no-folder, "no-folder" asks for a new empty folder just for this session. */
   project: entityIdSchema,
   agent: agentIdSchema,
   /** The mode to start in. The default mode, or the nearest the agent offers, when absent. */
