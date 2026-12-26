@@ -2,7 +2,7 @@ import { updates } from "./update/channels";
 import { notificationChannels } from "./notification-channels";
 import { pageChannels } from "./page-channels";
 import { maxFileBytes } from "@whaleshark/protocol/attachment-limits";
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import {
   browserChannels,
   linuxChannels,
@@ -101,6 +101,14 @@ contextBridge.exposeInMainWorld("whaleshark", {
     onChange: (listener: unknown) => listen(browserChannels.changed, listener),
   },
   app: startup?.app,
+  droppedPath: async (file: File) => {
+    const path = webUtils.getPathForFile(file);
+    if (!startup?.linux || !path) return path;
+    const reply: unknown = await ipcRenderer.invoke(linuxChannels.folder, path);
+    return reply && typeof reply === "object" && "path" in reply && typeof reply.path === "string"
+      ? reply.path
+      : "";
+  },
   platform: startup?.platform,
   localServer: startup?.localServer,
   ...(startup?.sandboxOff && { sandboxOff: true }),

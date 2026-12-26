@@ -39,6 +39,7 @@ export type AddProjectFrom = "projects" | "elsewhere" | "start" | "ready";
 export interface Overlays {
   cleanup: CleanupTarget | null;
   addMachine?: string;
+  addPath?: string;
   /** Whether the Add project dialog opens on making a folder. */
   addNewFolder?: true;
   addOpening?: number;
@@ -213,9 +214,9 @@ export function closeSettings() {
 export function openAddProject(
   from: AddProjectFrom = "elsewhere",
   machine?: string,
-  { newFolder = false } = {},
+  { newFolder = false, path }: { newFolder?: boolean; path?: string } = {},
 ) {
-  if (current.addProject !== null) return;
+  if (current.addProject !== null && !path) return;
   if (!overlayOpen()) {
     returnFocus = focused();
     focusNext = null;
@@ -224,6 +225,7 @@ export function openAddProject(
     ...closed,
     addProject: from,
     addMachine: machine,
+    addPath: path,
     ...(newFolder && { addNewFolder: true as const }),
     addOpening: ++opening,
   });

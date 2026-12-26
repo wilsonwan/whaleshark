@@ -49,6 +49,13 @@ function connectionOf(source: SessionSource) {
     : null;
 }
 
+export function ensureAgents(source: SessionSource) {
+  const store = storeOf(source);
+  if (store.known?.connection === connectionOf(source)) return;
+  if (store.list.status === "loading" && store.answer) return store.answer;
+  return relistAgents(source, false, true);
+}
+
 /** With `keepShown`, a listed list stays shown until the new one comes. */
 export function listAgents(source: SessionSource, fresh = false, keepShown = false) {
   void relistAgents(source, fresh, keepShown);

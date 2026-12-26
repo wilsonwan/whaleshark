@@ -42,9 +42,9 @@ export function AddProjectDialog() {
 function AddTarget({ open }: { open: boolean }) {
   const root = useSource();
   const state = useSourceState();
-  const { addMachine } = useOverlays();
+  const { addMachine, addPath } = useOverlays();
   const [machine, select] = useState(addMachine ?? state?.filter ?? "local");
-  const [text, setText] = useState("");
+  const [text, setText] = useState(addPath ?? "");
   const missing = machine !== "local" && !state?.machines.some((m) => m.id === machine);
   if (missing) select("local");
   const source = root.forMachine?.(missing ? "local" : machine) ?? root;
@@ -55,7 +55,7 @@ function AddTarget({ open }: { open: boolean }) {
         open={open}
         text={text}
         setText={setText}
-        chooseMachine={select}
+        chooseMachine={addPath ? undefined : select}
       />
     </SourceProvider>
   );
@@ -79,7 +79,7 @@ function AddDialog({
   open: boolean;
   text: string;
   setText: (text: string) => void;
-  chooseMachine: (machine: string) => void;
+  chooseMachine?: (machine: string) => void;
 }) {
   const source = useSource();
   const live = ready(useConnection());
@@ -201,7 +201,7 @@ function AddDialog({
       case "find":
         return (
           <>
-            {(!live || (state?.machines.length ?? 0) > 1) && (
+            {chooseMachine && (!live || (state?.machines.length ?? 0) > 1) && (
               <MachineChoice disabled={isBusy} onChoose={chooseMachine} />
             )}
             <FindProject

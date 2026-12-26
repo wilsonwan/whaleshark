@@ -1868,3 +1868,25 @@ test("hold follows the new dictation key and ignores releases of the old keys", 
   });
   expect(finish).toHaveBeenCalledOnce();
 });
+
+test("the row takes no drop while dictation listens or writes the last words", async () => {
+  const { source, tick } = await setup([], { droppedPath: async () => "" });
+  const upload = vi.spyOn(source, "upload");
+  const row = document.querySelector('[data-row-id="a"]')!;
+  const drag = { dataTransfer: { types: ["Files"], files: [new File(["abc"], "notes.txt")] } };
+  const refused = () => {
+    fireEvent.dragOver(row, drag);
+    expect(row.textContent).not.toContain("Drop to attach");
+    fireEvent.drop(row, drag);
+    expect(upload).not.toHaveBeenCalled();
+  };
+  await click("Dictate");
+  hearing();
+  refused();
+  await click("Stop dictation");
+  writing();
+  refused();
+  await tick();
+  fireEvent.dragOver(row, drag);
+  expect(row.textContent).toContain("Drop to attach");
+});
