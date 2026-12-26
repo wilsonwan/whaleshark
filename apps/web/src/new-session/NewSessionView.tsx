@@ -36,6 +36,7 @@ import {
   readyFiles,
   usableChips,
   draftFor,
+  isCurrentDraft,
   useDraft,
   type Chip,
   type Draft,
@@ -279,6 +280,10 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const automatic = useAutomatic(source, state, project, retryInputs);
   const isAutomatic = !!automatic && !named && !automation && !from && !inputs.read().issue;
   const isSeeking = !!automatic?.isSeeking;
+  const stopWaiting = automatic?.stop;
+  useLayoutEffect(() => {
+    if (isSeeking && stopWaiting) return inputs.subscribe(stopWaiting);
+  }, [inputs, isSeeking, stopWaiting]);
   const dictating = !!activeRecording(inputs);
   const speaking = dictating || dictation?.kind === "recording";
   const sending = sendsWhenReady(dictation);
@@ -296,7 +301,13 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const conversing = useConversationSession() === beforeSession;
   const startConversation = useStartConversation(beforeSession);
   const talks =
-    !!startConversation && !!target && startable && !sendable && !speaking && !conversing;
+    !!startConversation &&
+    !!target &&
+    startable &&
+    !isSeeking &&
+    !sendable &&
+    !speaking &&
+    !conversing;
   const chooseMachine = (id: string) => {
     automatic?.stop();
     const entry = project === null ? undefined : entryOf(state?.projects ?? [], project);
@@ -315,6 +326,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     }
     inputs.update({ failure: null });
     setRetry(null);
+    const revision = inputs.read();
     const written: StartRequest = again?.request ?? {
       ...(tree.worktree && { worktree: tree.worktree }),
       project,
@@ -329,7 +341,12 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     };
     const seat =
       again ?? (isAutomatic ? await automatic.find(written) : { source, request: written });
-    if (seat === undefined) return notReadyText;
+    if (
+      seat === undefined ||
+      !isCurrentDraft(machine, newSessionKey, inputs) ||
+      inputs.read() !== revision
+    )
+      return notReadyText;
     if (typeof seat === "string") {
       inputs.update({ failure: seat });
       return seat;
@@ -388,6 +405,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
           {source.forMachine && <DictationBar draft={inputs} bar={dictation} />}
           {conversing && (
             <NewConversationPanel
+              waiting={isSeeking || starting}
               agent={agent}
               project={project}
               start={(said) => start(said)}
@@ -476,7 +494,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                     project={project}
                     agent={agent}
                     hears={hears}
-                    disabled={!live || starting || conversing}
+                    disabled={!live || starting || isSeeking || conversing}
                   />
                 )}
                 <EndButton
