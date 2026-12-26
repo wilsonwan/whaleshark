@@ -71,6 +71,7 @@ internal data class SavedDraft(
     /** The sent message that this one replaces, or null. */
     val replaces: String? = null,
     val kept: List<KeptMessage> = emptyList(),
+    val revision: Long? = null,
 ) {
     /** Whether the box has nothing. */
     val empty
@@ -146,6 +147,7 @@ internal class DraftFiles(folder: () -> File) {
         put("text", draft.text)
         put("hidden", draft.hidden)
         put("edits", draft.edits)
+        draft.revision?.let { put("revision", it) }
         put("replaces", draft.replaces)
         draft.origin?.let { origin ->
             put("project", origin.project)
@@ -193,6 +195,7 @@ internal class DraftFiles(folder: () -> File) {
                         message.needed("hidden").toBooleanStrict(),
                     )
                 },
+                row["revision"]?.jsonPrimitive?.content?.toLong(),
             )
         return row.needed("at").toLong() to draft
     }

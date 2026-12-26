@@ -700,11 +700,19 @@ class SessionActions(
             text: String,
             attachments: List<Attachment>,
             quotes: List<QuoteLink> = emptyList(),
+            revision: Long? = null,
         ): SessionResult<Unit> {
             if (!validMessage(text, attachments.isNotEmpty())) return invalidText
             if (!validAttachments(attachments)) return Failure("Check the message attachments.")
             return client.call(
-                editQueuedMessage(session, entry, text, attachments.map { it.id }, places(quotes)),
+                editQueuedMessage(
+                    session,
+                    entry,
+                    text,
+                    attachments.map { it.id },
+                    places(quotes),
+                    revision,
+                ),
                 writeOn = connection,
             )
         }

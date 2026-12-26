@@ -5,6 +5,7 @@ import {
   type SessionState,
 } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
+import { AttachmentStore } from "./attachments/store.ts";
 import { modeSwitchMs } from "./sessions.ts";
 import {
   setup,
@@ -471,6 +472,56 @@ describe("the follow-up queue", () => {
       expect(summary(context, id)).toEqual({ count: 2, version: 4 });
     });
 
+    test("a stale edit cannot replace a newer message and its attachment", async () => {
+      const context = setup();
+      const session = await context.running();
+      queueSend(context, session, "one");
+      const open = () => {
+        const { id: entry, revision } = queueOf(context, session)[0]!;
+        return { session, entry, revision };
+      };
+      const phone = open();
+      const desktop = open();
+      const file = "00000000-0000-4000-8000-000000000001";
+      new AttachmentStore(context.db).insert({
+        id: file,
+        kind: "file",
+        name: "a.txt",
+        file: "a.txt",
+        size: 1,
+        mediaType: null,
+        since: context.clock.now(),
+      });
+      context.sessions.editQueued({ ...phone, text: "read this", attachments: [file] });
+      const saved = queueOf(context, session);
+      expect(saved[0]).toMatchObject({ text: "read this", attachments: [{ id: file }] });
+      expect(
+        refusalOf(() => context.sessions.editQueued({ ...desktop, text: "mine" })),
+      ).toMatchObject({ code: "conflict" });
+      expect(queueOf(context, session)).toEqual(saved);
+      expect(summary(context, session)).toEqual({ count: 1, version: 2 });
+    });
+
+    test("a revision survives undo and a restart and belongs only to its message", async () => {
+      const context = setup();
+      const session = await context.running();
+      queueSend(context, session, "one");
+      const entry = queueOf(context, session)[0]!.id;
+      context.sessions.editQueued({ session, entry, text: "two" });
+      const { revision } = queueOf(context, session)[0]!;
+      expect(revision).toBe(1);
+      context.sessions.unqueue({ session, entry });
+      context.sessions.restoreQueued({ session, entry });
+      queueSend(context, session, "another");
+      await context.sessions.close();
+      const next = setup({ db: context.db, clock: context.clock });
+      next.sessions.editQueued({ session, entry, revision, text: "three" });
+      expect(
+        refusalOf(() => next.sessions.editQueued({ session, entry, revision, text: "four" })),
+      ).toMatchObject({ code: "conflict" });
+      expect(queueOf(next, session)[0]).toMatchObject({ text: "three", revision: 2 });
+    });
+
     test("editQueued changes a follow-up in its place, and the agent gets the new text", async () => {
       const context = setup();
       const { sessions, logs } = context;
@@ -484,7 +535,11 @@ describe("the follow-up queue", () => {
         sessions.editQueued({ session: id, entry: entry as string, text });
       expect(edit(first?.id, "changed")).toEqual({});
       expect(states).toEqual(["working"]);
-      expect(queueOf(context, id)).toEqual([{ ...first, text: "changed" }, second, steer]);
+      expect(queueOf(context, id)).toEqual([
+        { ...first, text: "changed", revision: 1 },
+        second,
+        steer,
+      ]);
       expect(summary(context, id)).toEqual({ count: 3, version: 4 });
       expect(logs).toContain(`Changed the queued message ${first?.id} in session ${id}`);
       expect(refusalOf(() => edit(steer?.id, "late"))).toEqual({

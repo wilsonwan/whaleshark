@@ -1716,13 +1716,14 @@ export class Sessions implements ToolSessions {
     return {
       entries: this.#store
         .queueWithTexts(live.record.id)
-        .map(({ id, kind, text, at, origin }): QueueEntry => {
+        .map(({ id, kind, text, at, origin, revision }): QueueEntry => {
           const attachments = attached.get(id)?.map(publicAttachment) ?? [];
           return {
             id,
             kind: kind === "pending" ? "steer" : kind === "held" ? "follow-up" : kind,
             text,
             at,
+            ...(revision && { revision }),
             ...(origin && { from: { session: origin.session } }),
             ...(attachments.length > 0 && { attachments }),
           };
@@ -1763,6 +1764,9 @@ export class Sessions implements ToolSessions {
     if (entry.origin)
       throw new MethodError(errorCode.notAllowed, "You may change only messages you queued");
     this.#refuseHanded(entry, "changed");
+    const revision = entry.revision ?? 0;
+    if ((params.revision ?? 0) !== revision)
+      throw new MethodError(errorCode.conflict, "This message changed while you were editing it.");
     const adapter = this.adapter(live.record.agent);
     const { attachments } = this.#options;
     const now = this.#clock.now();
@@ -1770,7 +1774,7 @@ export class Sessions implements ToolSessions {
       attachments.returnEntry(live.record.id, entry.id, now);
       const kept = attachments.check(params.attachments ?? [], adapter.id, takenKinds(adapter));
       attachments.queue(ids(kept), live.record.id, entry.id, now);
-      this.#store.editEntry(live.record.id, entry.id, params.text, params.quotes);
+      this.#store.editEntry(live.record.id, entry.id, params.text, revision + 1, params.quotes);
       if (entry.watch) this.#releaseWatch(live, entry.id);
     });
     this.#changeQueue(live);

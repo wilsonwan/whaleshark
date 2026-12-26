@@ -150,6 +150,7 @@ export interface ArchivedRow {
 export type QueueKind = "follow-up" | "steer" | "pending" | "held";
 
 export interface QueuedEntry {
+  revision?: number;
   job?: string;
   watch?: string;
   id: string;
@@ -401,6 +402,7 @@ function queuedEntry(row: Record<string, unknown>): QueuedEntry {
     kind: String(row.kind) as QueueKind,
     at: Number(row.at),
   };
+  if (typeof row.revision === "string") entry.revision = Number(row.revision);
   if (typeof row.watch_number === "string") entry.watch = row.watch_number;
   if (typeof row.job_id === "string") entry.job = row.job_id;
   if (typeof row.schedule_id === "string") entry.schedule = row.schedule_id;
@@ -522,12 +524,11 @@ export class SessionStore {
     this.#item = db.prepare(
       "SELECT seq, id, rev, open, body FROM timeline_items WHERE session_id = ? AND id = ?",
     );
-    this.#queue = db.prepare(
-      "SELECT id, kind, at, coalesce(sender, sender_away) AS sender, ceiling, hops, schedule_id, job_id, watch_number FROM queue_entries WHERE session_id = ? ORDER BY position",
-    );
-    this.#queueTexts = db.prepare(
-      "SELECT id, kind, text, at, coalesce(sender, sender_away) AS sender, ceiling, hops, schedule_id, job_id, watch_number FROM queue_entries WHERE session_id = ? ORDER BY position",
-    );
+    const queueRows = `at, coalesce(sender, sender_away) AS sender, ceiling, hops, schedule_id, job_id, watch_number,
+      (SELECT value FROM settings WHERE name = 'queue-revision:' || json_array(session_id,id)) AS revision
+      FROM queue_entries WHERE session_id = ? ORDER BY position`;
+    this.#queue = db.prepare(`SELECT id, kind, ${queueRows}`);
+    this.#queueTexts = db.prepare(`SELECT id, kind, text, ${queueRows}`);
     this.#entryText = db.prepare("SELECT text FROM queue_entries WHERE session_id = ? AND id = ?");
     this.#insertEntry = db.prepare(
       "INSERT INTO queue_entries (session_id, id, position, kind, text, at, sender, sender_away, ceiling, hops, schedule_id, job_id, watch_number) VALUES (?, ?, (SELECT coalesce(max(position), 0) + 1 FROM queue_entries WHERE session_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -937,11 +938,25 @@ export class SessionStore {
     order: readonly string[],
   ): void {
     this.#addEntry(sessionId, entry);
+    if (entry.revision) this.#saveRevision(sessionId, entry.id, entry.revision);
     this.orderEntries(sessionId, order);
   }
 
+  #saveRevision(session: string, id: string, revision: number) {
+    this.db
+      .prepare("INSERT OR REPLACE INTO settings (name,value) VALUES (?,?)")
+      .run(queueRevisionKey(session, id), String(revision));
+  }
+
   /** Replaces the text of an entry in its place, as the person's own, and grows its queue version. */
-  editEntry(sessionId: string, id: string, text: string, quotes?: QuoteLink[]): void {
+  editEntry(
+    sessionId: string,
+    id: string,
+    text: string,
+    revision: number,
+    quotes?: QuoteLink[],
+  ): void {
+    this.#saveRevision(sessionId, id, revision);
     const links = this.#takeQueueLinks(sessionId, id);
     const kept = links ? editedQuotes(this.entryText(sessionId, id), links, text, quotes) : quotes;
     if (kept?.length) this.saveQueueLinks(sessionId, id, kept);
@@ -982,6 +997,7 @@ export class SessionStore {
   /** Removes an entry from a session's queue, and grows its queue version. */
   removeEntry(sessionId: string, id: string) {
     this.#deleteEntry.run(sessionId, id);
+    this.db.prepare("DELETE FROM settings WHERE name = ?").run(queueRevisionKey(sessionId, id));
     this.#bumpQueue.run(sessionId);
     return this.#takeQueueLinks(sessionId, id);
   }
@@ -1248,6 +1264,10 @@ export class SessionStore {
   commandsRan(sessionId: string, before = Number.MAX_SAFE_INTEGER): boolean {
     return this.#commandsRan.get(sessionId, before)?.ran === 1;
   }
+}
+
+function queueRevisionKey(session: string, id: string) {
+  return "queue-revision:" + JSON.stringify([session, id]);
 }
 
 function queueLinksKey(session: string, id: string) {

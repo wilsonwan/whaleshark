@@ -136,7 +136,9 @@ export function WaitingMessages({
     if (problem) return draft.update({ failure: problem });
     const pending = { recover: false };
     saving.current = pending;
-    const outcome = await run(entry, () => source.editQueued(session.id, entry.id, text, ids));
+    const outcome = await run(entry, () =>
+      source.editQueued(session.id, entry.id, text, ids, entry.revision),
+    );
     const active = saving.current === pending;
     if (active) saving.current = null;
     if (!outcome.ok) {
@@ -145,7 +147,11 @@ export function WaitingMessages({
     }
 
     expect((all) =>
-      all.map((other) => (other.id === entry.id ? { ...other, text, attachments } : other)),
+      all.map((other) =>
+        other.id === entry.id && other.revision === entry.revision
+          ? { ...other, text, attachments, revision: (entry.revision ?? 0) + 1 }
+          : other,
+      ),
     );
     if (active) {
       setEditing(undefined);
@@ -255,7 +261,7 @@ export function WaitingMessages({
                 entry={editing.entry}
                 draft={editing.draft}
                 capabilities={capabilities}
-                onSave={() => save(entry, editing.draft)}
+                onSave={() => save(editing.entry, editing.draft)}
                 onCancel={() => {
                   setEditing(undefined);
                   onDone();

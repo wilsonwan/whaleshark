@@ -53,6 +53,7 @@ describe("compatibility", () => {
       "record",
       "diagnostics",
       "queue-edits",
+      "queue-revisions",
       "message-keys",
       "changed-variables",
       "changed-settings",

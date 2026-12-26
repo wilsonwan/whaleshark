@@ -66,6 +66,7 @@ export const newFolderFeature = "new-folder";
 export const gitCommitsFeature = "git-commits";
 export const gitSwitchFeature = "git-switch";
 export const gitFoldersFeature = "git-folders";
+export const queueRevisionsFeature = "queue-revisions";
 export const queueEditsFeature = "queue-edits";
 export const sayInsteadFeature = "say-instead";
 export const goOnFeature = "go-on";
@@ -129,6 +130,7 @@ export const supportedFeatures: readonly string[] = [
   sharedProjectsFeature,
   sideChatsFeature,
   queueEditsFeature,
+  queueRevisionsFeature,
   queueActionsFeature,
   devicesFeature,
   deviceInputFeature,
@@ -218,6 +220,7 @@ export const androidAppName = "whaleshark-android";
  * `record`: it takes what an app measured with `record.add`, and gives its record with
  * `record.export`.
  * `diagnostics`: it says what was slow or failed with `record.report`.
+ * `queue-revisions`: a queued edit must match the revision the editor opened.
  * `queue-edits`: it changes a queued message in its place with `sessions.editQueued`.
  * `say-instead`: an answer that refuses an approval may carry what to do instead.
  * `go-on`: `sessions.goOn` continues one session after its usage limit resets.
@@ -331,6 +334,7 @@ export const serverFeatures: readonly string[] = [
   recordFeature,
   diagnosticsFeature,
   queueEditsFeature,
+  queueRevisionsFeature,
   messageKeysFeature,
   changedVariablesFeature,
   changedSettingsFeature,

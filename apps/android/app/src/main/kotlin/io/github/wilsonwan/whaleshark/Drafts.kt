@@ -124,7 +124,12 @@ internal class Draft(
 }
 
 /** An earlier message that the box changes: one that was [sent], or one that waits in the queue. */
-private data class Edited(val id: String, val sent: Boolean, val original: Draft? = null)
+private data class Edited(
+    val id: String,
+    val sent: Boolean,
+    val original: Draft? = null,
+    val revision: Long? = null,
+)
 
 /** The words and files of a sent message, to send them again. */
 internal fun ItemContent.User.asDraft() =
@@ -241,6 +246,8 @@ internal class Drafts(
     /** The sent message whose place the draft of [key] takes, or null. */
     fun replaces(key: DraftKey) = edits[key]?.takeIf { it.sent }?.id
 
+    fun editRevision(key: DraftKey) = edits[key]?.revision
+
     /**
      * Whether an earlier message can take the place of the draft of [key], which is kept meanwhile.
      */
@@ -252,6 +259,7 @@ internal class Drafts(
         draft: Draft,
         sent: Boolean = false,
         original: Draft? = null,
+        revision: Long? = null,
     ): Boolean {
         val aside = this[key]
         entries -= key
@@ -261,7 +269,7 @@ internal class Drafts(
             return false
         }
         if (!aside.empty) asides += key to aside
-        edits += key to Edited(id, sent, original)
+        edits += key to Edited(id, sent, original, revision)
         return true
     }
 
@@ -333,7 +341,7 @@ internal class Drafts(
             back
                 .mapNotNull { saved ->
                     val edited =
-                        saved.edits?.let { Edited(it, sent = false) }
+                        saved.edits?.let { Edited(it, sent = false, revision = saved.revision) }
                             ?: saved.replaces?.let { Edited(it, sent = true) }
                     edited?.let { saved.key to it }
                 }
@@ -382,6 +390,7 @@ internal class Drafts(
             hidden = hidden,
             pending = pending,
             edits = edits(key),
+            revision = editRevision(key),
             excerpts = excerpts,
             aside = asides[key]?.saved(),
             replaces = replaces(key),

@@ -128,6 +128,7 @@ describe("client connection", () => {
           "shared-projects",
           "side-chats",
           "queue-edits",
+          "queue-revisions",
           "queue-actions",
           "devices",
           "device-input",

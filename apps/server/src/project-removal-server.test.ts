@@ -118,7 +118,14 @@ test("removing a project stops and deletes what it owns, keeps usage and work at
     text: "> A\n\nWhy?",
     quotes: [{ item: answer.id, seq: answer.seq, start: 0, end: 3 }],
   });
+  const [queued] = (await client.client.call("sessions.queue", { session: running })).entries;
+  await client.client.call("sessions.editQueued", {
+    session: running,
+    entry: queued!.id,
+    text: queued!.text,
+  });
   expect(count("SELECT count(*) AS n FROM settings WHERE name LIKE 'queue-quotes:%'")).toBe(1);
+  expect(count("SELECT count(*) AS n FROM settings WHERE name LIKE 'queue-revision:%'")).toBe(1);
   const pids = agentPids(server, running);
   expect(pids.length).toBeGreaterThan(0);
 
@@ -153,6 +160,7 @@ test("removing a project stops and deletes what it owns, keeps usage and work at
   for (const table of ["sessions", "worktrees", "word_list_terms"])
     expect(count(`SELECT count(*) AS n FROM ${table} WHERE project_id = ?`, project)).toBe(0);
   expect(count("SELECT count(*) AS n FROM settings WHERE name LIKE 'queue-quotes:%'")).toBe(0);
+  expect(count("SELECT count(*) AS n FROM settings WHERE name LIKE 'queue-revision:%'")).toBe(0);
   for (const table of ["timeline_items", "queue_entries"])
     expect(count(`SELECT count(*) AS n FROM ${table}`)).toBe(0);
   expect(count("SELECT count(*) AS n FROM usage WHERE project_id = ?", project)).toBeGreaterThan(0);

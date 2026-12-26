@@ -1921,7 +1921,8 @@ export function createServerSource(
     send,
     queue: (session) =>
       call("sessions.queue", { session }, ({ entries }) =>
-        entries.map(({ id, kind, text, at, attachments, from }) => ({
+        entries.map(({ id, kind, text, at, attachments, from, revision }) => ({
+          ...(revision !== undefined && { revision }),
           id,
           kind: kind === "steer" || kind === "follow-up" ? kind : "unknown",
           text,
@@ -1932,8 +1933,14 @@ export function createServerSource(
       ),
     unqueue: async (session, entry) =>
       leftQueue(await call("sessions.unqueue", { session, entry }, () => undefined)),
-    editQueued: async (session, entry, text, attachments) => {
-      const params = { session, entry, text, ...(attachments.length > 0 && { attachments }) };
+    editQueued: async (session, entry, text, attachments, revision) => {
+      const params = {
+        session,
+        entry,
+        text,
+        ...(revision !== undefined && { revision }),
+        ...(attachments.length > 0 && { attachments }),
+      };
       const outcome = await call("sessions.editQueued", params, () => undefined);
       return leftQueue(outcome);
     },
