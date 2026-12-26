@@ -58,6 +58,8 @@ export interface ActingCall extends AgentCall {
 }
 
 interface Reading {
+  mark?: string;
+  present: () => void;
   items: ScreenItem[];
   touches: number;
   acts: number;
@@ -159,10 +161,13 @@ export class AgentDevices {
   read(call: AgentCall): Promise<{ device: Device; screen: DeviceScreen }> {
     return this.#look(call, "look", async (device) => {
       const { devices } = this.#options;
+      const present = devices.uses.guard(device.id);
       const touches = devices.uses.touches(device.id);
       const done = this.#acts.get(device.id) ?? 0;
       const screen = await devices.platform.read(device.id);
       this.#remember(keyOf(call.session, device.id), {
+        mark: device.mark,
+        present,
         items: screen.items,
         touches,
         acts: done,
@@ -202,7 +207,7 @@ export class AgentDevices {
   act(call: ActingCall, wanted: AgentAction): Promise<{ wasTouched: boolean }> {
     return this.#with(call, async (device) => {
       const { platform, uses } = this.#options.devices;
-      const aim = wanted.ref === undefined ? undefined : this.#aim(call, device.id, wanted.ref);
+      const aim = wanted.ref === undefined ? undefined : this.#aim(call, device, wanted.ref);
       const action = actionOn(aim?.item, wanted);
       const present = uses.guard(device.id);
       const wasAsked = await call.approve(device, aim?.item);
@@ -212,7 +217,7 @@ export class AgentDevices {
         const found = aim && (await this.#find(device.id, aim, wasAsked));
         const wasTouched = last !== undefined && last.touches !== uses.touches(device.id);
         call.check();
-        if (aim) this.#refuseTouched(device.id, aim.reading);
+        if (aim) this.#checkReading(device.id, aim.reading);
         await platform.act(device.id, found ? actionOn(found, wanted) : action);
         return { wasTouched };
       });
@@ -283,15 +288,17 @@ export class AgentDevices {
     }
   }
 
-  #aim({ session }: AgentCall, device: string, ref: number): Aim {
-    const reading = this.#readings.get(keyOf(session, device));
+  #aim({ session }: AgentCall, { id, mark }: Device, ref: number): Aim {
+    const reading = this.#readings.get(keyOf(session, id));
     const item = reading?.items[ref - 1];
     if (!item) throw new DeviceRefused("No item has that ref. Read the screen with device_read.");
-    this.#refuseTouched(device, reading);
+    if (reading.mark !== mark) throw new DeviceRefused("This device is not there any more.");
+    this.#checkReading(id, reading);
     return { item, reading };
   }
 
-  #refuseTouched(device: string, { touches }: Reading): void {
+  #checkReading(device: string, { present, touches }: Reading): void {
+    present();
     if (touches !== this.#options.devices.uses.touches(device))
       throw new DeviceRefused(
         "The person used the device since you read its screen. Read it again with device_read.",
@@ -303,7 +310,7 @@ export class AgentDevices {
    * the screen, so it is looked up again.
    */
   async #find(device: string, { item, reading }: Aim, wasAsked: boolean): Promise<ScreenItem> {
-    this.#refuseTouched(device, reading);
+    this.#checkReading(device, reading);
     if (!wasAsked && reading.acts === (this.#acts.get(device) ?? 0)) return item;
     const same = (items: ScreenItem[]) => items.filter(({ name }) => name === item.name);
     const before = same(reading.items);

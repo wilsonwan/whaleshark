@@ -402,7 +402,7 @@ export class Devices {
   }
 
   #endGone(devices: readonly Device[]): void {
-    this.uses.keep(new Set(devices.map(({ id }) => id)));
+    this.uses.keep(devices);
     for (const id of this.#slowUntil.keys())
       if (!devices.some((device) => device.id === id)) this.#slowUntil.delete(id);
     for (const view of this.#views)

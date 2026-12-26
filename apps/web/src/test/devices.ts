@@ -59,6 +59,7 @@ export async function startApp(features = ["devices"]) {
   await act(async () => showView({ kind: "session", id }));
   const requests = (method: string) => fake.requests.filter((each) => each.method === method);
   return {
+    workspace,
     fake,
     user,
     requests,

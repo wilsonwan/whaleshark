@@ -3,7 +3,7 @@ import { markWords } from "../test/selection";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { agentWith, deferred } from "../test/agents";
-import { resetToolTabs } from "../test/app";
+import { createMockDictationSource, resetToolTabs } from "../test/app";
 import { startApp } from "../test/devices";
 import { flush, result } from "../test/server";
 import { resetReviews } from "./reviews";
@@ -180,6 +180,32 @@ test("a reopened review shows a delivery error until retry", async () => {
   expect(rows()).toEqual(["Bigger digits1"]);
   await at.user.click(send());
   expect(review().getByRole("alert").textContent).toBe("");
+});
+
+test("a dictated note stays locked until its words are sent", async () => {
+  const ticks = new Set<() => void>();
+  const dictation = createMockDictationSource({
+    pieces: ["Bigger digits"],
+    ticker: (tick) => {
+      ticks.add(tick);
+      return () => ticks.delete(tick);
+    },
+  });
+  const at = await start();
+  at.workspace.tools.get("local")!.dictation = dictation;
+  await at.open();
+  await at.mark(50, 50);
+  await at.user.click(review().getByRole("button", { name: "Dictate" }));
+  await at.user.click(review().getByRole("button", { name: "Send my notes" }));
+  await at.user.click(review().getByRole("button", { name: "Remove note 1" }));
+  await act(async () => {
+    for (const tick of ticks) tick();
+    await flush();
+  });
+  await waitFor(() => expect(at.requests("sessions.send")).toHaveLength(1));
+  expect(at.requests("sessions.send")[0]!.params).toMatchObject({
+    text: expect.stringContaining("Bigger digits"),
+  });
 });
 
 test("reopening during upload keeps the notes locked until delivery", async () => {
