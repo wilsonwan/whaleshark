@@ -1,7 +1,9 @@
+import { clipboardItems } from "../test/clipboard";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { TooltipProvider } from "../ui/Tooltip";
-import { CodeBlock, copiedFor } from "./CodeBlock";
+import { copiedFor } from "../ui/CopyButton";
+import { CodeBlock } from "./CodeBlock";
 import { highlight } from "./highlight";
 import { Markdown } from "./Markdown";
 import { restoreRealTimers } from "../test/timers";
@@ -76,6 +78,28 @@ describe("Markdown", () => {
     expect(screen.getAllByRole("checkbox")).toHaveLength(2);
     expect(screen.getByText("[] not a task")).toBeTruthy();
     expect(screen.queryByText(/\[x\]/)).toBeNull();
+  });
+
+  test("copies just the table as source and spreadsheet cells", async () => {
+    const { items, write } = clipboardItems();
+    const source = "| Name | Total |\n| --- | ---: |\n| **A & B** | 3 |";
+    markdown("Intro\n\n" + source + "\n\nEnd");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Copy table" })));
+    expect(write).toHaveBeenCalledOnce();
+    expect(await (await items[0]!["text/plain"]!).text()).toBe(source);
+    const html = await (await items[0]!["text/html"]!).text();
+    expect(html).toContain("<th>Name</th><th>Total</th>");
+    expect(html).toContain("<td>A &amp; B</td><td>3</td>");
+    expect(screen.getByRole("status").textContent).toBe("Copied table");
+  });
+
+  test("a text-only clipboard still gets Markdown", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const source = "A | B\n--- | ---\n1 | 2";
+    markdown(source);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Copy table" })));
+    expect(writeText).toHaveBeenCalledWith(source);
   });
 
   test("tables, with a header row", () => {

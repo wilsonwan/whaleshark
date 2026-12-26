@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.neverEqualPolicy
@@ -36,6 +37,10 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -47,6 +52,7 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 import kotlin.math.roundToInt
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 
 /** Puts words into the message box, or null where there is none to take them. */
 internal val LocalAsk = staticCompositionLocalOf<((String, String?) -> Unit)?> { null }
@@ -68,22 +74,42 @@ private class SelectionBarProvider : TextContextMenuProvider {
 /** Lets a person select words in the [content], with a bar for what to do with them. */
 @Composable
 internal fun Selectable(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    var copied by remember { mutableStateOf(false) }
+    if (copied)
+        LaunchedEffect(Unit) {
+            delay(2000)
+            copied = false
+        }
     val selection = remember { SelectionState() }
     val bar = remember { SelectionBarProvider() }
     var place by remember { mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy()) }
     CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides bar) {
-        Box(modifier.onGloballyPositioned { place = it }) {
+        Box(
+            modifier
+                .onGloballyPositioned { place = it }
+                .semantics {
+                    if (copied) {
+                        liveRegion = LiveRegionMode.Polite
+                        stateDescription = "Table copied"
+                    }
+                }
+        ) {
             SelectionContainer(selection) { content() }
             val shown = bar.shown
             val within = place?.takeIf { it.isAttached }
             if (shown != null && within != null)
-                SelectionBar(shown.contentBounds(within), selection)
+                SelectionBar(shown.contentBounds(within), selection) { copied = true }
         }
     }
 }
 
 @Composable
-private fun SelectionBar(words: Rect, selection: SelectionState) {
+private fun SelectionBar(words: Rect, selection: SelectionState, tableCopied: () -> Unit) {
+    val table =
+        selection.selectedTexts
+            .map { it.getStringAnnotations(TABLE_SOURCE, 0, it.length).firstOrNull()?.item }
+            .distinct()
+            .singleOrNull()
     val context = LocalContext.current
     val ask = LocalAsk.current
     val aside = LocalSideChat.current?.ask
@@ -104,6 +130,11 @@ private fun SelectionBar(words: Rect, selection: SelectionState) {
                 BarAction(LineIcons.copy, "Copy", "copy-selection") {
                     take { context.copyText(it) }
                 }
+                if (table != null)
+                    BarAction(LineIcons.copy, "Copy table", "copy-table") {
+                        selection.clear()
+                        if (context.copyText(table)) tableCopied()
+                    }
                 if (ask != null)
                     BarAction(
                         LineIcons.messageCircleQuestionMark,

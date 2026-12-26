@@ -1,3 +1,4 @@
+import { clipboardItems } from "../test/clipboard";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { failed, ok, type Outcome } from "../sessions";
@@ -476,6 +477,7 @@ describe("viewing and searching", () => {
 
   test("a picture file is shown and opens over the window", async () => {
     const app = setup({ "public/map.png": { hidden: "binary", size: 2048 } });
+    const { items, write } = clipboardItems();
     const url = "data:image/png;base64,AA==";
     const readPicture = vi.spyOn(app.source, "readPicture").mockResolvedValue(ok(url));
     await openSession("s1");
@@ -488,6 +490,9 @@ describe("viewing and searching", () => {
       id: "public/map.png",
     });
     const shown = await screen.findByRole("button", { name: "Open picture, map.png" });
+    await click(screen.getByRole("button", { name: "Copy picture" }));
+    expect(write).toHaveBeenCalledOnce();
+    expect((await items[0]!["image/png"]!).type).toBe("image/png");
     expect(viewer("public/map.png").textContent).not.toContain("Binary file");
     await click(shown);
     expect(screen.getByRole("dialog").textContent).toContain("map.png");

@@ -1,11 +1,14 @@
 package io.github.wilsonwan.whaleshark
 
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.activity.ComponentDialog
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.IntSize
 import androidx.core.graphics.createBitmap
@@ -279,7 +282,25 @@ class PicturesTest : ShellFixture() {
     }
 
     @Test
-    fun aPictureIsSharedAndSavedAsItsOwnFile() = runTest {
+    fun aSecondPictureReplacesTheClipboardFile() = runTest {
+        val context = compose.activity
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        suspend fun copy(bytes: ByteArray): Uri {
+            assertNull(context.copyPicture("map.png", PictureFile(bytes, "image/png")))
+            return checkNotNull(clipboard.primaryClip!!.getItemAt(0).uri)
+        }
+        val first = copy(testPng(40, 20))
+        val bytes = testPng(20, 40)
+        val second = copy(bytes)
+        val resolver = context.contentResolver
+        assertThrows(java.io.FileNotFoundException::class.java) {
+            resolver.openInputStream(first)?.close()
+        }
+        assertArrayEquals(bytes, resolver.openInputStream(second)!!.use { it.readBytes() })
+    }
+
+    @Test
+    fun aPictureIsCopiedSharedAndSavedAsItsOwnFile() = runTest {
         val bytes = testPng(40, 20)
         conversation(sent("one.png")) {
             imageRead()
@@ -288,6 +309,29 @@ class PicturesTest : ShellFixture() {
         shown(1)
         pictures()[0].performClick()
         whole("one.png")
+        tap("picture-copy")
+        val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            compose
+                .onAllNodesWithContentDescription("Picture copied")
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        tag("picture-copy")
+            .assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+            )
+        compose.mainClock.advanceTimeBy(2100)
+        tag("picture-copy").assertContentDescriptionEquals("Copy picture")
+        emptyFolder(compose.activity.cacheDir, "captures")
+        val clip = checkNotNull(clipboard.primaryClip)
+        assertTrue(clip.description.hasMimeType("image/png"))
+        val copied = checkNotNull(clip.getItemAt(0).uri)
+        assertArrayEquals(
+            bytes,
+            compose.activity.contentResolver.openInputStream(copied)!!.use { it.readBytes() },
+        )
         tap("picture-share")
         val activity = shadowOf(compose.activity)
         var chooser: Intent? = null

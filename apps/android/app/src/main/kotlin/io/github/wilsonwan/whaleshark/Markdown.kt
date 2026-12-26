@@ -149,6 +149,7 @@ internal const val FILE = "file"
 /** Marks what stands as code among words. */
 internal const val CODE = "code"
 internal const val ANSWER_PART = "answer-part"
+internal const val TABLE_SOURCE = "table-source"
 private const val MAX_INDENT_LEVELS = 8
 
 private class MarkdownReader(
@@ -210,7 +211,8 @@ private class MarkdownReader(
                         )
                     )
                 }
-                Gfm.TABLE ->
+                Gfm.TABLE -> {
+                    val table = node.raw
                     add(
                         MarkdownBlock.Table(
                             node.children
@@ -218,10 +220,17 @@ private class MarkdownReader(
                                 .map { row ->
                                     row.children
                                         .filter { it.type == GfmToken.CELL }
-                                        .map { inline(it).trimmed() }
+                                        .map { cell ->
+                                            val value = inline(cell).trimmed()
+                                            buildAnnotatedString {
+                                                append(value)
+                                                addStringAnnotation(TABLE_SOURCE, table, 0, length)
+                                            }
+                                        }
                                 }
                         )
                     )
+                }
                 Block.PARAGRAPH -> addAll(paragraph(node))
                 else -> {
                     val heading = node.child(Token.ATX_CONTENT) ?: node.child(Token.SETEXT_CONTENT)

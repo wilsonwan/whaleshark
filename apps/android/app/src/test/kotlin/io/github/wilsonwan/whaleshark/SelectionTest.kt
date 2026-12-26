@@ -2,6 +2,8 @@ package io.github.wilsonwan.whaleshark
 
 import android.content.ClipboardManager
 import android.content.Intent
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import kotlinx.coroutines.test.*
@@ -32,6 +34,33 @@ class SelectionTest : ConversationFixture() {
             ?.getItemAt(0)
             ?.text
             ?.toString()
+
+    @Test
+    fun aTableOffersItsMarkdownAlongsideActionsOnSelectedWords() = runTest {
+        val table = "| Name | Count |\n| --- | ---: |\n| **Oak** tree | 3 |"
+        open(2, { if (it == 1) row(it) else said(it, "Before\n\n$table\n\nAfter") })
+        holdFirstWord("Before")
+        text("Copy table").assertDoesNotExist()
+        tag("copy-selection").performClick()
+        settle()
+        holdFirstWord("Oak tree")
+        tag("copy-selection").performClick()
+        settle()
+        assertEquals("Oak", copied())
+        holdFirstWord("Oak tree")
+        text("Copy table").performClick()
+        settle()
+        assertEquals(table, copied())
+        compose
+            .onNode(hasStateDescription("Table copied"))
+            .assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+            )
+        holdFirstWord("Oak tree")
+        tag("ask-selection").performClick()
+        settle()
+        tag("excerpt-0").assertTextEquals("Oak")
+    }
 
     @Test
     fun heldWordsWaitAsAChipAndGoOutAsAQuote() = runTest {
