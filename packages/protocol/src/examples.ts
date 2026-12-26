@@ -5924,6 +5924,20 @@ const deviceExamples = {
 };
 const recordTrace = "4bf92f3577b34da6a3ce929d0e0e4736";
 const recordExamples = {
+  "computer.use": {
+    params: [{}],
+    result: [
+      {
+        processor: 32,
+        memory: 63,
+        disk: 98,
+        lowDisk: true,
+        lowMemory: false,
+        sessions: [{ session: sessionId, processor: 12, bytes: 250000000 }],
+        other: { processor: 20 },
+      },
+    ],
+  },
   "record.add": {
     params: [
       {
@@ -6971,6 +6985,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     ...requests("record.add", 9460, recordExamples["record.add"].params),
     ...requests("record.export", 9465, recordExamples["record.export"].params),
+    ...requests("computer.use", 39480, recordExamples["computer.use"].params),
     ...requests("record.report", 9480, recordExamples["record.report"].params),
     ...requests("record.receiver", 31220, recordExamples["record.receiver"].params),
     ...requests("record.setReceiver", 31223, recordExamples["record.setReceiver"].params),
@@ -7180,6 +7195,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     ...replies(9460, recordExamples["record.add"].result),
     ...replies(9465, recordExamples["record.export"].result),
+    ...replies(39480, recordExamples["computer.use"].result),
     ...replies(9480, recordExamples["record.report"].result),
     ...replies(31220, recordExamples["record.receiver"].result),
     ...replies(31223, recordExamples["record.setReceiver"].result),

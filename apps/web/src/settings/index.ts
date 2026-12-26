@@ -1,3 +1,4 @@
+export { InUseNow } from "./InUseNow";
 export { defaultPermissionMode, keepRecord, newSessionAgent } from "./machine-settings";
 export { DefaultPermissionMode } from "./MachineSetting";
 export { SharedOrOnlyHere } from "./OnlyHere";

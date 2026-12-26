@@ -229,7 +229,7 @@ internal fun StartComposer(
                     joinProjects(
                         connections.map { key(it.entry.id) { it.entry.id to it.directory() } }
                     )
-                ConnectionChip(connections, machine, enabled = !held) { id ->
+                ConnectionChip(connections, machine, enabled = !held, showUse = true) { id ->
                     val project =
                         choices.project?.id?.let { here ->
                             projects.find { it.on(machine.entry.id)?.id == here }

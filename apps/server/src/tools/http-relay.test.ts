@@ -123,7 +123,7 @@ beforeEach(async () => {
     notice: (_, text) => notices.push(text),
     trusted: () => false,
     used: (server) => used.push(server),
-    processes: { add: vi.fn(), remove: vi.fn() },
+    processesFor: () => ({ add: vi.fn(), remove: vi.fn() }),
   });
   tools = grant();
 });

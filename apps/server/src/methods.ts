@@ -66,6 +66,7 @@ import { SessionMoves } from "./git-move.ts";
 import { join } from "node:path";
 import { Favicons } from "./favicons.ts";
 import { Images } from "./images.ts";
+import { computerReader } from "./computer-use.ts";
 import { listSessionPorts } from "./session-ports.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
@@ -848,7 +849,7 @@ function serverHandlers(
     environment: () => environments.get(),
     variables: readVariables,
     projectVariables: (project) => projectVariables.values(project),
-    processes: parts.processes,
+    processesFor: (session) => sessions.processesFor(session),
     rawLog,
     clock: sessionClock,
     log: parts.log,
@@ -1176,7 +1177,7 @@ function serverHandlers(
     folder: (session) => gitTargets.workingFolder({ session }),
     trusted: (project, session) => sessions.isTrusted(project, session),
     notice: (session, text) => sessions.addNotice(session, text),
-    processes: parts.processes,
+    processesFor: (session) => sessions.processesFor(session),
     log: parts.log,
     clock: sessionClock,
   });
@@ -1308,6 +1309,10 @@ function serverHandlers(
   hub.useGuests(guestLinks);
   parts.onStop(() => guestLinks.stop());
   guestLinks.start();
+  const readUse = computerReader(parts.dataDir, () => [
+    ...sessions.agentOwners(),
+    ...terminals.sessionShells(),
+  ]);
   const toDirectory = directoryHandlers(parts.directory);
   return {
     ...toDirectory,
@@ -1643,6 +1648,7 @@ function serverHandlers(
           ? { ...params, svg: false }
           : params,
       ),
+    "computer.use": readUse,
     "ports.list": async ({ session }) => {
       const { path } = await gitTargets.workingFolder({ session });
       const agents = join(parts.dataDir, agentRecordsFolder);

@@ -26,6 +26,7 @@ import {
  */
 export const hostProtocol = 1;
 
+export const terminalVariable = "WHALESHARK_TERMINAL";
 export const terminalsSocketName = "terminals.sock";
 /** The most lines a read gives: the scrollback the host keeps. */
 export const maxReadLines = 1000;
@@ -33,7 +34,7 @@ export const maxJobsPerSession = 4;
 export const terminalsLogName = "terminals.log";
 
 /** A terminal as the host keeps it: the package's terminal, and the number its output frames carry. */
-export type HostTerminal = Terminal & { number: number; exitedAt?: number };
+export type HostTerminal = Terminal & { number: number; shellPid?: number; exitedAt?: number };
 
 export type TerminalSize = { cols: number; rows: number };
 
@@ -202,6 +203,7 @@ export function parseHostTerminal(value: unknown): HostTerminal | undefined {
     ? {
         ...parsed.data,
         number: value.number,
+        ...(isNumber(value.shellPid) && { shellPid: value.shellPid }),
         ...(isCount(value.exitedAt) && { exitedAt: value.exitedAt }),
       }
     : undefined;

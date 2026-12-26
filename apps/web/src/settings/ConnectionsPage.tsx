@@ -1,3 +1,4 @@
+import { InUseNow } from "./InUseNow";
 import {
   ConnectionHelp,
   KeyHelp,
@@ -265,6 +266,7 @@ function MachineRow({
           {connected ? <LinuxHere state={state} /> : null}
           {entry ? null : <LinuxLifetime />}
           {connected ? <UpdatesByItself id={row.id} /> : null}
+          {connected ? <InUseNow machine={row.id} /> : null}
         </div>
       ) : null}
       <div className="flex flex-col gap-1 pr-3.5 pb-1.5 pl-9.5 not-has-[button,p]:hidden">

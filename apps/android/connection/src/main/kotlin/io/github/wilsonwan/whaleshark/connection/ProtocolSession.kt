@@ -6,6 +6,7 @@ import io.github.wilsonwan.whaleshark.protocol.AppRecord
 import io.github.wilsonwan.whaleshark.protocol.BUILDS
 import io.github.wilsonwan.whaleshark.protocol.BUILD_FILES
 import io.github.wilsonwan.whaleshark.protocol.CHANGE_NOTICES
+import io.github.wilsonwan.whaleshark.protocol.COMPUTER_USE
 import io.github.wilsonwan.whaleshark.protocol.CONVERSATION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
@@ -159,6 +160,7 @@ internal class ProtocolSession(
             AUTOMATION_NOTICES,
             MISSIONS,
             START_ANEW,
+            COMPUTER_USE,
             Guests.FEATURE,
             GUEST_NOTICES,
             Guests.LOANS,

@@ -318,6 +318,7 @@ internal fun ConnectionsPage(
 
 @Composable
 internal fun ConnectionPage(
+    openSession: (String) -> Unit,
     machine: Machine,
     dialogs: ServerDialogs,
     back: (() -> Unit)?,
@@ -402,6 +403,7 @@ internal fun ConnectionPage(
                     machine.connection?.currentAttach?.target?.address,
                 )
                 ConnectedPhones(machine)
+                InUseNow(machine, openSession)
                 if (state is MachineState.Incompatible) {
                     Text("Server version ${state.server.version.oneLine()}")
                 }

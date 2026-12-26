@@ -899,6 +899,7 @@ class SessionExamplesTest {
             "schedules.runs" ->
                 listScheduleRuns(p.str("id"), p.str("before"), p.num("limit").toInt())
             "usage.limits" -> usageLimits(p["refresh"]?.jsonPrimitive?.boolean == true)
+            "computer.use" -> computerUse()
             "record.report" ->
                 diagnosticsReport(
                     ReportRange.entries.single { it.wire == p.str("range") },
@@ -1205,6 +1206,7 @@ class SessionExamplesTest {
                 "git.writeMessage",
                 "usage.report",
                 "usage.limits",
+                "computer.use",
                 "record.report",
                 "record.export",
                 "favorites.add",
@@ -1340,6 +1342,23 @@ class SessionExamplesTest {
                     is ExportedRecord -> {
                         assertEquals(raw.str("text"), result.text)
                         assertEquals(raw["hours"]?.jsonPrimitive?.double, result.hours)
+                    }
+                    is ComputerUse -> {
+                        assertEquals(raw.num("processor"), result.processor)
+                        assertEquals(raw.num("memory"), result.memory)
+                        assertEquals(raw.num("disk"), result.disk)
+                        assertEquals(raw.flag("lowDisk"), result.lowDisk)
+                        assertEquals(raw.flag("lowMemory"), result.lowMemory)
+                        val row = raw.objects("sessions").single()
+                        assertEquals(row.str("session"), result.sessions.single().first)
+                        assertEquals(
+                            ResourceShare(row.num("processor"), row.num("bytes")),
+                            result.sessions.single().second,
+                        )
+                        assertEquals(
+                            ResourceShare(raw.obj("other").num("processor"), null),
+                            result.other,
+                        )
                     }
                     is DictationBegin -> compareFields(raw, result)
                     is RecommendedModel -> compareFields(raw, result)

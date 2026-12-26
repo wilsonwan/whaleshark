@@ -1143,6 +1143,7 @@ internal fun ShellScreen(shell: Shell) {
                             else settingsList()
                         else
                             SettingsPage(
+                                ::openSession,
                                 route,
                                 shell,
                                 all,
@@ -1795,6 +1796,7 @@ private fun HomeHint(empty: Boolean, next: HeaderAction?, toggle: (@Composable (
 
 @Composable
 private fun SettingsPage(
+    openSession: (Machine, String) -> Unit,
     page: String,
     shell: Shell,
     machines: List<Machine>,
@@ -1862,6 +1864,7 @@ private fun SettingsPage(
                     when (page.substringBefore('/')) {
                         "connection" ->
                             ConnectionPage(
+                                { openSession(machine, it) },
                                 machine,
                                 dialogs,
                                 back,

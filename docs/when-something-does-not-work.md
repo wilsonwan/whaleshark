@@ -6,6 +6,10 @@ Start with the check in the app. It tries each step and says which one fails.
   **Check the connection…**.
 - **Phone:** open the connection, then **Connection help**.
 
+## A slow computer
+
+In **Settings**, open **Connections** and choose the computer to see how full the disk is and which sessions use the most processor time and memory. Under **In use now**, open a session to stop its agent, a terminal or a command running in the background.
+
 ## The connection
 
 | You see                                                               | What it means                                      | What to do                                                                                             |

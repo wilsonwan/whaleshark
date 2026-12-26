@@ -152,6 +152,7 @@ describe("client connection", () => {
           "suggest-name",
           "missions",
           "start-anew",
+          "computer-use",
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

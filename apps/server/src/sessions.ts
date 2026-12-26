@@ -89,6 +89,7 @@ import { commandFor, SessionCommands } from "./agent-commands.ts";
 import { chooseMode, type AgentModes } from "./agent-modes.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { scrubbedError, type AgentVariableValues } from "./variables.ts";
+import { agentVariable } from "./agent-programs.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
 import { Builds, type BuildInput, type BuildsOptions } from "./builds/builds.ts";
@@ -665,6 +666,7 @@ export class Sessions implements ToolSessions {
   readonly #writers: TextWriters;
   #clock: SessionClock;
   #adapters: Map<string, AgentAdapter>;
+  readonly #agentProcesses = new Map<number, { session: string; mark: string | undefined }>();
   #sessions = new Map<string, Live>();
   #heldArchived = new Map<string, Live>();
   #removed = new Map<string, RemovedEntries>();
@@ -1064,6 +1066,28 @@ export class Sessions implements ToolSessions {
       deadline.cancel();
       if (live.stoppingSubagents.get(key) === cancel) live.stoppingSubagents.delete(key);
     }
+  }
+
+  *agentOwners(): Iterable<[number | string, string]> {
+    for (const [pid, { session, mark }] of this.#agentProcesses) {
+      yield [pid, session];
+      if (mark) yield [agentVariable + "=" + mark, session];
+    }
+  }
+
+  processesFor(session: string, started?: (pid: number) => void): AgentProcessRecorder {
+    const recorder = this.#options.processes;
+    return {
+      add: (pid, mark) => {
+        recorder.add(pid, mark);
+        this.#agentProcesses.set(pid, { session, mark });
+        started?.(pid);
+      },
+      remove: (pid) => {
+        this.#agentProcesses.delete(pid);
+        recorder.remove(pid);
+      },
+    };
   }
 
   /** The commands that a session's agent runs in the background, and the agent's process. */
@@ -4231,13 +4255,9 @@ export class Sessions implements ToolSessions {
               },
               env,
               clean: new TextCleaner(live.secrets),
-              processes: {
-                add: (pid, mark) => {
-                  this.#options.processes.add(pid, mark);
-                  if (generation === live.generation) live.agentProcess = pid;
-                },
-                remove: (pid) => this.#options.processes.remove(pid),
-              },
+              processes: this.processesFor(id, (pid) => {
+                if (generation === live.generation) live.agentProcess = pid;
+              }),
             }),
           )
           .then(
