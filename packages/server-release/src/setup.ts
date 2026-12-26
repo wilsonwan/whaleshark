@@ -345,6 +345,7 @@ esac
 export const cannotStart = 20;
 
 const install = (checkService: boolean) => `echo 'STEP install'
+if safe "$program" && [ ! -e "$stage" ] && [ ! -L "$stage" ]; then exit ${updateCodes.missingStage}; fi
 safe "$program" && safe "$stage" && [ "$(stat -c %a "$stage")" = 700 ] && ln -sT "$$" "$stage/.active" || {
   echo 'The stage is missing or unsafe. Try again.' >&2; exit 4
 }
@@ -397,6 +398,7 @@ export const updateCodes = {
   notTaken: 22,
   /** The install has begun, so it cannot be cancelled. */
   tooLate: 23,
+  missingStage: 24,
 } as const;
 
 export interface HandOver {

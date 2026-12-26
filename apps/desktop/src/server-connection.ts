@@ -241,7 +241,11 @@ function connectError(state: StateBody, timedOut: boolean): AppError {
 }
 
 /** The wait before the next attempt after this many failures in a row, at least 1. */
-function backoffWait(failures: number, random: number, backoff: Backoff = localBackoff): number {
+export function backoffWait(
+  failures: number,
+  random: number,
+  backoff: Backoff = localBackoff,
+): number {
   const full = Math.min(
     backoff.firstWaitMs * 2 ** Math.max(0, failures - 1),
     backoff.longestWaitMs,

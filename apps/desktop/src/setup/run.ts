@@ -44,6 +44,7 @@ export interface Run {
   beforeInstall?: boolean;
 }
 export type RemoteRun = Run & {
+  beforeLaunch?(): Promise<void>;
   script: string;
   kind: AttemptKind;
   root?: boolean;
@@ -321,6 +322,7 @@ export async function runRemote(deps: CarrierDeps, live: boolean, run: RemoteRun
   if (!opened.ok)
     throw new SetupError("message" in opened.outcome ? opened.outcome.message : unavailable);
   if (run.liveOnly && !live) throw new SetupError("The link is no longer connected.");
+  if (run.beforeLaunch) await run.beforeLaunch();
   return collect(
     run,
     (signIn) => {

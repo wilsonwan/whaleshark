@@ -174,6 +174,7 @@ internal fun Probe.status(state: MachineState?, carried: ServerVersion?): Status
         current == null -> Status.NOT_INSTALLED
         carried == null -> null
         current < carried -> Status.OLDER
+        current.text == carried.text && state.updatesTo(carried, this) -> Status.OLDER
         else -> Status.CURRENT
     }
 

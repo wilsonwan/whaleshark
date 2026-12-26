@@ -105,10 +105,12 @@ type Action =
   | "enableLinger"
   | "enableSystemd"
   | "localInstall";
+export type ActivityCheck = { revision: number; sessions: string[]; busy?: boolean };
 type Request = {
   action: Action;
   kind: AttemptKind;
   updateId?: string;
+  checked?: ActivityCheck;
   when?: "now" | "idle";
   confirmed?: boolean;
   /** The person was told that a service there will be replaced. */
@@ -151,6 +153,7 @@ const stageProblems: Partial<Record<Step, string>> = {
 const stopped: ReadonlySet<string> = new Set(["not-running", "not-installed"]);
 
 class IdleChanged extends SetupError {}
+class MissingStage extends Error {}
 
 function fail(message: string): Reply {
   return { ok: false, message: plainText(message).slice(0, 4000) };
@@ -175,12 +178,16 @@ function idleProblem({ name, connection }: Target) {
     : `The app cannot tell whether ${name} is idle.`;
 }
 
-export async function serverBusy(connection: ServerConnection, unsupported?: boolean) {
+export async function serverBusy(
+  connection: ServerConnection,
+  unsupported?: boolean,
+  confirmingAgents = false,
+) {
   const reply = await connection.request("server.activity", {});
   if (reply.outcome === "error" && reply.code === "unknown_method") return unsupported;
   if (reply.outcome !== "result") return;
   const activity = reply.result as { busy: boolean; midStep?: boolean };
-  return activity.midStep || activity.busy;
+  return (!confirmingAgents && activity.midStep) || activity.busy;
 }
 
 export async function serverIdle(connection: ServerConnection) {
@@ -360,9 +367,12 @@ export class Setup {
   handOver(id: string, kind: AttemptKind, now = false) {
     return this.#handed(id, { action: "handOver", kind, now });
   }
-  hurryHanded(id: string) {
+  hurry(id: string, checked?: ActivityCheck) {
+    if (this.updating(id))
+      return this.#handed(id, { action: "update", kind: "person", when: "now", checked });
     return this.#handed(id, {
       action: "hurryHanded",
+      checked,
       kind: "person",
       updateId: this.seen(id)?.update?.id,
     });
@@ -390,6 +400,10 @@ export class Setup {
   ): Promise<Reply> {
     const { id, signal, connection, name } = target;
     const { action } = request;
+    if (action === "hurryHanded" || request.now || request.when === "now") {
+      const { directory } = connection;
+      request.checked ??= { revision: directory.revision, sessions: directory.busySessions };
+    }
     let job = this.#jobs.get(id);
     while (
       job &&
@@ -412,6 +426,7 @@ export class Setup {
       }
       if (job.wake && request.when === "now" && !request.confirmed) {
         if (!canProceed(connection, true)) return fail(idleProblem(target));
+        job.request.checked = request.checked;
         job.wake("now");
         return job.result;
       }
@@ -445,7 +460,8 @@ export class Setup {
       signal: stop ? AbortSignal.any([signal, stop.signal]) : signal,
       stop,
     };
-    target.signInSignal.addEventListener("abort", () => current.stop?.abort(), { once: true });
+    const cancel = () => current.stop?.abort();
+    if (stop) target.signInSignal.addEventListener("abort", cancel, { once: true });
     this.#jobs.set(id, current);
     current.result = Promise.resolve()
       .then(async () => {
@@ -462,6 +478,7 @@ export class Setup {
         );
       })
       .then((reply: Reply) => {
+        if (stop) target.signInSignal.removeEventListener("abort", cancel);
         if (this.#jobs.get(id) === current) this.#jobs.delete(id);
         if (stop && !signal.aborted && reply.ok && current.report?.current)
           this.#options.registry.added(id);
@@ -495,6 +512,12 @@ export class Setup {
     if (!isQuiet(job.request)) this.progress(job.progress);
     this.changed(job.target.id);
   }
+  async #checkActivity({ connection }: Target, checked: ActivityCheck) {
+    if (checked.busy === undefined || (checked.busy && !checked.sessions.length)) return;
+    if ((await serverBusy(connection, false, checked.sessions.length > 0)) !== false)
+      throw new IdleChanged("The work changed. Check again.");
+  }
+
   #remote(job: Job, options: Remote) {
     const { signal } = job;
     const { connection } = job.target;
@@ -504,8 +527,11 @@ export class Setup {
     const live = connection.state.state === "connected" && connection.attempting;
     return queue((deps: CarrierDeps, connected) => {
       if (options.action === "probe") checkUpdateProbe(job);
+      const { checked } = job.request;
       return runRemote(deps, connected, {
         ...options,
+        beforeLaunch:
+          options.guard && checked ? () => this.#checkActivity(job.target, checked) : undefined,
         linuxSystem: job.linuxSystem,
         liveOnly: options.liveOnly || live,
         signInSignal: job.target.signInSignal,
@@ -550,9 +576,14 @@ export class Setup {
   }
 
   /** Runs a script of an update there, also on the computer of the app. */
-  #script(job: Job, script: string, kind: AttemptKind, action: "probe" | "handOver") {
+  async #script(job: Job, script: string, kind: AttemptKind, action: "probe" | "handOver") {
     const { id, signal } = job.target;
-    if (!this.#carried(id)) return this.#remote(job, { action, kind, script });
+    const guard =
+      action === "handOver" && job.request.checked
+        ? await this.#idle(job.target, job.request.checked, true)
+        : undefined;
+    guard?.();
+    if (!this.#carried(id)) return this.#remote(job, { action, kind, script, guard });
     const run = this.#options.localScript ?? localScript;
     return run(this.#options, script, { action, signal, progress: () => {} });
   }
@@ -584,6 +615,14 @@ export class Setup {
         return { ok: true };
       }
       if (tooOld(state) && facts.current && compare(facts.current, carried) === 0) {
+        if (
+          now &&
+          facts.current === carried &&
+          state.state === "incompatible" &&
+          version(state.server.version) &&
+          compare(state.server.version, carried) < 0
+        )
+          return { ok: true, notTaken: true };
         await this.#options.registry.retry(id, kind);
         return { ok: true };
       }
@@ -598,6 +637,7 @@ export class Setup {
       )
         return { ok: true };
       checkChange(info, state, true);
+      if (facts.current === carried) return { ok: true, notTaken: true };
       const arch = cpu(facts.arch);
       if (!release || release.version !== carried || !arch) return { ok: true, notTaken: true };
       await this.#checkDrive(id, facts.free);
@@ -721,7 +761,13 @@ export class Setup {
     }
     this.#previews.delete(signal);
     if (action === "install" && target.id !== "local") return this.#installThere(job);
-    return this.#change(job);
+    for (;;) {
+      try {
+        return await this.#change(job);
+      } catch (error) {
+        if (!(error instanceof MissingStage)) throw error;
+      }
+    }
   }
 
   /** The report says why nothing was installed on a computer that cannot take the server. */
@@ -838,19 +884,31 @@ export class Setup {
     return result;
   }
 
-  async #idle(target: Target, hurry = false) {
+  async #idle(target: Target, checked?: ActivityCheck, handed = false) {
     const { connection, signal } = target;
     const { directory } = connection;
     const state = connection.state;
-    const revision = directory.revision + (directory.activity === "busy" && hurry ? 1 : 0);
-    if (state.state !== "connected" || !canProceed(connection, hurry) || !(await directory.fresh()))
+    if (handed && tooOld(state))
+      return () => {
+        if (connection.state !== state) throw new IdleChanged(idleProblem(target));
+      };
+    const allowed = () => handed || canProceed(connection, !!checked);
+    const revision = directory.revision + (directory.activity === "busy" ? 1 : 0);
+    if (
+      state.state !== "connected" ||
+      !allowed() ||
+      (checked && checked.revision !== directory.revision) ||
+      !(await directory.fresh())
+    )
       throw new IdleChanged(idleProblem(target));
+    if (checked && this.#carried(target.id)) await this.#checkActivity(target, checked);
     const guard = () => {
       signal.throwIfAborted();
       if (
         connection.state !== state ||
         directory.revision !== revision ||
-        !canProceed(connection, hurry)
+        !allowed() ||
+        (checked && directory.busySessions.some((id) => !checked.sessions.includes(id)))
       )
         throw new IdleChanged(idleProblem(target));
     };
@@ -982,13 +1040,17 @@ export class Setup {
           throw new IdleChanged(idleProblem(target));
         const carried = latest.version!;
         if (
-          [state.server.version, latest.current].some((v) => version(v) && compare(v, carried) >= 0)
+          (version(state.server.version) && compare(state.server.version, carried) >= 0) ||
+          (latest.current !== carried &&
+            version(latest.current) &&
+            compare(latest.current, carried) >= 0)
         )
           return cancelled;
         checkChange(latest, state, true);
         if (staged.system && latest.system && cpu(staged.system.arch) !== cpu(latest.system.arch))
           return fail("The computer changed. Check again before updating.");
-        const guard = await this.#idle(target, why === "now");
+        if (why !== "now") job.request.checked = undefined;
+        const guard = await this.#idle(target, job.request.checked);
         if (why !== "now" && !(await serverIdle(connection)))
           throw new IdleChanged(idleProblem(target));
         if (job.cancelled) return cancelled;
@@ -1028,6 +1090,10 @@ export class Setup {
           liveOnly: waitForIdle || (!request.confirmed && request.action !== "install"),
         });
         if (!code) return;
+        if (waitForIdle && code === updateCodes.missingStage) {
+          job.updatePhase = undefined;
+          throw new MissingStage();
+        }
         const reasons: Record<number, string> = {
           1: `The server could not be started on ${where}.`,
           2: "The installer rejected the command.",

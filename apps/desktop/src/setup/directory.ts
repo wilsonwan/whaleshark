@@ -195,6 +195,9 @@ export class Directory {
   get activity() {
     return this.#activity;
   }
+  get busySessions() {
+    return [...(this.#view?.busy ?? [])];
+  }
   get revision() {
     return this.#revision;
   }

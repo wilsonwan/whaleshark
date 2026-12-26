@@ -98,7 +98,19 @@ async function fixture({ count = 0, port = 0 } = {}) {
       return () => {};
     },
     request: async (method, params) => {
-      if (method === "phones.subscribe") subscribed();
+      if (method === "phones.subscribe") {
+        const failure = subscribed();
+        if (failure === "timeout")
+          return { outcome: "failure", reason: "timeout", machine: "local" } as const;
+        if (failure === "unknown_method")
+          return {
+            outcome: "error",
+            code: "unknown_method",
+            machine: "local",
+            connection: 2,
+            message: "Unknown method.",
+          } as const;
+      }
       if (method === "computers.door") doors.push((params as Params<"computers.door">).door);
       return {
         outcome: "result",
@@ -526,3 +538,25 @@ test("carries a connection both ways, and ends it when the door closes", async (
   become(offline);
   await ended;
 });
+
+test.each(["retry", "disconnect", "close", "unknown_method"])(
+  "a failed phone subscription handles %s",
+  async (action) => {
+    const { phones, become, subscribed, open, world } = await fixture();
+    await phones.prepare();
+    phones.done();
+    become(offline);
+    world.count = 1;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    closing.push(() => vi.useRealTimers());
+    subscribed.mockReturnValueOnce(action === "unknown_method" ? action : "timeout");
+    become({ state: "connected", connection: 2 } as State);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(subscribed).toHaveBeenCalledTimes(2);
+    if (action === "close") phones.close();
+    if (action === "disconnect") become(offline);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(subscribed).toHaveBeenCalledTimes(action === "retry" ? 3 : 2);
+    if (action === "retry") await open();
+  },
+);

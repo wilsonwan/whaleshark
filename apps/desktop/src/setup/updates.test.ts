@@ -26,6 +26,8 @@ class Computer {
   reachable = true;
   handed: { by: string; now: boolean; version: string }[] = [];
   staged = 0;
+  installs = 0;
+  missingStage?: () => void;
   holdProbe = vi.fn<() => Promise<void> | undefined>();
   asked: string[] = [];
 
@@ -63,6 +65,11 @@ class Computer {
     if (script.includes("STEP download")) {
       this.staged += 1;
       return { code: 0, text: "STEP download\nSTAGED /staged\n" };
+    }
+    this.installs++;
+    if (this.missingStage) {
+      this.missingStage();
+      return { code: updateCodes.missingStage, text: "" };
     }
     this.current = "2.0.0";
     return { code: 0, text: "" };
@@ -196,25 +203,26 @@ async function app(
   });
   const updates = new ServerUpdates({ registry, setup, left });
   registry.start();
-  const work = { state: "idle", seq: 1 };
+  const work = { seq: 1 };
   const answered = new WeakSet<object>();
   const activityReplies: { code: string; version: string }[] = [];
   let activity: { busy: boolean } | undefined = idle;
   let setting: boolean | undefined;
+  const sessions = new Map([["session", "idle"]]);
   const entities = () => [
-    {
+    ...Array.from(sessions, ([id, state]) => ({
       kind: "session" as const,
-      id: "session",
+      id,
       seq: work.seq,
       data: {
         agent: "fake",
         project: "p",
         title: "Paint the fence",
-        state: work.state,
+        state,
         created: 1,
         lastActivity: 1,
       },
-    },
+    })),
     {
       kind: "settings" as const,
       id: settingsEntityId,
@@ -271,8 +279,8 @@ async function app(
     connections: () => sockets.length,
     stage: () => registry.list().find((machine) => machine.id === id)?.update,
     press: (...args: unknown[]) => updates.invoke("update", id, ...args),
-    does: (state: "idle" | "working") => {
-      work.state = state;
+    does: (state: "idle" | "working", session = "session") => {
+      sessions.set(session, state);
       work.seq += 1;
       sockets.at(-1)!.send({
         type: "event",
@@ -888,4 +896,143 @@ test.each([
   await one.answers();
   expect((await one.updates.invoke(action, one.id, ...args)).ok).toBe(false);
   expect((await one.updates.invoke(action, "ffffffffffff")).ok).toBe(false);
+});
+
+test("a queued hurry leaves work started after the idle check alone", async () => {
+  const computer = new Computer("1.0.0");
+  computer.update = "aaaaaaaaaaaa person wait 2.0.0";
+  const one = await opened(computer);
+  await one.answers();
+  expect(await stops(one)).toEqual({ ok: true, busy: false });
+  let release!: () => void;
+  const check = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  computer.holdProbe.mockReturnValueOnce(check);
+  await one.pass(10_000);
+  expect(computer.holdProbe).toHaveReturnedWith(check);
+  const pressed = one.updates.invoke("hurryUpdate", one.id, "aaaaaaaaaaaa");
+  one.does("working");
+  release();
+  await one.pass();
+  expect(computer.asked).toEqual([]);
+  expect(await pressed).toMatchObject({ ok: false });
+});
+
+test("an older running server finishes the installed release after work ends", async () => {
+  const computer = new Computer("2.0.0");
+  const one = await opened(computer);
+  await one.answers({ version: "1.0.0" });
+  one.does("working");
+  void one.press();
+  await one.pass();
+  expect(one.stage()).toMatchObject({ state: "waiting", keepOpen: true });
+  one.does("idle");
+  await one.pass(3000);
+  expect(computer.staged).toBe(1);
+  expect(computer.installs).toBe(1);
+});
+
+test("a missing waiting bundle is downloaded again and checks for new work", async () => {
+  const computer = new Computer("1.0.0");
+  computer.canTake = false;
+  const one = await opened(computer);
+  const activity = { busy: true };
+  await one.answers({ tells: activity });
+  void one.press();
+  await one.pass();
+  computer.missingStage = () => {
+    activity.busy = true;
+    if (computer.installs === 2) computer.missingStage = undefined;
+  };
+  activity.busy = false;
+  await one.pass(4000);
+  expect(computer.staged).toBe(2);
+  expect(computer.current).toBe("1.0.0");
+  activity.busy = false;
+  await one.pass(4000);
+  expect(computer.staged).toBe(3);
+  expect(computer.current).toBe("1.0.0");
+  activity.busy = false;
+  await one.pass(4000);
+  expect(computer.current).toBe("2.0.0");
+});
+
+test("a confirmed older protocol can finish a pending restart", async () => {
+  const computer = new Computer("2.0.0");
+  const one = await opened(computer);
+  await one.answers({ version: "1.0.0", protocol: 0 });
+  void one.press("now");
+  await one.pass();
+  expect(computer.installs).toBe(1);
+});
+
+test.each([true, false])(
+  "new terminal work after an idle check blocks a hurry with handover %s",
+  async (canTake) => {
+    const computer = new Computer("1.0.0");
+    computer.canTake = canTake;
+    const one = await opened(computer);
+    const activity = { busy: true };
+    await one.answers({ tells: activity });
+    void one.press();
+    await one.pass();
+    activity.busy = false;
+    expect(await stops(one)).toEqual({ ok: true, busy: false });
+    activity.busy = true;
+    void one.updates.invoke("hurryUpdate", one.id);
+    await one.pass();
+    expect(computer.asked).toEqual([]);
+    expect(computer.installs).toBe(0);
+  },
+);
+
+test("a fresh directory must contain only the sessions confirmed for interruption", async () => {
+  const computer = new Computer("1.0.0");
+  computer.update = "aaaaaaaaaaaa person wait 2.0.0";
+  const one = await opened(computer);
+  await one.answers();
+  one.does("idle", "other");
+  one.does("working");
+  expect(await stops(one)).toEqual({ ok: true, busy: true });
+  one.queued.mockImplementationOnce(() => one.does("working", "other"));
+  const pressed = one.updates.invoke("hurryUpdate", one.id, "aaaaaaaaaaaa");
+  await one.pass();
+  expect(await pressed).toMatchObject({ ok: false });
+  expect(computer.asked).toEqual([]);
+});
+
+test.each(["agent", "queue"])(
+  "new terminal work blocks a hurry after the %s check",
+  async (when) => {
+    const computer = new Computer("1.0.0");
+    computer.update = "aaaaaaaaaaaa person wait 2.0.0";
+    const one = await opened(computer);
+    const activity = { busy: false };
+    await one.answers({ tells: activity });
+    if (when === "agent") one.does("working");
+    expect(await stops(one)).toEqual({ ok: true, busy: when === "agent" });
+    if (when === "agent") activity.busy = true;
+    else
+      one.queued.mockImplementationOnce(() => {
+        activity.busy = true;
+      });
+    const pressed = one.updates.invoke("hurryUpdate", one.id, "aaaaaaaaaaaa");
+    await one.pass();
+    expect(computer.asked).toEqual([]);
+    expect(await pressed).toMatchObject({ ok: false });
+  },
+);
+
+test("a confirmed agent can be interrupted during its own step", async () => {
+  const computer = new Computer("1.0.0");
+  computer.update = "aaaaaaaaaaaa person wait 2.0.0";
+  const one = await opened(computer);
+  await one.answers({ tells: { busy: false, midStep: true } });
+  one.does("working");
+  expect(await stops(one)).toEqual({ ok: true, busy: true });
+  const pressed = one.updates.invoke("hurryUpdate", one.id, "aaaaaaaaaaaa");
+  await one.pass();
+  expect(await pressed).toMatchObject({ ok: true });
+  expect(computer.asked).toEqual(["hurry"]);
 });
