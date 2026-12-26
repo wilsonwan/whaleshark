@@ -9,6 +9,7 @@ import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.setup.UpdateStage
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -23,6 +24,45 @@ import org.robolectric.Shadows.shadowOf
 private val answering = listOf("diagnostics", "record")
 
 class DiagnosticsPageTest : ShellFixture() {
+    @Test
+    fun fiveOlderServersHaveOneWarningAndOneUpdateButton() = runTest {
+        val names = listOf("hub", "mars", "moon", "desk", "shelf")
+        for (name in names) {
+            val panel = ScriptedPanel()
+            panel.updates.stage.value = UpdateStage.Older(asks = false)
+            app.panels[name] = panel
+        }
+        open(*names.map { it to computer().apply { features = emptyList() } }.toTypedArray())
+        compose.onNodeWithText("What was slow or failed on your computers lately.").assertExists()
+        compose
+            .onNodeWithText(
+                "desk, hub, mars, moon and shelf have an older server that cannot report this. Update them."
+            )
+            .assertExists()
+        tag("keep-record").assertIsOn()
+        tap("server-update-all")
+        for (name in names) assertEquals(
+            listOf("update"),
+            (app.panels.getValue(name) as ScriptedPanel).updates.calls,
+        )
+    }
+
+    @Test
+    fun failedUpdatesKeepTheirReasonsAndRetryButtons() = runTest {
+        val names = listOf("mars", "moon")
+        val panels = names.associateWith { ScriptedPanel() }
+        app.panels.putAll(panels)
+        open(*names.map { it to computer().apply { features = emptyList() } }.toTypedArray())
+        for ((name, panel) in panels) panel.updates.stage.value =
+            UpdateStage.Failed("No room on $name.", asks = false)
+        tag("server-update-all").assertDoesNotExist()
+        for ((name, panel) in panels) {
+            compose.onNodeWithText("No room on $name.").assertExists()
+            tag("server-update-$name").assertTextContains("Try again").performClick()
+            assertEquals(listOf("update"), panel.updates.calls)
+        }
+    }
+
     private val now = System.currentTimeMillis()
     private val sample = SampleDiagnostics(now)
 
@@ -116,6 +156,24 @@ class DiagnosticsPageTest : ShellFixture() {
     }
 
     @Test
+    fun aCleanDayCannotClearTheWeekWhileItIsLoading() = runTest {
+        val desk = computer()
+        open("desk" to desk)
+        tap("range-day")
+        flush()
+        tag("nothing-found").assertTextEquals("Nothing failed or was slow in the last 24 hours.")
+        desk.answers("record.report") { sample.report(findings = listOf(sample.failed())) }
+        val held = desk.hold("record.report")
+        tap("range-week")
+        flush()
+        tag("nothing-found").assertDoesNotExist()
+        tag("diagnostics-reading").assertExists()
+        held.complete(Unit)
+        flush()
+        compose.onNodeWithText("Git push failed 6 times").assertExists()
+    }
+
+    @Test
     fun aSlowComputerDoesNotHoldUpTheOthers() = runTest {
         val desk = computer(sample.report(findings = listOf(sample.failed())))
         val shelf = computer()
@@ -139,15 +197,53 @@ class DiagnosticsPageTest : ShellFixture() {
         open("desk" to desk, "old" to old, "away" to away, "bad" to failing, "off" to off)
         away.disconnect(MachineState.Idle)
         flush()
-        fun line(id: String) = tag("diagnostics-without-$id").onChildAt(0)
-        line("old").assertTextEquals("The server on old is too old to say what was slow or failed.")
-        line("away").assertTextEquals("away is not connected.")
-        line("bad").assertTextEquals("bad could not be read. The record is damaged.")
-        line("off").assertTextEquals("The record on off is off.")
+        compose
+            .onNodeWithText("old has an older server that cannot report this. Update it.")
+            .assertExists()
+        compose.onNodeWithText("away is offline and left out.").assertExists()
+        compose.onNodeWithText("bad could not be read. The record is damaged.").assertExists()
+        compose.onNodeWithText("The record is off on off.").assertExists()
         assertEquals(emptyList<Any>(), old.asked())
         assertEquals(emptyList<Any>(), off.asked())
         tag("finding-0").assertExists()
         tag("time-chart").assertExists()
+    }
+
+    @Test
+    fun losingAConnectionClosesTheQuestionAndGroupsTheMissingComputers() = runTest {
+        val desk = computer()
+        val mars = computer()
+        val moon = computer()
+        open("desk" to desk, "mars" to mars, "moon" to moon)
+        tag("keep-record").performScrollTo().performClick()
+        tag("confirm").assertExists()
+        mars.disconnect(MachineState.Idle)
+        moon.disconnect(MachineState.Idle)
+        flush()
+        tag("confirm").assertDoesNotExist()
+        compose.onNodeWithText("mars and moon are offline and left out.").assertExists()
+        for (machine in listOf(desk, mars, moon)) assertTrue(
+            machine.asked("settings.update").isEmpty()
+        )
+    }
+
+    @Test
+    fun identicalReadFailuresShareOneLineBelowTheFindings() = runTest {
+        val desk = computer(sample.report(findings = listOf(sample.failed())))
+        val mars = computer()
+        val moon = computer()
+        for (machine in listOf(mars, moon)) machine.failNext(
+            "record.report",
+            "internal",
+            "The record is damaged.",
+        )
+        open("desk" to desk, "mars" to mars, "moon" to moon)
+        val problem =
+            compose.onNodeWithText("mars and moon could not be read. The record is damaged.")
+        assertTrue(
+            tag("finding-0").fetchSemanticsNode().boundsInRoot.top <
+                problem.fetchSemanticsNode().boundsInRoot.top
+        )
     }
 
     @Test
@@ -169,6 +265,8 @@ class DiagnosticsPageTest : ShellFixture() {
         val desk = computer()
         open("desk" to desk)
         tag("keep-record").performScrollTo().assertIsOn().performClick()
+        compose.onNodeWithText("Turn off recording and delete the record on desk?").assertExists()
+        tap("confirm")
         flush()
         tag("keep-record").assertIsOff()
         assertEquals(
@@ -181,15 +279,58 @@ class DiagnosticsPageTest : ShellFixture() {
     }
 
     @Test
-    fun eachComputerHasASwitchOfItsOwn() = runTest {
+    fun oneQuestionNamesOnlyTheComputersThatCanChange() = runTest {
         val desk = computer()
         val shelf = computer()
-        open("desk" to desk, "shelf" to shelf)
-        tag("keep-record-shelf").performScrollTo().performClick()
+        val away = computer()
+        open("desk" to desk, "shelf" to shelf, "away" to away)
+        away.disconnect(MachineState.Idle)
         flush()
-        assertEquals(emptyList<Any>(), desk.asked("settings.update"))
-        assertEquals(1, shelf.asked("settings.update").size)
-        tag("diagnostics-without-shelf").assertExists()
+        tap("choose-connection")
+        tap("connection-desk")
+        tag("keep-record").performScrollTo().assertIsOn().performClick()
+        compose
+            .onNodeWithText("Turn off recording and delete the record on desk and shelf?")
+            .assertExists()
+        tap("cancel")
+        flush()
+        for (machine in listOf(desk, shelf, away)) assertTrue(
+            machine.asked("settings.update").isEmpty()
+        )
+        tap("keep-record")
+        tap("confirm")
+        flush()
+        for (machine in listOf(desk, shelf)) assertEquals(
+            JsonPrimitive(false),
+            machine.asked("settings.update").single()["keepRecord"],
+        )
+        assertTrue(away.asked("settings.update").isEmpty())
+        compose.onNodeWithText("away is offline and left out.").assertExists()
+    }
+
+    @Test
+    fun mixedRecordsTurnOnTogetherAndHelpOpensOnce() = runTest {
+        val desk = computer()
+        val mars = computer(settings = arrayOf("keepRecord" to JsonPrimitive(false)))
+        val moon = computer(settings = arrayOf("keepRecord" to JsonPrimitive(false)))
+        open("desk" to desk, "mars" to mars, "moon" to moon)
+        compose.onNodeWithText("The record is off on mars and moon.").assertExists()
+        val help = compose.onNodeWithText("No messages, names or code.", substring = true)
+        help.assertDoesNotExist()
+        tag("record-help").performScrollTo().performClick()
+        help.assertExists()
+        tap("record-help")
+        help.assertDoesNotExist()
+        tag("keep-record")
+            .performScrollTo()
+            .assertTextContains("Some records are off. Switch on for all connected computers.")
+            .performClick()
+        flush()
+        for (machine in listOf(desk, mars, moon)) assertEquals(
+            JsonPrimitive(true),
+            machine.asked("settings.update").single()["keepRecord"],
+        )
+        tag("keep-record").assertIsOn()
     }
 
     @Test
@@ -203,7 +344,13 @@ class DiagnosticsPageTest : ShellFixture() {
     @Test
     fun nothingFoundIsNotTheSameAsTooLittleToCompare() = runTest {
         open("desk" to computer())
-        tag("nothing-found").assertTextEquals("Nothing failed or got slower.")
+        tag("nothing-found").assertTextEquals("Nothing failed or was slow in the last 7 days.")
+        tap("range-day")
+        flush()
+        tag("nothing-found").assertTextEquals("Nothing failed or was slow in the last 24 hours.")
+        tap("range-update")
+        flush()
+        tag("nothing-found").assertTextEquals("Nothing failed or was slow since the update.")
     }
 
     @Test
@@ -322,8 +469,15 @@ class DiagnosticsPageTest : ShellFixture() {
     fun theFileHasTheRecordsThatCouldBeReadAndNamesTheOthers() = runTest {
         val desk = computer()
         val shelf = computer()
-        open("desk" to desk, "shelf" to shelf)
+        val moon = computer(settings = arrayOf("keepRecord" to JsonPrimitive(false)))
+        open("desk" to desk, "shelf" to shelf, "moon" to moon)
         shelf.disconnect(MachineState.Idle)
+        flush()
+        tap("range-day")
+        tap("choose-connection")
+        tap("connection-moon")
+        tag("range-day").assertIsSelected()
+        tap("range-week")
         flush()
         tag("record-save").performScrollTo().performClick()
         flush()

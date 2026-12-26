@@ -12,7 +12,7 @@ import { listNames } from "../settings";
 import { closeSettings } from "../shell";
 import { Button } from "../ui/Button";
 import type { Merged } from "./merge";
-import { findingLine } from "./words";
+import { findingLine, rangeNames } from "./words";
 
 const shownAtFirst = 6;
 
@@ -70,7 +70,9 @@ export function Findings({
     <>
       {findings.length === 0 && (
         <p className="px-3.5 text-ui">
-          {tooYoung ? `Nothing failed. ${tooYoung}` : "Nothing failed or got slower."}
+          {tooYoung
+            ? `Nothing failed. ${tooYoung}`
+            : `Nothing failed or was slow ${range === "update" ? "since the update" : "in the last " + rangeNames[range]}.`}
         </p>
       )}
       <ul>
