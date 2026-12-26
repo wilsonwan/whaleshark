@@ -1,3 +1,4 @@
+import { computerUseFeature } from "./computer-use.ts";
 import { otherComputersFeature } from "./computers.ts";
 import { forgeSignInFeature, forgeToolFeature } from "./forge-sign-in.ts";
 import { gitHubRepositoriesFeature } from "./github-repositories.ts";
@@ -158,6 +159,7 @@ export const supportedFeatures: readonly string[] = [
   suggestNameFeature,
   missionsFeature,
   startAnewFeature,
+  computerUseFeature,
 ];
 
 /**
@@ -366,6 +368,7 @@ export const serverFeatures: readonly string[] = [
   suggestNameFeature,
   missionsFeature,
   startAnewFeature,
+  computerUseFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

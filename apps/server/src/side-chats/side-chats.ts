@@ -81,7 +81,7 @@ export interface SideChatsOptions {
   environment: () => Promise<AgentEnvironment>;
   variables: (agent: string) => AgentVariableValues;
   projectVariables: (project: string) => AgentVariableValues;
-  processes: AgentProcessRecorder;
+  processesFor: (session: string) => AgentProcessRecorder;
   rawLog: RawLogWriter;
   clock: SessionClock;
   log: (line: string) => void;
@@ -527,7 +527,7 @@ export class SideChats {
         log: (line) => options.log(live.secrets.scrub(line)),
         clean: new TextCleaner(live.secrets),
         env: { ...inherited, ...variables.env, ...ofProject.env },
-        processes: options.processes,
+        processes: options.processesFor(session.id),
       });
       return releasing(opened, granted.revoke, () => live.secrets.forget(generation));
     } catch (error) {

@@ -2236,6 +2236,7 @@ export function createServerSource(
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
       return call("projects.rename", { id, name: checked.name }, () => undefined);
     },
+    computerUse: () => call("computer.use", {}, (result) => result),
     diagnostics: (params) => call("record.report", params, (result) => result, 90_000),
     exportRecord: (hours) => call("record.export", { hours }, (result) => result, 90_000),
     recordReceiver: () => call("record.receiver", {}, (result) => result),

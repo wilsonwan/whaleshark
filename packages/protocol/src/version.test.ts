@@ -95,6 +95,7 @@ describe("compatibility", () => {
       "suggest-name",
       "missions",
       "start-anew",
+      "computer-use",
     ]);
   });
 

@@ -556,3 +556,13 @@ test("a long conversation is said to cost more only where the copy reads it anew
   expect(await cost(true, 20_000)).toBe(false);
   expect(await cost()).toBe(false);
 });
+
+test("a side chat's process counts for the session it came from", async () => {
+  const { agent, ask, open, session } = setup();
+  const id = await session();
+  await open(id);
+  const recorder = agent.last().options.processes;
+  recorder.add(process.pid);
+  expect((await ask("computer.use", {})).sessions).toMatchObject([{ session: id }]);
+  recorder.remove(process.pid);
+});

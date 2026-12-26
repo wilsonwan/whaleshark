@@ -1,3 +1,4 @@
+import { computerWarning } from "./computer-use";
 import { Shuffle } from "lucide-react";
 import { ConnectionNotice, directorySummary, machineSummary, type Summary } from "../connection";
 import { ready, useSource, useSourceState } from "../sessions";
@@ -83,11 +84,17 @@ export function MachineChoice({
   onChoose: (id: string) => void;
 }) {
   const source = useSource();
+  const machines = useSourceState()?.machines;
   const options = useMachineOptions((id, name, summary) =>
     compact
       ? { value: id, label: name, icon: icon(id), disabled: summary.tone !== "connected" }
       : { value: id, label: name, icon: icon(id), detail: summary.text },
-  );
+  ).map((option) => ({
+    ...option,
+    warning: compact
+      ? computerWarning(machines?.find((row) => row.id === option.value)?.connection)
+      : undefined,
+  }));
   const selected = options.find((option) => option.value === source.machineId);
   if (!source.forMachine) return null;
   return (

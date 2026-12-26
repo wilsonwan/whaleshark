@@ -129,6 +129,7 @@ internal fun ConnectionChip(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     all: (() -> Unit)? = null,
+    showUse: Boolean = false,
     choose: (String) -> Unit,
 ) {
     if (machines.size < 2) return
@@ -168,6 +169,7 @@ internal fun ConnectionChip(
                         open = false
                         choose(machine.entry.id)
                     }
+                    if (showUse) UseWarning(machine)
                 }
             }
         }

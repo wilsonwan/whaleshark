@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { errorCode, type EventData, type EventName } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { computerReader } from "../computer-use.ts";
 import type { Transfers } from "../connection.ts";
 import { systemSessionClock } from "../timeline.ts";
 import { endProcessesWith, processesWith } from "../test-processes.ts";
@@ -547,4 +548,34 @@ describe("the limits of the terminal host", () => {
       "The terminal host did not answer within 0.5 seconds of its start, so it was ended",
     );
   });
+});
+
+test("an adopted shell without a reported pid is identified by its terminal marker", async () => {
+  const first = start();
+  const terminal = await first.create({ session: "s1" }, { cols: 80, rows: 24 }, "user");
+  const [pid] = processesWith("WHALESHARK_TERMINAL=" + terminal.id + "\0");
+  expect(pid).toBeDefined();
+  first.stop();
+  const probe = HostConnection.probe.bind(HostConnection);
+  const spy = vi.spyOn(HostConnection, "probe").mockImplementation((path, events, ...args) =>
+    probe(
+      path,
+      {
+        ...events,
+        hello(hello, connection) {
+          for (const row of hello.terminals) delete row.shellPid;
+          events.hello(hello, connection);
+        },
+      },
+      ...args,
+    ),
+  );
+  try {
+    const next = start(join(root, "bin", "test-shell"));
+    await next.settled();
+    const sample = computerReader(root, () => next.sessionShells());
+    expect((await sample()).sessions).toMatchObject([{ session: "s1" }]);
+  } finally {
+    spy.mockRestore();
+  }
 });

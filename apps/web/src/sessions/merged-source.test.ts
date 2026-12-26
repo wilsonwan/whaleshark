@@ -1298,3 +1298,15 @@ test("MCP discovery uses the selected live link and local project id, even with 
   expect((await view.importMcp!(target, ["a"])).ok).toBe(false);
   expect(a.waiting()).toEqual([]);
 });
+
+test("computer use belongs to the requested computer even with the same session id elsewhere", async () => {
+  const { source, parts } = await mock();
+  const localRead = vi.spyOn(parts[0]!, "computerUse");
+  parts[1]!.computerUse = async () =>
+    ok({ sessions: [{ session: raw, bytes: 50 }], other: {}, lowMemory: false, lowDisk: false });
+  expect(await source.forMachine(forgeId).computerUse()).toMatchObject({
+    ok: true,
+    value: { sessions: [{ session: key, bytes: 50 }] },
+  });
+  expect(localRead).not.toHaveBeenCalled();
+});

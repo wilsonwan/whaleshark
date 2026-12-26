@@ -119,6 +119,15 @@ test("the fake reaches each offered server in its worktree and credentials stay 
     expect(JSON.stringify(docs.received).includes(token)).toBe(false);
     const pids = readdirSync(join(dataDir, agentRecordsFolder));
     expect(pids).toHaveLength(3);
+    const usage = await client.client.call("computer.use", {});
+    const resident = pids.map(
+      (pid) =>
+        Number(readFileSync("/proc/" + pid + "/status", "utf8").match(/^VmRSS:\s+(\d+)/m)?.[1]) *
+        1024,
+    );
+    expect(usage.sessions.find((row) => row.session === session.id)?.bytes).toBeGreaterThan(
+      Math.max(...resident),
+    );
     for (const pid of pids) {
       for (const file of ["cmdline", "environ"])
         expect(readFileSync("/proc/" + pid + "/" + file).includes(header)).toBe(false);

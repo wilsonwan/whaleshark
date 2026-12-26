@@ -93,13 +93,18 @@ export function Select<Value extends string>({
                     aria-label={item?.accessibleName}
                     title={item?.detail ?? label(key)}
                     className={cx(
-                      "flex h-9 items-center gap-2 rounded-row px-2.5 outline-none data-highlighted:bg-hover",
+                      "flex min-h-9 items-center gap-2 rounded-row px-2.5 outline-none data-highlighted:bg-hover",
                       disabledLook,
                     )}
                   >
                     <LeadIcon icon={item?.icon} />
                     <span className="min-w-0 flex-1 truncate">
                       <Revealed text={label(key)} />
+                      {item?.warning && (
+                        <span className="block text-small whitespace-normal text-appr-badge-fg">
+                          {item.warning}
+                        </span>
+                      )}
                     </span>
                     <Combobox.ItemIndicator>
                       <Check className="size-3.5" />

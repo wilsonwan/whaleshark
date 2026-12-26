@@ -22,6 +22,7 @@ internal val announcedFeatures =
         "automation-notifications",
         "missions",
         "start-anew",
+        "computer-use",
         "guests",
         "guest-notices",
         "guest-loans",

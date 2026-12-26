@@ -176,13 +176,13 @@ beforeEach(async () => {
     folder: () => working(),
     notice: (_, text) => notices.push(text),
     trusted: () => trusted,
-    processes: {
+    processesFor: () => ({
       add: (pid) => {
         started.push(pid);
         if (!record) throw new Error(secret);
       },
       remove: (pid) => removed.push(pid),
-    },
+    }),
   });
   tools = grant();
 });
