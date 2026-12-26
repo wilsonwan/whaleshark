@@ -223,7 +223,8 @@ private fun MoveOptions(
     val unsent =
         listOfNotNull(
                 "Waiting messages move on hold.".takeIf { (row.session.queue?.count ?: 0) > 0 },
-                "Draft text follows on this phone. Attachments stay here.".takeUnless { draft.empty },
+                "Draft text follows on this phone. Attachments stay here."
+                    .takeUnless { draft.empty },
             )
             .joinToString(" ")
     if (unsent.isNotEmpty()) Text(unsent)
