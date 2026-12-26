@@ -297,6 +297,7 @@ object SettingNames {
                 "sidebar.sort",
                 "sidebar.foldAfter",
                 "sidebar.needsYouFirst",
+                "composer.returnKey",
                 "session.summary",
                 "forge.pullRequests",
                 "forge.issues",
