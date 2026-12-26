@@ -1,5 +1,5 @@
 import { submitOnReturn, useReturnStartsLine } from "./return-key";
-import { type SubagentWord } from "@whaleshark/protocol";
+import { type SubagentWord, maxMessageLength } from "@whaleshark/protocol";
 import { GripVertical, X } from "lucide-react";
 import { useSyncExternalStore, useId, useLayoutEffect, useRef, useState } from "react";
 import { OriginLine, useOrigin, type AgentCapabilities, type QueueEntry } from "../sessions";
@@ -201,11 +201,11 @@ export function EditedRow({
 }) {
   const startsLine = useReturnStartsLine();
   const field = useRef<HTMLTextAreaElement>(null);
-  const { text, chips: files } = useSyncExternalStore(draft.subscribe, draft.read);
+  const { text, chips: files, failure } = useSyncExternalStore(draft.subscribe, draft.read);
   useLayoutEffect(() => () => draft.dropUploads(), [draft]);
   const [saving, setSaving] = useState(false);
   const change = (text: string) => {
-    draft.update({ text });
+    draft.update({ text, failure: null });
     onChange?.();
   };
   const paste = usePaste(field, draft, capabilities, text, change, saving);
@@ -230,6 +230,7 @@ export function EditedRow({
     <li data-entry={entry.id} className="flex shrink-0 flex-col gap-1 py-1 text-small">
       <textarea
         ref={field}
+        maxLength={maxMessageLength * 2}
         aria-label="Edit the waiting message"
         rows={1}
         value={text}
@@ -248,10 +249,12 @@ export function EditedRow({
         }}
         className="max-h-40 w-full resize-none overflow-y-auto rounded-row bg-fill px-2 py-1 text-primary outline-none"
       />
+      {failure && <span role="alert">{failure}</span>}
       <AttachmentChips
         chips={files}
         disabled={saving}
         putIn={paste.putIn}
+        retry={paste.retry}
         remove={(chip) => draft.remove(chip)}
       />
       <div className="flex justify-end gap-1">

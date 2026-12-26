@@ -24,19 +24,31 @@ internal data class SavedFile(
     val attachment: Attachment,
     val since: Long,
     val again: Boolean = false,
+    val pasted: String? = null,
 )
 
 internal data class SavedText(
     val text: String,
     val files: List<SavedFile>,
     val excerpts: List<Excerpt> = emptyList(),
+    val pending: List<String> = emptyList(),
 ) {
-    fun draft() = Draft(text, chips = files.map(::UploadChip), excerpts = excerpts)
+    fun draft(queued: Boolean = false) =
+        Draft(
+            text,
+            chips =
+                files.map {
+                    if (queued && it.pasted == null) UploadChip(it.attachment) else UploadChip(it)
+                } + pending.map(::UploadChip),
+            excerpts = excerpts,
+        )
 
     /** With every key in it masked, as nothing else is written to the phone. */
     fun masked() =
         copy(
             text = hideKeys(text),
+            pending = pending.map(::hideKeys),
+            files = files.map { it.copy(pasted = it.pasted?.let(::hideKeys)) },
             excerpts = excerpts.map { it.copy(text = hideKeys(it.text)) },
         )
 }
@@ -53,6 +65,7 @@ internal data class SavedDraft(
     /** The queued message that this one replaces, or null. */
     val edits: String? = null,
     val excerpts: List<Excerpt> = emptyList(),
+    val pending: List<String> = emptyList(),
     /** What stood in the box before the edit, or null. */
     val aside: SavedText? = null,
     /** The sent message that this one replaces, or null. */
@@ -61,7 +74,7 @@ internal data class SavedDraft(
 ) {
     /** Whether the box has nothing. */
     val empty
-        get() = text.isEmpty() && files.isEmpty() && excerpts.isEmpty()
+        get() = text.isEmpty() && files.isEmpty() && excerpts.isEmpty() && pending.isEmpty()
 }
 
 internal fun draftFileName(key: DraftKey) =
@@ -100,10 +113,10 @@ internal class DraftFiles(folder: () -> File) {
     /** Saves [draft] with every key in it masked. */
     fun write(draft: SavedDraft) {
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("No folder for the drafts.")
-        val (text, _, excerpts) = SavedText(draft.text, draft.files, draft.excerpts).masked()
+        val original = SavedText(draft.text, draft.files, draft.excerpts, draft.pending)
+        val masked = original.masked()
         val aside = draft.aside?.masked()
-        val hidden =
-            draft.hidden || text != draft.text || excerpts != draft.excerpts || aside != draft.aside
+        val hidden = draft.hidden || masked != original || aside != draft.aside
         val kept =
             draft.kept.map {
                 val masked = it.body.masked()
@@ -111,9 +124,11 @@ internal class DraftFiles(folder: () -> File) {
             }
         val saved =
             draft.copy(
-                text = text,
+                text = masked.text,
+                files = masked.files,
+                pending = masked.pending,
                 hidden = hidden,
-                excerpts = excerpts,
+                excerpts = masked.excerpts,
                 aside = aside,
                 kept = kept,
             )
@@ -149,6 +164,7 @@ internal class DraftFiles(folder: () -> File) {
                     put("hidden", message.hidden)
                 }
             }
+        putPending(draft.pending)
         draft.aside?.let { put("aside", it.encode()) }
     }
 
@@ -166,6 +182,7 @@ internal class DraftFiles(folder: () -> File) {
                 row.needed("hidden").toBooleanStrict(),
                 row["edits"]?.jsonPrimitive?.contentOrNull,
                 excerpts(row),
+                pending(row),
                 row["aside"]?.jsonObject?.let(::savedText),
                 row["replaces"]?.jsonPrimitive?.contentOrNull,
                 row["kept"]?.jsonArray.orEmpty().map {
@@ -190,7 +207,7 @@ private fun encodeExcerpts(excerpts: List<Excerpt>) = buildJsonArray {
 }
 
 private fun encodeFiles(files: List<SavedFile>) = buildJsonArray {
-    for ((attachment, since, again) in files) addJsonObject {
+    for ((attachment, since, again, pasted) in files) addJsonObject {
         put("id", attachment.id)
         put("kind", attachment.kind.name)
         put("name", attachment.name)
@@ -199,6 +216,7 @@ private fun encodeFiles(files: List<SavedFile>) = buildJsonArray {
         put("durationMs", attachment.durationMs)
         put("since", since)
         put("again", again)
+        pasted?.let { put("pasted", it) }
     }
 }
 
@@ -222,6 +240,7 @@ private fun files(row: JsonObject) =
             attachment,
             file.needed("since").toLong(),
             file["again"]?.jsonPrimitive?.booleanOrNull == true,
+            file.text("pasted"),
         )
     }
 
@@ -239,9 +258,18 @@ internal fun SavedText.encode() = buildJsonObject {
     put("text", text)
     put("excerpts", encodeExcerpts(excerpts))
     put("files", encodeFiles(files))
+    putPending(pending)
 }
 
-internal fun savedText(row: JsonObject) = SavedText(row.needed("text"), files(row), excerpts(row))
+private fun JsonObjectBuilder.putPending(pending: List<String>) {
+    if (pending.isNotEmpty()) put("pending", JsonArray(pending.map { JsonPrimitive(it) }))
+}
+
+private fun pending(row: JsonObject) =
+    row["pending"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
+
+internal fun savedText(row: JsonObject) =
+    SavedText(row.needed("text"), files(row), excerpts(row), pending(row))
 
 /** Leaves the old file whole when the new one cannot be written. */
 internal fun File.writeAtOnce(text: String) {

@@ -41,7 +41,17 @@ import { needing, openItem, project, session } from "../test/sessions";
 import { agentItem, userItem } from "../test/timeline";
 import { hoverForTooltip } from "../test/tooltip";
 import { removePrompt, savedPrompts, savePrompt } from "./saved-prompts";
-import { changeLeftText, getDraft, sessionDraft, uploaded, unsavedText } from "./drafts";
+import { mostSavedCharacters } from "./draft-store";
+import {
+  changeLeftText,
+  getDraft,
+  draftFor,
+  setDraft,
+  resetDrafts,
+  sessionDraft,
+  uploaded,
+  unsavedText,
+} from "./drafts";
 import { focusComposer, registerComposer, resetComposerFocus } from "./focus";
 import { fullTextLimit, rowTextLimit } from "./WaitingRow";
 import { waitingLine } from "./WaitingMessages";
@@ -1262,6 +1272,36 @@ describe("attachments", () => {
   const enter = () => fireEvent.keyDown(messageField(), { key: "Enter" });
   const announcements = (message: string) =>
     screen.getAllByText(message).filter((element) => element.closest('[aria-live="polite"]'));
+
+  test("a paste that cannot fit leaves other saved drafts alone", async () => {
+    startTwo();
+    await openSession();
+    setDraft("b", "second");
+    setDraft("c", "third");
+    pasteText(field(), "x".repeat(mostSavedCharacters + 100_000));
+    await chip(/Pasted text.*ready/);
+    fireEvent.click(control("Pasted text"));
+    fireEvent.click(control("Put in the message"));
+    expect(field().value).toBe("");
+    expect(button("Pasted text")).toBeTruthy();
+    expect(screen.getByText(/too long/)).toBeTruthy();
+    act(() => {
+      draftFor("a", "local").update({ text: "", chips: [] });
+      resetDrafts();
+    });
+    expect(["b", "c"].map((id) => draftFor(id, "local").read().text)).toEqual(["second", "third"]);
+  });
+
+  test("a refused paste that cannot fit keeps the message and the paste", async () => {
+    const { source } = startTwo();
+    vi.spyOn(source, "upload").mockResolvedValue(failed("Full"));
+    await openSession();
+    fireEvent.change(field(), { target: { value: "a" } });
+    pasteText(field(), "x".repeat(field().maxLength));
+    await chip(/Pasted text.*failed/);
+    expect(field().value).toBe("a");
+    expect(screen.getByText(/too long/)).toBeTruthy();
+  });
 
   test("a large paste uploads UTF-8, opens and replaces the current selection without sending the file", async () => {
     const { source, user } = startTwo();

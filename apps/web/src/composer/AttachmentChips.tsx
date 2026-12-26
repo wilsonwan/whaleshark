@@ -69,7 +69,13 @@ function AttachmentChip({
             description={size}
             footer={
               putIn && (
-                <Button disabled={disabled} onClick={() => putIn(chip)}>
+                <Button
+                  disabled={disabled}
+                  onClick={() => {
+                    setOpen(false);
+                    putIn(chip);
+                  }}
+                >
                   Put in the message
                 </Button>
               )
@@ -114,7 +120,7 @@ function AttachmentChip({
           </Tooltip>
         </>
       )}
-      {state === "failed" && chip.clip && (
+      {((state === "failed" && (chip.clip || paste)) || (state === "gone" && paste)) && (
         <IconButton
           label="Try again"
           icon={<RotateCw />}

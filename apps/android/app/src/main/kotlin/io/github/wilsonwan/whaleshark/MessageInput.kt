@@ -311,11 +311,7 @@ internal class MessageInput(
                 text.lineSequence().take(81).count() <= 80
         )
             return false
-        val bytes = text.encodeToByteArray()
-        val file =
-            PickedFile("Pasted text.txt", bytes.size.toLong(), false, pasted = text) {
-                bytes.inputStream()
-            }
+        val file = pastedFile(text)
         if (UploadChip(file).rejection(draft.chips, shown.agent) != null) return false
         attach(shown, listOf(file), emptyList())
         return draft.chips.size > shown.draft.chips.size

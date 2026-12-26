@@ -79,7 +79,7 @@ export function HeldMessages({
   }, [edited]);
 
   const loseEdit = (why: KeptWhy) => {
-    if (editing) keepEdit(draft, editing.draft, editing.message.text, why);
+    if (editing) keepEdit(draft, editing.draft, editing.message.text, why, editing.message.files);
     setEditing(undefined);
     setFailure(null);
   };
@@ -173,7 +173,10 @@ export function HeldMessages({
                   className="flex min-h-7 min-w-0 flex-1 cursor-text items-center rounded-row text-left"
                   onClick={() => {
                     if (editing) loseEdit({ failure: unsavedText });
-                    setEditing({ message: mine, draft: editDraft(mine.text, mine.files) });
+                    setEditing({
+                      message: mine,
+                      draft: editDraft(mine.text, mine.files, mine.excerpts),
+                    });
                   }}
                 >
                   {text}
