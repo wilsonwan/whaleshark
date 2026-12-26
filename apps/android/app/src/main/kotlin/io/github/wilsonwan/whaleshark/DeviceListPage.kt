@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,6 +58,7 @@ import io.github.wilsonwan.whaleshark.protocol.DeviceState
 import io.github.wilsonwan.whaleshark.protocol.DeviceTools
 import io.github.wilsonwan.whaleshark.protocol.DeviceUse
 import io.github.wilsonwan.whaleshark.protocol.EmulatorFailure
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
@@ -87,6 +89,7 @@ internal fun DeviceListPage(
     session: String,
     computer: String,
     connection: Connected?,
+    openSession: Boolean,
     beside: Boolean,
     userOf: @Composable (DeviceUse) -> DeviceUser,
     back: () -> Unit,
@@ -113,9 +116,10 @@ internal fun DeviceListPage(
     ) {
         val nothing = list.nothing(name)
         val setup = list?.setup
-        if (setup != null && list.tools == DeviceTools.MISSING)
+        val desktops = openSession && book.desktops(connection)
+        if (!desktops && setup != null && list.tools == DeviceTools.MISSING)
             NoTools(book.machine, setup, name, connection)
-        else if (nothing != null)
+        else if (!desktops && nothing != null)
             Quiet(LineIcons.smartphone, nothing, Modifier.weight(1f)) {
                 if (takesPhones) Action(CONNECT_PHONE, "connect-phone", onClick = connectPhone)
             }
@@ -123,9 +127,11 @@ internal fun DeviceListPage(
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp)
             ) {
+                if (desktops && connection != null)
+                    DesktopChoice(book, connection, session, list, choose)
                 val emulators = list.emulators
                 emulators?.problem?.let { EmulatorsProblem(it, name) }
-                for (device in list.devices) key(device.id) {
+                for (device in list.devices.filter { it.kind != DeviceKind.DESKTOP }) key(device.id) {
                     val open = { choose(device.id) }.takeIf { device in ready }
                     DeviceRow(book, device, live, session, userOf, open)
                 }
@@ -491,4 +497,52 @@ internal fun Problem(desk: EmulatorDesk, id: String) {
         color = MaterialTheme.colorScheme.error,
         style = MaterialTheme.typography.bodyMedium,
     )
+}
+
+@Composable
+private fun DesktopChoice(
+    book: DeviceBook,
+    connection: Connected,
+    session: String,
+    list: DeviceList,
+    choose: (String) -> Unit,
+) {
+    val desktop = list.devices.find { it.kind == DeviceKind.DESKTOP && it.session == session }
+    var starting by remember(session, connection) { mutableStateOf(false) }
+    var problem by remember(session, connection) { mutableStateOf<String?>(null) }
+    LaunchedEffect(starting, session, connection) {
+        if (!starting) return@LaunchedEffect
+        when (val result = book.machine.actions.devices.desktop(connection, session)) {
+            is SessionResult.Success -> book.awaited[session] = result.value
+            is SessionResult.Failure -> problem = result.message
+        }
+        starting = false
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        val setup = list.desktopSetup
+        if (desktop == null && setup != null) {
+            Text("The desktop needs ${setup.missing.joinToString(", ")}.")
+            setup.command?.let { command ->
+                androidx.compose.foundation.text.selection.SelectionContainer { Text(command) }
+            }
+        }
+        problem?.let { Text(it.marked(), Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+        Action(
+            when {
+                starting -> "Starting desktop…"
+                desktop != null -> "Watch desktop"
+                else -> "Start desktop"
+            },
+            if (desktop == null) "start-desktop" else "device-${desktop.id}",
+            Modifier.fillMaxWidth(),
+            enabled = !starting,
+            icon = LineIcons.monitor,
+        ) {
+            if (desktop != null) choose(desktop.id)
+            else {
+                problem = null
+                starting = true
+            }
+        }
+    }
 }

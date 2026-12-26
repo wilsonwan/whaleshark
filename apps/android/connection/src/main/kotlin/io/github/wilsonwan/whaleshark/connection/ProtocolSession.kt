@@ -29,6 +29,7 @@ import io.github.wilsonwan.whaleshark.protocol.DEVICE_PAIR
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_PHONES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_START
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_TOOLS
+import io.github.wilsonwan.whaleshark.protocol.AGENT_DESKTOPS
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
 import io.github.wilsonwan.whaleshark.protocol.DIAGNOSTICS_FEATURE
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
@@ -270,6 +271,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         DEVICES,
         DEVICE_INPUT,
         DEVICE_USE,
+        AGENT_DESKTOPS,
         BUILDS,
         BUILD_FILES,
         PROOFS,

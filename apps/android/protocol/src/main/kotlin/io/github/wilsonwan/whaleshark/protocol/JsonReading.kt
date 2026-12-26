@@ -102,6 +102,12 @@ internal class Fields(val json: JsonObject, val path: String) {
     fun without(vararg keys: String) = JsonObject(json - keys.toSet())
 }
 
+internal fun Fields.texts(key: String, count: Int, max: Int): List<String> {
+    val values = array(key)
+    if (values.size > count) invalid(at(key), "unexpected number of entries")
+    return values.mapIndexed { i, value -> readText(value, "${at(key)}[$i]", max) }
+}
+
 internal fun readObject(value: JsonElement, path: String): JsonObject =
     value as? JsonObject ?: invalid(path, "expected an object")
 

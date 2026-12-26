@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_INPUT
@@ -64,6 +65,7 @@ private val Device.system
                 when (platform) {
                     DevicePlatform.ANDROID -> "Android"
                     DevicePlatform.IOS -> "iOS"
+                    DevicePlatform.LINUX -> "Linux"
                 },
                 version?.marked(),
             )
@@ -109,7 +111,6 @@ internal fun DeviceRoute(
         returning = null
     }
     var fromList by rememberSaveable(id) { mutableStateOf(false) }
-    val connection = sessions.link.state.collectAsState().value as? Connected
     val device = book.shown[id] ?: returning
     val toList = {
         fromList = false
@@ -118,12 +119,14 @@ internal fun DeviceRoute(
     }
     val leave = if (fromList && device != null) toList else back
     BackHandler(active && (beside || fromList), leave)
-    if (device == null)
+    if (device == null) {
+        val session = machine.directory().session(id)?.data as? EntityData.Session
         DeviceListPage(
             book,
             id,
             sessions.name,
-            connection,
+            sessions.link.state.collectAsState().value as? Connected,
+            session != null && session.archivedAt == null,
             beside,
             { machine.userOf(it, id) },
             back,
@@ -131,24 +134,32 @@ internal fun DeviceRoute(
             fromList = true
             book.show(id, it)
         }
-    else
+    } else
         key(sessions, device) {
-            DevicePage(
-                sessions,
-                device,
-                machine.directory().session(id)?.data as? EntityData.Session,
-                { machine.userOf(it, id) },
-                id,
-                connection,
-                active,
-                beside,
-                toList.takeIf {
-                    book.list?.emulators != null ||
-                        book.takesPhones(connection) ||
-                        book.list?.devices.orEmpty().any { it.id != device }
-                },
-                leave,
-            )
+            @Composable
+            fun Screen() {
+                val current = sessions.link.state.collectAsState().value as? Connected
+                val row = machine.directory().session(id)?.data as? EntityData.Session
+                DevicePage(
+                    sessions,
+                    device,
+                    row,
+                    { machine.userOf(it, id) },
+                    id,
+                    current,
+                    active,
+                    beside,
+                    toList.takeIf {
+                        book.desktops(current) && row != null && row.archivedAt == null ||
+                            book.list?.emulators != null ||
+                            book.takesPhones(current) ||
+                            book.list?.devices.orEmpty().any { it.id != device }
+                    },
+                    leave,
+                )
+            }
+            if (!book.isDesktop(device)) Screen()
+            else if (active) OverWindow(alone = true) { Screen() }
         }
 }
 
@@ -183,8 +194,13 @@ private fun DevicePage(
     val device = sessions.devices.find(id)
     val name = sessions.devices.name(id).marked()
     val computer = sessions.name.marked()
-    val ready = sessions.devices.ready(connection).any { it.id == id }
+    val desktop = sessions.devices.isDesktop(id)
+    val ended = session == null || session.archivedAt != null
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val resumed = lifecycle.currentStateAsState().value == Lifecycle.State.RESUMED
+    val ready =
+        sessions.devices.ready(connection).any { it.id == id } &&
+            (!desktop || !ended && resumed && device?.session == sessionId)
     if (active && ready && connection != null)
         LaunchedEffect(shown, connection, lifecycle, shown.attempt) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { shown.follow(connection) }
@@ -195,26 +211,50 @@ private fun DevicePage(
             connection != null &&
             DEVICE_INPUT in connection.features &&
             shown.failure == null &&
-            shown.still == null &&
+            (if (desktop) active && shown.still != null else shown.still == null) &&
             shown.size != null
-    LaunchedEffect(takes) { if (!takes) sessions.devices.letGo(id) }
+    LaunchedEffect(takes) {
+        if (!takes && sessions.devices.taken == id) {
+            if (desktop) sessions.devices.giveBack(id, connection)
+            else sessions.devices.letGo(id)
+        }
+    }
     val use = device?.use
     val held = takes && sessions.devices.taken == id
     val newest by rememberUpdatedState(connection)
-    val typing = remember(shown) { DeviceTyping(shown::act) }
+    val typing = remember(shown, desktop, held) {
+        DeviceTyping(if (desktop) HeldKeys() else null, shown::act)
+    }
     val hold =
         if (!takes) null
         else
-            remember(shown, held, use != null) {
+            remember(shown, held, desktop || use != null) {
                 DeviceHold(
                     held,
-                    hasAgent = use != null,
+                    hasAgent = desktop || use != null,
                     take = { sessions.devices.take(id) },
                     giveBack = { sessions.devices.giveBack(id, newest) },
                     typing,
                 )
             }
     BackHandler(active && held) { sessions.devices.giveBack(id, newest) }
+    if (desktop) {
+        DesktopScreen(
+            shown,
+            name,
+            hold,
+            when {
+                connection == null -> "Lost connection to $computer. Reconnecting…"
+                ended -> "This session has ended."
+                !sessions.devices.isLive(connection) -> "Connecting…"
+                else -> null
+            },
+            device == null || shown.gone,
+            toList,
+            back,
+        )
+        return
+    }
     val awake = if (active && ready && (works || held)) Modifier.keepScreenOn() else Modifier
     val size = shown.size
     val sideways = size != null && size.width > size.height

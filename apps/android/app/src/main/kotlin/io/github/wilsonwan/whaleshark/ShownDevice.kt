@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.DeviceAnswers
 import io.github.wilsonwan.whaleshark.protocol.DeviceChange
+import io.github.wilsonwan.whaleshark.protocol.DeviceEnding
 import io.github.wilsonwan.whaleshark.protocol.DeviceImage
 import io.github.wilsonwan.whaleshark.protocol.DeviceImages
 import io.github.wilsonwan.whaleshark.protocol.DeviceQuality
@@ -61,6 +62,9 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
     var showing by mutableStateOf(false)
         private set
 
+    var gone by mutableStateOf(false)
+        private set
+
     /** Why there is no picture, and none comes until [retry]. */
     var failure by mutableStateOf<String?>(null)
         private set
@@ -83,6 +87,7 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
         REFUSED,
     }
 
+    private val desktop = machine.devices.isDesktop(id)
     private val calls = machine.actions.devices
     private val best = MutableStateFlow(DeviceQuality.HIGH)
     private val quality: Flow<DeviceQuality> =
@@ -133,7 +138,12 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
             val current = streaming?.takeIf { it.isActive && followed === connection }
             (current ?: start(connection)).join()
         } finally {
-            if (--followers == 0)
+            if (--followers == 0 && desktop) {
+                streaming?.cancel()
+                still = null
+                showing = false
+                if (machine.devices.taken == id) machine.devices.giveBack(id, connection)
+            } else if (followers == 0)
                 leaving =
                     machine.scope.launch {
                         delay(lingering)
@@ -148,6 +158,7 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
     private fun start(connection: Connected): Job {
         val before = streaming
         failure = null
+        gone = false
         troubles.clear()
         best.value = DeviceQuality.HIGH
         followed = connection
@@ -198,8 +209,10 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
             launch(start = CoroutineStart.UNDISPATCHED) {
                 machine.link.events.collect {
                     val change = readDeviceChange(it)
-                    if (change is DeviceChange.Ended && change.transfer == transfer)
-                        end.complete(End.STOPPED)
+                    if (change is DeviceChange.Ended && change.transfer == transfer) {
+                        gone = desktop && change.ending == DeviceEnding.GONE
+                        end.complete(if (gone) End.REFUSED else End.STOPPED)
+                    }
                 }
             }
             try {
@@ -234,6 +247,10 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
                 }
             } finally {
                 input = null
+                if (desktop) {
+                    still = null
+                    showing = false
+                }
                 coroutineContext.cancelChildren()
                 machine.scope.launch { calls.detach(connection, transfer) }
             }
