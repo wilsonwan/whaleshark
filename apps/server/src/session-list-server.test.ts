@@ -243,7 +243,7 @@ describe("across restarts", () => {
     const before = await read(client, kept);
     server.child.kill("SIGKILL");
     await withTimeout(server.exited, 10_000, "the server to exit");
-    const db = new DatabaseSync(join(dataDir, "server.db"));
+    const db = new DatabaseSync(join(dataDir, "server.db"), { timeout: 5000 });
     try {
       expect(
         db

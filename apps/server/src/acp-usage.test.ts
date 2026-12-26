@@ -230,7 +230,7 @@ test("cost survives a restart, trimming and a missing boundary", async () => {
   ).toMatchObject([{ session, reportedCostMicros: 300000, turns: 1 }]);
   if (running) await stop(running);
   running = undefined;
-  const db = new DatabaseSync(join(dataDir, "server.db"));
+  const db = new DatabaseSync(join(dataDir, "server.db"), { timeout: 5000 });
   try {
     db.exec("DELETE FROM usage");
   } finally {
