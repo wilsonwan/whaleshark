@@ -9,7 +9,10 @@ const fence = /^---[ \t]*$/;
 const field = /^([\w-]+):(?:[ \t]+(.*))?$/;
 const block = /^[|>][-+\d]*(?:[ \t]+#.*)?$/;
 
-function unquoted(text: string): string {
+const quotedWithComment = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')[ \t]+#/;
+
+function unquoted(value: string): string {
+  const text = quotedWithComment.exec(value)?.[1] ?? value;
   if (/^".*"$/s.test(text)) {
     try {
       return JSON.parse(text) as string;
@@ -32,8 +35,10 @@ export function readSkillFile(text: string): SkillFile {
       if (name === undefined || fields.has(name)) return;
       const [first = "", ...rest] = value;
       const more = rest.map((line) => line.trim()).filter(Boolean);
-      const words = block.test(first) ? more : [first, ...more];
-      fields.set(name, unquoted(words.join(" ").trim()));
+      fields.set(
+        name,
+        block.test(first) ? more.join(" ") : unquoted([first, ...more].join(" ").trim()),
+      );
     };
     for (const line of lines.slice(1)) {
       if (fence.test(line)) break;

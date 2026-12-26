@@ -104,7 +104,9 @@ export function createPlayer(options: PlayerOptions) {
     stopReading = undefined;
     output?.close();
     output = null;
-    options.speech()?.cancel();
+    const speech = options.speech();
+    speech?.cancel();
+    speech?.resume();
     set({ ...idle, speed: state.speed, failure, target: failure ? state.target : null });
     ended?.(failure ? { failure } : completed ? "done" : "stopped");
   }

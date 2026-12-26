@@ -308,3 +308,17 @@ test("without hub-devices a refused hub change shows the usual message and is no
   expect(screen.getByText("The server there has no room for 1 of your settings")).toBeTruthy();
   expect(sent(server)).toEqual([]);
 });
+
+test("a theme change still goes out after correcting the clock while connected", async () => {
+  vi.setSystemTime(now + 3 * 86_400_000);
+  const server = await connect([]);
+  writeSavedSetting("theme", "dark");
+  await quiet();
+  expect(sent(server)).toEqual([[["theme", "dark"]]]);
+  server.replyTo("savedSettings.put", result({ refused: [] }));
+  await settle();
+  vi.setSystemTime(now);
+  writeSavedSetting("theme", "light");
+  await quiet();
+  expect(sent(server)).toEqual([[["theme", "light"]]]);
+});

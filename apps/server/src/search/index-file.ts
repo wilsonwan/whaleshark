@@ -6,14 +6,13 @@ import { indexKey, matchOf, wordsOf, type Phrase } from "./words.ts";
 
 export const searchFileName = "search.db";
 
-const layout = 2;
+const layout = 3;
 /** Leaves room for this many texts with the same time, and keeps places within 2^53. */
 const placesPerMillisecond = 1024;
 const maxTime = 8e12;
 const mergedPages = 200;
 /** SQLite's documentation: a merge that changes fewer rows than this found nothing to merge. */
 const mergeChanges = 2;
-const maxIndexedLength = 256 * 1024;
 
 export interface IndexedText {
   seq: number;
@@ -133,7 +132,7 @@ export class SearchIndex {
     const earlier = this.#placeOf.get(session, seq)?.place;
     if (earlier !== undefined) this.#remove(Number(earlier));
     if (text === null) return;
-    const words = wordsOf(text.normalize("NFC").slice(0, maxIndexedLength));
+    const words = wordsOf(text.normalize("NFC"));
     if (words.length === 0) return;
     const place = this.#freePlace(time);
     this.#addPlace.run(place, session, seq);

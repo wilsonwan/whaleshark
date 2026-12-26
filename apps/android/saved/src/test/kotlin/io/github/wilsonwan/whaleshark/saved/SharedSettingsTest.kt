@@ -451,4 +451,19 @@ class SharedSettingsTest {
         assertEquals(text("Atlas"), storage.value("$names/x"))
         assertTrue(checkNotNull(storage.stamp("$names/a.example/atlas")).at >= NOW)
     }
+
+    @Test
+    fun changesStillGoOutAfterCorrectingTheClock() = runTest {
+        var now = NOW + 3.days.inWholeMilliseconds
+        val phone = SharedSettings(MemoryStorage(), backgroundScope) { now }.apply { load() }
+        val kiln = computer()
+        meet(phone, "kiln", kiln)
+        phone[Settings.theme] = "dark"
+        quiet()
+        assertEquals(dark, kiln.savedSettings[theme])
+        now = NOW
+        phone[Settings.theme] = "light"
+        quiet()
+        assertEquals(text("light"), kiln.savedSettings[theme])
+    }
 }

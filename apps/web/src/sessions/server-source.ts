@@ -136,6 +136,7 @@ export const modelCallTimeoutMs = 60_000;
 
 /** The wait before subscribing again after a subscription that failed on a live connection. */
 export const subscribeRetryMs = 5000;
+const searchRetryMs = 2000;
 
 export const unknownAgentRetryMs = 10_000;
 
@@ -1305,9 +1306,18 @@ export function createServerSource(
     let stopped = false;
     answer({ ...whose, state: "searching" });
     const sentOn = cursor?.epoch;
-    void ask("sessions.search", { query }).then((outcome) => {
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    function retrySoon() {
+      if (!stopped) retry = setTimeout(() => void search(true), searchRetryMs);
+    }
+    async function search(refresh: boolean) {
       if (stopped || closed) return;
-      if (outcome.outcome !== "result") return answer({ ...whose, state: "failed" });
+      const outcome = await ask("sessions.search", { query });
+      if (stopped || closed) return;
+      if (outcome.outcome !== "result") {
+        if (refresh) return retrySoon();
+        return answer({ ...whose, state: "failed" });
+      }
       const { epoch, places, sessions: entities, complete } = outcome.result;
       if (epoch !== cursor?.epoch) {
         staleReply(epoch, sentOn);
@@ -1324,9 +1334,12 @@ export function createServerSource(
           return session ? [{ session, seq, time, line }] : [];
         }),
       });
-    });
+      if (!complete) retrySoon();
+    }
+    void search(false);
     return () => {
       stopped = true;
+      clearTimeout(retry);
     };
   };
 
