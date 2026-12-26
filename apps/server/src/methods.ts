@@ -4,6 +4,7 @@ import { PortForwards } from "./port-forwards.ts";
 import {
   errorCode,
   grownItemsFeature,
+  maxFilePageBytes,
   maxTimelineSubscriptions,
   newProjectsFolder,
   type DirectoryChanged,
@@ -611,6 +612,10 @@ function serverHandlers(
     adapters: options.adapters,
     limit: options.maxSessions,
     projects,
+    readForWrite: async (session, path) => {
+      const { content, next } = await files.read({ target: { session }, path }, maxFilePageBytes);
+      return next === null && content.kind === "text" ? content.text : undefined;
+    },
     holdsSomethingToTrust: (folder) => holdsSomethingToTrust(folder, parts.home),
     modes,
     defaultMode: () => settings.values.defaultPermissionMode,

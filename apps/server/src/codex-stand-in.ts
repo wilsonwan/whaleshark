@@ -587,7 +587,7 @@ function backgroundTerminals(id: unknown, action: string, params: Fields): void 
   }
   const ending = own.filter(([processId]) => action === "clean" || processId === params.processId);
   void respond(id, action === "clean" ? {} : { terminated: ending.length > 0 });
-  for (const [, terminal] of ending) terminal.end("failed");
+  for (const [, terminal] of ending) if (terminal.command !== "sleep 600") terminal.end("failed");
 }
 
 let skillsReads = 0;

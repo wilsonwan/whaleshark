@@ -1590,6 +1590,11 @@ export const standInScripts: Record<string, StandInScript> = {
     await player.exit(1);
   },
 
+  async "after-stop"(player) {
+    await player.sleep(4000);
+    await success(player, "Done");
+  },
+
   slow: playSlow,
 
   deaf: playSlow,

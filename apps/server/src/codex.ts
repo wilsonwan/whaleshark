@@ -294,6 +294,7 @@ class CodexSession implements AdapterSession {
   #turn: Turn | undefined;
   #failure: string | undefined;
   #over = false;
+  stoppingBackground: Promise<void> | undefined;
   #suggestions: CodexSuggestions | undefined;
   #background: CodexBackground;
 
@@ -440,6 +441,7 @@ class CodexSession implements AdapterSession {
   async #endBackground(): Promise<void> {
     if (await this.#background.stopAll(backgroundStopMs)) return;
     this.#giveUp("Codex did not end what ran in the background, so Whaleshark closed it.");
+    await this.#agent?.close();
   }
 
   stopSuggestions(): void {
@@ -1099,9 +1101,13 @@ class CodexSession implements AdapterSession {
       }
       this.#clearTurn();
     }
+    if (stopped)
+      this.stoppingBackground = this.#endBackground().finally(() => {
+        this.stoppingBackground = undefined;
+      });
     if (this.#tools?.output) this.#tools.output.report(event, this.#open.report);
     else this.#open.report(event);
-    if (ended) void (stopped ? this.#endBackground() : this.#background.turnEnded());
+    if (ended && !stopped) void this.#background.turnEnded();
     if (ended && !ended.compact && this.#thread && event.type === "turn-ended")
       this.#suggestions?.turnEnded(this.#thread, ended.id, event.outcome === "done");
   }
