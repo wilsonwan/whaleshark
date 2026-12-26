@@ -35,9 +35,8 @@ internal fun LazyListScope.rules(view: MissionView) {
             "No rules.",
             MissionLimits.RULES,
             view.able && view.row.archivedAt == null,
-        ) { text, _, saved ->
-            val call = Missions.change(view.id, plan, plan.copy(rules = text))
-            if (call == null) saved() else view.desk.act(call) { saved() }
+        ) { text, _, original, saved ->
+            view.desk.change(plan.copy(rules = original), plan.copy(rules = text), saved)
         }
     }
     heading("What the coordinator remembers")
@@ -57,15 +56,14 @@ private fun MemoryText(view: MissionView, name: String) {
     val file = view.detail.files.find { it.name == name }
     val read = view.desk.text(name)
     LaunchedEffect(file, view.source.connected) { view.desk.readText(name) }
-    if (file != null && read == null) return
     KeptText(
         name,
-        read?.text.orEmpty(),
+        if (file == null) "" else read?.text,
         "Nothing yet.",
         if (name == MISSION_INDEX) MissionLimits.INDEX else MissionLimits.FILE,
         view.able && view.row.archivedAt == null,
         file?.updatedAt,
-    ) { text, since, saved ->
+    ) { text, since, _, saved ->
         view.desk.act(Missions.writeFile(view.id, name, text, since)) { saved() }
     }
 }
@@ -74,22 +72,25 @@ private fun MemoryText(view: MissionView, name: String) {
 @Composable
 private fun KeptText(
     tag: String,
-    text: String,
+    text: String?,
     empty: String,
     limit: Int,
     able: Boolean,
     stamp: Long? = null,
-    save: (String, Long?, () -> Unit) -> Unit,
+    save: (String, Long?, String, () -> Unit) -> Unit,
 ) {
+    var original by rememberSaveable { mutableStateOf("") }
     var written by rememberSaveable { mutableStateOf<String?>(null) }
     var since by rememberSaveable { mutableStateOf<Long?>(null) }
     val draft = written
     Column(missionSide.fillMaxWidth()) {
         if (draft == null) {
+            if (text == null) return@Column
             Column(Modifier.testTag("text-$tag")) {
                 if (text.isBlank()) QuietWords(empty) else Revealed(text)
             }
             Chip("Change", "change-$tag", enabled = able, filled = true) {
+                original = text
                 written = text
                 since = stamp
             }
@@ -107,7 +108,7 @@ private fun KeptText(
         )
         Row(Modifier.padding(top = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Chip("Save", "save-$tag", enabled = able && over <= 0, filled = true) {
-                save(draft, since) { written = null }
+                save(draft, since, original) { written = null }
             }
             Chip("Cancel", "cancel-$tag") { written = null }
         }

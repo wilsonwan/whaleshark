@@ -27,6 +27,7 @@ export function EditMission({
       (row) => !row.withoutFolder && (!source.forMachine || row.machine === machine),
     ) ?? [];
   const from = useStartingAgent();
+  const [original] = useState(mission);
   const [basics, setBasics] = useState<Basics>({
     title: mission.title,
     icon: mission.icon,
@@ -42,21 +43,34 @@ export function EditMission({
   const { busy, failure, call } = useCall(store);
   async function save() {
     const { worker, maxSessions, endless } = work;
-    const other = worker !== mission.worker;
+    const other =
+      worker &&
+      (worker.agent !== original.worker.agent ||
+        worker.model !== original.worker.model ||
+        worker.thinkingLevel !== original.worker.thinkingLevel);
     const lacking = other ? unable(agentIn(from, worker), false) : undefined;
     const found = { ...check(basics), ...(lacking && { worker: lacking }) };
     report(found);
     if (Object.keys(found).length) return;
-    const saved = await call("missions.update", {
-      id: mission.id,
-      title: basics.title.trim(),
-      icon: basics.icon,
-      goal: basics.goal.trim(),
-      folders: basics.folders.map((id) => (source.forMachine ? splitId(id)!.id : id)),
-      maxSessions,
-      endless,
+    const title = basics.title.trim();
+    const goal = basics.goal.trim();
+    const folders = basics.folders.map((id) => (source.forMachine ? splitId(id)!.id : id));
+    const moved =
+      folders.length !== original.folders.length ||
+      folders.some((id, i) => id !== original.folders[i]);
+    const changes = {
+      ...(title !== original.title.trim() && { title }),
+      ...(basics.icon !== original.icon && { icon: basics.icon }),
+      ...(goal !== original.goal.trim() && { goal }),
+      ...(moved && { folders }),
+      ...(maxSessions !== original.maxSessions && { maxSessions }),
+      ...(endless !== original.endless && { endless }),
       ...(other && worker && { worker }),
-    });
+    };
+    const keys = Object.keys(changes) as (keyof typeof changes)[];
+    if (!keys.length) return onClose();
+    const ifUnchanged = Object.fromEntries(keys.map((key) => [key, original[key]]));
+    const saved = await call("missions.update", { id: mission.id, ...changes, ifUnchanged });
     if (saved) onClose();
   }
   return (

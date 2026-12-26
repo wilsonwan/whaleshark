@@ -25,10 +25,10 @@ function Words({
   disabled: boolean;
   version?: number;
   /** Resolves to whether it was saved. `from` is the version that was changed. */
-  save: (text: string, from: number) => Promise<boolean>;
+  save: (text: string, from: number, original: string) => Promise<boolean>;
 }) {
   const [written, write] = useState<string>();
-  const [from, setFrom] = useState(version);
+  const [from, setFrom] = useState({ version, text });
   const count = Array.from(written ?? "").length;
   if (written === undefined)
     return (
@@ -45,7 +45,7 @@ function Words({
           aria-label={`Change ${label}`}
           disabled={disabled}
           onClick={() => {
-            setFrom(version);
+            setFrom({ version, text });
             write(text);
           }}
         >
@@ -58,7 +58,7 @@ function Words({
       className="flex min-w-0 flex-col gap-2"
       onSubmit={(event) => {
         event.preventDefault();
-        void save(written, from).then((saved) => saved && write(undefined));
+        void save(written, from.version, from.text).then((saved) => saved && write(undefined));
       }}
     >
       <textarea
@@ -111,7 +111,10 @@ export function Rules({
           empty="No rules."
           limit={missionLimits.rules}
           disabled={disabled || busy}
-          save={async (text) => !!(await call("missions.update", { id, rules: text }))}
+          save={async (text, _, original) =>
+            text === original ||
+            !!(await call("missions.update", { id, rules: text, ifUnchanged: { rules: original } }))
+          }
         />
         <Failure>{failure}</Failure>
       </section>

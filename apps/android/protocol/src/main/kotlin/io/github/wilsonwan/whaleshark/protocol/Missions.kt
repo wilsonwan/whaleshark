@@ -13,6 +13,7 @@ import kotlinx.serialization.json.putJsonArray
  * coordinator splits into parts and gives to sessions. A `project` of the protocol is a folder.
  */
 const val MISSIONS = "missions"
+const val MISSION_EDITS = "mission-edits"
 
 /** Every length is in Unicode code points. */
 object MissionLimits {
@@ -348,20 +349,31 @@ object Missions {
         )
 
     /** Sends what differs from [before], but not the coordinator, or null without a difference. */
-    fun change(id: String, before: MissionPlan, plan: MissionPlan): SessionCall<Mission>? {
+    fun change(
+        id: String,
+        before: MissionPlan,
+        plan: MissionPlan,
+        checkOriginal: Boolean = false,
+    ): SessionCall<Mission>? {
         fun changed(field: (MissionPlan) -> Any) = field(before) != field(plan)
+        fun JsonObjectBuilder.fields(value: MissionPlan) {
+            if (changed { it.title }) put("title", value.title)
+            if (changed { it.icon }) put("icon", value.icon)
+            if (changed { it.goal }) put("goal", value.goal)
+            if (changed { it.endless }) put("endless", value.endless)
+            if (changed { it.folders }) putFolders(value.folders)
+            if (changed { it.worker }) put("worker", value.worker.json())
+            if (changed { it.maxSessions }) put("maxSessions", value.maxSessions)
+            if (changed { it.rules }) put("rules", value.rules)
+        }
         val params =
             call(id) {
-                if (changed { it.title }) put("title", plan.title)
-                if (changed { it.icon }) put("icon", plan.icon)
-                if (changed { it.goal }) put("goal", plan.goal)
-                if (changed { it.endless }) put("endless", plan.endless)
-                if (changed { it.folders }) putFolders(plan.folders)
-                if (changed { it.worker }) put("worker", plan.worker.json())
-                if (changed { it.maxSessions }) put("maxSessions", plan.maxSessions)
-                if (changed { it.rules }) put("rules", plan.rules)
+                fields(plan)
+                if (checkOriginal) put("ifUnchanged", buildJsonObject { fields(before) })
             }
-        return if (params.size > 1) SessionCall(updating, params) else null
+        return if (params.keys.any { it != "id" && it != "ifUnchanged" })
+            SessionCall(updating, params)
+        else null
     }
 
     fun get(id: String) = SessionCall(getting, call(id))

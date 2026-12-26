@@ -118,6 +118,15 @@ class MissionsTest {
     }
 
     @Test
+    fun checkedEditsSendOnlyTheOriginalValuesThatChanged() {
+        val plan = detail().mission.plan
+        val next = plan.copy(goal = "New goal")
+        val edit = Missions.change(id, plan, next, checkOriginal = true)!!
+        assertEquals(buildJsonObject { put("goal", plan.goal) }, edit.params["ifUnchanged"])
+        assertNull(Missions.change(id, plan, plan, checkOriginal = true))
+    }
+
+    @Test
     fun theCallsAreThoseOfTheDesktop() {
         val sent = params("missions.create").first()
         val mission = detail().mission

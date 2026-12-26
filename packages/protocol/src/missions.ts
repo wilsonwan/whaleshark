@@ -16,6 +16,7 @@ import { itemIdSchema } from "./timeline.ts";
  * and gives to sessions. The protocol says `project` for a folder, so this has a name of its own.
  */
 export const missionsFeature = "missions";
+export const missionEditsFeature = "mission-edits";
 
 export const missionLimits = {
   title: 100,
@@ -170,6 +171,7 @@ export const missionFileSchema = z.object({
 
 const one = z.object({ id: missionIdSchema });
 const result = z.object({ mission: missionSchema });
+const edits = definition.omit({ coordinator: true }).partial();
 
 export const missionMethods = {
   /**
@@ -188,11 +190,13 @@ export const missionMethods = {
   },
   /** The agent, model and permission mode of the coordinator are changed on its session. */
   "missions.update": {
-    params: definition
-      .omit({ coordinator: true })
-      .partial()
-      .extend(one.shape)
-      .refine((value) => Object.keys(value).length > 1),
+    params: edits
+      .extend({ ...one.shape, ifUnchanged: edits.optional() })
+      .refine(
+        ({ id: _, ifUnchanged, ...changes }) =>
+          Object.keys(changes).length > 0 &&
+          (!ifUnchanged || Object.keys(ifUnchanged).every((key) => Object.hasOwn(changes, key))),
+      ),
     result,
   },
   "missions.get": {

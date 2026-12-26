@@ -3129,6 +3129,9 @@ of projects; the coordinator works in the first), an agent and model for the
   its sessions may have. It fails as `sessions.start` does.
 - `missions.update` changes any field but `coordinator`. The agent, model and
   mode of the coordinator are changed on its session, with the methods for it.
+  With `mission-edits`, the caller can send `ifUnchanged` with the original
+  values of the fields it edits. If any differ, the server returns `conflict`
+  and saves none of the changes. Older clients omit this check.
 - `missions.get` returns the mission with its `parts`, `decisions`, `asks` and
   the names of the `files` of its memory.
 - `missions.archive` stops its sessions and archives them with it, or brings
